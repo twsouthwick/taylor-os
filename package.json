@@ -1,0 +1,13 @@
+{
+  "name": "taylor-os-copilot-extensions",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test .github/extensions/**/*.test.mjs",
+    "typecheck": "tsc --project jsconfig.json"
+  },
+  "devDependencies": {
+    "@github/copilot-sdk": "1.0.11",
+    "typescript": "5.9.2"
+  }
+}
