@@ -11,7 +11,14 @@ pause, survive stale IDs or throttling, and resume without repeating writes.
 
 ## Safety and scope
 
-- Use the WorkIQ integration for all mailbox reads and writes.
+- Call `mailbox_current` before mailbox reads or writes. Never choose or change
+  the mailbox on the user's behalf.
+- Route by its exact `provider` value:
+  - `workiq`: use the WorkIQ integration for all mailbox reads and writes.
+  - `personal`: use the `personal_mail_*` extension tools for all mailbox reads
+    and writes.
+- If no mailbox is selected, ask the user to run `/mailbox use workiq` or
+  `/mailbox use <personal-alias>`, then stop until they opt in.
 - Work only in the Inbox unless the user names another source folder.
 - Use existing mail folders by default. For company-specific engagement mail,
   recommend creating a subfolder under **Engagements** when no matching
@@ -36,11 +43,13 @@ pause, survive stale IDs or throttling, and resume without repeating writes.
    without a matching subfolder, include creating `Engagements/<Company>` in
    the batch proposal.
 2. Fetch the oldest 500 messages from the source folder, ordered by
-   `receivedDateTime asc`. If the integration limits collections to 20 results,
-   fetch twenty-five consecutive 20-message pages and combine them in order.
-   Use timestamp-cursor pagination; never use `$skip`. Include only the fields
-   needed for triage and stable matching: ID, conversation ID, subject, sender,
-   received date, body preview, read state, and attachment state.
+   `receivedDateTime asc`. For WorkIQ, if collections are limited to 20 results,
+   fetch twenty-five consecutive 20-message pages. For a personal mailbox, call
+   `personal_mail_list` with `order: "asc"` and `top: 50`, then follow its opaque
+   cursor for at most ten pages. Combine pages in order. Never use `$skip`.
+   Include only the fields needed for triage and stable matching: ID,
+   conversation ID, subject, sender, received date, body preview, read state,
+   and attachment state.
 3. Handle timestamp collisions explicitly. When multiple messages share the
    page-boundary timestamp, include all of them, de-duplicate by exact message
    ID, and continue until 500 unique messages are collected. If fewer remain,
@@ -63,8 +72,11 @@ pause, survive stale IDs or throttling, and resume without repeating writes.
 8. Before the first write, persist the approved item-level manifest and folder
    map described below. Do not rely on aggregate counts or conversational
    memory for execution.
-9. Execute only manifest rows approved for Move or Delete, one mailbox mutation
-   at a time. Update the row's status immediately after every confirmed result.
+9. Execute only manifest rows approved for Move or Delete. For WorkIQ, perform
+   one mailbox mutation at a time. For a personal mailbox, prepare groups of at
+   most 100 exact IDs with the matching `personal_mail_*_batch_prepare` tool;
+   the user must execute each returned `/mail confirm <operation-id>` command.
+   Update each row's status only from a confirmed per-item result.
 10. Verify the completed manifest, report counts moved, deleted, kept, failed,
     and unresolved, then advance the oldest-first cursor and repeat.
 
@@ -143,7 +155,9 @@ unreconciled plan for the same messages.
 - Use the current date when judging expirations. Record why a formerly
   actionable message is now obsolete.
 
-## WorkIQ operations
+## Provider operations
+
+### WorkIQ
 
 - List folders with `/me/mailFolders` and expand `childFolders`.
 - Fetch a batch with twenty-five consecutive pages based on
@@ -181,6 +195,26 @@ unreconciled plan for the same messages.
 - Refresh only a failed destination folder path when possible. Avoid repeatedly
   enumerating the entire hierarchy during throttling.
 - Follow WorkIQ's confirmation requirements immediately before write operations.
+
+### Personal mail extension
+
+- Read the active provider with `mailbox_current`; do not call a personal-mail
+  tool when it reports `workiq`.
+- List folders with `personal_mail_list_folders`. Follow `nextCursor` and inspect
+  child folders before proposing a broad destination.
+- Fetch oldest messages with `personal_mail_list` using `order: "asc"` and
+  `top: 50`, then follow `nextCursor`.
+- Read one exact message with `personal_mail_get` only when its bounded listing
+  metadata is insufficient for safe classification.
+- Prepare moves with `personal_mail_move_batch_prepare`, normal deletes with
+  `personal_mail_delete_batch_prepare`, and only explicitly approved permanent
+  deletes with `personal_mail_permanent_delete_batch_prepare`.
+- A prepare call does not mutate the mailbox. Record its operation ID in the
+  manifest and instruct the user to run the returned `/mail confirm` command.
+- Treat missing, expired, failed, or response-less confirmations as unresolved;
+  never infer that the prepared operation ran.
+- Create or rename folders only after explicit approval with
+  `personal_mail_create_folder` or `personal_mail_rename_folder`.
 
 ## Resume and reconciliation
 

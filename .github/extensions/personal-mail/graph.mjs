@@ -151,6 +151,7 @@ export function chunks(values, size = 20) {
 export function messageSummary(message) {
     return {
         id: message.id,
+        conversationId: message.conversationId ?? null,
         subject: message.subject ?? "(no subject)",
         from: message.from?.emailAddress?.address ?? null,
         receivedDateTime: message.receivedDateTime ?? null,
@@ -158,5 +159,6 @@ export function messageSummary(message) {
         importance: message.importance ?? null,
         bodyPreview: message.bodyPreview ?? null,
         parentFolderId: message.parentFolderId ?? null,
+        hasAttachments: message.hasAttachments ?? null,
     };
 }
