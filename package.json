@@ -1,0 +1,8 @@
+{
+  "name": "taylor-os",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

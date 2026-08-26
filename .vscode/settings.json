@@ -1,0 +1,4 @@
+{
+  "javascript.preferences.importModuleSpecifierEnding": "js",
+  "javascript.validate.enable": true
+}
