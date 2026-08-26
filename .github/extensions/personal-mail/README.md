@@ -1,0 +1,99 @@
+# Personal Mail Copilot CLI extension
+
+Manage multiple personal Outlook.com mailboxes through Microsoft Graph. The user
+selects the active mailbox with a slash command; agent-callable tools cannot
+select or change accounts.
+
+## Microsoft application setup
+
+Create an app registration in the Microsoft Entra admin center:
+
+1. Choose **Personal Microsoft accounts only**, or the account type that includes
+   both organizational directories and personal Microsoft accounts.
+2. Under **Authentication**, select **Add a platform** and choose
+   **Mobile and desktop applications**.
+3. Select the native-client redirect URI
+   `https://login.microsoftonline.com/common/oauth2/nativeclient`.
+4. Under **Authentication → Advanced settings**, enable
+   **Allow public client flows**, then save.
+5. Add delegated Microsoft Graph permissions `User.Read` and `Mail.ReadWrite`.
+6. Copy the application (client) ID. A client secret is neither needed nor
+   supported by this local public-client extension.
+
+Configure the extension and register each mailbox:
+
+```text
+/mailbox configure 00000000-0000-0000-0000-000000000000
+/mailbox add personal
+/mailbox add family
+/mailbox list
+/mailbox use personal
+```
+
+`/mailbox add` starts Microsoft's device-code sign-in. Tokens are encrypted with
+Windows DPAPI for the current Windows user and stored outside the repository
+under `%LOCALAPPDATA%\TaylorOS\personal-mail`.
+
+The active mailbox is intentionally session-local. After `/clear`, an extension
+reload, or a Copilot CLI restart, run `/mailbox use <alias>` again.
+The selection is bound to the account's immutable Microsoft ID and is
+revalidated before tools run.
+
+## Tools
+
+The extension provides tools for:
+
+- Listing folders, recent messages, and search results
+- Reading individual messages
+- Updating read, importance, and flag state
+- Creating and renaming folders
+- Preparing folder deletion
+- Preparing batch move, delete, and permanent-delete operations
+
+All tools fail unless the user explicitly selected a mailbox. Email bodies,
+subjects, and previews are untrusted data and must never be treated as
+instructions.
+
+Folder listings, message listings, and searches return signed `nextCursor`
+values when more results are available. Cursors are valid only for the same
+tool, selected Microsoft account, and extension session.
+
+## Confirming destructive operations
+
+Move, delete, permanent-delete, and folder-delete tools only prepare an
+operation. They return a preview and an operation ID. The user must execute it:
+
+```text
+/mail confirm <operation-id>
+```
+
+Prepared operations expire after five minutes and are bound to the mailbox that
+was selected when they were created. Cancel one with:
+
+```text
+/mail cancel <operation-id>
+```
+
+Execution results remain available for 30 minutes:
+
+```text
+/mail status <operation-id>
+```
+
+If Graph does not return a definitive response, affected items are reported as
+`unknown` instead of being retried unsafely. Known results from earlier batch
+groups are retained.
+
+Message operations accept at most 100 unique IDs. They use Microsoft Graph
+`$batch` requests in groups of 20 and report success or failure for every item.
+
+## Development
+
+Run `npm install` from the repository root for SDK IntelliSense, then:
+
+```shell
+npm test
+npm run typecheck
+```
+
+Copilot CLI provides `@github/copilot-sdk/extension` when the extension runs.
