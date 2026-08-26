@@ -89,6 +89,7 @@ test("message summaries return only bounded metadata", () => {
         }),
         {
             id: "message-id",
+            conversationId: null,
             subject: "Subject",
             from: "sender@example.com",
             receivedDateTime: null,
@@ -96,6 +97,7 @@ test("message summaries return only bounded metadata", () => {
             importance: null,
             bodyPreview: null,
             parentFolderId: null,
+            hasAttachments: null,
         },
     );
 });
