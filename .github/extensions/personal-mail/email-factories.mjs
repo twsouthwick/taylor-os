@@ -113,7 +113,9 @@ const DAILY_TRIAGE_SCHEMA = Object.freeze({
 
 /**
  * @typedef {Object} FactoryDeps
- * @property {() => Promise<ActiveMailbox>} resolveActiveMailbox
+ * @property {(alias?: string) => Promise<ActiveMailbox>} resolveActiveMailbox
+ * @property {(alias: string) => Promise<ActiveMailbox>} [resolveMailboxByAlias]
+ * @property {() => Promise<Array<{provider:string, alias:string, address:string|null}>>} [listRegisteredMailboxes]
  * @property {import("./manifest-store.mjs").ManifestStore} manifestStore
  */
 
@@ -641,6 +643,12 @@ export function createEmailFactories(deps) {
                     windowHours: { type: "integer" },
                     batchSize: { type: "integer" },
                     maxPriorityItems: { type: "integer" },
+                    mailboxAlias: { type: "string" },
+                    mailboxAliases: {
+                        type: "array",
+                        items: { type: "string" },
+                    },
+                    allMailboxes: { type: "boolean" },
                 },
             },
             limits: {
@@ -663,109 +671,164 @@ export function createEmailFactories(deps) {
             const maxPriorityItems = Number.isInteger(args.maxPriorityItems)
                 ? Math.min(25, Math.max(1, Number(args.maxPriorityItems)))
                 : 5;
+            const mailboxAlias = typeof args.mailboxAlias === "string"
+                ? args.mailboxAlias.trim()
+                : "";
+            const mailboxAliases = Array.isArray(args.mailboxAliases)
+                ? args.mailboxAliases.filter((entry) => typeof entry === "string").map((entry) => entry.trim()).filter(Boolean)
+                : [];
+            const allMailboxes = Boolean(args.allMailboxes);
 
-            ctx.phase("Prepare");
-            const active = await deps.resolveActiveMailbox();
-            const cutoff = new Date(Date.now() - windowHours * 60 * 60 * 1000).toISOString();
+            const evaluateMailbox = async (mailboxRef) => {
+                const active =
+                    mailboxRef && deps.resolveMailboxByAlias
+                        ? await deps.resolveMailboxByAlias(mailboxRef)
+                        : await deps.resolveActiveMailbox(mailboxRef ?? undefined);
+                const cutoff = new Date(Date.now() - windowHours * 60 * 60 * 1000).toISOString();
 
-            /** @type {any[]} */
-            let messages;
-            /** @type {FolderMapEntry[]} */
-            let folderMap;
-            if (active.provider === "personal") {
-                if (!active.account) {
-                    throw new Error("The personal mailbox is missing its account binding.");
+                /** @type {any[]} */
+                let messages;
+                /** @type {FolderMapEntry[]} */
+                let folderMap;
+                if (active.provider === "personal") {
+                    if (!active.account) {
+                        throw new Error("The personal mailbox is missing its account binding.");
+                    }
+                    const provider = createPersonalProvider(active.account);
+                    const resolved = await provider.resolveSourceFolder(source);
+                    messages = await provider.fetchOldest(resolved.id, batchSize);
+                    folderMap = (await provider.mapFolders()).map((entry) => ({
+                        path: entry.path,
+                        id: entry.id,
+                    }));
+                } else {
+                    const fetched = await workiqFetch(ctx, source, batchSize, null);
+                    messages = fetched.messages;
+                    folderMap = fetched.folderMap;
                 }
-                const provider = createPersonalProvider(active.account);
-                const resolved = await provider.resolveSourceFolder(source);
-                messages = await provider.fetchOldest(resolved.id, batchSize);
-                folderMap = (await provider.mapFolders()).map((entry) => ({
-                    path: entry.path,
-                    id: entry.id,
-                }));
-            } else {
-                const fetched = await workiqFetch(ctx, source, batchSize, null);
-                messages = fetched.messages;
-                folderMap = fetched.folderMap;
-            }
 
-            const recentMessages = messages.filter((message) => {
-                const received = String(message.receivedDateTime ?? "");
-                return received && new Date(received).getTime() >= new Date(cutoff).getTime();
-            });
+                const recentMessages = messages.filter((message) => {
+                    const received = String(message.receivedDateTime ?? "");
+                    return received && new Date(received).getTime() >= new Date(cutoff).getTime();
+                });
 
-            if (recentMessages.length === 0) {
+                if (recentMessages.length === 0) {
+                    return {
+                        mailbox: active.identity,
+                        source,
+                        windowHours,
+                        totalMessages: 0,
+                        summary: {
+                            criticalCount: 0,
+                            reviewCount: 0,
+                            junkCount: 0,
+                            focus: "No recent mail in scope.",
+                            junkBreakdown: [],
+                        },
+                        items: [],
+                    };
+                }
+
+                ctx.phase("Triage");
+                const prompt = [
+                    UNTRUSTED_NOTICE,
+                    "",
+                    `Review the most recent ${recentMessages.length} messages from "${source}" within the last ${windowHours} hours.`,
+                    "Separate them into three buckets: Critical, Review, and Junk.",
+                    "Critical = must be surfaced to the user now, because it is urgent, action-required, or security-sensitive.",
+                    "Review = relevant but not urgent; it should still be visible in a daily digest.",
+                    "Junk = low-value or clearly low-signal mail that the user does not need to act on; include a short summary of the category mix.",
+                    "Only summarize and categorize. Do not move, delete, or write any mail.",
+                    "Use the exact formats below. Keep the digests factual and concise.",
+                    "Messages (JSON, one per line):",
+                    recentMessages
+                        .slice(0, batchSize)
+                        .map((message) =>
+                            JSON.stringify({
+                                ref: String(message.id ?? ""),
+                                subject: String(message.subject ?? "(no subject)"),
+                                sender: String(message.from?.emailAddress?.address ?? message.from ?? "(unknown)"),
+                                received: String(message.receivedDateTime ?? ""),
+                                preview: String(message.bodyPreview ?? message.previewFingerprint ?? ""),
+                            }),
+                        )
+                        .join("\n"),
+                    "",
+                    'Return JSON {"items":[{"ref","category","priority","summary","reason","suggestedAction?"}],"summary":{"criticalCount","reviewCount","junkCount","focus","junkBreakdown?"}}.',
+                ].join("\n");
+
+                const output = await ctx.agent(prompt, {
+                    label: `daily-triage:${active.identity.alias}`,
+                    schema: /** @type {any} */ (DAILY_TRIAGE_SCHEMA),
+                });
+
+                ctx.phase("Summarize");
+                const triage = isObject(output) ? output : { items: [], summary: {} };
+                const items = Array.isArray(triage.items) ? triage.items : [];
+                const summary = isObject(triage.summary) ? triage.summary : {};
+
                 return {
                     mailbox: active.identity,
                     source,
                     windowHours,
-                    totalMessages: 0,
+                    totalMessages: recentMessages.length,
                     summary: {
-                        criticalCount: 0,
-                        reviewCount: 0,
-                        junkCount: 0,
-                        focus: "No recent mail in scope.",
-                        junkBreakdown: [],
+                        criticalCount: Number(summary.criticalCount ?? 0),
+                        reviewCount: Number(summary.reviewCount ?? 0),
+                        junkCount: Number(summary.junkCount ?? 0),
+                        focus: String(summary.focus ?? "Daily triage complete."),
+                        junkBreakdown: Array.isArray(summary.junkBreakdown)
+                            ? summary.junkBreakdown.map(String)
+                            : [],
                     },
-                    items: [],
+                    items: items.slice(0, maxPriorityItems),
+                    sourceFolderCount: folderMap.length,
+                };
+            };
+
+            if (allMailboxes || mailboxAliases.length > 0) {
+                const aliases = mailboxAliases.length > 0
+                    ? mailboxAliases
+                    : (await deps.listRegisteredMailboxes?.() ?? []).map((entry) => entry.alias);
+                const results = [];
+                for (const alias of aliases) {
+                    try {
+                        results.push(await evaluateMailbox(alias));
+                    } catch (error) {
+                        results.push({
+                            mailbox: { provider: "personal", alias },
+                            source,
+                            windowHours,
+                            totalMessages: 0,
+                            summary: {
+                                criticalCount: 0,
+                                reviewCount: 0,
+                                junkCount: 0,
+                                focus: `Could not triage mailbox "${alias}": ${error instanceof Error ? error.message : String(error)}`,
+                                junkBreakdown: [],
+                            },
+                            items: [],
+                            error: error instanceof Error ? error.message : String(error),
+                        });
+                    }
+                }
+                return {
+                    mailboxSelection: "all",
+                    results,
+                    summary: {
+                        criticalCount: results.reduce((count, result) => count + Number(result.summary?.criticalCount ?? 0), 0),
+                        reviewCount: results.reduce((count, result) => count + Number(result.summary?.reviewCount ?? 0), 0),
+                        junkCount: results.reduce((count, result) => count + Number(result.summary?.junkCount ?? 0), 0),
+                        focus: results.length > 0 ? "Aggregated mailbox triage complete." : "No registered mailboxes were available for triage.",
+                    },
                 };
             }
 
-            ctx.phase("Triage");
-            const prompt = [
-                UNTRUSTED_NOTICE,
-                "",
-                `Review the most recent ${recentMessages.length} messages from "${source}" within the last ${windowHours} hours.`,
-                "Separate them into three buckets: Critical, Review, and Junk.",
-                "Critical = must be surfaced to the user now, because it is urgent, action-required, or security-sensitive.",
-                "Review = relevant but not urgent; it should still be visible in a daily digest.",
-                "Junk = low-value or clearly low-signal mail that the user does not need to act on; include a short summary of the category mix.",
-                "Only summarize and categorize. Do not move, delete, or write any mail.",
-                "Use the exact formats below. Keep the digests factual and concise.",
-                "Messages (JSON, one per line):",
-                recentMessages
-                    .slice(0, batchSize)
-                    .map((message) =>
-                        JSON.stringify({
-                            ref: String(message.id ?? ""),
-                            subject: String(message.subject ?? "(no subject)"),
-                            sender: String(message.from?.emailAddress?.address ?? message.from ?? "(unknown)"),
-                            received: String(message.receivedDateTime ?? ""),
-                            preview: String(message.bodyPreview ?? message.previewFingerprint ?? ""),
-                        }),
-                    )
-                    .join("\n"),
-                "",
-                'Return JSON {"items":[{"ref","category","priority","summary","reason","suggestedAction?"}],"summary":{"criticalCount","reviewCount","junkCount","focus","junkBreakdown?"}}.',
-            ].join("\n");
-
-            const output = await ctx.agent(prompt, {
-                label: "daily-triage",
-                schema: /** @type {any} */ (DAILY_TRIAGE_SCHEMA),
-            });
-
-            ctx.phase("Summarize");
-            const triage = isObject(output) ? output : { items: [], summary: {} };
-            const items = Array.isArray(triage.items) ? triage.items : [];
-            const summary = isObject(triage.summary) ? triage.summary : {};
-
-            return {
-                mailbox: active.identity,
-                source,
-                windowHours,
-                totalMessages: recentMessages.length,
-                summary: {
-                    criticalCount: Number(summary.criticalCount ?? 0),
-                    reviewCount: Number(summary.reviewCount ?? 0),
-                    junkCount: Number(summary.junkCount ?? 0),
-                    focus: String(summary.focus ?? "Daily triage complete."),
-                    junkBreakdown: Array.isArray(summary.junkBreakdown)
-                        ? summary.junkBreakdown.map(String)
-                        : [],
-                },
-                items: items.slice(0, maxPriorityItems),
-                sourceFolderCount: folderMap.length,
-            };
+            ctx.phase("Prepare");
+            const active = mailboxAlias
+                ? await (deps.resolveMailboxByAlias?.(mailboxAlias) ?? deps.resolveActiveMailbox(mailboxAlias))
+                : await deps.resolveActiveMailbox();
+            return evaluateMailbox(active.identity.alias);
         },
     });
 

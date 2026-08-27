@@ -111,7 +111,50 @@ async function requireSelectedAccount() {
  *
  * @returns {Promise<import("./email-factories.mjs").ActiveMailbox>}
  */
-async function resolveActiveMailbox() {
+async function resolveMailboxByAlias(aliasValue) {
+    const alias = normalizeAlias(aliasValue ?? "");
+    if (!alias) {
+        throw new Error("A mailbox alias is required.");
+    }
+    if (alias === WORKIQ_ALIAS) {
+        return {
+            provider: "workiq",
+            identity: { provider: "workiq", alias: WORKIQ_ALIAS },
+        };
+    }
+    const config = await loadConfig();
+    const account = config.accounts.find((candidate) => candidate.alias === alias);
+    if (!account) {
+        throw new Error(`Mailbox alias "${alias}" is not registered.`);
+    }
+    return {
+        provider: "personal",
+        identity: {
+            provider: "personal",
+            alias: account.alias,
+            accountId: account.id,
+            address: account.address ?? null,
+        },
+        account,
+    };
+}
+
+async function listRegisteredMailboxes() {
+    const config = await loadConfig();
+    return [
+        { provider: "workiq", alias: WORKIQ_ALIAS, address: null },
+        ...config.accounts.map((account) => ({
+            provider: "personal",
+            alias: account.alias,
+            address: account.address ?? null,
+        })),
+    ];
+}
+
+async function resolveActiveMailbox(aliasValue = null) {
+    if (aliasValue !== null && aliasValue !== undefined) {
+        return resolveMailboxByAlias(aliasValue);
+    }
     const current = /** @type {any} */ (selectedMailbox);
     if (!current) {
         throw new Error("Select a mailbox with /mailbox use <alias> first.");
@@ -1180,5 +1223,10 @@ session = await joinSession({
             handler: handleMailCommand,
         },
     ],
-    factories: createEmailFactories({ resolveActiveMailbox, manifestStore }),
+    factories: createEmailFactories({
+        resolveActiveMailbox,
+        resolveMailboxByAlias,
+        listRegisteredMailboxes,
+        manifestStore,
+    }),
 });
