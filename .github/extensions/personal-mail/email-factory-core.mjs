@@ -7,6 +7,7 @@
 // execution planning, and resume reconciliation.
 
 import { createHash } from "node:crypto";
+import { applyEmailCleanupRules } from "./email-cleanup-rules.mjs";
 
 /**
  * Manifest schema version. Bump when the persisted shape changes so a resume
@@ -335,6 +336,8 @@ function resolveFolderId(folderMap, path) {
  * @property {string} summary
  * @property {string|null} suggestedAction
  * @property {string|null} rationale
+ * @property {string|null} cleanupRuleId
+ * @property {"active"|"expired"|null} cleanupRuleState
  * @property {string[]} safetyAdjustments
  * @property {boolean} needsReview
  * @property {{status: "Ready"|"NeedsInput", body: string|null, missingInformation: string[], rationale: string|null}|null} responseProposal
@@ -371,9 +374,10 @@ function resolveFolderId(folderMap, path) {
  * @param {ReviewRow[]} reviewRows
  * @param {Classification[]} classifications
  * @param {FolderMapEntry[]} folderMap
+ * @param {{reviewedAt?: string}} [options]
  * @returns {ManifestRow[]}
  */
-export function buildManifestRows(reviewRows, classifications, folderMap) {
+export function buildManifestRows(reviewRows, classifications, folderMap, options = {}) {
     const byRef = new Map();
     for (const classification of classifications) {
         const ref = String(classification.ref ?? "");
@@ -406,10 +410,16 @@ export function buildManifestRows(reviewRows, classifications, folderMap) {
         }
         seenIds.add(row.id);
 
-        const classification = byRef.get(row.ref);
-        if (!classification) {
+        const generatedClassification = byRef.get(row.ref);
+        if (!generatedClassification) {
             throw new Error(`Review row "${row.ref}" has no classification.`);
         }
+        const appliedRule = applyEmailCleanupRules(
+            row,
+            generatedClassification,
+            options.reviewedAt,
+        );
+        const classification = appliedRule.classification;
         const requestedDisposition = classification.disposition ?? classification.action;
         const allowedDispositions = new Set(["Move", "Delete", "Keep"]);
         const allowedAttention = new Set([
@@ -521,6 +531,8 @@ export function buildManifestRows(reviewRows, classifications, folderMap) {
             suggestedAction:
                 String(classification.suggestedAction ?? "").trim() || null,
             rationale: classification.rationale ?? null,
+            cleanupRuleId: appliedRule.ruleId,
+            cleanupRuleState: appliedRule.state,
             safetyAdjustments,
             needsReview: confidence === "Low" || safetyAdjustments.length > 0,
             responseProposal: null,
@@ -831,16 +843,18 @@ export function approvalKey(approval) {
  * one write type and may narrow it to explicit refs.
  *
  * @param {ManifestRow[]} rows
- * @param {{approveDrafts?: boolean, approveTasks?: boolean, refs?: string[]}} approval
- * @returns {{steps: Array<{ref: string, id: string, conversationId: string|null, type: "CreateDraft"|"CreateTask", proposal: any, subject: string, sender: string|null, receivedDateTime: string, previewFingerprint: string}>, excluded: Array<{ref: string, reason: string}>}}
+ * @param {{approveDrafts?: boolean, approveTasks?: boolean, approveUnsubscribes?: boolean, refs?: string[]}} approval
+ * @returns {{steps: Array<{ref: string, id: string, conversationId: string|null, type: "CreateDraft"|"CreateTask"|"Unsubscribe", proposal: any, subject: string, sender: string|null, receivedDateTime: string, previewFingerprint: string}>, excluded: Array<{ref: string, reason: string}>}}
  */
 export function planAttentionExecution(rows, approval) {
     if (
         !approval ||
-        (approval.approveDrafts !== true && approval.approveTasks !== true)
+        (approval.approveDrafts !== true &&
+            approval.approveTasks !== true &&
+            approval.approveUnsubscribes !== true)
     ) {
         throw new Error(
-            "Attention execution requires approveDrafts or approveTasks set to true.",
+            "Attention execution requires approveDrafts, approveTasks, or approveUnsubscribes set to true.",
         );
     }
     const requestedRefs = approval.refs?.map(String) ?? [];
@@ -905,29 +919,73 @@ export function planAttentionExecution(rows, approval) {
                 receivedDateTime: row.receivedDateTime,
                 previewFingerprint: row.previewFingerprint,
             });
+        } else if (
+            row.attention === "TakeAction" &&
+            approval.approveUnsubscribes === true &&
+            isUnsubscribeCandidate(row)
+        ) {
+            const proposal = {
+                status: "Ready",
+                title: "Unsubscribe from this list",
+                notes:
+                    row.suggestedAction ||
+                    row.taskProposal?.notes ||
+                    `Unsubscribe from ${row.sender ?? row.subject}.`,
+            };
+            steps.push({
+                ref: row.ref,
+                id: row.resolvedMessageId ?? row.id,
+                conversationId: row.conversationId,
+                type: "Unsubscribe",
+                proposal,
+                subject: row.subject,
+                sender: row.sender,
+                receivedDateTime: row.receivedDateTime,
+                previewFingerprint: row.previewFingerprint,
+            });
         }
     }
     return { steps, excluded };
 }
 
 /**
+ * @param {ManifestRow} row
+ * @returns {boolean}
+ */
+export function isUnsubscribeCandidate(row) {
+    const text = [
+        row.suggestedAction,
+        row.taskProposal?.title,
+        row.taskProposal?.notes,
+        row.summary,
+        row.rationale,
+    ]
+        .filter(Boolean)
+        .join(" ");
+    return /unsubscribe|opt[- ]?out|optout|remove me from this list/i.test(text);
+}
+
+/**
  * Stable identity for a separately approved attention-action payload.
  *
- * @param {{approveDrafts?: boolean, approveTasks?: boolean, refs?: string[]}} approval
+ * @param {{approveDrafts?: boolean, approveTasks?: boolean, approveUnsubscribes?: boolean, refs?: string[]}} approval
  * @returns {string}
  */
 export function attentionApprovalKey(approval) {
     if (
         !approval ||
-        (approval.approveDrafts !== true && approval.approveTasks !== true)
+        (approval.approveDrafts !== true &&
+            approval.approveTasks !== true &&
+            approval.approveUnsubscribes !== true)
     ) {
         throw new Error(
-            "Attention execution requires approveDrafts or approveTasks set to true.",
+            "Attention execution requires approveDrafts, approveTasks, or approveUnsubscribes set to true.",
         );
     }
     return JSON.stringify({
         approveDrafts: approval.approveDrafts === true,
         approveTasks: approval.approveTasks === true,
+        approveUnsubscribes: approval.approveUnsubscribes === true,
         refs: [...(approval.refs ?? [])].map(String).sort(),
     });
 }

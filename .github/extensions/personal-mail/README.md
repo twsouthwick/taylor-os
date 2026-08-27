@@ -141,9 +141,24 @@ Reviews the oldest messages in a folder and produces an approvable plan.
   financial, medical, legal/tax, receipt, and active human-conversation mail.
   Invalid Moves, uncertain Deletes, and actionable Deletes are downgraded to
   **Keep** and highlighted for review.
+- Exact routine notices from Microsoft's account-protection sender use bounded
+  retention instead of being kept forever: single-use codes expire after 7
+  days; app-connection, app-notification sign-in, and new-sign-in notices after
+  30 days; and security-info-added notices after 90 days. Recent notices and
+  unrecognized security subjects remain protected for verification.
+- Recurring cleanup policies live in `email-cleanup-rules.mjs` as validated,
+  sender-bound rules. Exact sender/subject rules may enforce retention;
+  variable-subject rules are advisory and must still pass the normal protection,
+  attention, and confidence guards. Current rules also cover allowlisted
+  authentication codes, expired USPS delivery notices, Audible credit
+  summaries, and Premera feedback surveys.
 - Runs a dedicated **Draft Responses** phase for `Reply` items. It generates and
   validates grounded `Ready` or `NeedsInput` proposals but does not create or
   send Outlook messages.
+- Recognizes email-list unsubscribe notices as a distinct `TakeAction` pattern.
+  A later approval phase can invoke the mailbox's unsubscribe action only when the
+  message actually exposes that capability; otherwise it stays queued as
+  unsupported instead of guessing.
 - Returns a prioritized digest grouped by attention type, separate disposition /
   attention / priority counts, proposed responses, protected and low-confidence
   items, the `batchId`, and the `revision` to approve. Opaque mailbox IDs are
@@ -158,9 +173,10 @@ creation). The factory never sends mail.
 - **cleanup args:** `{ batchId, expectedRevision, approval: { approveAll: true, exclusions?: string[], overrides?: [{ ref, action, destinationPath? }] } }`
   - `exclusions` drop specific refs from execution; `overrides` change an item's
     action/destination before executing.
-- **attention args:** `{ batchId, expectedRevision, attentionApproval: { approveDrafts?: true, approveTasks?: true, refs?: string[] } }`
+- **attention args:** `{ batchId, expectedRevision, attentionApproval: { approveDrafts?: true, approveTasks?: true, approveUnsubscribes?: true, refs?: string[] } }`
   - Only `Ready` proposals selected by the approval are eligible.
   - `NeedsInput` proposals stay queued.
+  - Unsubscribe actions are included only when the message exposes a valid unsubscribe option and the mailbox provider supports the action.
 - Atomically records the approval (bound to `expectedRevision`) before any write;
   rejects stale, unapproved, or cross-mailbox requests.
 - Executes only **Move** and **Delete** — **Keep is never executable**. Personal
