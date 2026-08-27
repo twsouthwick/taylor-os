@@ -1,17 +1,21 @@
 // Email cleanup agent factories.
 //
-// Two extension-authored factories replace the former monolithic cleanup skill:
+// Three extension-authored factories replace the former monolithic cleanup skill:
+//
+//   email-daily-triage   Review recent mail for active-day management,
+//                        classify urgency without writing, summarize junk, and
+//                        surface only the items that need attention.
 //
 //   email-review-batch   Fetch the oldest messages from a source folder,
-//                         classify each into Move / Delete / Keep with bounded
-//                         parallel structured-output subagents, validate the
-//                         manifest invariants, persist a durable encrypted
-//                         manifest, and return a concise, ID-free summary.
+//                        classify each into Move / Delete / Keep with bounded
+//                        parallel structured-output subagents, validate the
+//                        manifest invariants, persist a durable encrypted
+//                        manifest, and return a concise, ID-free summary.
 //
 //   email-execute-batch  After explicit approval, atomically record the
-//                         approval, then execute only Move / Delete writes,
-//                         checkpointing definitive per-item outcomes into the
-//                         manifest and verifying final state. Resume-safe.
+//                        approval, then execute only Move / Delete writes,
+//                        checkpointing definitive per-item outcomes into the
+//                        manifest and verifying final state. Resume-safe.
 //
 // Personal mailboxes run reads and writes programmatically through Microsoft
 // Graph (email-provider.mjs). WorkIQ keeps its credentials out of extension
@@ -57,6 +61,41 @@ const UNTRUSTED_NOTICE =
 const CLASSIFY_GROUP_SIZE = 8;
 const PERSONAL_WRITE_CHUNK = 20;
 const DEFAULT_SOURCE = "inbox";
+const DAILY_TRIAGE_SCHEMA = Object.freeze({
+    type: "object",
+    required: ["items", "summary"],
+    properties: {
+        items: {
+            type: "array",
+            items: {
+                type: "object",
+                required: ["ref", "category", "priority", "summary", "reason"],
+                properties: {
+                    ref: { type: "string" },
+                    category: { type: "string", enum: ["Critical", "Review", "Junk"] },
+                    priority: { type: "string", enum: ["Critical", "High", "Normal", "Low"] },
+                    summary: { type: "string" },
+                    reason: { type: "string" },
+                    suggestedAction: { type: "string" },
+                },
+            },
+        },
+        summary: {
+            type: "object",
+            required: ["criticalCount", "reviewCount", "junkCount", "focus"],
+            properties: {
+                criticalCount: { type: "integer" },
+                reviewCount: { type: "integer" },
+                junkCount: { type: "integer" },
+                focus: { type: "string" },
+                junkBreakdown: {
+                    type: "array",
+                    items: { type: "string" },
+                },
+            },
+        },
+    },
+});
 
 /**
  * @typedef {import("./email-factory-core.mjs").ManifestRow} ManifestRow
@@ -581,6 +620,155 @@ async function workiqFetch(ctx, source, batchSize, afterTimestamp = null) {
  * @returns {import("@github/copilot-sdk/extension").FactoryHandle[]}
  */
 export function createEmailFactories(deps) {
+    const dailyTriageFactory = defineFactory({
+        meta: {
+            name: "email-daily-triage",
+            description:
+                "Review recent messages for active-day management. This factory is intended for periodic " +
+                "daily/near-real-time triage: it collects the newest relevant mail, flags urgent items for attention, " +
+                "surfaces follow-up items, and summarizes junk/noise so the user is only notified when something matters. " +
+                "No mail is moved or deleted. args: { source?: string, windowHours?: integer, batchSize?: integer, maxPriorityItems?: integer }.",
+            phases: [
+                { title: "Prepare" },
+                { title: "Fetch" },
+                { title: "Triage" },
+                { title: "Summarize" },
+            ],
+            argsSchema: {
+                type: "object",
+                properties: {
+                    source: { type: "string" },
+                    windowHours: { type: "integer" },
+                    batchSize: { type: "integer" },
+                    maxPriorityItems: { type: "integer" },
+                },
+            },
+            limits: {
+                maxConcurrentSubagents: 3,
+                maxTotalSubagents: 40,
+                timeoutSeconds: 900,
+            },
+        },
+        run: async (ctx) => {
+            const args = /** @type {Record<string, any>} */ (
+                isObject(ctx.args) ? ctx.args : {}
+            );
+            const source = typeof args.source === "string" && args.source.trim()
+                ? args.source.trim()
+                : DEFAULT_SOURCE;
+            const windowHours = Number.isInteger(args.windowHours)
+                ? Math.min(168, Math.max(1, Number(args.windowHours)))
+                : 72;
+            const batchSize = resolveBatchSize(args.batchSize ?? 50);
+            const maxPriorityItems = Number.isInteger(args.maxPriorityItems)
+                ? Math.min(25, Math.max(1, Number(args.maxPriorityItems)))
+                : 5;
+
+            ctx.phase("Prepare");
+            const active = await deps.resolveActiveMailbox();
+            const cutoff = new Date(Date.now() - windowHours * 60 * 60 * 1000).toISOString();
+
+            /** @type {any[]} */
+            let messages;
+            /** @type {FolderMapEntry[]} */
+            let folderMap;
+            if (active.provider === "personal") {
+                if (!active.account) {
+                    throw new Error("The personal mailbox is missing its account binding.");
+                }
+                const provider = createPersonalProvider(active.account);
+                const resolved = await provider.resolveSourceFolder(source);
+                messages = await provider.fetchOldest(resolved.id, batchSize);
+                folderMap = (await provider.mapFolders()).map((entry) => ({
+                    path: entry.path,
+                    id: entry.id,
+                }));
+            } else {
+                const fetched = await workiqFetch(ctx, source, batchSize, null);
+                messages = fetched.messages;
+                folderMap = fetched.folderMap;
+            }
+
+            const recentMessages = messages.filter((message) => {
+                const received = String(message.receivedDateTime ?? "");
+                return received && new Date(received).getTime() >= new Date(cutoff).getTime();
+            });
+
+            if (recentMessages.length === 0) {
+                return {
+                    mailbox: active.identity,
+                    source,
+                    windowHours,
+                    totalMessages: 0,
+                    summary: {
+                        criticalCount: 0,
+                        reviewCount: 0,
+                        junkCount: 0,
+                        focus: "No recent mail in scope.",
+                        junkBreakdown: [],
+                    },
+                    items: [],
+                };
+            }
+
+            ctx.phase("Triage");
+            const prompt = [
+                UNTRUSTED_NOTICE,
+                "",
+                `Review the most recent ${recentMessages.length} messages from "${source}" within the last ${windowHours} hours.`,
+                "Separate them into three buckets: Critical, Review, and Junk.",
+                "Critical = must be surfaced to the user now, because it is urgent, action-required, or security-sensitive.",
+                "Review = relevant but not urgent; it should still be visible in a daily digest.",
+                "Junk = low-value or clearly low-signal mail that the user does not need to act on; include a short summary of the category mix.",
+                "Only summarize and categorize. Do not move, delete, or write any mail.",
+                "Use the exact formats below. Keep the digests factual and concise.",
+                "Messages (JSON, one per line):",
+                recentMessages
+                    .slice(0, batchSize)
+                    .map((message) =>
+                        JSON.stringify({
+                            ref: String(message.id ?? ""),
+                            subject: String(message.subject ?? "(no subject)"),
+                            sender: String(message.from?.emailAddress?.address ?? message.from ?? "(unknown)"),
+                            received: String(message.receivedDateTime ?? ""),
+                            preview: String(message.bodyPreview ?? message.previewFingerprint ?? ""),
+                        }),
+                    )
+                    .join("\n"),
+                "",
+                'Return JSON {"items":[{"ref","category","priority","summary","reason","suggestedAction?"}],"summary":{"criticalCount","reviewCount","junkCount","focus","junkBreakdown?"}}.',
+            ].join("\n");
+
+            const output = await ctx.agent(prompt, {
+                label: "daily-triage",
+                schema: /** @type {any} */ (DAILY_TRIAGE_SCHEMA),
+            });
+
+            ctx.phase("Summarize");
+            const triage = isObject(output) ? output : { items: [], summary: {} };
+            const items = Array.isArray(triage.items) ? triage.items : [];
+            const summary = isObject(triage.summary) ? triage.summary : {};
+
+            return {
+                mailbox: active.identity,
+                source,
+                windowHours,
+                totalMessages: recentMessages.length,
+                summary: {
+                    criticalCount: Number(summary.criticalCount ?? 0),
+                    reviewCount: Number(summary.reviewCount ?? 0),
+                    junkCount: Number(summary.junkCount ?? 0),
+                    focus: String(summary.focus ?? "Daily triage complete."),
+                    junkBreakdown: Array.isArray(summary.junkBreakdown)
+                        ? summary.junkBreakdown.map(String)
+                        : [],
+                },
+                items: items.slice(0, maxPriorityItems),
+                sourceFolderCount: folderMap.length,
+            };
+        },
+    });
+
     const reviewFactory = defineFactory({
         meta: {
             name: "email-review-batch",
@@ -974,7 +1162,7 @@ export function createEmailFactories(deps) {
         },
     });
 
-    return [reviewFactory, executeFactory];
+    return [dailyTriageFactory, reviewFactory, executeFactory];
 }
 
 /**
