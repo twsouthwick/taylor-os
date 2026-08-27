@@ -127,9 +127,11 @@ and persist a durable encrypted manifest as the source of truth.
 
 Reviews the oldest messages in a folder and produces an approvable plan.
 
-- **args:** `{ source?: string, batchSize?: integer }`
+- **args:** `{ source?: string, batchSize?: integer, afterBatchId?: string }`
   - `source` — folder display name or ID; defaults to `Inbox`.
   - `batchSize` — `1`–`500`, default `100`.
+  - `afterBatchId` — continue strictly after that review manifest's final
+    timestamp so retained messages are not reviewed again.
 - Fetches oldest-first with no `$skip`, includes messages that collide on the
   boundary timestamp, dedupes exact IDs, and maps folders recursively.
 - Classifies every message into **Move / Delete / Keep** using bounded parallel
@@ -154,8 +156,10 @@ batches (analogous to `/mail confirm` for the manual tools).
 - Atomically records the approval (bound to `expectedRevision`) before any write;
   rejects stale, unapproved, or cross-mailbox requests.
 - Executes only **Move** and **Delete** — **Keep is never executable**. Personal
-  writes go directly through Graph, sequentially. WorkIQ writes run through
-  factory-owned agents in small sequential chunks with no concurrent mutations.
+  writes and final-state reads use Microsoft Graph JSON batches of up to 20
+  independent requests; moved messages are verified with the new IDs returned by
+  Graph. WorkIQ writes run through factory-owned agents in small sequential
+  chunks with no concurrent mutations.
 - Checkpoints each definitive per-item outcome into the manifest, reconciles
   ambiguous/stale writes before any retry, verifies final state, and reports
   `partial` / `failed` / `unresolved` outcomes honestly rather than assuming

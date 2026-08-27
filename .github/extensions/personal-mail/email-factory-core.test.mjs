@@ -91,6 +91,16 @@ test("buildReviewSet is oldest-first, dedupes exact IDs, and honors batch size",
     assert.equal(set.boundaryCollision, false);
 });
 
+test("buildReviewSet normalizes Graph sender objects to an address", () => {
+    const set = buildReviewSet(
+        messages(1, () => ({
+            from: { emailAddress: { name: "Sender", address: "sender@example.com" } },
+        })),
+        1,
+    );
+    assert.equal(set.rows[0].sender, "sender@example.com");
+});
+
 test("buildReviewSet drops duplicate exact IDs keeping the first occurrence", () => {
     const withDupes = [
         ...messages(2),
@@ -368,6 +378,7 @@ test("keep-only plan produces no execution steps", () => {
     const plan = planExecution(manifestRows, { approveAll: true }, folderMap);
     assert.equal(plan.steps.length, 0);
     assert.deepEqual(plan.keepRefs, ["m1", "m2"]);
+    assert.equal(plan.rows.every((row) => row.status === "skipped"), true);
 });
 
 test("pendingSteps and applyOutcome make resume idempotent", () => {
@@ -450,6 +461,15 @@ test("summarizeForConversation omits opaque IDs and reports groups/batch/revisio
     assert.equal(summary.counts.Move, 1);
     assert.equal(summary.counts.Keep, 1);
     assert.equal(summary.moveGroups[0].destination, "Archive");
+    assert.match(summary.summary, /Recommend moving 1, deleting 0, and keeping 1/);
+    assert.match(summary.summary, /No mailbox changes have been applied/);
+    assert.equal(summary.nextSteps.length, 3);
+    assert.equal(summary.executionRequest.factory, "email-execute-batch");
+    assert.deepEqual(summary.executionRequest.args, {
+        batchId: "batch-abc",
+        expectedRevision: 3,
+        approval: { approveAll: true },
+    });
 
     const serialized = JSON.stringify(summary);
     assert.equal(serialized.includes("id-1"), false);
@@ -471,7 +491,42 @@ test("summarizeExecution reports partial/failed/unresolved honestly", () => {
     assert.equal(summary.counts.success, 1);
     assert.equal(summary.counts.failed, 1);
     assert.equal(summary.counts.unresolved, 1);
+    assert.equal(summary.counts.pending, 0);
+    assert.equal(summary.counts.unverified, 3);
     assert.equal(summary.failed[0].ref, "m2");
     assert.equal(summary.failed[0].error, "boom");
     assert.equal(summary.unresolved[0].ref, "m3");
+    assert.match(summary.summary, /Email cleanup is incomplete/);
+    assert.deepEqual(summary.nextSteps, [
+        "Review the reported failures and unresolved items, then resume this batch.",
+    ]);
+});
+
+test("summarizeExecution does not treat retained mail as pending or unverified", () => {
+    const rows = /** @type {import("./email-factory-core.mjs").ManifestRow[]} */ (
+        /** @type {any} */ ([
+            {
+                ref: "m1",
+                action: "Move",
+                subject: "moved",
+                status: "success",
+                executable: true,
+                verificationStatus: "verified",
+                lastError: null,
+            },
+            {
+                ref: "m2",
+                action: "Keep",
+                subject: "retained",
+                status: "skipped",
+                executable: false,
+                verificationStatus: null,
+                lastError: null,
+            },
+        ])
+    );
+    const summary = summarizeExecution(rows);
+    assert.equal(summary.complete, true);
+    assert.equal(summary.counts.pending, 0);
+    assert.equal(summary.counts.unverified, 0);
 });
