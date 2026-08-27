@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
     mkdir,
     readFile,
@@ -19,6 +19,8 @@ const STATE_DIR = join(
 );
 const CONFIG_PATH = join(STATE_DIR, "config.json");
 const TOKEN_DIR = join(STATE_DIR, "tokens");
+const MANIFEST_DIR = join(STATE_DIR, "manifests");
+const MANIFEST_KEY_PATH = join(STATE_DIR, "manifest.key");
 const CONFIG_LOCK_PATH = join(STATE_DIR, "config.lock");
 const CONFIG_LOCK_OWNER_PATH = join(CONFIG_LOCK_PATH, "owner");
 const LOCK_TIMEOUT_MS = 10_000;
@@ -309,4 +311,76 @@ export function normalizeAlias(alias) {
     return alias.toLowerCase();
 }
 
+/** @type {Promise<Buffer>|null} */
+let manifestKeyPromise = null;
+
+/**
+ * Load, or lazily create, the 32-byte master key used to encrypt durable
+ * manifests. The key itself is protected at rest with Windows DPAPI for the
+ * current user (a single PowerShell invocation, cached in memory) so that
+ * manifest encryption can use fast in-process AES-GCM instead of spawning
+ * PowerShell once per message.
+ *
+ * @returns {Promise<Buffer>}
+ */
+export function loadManifestKey() {
+    if (!manifestKeyPromise) {
+        manifestKeyPromise = (async () => {
+            await ensureStateDirectories();
+            try {
+                const protectedKey = (
+                    await readFile(MANIFEST_KEY_PATH, "utf8")
+                ).trim();
+                const keyBase64 = await unprotect(protectedKey);
+                const key = Buffer.from(keyBase64, "base64");
+                if (key.length !== 32) {
+                    throw new Error("The manifest master key is corrupt.");
+                }
+                return key;
+            } catch (error) {
+                if (
+                    !(error && typeof error === "object" && "code" in error) ||
+                    /** @type {{code?: unknown}} */ (error).code !== "ENOENT"
+                ) {
+                    throw error;
+                }
+            }
+            return withConfigLock(async () => {
+                try {
+                    const protectedKey = (
+                        await readFile(MANIFEST_KEY_PATH, "utf8")
+                    ).trim();
+                    const keyBase64 = await unprotect(protectedKey);
+                    const key = Buffer.from(keyBase64, "base64");
+                    if (key.length !== 32) {
+                        throw new Error("The manifest master key is corrupt.");
+                    }
+                    return key;
+                } catch (error) {
+                    if (
+                        !(error && typeof error === "object" && "code" in error) ||
+                        /** @type {{code?: unknown}} */ (error).code !== "ENOENT"
+                    ) {
+                        throw error;
+                    }
+                }
+                const key = randomBytes(32);
+                const protectedKey = await protect(key.toString("base64"));
+                const temporaryPath = `${MANIFEST_KEY_PATH}.${randomUUID()}.tmp`;
+                await writeFile(temporaryPath, `${protectedKey}\n`, {
+                    encoding: "utf8",
+                    mode: 0o600,
+                });
+                await rename(temporaryPath, MANIFEST_KEY_PATH);
+                return key;
+            });
+        })().catch((error) => {
+            manifestKeyPromise = null;
+            throw error;
+        });
+    }
+    return manifestKeyPromise;
+}
+
 export const stateDirectory = STATE_DIR;
+export const manifestDirectory = MANIFEST_DIR;

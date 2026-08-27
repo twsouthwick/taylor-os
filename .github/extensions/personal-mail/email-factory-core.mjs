@@ -1,0 +1,798 @@
+// Pure, side-effect-free core logic shared by the email cleanup factories.
+//
+// Everything here is deterministic and independent of Microsoft Graph, WorkIQ,
+// the filesystem, and the factory runtime so it can be unit tested without a
+// live mailbox. The factories in email-factories.mjs supply the I/O and call
+// into these helpers for bounds, de-duplication, invariant checks, approval,
+// execution planning, and resume reconciliation.
+
+import { createHash } from "node:crypto";
+
+/**
+ * Manifest schema version. Bump when the persisted shape changes so a resume
+ * never replays an incompatible manifest.
+ */
+export const MANIFEST_VERSION = 1;
+
+/** Default review batch size when the caller does not specify one. */
+export const DEFAULT_BATCH_SIZE = 100;
+
+/** Smallest review batch size. */
+export const MIN_BATCH_SIZE = 1;
+
+/** Largest review batch size. */
+export const MAX_BATCH_SIZE = 500;
+
+/** Bucket recorded for every Delete row. Deletes go to Deleted Items. */
+export const DELETE_BUCKET = "DeletedItems";
+
+/** Terminal statuses that a resume must never re-execute. */
+export const RESOLVED_STATUSES = Object.freeze([
+    "success",
+    "already_resolved",
+    "skipped",
+]);
+
+/**
+ * Structural JSON schema (FactoryJsonSchema subset) for one classification
+ * subagent. The subagent classifies a small group of messages by their stable
+ * short reference, never by opaque mailbox ID.
+ *
+ * @type {Record<string, unknown>}
+ */
+export const CLASSIFICATION_SCHEMA = Object.freeze({
+    type: "object",
+    required: ["classifications"],
+    properties: {
+        classifications: {
+            type: "array",
+            items: {
+                type: "object",
+                required: ["ref", "action"],
+                properties: {
+                    ref: { type: "string" },
+                    action: { type: "string", enum: ["Move", "Delete", "Keep"] },
+                    destinationPath: { type: "string" },
+                    rationale: { type: "string" },
+                },
+            },
+        },
+    },
+});
+
+/**
+ * @typedef {Object} ReviewMessage
+ * @property {string} id Opaque mailbox identifier. Never surfaced to the model.
+ * @property {string} receivedDateTime ISO-8601 received timestamp.
+ * @property {string|null} [conversationId]
+ * @property {string|null} [subject]
+ * @property {string|null} [from]
+ * @property {string|null} [bodyPreview]
+ * @property {boolean|null} [hasAttachments]
+ * @property {boolean|null} [isRead]
+ * @property {string|null} [parentFolderId]
+ */
+
+/**
+ * @typedef {Object} ReviewRow
+ * @property {string} ref Stable short reference within the batch (e.g. "m1").
+ * @property {string} id Opaque mailbox identifier.
+ * @property {string} receivedDateTime
+ * @property {string|null} conversationId
+ * @property {string} subject
+ * @property {string|null} sender
+ * @property {boolean} hasAttachments
+ * @property {string} previewFingerprint
+ */
+
+/**
+ * @typedef {Object} ReviewSet
+ * @property {ReviewRow[]} rows Ordered oldest-first, de-duplicated by exact ID.
+ * @property {string|null} firstTimestamp
+ * @property {string|null} lastTimestamp
+ * @property {number} expectedCount
+ * @property {number} requested Batch size that was requested.
+ * @property {boolean} boundaryCollision Whether extra same-timestamp messages
+ *   were pulled in past the requested size to keep a timestamp intact.
+ */
+
+/**
+ * @typedef {Object} Classification
+ * @property {string} ref
+ * @property {"Move"|"Delete"|"Keep"} action
+ * @property {string} [destinationPath]
+ * @property {string} [rationale]
+ */
+
+/**
+ * @typedef {Object} FolderMapEntry
+ * @property {string} path Full display path, e.g. "Engagements/Contoso".
+ * @property {string} id Opaque folder identifier.
+ */
+
+/**
+ * Validate and normalize a requested batch size.
+ *
+ * @param {unknown} value
+ * @returns {number}
+ */
+export function resolveBatchSize(value) {
+    if (value === undefined || value === null || value === "") {
+        return DEFAULT_BATCH_SIZE;
+    }
+    const size = Number(value);
+    if (!Number.isInteger(size) || size < MIN_BATCH_SIZE || size > MAX_BATCH_SIZE) {
+        throw new Error(
+            `batchSize must be an integer between ${MIN_BATCH_SIZE} and ${MAX_BATCH_SIZE}.`,
+        );
+    }
+    return size;
+}
+
+/**
+ * Short, stable preview fingerprint used for disambiguation and reconciliation
+ * without persisting full untrusted body text.
+ *
+ * @param {string|null|undefined} preview
+ * @returns {string}
+ */
+export function previewFingerprint(preview) {
+    const normalized = String(preview ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 64);
+    return normalized;
+}
+
+/**
+ * Assemble the immutable review set from oldest-first pages.
+ *
+ * The caller passes messages already ordered by receivedDateTime ascending
+ * (concatenated pages, never using `$skip`). This:
+ *   - de-duplicates by exact message ID (keeping first occurrence),
+ *   - takes up to `batchSize` messages, but
+ *   - includes every message that shares the boundary (last kept) timestamp so
+ *     a timestamp is never split across batches.
+ *
+ * @param {ReviewMessage[]} messages Oldest-first, may contain duplicates.
+ * @param {number} batchSize
+ * @returns {ReviewSet}
+ */
+export function buildReviewSet(messages, batchSize) {
+    const size = resolveBatchSize(batchSize);
+    /** @type {ReviewRow[]} */
+    const rows = [];
+    const seen = new Set();
+    let boundaryTimestamp = null;
+    let boundaryCollision = false;
+    let previousTimestamp = null;
+
+    for (const message of messages) {
+        const id = String(message.id ?? "");
+        if (!id || seen.has(id)) {
+            continue;
+        }
+        const receivedDateTime = String(message.receivedDateTime ?? "");
+        if (!receivedDateTime) {
+            throw new Error(`Message "${id}" is missing receivedDateTime.`);
+        }
+        if (previousTimestamp && receivedDateTime < previousTimestamp) {
+            throw new Error("Review messages must be ordered oldest-first.");
+        }
+        previousTimestamp = receivedDateTime;
+
+        if (rows.length >= size) {
+            // Past the requested size: only keep messages that share the exact
+            // boundary timestamp so a timestamp is not split between batches.
+            if (receivedDateTime !== boundaryTimestamp) {
+                break;
+            }
+            boundaryCollision = true;
+        }
+
+        seen.add(id);
+        rows.push({
+            ref: `m${rows.length + 1}`,
+            id,
+            receivedDateTime,
+            conversationId: message.conversationId ?? null,
+            subject: message.subject ?? "(no subject)",
+            sender: message.from ?? null,
+            hasAttachments: Boolean(message.hasAttachments),
+            previewFingerprint: previewFingerprint(message.bodyPreview),
+        });
+        boundaryTimestamp = receivedDateTime;
+    }
+
+    return {
+        rows,
+        firstTimestamp: rows.length ? rows[0].receivedDateTime : null,
+        lastTimestamp: rows.length ? rows[rows.length - 1].receivedDateTime : null,
+        expectedCount: rows.length,
+        requested: size,
+        boundaryCollision,
+    };
+}
+
+/**
+ * Resolve a full display path to exactly one folder ID.
+ *
+ * @param {FolderMapEntry[]} folderMap
+ * @param {string} path
+ * @returns {string}
+ */
+function resolveFolderId(folderMap, path) {
+    const normalized = String(path ?? "").trim();
+    if (!normalized) {
+        throw new Error("A Move destination requires a folder path.");
+    }
+    const matches = folderMap.filter((entry) => entry.path === normalized);
+    if (matches.length === 0) {
+        throw new Error(`Destination folder "${normalized}" is not in the folder map.`);
+    }
+    if (matches.length > 1) {
+        throw new Error(
+            `Destination folder path "${normalized}" is ambiguous; it maps to multiple folders.`,
+        );
+    }
+    return matches[0].id;
+}
+
+/**
+ * @typedef {Object} ManifestRow
+ * @property {string} ref
+ * @property {string} id
+ * @property {string|null} conversationId
+ * @property {string} subject
+ * @property {string|null} sender
+ * @property {string} receivedDateTime
+ * @property {boolean} hasAttachments
+ * @property {string} previewFingerprint
+ * @property {"Move"|"Delete"|"Keep"} action
+ * @property {string|null} destinationPath
+ * @property {string|null} destinationId
+ * @property {string|null} deletionBucket
+ * @property {string|null} rationale
+ * @property {string} status
+ * @property {number} attempts
+ * @property {string|null} lastError
+ * @property {string|null} completedAt
+ * @property {string|null} resolvedMessageId
+ * @property {boolean} executable
+ * @property {string|null} verificationStatus
+ * @property {string|null} verificationError
+ * @property {string|null} verifiedAt
+ */
+
+/**
+ * Validate classification against the immutable review set and produce manifest
+ * rows. Throws when any invariant is violated.
+ *
+ * Invariants enforced:
+ *   - Every review row has exactly one classification; none missing, none extra.
+ *   - Exact message IDs are unique within the batch.
+ *   - Move rows resolve to exactly one destination folder ID.
+ *   - Delete rows carry the deletion bucket and no destination.
+ *   - Keep rows are never executable.
+ *   - Move + Delete + Keep equals the review-set size.
+ *
+ * @param {ReviewRow[]} reviewRows
+ * @param {Classification[]} classifications
+ * @param {FolderMapEntry[]} folderMap
+ * @returns {ManifestRow[]}
+ */
+export function buildManifestRows(reviewRows, classifications, folderMap) {
+    const byRef = new Map();
+    for (const classification of classifications) {
+        const ref = String(classification.ref ?? "");
+        if (!ref) {
+            throw new Error("A classification is missing its ref.");
+        }
+        if (byRef.has(ref)) {
+            throw new Error(`Duplicate classification for ref "${ref}".`);
+        }
+        byRef.set(ref, classification);
+    }
+
+    const reviewRefs = new Set(reviewRows.map((row) => row.ref));
+    for (const ref of byRef.keys()) {
+        if (!reviewRefs.has(ref)) {
+            throw new Error(`Classification references unknown ref "${ref}".`);
+        }
+    }
+
+    const seenIds = new Set();
+    /** @type {ManifestRow[]} */
+    const rows = [];
+    let move = 0;
+    let del = 0;
+    let keep = 0;
+
+    for (const row of reviewRows) {
+        if (seenIds.has(row.id)) {
+            throw new Error(`Duplicate exact message ID within the batch: ref "${row.ref}".`);
+        }
+        seenIds.add(row.id);
+
+        const classification = byRef.get(row.ref);
+        if (!classification) {
+            throw new Error(`Review row "${row.ref}" has no classification.`);
+        }
+        const action = classification.action;
+
+        let destinationPath = null;
+        let destinationId = null;
+        let deletionBucket = null;
+        let executable = false;
+
+        if (action === "Move") {
+            destinationPath = String(classification.destinationPath ?? "").trim();
+            destinationId = resolveFolderId(folderMap, destinationPath);
+            executable = true;
+            move += 1;
+        } else if (action === "Delete") {
+            if (classification.destinationPath) {
+                throw new Error(`Delete row "${row.ref}" must not carry a destination.`);
+            }
+            deletionBucket = DELETE_BUCKET;
+            executable = true;
+            del += 1;
+        } else if (action === "Keep") {
+            keep += 1;
+        } else {
+            throw new Error(`Unknown action "${action}" for ref "${row.ref}".`);
+        }
+
+        rows.push({
+            ref: row.ref,
+            id: row.id,
+            conversationId: row.conversationId,
+            subject: row.subject,
+            sender: row.sender,
+            receivedDateTime: row.receivedDateTime,
+            hasAttachments: row.hasAttachments,
+            previewFingerprint: row.previewFingerprint,
+            action,
+            destinationPath,
+            destinationId,
+            deletionBucket,
+            rationale: classification.rationale ?? null,
+            status: "pending",
+            attempts: 0,
+            lastError: null,
+            completedAt: null,
+            resolvedMessageId: null,
+            executable,
+            verificationStatus: null,
+            verificationError: null,
+            verifiedAt: null,
+        });
+    }
+
+    if (rows.length !== reviewRows.length) {
+        throw new Error("Every reviewed message must have exactly one manifest row.");
+    }
+    if (move + del + keep !== reviewRows.length) {
+        throw new Error("Move + Delete + Keep must equal the review-set size.");
+    }
+
+    return rows;
+}
+
+/**
+ * @typedef {Object} MailboxIdentity
+ * @property {"personal"|"workiq"} provider
+ * @property {string} alias
+ * @property {string|null} [accountId]
+ * @property {string|null} [address]
+ */
+
+/**
+ * Assert two mailbox identities refer to the same provider and account, as
+ * strongly as the provider exposes. Personal mailboxes bind to the immutable
+ * Microsoft account ID; WorkIQ binds to the provider and alias because its
+ * account identity is not available to extension code.
+ *
+ * @param {MailboxIdentity} manifestMailbox
+ * @param {MailboxIdentity} current
+ * @returns {void}
+ */
+export function assertMailboxMatch(manifestMailbox, current) {
+    if (manifestMailbox.provider !== current.provider) {
+        throw new Error(
+            `This batch belongs to the ${manifestMailbox.provider} mailbox but the ${current.provider} mailbox is selected.`,
+        );
+    }
+    if (manifestMailbox.provider === "personal") {
+        if (
+            manifestMailbox.accountId &&
+            manifestMailbox.accountId !== current.accountId
+        ) {
+            throw new Error(
+                "This batch belongs to a different Microsoft account than the selected mailbox.",
+            );
+        }
+    }
+    if (manifestMailbox.alias !== current.alias) {
+        throw new Error(
+            `This batch belongs to mailbox "${manifestMailbox.alias}" but "${current.alias}" is selected.`,
+        );
+    }
+}
+
+/**
+ * @typedef {Object} ApprovalPayload
+ * @property {boolean} [approveAll] Approve every Move/Delete row not excluded.
+ * @property {string[]} [exclusions] Refs to skip (never executed).
+ * @property {Array<{ref: string, action: "Move"|"Delete"|"Keep", destinationPath?: string}>} [overrides]
+ *   Per-ref action/destination overrides applied before planning.
+ */
+
+/**
+ * @typedef {Object} ExecutionStep
+ * @property {string} ref
+ * @property {string} id
+ * @property {"Move"|"Delete"} action
+ * @property {string|null} destinationId
+ * @property {string|null} destinationPath
+ * @property {string} subject
+ * @property {string|null} sender
+ * @property {string} receivedDateTime
+ * @property {string} previewFingerprint
+ */
+
+/**
+ * @typedef {Object} ExecutionPlan
+ * @property {ExecutionStep[]} steps Ordered Move/Delete steps. Never Keep.
+ * @property {string[]} excludedRefs
+ * @property {string[]} keepRefs
+ * @property {ManifestRow[]} rows Rows with overrides/exclusions applied.
+ */
+
+/**
+ * Apply an approval payload to manifest rows and produce a deterministic,
+ * sequential execution plan of Move/Delete steps. Keep rows are never included.
+ *
+ * @param {ManifestRow[]} rows
+ * @param {ApprovalPayload} approval
+ * @param {FolderMapEntry[]} folderMap
+ * @returns {ExecutionPlan}
+ */
+export function planExecution(rows, approval, folderMap) {
+    if (!approval || approval.approveAll !== true) {
+        throw new Error(
+            "Execution requires an explicit approval payload with approveAll set to true.",
+        );
+    }
+    const exclusionValues = (approval.exclusions ?? []).map(String);
+    const overrideValues = approval.overrides ?? [];
+    const exclusions = new Set(exclusionValues);
+    const overrides = new Map(
+        overrideValues.map((override) => [String(override.ref), override]),
+    );
+    if (exclusions.size !== exclusionValues.length) {
+        throw new Error("Approval exclusions must not contain duplicate refs.");
+    }
+    if (overrides.size !== overrideValues.length) {
+        throw new Error("Approval overrides must not contain duplicate refs.");
+    }
+
+    const knownRefs = new Set(rows.map((row) => row.ref));
+    for (const ref of exclusions) {
+        if (!knownRefs.has(ref)) {
+            throw new Error(`Approval excludes unknown ref "${ref}".`);
+        }
+    }
+    for (const ref of overrides.keys()) {
+        if (!knownRefs.has(ref)) {
+            throw new Error(`Approval overrides unknown ref "${ref}".`);
+        }
+    }
+
+    /** @type {ManifestRow[]} */
+    const resolvedRows = [];
+    /** @type {ExecutionStep[]} */
+    const steps = [];
+    const excludedRefs = [];
+    const keepRefs = [];
+
+    for (const source of rows) {
+        const row = { ...source };
+        const override = overrides.get(row.ref);
+        if (override) {
+            row.action = override.action;
+            if (override.action === "Move") {
+                row.destinationPath = String(override.destinationPath ?? "").trim();
+                row.destinationId = resolveFolderId(folderMap, row.destinationPath);
+                row.deletionBucket = null;
+                row.executable = true;
+            } else if (override.action === "Delete") {
+                row.destinationPath = null;
+                row.destinationId = null;
+                row.deletionBucket = DELETE_BUCKET;
+                row.executable = true;
+            } else {
+                row.destinationPath = null;
+                row.destinationId = null;
+                row.deletionBucket = null;
+                row.executable = false;
+            }
+        }
+
+        if (exclusions.has(row.ref)) {
+            row.status = "skipped";
+            row.executable = false;
+            excludedRefs.push(row.ref);
+            resolvedRows.push(row);
+            continue;
+        }
+
+        if (row.action === "Keep") {
+            keepRefs.push(row.ref);
+            resolvedRows.push(row);
+            continue;
+        }
+
+        // Move or Delete row that is not excluded: queue it for execution.
+        steps.push({
+            ref: row.ref,
+            id: row.id,
+            action: row.action,
+            destinationId: row.destinationId,
+            destinationPath: row.destinationPath,
+            subject: row.subject,
+            sender: row.sender,
+            receivedDateTime: row.receivedDateTime,
+            previewFingerprint: row.previewFingerprint,
+        });
+        resolvedRows.push(row);
+    }
+
+    return { steps, excludedRefs, keepRefs, rows: resolvedRows };
+}
+
+/**
+ * Produce a stable key for the exact approval payload recorded on a manifest.
+ * Array order is not semantically meaningful, so refs are sorted before
+ * serialization. A resumed execution must present this same key.
+ *
+ * @param {ApprovalPayload} approval
+ * @returns {string}
+ */
+export function approvalKey(approval) {
+    if (!approval || approval.approveAll !== true) {
+        throw new Error(
+            "Execution requires an explicit approval payload with approveAll set to true.",
+        );
+    }
+    const exclusions = [...(approval.exclusions ?? [])].map(String).sort();
+    const overrides = [...(approval.overrides ?? [])]
+        .map((override) => ({
+            ref: String(override.ref),
+            action: override.action,
+            destinationPath:
+                override.action === "Move"
+                    ? String(override.destinationPath ?? "").trim()
+                    : null,
+        }))
+        .sort((left, right) => left.ref.localeCompare(right.ref));
+    return JSON.stringify({ approveAll: true, exclusions, overrides });
+}
+
+/** Largest number of WorkIQ mutations handled by one sequential subagent. */
+export const WORKIQ_WRITE_CHUNK = 20;
+
+/**
+ * Partition execution steps into ordered, fixed-size chunks for WorkIQ writes.
+ * The chunks are processed one at a time (never concurrently) to avoid
+ * overlapping mailbox mutations; the order returned here defines that sequence.
+ *
+ * @param {ExecutionStep[]} steps
+ * @param {number} [size]
+ * @returns {ExecutionStep[][]}
+ */
+export function planWorkiqChunks(steps, size = WORKIQ_WRITE_CHUNK) {
+    const width = Number.isInteger(size) && size > 0 ? size : WORKIQ_WRITE_CHUNK;
+    /** @type {ExecutionStep[][]} */
+    const chunks = [];
+    for (let index = 0; index < steps.length; index += width) {
+        chunks.push(steps.slice(index, index + width));
+    }
+
+    return chunks;
+}
+
+/**
+ * Stable journal identity for the exact WorkIQ refs in one execution chunk.
+ * It must not depend on the chunk's position because the pending list shrinks
+ * after checkpoints and is rebuilt during resume.
+ *
+ * @param {ExecutionStep[]} steps
+ * @returns {string}
+ */
+export function workiqChunkJournalKey(steps) {
+    const digest = createHash("sha256")
+        .update(steps.map((step) => step.ref).join("\0"))
+        .digest("hex")
+        .slice(0, 16);
+    return `exec-workiq-chunk-${digest}-v2`;
+}
+
+/**
+ * Whether a row is in a terminal state that a resume must not re-execute.
+ *
+ * @param {ManifestRow} row
+ * @returns {boolean}
+ */
+export function isRowResolved(row) {
+    return RESOLVED_STATUSES.includes(row.status);
+}
+
+/**
+ * Select the execution steps that still need work on a fresh or resumed run.
+ * A step is skipped when its manifest row is already resolved.
+ *
+ * @param {ExecutionStep[]} steps
+ * @param {ManifestRow[]} rows
+ * @returns {ExecutionStep[]}
+ */
+export function pendingSteps(steps, rows) {
+    const byRef = new Map(rows.map((row) => [row.ref, row]));
+    return steps.filter((step) => {
+        const row = byRef.get(step.ref);
+        return row ? !isRowResolved(row) : true;
+    });
+}
+
+/**
+ * Merge a definitive per-item outcome into a row, returning a new row. Used to
+ * checkpoint outcomes into the manifest after each write.
+ *
+ * @param {ManifestRow} row
+ * @param {{status: string, error?: string|null, resolvedMessageId?: string|null, completedAt?: string}} outcome
+ * @returns {ManifestRow}
+ */
+export function applyOutcome(row, outcome) {
+    return {
+        ...row,
+        status: outcome.status,
+        attempts: row.attempts + 1,
+        lastError: outcome.error ?? null,
+        resolvedMessageId: outcome.resolvedMessageId ?? row.resolvedMessageId ?? null,
+        completedAt: outcome.completedAt ?? new Date().toISOString(),
+    };
+}
+
+/**
+ * Record a post-write verification without changing execution attempts.
+ *
+ * @param {ManifestRow} row
+ * @param {{status: "verified"|"unresolved", error?: string|null}} verification
+ * @returns {ManifestRow & {verificationStatus: string, verificationError: string|null, verifiedAt: string}}
+ */
+export function applyVerification(row, verification) {
+    return {
+        ...row,
+        verificationStatus: verification.status,
+        verificationError: verification.error ?? null,
+        verifiedAt: new Date().toISOString(),
+    };
+}
+
+/**
+ * Summarize a manifest for the conversation. Deliberately excludes opaque
+ * mailbox and folder IDs; the durable manifest on disk is the source of truth.
+ *
+ * @param {any} manifest
+ * @returns {any}
+ */
+export function summarizeForConversation(manifest) {
+    /** @type {ManifestRow[]} */
+    const rows = manifest.rows ?? [];
+    const byAction = { Move: 0, Delete: 0, Keep: 0 };
+    /** @type {Map<string, {destination: string, count: number, sampleRefs: string[]}>} */
+    const groups = new Map();
+    const moves = [];
+    const deletes = [];
+    const keeps = [];
+
+    for (const row of rows) {
+        byAction[row.action] = (byAction[row.action] ?? 0) + 1;
+        const brief = {
+            ref: row.ref,
+            subject: row.subject,
+            sender: row.sender,
+            received: row.receivedDateTime,
+        };
+        if (row.action === "Move") {
+            const key = row.destinationPath ?? "(unspecified)";
+            const group = groups.get(key) ?? {
+                destination: key,
+                count: 0,
+                sampleRefs: [],
+            };
+            group.count += 1;
+            if (group.sampleRefs.length < 5) {
+                group.sampleRefs.push(row.ref);
+            }
+            groups.set(key, group);
+            moves.push({ ...brief, destinationPath: key });
+        } else if (row.action === "Delete") {
+            deletes.push(brief);
+        } else {
+            keeps.push(brief);
+        }
+    }
+
+    return {
+        batchId: manifest.batchId,
+        revision: manifest.revision,
+        mailbox: { provider: manifest.mailbox?.provider, alias: manifest.mailbox?.alias },
+        source: manifest.source?.folderDisplay ?? null,
+        dateRange: {
+            first: manifest.boundary?.firstTimestamp ?? null,
+            last: manifest.boundary?.lastTimestamp ?? null,
+        },
+        reviewed: rows.length,
+        counts: byAction,
+        moveGroups: [...groups.values()],
+        moves,
+        deletes,
+        keptCount: keeps.length,
+        uncertain: keeps.slice(0, 10),
+        approval: `Run the email-execute-batch factory with batchId "${manifest.batchId}" and expectedRevision ${manifest.revision} to apply this plan.`,
+    };
+}
+
+/**
+ * Summarize execution outcomes honestly, separating success, already-resolved,
+ * failed, and unresolved rows.
+ *
+ * @param {ManifestRow[]} rows
+ * @returns {any}
+ */
+export function summarizeExecution(rows) {
+    /** @type {Record<string, Array<Record<string, unknown>>>} */
+    const buckets = {
+        success: [],
+        already_resolved: [],
+        failed: [],
+        unresolved: [],
+        skipped: [],
+        pending: [],
+    };
+    for (const row of rows) {
+        const bucket = buckets[row.status] ?? (buckets[row.status] = []);
+        bucket.push({
+            ref: row.ref,
+            action: row.action,
+            subject: row.subject,
+            error: row.lastError ?? undefined,
+        });
+    }
+    const executed = rows.filter((row) => row.executable);
+    const done = executed.filter((row) => isRowResolved(row)).length;
+    const unverified = rows
+        .filter((row) => row.verificationStatus !== "verified")
+        .map((row) => ({
+            ref: row.ref,
+            action: row.action,
+            subject: row.subject,
+            error: row.verificationError ?? "Final mailbox state was not verified.",
+        }));
+    return {
+        complete: done === executed.length && unverified.length === 0,
+        counts: {
+            success: buckets.success.length,
+            already_resolved: buckets.already_resolved.length,
+            failed: buckets.failed.length,
+            unresolved: buckets.unresolved.length,
+            skipped: buckets.skipped.length,
+            pending: buckets.pending.length,
+            unverified: unverified.length,
+        },
+        failed: buckets.failed,
+        unresolved: buckets.unresolved,
+        unverified,
+    };
+}

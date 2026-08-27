@@ -17,6 +17,8 @@ import {
 import { createCursorCodec } from "./pagination.mjs";
 import {
     loadConfig,
+    loadManifestKey,
+    manifestDirectory,
     normalizeAlias,
     removeLegacyToken,
     removeToken,
@@ -24,6 +26,8 @@ import {
     stateDirectory,
     withConfigLock,
 } from "./storage.mjs";
+import { createManifestStore } from "./manifest-store.mjs";
+import { createEmailFactories } from "./email-factories.mjs";
 
 const MESSAGE_SELECT =
     "id,conversationId,subject,from,receivedDateTime,isRead,importance,bodyPreview,parentFolderId,hasAttachments";
@@ -32,6 +36,7 @@ const MAIL_SECURITY_NOTICE =
 const MAX_RESULTS = 50;
 const MAX_BATCH_ITEMS = 100;
 const WORKIQ_ALIAS = "workiq";
+/** @type {any} */
 let selectedMailbox = null;
 let session;
 const pagination = createCursorCodec();
@@ -96,6 +101,44 @@ async function requireSelectedAccount() {
     }
     return account;
 }
+
+/**
+ * Resolve the mailbox the factories should operate on, derived from the same
+ * explicit `/mailbox use` selection that the manual tools honor. The returned
+ * identity is bound as strongly as the provider allows: personal mailboxes are
+ * pinned to their immutable account id (re-validated here), while WorkIQ is
+ * bound to the reserved alias because its credentials never reach this code.
+ *
+ * @returns {Promise<import("./email-factories.mjs").ActiveMailbox>}
+ */
+async function resolveActiveMailbox() {
+    const current = /** @type {any} */ (selectedMailbox);
+    if (!current) {
+        throw new Error("Select a mailbox with /mailbox use <alias> first.");
+    }
+    if (current.provider === "workiq") {
+        return {
+            provider: "workiq",
+            identity: { provider: "workiq", alias: WORKIQ_ALIAS },
+        };
+    }
+    const account = await requireSelectedAccount();
+    return {
+        provider: "personal",
+        identity: {
+            provider: "personal",
+            alias: account.alias,
+            accountId: account.id,
+            address: account.address ?? null,
+        },
+        account,
+    };
+}
+
+const manifestStore = createManifestStore({
+    directory: manifestDirectory,
+    keyProvider: loadManifestKey,
+});
 
 function boundedTop(value) {
     const top = Number(value ?? 20);
@@ -1137,4 +1180,5 @@ session = await joinSession({
             handler: handleMailCommand,
         },
     ],
+    factories: createEmailFactories({ resolveActiveMailbox, manifestStore }),
 });

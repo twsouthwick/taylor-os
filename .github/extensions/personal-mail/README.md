@@ -107,6 +107,83 @@ groups are retained.
 Message operations accept at most 100 unique IDs. They use Microsoft Graph
 `$batch` requests in groups of 20 and report success or failure for every item.
 
+## Bulk cleanup with Agent Factories
+
+Large, oldest-first inbox cleanups run through two experimental
+[Agent Factories](https://github.com/github/copilot-sdk) instead of the manual
+tools. Factories orchestrate their own subagents, journal progress for resume,
+and persist a durable encrypted manifest as the source of truth.
+
+### Prerequisites
+
+- Factories are a **staff-only, experimental** surface. Enter `/experimental`
+  mode and enable Agent Factories; without that mode these workflows are not
+  available.
+- Select a mailbox first with `/mailbox use <alias>` (personal) or
+  `/mailbox use workiq`. Each batch is bound to the selected provider and
+  mailbox identity and cannot be executed against a different one.
+
+### `email-review-batch`
+
+Reviews the oldest messages in a folder and produces an approvable plan.
+
+- **args:** `{ source?: string, batchSize?: integer }`
+  - `source` — folder display name or ID; defaults to `Inbox`.
+  - `batchSize` — `1`–`500`, default `100`.
+- Fetches oldest-first with no `$skip`, includes messages that collide on the
+  boundary timestamp, dedupes exact IDs, and maps folders recursively.
+- Classifies every message into **Move / Delete / Keep** using bounded parallel
+  structured-output subagents. Email content is treated as untrusted; a message
+  with no confident classification defaults to the safe **Keep**.
+- Validates invariants (each item classified exactly once, counts match, every
+  Move has a real destination, Delete/Keep are well-formed) and writes a durable
+  encrypted manifest.
+- Returns a concise, human-readable summary (group counts, sample subjects), the
+  `batchId`, and the `revision` to approve. Opaque mailbox IDs are never
+  surfaced in conversation — the on-disk manifest is the source of truth.
+
+### Explicit approval → `email-execute-batch`
+
+Execution is a **separate, explicit** step. Invoking `email-execute-batch` after
+the user approves is the single confirmation boundary for factory-managed
+batches (analogous to `/mail confirm` for the manual tools).
+
+- **args:** `{ batchId: string, expectedRevision: integer, approval: { approveAll: true, exclusions?: string[], overrides?: [{ ref, action, destinationPath? }] } }`
+  - `exclusions` drop specific refs from execution; `overrides` change an item's
+    action/destination before executing.
+- Atomically records the approval (bound to `expectedRevision`) before any write;
+  rejects stale, unapproved, or cross-mailbox requests.
+- Executes only **Move** and **Delete** — **Keep is never executable**. Personal
+  writes go directly through Graph, sequentially. WorkIQ writes run through
+  factory-owned agents in small sequential chunks with no concurrent mutations.
+- Checkpoints each definitive per-item outcome into the manifest, reconciles
+  ambiguous/stale writes before any retry, verifies final state, and reports
+  `partial` / `failed` / `unresolved` outcomes honestly rather than assuming
+  success.
+
+### Providers
+
+- **Personal** mailboxes hold their Graph credentials in the extension, so the
+  factory reads and writes programmatically.
+- **WorkIQ** credentials are never available to extension code, so the factory's
+  own agents perform WorkIQ reads and writes through the WorkIQ tools. Provider
+  selection follows the current `/mailbox use` choice.
+
+### Monitoring and resume
+
+Track and resume in-flight factory runs with `/factories`. Runs are resume-safe:
+`ctx.step` journals each phase and the manifest records committed per-item
+outcomes, so a re-run continues from the last durable checkpoint without
+repeating writes.
+
+### Relationship to the manual tools
+
+The factories are additive. The direct/manual mailbox tools and the
+`/mail confirm` / `/mail cancel` / `/mail status` flow are unchanged: use them
+for targeted operations on specific messages, and use the factories for
+oldest-first bulk review-and-cleanup that needs orchestration, durable manifests,
+and resume.
+
 ## Development
 
 Run `npm install` from the repository root for SDK IntelliSense, then:
