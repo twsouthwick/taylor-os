@@ -123,6 +123,7 @@ export async function fetchOldest(
             if (boundaryTimestamp && received !== boundaryTimestamp) {
                 return messages;
             }
+
             seen.add(id);
             messages.push(message);
             if (messages.length === minCount) {
@@ -132,6 +133,59 @@ export async function fetchOldest(
         next = normalizeNextLink(body["@odata.nextLink"]);
     }
     return messages;
+}
+
+/**
+ * Fetch bounded source context for response drafting. Full message bodies are
+ * never persisted by the factory; they are supplied only to drafting agents.
+ *
+ * @param {PersonalAccount} account
+ * @param {string[]} messageIds
+ * @returns {Promise<Map<string, Record<string, any>>>}
+ */
+export async function fetchMessageContexts(account, messageIds) {
+    const contexts = new Map();
+    for (let offset = 0; offset < messageIds.length; offset += GRAPH_BATCH_SIZE) {
+        const group = messageIds.slice(offset, offset + GRAPH_BATCH_SIZE);
+        const responses = await graphBatchWithRetry(
+            account,
+            group.map((id, index) => ({
+                id: String(index),
+                method: "GET",
+                url:
+                    `/me/messages/${encodeURIComponent(id)}` +
+                    "?$select=id,conversationId,subject,from,toRecipients,ccRecipients,body,bodyPreview",
+            })),
+        );
+        for (const response of responses) {
+            const id = group[Number(response.id)];
+            if (
+                !id ||
+                response.outcome === "unknown" ||
+                response.status < 200 ||
+                response.status >= 300
+            ) {
+                continue;
+            }
+            const message = response.body ?? {};
+            contexts.set(id, {
+                subject: message.subject ?? "(no subject)",
+                from: message.from?.emailAddress ?? null,
+                toRecipients: (message.toRecipients ?? []).map(
+                    (/** @type {any} */ recipient) => recipient.emailAddress,
+                ),
+                ccRecipients: (message.ccRecipients ?? []).map(
+                    (/** @type {any} */ recipient) => recipient.emailAddress,
+                ),
+                bodyType: message.body?.contentType ?? null,
+                body: String(message.body?.content ?? message.bodyPreview ?? "").slice(
+                    0,
+                    12_000,
+                ),
+            });
+        }
+    }
+    return contexts;
 }
 
 /**
@@ -400,6 +454,8 @@ export function createPersonalProvider(account) {
          */
         fetchOldest: (folderId, minCount, afterTimestamp = null) =>
             fetchOldest(account, folderId, minCount, 50, afterTimestamp),
+        /** @param {string[]} messageIds */
+        fetchContexts: (messageIds) => fetchMessageContexts(account, messageIds),
         /** @param {string} folder */
         resolveSourceFolder: (folder) => resolveSourceFolder(account, folder),
         /**
