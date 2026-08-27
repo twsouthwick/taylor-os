@@ -308,6 +308,78 @@ test("buildManifestRows protects sensitive, actionable, and uncertain mail from 
     assert.equal(manifestRows[1].attentionStatus, "pending");
 });
 
+test("buildManifestRows expires only allowlisted routine Microsoft security notices", () => {
+    const { rows } = buildReviewSet(
+        messages(3, (index) => ({
+            receivedDateTime:
+                index === 0
+                    ? "2026-01-01T00:00:00Z"
+                    : `2026-08-${String(19 + index).padStart(2, "0")}T00:00:00Z`,
+            subject:
+                index === 2
+                    ? "Microsoft account password changed"
+                    : "New app(s) connected to your Microsoft account",
+            from: "account-security-noreply@accountprotection.microsoft.com",
+        })),
+        3,
+    );
+    const manifestRows = buildManifestRows(
+        rows,
+        classify(
+            rows.map((row) => ({
+                ref: row.ref,
+                action: "Keep",
+                attention: "Verify",
+                priority: "High",
+                protection: "SecurityAccount",
+            })),
+        ),
+        folderMap,
+        { reviewedAt: "2026-08-27T00:00:00Z" },
+    );
+
+    assert.deepEqual(
+        manifestRows.map((row) => ({
+            action: row.action,
+            attention: row.attention,
+            priority: row.priority,
+            protection: row.protection,
+            confidence: row.confidence,
+            cleanupRuleId: row.cleanupRuleId,
+            cleanupRuleState: row.cleanupRuleState,
+        })),
+        [
+            {
+                action: "Delete",
+                attention: "None",
+                priority: "Low",
+                protection: "None",
+                confidence: "High",
+                cleanupRuleId: "microsoft-app-access-notice",
+                cleanupRuleState: "expired",
+            },
+            {
+                action: "Keep",
+                attention: "Verify",
+                priority: "High",
+                protection: "SecurityAccount",
+                confidence: "High",
+                cleanupRuleId: "microsoft-app-access-notice",
+                cleanupRuleState: "active",
+            },
+            {
+                action: "Keep",
+                attention: "Verify",
+                priority: "High",
+                protection: "SecurityAccount",
+                confidence: "High",
+                cleanupRuleId: null,
+                cleanupRuleState: null,
+            },
+        ],
+    );
+});
+
 test("attachResponseProposals keeps only grounded Ready proposals write-ready", () => {
     const { rows } = buildReviewSet(messages(3), 3);
     const manifestRows = buildManifestRows(
@@ -542,6 +614,42 @@ test("attention approval separately plans Ready drafts and tasks", () => {
     const completed = applyAttentionOutcome(manifestRows[0], { status: "success" });
     assert.equal(completed.attentionStatus, "success");
     assert.equal(completed.attentionAttempts, 1);
+});
+
+test("attention approval also plans unsubscribe actions when supported", () => {
+    const { rows } = buildReviewSet(messages(2), 2);
+    const manifestRows = buildManifestRows(
+        rows,
+        classify([
+            {
+                ref: "m1",
+                action: "Keep",
+                attention: "TakeAction",
+                suggestedAction: "Unsubscribe from this list",
+            },
+            {
+                ref: "m2",
+                action: "Keep",
+                attention: "TakeAction",
+                suggestedAction: "Reply to the sender",
+            },
+        ]),
+        folderMap,
+    );
+    const approval = {
+        approveUnsubscribes: true,
+        refs: ["m1", "m2"],
+    };
+    const plan = planAttentionExecution(manifestRows, approval);
+    assert.deepEqual(
+        plan.steps.map((step) => [step.ref, step.type]),
+        [["m1", "Unsubscribe"]],
+    );
+    assert.equal(
+        attentionApprovalKey(approval),
+        attentionApprovalKey({ ...approval, refs: ["m2", "m1"] }),
+    );
+    assert.equal(plan.excluded.length, 0);
 });
 
 test("keep-only plan produces no execution steps", () => {

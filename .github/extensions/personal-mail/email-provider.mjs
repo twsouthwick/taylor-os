@@ -239,6 +239,25 @@ export async function deleteMessage(account, messageId) {
 }
 
 /**
+ * Unsubscribe a message from a mailing list when the provider exposes that
+ * action. Graph returns an empty or accepted response on success.
+ *
+ * @param {PersonalAccount} account
+ * @param {string} messageId
+ * @returns {Promise<void>}
+ */
+export async function unsubscribeMessage(account, messageId) {
+    await graphRequest(
+        account,
+        `/me/messages/${encodeURIComponent(messageId)}/unsubscribe`,
+        {
+            method: "POST",
+            body: JSON.stringify({}),
+        },
+    );
+}
+
+/**
  * Whether a message is still present in the source folder. Used to reconcile
  * ambiguous or response-less writes before a retry and to verify final state.
  *
