@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
  * Manifest schema version. Bump when the persisted shape changes so a resume
  * never replays an incompatible manifest.
  */
-export const MANIFEST_VERSION = 1;
+export const MANIFEST_VERSION = 2;
 
 /** Default review batch size when the caller does not specify one. */
 export const DEFAULT_BATCH_SIZE = 100;
@@ -48,11 +48,67 @@ export const CLASSIFICATION_SCHEMA = Object.freeze({
             type: "array",
             items: {
                 type: "object",
-                required: ["ref", "action"],
+                required: [
+                    "ref",
+                    "disposition",
+                    "attention",
+                    "priority",
+                    "protection",
+                    "confidence",
+                    "summary",
+                ],
                 properties: {
                     ref: { type: "string" },
-                    action: { type: "string", enum: ["Move", "Delete", "Keep"] },
+                    disposition: { type: "string", enum: ["Move", "Delete", "Keep"] },
                     destinationPath: { type: "string" },
+                    attention: {
+                        type: "string",
+                        enum: ["None", "Summarize", "Reply", "TakeAction", "Verify"],
+                    },
+                    priority: {
+                        type: "string",
+                        enum: ["Critical", "High", "Normal", "Low"],
+                    },
+                    protection: {
+                        type: "string",
+                        enum: [
+                            "None",
+                            "SecurityAccount",
+                            "Financial",
+                            "Medical",
+                            "LegalTax",
+                            "Receipt",
+                            "HumanConversation",
+                        ],
+                    },
+                    confidence: { type: "string", enum: ["High", "Medium", "Low"] },
+                    summary: { type: "string" },
+                    suggestedAction: { type: "string" },
+                    rationale: { type: "string" },
+                },
+            },
+        },
+    },
+});
+
+/** Structured output for the dedicated response-drafting phase. */
+export const RESPONSE_PROPOSAL_SCHEMA = Object.freeze({
+    type: "object",
+    required: ["proposals"],
+    properties: {
+        proposals: {
+            type: "array",
+            items: {
+                type: "object",
+                required: ["ref", "status", "missingInformation"],
+                properties: {
+                    ref: { type: "string" },
+                    status: { type: "string", enum: ["Ready", "NeedsInput"] },
+                    body: { type: "string" },
+                    missingInformation: {
+                        type: "array",
+                        items: { type: "string" },
+                    },
                     rationale: { type: "string" },
                 },
             },
@@ -83,6 +139,8 @@ export const CLASSIFICATION_SCHEMA = Object.freeze({
  * @property {string|null} sender
  * @property {boolean} hasAttachments
  * @property {string} previewFingerprint
+ * @property {string} contentPreview Bounded content supplied to classification,
+ *   never persisted in a manifest row.
  */
 
 /**
@@ -99,8 +157,15 @@ export const CLASSIFICATION_SCHEMA = Object.freeze({
 /**
  * @typedef {Object} Classification
  * @property {string} ref
- * @property {"Move"|"Delete"|"Keep"} action
+ * @property {"Move"|"Delete"|"Keep"} [action] Legacy disposition alias.
+ * @property {"Move"|"Delete"|"Keep"} [disposition]
  * @property {string} [destinationPath]
+ * @property {"None"|"Summarize"|"Reply"|"TakeAction"|"Verify"} [attention]
+ * @property {"Critical"|"High"|"Normal"|"Low"} [priority]
+ * @property {"None"|"SecurityAccount"|"Financial"|"Medical"|"LegalTax"|"Receipt"|"HumanConversation"} [protection]
+ * @property {"High"|"Medium"|"Low"} [confidence]
+ * @property {string} [summary]
+ * @property {string} [suggestedAction]
  * @property {string} [rationale]
  */
 
@@ -204,6 +269,10 @@ export function buildReviewSet(messages, batchSize) {
             sender,
             hasAttachments: Boolean(message.hasAttachments),
             previewFingerprint: previewFingerprint(message.bodyPreview),
+            contentPreview: String(message.bodyPreview ?? "")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 512),
         });
         boundaryTimestamp = receivedDateTime;
     }
@@ -252,11 +321,28 @@ function resolveFolderId(folderMap, path) {
  * @property {string} receivedDateTime
  * @property {boolean} hasAttachments
  * @property {string} previewFingerprint
+ * @property {string} [contentPreview] Ephemeral review-only content; persisted
+ *   manifests omit it.
  * @property {"Move"|"Delete"|"Keep"} action
+ * @property {"Move"|"Delete"|"Keep"} disposition
  * @property {string|null} destinationPath
  * @property {string|null} destinationId
  * @property {string|null} deletionBucket
+ * @property {"None"|"Summarize"|"Reply"|"TakeAction"|"Verify"} attention
+ * @property {"Critical"|"High"|"Normal"|"Low"} priority
+ * @property {"None"|"SecurityAccount"|"Financial"|"Medical"|"LegalTax"|"Receipt"|"HumanConversation"} protection
+ * @property {"High"|"Medium"|"Low"} confidence
+ * @property {string} summary
+ * @property {string|null} suggestedAction
  * @property {string|null} rationale
+ * @property {string[]} safetyAdjustments
+ * @property {boolean} needsReview
+ * @property {{status: "Ready"|"NeedsInput", body: string|null, missingInformation: string[], rationale: string|null}|null} responseProposal
+ * @property {{status: "Ready", title: string, notes: string}|null} taskProposal
+ * @property {"pending"|"success"|"failed"|"unresolved"|"unsupported"|"not_applicable"} attentionStatus
+ * @property {number} attentionAttempts
+ * @property {string|null} attentionError
+ * @property {string|null} attentionCompletedAt
  * @property {string} status
  * @property {number} attempts
  * @property {string|null} lastError
@@ -275,8 +361,10 @@ function resolveFolderId(folderMap, path) {
  * Invariants enforced:
  *   - Every review row has exactly one classification; none missing, none extra.
  *   - Exact message IDs are unique within the batch.
- *   - Move rows resolve to exactly one destination folder ID.
- *   - Delete rows carry the deletion bucket and no destination.
+ *   - Invalid or unsafe generated recommendations are downgraded to Keep.
+ *   - Protected or actionable rows cannot be automatically deleted.
+ *   - Delete requires high classifier confidence.
+ *   - Move rows resolve to exactly one destination folder ID or become Keep.
  *   - Keep rows are never executable.
  *   - Move + Delete + Keep equals the review-set size.
  *
@@ -322,21 +410,85 @@ export function buildManifestRows(reviewRows, classifications, folderMap) {
         if (!classification) {
             throw new Error(`Review row "${row.ref}" has no classification.`);
         }
-        const action = classification.action;
+        const requestedDisposition = classification.disposition ?? classification.action;
+        const allowedDispositions = new Set(["Move", "Delete", "Keep"]);
+        const allowedAttention = new Set([
+            "None",
+            "Summarize",
+            "Reply",
+            "TakeAction",
+            "Verify",
+        ]);
+        const allowedPriority = new Set(["Critical", "High", "Normal", "Low"]);
+        const allowedProtection = new Set([
+            "None",
+            "SecurityAccount",
+            "Financial",
+            "Medical",
+            "LegalTax",
+            "Receipt",
+            "HumanConversation",
+        ]);
+        const allowedConfidence = new Set(["High", "Medium", "Low"]);
+
+        let action = allowedDispositions.has(requestedDisposition)
+            ? requestedDisposition
+            : "Keep";
+        const attention = allowedAttention.has(classification.attention)
+            ? classification.attention
+            : "Summarize";
+        const priority = allowedPriority.has(classification.priority)
+            ? classification.priority
+            : "Normal";
+        const protection = allowedProtection.has(classification.protection)
+            ? classification.protection
+            : "None";
+        const confidence = allowedConfidence.has(classification.confidence)
+            ? classification.confidence
+            : "Low";
+        const safetyAdjustments = [];
 
         let destinationPath = null;
         let destinationId = null;
         let deletionBucket = null;
         let executable = false;
 
+        if (
+            action === "Delete" &&
+            (protection !== "None" ||
+                ["Reply", "TakeAction", "Verify"].includes(attention) ||
+                confidence !== "High")
+        ) {
+            action = "Keep";
+            safetyAdjustments.push(
+                protection !== "None"
+                    ? `Protected ${protection} mail cannot be automatically deleted.`
+                    : attention !== "None" && attention !== "Summarize"
+                      ? `Mail requiring ${attention} cannot be automatically deleted.`
+                      : "Automatic deletion requires high confidence.",
+            );
+        }
+
         if (action === "Move") {
             destinationPath = String(classification.destinationPath ?? "").trim();
-            destinationId = resolveFolderId(folderMap, destinationPath);
-            executable = true;
-            move += 1;
+            try {
+                destinationId = resolveFolderId(folderMap, destinationPath);
+                executable = true;
+                move += 1;
+            } catch (error) {
+                safetyAdjustments.push(
+                    `Unsafe Move was downgraded to Keep: ${
+                        error instanceof Error ? error.message : String(error)
+                    }`,
+                );
+                action = "Keep";
+                destinationPath = null;
+                destinationId = null;
+                keep += 1;
+            }
         } else if (action === "Delete") {
             if (classification.destinationPath) {
-                throw new Error(`Delete row "${row.ref}" must not carry a destination.`);
+                safetyAdjustments.push("Ignored an invalid destination on a Delete recommendation.");
             }
             deletionBucket = DELETE_BUCKET;
             executable = true;
@@ -357,10 +509,39 @@ export function buildManifestRows(reviewRows, classifications, folderMap) {
             hasAttachments: row.hasAttachments,
             previewFingerprint: row.previewFingerprint,
             action,
+            disposition: action,
             destinationPath,
             destinationId,
             deletionBucket,
+            attention,
+            priority,
+            protection,
+            confidence,
+            summary: String(classification.summary ?? row.subject).trim() || row.subject,
+            suggestedAction:
+                String(classification.suggestedAction ?? "").trim() || null,
             rationale: classification.rationale ?? null,
+            safetyAdjustments,
+            needsReview: confidence === "Low" || safetyAdjustments.length > 0,
+            responseProposal: null,
+            taskProposal:
+                attention === "TakeAction"
+                    ? {
+                          status: "Ready",
+                          title: String(classification.suggestedAction ?? row.subject)
+                              .trim()
+                              .slice(0, 200),
+                          notes:
+                              String(classification.summary ?? "").trim() ||
+                              `Follow up on: ${row.subject}`,
+                      }
+                    : null,
+            attentionStatus: ["Reply", "TakeAction"].includes(attention)
+                ? "pending"
+                : "not_applicable",
+            attentionAttempts: 0,
+            attentionError: null,
+            attentionCompletedAt: null,
             status: "pending",
             attempts: 0,
             lastError: null,
@@ -381,6 +562,67 @@ export function buildManifestRows(reviewRows, classifications, folderMap) {
     }
 
     return rows;
+}
+
+/**
+ * Attach validated response proposals to Reply rows. A missing, duplicate, or
+ * malformed proposal never becomes a write-ready draft; it becomes NeedsInput.
+ *
+ * @param {ManifestRow[]} rows
+ * @param {Array<{ref: string, status: "Ready"|"NeedsInput", body?: string, missingInformation?: string[], rationale?: string}>} proposals
+ * @returns {ManifestRow[]}
+ */
+export function attachResponseProposals(rows, proposals) {
+    const replyRefs = new Set(
+        rows.filter((row) => row.attention === "Reply").map((row) => row.ref),
+    );
+    const byRef = new Map();
+    const invalidRefs = new Set();
+    for (const proposal of proposals ?? []) {
+        const ref = String(proposal?.ref ?? "");
+        if (!replyRefs.has(ref)) {
+            continue;
+        }
+        if (byRef.has(ref)) {
+            invalidRefs.add(ref);
+            continue;
+        }
+        byRef.set(ref, proposal);
+    }
+
+    return rows.map((row) => {
+        if (row.attention !== "Reply") {
+            return row;
+        }
+        const proposal = byRef.get(row.ref);
+        const body = String(proposal?.body ?? "").trim();
+        const missingInformation = Array.isArray(proposal?.missingInformation)
+            ? proposal.missingInformation.map(String).filter(Boolean)
+            : [];
+        const ready =
+            !invalidRefs.has(row.ref) &&
+            proposal?.status === "Ready" &&
+            body.length > 0 &&
+            missingInformation.length === 0;
+        return {
+            ...row,
+            responseProposal: {
+                status: ready ? "Ready" : "NeedsInput",
+                body: ready ? body : body || null,
+                missingInformation:
+                    missingInformation.length > 0
+                        ? missingInformation
+                        : ready
+                          ? []
+                          : [
+                                invalidRefs.has(row.ref)
+                                    ? "Conflicting response proposals were produced."
+                                    : "A grounded response proposal was not produced.",
+                            ],
+                rationale: String(proposal?.rationale ?? "").trim() || null,
+            },
+        };
+    });
 }
 
 /**
@@ -584,6 +826,129 @@ export function approvalKey(approval) {
     return JSON.stringify({ approveAll: true, exclusions, overrides });
 }
 
+/**
+ * Plan separately approved attention writes. The caller must choose at least
+ * one write type and may narrow it to explicit refs.
+ *
+ * @param {ManifestRow[]} rows
+ * @param {{approveDrafts?: boolean, approveTasks?: boolean, refs?: string[]}} approval
+ * @returns {{steps: Array<{ref: string, id: string, conversationId: string|null, type: "CreateDraft"|"CreateTask", proposal: any, subject: string, sender: string|null, receivedDateTime: string, previewFingerprint: string}>, excluded: Array<{ref: string, reason: string}>}}
+ */
+export function planAttentionExecution(rows, approval) {
+    if (
+        !approval ||
+        (approval.approveDrafts !== true && approval.approveTasks !== true)
+    ) {
+        throw new Error(
+            "Attention execution requires approveDrafts or approveTasks set to true.",
+        );
+    }
+    const requestedRefs = approval.refs?.map(String) ?? [];
+    const selected = requestedRefs.length > 0 ? new Set(requestedRefs) : null;
+    if (selected && selected.size !== requestedRefs.length) {
+        throw new Error("Attention approval refs must not contain duplicates.");
+    }
+    const knownRefs = new Set(rows.map((row) => row.ref));
+    for (const ref of selected ?? []) {
+        if (!knownRefs.has(ref)) {
+            throw new Error(`Attention approval references unknown ref "${ref}".`);
+        }
+    }
+
+    const steps = [];
+    const excluded = [];
+    for (const row of rows) {
+        if (selected && !selected.has(row.ref)) {
+            continue;
+        }
+        if (row.attentionStatus === "success") {
+            continue;
+        }
+        if (row.attention === "Reply" && approval.approveDrafts === true) {
+            if (row.responseProposal?.status !== "Ready" || !row.responseProposal.body) {
+                excluded.push({
+                    ref: row.ref,
+                    reason: "The response proposal still needs input.",
+                });
+                continue;
+            }
+            steps.push({
+                ref: row.ref,
+                id: row.resolvedMessageId ?? row.id,
+                conversationId: row.conversationId,
+                type: "CreateDraft",
+                proposal: row.responseProposal,
+                subject: row.subject,
+                sender: row.sender,
+                receivedDateTime: row.receivedDateTime,
+                previewFingerprint: row.previewFingerprint,
+            });
+        } else if (
+            row.attention === "TakeAction" &&
+            approval.approveTasks === true
+        ) {
+            if (row.taskProposal?.status !== "Ready") {
+                excluded.push({
+                    ref: row.ref,
+                    reason: "The follow-up task proposal is not ready.",
+                });
+                continue;
+            }
+            steps.push({
+                ref: row.ref,
+                id: row.resolvedMessageId ?? row.id,
+                conversationId: row.conversationId,
+                type: "CreateTask",
+                proposal: row.taskProposal,
+                subject: row.subject,
+                sender: row.sender,
+                receivedDateTime: row.receivedDateTime,
+                previewFingerprint: row.previewFingerprint,
+            });
+        }
+    }
+    return { steps, excluded };
+}
+
+/**
+ * Stable identity for a separately approved attention-action payload.
+ *
+ * @param {{approveDrafts?: boolean, approveTasks?: boolean, refs?: string[]}} approval
+ * @returns {string}
+ */
+export function attentionApprovalKey(approval) {
+    if (
+        !approval ||
+        (approval.approveDrafts !== true && approval.approveTasks !== true)
+    ) {
+        throw new Error(
+            "Attention execution requires approveDrafts or approveTasks set to true.",
+        );
+    }
+    return JSON.stringify({
+        approveDrafts: approval.approveDrafts === true,
+        approveTasks: approval.approveTasks === true,
+        refs: [...(approval.refs ?? [])].map(String).sort(),
+    });
+}
+
+/**
+ * Checkpoint one draft/task outcome without changing mailbox-cleanup state.
+ *
+ * @param {ManifestRow} row
+ * @param {{status: "success"|"failed"|"unresolved"|"unsupported", error?: string|null, completedAt?: string}} outcome
+ * @returns {ManifestRow}
+ */
+export function applyAttentionOutcome(row, outcome) {
+    return {
+        ...row,
+        attentionStatus: outcome.status,
+        attentionAttempts: (row.attentionAttempts ?? 0) + 1,
+        attentionError: outcome.error ?? null,
+        attentionCompletedAt: outcome.completedAt ?? new Date().toISOString(),
+    };
+}
+
 /** Largest number of WorkIQ mutations handled by one sequential subagent. */
 export const WORKIQ_WRITE_CHUNK = 20;
 
@@ -695,14 +1060,30 @@ export function summarizeForConversation(manifest) {
     /** @type {ManifestRow[]} */
     const rows = manifest.rows ?? [];
     const byAction = { Move: 0, Delete: 0, Keep: 0 };
+    const byAttention = {
+        None: 0,
+        Summarize: 0,
+        Reply: 0,
+        TakeAction: 0,
+        Verify: 0,
+    };
+    const byPriority = { Critical: 0, High: 0, Normal: 0, Low: 0 };
     /** @type {Map<string, {destination: string, count: number, sampleRefs: string[]}>} */
     const groups = new Map();
     const moves = [];
     const deletes = [];
     const keeps = [];
+    /** @type {Record<string, Array<Record<string, any>>>} */
+    const digest = { Verify: [], Reply: [], TakeAction: [], Summarize: [] };
+    const protectedItems = [];
+    const lowConfidence = [];
 
     for (const row of rows) {
         byAction[row.action] = (byAction[row.action] ?? 0) + 1;
+        const attention = row.attention ?? "None";
+        const priority = row.priority ?? "Normal";
+        byAttention[attention] = (byAttention[attention] ?? 0) + 1;
+        byPriority[priority] = (byPriority[priority] ?? 0) + 1;
         const brief = {
             ref: row.ref,
             subject: row.subject,
@@ -727,29 +1108,95 @@ export function summarizeForConversation(manifest) {
         } else {
             keeps.push(brief);
         }
+        if (attention !== "None" && digest[attention]) {
+            digest[attention].push({
+                ...brief,
+                priority,
+                protection: row.protection ?? "None",
+                summary: row.summary ?? row.subject,
+                suggestedAction: row.suggestedAction ?? null,
+                ...(attention === "Reply"
+                    ? { responseProposal: row.responseProposal ?? null }
+                    : {}),
+            });
+        }
+        if ((row.protection ?? "None") !== "None") {
+            protectedItems.push({
+                ...brief,
+                protection: row.protection,
+                disposition: row.action,
+            });
+        }
+        if (row.needsReview || row.confidence === "Low") {
+            lowConfidence.push({
+                ...brief,
+                disposition: row.action,
+                attention,
+                adjustments: row.safetyAdjustments ?? [],
+            });
+        }
     }
 
     const moveGroups = [...groups.values()];
     const destinationSummary = moveGroups
         .map((group) => `${group.destination} (${group.count})`)
         .join(", ");
+    const priorityRank = { Critical: 0, High: 1, Normal: 2, Low: 3 };
+    for (const entries of Object.values(digest)) {
+        entries.sort(
+            (left, right) =>
+                (priorityRank[left.priority] ?? 9) - (priorityRank[right.priority] ?? 9) ||
+                String(left.received).localeCompare(String(right.received)),
+        );
+    }
     const recommendation =
         `Reviewed ${rows.length} messages. Recommend moving ${byAction.Move}, ` +
         `deleting ${byAction.Delete}, and keeping ${byAction.Keep}.` +
+        ` Attention: ${byAttention.Verify} verify, ${byAttention.Reply} reply, ` +
+        `${byAttention.TakeAction} take action, and ${byAttention.Summarize} summarize.` +
         (destinationSummary ? ` Move destinations: ${destinationSummary}.` : "") +
         " No mailbox changes have been applied.";
-    const executionArgs = {
+    const cleanupArgs = {
         batchId: manifest.batchId,
         expectedRevision: manifest.revision,
         approval: { approveAll: true },
+    };
+    const attentionRefs = rows
+        .filter(
+            (row) =>
+                (row.attention === "Reply" &&
+                    row.responseProposal?.status === "Ready") ||
+                (row.attention === "TakeAction" && row.taskProposal?.status === "Ready"),
+        )
+        .map((row) => row.ref);
+    const attentionArgs = {
+        batchId: manifest.batchId,
+        expectedRevision: manifest.revision,
+        attentionApproval: {
+            approveDrafts: rows.some(
+                (row) =>
+                    row.attention === "Reply" &&
+                    row.responseProposal?.status === "Ready",
+            ),
+            approveTasks: rows.some(
+                (row) =>
+                    row.attention === "TakeAction" &&
+                    row.taskProposal?.status === "Ready",
+            ),
+            refs: attentionRefs,
+        },
     };
 
     return {
         summary: recommendation,
         nextSteps: [
-            `Review the ${byAction.Keep} Keep recommendations and any Move/Delete exceptions.`,
+            "Review the prioritized attention digest and proposed responses.",
+            `Review the ${protectedItems.length} protected and ${lowConfidence.length} low-confidence recommendation(s).`,
             "Adjust individual recommendations with approval.exclusions or approval.overrides if needed.",
-            `Run email-execute-batch with ${JSON.stringify(executionArgs)} to apply the approved plan.`,
+            `Run email-execute-batch with ${JSON.stringify(cleanupArgs)} to apply mailbox cleanup.`,
+            attentionRefs.length > 0
+                ? "Approve drafts/tasks in a separate email-execute-batch invocation; use the latest returned revision if cleanup runs first."
+                : "No draft or task proposals are ready for approval.",
         ],
         batchId: manifest.batchId,
         revision: manifest.revision,
@@ -761,16 +1208,32 @@ export function summarizeForConversation(manifest) {
         },
         reviewed: rows.length,
         counts: byAction,
+        dispositionCounts: byAction,
+        attentionCounts: byAttention,
+        priorityCounts: byPriority,
         moveGroups,
         moves,
         deletes,
         keptCount: keeps.length,
-        uncertain: keeps.slice(0, 10),
+        digest,
+        protectedItems,
+        lowConfidence,
+        proposedResponses: digest.Reply,
+        uncertain: lowConfidence.slice(0, 10),
         executionRequest: {
             factory: "email-execute-batch",
-            args: executionArgs,
+            args: cleanupArgs,
         },
-        approval: `Run the email-execute-batch factory with batchId "${manifest.batchId}" and expectedRevision ${manifest.revision} to apply this plan.`,
+        attentionExecutionRequest:
+            attentionRefs.length > 0
+                ? {
+                      factory: "email-execute-batch",
+                      args: attentionArgs,
+                  }
+                : null,
+        approval:
+            `Run email-execute-batch with batchId "${manifest.batchId}" and expectedRevision ${manifest.revision} ` +
+            "to approve mailbox cleanup. Drafts/tasks require a separate attentionApproval invocation.",
     };
 }
 
@@ -797,7 +1260,7 @@ export function summarizeExecution(rows) {
             ref: row.ref,
             action: row.action,
             subject: row.subject,
-            error: row.lastError ?? undefined,
+            error: row.lastError ?? null,
         });
     }
     const executed = rows.filter((row) => row.executable);
@@ -836,5 +1299,60 @@ export function summarizeExecution(rows) {
         failed: buckets.failed,
         unresolved: buckets.unresolved,
         unverified,
+    };
+}
+
+/**
+ * Summarize separately approved draft/task outcomes and retain unsupported or
+ * unresolved items in a visible action queue.
+ *
+ * @param {ManifestRow[]} rows
+ * @param {Array<{ref: string, reason: string}>} [excluded]
+ * @returns {any}
+ */
+export function summarizeAttentionExecution(rows, excluded = []) {
+    const relevant = rows.filter((row) =>
+        ["Reply", "TakeAction"].includes(row.attention),
+    );
+    const counts = {
+        success: 0,
+        failed: 0,
+        unresolved: 0,
+        unsupported: 0,
+        pending: 0,
+    };
+    const actionQueue = [];
+    for (const row of relevant) {
+        const status = row.attentionStatus ?? "pending";
+        counts[status] = (counts[status] ?? 0) + 1;
+        if (status !== "success") {
+            actionQueue.push({
+                ref: row.ref,
+                attention: row.attention,
+                subject: row.subject,
+                priority: row.priority ?? "Normal",
+                status,
+                error: row.attentionError ?? null,
+                proposal:
+                    row.attention === "Reply"
+                        ? row.responseProposal
+                        : row.taskProposal,
+            });
+        }
+    }
+    const complete =
+        counts.failed === 0 &&
+        counts.unresolved === 0 &&
+        counts.unsupported === 0 &&
+        counts.pending === 0;
+    return {
+        summary: complete
+            ? `Completed approved attention actions: ${counts.success} succeeded.`
+            : `Attention actions remain queued: ${counts.unsupported} unsupported, ` +
+              `${counts.failed} failed, ${counts.unresolved} unresolved, and ${counts.pending} pending.`,
+        complete,
+        counts,
+        excluded,
+        actionQueue,
     };
 }

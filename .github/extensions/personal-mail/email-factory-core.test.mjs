@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+    applyAttentionOutcome,
     approvalKey,
+    attachResponseProposals,
+    attentionApprovalKey,
     applyOutcome,
     assertMailboxMatch,
     buildManifestRows,
@@ -10,6 +13,7 @@ import {
     isRowResolved,
     MAX_BATCH_SIZE,
     pendingSteps,
+    planAttentionExecution,
     planExecution,
     planWorkiqChunks,
     resolveBatchSize,
@@ -29,6 +33,27 @@ import {
 function nn(value) {
     assert.ok(value, "expected a value to be present");
     return value;
+}
+
+/**
+ * Factory results reject nested undefined values even though JSON.stringify
+ * silently drops them.
+ *
+ * @param {unknown} value
+ */
+function assertNoUndefined(value) {
+    if (Array.isArray(value)) {
+        for (const entry of value) {
+            assertNoUndefined(entry);
+        }
+        return;
+    }
+    if (value && typeof value === "object") {
+        for (const [key, entry] of Object.entries(value)) {
+            assert.notEqual(entry, undefined, `unexpected undefined at property ${key}`);
+            assertNoUndefined(entry);
+        }
+    }
 }
 
 /** @type {import("./email-factory-core.mjs").FolderMapEntry[]} */
@@ -60,7 +85,16 @@ function messages(count, overrides = () => ({})) {
  * @returns {import("./email-factory-core.mjs").Classification[]}
  */
 function classify(entries) {
-    return /** @type {import("./email-factory-core.mjs").Classification[]} */ (entries);
+    return /** @type {import("./email-factory-core.mjs").Classification[]} */ (
+        entries.map((entry) => ({
+            attention: "None",
+            priority: "Normal",
+            protection: "None",
+            confidence: "High",
+            summary: `Summary for ${entry.ref}`,
+            ...entry,
+        }))
+    );
 }
 
 test("resolveBatchSize applies default and enforces 1-500 bounds", () => {
@@ -208,35 +242,116 @@ test("buildManifestRows rejects missing, extra, and duplicate classifications", 
     );
 });
 
-test("buildManifestRows rejects Move to an unknown or ambiguous destination and Delete with a destination", () => {
+test("buildManifestRows safely downgrades invalid Move and ignores Delete destination", () => {
     const { rows } = buildReviewSet(messages(1), 1);
-    assert.throws(
-        () =>
-            buildManifestRows(
-                rows,
-                classify([{ ref: "m1", action: "Move", destinationPath: "Nope" }]),
-                folderMap,
-            ),
-        /not in the folder map/,
+    const unknownMove = buildManifestRows(
+        rows,
+        classify([{ ref: "m1", action: "Move", destinationPath: "Nope" }]),
+        folderMap,
     );
-    assert.throws(
-        () =>
-            buildManifestRows(
-                rows,
-                classify([{ ref: "m1", action: "Move", destinationPath: "Duplicate" }]),
-                folderMap,
-            ),
-        /ambiguous/,
+    assert.equal(unknownMove[0].action, "Keep");
+    assert.equal(unknownMove[0].needsReview, true);
+    assert.match(unknownMove[0].safetyAdjustments[0], /not in the folder map/);
+
+    const ambiguousMove = buildManifestRows(
+        rows,
+        classify([{ ref: "m1", action: "Move", destinationPath: "Duplicate" }]),
+        folderMap,
     );
-    assert.throws(
-        () =>
-            buildManifestRows(
-                rows,
-                classify([{ ref: "m1", action: "Delete", destinationPath: "Archive" }]),
-                folderMap,
-            ),
-        /must not carry a destination/,
+    assert.equal(ambiguousMove[0].action, "Keep");
+    assert.match(ambiguousMove[0].safetyAdjustments[0], /ambiguous/);
+
+    const invalidDeleteDestination = buildManifestRows(
+        rows,
+        classify([{ ref: "m1", action: "Delete", destinationPath: "Archive" }]),
+        folderMap,
     );
+    assert.equal(invalidDeleteDestination[0].action, "Delete");
+    assert.equal(invalidDeleteDestination[0].destinationPath, null);
+    assert.match(invalidDeleteDestination[0].safetyAdjustments[0], /invalid destination/);
+});
+
+test("buildManifestRows protects sensitive, actionable, and uncertain mail from deletion", () => {
+    const { rows } = buildReviewSet(messages(4), 4);
+    const manifestRows = buildManifestRows(
+        rows,
+        classify([
+            {
+                ref: "m1",
+                action: "Delete",
+                protection: "SecurityAccount",
+            },
+            {
+                ref: "m2",
+                action: "Delete",
+                attention: "Reply",
+                protection: "HumanConversation",
+            },
+            {
+                ref: "m3",
+                action: "Delete",
+                confidence: "Medium",
+            },
+            {
+                ref: "m4",
+                action: "Delete",
+                attention: "Summarize",
+            },
+        ]),
+        folderMap,
+    );
+    assert.deepEqual(
+        manifestRows.map((row) => row.action),
+        ["Keep", "Keep", "Keep", "Delete"],
+    );
+    assert.equal(manifestRows[0].needsReview, true);
+    assert.equal(manifestRows[1].attentionStatus, "pending");
+});
+
+test("attachResponseProposals keeps only grounded Ready proposals write-ready", () => {
+    const { rows } = buildReviewSet(messages(3), 3);
+    const manifestRows = buildManifestRows(
+        rows,
+        classify([
+            {
+                ref: "m1",
+                action: "Keep",
+                attention: "Reply",
+                protection: "HumanConversation",
+            },
+            {
+                ref: "m2",
+                action: "Keep",
+                attention: "Reply",
+                protection: "HumanConversation",
+            },
+            { ref: "m3", action: "Keep" },
+        ]),
+        folderMap,
+    );
+    const withProposals = attachResponseProposals(manifestRows, [
+        {
+            ref: "m1",
+            status: "Ready",
+            body: "Thanks — Tuesday works for me.",
+            missingInformation: [],
+        },
+        {
+            ref: "m2",
+            status: "Ready",
+            body: "I can confirm once I know the date.",
+            missingInformation: ["Meeting date"],
+        },
+        {
+            ref: "m3",
+            status: "Ready",
+            body: "This must be ignored because m3 is not Reply.",
+            missingInformation: [],
+        },
+    ]);
+    assert.equal(withProposals[0].responseProposal.status, "Ready");
+    assert.equal(withProposals[1].responseProposal.status, "NeedsInput");
+    assert.equal(withProposals[2].responseProposal, null);
 });
 
 test("assertMailboxMatch binds provider, personal account id, and alias", () => {
@@ -365,6 +480,70 @@ test("approvalKey is stable across ordering and changes with semantics", () => {
     );
 });
 
+test("attention approval separately plans Ready drafts and tasks", () => {
+    const { rows } = buildReviewSet(messages(3), 3);
+    let manifestRows = buildManifestRows(
+        rows,
+        classify([
+            {
+                ref: "m1",
+                action: "Keep",
+                attention: "Reply",
+                protection: "HumanConversation",
+            },
+            {
+                ref: "m2",
+                action: "Keep",
+                attention: "Reply",
+                protection: "HumanConversation",
+            },
+            {
+                ref: "m3",
+                action: "Keep",
+                attention: "TakeAction",
+                suggestedAction: "Pay the invoice",
+            },
+        ]),
+        folderMap,
+    );
+    manifestRows = attachResponseProposals(manifestRows, [
+        {
+            ref: "m1",
+            status: "Ready",
+            body: "Approved response",
+            missingInformation: [],
+        },
+        {
+            ref: "m2",
+            status: "NeedsInput",
+            missingInformation: ["Preferred date"],
+        },
+    ]);
+    const approval = {
+        approveDrafts: true,
+        approveTasks: true,
+        refs: ["m1", "m2", "m3"],
+    };
+    const plan = planAttentionExecution(manifestRows, approval);
+    assert.deepEqual(
+        plan.steps.map((step) => [step.ref, step.type]),
+        [
+            ["m1", "CreateDraft"],
+            ["m3", "CreateTask"],
+        ],
+    );
+    assert.deepEqual(plan.excluded, [
+        { ref: "m2", reason: "The response proposal still needs input." },
+    ]);
+    assert.equal(
+        attentionApprovalKey(approval),
+        attentionApprovalKey({ ...approval, refs: ["m3", "m2", "m1"] }),
+    );
+    const completed = applyAttentionOutcome(manifestRows[0], { status: "success" });
+    assert.equal(completed.attentionStatus, "success");
+    assert.equal(completed.attentionAttempts, 1);
+});
+
 test("keep-only plan produces no execution steps", () => {
     const { rows } = buildReviewSet(messages(2), 2);
     const manifestRows = buildManifestRows(
@@ -456,6 +635,7 @@ test("summarizeForConversation omits opaque IDs and reports groups/batch/revisio
         rows: manifestRows,
     };
     const summary = summarizeForConversation(manifest);
+    assertNoUndefined(summary);
     assert.equal(summary.batchId, "batch-abc");
     assert.equal(summary.revision, 3);
     assert.equal(summary.counts.Move, 1);
@@ -463,7 +643,10 @@ test("summarizeForConversation omits opaque IDs and reports groups/batch/revisio
     assert.equal(summary.moveGroups[0].destination, "Archive");
     assert.match(summary.summary, /Recommend moving 1, deleting 0, and keeping 1/);
     assert.match(summary.summary, /No mailbox changes have been applied/);
-    assert.equal(summary.nextSteps.length, 3);
+    assert.equal(summary.nextSteps.length, 5);
+    assert.equal(summary.attentionCounts.None, 2);
+    assert.equal(summary.priorityCounts.Normal, 2);
+    assert.equal(summary.attentionExecutionRequest, null);
     assert.equal(summary.executionRequest.factory, "email-execute-batch");
     assert.deepEqual(summary.executionRequest.args, {
         batchId: "batch-abc",
