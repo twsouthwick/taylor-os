@@ -66,7 +66,7 @@ export const CLASSIFICATION_SCHEMA = Object.freeze({
  * @property {string} receivedDateTime ISO-8601 received timestamp.
  * @property {string|null} [conversationId]
  * @property {string|null} [subject]
- * @property {string|null} [from]
+ * @property {string|{emailAddress?: {address?: string|null}}|null} [from]
  * @property {string|null} [bodyPreview]
  * @property {boolean|null} [hasAttachments]
  * @property {boolean|null} [isRead]
@@ -191,13 +191,17 @@ export function buildReviewSet(messages, batchSize) {
         }
 
         seen.add(id);
+        const sender =
+            typeof message.from === "string"
+                ? message.from
+                : message.from?.emailAddress?.address ?? null;
         rows.push({
             ref: `m${rows.length + 1}`,
             id,
             receivedDateTime,
             conversationId: message.conversationId ?? null,
             subject: message.subject ?? "(no subject)",
-            sender: message.from ?? null,
+            sender,
             hasAttachments: Boolean(message.hasAttachments),
             previewFingerprint: previewFingerprint(message.bodyPreview),
         });
@@ -528,6 +532,7 @@ export function planExecution(rows, approval, folderMap) {
         }
 
         if (row.action === "Keep") {
+            row.status = "skipped";
             keepRefs.push(row.ref);
             resolvedRows.push(row);
             continue;
@@ -724,7 +729,28 @@ export function summarizeForConversation(manifest) {
         }
     }
 
+    const moveGroups = [...groups.values()];
+    const destinationSummary = moveGroups
+        .map((group) => `${group.destination} (${group.count})`)
+        .join(", ");
+    const recommendation =
+        `Reviewed ${rows.length} messages. Recommend moving ${byAction.Move}, ` +
+        `deleting ${byAction.Delete}, and keeping ${byAction.Keep}.` +
+        (destinationSummary ? ` Move destinations: ${destinationSummary}.` : "") +
+        " No mailbox changes have been applied.";
+    const executionArgs = {
+        batchId: manifest.batchId,
+        expectedRevision: manifest.revision,
+        approval: { approveAll: true },
+    };
+
     return {
+        summary: recommendation,
+        nextSteps: [
+            `Review the ${byAction.Keep} Keep recommendations and any Move/Delete exceptions.`,
+            "Adjust individual recommendations with approval.exclusions or approval.overrides if needed.",
+            `Run email-execute-batch with ${JSON.stringify(executionArgs)} to apply the approved plan.`,
+        ],
         batchId: manifest.batchId,
         revision: manifest.revision,
         mailbox: { provider: manifest.mailbox?.provider, alias: manifest.mailbox?.alias },
@@ -735,11 +761,15 @@ export function summarizeForConversation(manifest) {
         },
         reviewed: rows.length,
         counts: byAction,
-        moveGroups: [...groups.values()],
+        moveGroups,
         moves,
         deletes,
         keptCount: keeps.length,
         uncertain: keeps.slice(0, 10),
+        executionRequest: {
+            factory: "email-execute-batch",
+            args: executionArgs,
+        },
         approval: `Run the email-execute-batch factory with batchId "${manifest.batchId}" and expectedRevision ${manifest.revision} to apply this plan.`,
     };
 }
@@ -773,23 +803,35 @@ export function summarizeExecution(rows) {
     const executed = rows.filter((row) => row.executable);
     const done = executed.filter((row) => isRowResolved(row)).length;
     const unverified = rows
-        .filter((row) => row.verificationStatus !== "verified")
+        .filter((row) => row.executable && row.verificationStatus !== "verified")
         .map((row) => ({
             ref: row.ref,
             action: row.action,
             subject: row.subject,
             error: row.verificationError ?? "Final mailbox state was not verified.",
         }));
+    const complete = done === executed.length && unverified.length === 0;
+    const counts = {
+        success: buckets.success.length,
+        already_resolved: buckets.already_resolved.length,
+        failed: buckets.failed.length,
+        unresolved: buckets.unresolved.length,
+        skipped: buckets.skipped.length,
+        pending: buckets.pending.filter((row) => row.action !== "Keep").length,
+        unverified: unverified.length,
+    };
     return {
-        complete: done === executed.length && unverified.length === 0,
+        summary: complete
+            ? `Completed the approved email cleanup: ${counts.success} succeeded, ` +
+              `${counts.already_resolved} were already resolved, and ${counts.skipped} were skipped.`
+            : `Email cleanup is incomplete: ${counts.failed} failed, ${counts.unresolved} are unresolved, ` +
+              `${counts.pending} are pending, and ${counts.unverified} are unverified.`,
+        nextSteps: complete
+            ? ["No further action is required for this batch."]
+            : ["Review the reported failures and unresolved items, then resume this batch."],
+        complete,
         counts: {
-            success: buckets.success.length,
-            already_resolved: buckets.already_resolved.length,
-            failed: buckets.failed.length,
-            unresolved: buckets.unresolved.length,
-            skipped: buckets.skipped.length,
-            pending: buckets.pending.length,
-            unverified: unverified.length,
+            ...counts,
         },
         failed: buckets.failed,
         unresolved: buckets.unresolved,

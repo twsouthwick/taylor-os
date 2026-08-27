@@ -6,10 +6,11 @@
 // credentials out of extension code, so its provider work runs through
 // factory-owned agents that use the WorkIQ tools (see email-factories.mjs).
 
-import { graphRequest } from "./graph.mjs";
+import { graphBatchWithRetry, graphRequest } from "./graph.mjs";
 
 const MESSAGE_SELECT =
     "id,conversationId,subject,from,receivedDateTime,isRead,importance,bodyPreview,parentFolderId,hasAttachments";
+const GRAPH_BATCH_SIZE = 20;
 
 /**
  * @typedef {Object} PersonalAccount
@@ -83,14 +84,25 @@ function normalizeNextLink(nextLink) {
  * @param {string} folderId
  * @param {number} minCount
  * @param {number} [pageSize]
+ * @param {string|null} [afterTimestamp] Only include messages strictly after
+ *   this completed review boundary.
  * @returns {Promise<Array<Record<string, any>>>}
  */
-export async function fetchOldest(account, folderId, minCount, pageSize = 50) {
+export async function fetchOldest(
+    account,
+    folderId,
+    minCount,
+    pageSize = 50,
+    afterTimestamp = null,
+) {
     const query = new URLSearchParams({
         $select: MESSAGE_SELECT,
         $orderby: "receivedDateTime asc",
         $top: String(pageSize),
     });
+    if (afterTimestamp) {
+        query.set("$filter", `receivedDateTime gt ${afterTimestamp}`);
+    }
     let next = `/me/mailFolders/${encodeURIComponent(folderId)}/messages?${query}`;
     /** @type {Array<Record<string, any>>} */
     const messages = [];
@@ -222,14 +234,143 @@ export async function findExactInFolder(account, folderId, expected) {
                 .replace(/\s+/g, " ")
                 .trim()
                 .slice(0, 64);
+            const expectedSender =
+                typeof expected.sender === "string"
+                    ? expected.sender
+                    : expected.sender?.emailAddress?.address ?? null;
             return (
                 String(message.subject ?? "(no subject)") === expected.subject &&
-                sender === expected.sender &&
+                sender === expectedSender &&
                 String(message.receivedDateTime ?? "") === expected.receivedDateTime &&
                 fingerprint === expected.previewFingerprint
             );
         })
         .map((/** @type {any} */ message) => ({ id: String(message.id) }));
+}
+
+/**
+ * Fetch message locations through Microsoft Graph JSON batching.
+ *
+ * @param {PersonalAccount} account
+ * @param {Array<{key: string, id: string}>} probes
+ * @returns {Promise<Map<string, {status: "found"|"missing"|"error"|"unknown", parentFolderId: string|null, error: string|null}>>}
+ */
+export async function getMessageLocations(account, probes) {
+    const locations = new Map();
+    for (let offset = 0; offset < probes.length; offset += GRAPH_BATCH_SIZE) {
+        const group = probes.slice(offset, offset + GRAPH_BATCH_SIZE);
+        const responses = await graphBatchWithRetry(
+            account,
+            group.map((probe, index) => ({
+                id: String(index),
+                method: "GET",
+                url: `/me/messages/${encodeURIComponent(probe.id)}?$select=id,parentFolderId`,
+            })),
+        );
+        for (const response of responses) {
+            const probe = group[Number(response.id)];
+            if (!probe) {
+                continue;
+            }
+            if (response.outcome === "unknown") {
+                locations.set(probe.key, {
+                    status: "unknown",
+                    parentFolderId: null,
+                    error:
+                        response.body?.error?.message ??
+                        "Microsoft Graph did not report a definitive location.",
+                });
+            } else if (response.status >= 200 && response.status < 300) {
+                locations.set(probe.key, {
+                    status: "found",
+                    parentFolderId: response.body?.parentFolderId ?? null,
+                    error: null,
+                });
+            } else if (response.status === 404) {
+                locations.set(probe.key, {
+                    status: "missing",
+                    parentFolderId: null,
+                    error: null,
+                });
+            } else {
+                locations.set(probe.key, {
+                    status: "error",
+                    parentFolderId: null,
+                    error: response.body?.error?.message ?? `HTTP ${response.status}`,
+                });
+            }
+        }
+    }
+    return locations;
+}
+
+/**
+ * Execute up to any number of independent Move/Delete steps using Graph JSON
+ * batches of 20. Graph executes each subrequest independently and returns a
+ * per-item outcome, including the new ID assigned by Move.
+ *
+ * @param {PersonalAccount} account
+ * @param {Array<{ref: string, id: string, action: "Move"|"Delete", destinationId: string|null}>} steps
+ * @returns {Promise<Array<{ref: string, status: string, error: string|null, resolvedMessageId: string|null}>>}
+ */
+export async function executeMessageSteps(account, steps) {
+    const outcomes = [];
+    for (let offset = 0; offset < steps.length; offset += GRAPH_BATCH_SIZE) {
+        const group = steps.slice(offset, offset + GRAPH_BATCH_SIZE);
+        const responses = await graphBatchWithRetry(
+            account,
+            group.map((step, index) => {
+                const encodedId = encodeURIComponent(step.id);
+                return step.action === "Move"
+                    ? {
+                          id: String(index),
+                          method: "POST",
+                          url: `/me/messages/${encodedId}/move`,
+                          headers: { "Content-Type": "application/json" },
+                          body: { destinationId: step.destinationId },
+                      }
+                    : {
+                          id: String(index),
+                          method: "DELETE",
+                          url: `/me/messages/${encodedId}`,
+                      };
+            }),
+        );
+        const byRef = new Map();
+        for (const response of responses) {
+            const step = group[Number(response.id)];
+            if (!step) {
+                continue;
+            }
+            const unknown = response.outcome === "unknown";
+            const succeeded = response.status >= 200 && response.status < 300;
+            byRef.set(step.ref, {
+                ref: step.ref,
+                status: unknown ? "unresolved" : succeeded ? "success" : "failed",
+                error:
+                    unknown || !succeeded
+                        ? response.body?.error?.message ??
+                          (unknown
+                              ? "Microsoft Graph did not report a definitive outcome."
+                              : `HTTP ${response.status}`)
+                        : null,
+                resolvedMessageId:
+                    succeeded && step.action === "Move" ? response.body?.id ?? null : null,
+            });
+        }
+        outcomes.push(
+            ...group.map(
+                (step) =>
+                    byRef.get(step.ref) ?? {
+                        ref: step.ref,
+                        status: "unresolved",
+                        error: "Microsoft Graph omitted the batch response.",
+                        resolvedMessageId: null,
+                    },
+            ),
+        );
+    }
+    return outcomes;
 }
 
 /**
@@ -255,8 +396,10 @@ export function createPersonalProvider(account) {
         /**
          * @param {string} folderId
          * @param {number} minCount
+         * @param {string|null} [afterTimestamp]
          */
-        fetchOldest: (folderId, minCount) => fetchOldest(account, folderId, minCount),
+        fetchOldest: (folderId, minCount, afterTimestamp = null) =>
+            fetchOldest(account, folderId, minCount, 50, afterTimestamp),
         /** @param {string} folder */
         resolveSourceFolder: (folder) => resolveSourceFolder(account, folder),
         /**
@@ -278,5 +421,13 @@ export function createPersonalProvider(account) {
          */
         findExactInFolder: (folderId, expected) =>
             findExactInFolder(account, folderId, expected),
+        /**
+         * @param {Array<{key: string, id: string}>} probes
+         */
+        messageLocations: (probes) => getMessageLocations(account, probes),
+        /**
+         * @param {Array<{ref: string, id: string, action: "Move"|"Delete", destinationId: string|null}>} steps
+         */
+        executeSteps: (steps) => executeMessageSteps(account, steps),
     };
 }
