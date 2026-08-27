@@ -217,6 +217,47 @@ for targeted operations on specific messages, and use the factories for
 oldest-first bulk review-and-cleanup that needs orchestration, durable manifests,
 and resume.
 
+### Daily operations triage
+
+The mail-extension can also run a lightweight daily triage workflow that is
+meant to stay on top of the inbox without auto-cleaning it.
+
+- **Factory:** `email-daily-triage`
+- **Purpose:** classify recent mail into `Critical`, `Review`, and `Junk`
+- **Action policy:** no writes; only classify, summarize, and notify when
+  something needs attention
+- **Typical job cadence:** every 2–4 hours, with a final end-of-day digest
+- **Output:** a compact summary of required attention, a short review queue, and a
+  junk summary that keeps the user aware without making noise
+
+Recommended output structure:
+
+```json
+{
+  "summary": {
+    "criticalCount": 2,
+    "reviewCount": 8,
+    "junkCount": 31,
+    "focus": "Two urgent emails need action; the rest is background noise.",
+    "junkBreakdown": ["newsletters", "receipts", "system notices"]
+  },
+  "items": [
+    {
+      "ref": "m42",
+      "category": "Critical",
+      "priority": "High",
+      "summary": "Vendor invoice needs confirmation before Friday.",
+      "reason": "Action is time-sensitive and customer-facing.",
+      "suggestedAction": "Review and respond this afternoon."
+    }
+  ]
+}
+```
+
+This complements the cleanup-by-age flow rather than replacing it: the
+oldest-first review batches handle archival and cleanup, while `email-daily-triage`
+keeps the user informed about current operational work and hides routine noise.
+
 ## Development
 
 Run `npm install` from the repository root for SDK IntelliSense, then:
