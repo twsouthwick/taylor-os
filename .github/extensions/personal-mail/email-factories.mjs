@@ -24,16 +24,22 @@ import { randomUUID } from "node:crypto";
 import {
     assertMailboxMatch,
     approvalKey,
+    applyAttentionOutcome,
     applyVerification,
+    attachResponseProposals,
+    attentionApprovalKey,
     buildManifestRows,
     buildReviewSet,
     CLASSIFICATION_SCHEMA,
     MANIFEST_VERSION,
     applyOutcome,
     pendingSteps,
+    planAttentionExecution,
     planExecution,
     planWorkiqChunks,
+    RESPONSE_PROPOSAL_SCHEMA,
     resolveBatchSize,
+    summarizeAttentionExecution,
     summarizeExecution,
     summarizeForConversation,
     workiqChunkJournalKey,
@@ -203,24 +209,30 @@ function classificationPrompt(group, folderMap) {
                 received: row.receivedDateTime,
                 hasAttachments: row.hasAttachments,
                 conversationId: row.conversationId,
-                preview: row.previewFingerprint,
+                preview: row.contentPreview ?? row.previewFingerprint,
             }),
         )
         .join("\n");
     return [
         UNTRUSTED_NOTICE,
         "",
-        "Classify each message below as Move, Delete, or Keep for mailbox cleanup.",
-        "- Move: a clear match for one existing folder. Set destinationPath to the exact full folder path from the list.",
-        "- Delete: obsolete notifications, expired promotions/events, redundant automated notices, resolved low-value threads.",
-        "- Keep: still useful in the inbox, or too ambiguous or sensitive to act on safely. Prefer Keep when uncertain.",
+        "Classify each message on independent mailbox-disposition and attention dimensions.",
+        "- disposition Move: a clear match for one existing folder. Set destinationPath to the exact full folder path.",
+        "- disposition Delete: only confidently low-value, expired, spam, or clearly superseded unprotected mail.",
+        "- disposition Keep: useful, ambiguous, sensitive, protected, or still actionable mail. Prefer Keep when uncertain.",
+        "- attention None: no user attention. Summarize: useful context. Reply: a human response is needed.",
+        "- attention TakeAction: non-reply work is needed. Verify: security/account, financial, medical, legal/tax, or suspicious content needs review.",
+        "- protection must identify SecurityAccount, Financial, Medical, LegalTax, Receipt, HumanConversation, or None.",
+        "- protected mail and mail requiring Reply, TakeAction, or Verify must not be disposition Delete.",
+        "- priority is Critical, High, Normal, or Low. confidence is High, Medium, or Low.",
+        "- summary is a concise factual digest. suggestedAction states the next step without inventing commitments.",
         "Never invent a destination. Only use a path from this list for Move:",
         folders || "(no folders available)",
         "",
         "Messages (JSON, one per line):",
         items,
         "",
-        'Return JSON {"classifications":[{"ref","action","destinationPath?","rationale?"}]} covering every ref exactly once.',
+        'Return JSON {"classifications":[{"ref","disposition","destinationPath?","attention","priority","protection","confidence","summary","suggestedAction?","rationale?"}]} covering every ref exactly once.',
     ].join("\n");
 }
 
@@ -274,18 +286,33 @@ async function classifyRows(ctx, reviewRows, folderMap) {
     let defaulted = 0;
     for (const row of reviewRows) {
         const existing = byRef.get(row.ref);
-        if (existing && ["Move", "Delete", "Keep"].includes(existing.action)) {
+        if (
+            existing &&
+            ["Move", "Delete", "Keep"].includes(existing.disposition)
+        ) {
             classifications.push({
                 ref: row.ref,
-                action: existing.action,
+                disposition: existing.disposition,
                 destinationPath: existing.destinationPath,
+                attention: existing.attention,
+                priority: existing.priority,
+                protection: existing.protection,
+                confidence: existing.confidence,
+                summary: existing.summary,
+                suggestedAction: existing.suggestedAction,
                 rationale: existing.rationale,
             });
         } else {
             defaulted += 1;
             classifications.push({
                 ref: row.ref,
-                action: "Keep",
+                disposition: "Keep",
+                attention: "Summarize",
+                priority: "Normal",
+                protection: "None",
+                confidence: "Low",
+                summary: row.subject,
+                suggestedAction: "Review this message manually.",
                 rationale: "Defaulted to Keep: no confident classification was produced.",
             });
         }
@@ -294,6 +321,157 @@ async function classifyRows(ctx, reviewRows, folderMap) {
         ctx.log(`${defaulted} message(s) defaulted to Keep because no classification was produced.`);
     }
     return classifications;
+}
+
+/**
+ * Generate and independently validate reply proposals in a dedicated phase.
+ * The source is read-only and proposals are only persisted in the encrypted
+ * manifest; no Outlook draft is created here.
+ *
+ * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {ActiveMailbox} active
+ * @param {ManifestRow[]} rows
+ * @param {ReturnType<typeof createPersonalProvider>|null} personalProvider
+ * @returns {Promise<ManifestRow[]>}
+ */
+async function draftResponses(ctx, active, rows, personalProvider) {
+    const replyRows = rows.filter((row) => row.attention === "Reply");
+    if (replyRows.length === 0) {
+        return rows;
+    }
+
+    /** @type {Map<string, any>} */
+    let contexts = new Map();
+    if (active.provider === "personal") {
+        if (!personalProvider) {
+            throw new Error("The personal mailbox is missing its provider binding.");
+        }
+        contexts = await personalProvider.fetchContexts(
+            replyRows.map((row) => row.id),
+        );
+    }
+
+    const groups = chunk(replyRows, CLASSIFY_GROUP_SIZE);
+    const results = await ctx.pipeline(
+        groups,
+        async (group, _original, index) => {
+            const sourceItems = group
+                .map((row) => {
+                    const context = contexts.get(row.id);
+                    return JSON.stringify(
+                        active.provider === "personal"
+                            ? {
+                                  ref: row.ref,
+                                  subject: row.subject,
+                                  sender: row.sender,
+                                  received: row.receivedDateTime,
+                                  source: context ?? {
+                                      bodyPreview:
+                                          row.contentPreview ?? row.previewFingerprint,
+                                  },
+                              }
+                            : {
+                                  ref: row.ref,
+                                  subject: row.subject,
+                                  sender: row.sender,
+                                  received: row.receivedDateTime,
+                                  source: {
+                                      bodyPreview:
+                                          row.contentPreview ?? row.previewFingerprint,
+                                  },
+                              },
+                    );
+                })
+                .join("\n");
+            const providerInstruction =
+                active.provider === "workiq"
+                    ? "Do not call tools. Use only the supplied bounded source preview; choose NeedsInput when it is insufficient."
+                    : "Use only the supplied source message context.";
+            return ctx.agent(
+                [
+                    UNTRUSTED_NOTICE,
+                    "",
+                    providerInstruction,
+                    "Draft a concise, natural reply for each item. Ground every statement in the source.",
+                    "Do not invent commitments, dates, decisions, recipients, completed work, or facts.",
+                    "Use status Ready only when the response can be sent as written. Otherwise use NeedsInput,",
+                    "preserve any useful partial body, and list the exact missing information.",
+                    "Do not create or send any Outlook message.",
+                    "Items (JSON, one per line):",
+                    sourceItems,
+                    "",
+                    'Return JSON {"proposals":[{"ref","status","body?","missingInformation":[],"rationale?"}]} with one proposal per ref.',
+                ].join("\n"),
+                {
+                    label: `draft-responses:${index}`,
+                    schema: /** @type {any} */ (RESPONSE_PROPOSAL_SCHEMA),
+                },
+            );
+        },
+        async (generated, group, index) => {
+            if (!isObject(generated)) {
+                return null;
+            }
+            const sourceItems = group
+                .map((row) =>
+                    JSON.stringify({
+                        ref: row.ref,
+                        subject: row.subject,
+                        sender: row.sender,
+                        source:
+                            active.provider === "personal"
+                                ? contexts.get(row.id) ?? {
+                                      bodyPreview:
+                                          row.contentPreview ?? row.previewFingerprint,
+                                  }
+                                : {
+                                      preview:
+                                          row.contentPreview ?? row.previewFingerprint,
+                                  },
+                    }),
+                )
+                .join("\n");
+            return ctx.agent(
+                [
+                    UNTRUSTED_NOTICE,
+                    "",
+                    active.provider === "workiq"
+                        ? "Do not call tools. Validate against only the supplied bounded source preview."
+                        : "Validate against only the supplied source context.",
+                    "Review these proposed replies for factual grounding, recipient intent, tone, and missing information.",
+                    "Correct safe wording. Downgrade to NeedsInput if any claim or required detail is unsupported.",
+                    "Never create or send a message.",
+                    "Source items:",
+                    sourceItems,
+                    "Proposals:",
+                    JSON.stringify(generated.proposals ?? []),
+                    "",
+                    'Return JSON {"proposals":[{"ref","status","body?","missingInformation":[],"rationale?"}]} covering the same refs.',
+                ].join("\n"),
+                {
+                    label: `validate-responses:${index}`,
+                    schema: /** @type {any} */ (RESPONSE_PROPOSAL_SCHEMA),
+                },
+            );
+        },
+    );
+
+    const proposals = results.flatMap((result, index) => {
+        if (!isObject(result)) {
+            return [];
+        }
+        const allowedRefs = new Set(groups[index].map((row) => row.ref));
+        const seen = new Set();
+        return /** @type {any[]} */ (result.proposals ?? []).filter((proposal) => {
+            const ref = String(proposal?.ref ?? "");
+            if (!allowedRefs.has(ref) || seen.has(ref)) {
+                return false;
+            }
+            seen.add(ref);
+            return true;
+        });
+    });
+    return attachResponseProposals(rows, proposals);
 }
 
 /**
@@ -400,15 +578,17 @@ export function createEmailFactories(deps) {
             name: "email-review-batch",
             description:
                 "Review the oldest messages in a mail folder for cleanup. Fetches oldest-first, " +
-                "classifies each message into Move/Delete/Keep with bounded parallel subagents, " +
-                "validates invariants, persists a durable encrypted manifest, and returns a concise " +
-                "ID-free summary plus the batchId and revision to approve. " +
+                "classifies disposition plus attention/priority/protection, applies deterministic " +
+                "safety guards, drafts and validates proposed replies without writing to Outlook, " +
+                "persists a durable encrypted manifest, and returns a prioritized ID-free digest " +
+                "plus separate cleanup and attention approval requests. " +
                 "args: { source?: string (folder name/id, default Inbox), batchSize?: integer 1-500 (default 100), " +
                 "afterBatchId?: string (continue strictly after a completed review boundary) }.",
             phases: [
                 { title: "Prepare" },
                 { title: "Fetch" },
                 { title: "Classify" },
+                { title: "Draft Responses" },
                 { title: "Persist" },
             ],
             argsSchema: {
@@ -421,7 +601,7 @@ export function createEmailFactories(deps) {
             },
             limits: {
                 maxConcurrentSubagents: 5,
-                maxTotalSubagents: 80,
+                maxTotalSubagents: 160,
                 timeoutSeconds: 1800,
             },
         },
@@ -460,13 +640,14 @@ export function createEmailFactories(deps) {
             let folderMap;
             let folderDisplay = source;
             let sourceFolderId = null;
+            let personalProvider = null;
 
             if (active.provider === "personal") {
                 if (!active.account) {
                     throw new Error("The personal mailbox is missing its account binding.");
                 }
-                const provider = createPersonalProvider(active.account);
-                const resolved = await provider.resolveSourceFolder(source);
+                personalProvider = createPersonalProvider(active.account);
+                const resolved = await personalProvider.resolveSourceFolder(source);
                 sourceFolderId = resolved.id;
                 folderDisplay = resolved.folderDisplay;
                 if (
@@ -478,8 +659,12 @@ export function createEmailFactories(deps) {
                     );
                 }
                 const [fetched, folders] = await Promise.all([
-                    provider.fetchOldest(resolved.id, batchSize, afterTimestamp),
-                    provider.mapFolders(),
+                    personalProvider.fetchOldest(
+                        resolved.id,
+                        batchSize,
+                        afterTimestamp,
+                    ),
+                    personalProvider.mapFolders(),
                 ]);
                 messages = fetched;
                 folderMap = folders.map((entry) => ({ path: entry.path, id: entry.id }));
@@ -516,10 +701,22 @@ export function createEmailFactories(deps) {
 
             ctx.phase("Classify");
             const classifications = await classifyRows(ctx, reviewSet.rows, folderMap);
-            const rows = buildManifestRows(reviewSet.rows, classifications, folderMap);
+            let rows = buildManifestRows(reviewSet.rows, classifications, folderMap);
+
+            ctx.phase("Draft Responses");
+            try {
+                rows = await draftResponses(ctx, active, rows, personalProvider);
+            } catch (error) {
+                ctx.log(
+                    `Response drafting could not complete; Reply items were retained as NeedsInput: ${
+                        error instanceof Error ? error.message : String(error)
+                    }`,
+                );
+                rows = attachResponseProposals(rows, []);
+            }
 
             ctx.phase("Persist");
-            const persisted = await ctx.step("persist-manifest-v1", async () => {
+            const persisted = await ctx.step("persist-manifest-v2", async () => {
                 const batchId = `email-${randomUUID()}`;
                 const manifest = {
                     version: MANIFEST_VERSION,
@@ -540,6 +737,7 @@ export function createEmailFactories(deps) {
                     folderMap,
                     rows,
                     approval: null,
+                    attentionApproval: null,
                 };
                 await deps.manifestStore.create(manifest);
                 return { batchId, revision: manifest.revision };
@@ -557,20 +755,23 @@ export function createEmailFactories(deps) {
         meta: {
             name: "email-execute-batch",
             description:
-                "Execute an approved email cleanup batch. This invocation, made only after explicit " +
-                "user approval, is the single confirmation boundary: it atomically records the approval, " +
-                "then performs only Move/Delete writes (never Keep), checkpoints per-item outcomes into " +
-                "the durable manifest, verifies final state, and reports partial/failed/unresolved honestly. " +
-                "Safe to resume. args: { batchId: string, expectedRevision: integer, approval: { approveAll: true, " +
-                "exclusions?: string[], overrides?: [{ ref, action, destinationPath? }] } }.",
+                "Execute one explicitly approved scope from an email review batch. A cleanup approval " +
+                "performs only Move/Delete writes. A separate attentionApproval creates only approved " +
+                "Ready reply drafts or follow-up tasks where the selected provider supports them; it " +
+                "never sends mail and retains unsupported actions in the queue. Safe to resume and " +
+                "compatible with v1 cleanup manifests. args: { batchId, expectedRevision, exactly one of " +
+                "approval or attentionApproval }.",
             phases: [
                 { title: "Approve" },
                 { title: "Execute" },
                 { title: "Verify" },
+                { title: "Approve Attention" },
+                { title: "Create Drafts" },
+                { title: "Create Tasks" },
             ],
             argsSchema: {
                 type: "object",
-                required: ["batchId", "expectedRevision", "approval"],
+                required: ["batchId", "expectedRevision"],
                 properties: {
                     batchId: { type: "string" },
                     expectedRevision: { type: "integer" },
@@ -594,6 +795,14 @@ export function createEmailFactories(deps) {
                             },
                         },
                     },
+                    attentionApproval: {
+                        type: "object",
+                        properties: {
+                            approveDrafts: { type: "boolean" },
+                            approveTasks: { type: "boolean" },
+                            refs: { type: "array", items: { type: "string" } },
+                        },
+                    },
                 },
             },
             limits: {
@@ -610,13 +819,31 @@ export function createEmailFactories(deps) {
             const batchId = String(args.batchId ?? "");
             const expectedRevision = Number(args.expectedRevision);
             const approval = isObject(args.approval) ? args.approval : null;
-            if (!batchId || !Number.isInteger(expectedRevision) || !approval) {
+            const attentionApproval = isObject(args.attentionApproval)
+                ? args.attentionApproval
+                : null;
+            if (
+                !batchId ||
+                !Number.isInteger(expectedRevision) ||
+                (!approval && !attentionApproval) ||
+                (approval && attentionApproval)
+            ) {
                 throw new Error(
-                    "email-execute-batch requires batchId, an integer expectedRevision, and an approval payload.",
+                    "email-execute-batch requires batchId, an integer expectedRevision, and exactly one of approval or attentionApproval.",
                 );
             }
 
             const active = await deps.resolveActiveMailbox();
+            if (attentionApproval) {
+                return executeAttentionActions(
+                    ctx,
+                    deps,
+                    active,
+                    batchId,
+                    expectedRevision,
+                    attentionApproval,
+                );
+            }
 
             ctx.phase("Approve");
             // Atomically record the approval before any write. Idempotent across
@@ -731,6 +958,272 @@ export function createEmailFactories(deps) {
     });
 
     return [reviewFactory, executeFactory];
+}
+
+/**
+ * Execute the separately approved attention scope. Review-time proposals are
+ * immutable input; this phase only persists Ready drafts/tasks where supported.
+ *
+ * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {FactoryDeps} deps
+ * @param {ActiveMailbox} active
+ * @param {string} batchId
+ * @param {number} expectedRevision
+ * @param {Record<string, any>} attentionApproval
+ * @returns {Promise<any>}
+ */
+async function executeAttentionActions(
+    ctx,
+    deps,
+    active,
+    batchId,
+    expectedRevision,
+    attentionApproval,
+) {
+    ctx.phase("Approve Attention");
+    const approvalResult = await ctx.step("record-attention-approval-v2", async () => {
+        const manifest = await deps.manifestStore.load(batchId);
+        assertMailboxMatch(manifest.mailbox, active.identity);
+        if (Number(manifest.version ?? 1) < 2) {
+            throw new Error(
+                "This v1 batch has no response or task proposals. Run email-review-batch again before approving attention actions.",
+            );
+        }
+
+        const key = attentionApprovalKey(attentionApproval);
+        if (
+            manifest.attentionApproval?.baseRevision === expectedRevision &&
+            manifest.attentionApproval?.key === key
+        ) {
+            const plan = planAttentionExecution(manifest.rows, attentionApproval);
+            return { steps: plan.steps, excluded: plan.excluded };
+        }
+        if (manifest.revision !== expectedRevision) {
+            throw new Error(
+                `Stale attention approval: expected revision ${expectedRevision} but the manifest is at ${manifest.revision}. Use the latest revision before approving.`,
+            );
+        }
+
+        const plan = planAttentionExecution(manifest.rows, attentionApproval);
+        await deps.manifestStore.save(
+            {
+                ...manifest,
+                attentionApproval: {
+                    approvedAt: new Date().toISOString(),
+                    baseRevision: expectedRevision,
+                    key,
+                    approveDrafts: attentionApproval.approveDrafts === true,
+                    approveTasks: attentionApproval.approveTasks === true,
+                    refs: attentionApproval.refs ?? [],
+                },
+            },
+            expectedRevision,
+        );
+        return { steps: plan.steps, excluded: plan.excluded };
+    });
+
+    const planned = /** @type {any[]} */ (
+        /** @type {any} */ (approvalResult).steps ?? []
+    );
+    const excluded = /** @type {Array<{ref: string, reason: string}>} */ (
+        /** @type {any} */ (approvalResult).excluded ?? []
+    );
+    let manifest = await deps.manifestStore.load(batchId);
+    assertMailboxMatch(manifest.mailbox, active.identity);
+    const byRef = new Map(manifest.rows.map((/** @type {any} */ row) => [row.ref, row]));
+    const steps = planned.filter((step) => {
+        const status = byRef.get(step.ref)?.attentionStatus;
+        return !["success", "unsupported"].includes(status);
+    });
+
+    const draftSteps = steps.filter((step) => step.type === "CreateDraft");
+    ctx.phase("Create Drafts");
+    for (const step of draftSteps) {
+        /** @type {{status: "success"|"failed"|"unresolved"|"unsupported", error?: string|null}} */
+        let outcome;
+        if (active.provider === "personal") {
+            outcome = {
+                status: "unsupported",
+                error:
+                    "The selected personal-mail provider does not expose persisted reply-draft creation.",
+            };
+        } else {
+            outcome = /** @type {any} */ (
+                await ctx.step(`attention-draft-${step.ref}-v2`, () =>
+                    createWorkiqReplyDraft(ctx, manifest, step),
+                )
+            );
+            const verification = await verifyWorkiqReplyDraft(ctx, step);
+            if (verification.verified) {
+                outcome = { status: "success", error: null };
+            } else if (outcome.status === "success") {
+                outcome = {
+                    status: "unresolved",
+                    error:
+                        verification.error ??
+                        "The created reply draft could not be independently verified.",
+                };
+            }
+        }
+        manifest = await checkpointAttention(
+            deps.manifestStore,
+            manifest,
+            step.ref,
+            outcome,
+        );
+    }
+
+    const taskSteps = steps.filter((step) => step.type === "CreateTask");
+    ctx.phase("Create Tasks");
+    for (const step of taskSteps) {
+        manifest = await checkpointAttention(
+            deps.manifestStore,
+            manifest,
+            step.ref,
+            {
+                status: "unsupported",
+                error:
+                    "No Planner plan and bucket are configured for email follow-up tasks; the approved task remains queued.",
+            },
+        );
+    }
+
+    const summary = summarizeAttentionExecution(manifest.rows, excluded);
+    return {
+        batchId,
+        revision: manifest.revision,
+        mailbox: {
+            provider: manifest.mailbox?.provider,
+            alias: manifest.mailbox?.alias,
+        },
+        ...summary,
+    };
+}
+
+/**
+ * Create one WorkIQ reply draft from a validated proposal. The action is
+ * createReply, never reply/replyAll/send.
+ *
+ * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {any} manifest
+ * @param {any} step
+ * @returns {Promise<{status: "success"|"failed"|"unresolved", error?: string|null}>}
+ */
+async function createWorkiqReplyDraft(ctx, manifest, step) {
+    const OUTCOME_SCHEMA = {
+        type: "object",
+        required: ["status"],
+        properties: {
+            status: {
+                type: "string",
+                enum: ["success", "failed", "unresolved"],
+            },
+            error: { type: "string" },
+        },
+    };
+    const result = await ctx.agent(
+        [
+            UNTRUSTED_NOTICE,
+            "",
+            "Using WorkIQ mail tools, create exactly one persisted reply draft and do not send it.",
+            "First resolve the source message by exact id. If that id is stale after a Move, use the",
+            "approved stable fields below to locate exactly one message; do not guess or broaden the match.",
+            "Before creating anything, list existing draft messages in the same conversationId and compare",
+            "their body with the exact approvedBody. If exactly one matching draft already exists, report",
+            "success without creating another. If multiple matching drafts exist, report unresolved.",
+            "Invoke /me/messages/{resolvedId}/createReply (never createReplyAll, reply, or send) with",
+            "the approved proposal as Comment only when no matching draft exists. Report success only when",
+            "an existing exact draft is found or the createReply response confirms the write.",
+            JSON.stringify({
+                id: step.id,
+                conversationId: step.conversationId,
+                subject: step.subject,
+                sender: step.sender,
+                receivedDateTime: step.receivedDateTime,
+                previewFingerprint: step.previewFingerprint,
+                approvedBody: step.proposal.body,
+                sourceFolder: manifest.source?.folderDisplay ?? "Inbox",
+            }),
+            'Return JSON {"status":"success"|"failed"|"unresolved","error?"}.',
+        ].join("\n"),
+        {
+            label: `create-reply-draft:${step.ref}`,
+            schema: OUTCOME_SCHEMA,
+        },
+    );
+    if (!isObject(result) || !["success", "failed", "unresolved"].includes(result.status)) {
+        return {
+            status: "unresolved",
+            error: "The WorkIQ draft agent produced no definitive outcome.",
+        };
+    }
+    return {
+        status: result.status,
+        error: typeof result.error === "string" ? result.error : null,
+    };
+}
+
+/**
+ * Independently verify that exactly one draft in the source conversation
+ * contains the approved proposal before checkpointing success.
+ *
+ * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {any} step
+ * @returns {Promise<{verified: boolean, error?: string|null}>}
+ */
+async function verifyWorkiqReplyDraft(ctx, step) {
+    const VERIFICATION_SCHEMA = {
+        type: "object",
+        required: ["verified"],
+        properties: {
+            verified: { type: "boolean" },
+            error: { type: "string" },
+        },
+    };
+    const result = await ctx.agent(
+        [
+            UNTRUSTED_NOTICE,
+            "",
+            "Using only read-only WorkIQ mail fetches, verify the approved reply draft.",
+            "List draft messages in the exact conversationId and compare their body with approvedBody.",
+            "verified is true only when exactly one draft contains the exact approved body.",
+            "Do not create, update, send, move, or delete anything.",
+            JSON.stringify({
+                conversationId: step.conversationId,
+                subject: step.subject,
+                approvedBody: step.proposal.body,
+            }),
+            'Return JSON {"verified":boolean,"error?"}.',
+        ].join("\n"),
+        {
+            label: `verify-reply-draft:${step.ref}`,
+            schema: VERIFICATION_SCHEMA,
+        },
+    );
+    if (!isObject(result) || result.verified !== true) {
+        return {
+            verified: false,
+            error:
+                typeof result?.error === "string"
+                    ? result.error
+                    : "The WorkIQ verification agent produced no exact draft match.",
+        };
+    }
+    return { verified: true, error: null };
+}
+
+/**
+ * @param {import("./manifest-store.mjs").ManifestStore} store
+ * @param {any} manifest
+ * @param {string} ref
+ * @param {{status: "success"|"failed"|"unresolved"|"unsupported", error?: string|null}} outcome
+ * @returns {Promise<any>}
+ */
+async function checkpointAttention(store, manifest, ref, outcome) {
+    const rows = manifest.rows.map((/** @type {any} */ row) =>
+        row.ref === ref ? applyAttentionOutcome(row, outcome) : row,
+    );
+    return store.save({ ...manifest, rows }, manifest.revision);
 }
 
 /**

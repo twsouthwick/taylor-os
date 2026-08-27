@@ -134,25 +134,33 @@ Reviews the oldest messages in a folder and produces an approvable plan.
     timestamp so retained messages are not reviewed again.
 - Fetches oldest-first with no `$skip`, includes messages that collide on the
   boundary timestamp, dedupes exact IDs, and maps folders recursively.
-- Classifies every message into **Move / Delete / Keep** using bounded parallel
-  structured-output subagents. Email content is treated as untrusted; a message
-  with no confident classification defaults to the safe **Keep**.
-- Validates invariants (each item classified exactly once, counts match, every
-  Move has a real destination, Delete/Keep are well-formed) and writes a durable
-  encrypted manifest.
-- Returns a concise, human-readable summary (group counts, sample subjects), the
-  `batchId`, and the `revision` to approve. Opaque mailbox IDs are never
-  surfaced in conversation — the on-disk manifest is the source of truth.
+- Classifies every message on independent dimensions: disposition
+  (**Move / Delete / Keep**), attention (**None / Summarize / Reply /
+  TakeAction / Verify**), priority, protection, and confidence.
+- Deterministic guards prevent automatic deletion of security/account,
+  financial, medical, legal/tax, receipt, and active human-conversation mail.
+  Invalid Moves, uncertain Deletes, and actionable Deletes are downgraded to
+  **Keep** and highlighted for review.
+- Runs a dedicated **Draft Responses** phase for `Reply` items. It generates and
+  validates grounded `Ready` or `NeedsInput` proposals but does not create or
+  send Outlook messages.
+- Returns a prioritized digest grouped by attention type, separate disposition /
+  attention / priority counts, proposed responses, protected and low-confidence
+  items, the `batchId`, and the `revision` to approve. Opaque mailbox IDs are
+  never surfaced in conversation; the encrypted manifest is the source of truth.
 
 ### Explicit approval → `email-execute-batch`
 
-Execution is a **separate, explicit** step. Invoking `email-execute-batch` after
-the user approves is the single confirmation boundary for factory-managed
-batches (analogous to `/mail confirm` for the manual tools).
+Execution uses **two separate, explicit approval scopes**. A call must contain
+exactly one of `approval` (mailbox cleanup) or `attentionApproval` (draft/task
+creation). The factory never sends mail.
 
-- **args:** `{ batchId: string, expectedRevision: integer, approval: { approveAll: true, exclusions?: string[], overrides?: [{ ref, action, destinationPath? }] } }`
+- **cleanup args:** `{ batchId, expectedRevision, approval: { approveAll: true, exclusions?: string[], overrides?: [{ ref, action, destinationPath? }] } }`
   - `exclusions` drop specific refs from execution; `overrides` change an item's
     action/destination before executing.
+- **attention args:** `{ batchId, expectedRevision, attentionApproval: { approveDrafts?: true, approveTasks?: true, refs?: string[] } }`
+  - Only `Ready` proposals selected by the approval are eligible.
+  - `NeedsInput` proposals stay queued.
 - Atomically records the approval (bound to `expectedRevision`) before any write;
   rejects stale, unapproved, or cross-mailbox requests.
 - Executes only **Move** and **Delete** — **Keep is never executable**. Personal
@@ -164,6 +172,11 @@ batches (analogous to `/mail confirm` for the manual tools).
   ambiguous/stale writes before any retry, verifies final state, and reports
   `partial` / `failed` / `unresolved` outcomes honestly rather than assuming
   success.
+- Attention writes are also checkpointed. WorkIQ can persist approved reply
+  proposals as drafts via `createReply`; personal-mail draft creation and
+  follow-up tasks without a configured Planner destination remain visible as
+  `unsupported` in the action queue rather than being omitted or reported as
+  successful.
 
 ### Providers
 
