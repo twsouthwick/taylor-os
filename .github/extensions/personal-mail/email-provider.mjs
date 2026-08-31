@@ -506,3 +506,425 @@ export function createPersonalProvider(account) {
         executeSteps: (steps) => executeMessageSteps(account, steps),
     };
 }
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, any>}
+ */
+function isObject(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Build a WorkIQ provider that standardizes the mailbox operations the factories
+ * need without exposing the raw provider-specific details in callers. WorkIQ
+ * credentials remain outside this extension, so every method is implemented as a
+ * bounded, explicit agent action.
+ *
+ * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {{provider: "workiq", alias: string}} [mailbox]
+ */
+export function createWorkiqProvider(ctx, mailbox = { provider: "workiq", alias: "workiq" }) {
+    return {
+        mailbox,
+        mapFolders: async () => {
+            const schema = {
+                type: "object",
+                required: ["folders"],
+                properties: {
+                    folders: {
+                        type: "array",
+                        items: {
+                            type: "object",
+                            required: ["path", "id"],
+                            properties: {
+                                path: { type: "string" },
+                                id: { type: "string" },
+                            },
+                        },
+                    },
+                },
+            };
+            const output = await ctx.agent(
+                [
+                    "Using the WorkIQ mail tools, list the full mail-folder tree including child folders.",
+                    'Return JSON {"folders":[{"path","id"}]} where path is the full display path from the root',
+                    '(for example "Engagements/Contoso") and id is the exact WorkIQ folder id.',
+                ].join("\n"),
+                { label: "workiq-map-folders", schema },
+            );
+            if (!isObject(output) || !Array.isArray(output.folders)) {
+                return [];
+            }
+            return output.folders
+                .filter((folder) => isObject(folder) && typeof folder.path === "string" && typeof folder.id === "string")
+                .map((folder) => ({ path: folder.path, id: folder.id }));
+        },
+        /**
+         * @param {string} source
+         * @param {number} minCount
+         * @param {string|null} [afterTimestamp]
+         */
+        fetchOldest: async (source, minCount, afterTimestamp = null) => {
+            const schema = {
+                type: "object",
+                required: ["messages"],
+                properties: {
+                    messages: {
+                        type: "array",
+                        items: {
+                            type: "object",
+                            required: ["id", "receivedDateTime"],
+                            properties: {
+                                id: { type: "string" },
+                                receivedDateTime: { type: "string" },
+                                conversationId: { type: "string" },
+                                subject: { type: "string" },
+                                from: { type: "string" },
+                                bodyPreview: { type: "string" },
+                                hasAttachments: { type: "boolean" },
+                            },
+                        },
+                    },
+                },
+            };
+            const output = await ctx.agent(
+                [
+                    "Using the WorkIQ mail tools, fetch the oldest messages from the source folder.",
+                    `Folder: "${source}"`,
+                    afterTimestamp
+                        ? `Only include messages with receivedDateTime strictly later than ${afterTimestamp}.`
+                        : "No lower timestamp boundary.",
+                    "Order by receivedDateTime ascending, fetch consecutive pages as needed, and never use $skip.",
+                    `Continue until at least ${minCount} unique messages are collected, then include any message sharing the boundary timestamp.`,
+                    'Return JSON {"messages":[{"id","receivedDateTime","conversationId?","subject?","from?","bodyPreview?","hasAttachments?"}]}',
+                    "where id is the exact WorkIQ message id and from is the sender address.",
+                ].join("\n"),
+                { label: "workiq-fetch-messages", schema },
+            );
+            if (!isObject(output) || !Array.isArray(output.messages)) {
+                throw new Error("WorkIQ returned no messages for the requested folder.");
+            }
+            return output.messages.filter((message) => isObject(message));
+        },
+        fetchContexts: async (messageIds) => {
+            if (!Array.isArray(messageIds) || messageIds.length === 0) {
+                return new Map();
+            }
+            const schema = {
+                type: "object",
+                required: ["contexts"],
+                properties: {
+                    contexts: {
+                        type: "array",
+                        items: {
+                            type: "object",
+                            required: ["id"],
+                            properties: {
+                                id: { type: "string" },
+                                subject: { type: "string" },
+                                from: { type: "string" },
+                                body: { type: "string" },
+                            },
+                        },
+                    },
+                },
+            };
+            const output = await ctx.agent(
+                [
+                    "Using only read-only WorkIQ mail fetches, return the exact message context needed for reply drafting.",
+                    "Do not invent fields or fetch unrelated messages.",
+                    "Message ids:",
+                    JSON.stringify(messageIds),
+                    'Return JSON {"contexts":[{"id","subject","from","body"}]}.',
+                ].join("\n"),
+                { label: "workiq-fetch-contexts", schema },
+            );
+            const contexts = new Map();
+            if (isObject(output) && Array.isArray(output.contexts)) {
+                for (const entry of output.contexts) {
+                    if (isObject(entry) && typeof entry.id === "string") {
+                        contexts.set(entry.id, entry);
+                    }
+                }
+            }
+            return contexts;
+        },
+        resolveSourceFolder: async (folder) => {
+            const resolved = String(folder ?? "Inbox");
+            const output = await ctx.agent(
+                [
+                    "Using only read-only WorkIQ mail tools, resolve the source folder by exact name or folder id.",
+                    `Requested folder: ${resolved}`,
+                    "If the folder is ambiguous, missing, or unsupported, report that explicitly instead of guessing.",
+                    'Return JSON {"status":"resolved|ambiguous|unsupported","id?":"...","folderDisplay?":"...","error?":"..."}.',
+                ].join("\n"),
+                {
+                    label: `workiq-resolve-folder:${resolved}`,
+                    schema: {
+                        type: "object",
+                        required: ["status"],
+                        properties: {
+                            status: {
+                                type: "string",
+                                enum: ["resolved", "ambiguous", "unsupported"],
+                            },
+                            id: { type: "string" },
+                            folderDisplay: { type: "string" },
+                            error: { type: "string" },
+                        },
+                    },
+                },
+            );
+            if (!isObject(output) || output.status !== "resolved") {
+                throw new Error(
+                    output && typeof output.error === "string"
+                        ? output.error
+                        : `WorkIQ could not resolve the folder "${resolved}" without ambiguity.`,
+                );
+            }
+            const id = typeof output.id === "string" && output.id.length > 0 ? output.id : resolved;
+            return {
+                id,
+                folderDisplay:
+                    typeof output.folderDisplay === "string" && output.folderDisplay.length > 0
+                        ? output.folderDisplay
+                        : resolved,
+            };
+        },
+        move: async (messageId, destinationId) => {
+            const output = await ctx.agent(
+                [
+                    "Using WorkIQ mail tools, move one message to the target folder and report only the exact result.",
+                    JSON.stringify({ messageId, destinationId }),
+                    'Return JSON {"status":"success|failed|already_resolved|unsupported|unresolved","error?":"..."}.',
+                ].join("\n"),
+                {
+                    label: `workiq-move:${messageId}`,
+                    schema: {
+                        type: "object",
+                        required: ["status"],
+                        properties: {
+                            status: {
+                                type: "string",
+                                enum: ["success", "failed", "already_resolved", "unsupported", "unresolved"],
+                            },
+                            error: { type: "string" },
+                        },
+                    },
+                },
+            );
+            if (!isObject(output) || !["success", "failed", "already_resolved", "unsupported", "unresolved"].includes(output.status)) {
+                throw new Error("The WorkIQ move agent did not return a definitive outcome.");
+            }
+            return output;
+        },
+        delete: async (messageId) => {
+            const output = await ctx.agent(
+                [
+                    "Using WorkIQ mail tools, delete one message to Deleted Items and report only the exact result.",
+                    JSON.stringify({ messageId }),
+                    'Return JSON {"status":"success|failed|already_resolved|unsupported|unresolved","error?":"..."}.',
+                ].join("\n"),
+                {
+                    label: `workiq-delete:${messageId}`,
+                    schema: {
+                        type: "object",
+                        required: ["status"],
+                        properties: {
+                            status: {
+                                type: "string",
+                                enum: ["success", "failed", "already_resolved", "unsupported", "unresolved"],
+                            },
+                            error: { type: "string" },
+                        },
+                    },
+                },
+            );
+            if (!isObject(output) || !["success", "failed", "already_resolved", "unsupported", "unresolved"].includes(output.status)) {
+                throw new Error("The WorkIQ delete agent did not return a definitive outcome.");
+            }
+            return output;
+        },
+        /**
+         * @param {string} folderId
+         * @param {string} messageId
+         */
+        messageInFolder: async (folderId, messageId) => {
+            const output = await ctx.agent(
+                [
+                    "Using only read-only WorkIQ mail tools, verify whether one message is still present in its source folder.",
+                    JSON.stringify({ folderId, messageId }),
+                    'Return JSON {"status":"present|absent|ambiguous|unsupported","present?":true|false}.',
+                ].join("\n"),
+                {
+                    label: `workiq-exists:${messageId}`,
+                    schema: {
+                        type: "object",
+                        required: ["status"],
+                        properties: {
+                            status: {
+                                type: "string",
+                                enum: ["present", "absent", "ambiguous", "unsupported"],
+                            },
+                            present: { type: "boolean" },
+                        },
+                    },
+                },
+            );
+            if (!isObject(output)) {
+                return false;
+            }
+            if (output.status === "ambiguous" || output.status === "unsupported") {
+                return false;
+            }
+            return output.present === true || output.status === "present";
+        },
+        /**
+         * @param {string} folderId
+         * @param {{subject: string, sender: string|null, receivedDateTime: string, previewFingerprint: string}} expected
+         */
+        findExactInFolder: async (folderId, expected) => {
+            const output = await ctx.agent(
+                [
+                    "Using only read-only WorkIQ mail tools, find exact matches by subject, sender, received time, and preview fingerprint in the approved destination folder.",
+                    "Return multiple matches only when they are exact same-field duplicates; otherwise report zero matches.",
+                    JSON.stringify({ folderId, expected }),
+                    'Return JSON {"matches":[{"id":"..."}],"status":"resolved|ambiguous|unsupported"}.',
+                ].join("\n"),
+                {
+                    label: `workiq-find-exact:${expected.subject ?? "message"}`,
+                    schema: {
+                        type: "object",
+                        required: ["matches", "status"],
+                        properties: {
+                            matches: {
+                                type: "array",
+                                items: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
+                            },
+                            status: {
+                                type: "string",
+                                enum: ["resolved", "ambiguous", "unsupported"],
+                            },
+                        },
+                    },
+                },
+            );
+            if (!isObject(output) || !Array.isArray(output.matches)) {
+                return [];
+            }
+            if (output.status === "ambiguous" || output.status === "unsupported") {
+                return [];
+            }
+            return output.matches.filter((entry) => isObject(entry) && typeof entry.id === "string");
+        },
+        /**
+         * @param {Array<{key: string, id: string}>} probes
+         */
+        messageLocations: async (probes) => {
+            const output = await ctx.agent(
+                [
+                    "Using read-only WorkIQ mail tools, report the current location of each referenced message.",
+                    "Return one entry per probe with status one of found/missing/error/unknown and parentFolderId when found.",
+                    "Do not guess when a message cannot be reliably matched; use error or unknown rather than a fabricated folder.",
+                    JSON.stringify(probes),
+                    'Return JSON {"locations":[{"key":"...","status":"found|missing|error|unknown","parentFolderId?":"...","error?":"..."}]}.',
+                ].join("\n"),
+                {
+                    label: "workiq-message-locations",
+                    schema: {
+                        type: "object",
+                        required: ["locations"],
+                        properties: {
+                            locations: {
+                                type: "array",
+                                items: {
+                                    type: "object",
+                                    required: ["key", "status"],
+                                    properties: {
+                                        key: { type: "string" },
+                                        status: { type: "string", enum: ["found", "missing", "error", "unknown"] },
+                                        parentFolderId: { type: "string" },
+                                        error: { type: "string" },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            );
+            const result = new Map();
+            if (isObject(output) && Array.isArray(output.locations)) {
+                for (const entry of output.locations) {
+                    if (isObject(entry) && typeof entry.key === "string") {
+                        result.set(entry.key, {
+                            status: ["found", "missing", "error", "unknown"].includes(entry.status)
+                                ? entry.status
+                                : "unknown",
+                            parentFolderId: typeof entry.parentFolderId === "string" ? entry.parentFolderId : null,
+                            error: typeof entry.error === "string" ? entry.error : null,
+                        });
+                    }
+                }
+            }
+            return result;
+        },
+        /**
+         * @param {Array<{ref: string, id: string, action: "Move"|"Delete", destinationId: string|null}>} steps
+         */
+        executeSteps: async (steps) => {
+            if (!Array.isArray(steps) || steps.length === 0) {
+                return [];
+            }
+            const output = await ctx.agent(
+                [
+                    "Using the WorkIQ mail tools, perform these mailbox mutations one at a time in order.",
+                    "Do not issue concurrent writes. For each operation, report already_resolved if the source message is already absent.",
+                    "Report unsupported if the action is not valid for that message or the mailbox does not support it.",
+                    JSON.stringify(steps),
+                    'Return JSON {"outcomes":[{"ref":"...","status":"success|already_resolved|failed|unsupported|unresolved","error?":"..."}]}.',
+                ].join("\n"),
+                {
+                    label: "workiq-execute-steps",
+                    schema: {
+                        type: "object",
+                        required: ["outcomes"],
+                        properties: {
+                            outcomes: {
+                                type: "array",
+                                items: {
+                                    type: "object",
+                                    required: ["ref", "status"],
+                                    properties: {
+                                        ref: { type: "string" },
+                                        status: {
+                                            type: "string",
+                                            enum: ["success", "already_resolved", "failed", "unsupported", "unresolved"],
+                                        },
+                                        error: { type: "string" },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            );
+            if (!isObject(output) || !Array.isArray(output.outcomes)) {
+                return steps.map((step) => ({
+                    ref: step.ref,
+                    status: "unresolved",
+                    error: "The WorkIQ execution agent produced no result.",
+                }));
+            }
+            return output.outcomes
+                .filter((entry) => isObject(entry) && typeof entry.ref === "string")
+                .map((entry) => ({
+                    ref: entry.ref,
+                    status: ["success", "already_resolved", "failed", "unsupported", "unresolved"].includes(entry.status)
+                        ? entry.status
+                        : "unresolved",
+                    error: typeof entry.error === "string" ? entry.error : null,
+                }));
+        },
+    };
+}
