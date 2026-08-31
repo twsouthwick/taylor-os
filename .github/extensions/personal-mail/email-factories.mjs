@@ -51,6 +51,7 @@ import {
 } from "./email-factory-core.mjs";
 import {
     createPersonalProvider,
+    createWorkiqProvider,
     unsubscribeMessage,
 } from "./email-provider.mjs";
 import { emailCleanupRuleGuidance } from "./email-cleanup-rules.mjs";
@@ -535,80 +536,11 @@ async function draftResponses(ctx, active, rows, personalProvider) {
  * @returns {Promise<{messages: any[], folderMap: FolderMapEntry[], folderDisplay: string}>}
  */
 async function workiqFetch(ctx, source, batchSize, afterTimestamp = null) {
-    const MESSAGES_SCHEMA = {
-        type: "object",
-        required: ["messages"],
-        properties: {
-            messages: {
-                type: "array",
-                items: {
-                    type: "object",
-                    required: ["id", "receivedDateTime"],
-                    properties: {
-                        id: { type: "string" },
-                        receivedDateTime: { type: "string" },
-                        conversationId: { type: "string" },
-                        subject: { type: "string" },
-                        from: { type: "string" },
-                        bodyPreview: { type: "string" },
-                        hasAttachments: { type: "boolean" },
-                    },
-                },
-            },
-        },
-    };
-    const FOLDERS_SCHEMA = {
-        type: "object",
-        required: ["folders"],
-        properties: {
-            folders: {
-                type: "array",
-                items: {
-                    type: "object",
-                    required: ["path", "id"],
-                    properties: {
-                        path: { type: "string" },
-                        id: { type: "string" },
-                    },
-                },
-            },
-        },
-    };
-
-    const [messagesOutput, foldersOutput] = await Promise.all([
-        ctx.agent(
-            [
-                UNTRUSTED_NOTICE,
-                "",
-                `Using the WorkIQ mail tools, fetch the oldest ${batchSize} messages from the "${source}" folder,`,
-                afterTimestamp
-                    ? `including only messages with receivedDateTime strictly later than ${afterTimestamp}.`
-                    : "with no lower timestamp boundary.",
-                "ordered by receivedDateTime ascending. If collections are limited to 20 results, fetch",
-                "consecutive 20-message pages by following the collection's own paging; never use $skip.",
-                `After reaching ${batchSize} unique messages, continue paging until the first message with a`,
-                "different receivedDateTime is observed, and include every message sharing the exact boundary timestamp.",
-                'Return JSON {"messages":[{"id","receivedDateTime","conversationId?","subject?","from?","bodyPreview?","hasAttachments?"}]}',
-                "where id is the exact WorkIQ message id and from is the sender address.",
-            ].join("\n"),
-            { label: "workiq-fetch-messages", schema: MESSAGES_SCHEMA },
-        ),
-        ctx.agent(
-            [
-                "Using the WorkIQ mail tools, list the full mail-folder tree including child folders.",
-                'Return JSON {"folders":[{"path","id"}]} where path is the full display path from the root',
-                '(for example "Engagements/Contoso") and id is the exact WorkIQ folder id.',
-            ].join("\n"),
-            { label: "workiq-map-folders", schema: FOLDERS_SCHEMA },
-        ),
+    const provider = createWorkiqProvider(ctx, { provider: "workiq", alias: "workiq" });
+    const [messages, folderMap] = await Promise.all([
+        provider.fetchOldest(source, batchSize, afterTimestamp),
+        provider.mapFolders(),
     ]);
-
-    const messages = isObject(messagesOutput)
-        ? /** @type {any[]} */ (messagesOutput.messages ?? [])
-        : [];
-    const folderMap = isObject(foldersOutput)
-        ? /** @type {FolderMapEntry[]} */ (foldersOutput.folders ?? [])
-        : [];
     if (messages.length === 0) {
         throw new Error("WorkIQ returned no messages for the requested folder.");
     }
@@ -1840,28 +1772,9 @@ async function verifyPersonal(ctx, provider, store, manifest) {
  * @returns {Promise<any>}
  */
 async function executeWorkiq(ctx, store, manifest, steps) {
-    const OUTCOMES_SCHEMA = {
-        type: "object",
-        required: ["outcomes"],
-        properties: {
-            outcomes: {
-                type: "array",
-                items: {
-                    type: "object",
-                    required: ["ref", "status"],
-                    properties: {
-                        ref: { type: "string" },
-                        status: {
-                            type: "string",
-                            enum: ["success", "already_resolved", "failed", "unresolved"],
-                        },
-                        error: { type: "string" },
-                    },
-                },
-            },
-        },
-    };
     let current = manifest;
+    const sourceFolderId = manifest.source?.folderId ?? null;
+    const provider = createWorkiqProvider(ctx, { provider: "workiq", alias: "workiq" });
     const chunks = planWorkiqChunks(steps, WORKIQ_WRITE_CHUNK);
 
     for (let index = 0; index < chunks.length; index += 1) {
@@ -1869,58 +1782,103 @@ async function executeWorkiq(ctx, store, manifest, steps) {
         const journalKey = workiqChunkJournalKey(group);
         const outcomes = /** @type {Array<{ref: string, status: string, error?: string}>} */ (
             await ctx.step(journalKey, async () => {
-                const instructions = group
-                    .map((step) =>
-                        JSON.stringify({
-                            ref: step.ref,
-                            id: step.id,
-                            action: step.action,
-                            destinationId: step.destinationId,
-                        }),
-                    )
-                    .join("\n");
-                const output = await ctx.agent(
-                    [
-                        UNTRUSTED_NOTICE,
-                        "",
-                        `Using the WorkIQ mail tools, perform these mailbox mutations from source folder "${manifest.source?.folderDisplay ?? "Inbox"}" ONE AT A TIME, in order.`,
-                        "Do not issue concurrent writes; a mutation can invalidate other ids.",
-                        "For action Move, move the message id to the destinationId folder.",
-                        "For action Delete, delete the message id to Deleted Items (a normal delete).",
-                        "Before each write, if the message is already absent from the source folder, report already_resolved.",
-                        "On a confirmed 2xx report success. On a 4xx/5xx or no definitive response report failed or unresolved;",
-                        "never assume an unconfirmed write succeeded.",
-                        "Mutations (JSON, one per line):",
-                        instructions,
-                        "",
-                        'Return JSON {"outcomes":[{"ref","status","error?"}]} with one entry per ref.',
-                    ].join("\n"),
-                    { label: journalKey, schema: OUTCOMES_SCHEMA },
-                );
-                if (!isObject(output)) {
-                    return group.map((step) => ({
-                        ref: step.ref,
-                        status: "unresolved",
-                        error: "The WorkIQ execution subagent produced no result.",
-                    }));
-                }
-                const reported = new Map(
-                    (/** @type {any[]} */ (output.outcomes ?? [])).map((entry) => [
-                        String(entry.ref),
-                        entry,
-                    ]),
-                );
-                return group.map((step) => {
-                    const entry = reported.get(step.ref);
-                    if (!entry || typeof entry.status !== "string") {
-                        return {
-                            ref: step.ref,
-                            status: "unresolved",
-                            error: "The WorkIQ subagent did not report this item.",
-                        };
+                const reconciled = [];
+                const pending = [];
+                if (sourceFolderId) {
+                    const locations = await provider.messageLocations(
+                        group.map((step) => ({ key: step.ref, id: step.id })),
+                    );
+                    for (const step of group) {
+                        const location = locations.get(step.ref);
+                        if (!location) {
+                            reconciled.push({
+                                ref: step.ref,
+                                status: "unresolved",
+                                error: "WorkIQ did not report a definitive source location.",
+                            });
+                            continue;
+                        }
+                        if (["error", "unknown"].includes(location.status)) {
+                            reconciled.push({
+                                ref: step.ref,
+                                status: "unresolved",
+                                error:
+                                    location.error ??
+                                    "WorkIQ could not definitively confirm the source message location.",
+                            });
+                            continue;
+                        }
+                        if (location.status === "missing") {
+                            if (step.action === "Move") {
+                                const matches = await provider.findExactInFolder(
+                                    /** @type {string} */ (step.destinationId),
+                                    step,
+                                );
+                                if (matches.length > 1) {
+                                    reconciled.push({
+                                        ref: step.ref,
+                                        status: "unresolved",
+                                        error: "Multiple exact destination matches were found; refusing to guess.",
+                                    });
+                                } else if (matches.length === 1) {
+                                    reconciled.push({
+                                        ref: step.ref,
+                                        status: "already_resolved",
+                                        error: null,
+                                    });
+                                } else {
+                                    reconciled.push({
+                                        ref: step.ref,
+                                        status: "already_resolved",
+                                        error: null,
+                                    });
+                                }
+                            } else {
+                                reconciled.push({
+                                    ref: step.ref,
+                                    status: "already_resolved",
+                                    error: null,
+                                });
+                            }
+                            continue;
+                        }
+                        if (location.parentFolderId !== sourceFolderId) {
+                            if (step.action === "Move") {
+                                const matches = await provider.findExactInFolder(
+                                    /** @type {string} */ (step.destinationId),
+                                    step,
+                                );
+                                if (matches.length === 1) {
+                                    reconciled.push({
+                                        ref: step.ref,
+                                        status: "already_resolved",
+                                        error: null,
+                                    });
+                                } else {
+                                    reconciled.push({
+                                        ref: step.ref,
+                                        status: "unresolved",
+                                        error:
+                                            matches.length > 1
+                                                ? "Ambiguous destination match; refusing to continue."
+                                                : "The message has already moved but could not be verified in the approved destination.",
+                                    });
+                                }
+                            } else {
+                                reconciled.push({
+                                    ref: step.ref,
+                                    status: "already_resolved",
+                                    error: null,
+                                });
+                            }
+                            continue;
+                        }
+                        pending.push(step);
                     }
-                    return { ref: step.ref, status: entry.status, error: entry.error };
-                });
+                } else {
+                    pending.push(...group);
+                }
+                return [...reconciled, ...(await provider.executeSteps(pending))];
             })
         );
 
