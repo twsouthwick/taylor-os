@@ -1,0 +1,77 @@
+@if (Tabs.Count == 0)
+{
+    <div class="dashboard-shell empty">
+        <p>No dashboard tabs are configured.</p>
+    </div>
+}
+else
+{
+    <div class="dashboard-shell">
+        <header class="dashboard-header">
+            <div>
+                <p class="eyebrow">Operations center</p>
+                <h2>Dashboard</h2>
+            </div>
+            <div class="header-status">
+                <span class="status-dot"></span>
+                Live workspace
+            </div>
+        </header>
+
+        <nav class="tab-bar" aria-label="Dashboard navigation">
+            @foreach (var tab in Tabs)
+            {
+                <button type="button"
+                        class="@GetTabClass(tab.Id)"
+                        @onclick="() => SelectTab(tab.Id)">
+                    <span class="tab-icon">@tab.Icon</span>
+                    @tab.Title
+                </button>
+            }
+        </nav>
+
+        <main class="tab-panel">
+            @if (CurrentTab is not null)
+            {
+                @CurrentTab.Content
+            }
+        </main>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public IReadOnlyList<DashboardTab> Tabs { get; set; } = Array.Empty<DashboardTab>();
+
+    [Parameter]
+    public string DefaultTabId { get; set; } = string.Empty;
+
+    private string SelectedTabId { get; set; } = string.Empty;
+
+    private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTabId);
+
+    protected override void OnParametersSet()
+    {
+        if (string.IsNullOrWhiteSpace(SelectedTabId) && !string.IsNullOrWhiteSpace(DefaultTabId))
+        {
+            SelectedTabId = DefaultTabId;
+        }
+
+        if (string.IsNullOrWhiteSpace(SelectedTabId) && Tabs.Count > 0)
+        {
+            SelectedTabId = Tabs[0].Id;
+        }
+
+        if (Tabs.Count > 0 && Tabs.All(tab => tab.Id != SelectedTabId))
+        {
+            SelectedTabId = Tabs[0].Id;
+        }
+    }
+
+    private void SelectTab(string tabId)
+    {
+        SelectedTabId = tabId;
+    }
+
+    private string GetTabClass(string tabId) => tabId == SelectedTabId ? "tab-button active" : "tab-button";
+}

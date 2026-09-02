@@ -1,0 +1,44 @@
+﻿@page "/"
+
+<PageTitle>Dashboard</PageTitle>
+
+<DashboardShell Tabs="@_tabs" DefaultTabId="overview" />
+
+@code {
+    private readonly List<DashboardTab> _tabs = new()
+    {
+        new()
+        {
+            Id = "overview",
+            Title = "Overview",
+            Icon = "◈",
+            Content = builder =>
+            {
+                builder.OpenComponent<OverviewTab>(0);
+                builder.CloseComponent();
+            }
+        },
+        new()
+        {
+            Id = "mail",
+            Title = "Mail",
+            Icon = "✉",
+            Content = builder =>
+            {
+                builder.OpenComponent<MailTab>(0);
+                builder.CloseComponent();
+            }
+        },
+        new()
+        {
+            Id = "workstreams",
+            Title = "Workstreams",
+            Icon = "✓",
+            Content = builder =>
+            {
+                builder.OpenComponent<TasksTab>(0);
+                builder.CloseComponent();
+            }
+        }
+    };
+}
