@@ -1,3 +1,5 @@
+@using TayOs.Models
+
 @if (Tabs.Count == 0)
 {
     <div class="dashboard-shell empty">
@@ -14,7 +16,7 @@ else
             </div>
             <div class="header-status">
                 <span class="status-dot"></span>
-                Live workspace
+                @StatusText
             </div>
         </header>
 
@@ -46,9 +48,16 @@ else
     [Parameter]
     public string DefaultTabId { get; set; } = string.Empty;
 
+    [Parameter]
+    public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = Array.Empty<WorkItemProgress>();
+
     private string SelectedTabId { get; set; } = string.Empty;
 
     private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTabId);
+
+    private string StatusText => WorkItems.Count == 0
+        ? "Live workspace"
+        : $"{WorkItems.Count(x => x.Status == WorkItemStatus.Running)} running / {WorkItems.Count(x => x.Status == WorkItemStatus.Queued)} queued";
 
     protected override void OnParametersSet()
     {

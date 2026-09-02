@@ -1,10 +1,15 @@
 ﻿@page "/"
+@using TayOs.Models
+@using TayOs.Services
 
 <PageTitle>Dashboard</PageTitle>
 
-<DashboardShell Tabs="@_tabs" DefaultTabId="overview" />
+<DashboardShell Tabs="@_tabs" DefaultTabId="overview" WorkItems="@_workItems" />
 
 @code {
+    [Inject]
+    public IAgentOrchestratorService Orchestrator { get; set; } = default!;
+
     private readonly List<DashboardTab> _tabs = new()
     {
         new()
@@ -41,4 +46,37 @@
             }
         }
     };
+
+    private IReadOnlyList<WorkItemProgress> _workItems = Array.Empty<WorkItemProgress>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _workItems = await Orchestrator.GetAllAsync();
+
+        if (_workItems.Count == 0)
+        {
+            await Orchestrator.QueueAsync(new TabWorkRequest(
+                "overview-summary",
+                "overview",
+                "Workspace dashboard shell",
+                "Review the live workspace summary.",
+                "Aggregate dashboard readiness and opportunity signals for the overview card."));
+
+            await Orchestrator.QueueAsync(new TabWorkRequest(
+                "mail-summary",
+                "mail",
+                "Mail triage workflow",
+                "Review the next mail batch.",
+                "Check new inbox items and draft recommended follow-ups."));
+
+            await Orchestrator.QueueAsync(new TabWorkRequest(
+                "workstream-summary",
+                "workstreams",
+                "Task synchronization",
+                "Track workstream progress.",
+                "Ensure that multi-agent work remains aligned to the current source-of-truth."));
+
+            _workItems = await Orchestrator.GetAllAsync();
+        }
+    }
 }
