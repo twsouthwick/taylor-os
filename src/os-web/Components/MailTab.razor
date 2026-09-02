@@ -1,30 +1,52 @@
+@using TayOs.Models
+@using TayOs.Services
+@inject IAgentOrchestratorService Orchestrator
+
 <section class="tab-section">
     <div class="list-header">
         <h3>Mailbox snapshots</h3>
-        <span class="pill">3 high priority</span>
+        <span class="pill">@Recommendations.Count high priority</span>
     </div>
 
     <ul class="detail-list">
-        <li>
-            <div class="detail-card">
-                <strong>Ops digest</strong>
-                <span>Inbox · 9 minutes ago</span>
-            </div>
-            <span>Review</span>
-        </li>
-        <li>
-            <div class="detail-card">
-                <strong>Customer follow-up</strong>
-                <span>Support · 24 minutes ago</span>
-            </div>
-            <span>Reply</span>
-        </li>
-        <li>
-            <div class="detail-card">
-                <strong>Security notice</strong>
-                <span>Admin · 1 hour ago</span>
-            </div>
-            <span>Verify</span>
-        </li>
+        @foreach (var recommendation in Recommendations)
+        {
+            <li>
+                <div class="detail-card">
+                    <strong>@recommendation.Title</strong>
+                    <span>@recommendation.Source · @recommendation.Description</span>
+                </div>
+                <span>@(recommendation.Priority switch
+                {
+                    1 => "Review",
+                    2 => "Reply",
+                    _ => "Verify"
+                })</span>
+            </li>
+        }
     </ul>
 </section>
+
+@code {
+    private IReadOnlyList<RecommendationItem> Recommendations { get; set; } = Array.Empty<RecommendationItem>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var workItems = await Orchestrator.GetAllAsync();
+        Recommendations = workItems
+            .SelectMany(item => item.Recommendations)
+            .Where(item => item.Source == "mail" || item.Source == "overview")
+            .Take(3)
+            .ToList();
+
+        if (Recommendations.Count == 0)
+        {
+            Recommendations = new[]
+            {
+                new RecommendationItem("ops-digest", "Ops digest", "Inbox · 9 minutes ago", 1, "mail"),
+                new RecommendationItem("customer-follow-up", "Customer follow-up", "Support · 24 minutes ago", 2, "mail"),
+                new RecommendationItem("security-notice", "Security notice", "Admin · 1 hour ago", 3, "mail")
+            };
+        }
+    }
+}

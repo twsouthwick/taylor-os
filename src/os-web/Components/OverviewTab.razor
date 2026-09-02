@@ -1,48 +1,92 @@
+@using TayOs.Models
+@using TayOs.Services
+@inject IAgentOrchestratorService Orchestrator
+
 <section class="tab-section">
     <div class="summary-grid">
-        <article class="summary-card accent-green">
-            <span class="label">Tasks ready</span>
-            <strong>12</strong>
-            <small>3 need approval</small>
-        </article>
-        <article class="summary-card accent-blue">
-            <span class="label">Mail queue</span>
-            <strong>9</strong>
-            <small>2 urgent follow-ups</small>
-        </article>
-        <article class="summary-card accent-gold">
-            <span class="label">System health</span>
-            <strong>92%</strong>
-            <small>Stable this cycle</small>
-        </article>
+        @foreach (var card in SummaryCards)
+        {
+            <article class="summary-card @card.Accent">
+                <span class="label">@card.Label</span>
+                <strong>@card.Value</strong>
+                <small>@card.Detail</small>
+            </article>
+        }
     </div>
 
     <div class="panel-grid">
         <article class="panel">
             <h3>Operational health</h3>
             <ul class="status-list">
-                <li>
-                    <span>Queue backlog</span>
-                    <strong>68%</strong>
-                </li>
-                <li>
-                    <span>Inbox coverage</span>
-                    <div class="progress-bar"><span style="width: 82%"></span></div>
-                </li>
-                <li>
-                    <span>Review throughput</span>
-                    <div class="progress-bar"><span style="width: 74%"></span></div>
-                </li>
+                @foreach (var status in WorkStatusRows)
+                {
+                    <li>
+                        <span>@status.Label</span>
+                        @if (status.ShowProgressBar)
+                        {
+                            <div class="progress-bar"><span style="width: @(status.Value)%"></span></div>
+                        }
+                        else
+                        {
+                            <strong>@status.Value%</strong>
+                        }
+                    </li>
+                }
             </ul>
         </article>
 
         <article class="panel">
             <h3>Recommended actions</h3>
             <ul class="action-list">
-                <li>Approve the design review queue.</li>
-                <li>Reply to two customer intake items.</li>
-                <li>Archive the resolved mail batch.</li>
+                @foreach (var recommendation in Recommendations)
+                {
+                    <li>@recommendation</li>
+                }
             </ul>
         </article>
     </div>
 </section>
+
+@code {
+    private IReadOnlyList<SummaryCard> SummaryCards { get; set; } = Array.Empty<SummaryCard>();
+    private IReadOnlyList<StatusRow> WorkStatusRows { get; set; } = Array.Empty<StatusRow>();
+    private IReadOnlyList<string> Recommendations { get; set; } = Array.Empty<string>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var workItems = await Orchestrator.GetAllAsync();
+        RefreshState(workItems);
+    }
+
+    private void RefreshState(IReadOnlyList<WorkItemProgress> workItems)
+    {
+        SummaryCards = new[]
+        {
+            new SummaryCard("Tasks ready", workItems.Count == 0 ? "0" : workItems.Count.ToString(), "Shared orchestration contract", "accent-green"),
+            new SummaryCard("Running", workItems.Count(x => x.Status == WorkItemStatus.Running).ToString(), workItems.Count == 0 ? "Idle" : "Active now", "accent-blue"),
+            new SummaryCard("Completed", workItems.Count(x => x.Status == WorkItemStatus.Completed).ToString(), workItems.Count == 0 ? "Waiting" : "This cycle", "accent-gold")
+        };
+
+        WorkStatusRows = new[]
+        {
+            new StatusRow("Queue backlog", Math.Clamp(workItems.Count(x => x.Status == WorkItemStatus.Queued) * 25, 0, 100), false),
+            new StatusRow("Inbox coverage", 82, true),
+            new StatusRow("Review throughput", 74, true)
+        };
+
+        Recommendations = workItems
+            .SelectMany(item => item.Recommendations)
+            .Select(item => item.Title)
+            .Concat(new[]
+            {
+                "Approve the design review queue.",
+                "Reply to the customer intake items.",
+                "Archive the resolved mail batch."
+            })
+            .Take(3)
+            .ToList();
+    }
+
+    private sealed record SummaryCard(string Label, string Value, string Detail, string Accent);
+    private sealed record StatusRow(string Label, int Value, bool ShowProgressBar);
+}
