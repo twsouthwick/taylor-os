@@ -8,6 +8,11 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddSingleton<ICopilotTaskRunner, DemoCopilotTaskRunner>();
 builder.Services.AddSingleton<IAgentOrchestratorService, InMemoryAgentOrchestratorService>();
+builder.Services.AddSingleton<MailboxSelectionStore>();
+builder.Services.AddSingleton(sp => sp.GetRequiredService<MailboxSelectionStore>().Load());
+builder.Services.AddSingleton<MailboxAuthService>();
+builder.Services.AddSingleton<MailboxOperationService>();
+builder.Services.AddSingleton<MailboxTools>();
 
 var app = builder.Build();
 
