@@ -1,8 +1,8 @@
 @using TayOs.Models
 @using TayOs.Services
 @inject IAgentOrchestratorService Orchestrator
-@inject MailboxTools Mailbox
-@inject MailboxSelectionState SelectionState
+@inject MailboxToolsFactory MailboxFactory
+@inject MailboxSelectionStore SelectionStore
 
 <section class="tab-section">
     <div class="list-header">
@@ -57,13 +57,16 @@
     private string StatusMessage { get; set; } = string.Empty;
     private string PreparedOperationSummary { get; set; } = string.Empty;
     private string? _lastOperationId;
+    private MailboxTools _mailbox = default!;
 
     protected override async Task OnInitializedAsync()
     {
         // Restore whichever mailbox the user previously selected (persisted across restarts)
         // instead of defaulting silently; this still requires an explicit selection to have
         // happened at least once.
-        SelectedAlias = string.IsNullOrWhiteSpace(SelectionState.SelectedAlias) ? "workiq" : SelectionState.SelectedAlias;
+        var selection = SelectionStore.Load();
+        SelectedAlias = string.IsNullOrWhiteSpace(selection.SelectedAlias) ? "workiq" : selection.SelectedAlias;
+        _mailbox = MailboxFactory.Create(SelectedAlias);
 
         var workItems = await Orchestrator.GetAllAsync();
         Recommendations = workItems
@@ -87,15 +90,16 @@
 
     private void RefreshMailboxStatus()
     {
-        StatusMessage = Mailbox.MailboxStatus(SelectedAlias);
+        StatusMessage = _mailbox.MailboxStatus();
     }
 
     private Task SelectMailboxAsync(string alias)
     {
         // Mailbox selection is always explicit: the user must choose the provider before any
         // Graph-backed action runs, matching the JS extension's explicit-selection safety model.
-        Mailbox.SelectMailbox(alias);
+        SelectionStore.Save(new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
         SelectedAlias = alias;
+        _mailbox = MailboxFactory.Create(alias);
         RefreshMailboxStatus();
         return Task.CompletedTask;
     }
@@ -104,7 +108,7 @@
     {
         // Destructive/bulk operations are only ever prepared here; execution requires a
         // separate explicit user confirmation via ConfirmReview with the returned operation ID.
-        var preview = Mailbox.PrepareReview(mailboxAlias: SelectedAlias);
+        var preview = _mailbox.PrepareReview();
         PreparedOperationSummary = preview;
         _lastOperationId = ExtractOperationId(preview);
         return Task.CompletedTask;
@@ -117,7 +121,7 @@
             return;
         }
 
-        PreparedOperationSummary = await Mailbox.ConfirmReviewAsync(_lastOperationId, SelectedAlias);
+        PreparedOperationSummary = await _mailbox.ConfirmReviewAsync(_lastOperationId);
     }
 
     private static string? ExtractOperationId(string previewJson)

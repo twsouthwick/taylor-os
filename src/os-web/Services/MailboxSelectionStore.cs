@@ -1,64 +1,69 @@
-using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using TayOs.Data;
 
 namespace TayOs.Services;
 
 /// <summary>
-/// Persists the (non-secret) mailbox selection to local app data so the user's explicit choice
-/// of mailbox survives an app restart. No credentials live here - only the alias/provider the
-/// user picked - since that selection itself must remain an explicit, user-driven choice rather
-/// than something Graph auth implicitly restores.
+/// Persists the (non-secret) mailbox selection to Postgres via EF Core so the user's explicit
+/// choice of mailbox survives an app restart. No credentials live here - only the alias/provider
+/// the user picked - since that selection itself must remain an explicit, user-driven choice
+/// rather than something Graph auth implicitly restores.
 /// </summary>
 public sealed class MailboxSelectionStore
 {
-    private readonly string _filePath;
+    private readonly IDbContextFactory<TayOsDbContext> _dbContextFactory;
 
-    public MailboxSelectionStore()
+    public MailboxSelectionStore(IDbContextFactory<TayOsDbContext> dbContextFactory)
     {
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TayOs",
-            "personal-mail");
-        Directory.CreateDirectory(root);
-        _filePath = Path.Combine(root, "selection.json");
+        _dbContextFactory = dbContextFactory;
     }
 
     public MailboxSelectionState Load()
     {
-        if (!File.Exists(_filePath))
+        using var db = _dbContextFactory.CreateDbContext();
+        var account = db.MailboxAccounts.SingleOrDefault(a => a.IsSelected);
+        if (account is null)
         {
             return new MailboxSelectionState();
         }
 
-        try
+        return new MailboxSelectionState
         {
-            var json = File.ReadAllText(_filePath);
-            var record = JsonSerializer.Deserialize<StoredSelection>(json);
-            if (record is null)
-            {
-                return new MailboxSelectionState();
-            }
-
-            return new MailboxSelectionState
-            {
-                SelectedAlias = record.SelectedAlias,
-                Provider = record.Provider ?? "personal",
-                UpdatedAtUtc = record.UpdatedAtUtc ?? DateTimeOffset.UtcNow
-            };
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            // A corrupt or inaccessible selection file must never crash startup; fall back to
-            // no selection so the user is required to explicitly choose again.
-            return new MailboxSelectionState();
-        }
+            SelectedAlias = account.Alias,
+            Provider = account.Provider,
+            UpdatedAtUtc = account.LastUsedAtUtc ?? account.CreatedAtUtc
+        };
     }
 
     public void Save(MailboxSelectionState state)
     {
-        var record = new StoredSelection(state.SelectedAlias, state.Provider, state.UpdatedAtUtc);
-        var json = JsonSerializer.Serialize(record);
-        File.WriteAllText(_filePath, json);
-    }
+        using var db = _dbContextFactory.CreateDbContext();
 
-    private sealed record StoredSelection(string? SelectedAlias, string? Provider, DateTimeOffset? UpdatedAtUtc);
+        // Clear any previously selected account first so the partial unique index on
+        // IsSelected never sees two rows selected at once.
+        foreach (var previouslySelected in db.MailboxAccounts.Where(a => a.IsSelected))
+        {
+            previouslySelected.IsSelected = false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(state.SelectedAlias))
+        {
+            var account = db.MailboxAccounts.Find(state.SelectedAlias);
+            if (account is null)
+            {
+                account = new MailboxAccount
+                {
+                    Alias = state.SelectedAlias,
+                    CreatedAtUtc = state.UpdatedAtUtc
+                };
+                db.MailboxAccounts.Add(account);
+            }
+
+            account.Provider = state.Provider;
+            account.LastUsedAtUtc = state.UpdatedAtUtc;
+            account.IsSelected = true;
+        }
+
+        db.SaveChanges();
+    }
 }
