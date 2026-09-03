@@ -1,5 +1,6 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using TayOs.Data;
 
 namespace TayOs.Services;
 
@@ -27,17 +28,20 @@ public sealed record PreparedMailboxOperation(
 /// prepare/confirm/cancel safety model: nothing destructive ever runs until a caller explicitly
 /// confirms the exact operation ID with dryRun = false, and confirmations are rejected once the
 /// operation expires or if they target a different mailbox than the one it was prepared for.
+/// Prepared operations are persisted to Postgres (rather than kept only in an in-process
+/// dictionary) so the safety window and its audit trail survive an app restart.
 /// </summary>
 public sealed class MailboxOperationService
 {
     private static readonly TimeSpan OperationLifetime = TimeSpan.FromMinutes(5);
 
     private readonly MailboxAuthService _authService;
-    private readonly ConcurrentDictionary<string, PreparedMailboxOperation> _operations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IDbContextFactory<TayOsDbContext> _dbContextFactory;
 
-    public MailboxOperationService(MailboxAuthService authService)
+    public MailboxOperationService(MailboxAuthService authService, IDbContextFactory<TayOsDbContext> dbContextFactory)
     {
         _authService = authService;
+        _dbContextFactory = dbContextFactory;
     }
 
     public string PrepareReview(string mailboxAlias, string folder, int messageCount, string action = "review")
@@ -131,25 +135,28 @@ public sealed class MailboxOperationService
             return JsonSerializer.Serialize(new { message = "operationId is required." });
         }
 
-        if (!_operations.TryGetValue(operationId, out var operation))
+        await using var db = await _dbContextFactory.CreateDbContextAsync(cancellationToken);
+        var record = await db.PreparedMailboxOperations.FindAsync(new object?[] { operationId }, cancellationToken);
+        if (record is null || record.Status != PreparedOperationStatus.Prepared)
         {
             return JsonSerializer.Serialize(new { operationId, status = "not-found", message = "No prepared operation matches that ID; it may have expired or already executed." });
         }
 
-        if (operation.ExpiresAtUtc < DateTimeOffset.UtcNow)
+        if (record.ExpiresAtUtc < DateTimeOffset.UtcNow)
         {
-            _operations.TryRemove(operationId, out _);
+            record.Status = PreparedOperationStatus.Expired;
+            await db.SaveChangesAsync(cancellationToken);
             return JsonSerializer.Serialize(new { operationId, status = "expired", message = "The prepared operation expired after 5 minutes. Prepare it again." });
         }
 
-        var confirmingAlias = string.IsNullOrWhiteSpace(mailboxAlias) ? operation.MailboxAlias : NormalizeAlias(mailboxAlias);
-        if (!string.Equals(confirmingAlias, operation.MailboxAlias, StringComparison.OrdinalIgnoreCase))
+        var confirmingAlias = string.IsNullOrWhiteSpace(mailboxAlias) ? record.MailboxAlias : NormalizeAlias(mailboxAlias);
+        if (!string.Equals(confirmingAlias, record.MailboxAlias, StringComparison.OrdinalIgnoreCase))
         {
             return JsonSerializer.Serialize(new
             {
                 operationId,
                 status = "mailbox-mismatch",
-                message = $"This operation is bound to mailbox '{operation.MailboxAlias}' and cannot be executed against '{confirmingAlias}'."
+                message = $"This operation is bound to mailbox '{record.MailboxAlias}' and cannot be executed against '{confirmingAlias}'."
             });
         }
 
@@ -158,17 +165,29 @@ public sealed class MailboxOperationService
             return JsonSerializer.Serialize(new
             {
                 operationId,
-                mailboxAlias = operation.MailboxAlias,
+                mailboxAlias = record.MailboxAlias,
                 status = "confirmed-dry-run",
                 dryRun = true,
-                summary = operation.Summary,
+                summary = record.Summary,
                 message = "Dry run confirmed: the operation is prepared and safe to execute only after explicit non-dry-run approval."
             });
         }
 
         // Executing consumes the prepared operation: it is single-use, matching the JS
         // extension's behavior where an executed (or canceled) operation cannot be replayed.
-        _operations.TryRemove(operationId, out _);
+        record.Status = PreparedOperationStatus.Executed;
+        await db.SaveChangesAsync(cancellationToken);
+
+        var operation = new PreparedMailboxOperation(
+            record.OperationId,
+            record.Type,
+            record.MailboxAlias,
+            record.Folder,
+            record.MessageIds,
+            record.DestinationFolderId,
+            record.TargetFolderId,
+            record.ExpiresAtUtc,
+            record.Summary);
 
         return operation.Type switch
         {
@@ -182,12 +201,16 @@ public sealed class MailboxOperationService
 
     public string CancelOperation(string operationId)
     {
-        if (_operations.TryRemove(operationId, out _))
+        using var db = _dbContextFactory.CreateDbContext();
+        var record = db.PreparedMailboxOperations.Find(operationId);
+        if (record is null || record.Status != PreparedOperationStatus.Prepared)
         {
-            return JsonSerializer.Serialize(new { operationId, status = "canceled" });
+            return JsonSerializer.Serialize(new { operationId, status = "not-found" });
         }
 
-        return JsonSerializer.Serialize(new { operationId, status = "not-found" });
+        record.Status = PreparedOperationStatus.Canceled;
+        db.SaveChanges();
+        return JsonSerializer.Serialize(new { operationId, status = "canceled" });
     }
 
     private async Task<string> ExecuteBatchMoveAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
@@ -294,7 +317,22 @@ public sealed class MailboxOperationService
 
     private PreparedMailboxOperation Store(PreparedMailboxOperation operation)
     {
-        _operations[operation.OperationId] = operation;
+        using var db = _dbContextFactory.CreateDbContext();
+        db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord
+        {
+            OperationId = operation.OperationId,
+            Type = operation.Type,
+            MailboxAlias = operation.MailboxAlias,
+            Folder = operation.Folder,
+            MessageIds = operation.MessageIds.ToList(),
+            DestinationFolderId = operation.DestinationFolderId,
+            TargetFolderId = operation.TargetFolderId,
+            ExpiresAtUtc = operation.ExpiresAtUtc,
+            Summary = operation.Summary,
+            Status = PreparedOperationStatus.Prepared,
+            CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+        db.SaveChanges();
         return operation;
     }
 

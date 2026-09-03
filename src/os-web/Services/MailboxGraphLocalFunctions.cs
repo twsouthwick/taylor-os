@@ -6,16 +6,13 @@ namespace TayOs.Services;
 
 internal static class MailboxGraphLocalFunctions
 {
-    public static string GetMailboxStatus(MailboxAuthService authService, MailboxSelectionState selectionState, string? alias = null)
+    public static string GetMailboxStatus(MailboxAuthService authService, string mailboxAlias)
     {
-        ApplySelection(selectionState, alias);
-
         var configured = authService.IsGraphConfigured();
 
         return JsonSerializer.Serialize(new
         {
-            selectedMailbox = ResolveAlias(selectionState),
-            provider = selectionState.Provider,
+            selectedMailbox = mailboxAlias,
             graphClientConfigured = configured,
             status = configured ? "ready" : "requires-config",
             message = configured
@@ -24,11 +21,9 @@ internal static class MailboxGraphLocalFunctions
         });
     }
 
-    public static async Task<string> ListMessagesAsync(MailboxAuthService authService, MailboxSelectionState selectionState, int top, string folder, string? alias, CancellationToken cancellationToken)
+    public static async Task<string> ListMessagesAsync(MailboxAuthService authService, string mailboxAlias, int top, string folder, CancellationToken cancellationToken)
     {
-        ApplySelection(selectionState, alias);
-
-        var graphClient = authService.CreateGraphClient(ResolveAlias(selectionState), out var errorResult);
+        var graphClient = authService.CreateGraphClient(mailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -62,11 +57,9 @@ internal static class MailboxGraphLocalFunctions
         }));
     }
 
-    public static async Task<string> SummarizeMessageAsync(MailboxAuthService authService, MailboxSelectionState selectionState, string messageId, string? alias, CancellationToken cancellationToken)
+    public static async Task<string> SummarizeMessageAsync(MailboxAuthService authService, string mailboxAlias, string messageId, CancellationToken cancellationToken)
     {
-        ApplySelection(selectionState, alias);
-
-        var graphClient = authService.CreateGraphClient(ResolveAlias(selectionState), out var errorResult);
+        var graphClient = authService.CreateGraphClient(mailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -101,16 +94,14 @@ internal static class MailboxGraphLocalFunctions
         });
     }
 
-    public static async Task<string> CreateFolderAsync(MailboxAuthService authService, MailboxSelectionState selectionState, string displayName, string? parentFolderId, string? alias, CancellationToken cancellationToken)
+    public static async Task<string> CreateFolderAsync(MailboxAuthService authService, string mailboxAlias, string displayName, string? parentFolderId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(displayName))
         {
             return JsonSerializer.Serialize(new { message = "displayName is required." });
         }
 
-        ApplySelection(selectionState, alias);
-
-        var graphClient = authService.CreateGraphClient(ResolveAlias(selectionState), out var errorResult);
+        var graphClient = authService.CreateGraphClient(mailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -129,16 +120,14 @@ internal static class MailboxGraphLocalFunctions
         });
     }
 
-    public static async Task<string> RenameFolderAsync(MailboxAuthService authService, MailboxSelectionState selectionState, string folderId, string newDisplayName, string? alias, CancellationToken cancellationToken)
+    public static async Task<string> RenameFolderAsync(MailboxAuthService authService, string mailboxAlias, string folderId, string newDisplayName, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(folderId) || string.IsNullOrWhiteSpace(newDisplayName))
         {
             return JsonSerializer.Serialize(new { message = "folderId and newDisplayName are required." });
         }
 
-        ApplySelection(selectionState, alias);
-
-        var graphClient = authService.CreateGraphClient(ResolveAlias(selectionState), out var errorResult);
+        var graphClient = authService.CreateGraphClient(mailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -149,19 +138,5 @@ internal static class MailboxGraphLocalFunctions
             cancellationToken: cancellationToken);
 
         return JsonSerializer.Serialize(new { id = updated?.Id, displayName = updated?.DisplayName });
-    }
-
-    internal static string ResolveAlias(MailboxSelectionState selectionState)
-    {
-        return string.IsNullOrWhiteSpace(selectionState.SelectedAlias) ? "workiq" : selectionState.SelectedAlias;
-    }
-
-    internal static void ApplySelection(MailboxSelectionState selectionState, string? alias)
-    {
-        if (!string.IsNullOrWhiteSpace(alias))
-        {
-            selectionState.SelectedAlias = alias;
-            selectionState.UpdatedAtUtc = DateTimeOffset.UtcNow;
-        }
     }
 }
