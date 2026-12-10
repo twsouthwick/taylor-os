@@ -1,6 +1,6 @@
-// Email cleanup agent factories.
+// Email cleanup workflows.
 //
-// Three extension-authored factories replace the former monolithic cleanup skill:
+// Three extension-authored workflows replace the former monolithic cleanup skill:
 //
 //   email-daily-triage   Review recent mail for active-day management,
 //                        classify urgency without writing, summarize junk, and
@@ -19,11 +19,11 @@
 //
 // Personal mailboxes run reads and writes programmatically through Microsoft
 // Graph (email-provider.mjs). WorkIQ keeps its credentials out of extension
-// code, so its reads, writes, and folder mapping run through factory-owned
+// code, so its reads, writes, and folder mapping run through workflow-owned
 // subagents that use the WorkIQ tools. Classification always runs through
 // structured-output subagents for both providers. Email content is untrusted.
 
-import { defineFactory } from "@github/copilot-sdk/extension";
+import { defineWorkflow } from "@microsoft/copilot-sdk/extension";
 import { randomUUID } from "node:crypto";
 import {
     assertMailboxMatch,
@@ -113,11 +113,24 @@ const DAILY_TRIAGE_SCHEMA = Object.freeze({
  */
 
 /**
- * @typedef {Object} FactoryDeps
+ * @typedef {Object} WorkflowDeps
  * @property {(alias?: string) => Promise<ActiveMailbox>} resolveActiveMailbox
  * @property {(alias: string) => Promise<ActiveMailbox>} [resolveMailboxByAlias]
  * @property {() => Promise<Array<{provider:string, alias:string, address:string|null}>>} [listRegisteredMailboxes]
  * @property {import("./manifest-store.mjs").ManifestStore} manifestStore
+ */
+
+/**
+ * @typedef {Record<string, import("@microsoft/copilot-sdk/extension").JsonValue> & {
+ *   mailbox: Record<string, import("@microsoft/copilot-sdk/extension").JsonValue>,
+ *   source: string,
+ *   windowHours: number,
+ *   totalMessages: number,
+ *   summary: {criticalCount: number, reviewCount: number, junkCount: number, focus: string, junkBreakdown: string[]},
+ *   items: import("@microsoft/copilot-sdk/extension").JsonValue[],
+ *   sourceFolderCount?: number,
+ *   error?: string
+ * }} DailyTriageResult
  */
 
 /**
@@ -133,7 +146,7 @@ function isObject(value) {
  * Verification chunks are processed sequentially to keep progress durable and
  * avoid a large all-or-nothing subagent result.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {import("./manifest-store.mjs").ManifestStore} store
  * @param {any} manifest
  * @returns {Promise<any>}
@@ -289,7 +302,7 @@ function classificationPrompt(group, folderMap, reviewedAt) {
  * Run bounded parallel classification subagents over the review rows. Missing
  * or failed classifications default to Keep (the safe action) and are logged.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {import("./email-factory-core.mjs").ReviewRow[]} reviewRows
  * @param {FolderMapEntry[]} folderMap
  * @param {string} reviewedAt
@@ -378,7 +391,7 @@ async function classifyRows(ctx, reviewRows, folderMap, reviewedAt) {
  * The source is read-only and proposals are only persisted in the encrypted
  * manifest; no Outlook draft is created here.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {ActiveMailbox} active
  * @param {ManifestRow[]} rows
  * @param {ReturnType<typeof createPersonalProvider>|null} personalProvider
@@ -405,6 +418,9 @@ async function draftResponses(ctx, active, rows, personalProvider) {
     const results = await ctx.pipeline(
         groups,
         async (group, _original, index) => {
+            if (!Array.isArray(group)) {
+                throw new TypeError("Expected a group of reply messages.");
+            }
             const sourceItems = group
                 .map((row) => {
                     const context = contexts.get(row.id);
@@ -461,6 +477,9 @@ async function draftResponses(ctx, active, rows, personalProvider) {
         async (generated, group, index) => {
             if (!isObject(generated)) {
                 return null;
+            }
+            if (!Array.isArray(group)) {
+                throw new TypeError("Expected a group of reply messages.");
             }
             const sourceItems = group
                 .map((row) =>
@@ -525,11 +544,11 @@ async function draftResponses(ctx, active, rows, personalProvider) {
 }
 
 /**
- * Fetch the review set and folder map for a WorkIQ mailbox using factory-owned
+ * Fetch the review set and folder map for a WorkIQ mailbox using workflow-owned
  * subagents that call the WorkIQ tools. Returns raw message metadata plus the
  * folder map. WorkIQ credentials are never seen by extension code.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {string} source
  * @param {number} batchSize
  * @param {string|null} afterTimestamp
@@ -548,17 +567,17 @@ async function workiqFetch(ctx, source, batchSize, afterTimestamp = null) {
 }
 
 /**
- * Build both email cleanup factories bound to their runtime dependencies.
+ * Build the email workflows bound to their runtime dependencies.
  *
- * @param {FactoryDeps} deps
- * @returns {import("@github/copilot-sdk/extension").FactoryHandle[]}
+ * @param {WorkflowDeps} deps
+ * @returns {import("@microsoft/copilot-sdk/extension").WorkflowHandle[]}
  */
-export function createEmailFactories(deps) {
-    const dailyTriageFactory = defineFactory({
+export function createEmailWorkflows(deps) {
+    const dailyTriageWorkflow = defineWorkflow({
         meta: {
             name: "email-daily-triage",
             description:
-                "Review recent messages for active-day management. This factory is intended for periodic " +
+                "Review recent messages for active-day management. This workflow is intended for periodic " +
                 "daily/near-real-time triage: it collects the newest relevant mail, flags urgent items for attention, " +
                 "surfaces follow-up items, and summarizes junk/noise so the user is only notified when something matters. " +
                 "No mail is moved or deleted. args: { source?: string, windowHours?: integer, batchSize?: integer, maxPriorityItems?: integer }.",
@@ -611,12 +630,21 @@ export function createEmailFactories(deps) {
                 : [];
             const allMailboxes = Boolean(args.allMailboxes);
 
+            /** @param {string|undefined} mailboxRef @returns {Promise<DailyTriageResult>} */
             const evaluateMailbox = async (mailboxRef) => {
                 const active =
                     mailboxRef && deps.resolveMailboxByAlias
                         ? await deps.resolveMailboxByAlias(mailboxRef)
                         : await deps.resolveActiveMailbox(mailboxRef ?? undefined);
                 const cutoff = new Date(Date.now() - windowHours * 60 * 60 * 1000).toISOString();
+                /** @type {Record<string, import("@microsoft/copilot-sdk/extension").JsonValue>} */
+                const mailbox = { provider: active.identity.provider, alias: active.identity.alias };
+                if (active.identity.accountId !== undefined) {
+                    mailbox.accountId = active.identity.accountId;
+                }
+                if (active.identity.address !== undefined) {
+                    mailbox.address = active.identity.address;
+                }
 
                 /** @type {any[]} */
                 let messages;
@@ -646,7 +674,7 @@ export function createEmailFactories(deps) {
 
                 if (recentMessages.length === 0) {
                     return {
-                        mailbox: active.identity,
+                        mailbox,
                         source,
                         windowHours,
                         totalMessages: 0,
@@ -693,14 +721,16 @@ export function createEmailFactories(deps) {
                     label: `daily-triage:${active.identity.alias}`,
                     schema: /** @type {any} */ (DAILY_TRIAGE_SCHEMA),
                 });
+                if (!isObject(output) || !Array.isArray(output.items) || !isObject(output.summary)) {
+                    throw new Error(`Daily triage failed for mailbox "${active.identity.alias}": no valid classification was produced.`);
+                }
 
                 ctx.phase("Summarize");
-                const triage = isObject(output) ? output : { items: [], summary: {} };
-                const items = Array.isArray(triage.items) ? triage.items : [];
-                const summary = isObject(triage.summary) ? triage.summary : {};
+                const items = output.items;
+                const summary = output.summary;
 
                 return {
-                    mailbox: active.identity,
+                    mailbox,
                     source,
                     windowHours,
                     totalMessages: recentMessages.length,
@@ -722,6 +752,7 @@ export function createEmailFactories(deps) {
                 const aliases = mailboxAliases.length > 0
                     ? mailboxAliases
                     : (await deps.listRegisteredMailboxes?.() ?? []).map((entry) => entry.alias);
+                /** @type {DailyTriageResult[]} */
                 const results = [];
                 for (const alias of aliases) {
                     try {
@@ -764,7 +795,7 @@ export function createEmailFactories(deps) {
         },
     });
 
-    const reviewFactory = defineFactory({
+    const reviewWorkflow = defineWorkflow({
         meta: {
             name: "email-review-batch",
             description:
@@ -950,7 +981,7 @@ export function createEmailFactories(deps) {
         },
     });
 
-    const executeFactory = defineFactory({
+    const executeWorkflow = defineWorkflow({
         meta: {
             name: "email-execute-batch",
             description:
@@ -1107,7 +1138,7 @@ export function createEmailFactories(deps) {
 
             ctx.phase("Execute");
             let manifest = await deps.manifestStore.load(batchId);
-            // A resumed factory replays the journaled approval step, so mailbox
+            // A resumed workflow replays the journaled approval step, so mailbox
             // binding must also be checked outside that step before every write.
             assertMailboxMatch(manifest.mailbox, active.identity);
             const remaining = pendingSteps(steps, manifest.rows);
@@ -1157,15 +1188,15 @@ export function createEmailFactories(deps) {
         },
     });
 
-    return [dailyTriageFactory, reviewFactory, executeFactory];
+    return [dailyTriageWorkflow, reviewWorkflow, executeWorkflow];
 }
 
 /**
  * Execute the separately approved attention scope. Review-time proposals are
  * immutable input; this phase only persists Ready drafts/tasks where supported.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
- * @param {FactoryDeps} deps
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
+ * @param {WorkflowDeps} deps
  * @param {ActiveMailbox} active
  * @param {string} batchId
  * @param {number} expectedRevision
@@ -1378,7 +1409,7 @@ async function executeAttentionActions(
  * Create one WorkIQ reply draft from a validated proposal. The action is
  * createReply, never reply/replyAll/send.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {any} manifest
  * @param {any} step
  * @returns {Promise<{status: "success"|"failed"|"unresolved", error?: string|null}>}
@@ -1441,7 +1472,7 @@ async function createWorkiqReplyDraft(ctx, manifest, step) {
  * Independently verify that exactly one draft in the source conversation
  * contains the approved proposal before checkpointing success.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {any} step
  * @returns {Promise<{verified: boolean, error?: string|null}>}
  */
@@ -1554,7 +1585,7 @@ async function checkpointVerification(store, manifest, ref, verification) {
  * Each batch is reconciled before mutation, journaled as one durable unit, and
  * then checkpointed per item into the manifest.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {ReturnType<typeof createPersonalProvider>} provider
  * @param {import("./manifest-store.mjs").ManifestStore} store
  * @param {any} manifest
@@ -1669,7 +1700,7 @@ async function executePersonal(ctx, provider, store, manifest, steps) {
  * Verify executable personal-mail rows against live mailbox state. Keep and
  * excluded rows require no mailbox mutation and are completed locally.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {ReturnType<typeof createPersonalProvider>} provider
  * @param {import("./manifest-store.mjs").ManifestStore} store
  * @param {any} manifest
@@ -1761,11 +1792,11 @@ async function verifyPersonal(ctx, provider, store, manifest) {
 
 /**
  * Execute Move/Delete steps for a WorkIQ mailbox in small sequential chunks.
- * Each chunk runs in one factory-owned subagent that performs its mutations
+ * Each chunk runs in one workflow-owned subagent that performs its mutations
  * sequentially through the WorkIQ tools; chunks themselves run one at a time so
  * there are never concurrent mutations against the mailbox.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {import("./manifest-store.mjs").ManifestStore} store
  * @param {any} manifest
  * @param {import("./email-factory-core.mjs").ExecutionStep[]} steps

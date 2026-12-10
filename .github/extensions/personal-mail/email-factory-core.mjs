@@ -1,8 +1,8 @@
-// Pure, side-effect-free core logic shared by the email cleanup factories.
+// Pure, side-effect-free core logic shared by the email cleanup workflows.
 //
 // Everything here is deterministic and independent of Microsoft Graph, WorkIQ,
-// the filesystem, and the factory runtime so it can be unit tested without a
-// live mailbox. The factories in email-factories.mjs supply the I/O and call
+// the filesystem, and the workflow runtime so it can be unit tested without a
+// live mailbox. The workflows in email-workflows.mjs supply the I/O and call
 // into these helpers for bounds, de-duplication, invariant checks, approval,
 // execution planning, and resume reconciliation.
 
@@ -35,7 +35,7 @@ export const RESOLVED_STATUSES = Object.freeze([
 ]);
 
 /**
- * Structural JSON schema (FactoryJsonSchema subset) for one classification
+ * Structural JSON schema (WorkflowJsonSchema subset) for one classification
  * subagent. The subagent classifies a small group of messages by their stable
  * short reference, never by opaque mailbox ID.
  *
@@ -1251,7 +1251,7 @@ export function summarizeForConversation(manifest) {
             "Review the prioritized attention digest and proposed responses.",
             `Review the ${protectedItems.length} protected and ${lowConfidence.length} low-confidence recommendation(s).`,
             "Adjust individual recommendations with approval.exclusions or approval.overrides if needed.",
-            `Run email-execute-batch with ${JSON.stringify(cleanupArgs)} to apply mailbox cleanup.`,
+            `After explicit user approval, run email-execute-batch with ${JSON.stringify(cleanupArgs)} to apply mailbox cleanup.`,
             attentionRefs.length > 0
                 ? "Approve drafts/tasks in a separate email-execute-batch invocation; use the latest returned revision if cleanup runs first."
                 : "No draft or task proposals are ready for approval.",
@@ -1279,18 +1279,18 @@ export function summarizeForConversation(manifest) {
         proposedResponses: digest.Reply,
         uncertain: lowConfidence.slice(0, 10),
         executionRequest: {
-            factory: "email-execute-batch",
+            workflow: "email-execute-batch",
             args: cleanupArgs,
         },
         attentionExecutionRequest:
             attentionRefs.length > 0
                 ? {
-                      factory: "email-execute-batch",
+                      workflow: "email-execute-batch",
                       args: attentionArgs,
                   }
                 : null,
         approval:
-            `Run email-execute-batch with batchId "${manifest.batchId}" and expectedRevision ${manifest.revision} ` +
+            `After explicit user approval, run email-execute-batch with batchId "${manifest.batchId}" and expectedRevision ${manifest.revision} ` +
             "to approve mailbox cleanup. Drafts/tasks require a separate attentionApproval invocation.",
     };
 }
