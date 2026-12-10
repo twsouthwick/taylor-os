@@ -107,18 +107,18 @@ groups are retained.
 Message operations accept at most 100 unique IDs. They use Microsoft Graph
 `$batch` requests in groups of 20 and report success or failure for every item.
 
-## Bulk cleanup with Agent Factories
+## Bulk cleanup with Dynamic Workflows
 
 Large, oldest-first inbox cleanups run through two experimental
-[Agent Factories](https://github.com/github/copilot-sdk) instead of the manual
-tools. Factories orchestrate their own subagents, journal progress for resume,
-and persist a durable encrypted manifest as the source of truth.
+[Dynamic Workflows](https://github.com/microsoft/copilot-sdk/blob/main/nodejs/docs/workflows.md)
+instead of the manual tools. Workflows orchestrate their own subagents, journal
+progress for resume, and persist a durable encrypted manifest as the source of
+truth.
 
 ### Prerequisites
 
-- Factories are a **staff-only, experimental** surface. Enter `/experimental`
-  mode and enable Agent Factories; without that mode these workflows are not
-  available.
+- Dynamic Workflows are experimental and require an eligible Copilot runtime and
+  account.
 - Select a mailbox first with `/mailbox use <alias>` (personal) or
   `/mailbox use workiq`. Each batch is bound to the selected provider and
   mailbox identity and cannot be executed against a different one.
@@ -168,7 +168,7 @@ Reviews the oldest messages in a folder and produces an approvable plan.
 
 Execution uses **two separate, explicit approval scopes**. A call must contain
 exactly one of `approval` (mailbox cleanup) or `attentionApproval` (draft/task
-creation). The factory never sends mail.
+creation). The workflow never sends mail.
 
 - **cleanup args:** `{ batchId, expectedRevision, approval: { approveAll: true, exclusions?: string[], overrides?: [{ ref, action, destinationPath? }] } }`
   - `exclusions` drop specific refs from execution; `overrides` change an item's
@@ -182,7 +182,7 @@ creation). The factory never sends mail.
 - Executes only **Move** and **Delete** — **Keep is never executable**. Personal
   writes and final-state reads use Microsoft Graph JSON batches of up to 20
   independent requests; moved messages are verified with the new IDs returned by
-  Graph. WorkIQ writes run through factory-owned agents in small sequential
+  Graph. WorkIQ writes run through workflow-owned agents in small sequential
   chunks with no concurrent mutations.
 - Checkpoints each definitive per-item outcome into the manifest, reconciles
   ambiguous/stale writes before any retry, verifies final state, and reports
@@ -197,23 +197,23 @@ creation). The factory never sends mail.
 ### Providers
 
 - **Personal** mailboxes hold their Graph credentials in the extension, so the
-  factory reads and writes programmatically.
-- **WorkIQ** credentials are never available to extension code, so the factory's
+  workflow reads and writes programmatically.
+- **WorkIQ** credentials are never available to extension code, so the workflow's
   own agents perform WorkIQ reads and writes through the WorkIQ tools. Provider
   selection follows the current `/mailbox use` choice.
 
 ### Monitoring and resume
 
-Track and resume in-flight factory runs with `/factories`. Runs are resume-safe:
-`ctx.step` journals each phase and the manifest records committed per-item
-outcomes, so a re-run continues from the last durable checkpoint without
-repeating writes.
+Use the session's Dynamic Workflows tools to inspect and resume runs.
+`ctx.step` journals durable steps, and the manifest records per-item outcomes
+so definitive writes are not repeated. Steps may be retried after a crash;
+ambiguous writes are reconciled before retry.
 
 ### Relationship to the manual tools
 
-The factories are additive. The direct/manual mailbox tools and the
+The workflows are additive. The direct/manual mailbox tools and the
 `/mail confirm` / `/mail cancel` / `/mail status` flow are unchanged: use them
-for targeted operations on specific messages, and use the factories for
+for targeted operations on specific messages, and use the workflows for
 oldest-first bulk review-and-cleanup that needs orchestration, durable manifests,
 and resume.
 
@@ -222,7 +222,7 @@ and resume.
 The mail-extension can also run a lightweight daily triage workflow that is
 meant to stay on top of the inbox without auto-cleaning it.
 
-- **Factory:** `email-daily-triage`
+- **Workflow:** `email-daily-triage`
 - **Purpose:** classify recent mail into `Critical`, `Review`, and `Junk`
 - **Action policy:** no writes; only classify, summarize, and notify when
   something needs attention
@@ -267,4 +267,4 @@ npm test
 npm run typecheck
 ```
 
-Copilot CLI provides `@github/copilot-sdk/extension` when the extension runs.
+Copilot CLI provides `@microsoft/copilot-sdk/extension` when the extension runs.

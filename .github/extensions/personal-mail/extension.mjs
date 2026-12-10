@@ -1,4 +1,4 @@
-import { joinSession } from "@github/copilot-sdk/extension";
+import { joinSession } from "@microsoft/copilot-sdk/extension";
 import { authenticateMailbox, configureClient } from "./auth.mjs";
 import {
     chunks,
@@ -27,7 +27,7 @@ import {
     withConfigLock,
 } from "./storage.mjs";
 import { createManifestStore } from "./manifest-store.mjs";
-import { createEmailFactories } from "./email-factories.mjs";
+import { createEmailWorkflows } from "./email-workflows.mjs";
 
 const MESSAGE_SELECT =
     "id,conversationId,subject,from,receivedDateTime,isRead,importance,bodyPreview,parentFolderId,hasAttachments";
@@ -38,6 +38,7 @@ const MAX_BATCH_ITEMS = 100;
 const WORKIQ_ALIAS = "workiq";
 /** @type {any} */
 let selectedMailbox = null;
+/** @type {import("@microsoft/copilot-sdk/extension").JoinedSession} */
 let session;
 const pagination = createCursorCodec();
 
@@ -103,13 +104,14 @@ async function requireSelectedAccount() {
 }
 
 /**
- * Resolve the mailbox the factories should operate on, derived from the same
+ * Resolve the mailbox the workflows should operate on, derived from the same
  * explicit `/mailbox use` selection that the manual tools honor. The returned
  * identity is bound as strongly as the provider allows: personal mailboxes are
  * pinned to their immutable account id (re-validated here), while WorkIQ is
  * bound to the reserved alias because its credentials never reach this code.
  *
- * @returns {Promise<import("./email-factories.mjs").ActiveMailbox>}
+ * @param {string} aliasValue
+ * @returns {Promise<import("./email-workflows.mjs").ActiveMailbox>}
  */
 async function resolveMailboxByAlias(aliasValue) {
     const alias = normalizeAlias(aliasValue ?? "");
@@ -151,6 +153,10 @@ async function listRegisteredMailboxes() {
     ];
 }
 
+/**
+ * @param {string|null} [aliasValue]
+ * @returns {Promise<import("./email-workflows.mjs").ActiveMailbox>}
+ */
 async function resolveActiveMailbox(aliasValue = null) {
     if (aliasValue !== null && aliasValue !== undefined) {
         return resolveMailboxByAlias(aliasValue);
@@ -616,6 +622,7 @@ async function handleMailCommand(context) {
     }
 }
 
+/** @type {import("@microsoft/copilot-sdk").Tool<any>[]} */
 const tools = [
     {
         name: "mailbox_current",
@@ -1142,7 +1149,7 @@ const tools = [
                 "Prepare permanently deleting up to 100 messages from the selected mailbox. The user must confirm with /mail confirm.",
             destination: false,
         },
-    ].map(({ name, action, description, destination }) => ({
+    ].map(/** @returns {import("@microsoft/copilot-sdk").Tool<any>} */ ({ name, action, description, destination }) => ({
         name,
         description,
         defer: "never",
@@ -1210,20 +1217,22 @@ const tools = [
 ];
 
 session = await joinSession({
-    tools,
-    commands: [
-        {
-            name: "mailbox",
-            description: "Configure, register, and select a personal mailbox.",
-            handler: handleMailboxCommand,
-        },
-        {
-            name: "mail",
-            description: "Confirm or cancel a prepared mail operation.",
-            handler: handleMailCommand,
-        },
-    ],
-    factories: createEmailFactories({
+    tools: { definitions: tools },
+    interaction: {
+        commands: [
+            {
+                name: "mailbox",
+                description: "Configure, register, and select a personal mailbox.",
+                handler: handleMailboxCommand,
+            },
+            {
+                name: "mail",
+                description: "Confirm or cancel a prepared mail operation.",
+                handler: handleMailCommand,
+            },
+        ],
+    },
+    workflows: createEmailWorkflows({
         resolveActiveMailbox,
         resolveMailboxByAlias,
         listRegisteredMailboxes,

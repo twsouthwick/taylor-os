@@ -21,11 +21,20 @@ const SCOPES = [
 const refreshPromises = new Map();
 
 async function postForm(url, values) {
-    const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams(values),
-    });
+    let response;
+    try {
+        response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams(values),
+        });
+    } catch (error) {
+        const cause = error instanceof Error ? error.cause : null;
+        const detail = cause instanceof Error && cause.message
+            ? cause.message
+            : error instanceof Error ? error.message : String(error);
+        throw new Error(`Microsoft sign-in request failed: ${detail}`, { cause: error });
+    }
     const body = await response.json();
     return { response, body };
 }

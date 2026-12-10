@@ -1,10 +1,10 @@
-// Personal-mailbox provider adapter for the email cleanup factories.
+// Personal-mailbox provider adapter for the email cleanup workflows.
 //
 // Personal mailboxes hold their own Microsoft Graph credentials in this
-// extension, so the factory can call Graph programmatically here rather than
+// extension, so the workflow can call Graph programmatically here rather than
 // delegating reads and writes to a subagent. WorkIQ, by contrast, keeps its
 // credentials out of extension code, so its provider work runs through
-// factory-owned agents that use the WorkIQ tools (see email-factories.mjs).
+// workflow-owned agents that use the WorkIQ tools (see email-workflows.mjs).
 
 import { graphBatchWithRetry, graphRequest } from "./graph.mjs";
 
@@ -137,7 +137,7 @@ export async function fetchOldest(
 
 /**
  * Fetch bounded source context for response drafting. Full message bodies are
- * never persisted by the factory; they are supplied only to drafting agents.
+ * never persisted by the workflow; they are supplied only to drafting agents.
  *
  * @param {PersonalAccount} account
  * @param {string[]} messageIds
@@ -206,7 +206,7 @@ export async function resolveSourceFolder(account, folder) {
 
 /**
  * Move one message to a destination folder. Returns the new message ID on
- * success. Throws on failure so the factory can record a definitive outcome.
+ * success. Throws on failure so the workflow can record a definitive outcome.
  *
  * @param {PersonalAccount} account
  * @param {string} messageId
@@ -456,8 +456,8 @@ export function isNotFound(error) {
 }
 
 /**
- * Build a provider object whose method surface matches what the execute factory
- * needs, bound to one personal account. This keeps the factory body agnostic to
+ * Build a provider object whose method surface matches what the execute workflow
+ * needs, bound to one personal account. This keeps the workflow body agnostic to
  * how personal I/O is performed.
  *
  * @param {PersonalAccount} account
@@ -516,12 +516,12 @@ function isObject(value) {
 }
 
 /**
- * Build a WorkIQ provider that standardizes the mailbox operations the factories
+ * Build a WorkIQ provider that standardizes the mailbox operations the workflows
  * need without exposing the raw provider-specific details in callers. WorkIQ
  * credentials remain outside this extension, so every method is implemented as a
  * bounded, explicit agent action.
  *
- * @param {import("@github/copilot-sdk/extension").FactoryContext} ctx
+ * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {{provider: "workiq", alias: string}} [mailbox]
  */
 export function createWorkiqProvider(ctx, mailbox = { provider: "workiq", alias: "workiq" }) {
