@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-test("daily triage is documented as part of the personal-mail factory set", () => {
+test("daily triage is documented as part of the personal-mail workflows", () => {
     const source = readFileSync(
-        new URL("./email-factories.mjs", import.meta.url),
+        new URL("./email-workflows.mjs", import.meta.url),
         "utf8",
     );
     const readme = readFileSync(

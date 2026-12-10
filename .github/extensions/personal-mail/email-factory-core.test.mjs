@@ -36,7 +36,7 @@ function nn(value) {
 }
 
 /**
- * Factory results reject nested undefined values even though JSON.stringify
+ * Workflow results reject nested undefined values even though JSON.stringify
  * silently drops them.
  *
  * @param {unknown} value
@@ -755,7 +755,7 @@ test("summarizeForConversation omits opaque IDs and reports groups/batch/revisio
     assert.equal(summary.attentionCounts.None, 2);
     assert.equal(summary.priorityCounts.Normal, 2);
     assert.equal(summary.attentionExecutionRequest, null);
-    assert.equal(summary.executionRequest.factory, "email-execute-batch");
+    assert.equal(summary.executionRequest.workflow, "email-execute-batch");
     assert.deepEqual(summary.executionRequest.args, {
         batchId: "batch-abc",
         expectedRevision: 3,
@@ -766,6 +766,19 @@ test("summarizeForConversation omits opaque IDs and reports groups/batch/revisio
     assert.equal(serialized.includes("id-1"), false);
     assert.equal(serialized.includes("opaque-folder-id"), false);
     assert.equal(serialized.includes("folder-archive"), false);
+
+    const attentionSummary = summarizeForConversation({
+        ...manifest,
+        rows: [
+            {
+                ...manifestRows[1],
+                attention: "Reply",
+                responseProposal: { status: "Ready", body: "Thanks!" },
+            },
+        ],
+    });
+    assert.equal(attentionSummary.attentionExecutionRequest.workflow, "email-execute-batch");
+    assert.equal(attentionSummary.attentionExecutionRequest.args.attentionApproval.approveDrafts, true);
 });
 
 test("summarizeExecution reports partial/failed/unresolved honestly", () => {
