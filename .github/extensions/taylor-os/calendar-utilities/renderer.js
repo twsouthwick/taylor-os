@@ -264,7 +264,11 @@ function renderWorkLog(item) {
 function renderWorkItems(items) {
     const ids = new Set(items.map(({ id }) => id));
     for (const id of workLogs.keys()) if (!ids.has(id)) workLogs.delete(id);
-    workQueueStatus.textContent = items.length ? `${items.filter(({ status }) => status === "running" || status === "queued").length} active operation(s).` : "No active or recent operations.";
+    const active = items.filter(({ status }) => status === "running" || status === "queued").length;
+    const interrupted = items.filter(({ status }) => status === "interrupted").length;
+    workQueueStatus.textContent = items.length
+        ? `${active} active operation(s).${interrupted ? ` ${interrupted} waiting to resume.` : ""}`
+        : "No active or recent operations.";
     workItemsList.replaceChildren(...items.map((item) => {
         const row = document.createElement("li");
         row.className = "work-item";
@@ -298,7 +302,7 @@ function renderWorkItems(items) {
         }
         if (item.logSummary) row.append(renderLogSummary(item.logSummary));
         else if (item.logCount > 0) row.append(renderWorkLog(item));
-        if (item.status === "running" || item.status === "queued") {
+        if (item.status === "running" || item.status === "queued" || item.status === "interrupted") {
             if (item.progress > 0) {
                 const progress = document.createElement("progress");
                 progress.max = 100;

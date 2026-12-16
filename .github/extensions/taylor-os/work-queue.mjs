@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createInboxJobs, inboxJobSchema } from "./inbox-jobs.mjs";
 
 /** @typedef {{id: string, title: string, kind: string, status: string, progress: number, detail: string, canCancel: number, cancelRequested: number, startedAt: string, updatedAt: string, completedAt: string | null, runId: string | null, sessionId: string | null, resumable: number | null, logSummary: string | null, logCount: number}} JobRow */
 /** @typedef {{seq: number, recordedAt: number, kind: string, text: string}} JobLogLine */
@@ -20,10 +21,11 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
             cancelRequested INTEGER NOT NULL DEFAULT 0, startedAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
             completedAt TEXT, runId TEXT
         );
-        CREATE TABLE IF NOT EXISTS work_job_logs (
-            jobId TEXT NOT NULL, seq INTEGER NOT NULL, recordedAt INTEGER NOT NULL,
-            kind TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (jobId, seq)
+        CREATE TABLE IF NOT EXISTS work_job_log_lines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, jobId TEXT NOT NULL, runId TEXT NOT NULL, runSeq INTEGER NOT NULL,
+            recordedAt INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, UNIQUE (jobId, runId, runSeq)
         );
+        ${inboxJobSchema}
     `);
     const columns = new Set(db.prepare("PRAGMA table_info(work_jobs)").all().map(({ name }) => name));
     if (!columns.has("sessionId")) db.exec("ALTER TABLE work_jobs ADD COLUMN sessionId TEXT");
@@ -32,6 +34,7 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
     const owner = randomUUID();
     /** @type {string | null} */
     let sessionId = null;
+    const inbox = createInboxJobs(db, owner, leaseMs);
     const active = "completedAt IS NULL";
     /** @type {Map<string, () => unknown>} */
     const cancelActions = new Map();
@@ -42,27 +45,44 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
 
     function list() {
         const now = new Date().toISOString();
-        db.prepare(`UPDATE work_jobs SET status = 'failed', canCancel = 0, cancelRequested = 0,
-            detail = 'The owning session stopped reporting. Check for partial changes before retrying.',
-            completedAt = ?, updatedAt = ? WHERE ${active} AND lease <= ?`).run(now, now, Date.now());
+        const recoverable = "EXISTS (SELECT 1 FROM inbox_analysis_runs WHERE work_id = work_jobs.id)";
+        db.prepare(`UPDATE work_jobs SET
+            status = CASE WHEN NOT ${recoverable} THEN 'failed' WHEN cancelRequested = 1 THEN 'stopped' ELSE 'interrupted' END,
+            detail = CASE WHEN NOT ${recoverable} THEN 'The owning session stopped reporting. Check for partial changes before retrying.'
+                WHEN cancelRequested = 1 THEN 'Stopped at your request.' ELSE 'Waiting to resume Inbox analysis' END,
+            completedAt = CASE WHEN ${recoverable} AND cancelRequested = 0 THEN NULL ELSE ? END,
+            canCancel = 0, cancelRequested = 0, updatedAt = ?
+            WHERE ${active} AND lease <= ? AND status <> 'interrupted'`).run(now, now, Date.now());
         db.prepare(`DELETE FROM work_jobs WHERE id IN (
             SELECT id FROM work_jobs WHERE completedAt IS NOT NULL
             ORDER BY completedAt DESC, rowid DESC LIMIT -1 OFFSET ?
         )`).run(historyLimit);
-        db.prepare("DELETE FROM work_job_logs WHERE jobId NOT IN (SELECT id FROM work_jobs)").run();
+        db.prepare("DELETE FROM work_job_log_lines WHERE jobId NOT IN (SELECT id FROM work_jobs)").run();
         const settled = new Date(Date.now() - logGraceMs).toISOString();
         for (const { id } of db.prepare(`SELECT id FROM work_jobs WHERE completedAt IS NOT NULL AND completedAt <= ?
-            AND logSummary IS NULL AND EXISTS (SELECT 1 FROM work_job_logs WHERE jobId = work_jobs.id)`).all(settled)) {
+            AND logSummary IS NULL AND EXISTS (SELECT 1 FROM work_job_log_lines WHERE jobId = work_jobs.id)`).all(settled)) {
             if (typeof id === "string") compactLog(id);
         }
         const rows = /** @type {JobRow[]} */ (/** @type {unknown} */ (db.prepare(`
             SELECT id, title, kind, status, progress, detail, canCancel, cancelRequested, startedAt, updatedAt, completedAt, runId,
-                sessionId, resumable, logSummary, (SELECT count(*) FROM work_job_logs WHERE jobId = work_jobs.id) AS logCount
+                sessionId, resumable, logSummary, (SELECT count(*) FROM work_job_log_lines WHERE jobId = work_jobs.id) AS logCount
             FROM work_jobs ORDER BY completedAt IS NOT NULL, startedAt DESC, rowid DESC
         `).all()));
-        return rows.map((row) => ({
+        const emailRows = /** @type {JobRow[]} */ (/** @type {unknown} */ (db.prepare(`
+            SELECT j.id, 'Analyze Inbox email' AS title, 'inbox-email' AS kind,
+                CASE j.status WHEN 'skipped' THEN 'completed' ELSE j.status END AS status,
+                CASE WHEN j.status IN ('completed', 'skipped') THEN 100 ELSE 0 END AS progress,
+                j.detail, 0 AS canCancel, 0 AS cancelRequested, j.updated_at AS startedAt, j.updated_at AS updatedAt,
+                CASE WHEN j.status = 'running' THEN NULL ELSE j.updated_at END AS completedAt, NULL AS runId,
+                w.sessionId, NULL AS resumable, NULL AS logSummary, 0 AS logCount
+            FROM inbox_analysis_jobs j JOIN work_jobs w ON w.id = j.work_id
+            WHERE (j.status IN ('completed', 'failed', 'skipped')
+                OR (j.status = 'running' AND w.completedAt IS NULL AND w.status = 'running'))
+            ORDER BY j.status <> 'running', j.updated_at DESC, j.rowid DESC LIMIT ?
+        `).all(historyLimit)));
+        return [...rows, ...emailRows].map((row) => ({
             ...row,
-            canCancel: row.status === "queued" || Boolean(row.canCancel),
+            canCancel: row.status === "queued" || row.status === "interrupted" || Boolean(row.canCancel),
             cancelRequested: Boolean(row.cancelRequested),
             resumable: row.resumable === null ? null : Boolean(row.resumable),
             logSummary: row.logSummary ? /** @type {JobLogSummary} */ (JSON.parse(row.logSummary)) : null,
@@ -77,8 +97,8 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
     function compactLog(id) {
         db.exec("BEGIN IMMEDIATE");
         try {
-            const lines = /** @type {JobLogLine[]} */ (/** @type {unknown} */ (db.prepare(`SELECT seq, recordedAt, kind, text
-                FROM work_job_logs WHERE jobId = ? ORDER BY seq`).all(id)));
+            const lines = /** @type {JobLogLine[]} */ (/** @type {unknown} */ (db.prepare(`SELECT id AS seq, recordedAt, kind, text
+                FROM work_job_log_lines WHERE jobId = ? ORDER BY id`).all(id)));
             let changed = false;
             if (lines.length) {
                 /** @type {JobLogSummary} */
@@ -91,7 +111,7 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
                 };
                 changed = Boolean(db.prepare(`UPDATE work_jobs SET logSummary = ?
                     WHERE id = ? AND completedAt IS NOT NULL AND logSummary IS NULL`).run(JSON.stringify(summary), id).changes);
-                if (changed) db.prepare("DELETE FROM work_job_logs WHERE jobId = ?").run(id);
+                if (changed) db.prepare("DELETE FROM work_job_log_lines WHERE jobId = ?").run(id);
             }
             db.exec("COMMIT");
             return changed;
@@ -144,15 +164,31 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
     heartbeat.unref();
 
     return {
+        inbox: {
+            ...inbox,
+            /** @param {string} alias @param {string} [resumeId] */
+            acquire(alias, resumeId) {
+                const result = inbox.acquire(alias, resumeId);
+                if (result.claimed) {
+                    db.prepare("UPDATE work_jobs SET sessionId = ?, resumable = NULL WHERE id = ? AND owner = ?")
+                        .run(sessionId, result.workItemId, owner);
+                }
+                return result;
+            },
+        },
         list,
         /** Associates this queue's jobs with the Copilot session that owns them. @param {string} id */
         setSessionId(id) {
             sessionId = id;
-            db.prepare(`UPDATE work_jobs SET sessionId = ? WHERE owner = ? AND sessionId IS NULL`).run(id, owner);
+            db.prepare(`UPDATE work_jobs SET sessionId = ? WHERE owner = ? AND sessionId IS NOT ?`).run(id, owner, id);
             notify();
         },
         get sessionId() {
             return sessionId;
+        },
+        /** @param {string} id */
+        cancellationRequested(id) {
+            return Boolean(db.prepare("SELECT cancelRequested FROM work_jobs WHERE id = ? AND owner = ?").get(id, owner)?.cancelRequested);
         },
         close() {
             clearInterval(heartbeat);
@@ -210,20 +246,22 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
             return Boolean(result.changes);
         },
         /**
-         * Appends log lines to a job this session owns until its log is summarized. Lines are keyed by sequence, so replays are ignored.
-         * @param {string} id @param {JobLogLine[]} lines
+         * Appends one workflow run's log lines to a job this session owns until its log is summarized.
+         * Lines are keyed by run and sequence, so replays are ignored.
+         * @param {string} id @param {string} runId @param {JobLogLine[]} lines
          */
-        appendLogs(id, lines) {
+        appendLogs(id, runId, lines) {
             if (!lines.length || !db.prepare("SELECT 1 FROM work_jobs WHERE id = ? AND owner = ? AND logSummary IS NULL").get(id, owner)) return 0;
-            const insert = db.prepare(`INSERT OR IGNORE INTO work_job_logs (jobId, seq, recordedAt, kind, text) VALUES (?, ?, ?, ?, ?)`);
+            const insert = db.prepare(`INSERT OR IGNORE INTO work_job_log_lines (jobId, runId, runSeq, recordedAt, kind, text)
+                VALUES (?, ?, ?, ?, ?, ?)`);
             let added = 0;
             db.exec("BEGIN");
             try {
                 for (const { seq, recordedAt, kind, text } of lines) {
-                    added += Number(insert.run(id, seq, recordedAt, kind, text).changes);
+                    added += Number(insert.run(id, runId, seq, recordedAt, kind, text).changes);
                 }
-                db.prepare(`DELETE FROM work_job_logs WHERE jobId = ? AND seq NOT IN (
-                    SELECT seq FROM work_job_logs WHERE jobId = ? ORDER BY seq DESC LIMIT ?
+                db.prepare(`DELETE FROM work_job_log_lines WHERE jobId = ? AND id NOT IN (
+                    SELECT id FROM work_job_log_lines WHERE jobId = ? ORDER BY id DESC LIMIT ?
                 )`).run(id, id, logLimit);
                 db.exec("COMMIT");
             } catch (error) {
@@ -243,7 +281,7 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
         logs(id, { afterSeq = -1, limit = 200 } = {}) {
             const capped = Math.max(1, Math.min(logLimit, Math.floor(limit)));
             return /** @type {JobLogLine[]} */ (/** @type {unknown} */ (db.prepare(`
-                SELECT seq, recordedAt, kind, text FROM work_job_logs WHERE jobId = ? AND seq > ? ORDER BY seq LIMIT ?
+                SELECT id AS seq, recordedAt, kind, text FROM work_job_log_lines WHERE jobId = ? AND id > ? ORDER BY id LIMIT ?
             `).all(id, afterSeq, capped)));
         },
         /** @param {string} id @param {() => unknown} action */
@@ -258,13 +296,15 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
         async cancel(id) {
             const now = new Date().toISOString();
             const result = db.prepare(`UPDATE work_jobs SET
-                status = CASE WHEN status = 'queued' THEN 'stopped' ELSE status END,
-                completedAt = CASE WHEN status = 'queued' THEN ? ELSE NULL END,
-                canCancel = CASE WHEN status = 'queued' THEN 0 ELSE canCancel END,
-                cancelRequested = CASE WHEN status = 'queued' THEN 0 ELSE 1 END,
+                status = CASE WHEN status IN ('queued', 'interrupted') THEN 'stopped' ELSE status END,
+                completedAt = CASE WHEN status IN ('queued', 'interrupted') THEN ? ELSE NULL END,
+                canCancel = CASE WHEN status IN ('queued', 'interrupted') THEN 0 ELSE canCancel END,
+                cancelRequested = CASE WHEN status IN ('queued', 'interrupted') THEN 0 ELSE 1 END,
                 detail = CASE WHEN status = 'queued' THEN 'Cancelled before starting.'
+                    WHEN status = 'interrupted' THEN 'Stopped at your request.'
                     ELSE 'Cancellation requested; waiting for the current operation to stop.' END, updatedAt = ?
-                WHERE id = ? AND ${active} AND lease > ? AND (status = 'queued' OR canCancel = 1) AND cancelRequested = 0`)
+                WHERE id = ? AND ${active} AND cancelRequested = 0
+                    AND (status = 'interrupted' OR (lease > ? AND (status = 'queued' OR canCancel = 1)))`)
                 .run(now, now, id, Date.now());
             if (!result.changes) return false;
             notify();

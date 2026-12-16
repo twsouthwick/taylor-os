@@ -15,63 +15,101 @@ function requireSession() {
     return session;
 }
 
-/** @param {string} alias @param {{waitForAdmission?: boolean}} [options] */
-async function startInboxClassification(alias, { waitForAdmission = true } = {}) {
-    const workItemId = workQueue.start({
-        title: `Classify Inbox for ${alias}`,
-        kind: "inbox-classify",
-        status: "queued",
-        detail: "Waiting for a background agent",
-        unique: true,
-    });
+/** @param {string} alias @param {{waitForAdmission?: boolean, resumeId?: string}} [options] */
+async function startInboxClassification(alias, { waitForAdmission = true, resumeId } = {}) {
+    workQueue.list();
+    const { workItemId, claimed, runId } = workQueue.inbox.acquire(alias, resumeId);
+    if (!claimed) return { workItemId, runId: runId ?? undefined, status: "existing" };
     const launch = launchInboxClassification(alias, workItemId);
     if (waitForAdmission) return launch;
     void launch.catch((error) => requireSession().log(
         `Could not launch the Inbox classification job: ${error instanceof Error ? error.message : String(error)}`,
         { level: "error" },
     ));
-    return { workItemId };
+    return { workItemId, status: "started" };
 }
 
 /** @param {string} alias @param {string} workItemId */
 async function launchInboxClassification(alias, workItemId) {
     try {
         await new Promise((resolve) => setImmediate(resolve));
-        if (!workQueue.update(workItemId, { status: "running" })) return { workItemId };
+        if (!workQueue.update(workItemId, { status: "running" })) return { workItemId, status: "stopped" };
         const { workflow } = requireSession();
-        const run = await workflow.start(inboxClassificationWorkflow, {
+        let runId = "";
+        const stop = () => workQueue.update(workItemId, { status: "stopped", detail: "Stopped at your request." });
+        workQueue.setCancelAction(workItemId, async () => {
+            if (!runId) return true;
+            const result = await workflow.cancel(runId);
+            if (["cancelled", "completed", "error", "halted", "paused"].includes(result.status)) {
+                stop();
+                return true;
+            }
+            return false;
+        });
+        const startChunk = () => workflow.start(inboxClassificationWorkflow, {
             args: { alias, workItemId },
             notifyOnComplete: false,
         });
-        workQueue.update(workItemId, { runId: run.runId });
-        const log = mirrorWorkflowLog({
-            workflow, workQueue, runId: run.runId, workItemId,
-            onError: (error) => requireSession().log(
-                `Could not copy the Inbox classification log: ${error instanceof Error ? error.message : String(error)}`,
-                { level: "warning" },
-            ),
-        });
-        workQueue.setCancelAction(workItemId, async () => {
-            const result = await workflow.cancel(run.runId);
-            if (result.status === "cancelled") {
-                workQueue.update(workItemId, { status: "stopped", detail: "Stopped at your request." });
+        const first = await startChunk();
+        const drain = async () => {
+            let current = first;
+            for (;;) {
+                runId = current.runId;
+                if (!workQueue.inbox.active(workItemId)) {
+                    await workflow.cancel(runId);
+                    if (workQueue.cancellationRequested(workItemId)) stop();
+                    return;
+                }
+                workQueue.update(workItemId, { runId });
+                const log = mirrorWorkflowLog({
+                    workflow, workQueue, runId, workItemId,
+                    onError: (error) => requireSession().log(
+                        `Could not copy the Inbox classification log: ${error instanceof Error ? error.message : String(error)}`,
+                        { level: "warning" },
+                    ),
+                });
+                let status;
+                try {
+                    ({ status } = await workflow.waitForRun(runId));
+                } finally {
+                    await log.finish();
+                }
+                runId = "";
+                if (workQueue.cancellationRequested(workItemId)) {
+                    stop();
+                    return;
+                }
+                if (status !== "completed") {
+                    if (status === "cancelled") stop();
+                    else workQueue.update(workItemId, { status: "failed", detail: `Inbox classification workflow ${status}.` });
+                    return;
+                }
+                if (!workQueue.inbox.active(workItemId)) return;
+                const { queued, running, completed, skipped, failed } = workQueue.inbox.counts(workItemId);
+                if (running) throw new Error("Inbox analysis ended without checkpointing its active email jobs.");
+                if (!queued) {
+                    workQueue.update(workItemId, {
+                        status: failed ? "failed" : "completed", progress: 100,
+                        detail: `${completed} suggestions saved, ${skipped} skipped, ${failed} failed.`,
+                    });
+                    return;
+                }
+                current = await startChunk();
             }
-            return result.status === "cancelled";
-        });
-        void workflow.waitForRun(run.runId).then(({ status }) => {
-            if (status === "completed") return;
-            workQueue.update(workItemId, {
-                status: status === "cancelled" ? "stopped" : "failed",
-                detail: `Inbox classification workflow ${status}.`,
-            });
-        }, (error) => {
-            workQueue.update(workItemId, {
+        };
+        void drain().catch((error) => {
+            if (workQueue.cancellationRequested(workItemId)) stop();
+            else workQueue.update(workItemId, {
                 status: "failed",
-                detail: `Lost track of the classification workflow: ${error instanceof Error ? error.message : String(error)}`,
+                detail: `Inbox analysis could not continue: ${error instanceof Error ? error.message : String(error)}`,
             });
-        }).finally(() => log.finish());
-        return { workItemId, runId: run.runId };
+        }).finally(() => workQueue.compactLog(workItemId));
+        return { workItemId, runId: first.runId, status: "started" };
     } catch (error) {
+        if (workQueue.cancellationRequested(workItemId)) {
+            workQueue.update(workItemId, { status: "stopped", detail: "Stopped at your request." });
+            return { workItemId, status: "stopped" };
+        }
         workQueue.update(workItemId, {
             status: "failed",
             detail: error instanceof Error ? error.message : String(error),
@@ -180,7 +218,7 @@ const startInboxClassificationTool = {
             input: { view: "dashboard" },
         });
         const run = await startInboxClassification(alias);
-        return JSON.stringify({ ...run, instanceId: opened.instanceId, status: "started" });
+        return JSON.stringify({ ...run, instanceId: opened.instanceId });
     },
 };
 
@@ -189,6 +227,10 @@ session = await joinSession({
     canvases: { definitions: [createTaylorOsCanvas({
         workQueue,
         startInboxClassification: (alias) => startInboxClassification(alias, { waitForAdmission: false }),
+        resumeInboxClassification: (alias, resumeId) => startInboxClassification(alias, { waitForAdmission: false, resumeId }),
+        reportRecoveryError: (error) => void requireSession().log(
+            `Could not resume Inbox analysis: ${error instanceof Error ? error.message : String(error)}`, { level: "error" },
+        ),
     })] },
     tools: { definitions: [openCanvasTool, workQueueTool, cancelWorkTool, startInboxClassificationTool, ...canvasTools, ...mailTools] },
     interaction: {

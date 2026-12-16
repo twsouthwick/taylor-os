@@ -137,11 +137,13 @@ test("jobs record their owning session and share a capped log cache across sessi
     assert.equal(viewer.list()[0].isCurrentSession, false);
 
     const line = (/** @type {number} */ seq) => ({ seq, recordedAt: seq, kind: "log", text: `line ${seq}` });
-    assert.equal(viewer.appendLogs(early, [line(1)]), 0);
-    assert.equal(worker.appendLogs(early, [1, 2, 3, 4].map(line)), 4);
-    assert.equal(worker.appendLogs(early, [line(4)]), 0);
-    assert.deepEqual(viewer.logs(early).map(({ seq }) => seq), [2, 3, 4]);
-    assert.deepEqual(viewer.logs(early, { afterSeq: 3 }).map(({ text }) => text), ["line 4"]);
+    assert.equal(viewer.appendLogs(early, "run-1", [line(1)]), 0);
+    assert.equal(worker.appendLogs(early, "run-1", [1, 2, 3, 4].map(line)), 4);
+    assert.equal(worker.appendLogs(early, "run-1", [line(4)]), 0);
+    assert.equal(worker.appendLogs(early, "run-2", [line(1)]), 1);
+    const cached = viewer.logs(early);
+    assert.deepEqual(cached.map(({ text }) => text), ["line 3", "line 4", "line 1"]);
+    assert.deepEqual(viewer.logs(early, { afterSeq: cached[1].seq }).map(({ text }) => text), ["line 1"]);
     assert.equal(viewer.list().find(({ id }) => id === early)?.logCount, 3);
 
     worker.update(early, { status: "completed" });
@@ -153,7 +155,7 @@ test("a finished job's log cache is replaced by a summary", (t) => {
     const queue = createWorkQueue({ logGraceMs: 60_000 });
     t.after(() => queue.close());
     const id = queue.start({ title: "Classify", kind: "inbox-classify" });
-    queue.appendLogs(id, [
+    queue.appendLogs(id, "run-1", [
         { seq: 1, recordedAt: 10, kind: "phase", text: "Load Inbox" },
         { seq: 2, recordedAt: 20, kind: "log", text: "Found 3 pending message(s)" },
         { seq: 3, recordedAt: 30, kind: "phase", text: "Classify messages" },
@@ -171,14 +173,14 @@ test("a finished job's log cache is replaced by a summary", (t) => {
         notes: ["Found 3 pending message(s)", "Saved 3 suggestion(s)"],
     });
     assert.equal(job.logCount, 0);
-    assert.equal(queue.appendLogs(id, [{ seq: 5, recordedAt: 50, kind: "log", text: "late" }]), 0);
+    assert.equal(queue.appendLogs(id, "run-1", [{ seq: 5, recordedAt: 50, kind: "log", text: "late" }]), 0);
 });
 
 test("finished logs left behind by a stopped session are summarized after a grace period", (t) => {
     const queue = createWorkQueue({ logGraceMs: 1_000 });
     t.after(() => queue.close());
     const id = queue.start({ title: "Classify", kind: "inbox-classify" });
-    queue.appendLogs(id, [{ seq: 1, recordedAt: 10, kind: "log", text: "started" }]);
+    queue.appendLogs(id, "run-1", [{ seq: 1, recordedAt: 10, kind: "log", text: "started" }]);
     queue.update(id, { status: "failed" });
     assert.equal(queue.list()[0].logCount, 1);
 
@@ -213,4 +215,28 @@ test("a database from before session logs gains the new columns", (t) => {
     assert.equal(job.resumable, null);
     assert.equal(job.logSummary, null);
     assert.equal(job.logCount, 0);
+});
+
+test("a resumed Inbox job moves to the session that claimed it", (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "tayos-jobs-"));
+    const path = join(directory, "tayos.db");
+    const first = createWorkQueue({ path, leaseMs: 1_000 });
+    first.setSessionId("session-a");
+    const { workItemId } = first.inbox.acquire("home");
+    first.close();
+    const second = createWorkQueue({ path, leaseMs: 1_000 });
+    t.after(() => {
+        second.close();
+        rmSync(directory, { recursive: true });
+    });
+    second.setSessionId("session-b");
+    assert.equal(second.list()[0].sessionId, "session-a");
+
+    const later = Date.now() + 1_001;
+    t.mock.method(Date, "now", () => later);
+    second.list();
+    assert.equal(second.inbox.acquire("home", workItemId).claimed, true);
+    const [job] = second.list();
+    assert.equal(job.sessionId, "session-b");
+    assert.equal(job.isCurrentSession, true);
 });

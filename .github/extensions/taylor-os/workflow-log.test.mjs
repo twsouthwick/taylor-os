@@ -16,7 +16,7 @@ function page(seqs, { hasMoreOlder = false, hasMoreNewer = false } = {}) {
     };
 }
 
-test("a workflow's progress is cached in the shared job log, then summarized when the run settles", async (t) => {
+test("a workflow's progress is cached in the shared job log and its resumability recorded", async (t) => {
     const queue = createWorkQueue();
     t.after(() => queue.close());
     const id = queue.start({ title: "Classify", kind: "inbox-classify" });
@@ -39,8 +39,9 @@ test("a workflow's progress is cached in the shared job log, then summarized whe
     const mirror = mirrorWorkflowLog({ workflow, workQueue: queue, runId: "run-1", workItemId: id, intervalMs: 60_000 });
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(queue.logs(id).map(({ seq }) => seq), [1, 2, 3, 4, 5, 6, 7]);
-    queue.update(id, { status: "completed" });
     await mirror.finish();
+    queue.update(id, { status: "completed" });
+    assert.equal(queue.compactLog(id), true);
 
     assert.deepEqual(requests.slice(0, 4), [
         { runId: "run-1", limit: 500 },

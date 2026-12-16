@@ -1,6 +1,6 @@
 /**
  * @typedef {Pick<import("@microsoft/copilot-sdk/extension").SessionWorkflowApi, "getRunProgress" | "getRunDetail">} WorkflowLogSource
- * @typedef {Pick<ReturnType<import("./work-queue.mjs").createWorkQueue>, "appendLogs" | "recordOutcome" | "compactLog">} WorkflowLogSink
+ * @typedef {Pick<ReturnType<import("./work-queue.mjs").createWorkQueue>, "appendLogs" | "recordOutcome">} WorkflowLogSink
  */
 
 /**
@@ -18,7 +18,7 @@ export function mirrorWorkflowLog({ workflow, workQueue, runId, workItemId, inte
 
     /** @param {import("@microsoft/copilot-sdk/extension").WorkflowProgressPage} page */
     function store(page) {
-        workQueue.appendLogs(workItemId, page.records.map(({ seq, recordedAt, kind, text }) => ({ seq, recordedAt, kind, text })));
+        workQueue.appendLogs(workItemId, runId, page.records.map(({ seq, recordedAt, kind, text }) => ({ seq, recordedAt, kind, text })));
         if (page.newestSeq !== null && (afterSeq === undefined || page.newestSeq > afterSeq)) afterSeq = page.newestSeq;
     }
 
@@ -53,7 +53,7 @@ export function mirrorWorkflowLog({ workflow, workQueue, runId, workItemId, inte
     void poll();
 
     return {
-        /** Stops polling, copies the final progress, records whether the run can be resumed, then summarizes the log. */
+        /** Stops polling, copies the final progress, and records whether the run can be resumed. */
         async finish() {
             clearInterval(timer);
             await poll();
@@ -63,7 +63,6 @@ export function mirrorWorkflowLog({ workflow, workQueue, runId, workItemId, inte
             } catch (error) {
                 onError(error);
             }
-            workQueue.compactLog(workItemId);
         },
     };
 }

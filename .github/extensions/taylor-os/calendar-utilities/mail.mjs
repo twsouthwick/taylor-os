@@ -100,6 +100,34 @@ function leftAloneReason(m, learned) {
     return null;
 }
 
+/** @param {MailMessage} m */
+function classificationInput(m) {
+    return {
+        ref: m.ref,
+        sender: m.content.sender,
+        senderName: m.content.senderName,
+        subject: m.content.subject,
+        receivedAt: m.receivedAt,
+        isRead: m.content.isRead,
+        importance: m.content.importance,
+        focusedInbox: m.content.focused,
+        hasAttachments: m.content.hasAttachments,
+        text: String(m.content.body || m.content.preview).slice(0, 2000),
+    };
+}
+
+/** @param {{action?: unknown, destination?: unknown, important?: unknown, rationale?: unknown}} entry @param {Map<string, string>} folders */
+function classifierSuggestion(entry, folders) {
+    const action = entry.important ? "Keep" : entry.action;
+    const destination = action === "Move" ? folders.get(String(entry.destination ?? "").toLowerCase()) : null;
+    if (!["Move", "Delete", "Keep"].some((value) => value === action) || (action === "Move" && !destination)) return null;
+    return {
+        action, destination: destination ?? null, source: "copilot",
+        rationale: String(entry.rationale ?? "").slice(0, 300),
+        protection: entry.important ? "Important" : "None", priority: entry.important ? "High" : "Normal", attention: "None",
+    };
+}
+
 /**
  * @param {{store: Store, accounts?: ReturnType<typeof createMailboxAccounts>, graph?: (account: Mailbox, path: string, options?: RequestInit) => Promise<any>,
  * execute?: ExecuteCleanup, mapFolders?: LoadFolders, mailboxes?: () => Promise<Mailbox[]>, now?: () => Date}} options
@@ -483,19 +511,56 @@ export function createMail({
                 mailbox: account.alias,
                 folders: (state?.folders ?? []).map(({ path }) => path),
                 remaining: pending.length,
-                messages: pending.slice(0, size).map((m) => ({
-                    ref: m.ref,
-                    sender: m.content.sender,
-                    senderName: m.content.senderName,
-                    subject: m.content.subject,
-                    receivedAt: m.receivedAt,
-                    isRead: m.content.isRead,
-                    importance: m.content.importance,
-                    focusedInbox: m.content.focused,
-                    hasAttachments: m.content.hasAttachments,
-                    text: String(m.content.body || m.content.preview).slice(0, 2000),
-                })),
+                messages: pending.slice(0, size).map(classificationInput),
             };
+        },
+
+        /** @param {string} alias */
+        async inboxAnalysisSnapshot(alias) {
+            const account = await mailbox(alias);
+            const connectionId = store.getConnection(account.id)?.connectionId ?? null;
+            const { pending } = await analyze(account);
+            if ((store.getConnection(account.id)?.connectionId ?? null) !== connectionId) {
+                throw new Error("The mailbox connection changed. Start a new Inbox analysis.");
+            }
+            return { accountId: account.id, connectionId, messageIds: pending.map(({ messageId }) => messageId) };
+        },
+
+        /** @param {string} alias @param {{accountId: string, connectionId: string | null}} identity @param {string[]} messageIds */
+        async loadInboxAnalysis(alias, { accountId, connectionId }, messageIds) {
+            const account = await mailbox(alias);
+            if (account.id !== accountId) throw new Error("The mailbox selection changed. Start a new Inbox analysis.");
+            const [state, messages] = await Promise.all([store.getMailSync(accountId), store.listMailMessages(accountId, messageIds)]);
+            if ((store.getConnection(accountId)?.connectionId ?? null) !== connectionId) {
+                throw new Error("The mailbox connection changed. Start a new Inbox analysis.");
+            }
+            const learned = store.learnedEmailPatterns(accountId);
+            return {
+                folders: (state?.folders ?? []).map(({ path }) => path),
+                messages: new Map(messages.filter((m) => !m.suggestion && !leftAloneReason(m, learned))
+                    .map((m) => [m.messageId, { input: classificationInput(m), version: m.version }])),
+            };
+        },
+
+        /**
+         * @param {import("../inbox-jobs.mjs").InboxClaim} claim
+         * @param {{input: ReturnType<typeof classificationInput>, version?: string}} message
+         * @param {string[]} folders
+         * @param {unknown} result
+         */
+        async saveInboxAnalysis(claim, message, folders, result) {
+            if (!result || typeof result !== "object" || !("ref" in result) || result.ref !== message.input.ref
+                || !("action" in result) || !["Move", "Delete", "Keep"].some((action) => "action" in result && result.action === action)
+                || !("rationale" in result) || typeof result.rationale !== "string" || !result.rationale.trim()
+                || ("important" in result && typeof result.important !== "boolean")
+                || ("destination" in result && typeof result.destination !== "string")) {
+                return "invalid";
+            }
+            const suggestion = classifierSuggestion(result, new Map(folders.map((path) => [path.toLowerCase(), path])));
+            if (!suggestion) return "invalid";
+            if (!message.version) throw new Error("The Inbox message version was not loaded.");
+            return await store.saveInboxAnalysis(claim, { ref: message.input.ref, version: message.version }, suggestion)
+                ? "saved" : "inactive";
         },
 
         /**
@@ -513,20 +578,12 @@ export function createMail({
             const rejected = [];
             for (const entry of suggestions) {
                 const m = byRef.get(entry?.ref);
-                const action = entry?.important ? "Keep" : entry?.action;
-                const destination = action === "Move" ? folders.get(String(entry?.destination ?? "").toLowerCase()) : null;
-                if (!m || !["Move", "Delete", "Keep"].includes(action) || (action === "Move" && !destination)) {
-                    rejected.push({ ref: entry?.ref ?? null, reason: !m ? "Not a pending message" : action === "Move" ? "Unknown destination folder" : "Invalid action" });
+                const suggestion = classifierSuggestion(entry ?? {}, folders);
+                if (!m || !suggestion) {
+                    rejected.push({ ref: entry?.ref ?? null, reason: !m ? "Not a pending message" : entry?.action === "Move" ? "Unknown destination folder" : "Invalid action" });
                     continue;
                 }
-                updates.push({
-                    messageId: m.messageId,
-                    suggestion: {
-                        action, destination: destination ?? null, source: "copilot",
-                        rationale: String(entry.rationale ?? "").slice(0, 300),
-                        protection: entry.important ? "Important" : "None", priority: entry.important ? "High" : "Normal", attention: "None",
-                    },
-                });
+                updates.push({ messageId: m.messageId, suggestion });
             }
             if (updates.length) await store.saveMailSuggestions(account.id, updates);
             return { saved: updates.length, rejected, remaining: pending.length - updates.length };
