@@ -198,7 +198,11 @@ function selectView(view) {
 }
 
 function renderWorkItems(items) {
-    workQueueStatus.textContent = items.length ? `${items.filter(({ status }) => status === "running" || status === "queued").length} active operation(s).` : "No active or recent operations.";
+    const active = items.filter(({ status }) => status === "running" || status === "queued").length;
+    const interrupted = items.filter(({ status }) => status === "interrupted").length;
+    workQueueStatus.textContent = items.length
+        ? `${active} active operation(s).${interrupted ? ` ${interrupted} waiting to resume.` : ""}`
+        : "No active or recent operations.";
     workItemsList.replaceChildren(...items.map((item) => {
         const row = document.createElement("li");
         row.className = "work-item";
@@ -216,7 +220,7 @@ function renderWorkItems(items) {
             run.textContent = `Agent workflow run: ${item.runId}`;
             row.append(run);
         }
-        if (item.status === "running" || item.status === "queued") {
+        if (item.status === "running" || item.status === "queued" || item.status === "interrupted") {
             if (item.progress > 0) {
                 const progress = document.createElement("progress");
                 progress.max = 100;
