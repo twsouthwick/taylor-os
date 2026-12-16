@@ -1,6 +1,7 @@
 import { CanvasError, createCanvas, defineWorkflow } from "@microsoft/copilot-sdk/extension";
 import { getMailboxAccounts, getStore } from "../accounts.mjs";
 import { createCalendarAccounts } from "./accounts.mjs";
+import { refreshAgenda } from "./agenda.mjs";
 import { createMail } from "./mail.mjs";
 import { canvasViews, startServer } from "./server.mjs";
 
@@ -150,29 +151,46 @@ const success = (value) => JSON.stringify(value, null, 2);
 /** @param {unknown} error */
 const failure = (error) => ({ textResultForLlm: error instanceof Error ? error.message : String(error), resultType: /** @type {const} */ ("failure") });
 
-/** @type {import("@microsoft/copilot-sdk").Tool<any>[]} */
-export const canvasMailTools = [
-    {
-        name: "taylor_os_mail_sync",
+/**
+ * @param {() => {store: import("./store.mjs").Store, mail: Pick<import("./mail.mjs").Mail, "syncAll">,
+ *   calendarAccounts: ReturnType<typeof createCalendarAccounts>}} getServices
+ * @returns {import("@microsoft/copilot-sdk").Tool}
+ */
+export function createUpdateTool(getServices = services) {
+    return {
+        name: "taylor_os_update",
         defer: "never",
         description:
-            "Sync the Inbox of one connected Taylor OS mailbox, or of every connected mailbox when none is given, into the local mail store and wait for it to finish. " +
-            "Reports each mailbox's last sync time, any sync error, and how many messages still need a cleanup suggestion. Reads from Microsoft Graph only; it never changes mail.",
-        parameters: {
-            type: "object",
-            properties: {
-                mailbox: { type: "string", description: "Optional connected Taylor OS mailbox ID. Omit to sync all connected mailboxes." },
-            },
-            additionalProperties: false,
-        },
-        handler: async (/** @type {{mailbox?: string}} */ { mailbox }) => {
+            "Refresh all connected Taylor OS Inboxes and the upcoming Outlook calendar agenda in local storage. " +
+            "Waits for both and reports sync status, failures, and pending Inbox suggestion counts without exposing event or message content. Never changes Outlook data.",
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+        handler: async () => {
             try {
-                return success({ mailboxes: await services().mail.syncAll(mailbox) });
+                const { store, mail, calendarAccounts } = getServices();
+                const errors = /** @type {{inbox: string | null, calendar: string | null}} */ ({ inbox: null, calendar: null });
+                // Both clients can rotate the same stored refresh token on a cold start.
+                const mailboxes = await mail.syncAll().catch((error) => {
+                    errors.inbox = failure(error).textResultForLlm;
+                    return null;
+                });
+                const calendars = await refreshAgenda(store, calendarAccounts).then((agenda) => agenda.accounts, (error) => {
+                    errors.calendar = failure(error).textResultForLlm;
+                    return null;
+                });
+                const report = { mailboxes, calendars, errors };
+                return mailboxes === null && calendars === null
+                    ? { textResultForLlm: success(report), resultType: "failure" }
+                    : success(report);
             } catch (error) {
                 return failure(error);
             }
         },
-    },
+    };
+}
+
+/** @type {import("@microsoft/copilot-sdk").Tool<any>[]} */
+export const canvasTools = [
+    createUpdateTool(),
     {
         name: "taylor_os_mail_pending",
         defer: "never",
@@ -245,7 +263,7 @@ export function createTaylorOsCanvas({ workQueue, startInboxClassification, getS
     return createCanvas({
         id: "taylor-os",
         displayName: "Taylor OS",
-        description: "Manage Microsoft accounts, import or clear calendar events, and review or organize the Inbox.",
+        description: "View the Outlook agenda, manage Microsoft accounts and calendars, and organize the Inbox.",
         inputSchema: {
             type: "object",
             properties: { view: { type: "string", enum: canvasViews } },

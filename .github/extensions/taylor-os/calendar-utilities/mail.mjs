@@ -302,12 +302,9 @@ export function createMail({
             await startSync(await mailbox(alias));
         },
 
-        /**
-         * Syncs one or every connected mailbox, waits for completion, and reports each mailbox's sync state.
-         * @param {unknown} [alias]
-         */
-        async syncAll(alias) {
-            const targets = alias === undefined ? await listMailboxes() : [await mailbox(alias)];
+        /** Syncs every connected mailbox, waits for completion, and reports each mailbox's sync state. */
+        async syncAll() {
+            const targets = await listMailboxes();
             await Promise.all(targets.map((account) => startSync(account)));
             return Promise.all(targets.map(async (account) => {
                 const { state, pending } = await analyze(account);
