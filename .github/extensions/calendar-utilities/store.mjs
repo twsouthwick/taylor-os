@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { protect, unprotect } from "../personal-mail/storage.mjs";
@@ -12,6 +12,26 @@ const stateDirectory = join(
 );
 export const defaultStorePath = join(stateDirectory, "tayos.db");
 const legacyStorePath = join(stateDirectory, "calendar-utilities", "utilities.db");
+export const clientIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** @param {DatabaseSync} db @param {string} key */
+function readSetting(db, key) {
+    const row = /** @type {{value: string} | undefined} */ (db.prepare("SELECT value FROM settings WHERE key = ?").get(key));
+    return row?.value ?? null;
+}
+
+/** @param {string | undefined} path */
+function readClientIdSeed(path) {
+    if (!path || !existsSync(path)) return null;
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+        // Read the setting directly: an isolated database may run an older schema than the shared database.
+        const settings = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'settings'").get();
+        return settings ? readSetting(db, "client-id") : null;
+    } finally {
+        db.close();
+    }
+}
 
 /** Each entry upgrades the schema by one version; append new migrations, never edit old ones. */
 const migrations = [
@@ -83,20 +103,30 @@ const migrations = [
 /**
  * Opens the TaylorOS datastore. Refresh tokens are encrypted with AES-256-GCM using a key
  * that is itself protected for the current Windows user with DPAPI.
- * @param {{path?: string, legacyPath?: string, protectKey?: (value: string) => Promise<string>, unprotectKey?: (value: string) => Promise<string>}} [options]
+ * @param {{path?: string, legacyPath?: string, seedPath?: string, seedAccounts?: boolean, protectKey?: (value: string) => Promise<string>, unprotectKey?: (value: string) => Promise<string>}} [options]
  */
-export function openStore({
-    path = defaultStorePath,
-    legacyPath = path === defaultStorePath ? legacyStorePath : undefined,
-    protectKey = protect,
-    unprotectKey = unprotect,
-} = {}) {
+export function openStore(options = {}) {
+    const requested = !options.path && process.env.TAYOS_DB_PATH?.trim();
+    if (requested && !isAbsolute(requested)) throw new Error("TAYOS_DB_PATH must be an absolute path.");
+    const override = requested ? resolve(requested) : undefined;
+    const sharedPath = resolve(defaultStorePath);
+    const isShared = !override || (process.platform === "win32"
+        ? override.toLowerCase() === sharedPath.toLowerCase() : override === sharedPath);
+    const {
+        path = !isShared && override ? override : defaultStorePath,
+        legacyPath = path === defaultStorePath ? legacyStorePath : undefined,
+        seedPath = !options.path && !isShared ? defaultStorePath : undefined,
+        seedAccounts = !options.path && process.env.TAYOS_SEED_ACCOUNTS === "1",
+        protectKey = protect,
+        unprotectKey = unprotect,
+    } = options;
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     const db = new DatabaseSync(path);
     try {
         db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
         db.exec("BEGIN IMMEDIATE");
         let attachedLegacy = false;
+        let attachedSeed = false;
         try {
             const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
             if (version > migrations.length) throw new Error("tayos.db was created by a newer version of TaylorOS.");
@@ -112,12 +142,27 @@ export function openStore({
                 }
                 db.exec(`PRAGMA user_version = ${next + 1}`);
             }
+            if (version === 0 && !attachedLegacy && seedAccounts && seedPath && existsSync(seedPath)) {
+                db.prepare("ATTACH DATABASE ? AS seed").run(`${pathToFileURL(seedPath).href}?mode=ro`);
+                attachedSeed = true;
+                // The token rows and the DPAPI-protected key must come from the same snapshot.
+                if (db.prepare("SELECT 1 FROM seed.accounts LIMIT 1").get() &&
+                    !db.prepare("SELECT 1 FROM seed.settings WHERE key = 'encryption-key' AND length(value) > 0").get()) {
+                    throw new Error("The shared TaylorOS database has accounts but is missing their encryption key.");
+                }
+                db.exec(`INSERT INTO main.settings (key, value)
+                            SELECT key, value FROM seed.settings WHERE key = 'encryption-key'
+                              AND EXISTS (SELECT 1 FROM seed.accounts);
+                         INSERT INTO main.accounts (id, label, client_id, authority, refresh_token, updated_at)
+                            SELECT id, label, client_id, authority, refresh_token, updated_at FROM seed.accounts;`);
+            }
             db.exec("COMMIT");
         } catch (error) {
             db.exec("ROLLBACK");
             throw error;
         }
         if (attachedLegacy) db.exec("DETACH DATABASE legacy");
+        if (attachedSeed) db.exec("DETACH DATABASE seed");
     } catch (error) {
         db.close();
         throw error;
@@ -125,12 +170,26 @@ export function openStore({
 
     /** @param {string} key */
     function getSetting(key) {
-        const row = /** @type {{value: string} | undefined} */ (db.prepare("SELECT value FROM settings WHERE key = ?").get(key));
-        return row?.value ?? null;
+        return readSetting(db, key);
     }
     /** @param {string} key @param {string} value */
     function setSetting(key, value) {
         db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+    }
+
+    /** @param {() => Promise<unknown>} fallback */
+    async function getOrSeedClientId(fallback) {
+        const saved = getSetting("client-id");
+        if (saved && clientIdPattern.test(saved)) return saved;
+        const configured = process.env.GRAPH_CLIENT_ID?.trim();
+        const shared = configured && clientIdPattern.test(configured) ? configured : readClientIdSeed(seedPath)?.trim();
+        const candidate = shared && clientIdPattern.test(shared) ? shared : await fallback();
+        if (typeof candidate !== "string" || !clientIdPattern.test(candidate.trim())) return null;
+        // The fallback can yield to another request saving an explicit choice.
+        const current = getSetting("client-id");
+        if (current && clientIdPattern.test(current)) return current;
+        setSetting("client-id", candidate.trim());
+        return candidate.trim();
     }
 
     /** @type {Promise<Buffer> | null} */
@@ -175,6 +234,7 @@ export function openStore({
 
     return {
         getSetting,
+        getOrSeedClientId,
         setSetting,
         /** @returns {StoredAccount[]} */
         listAccounts() {
