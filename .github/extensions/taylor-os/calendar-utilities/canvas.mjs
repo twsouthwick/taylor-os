@@ -207,8 +207,8 @@ export function createAssistantTools(getServices = services, now = () => new Dat
         name: "taylor_os_agenda",
         defer: "never",
         description:
-            "Read the saved Outlook agenda for today and up to the next six days across connected Taylor OS calendars, with overlapping events listed as conflicts. " +
-            "Uses the local cache; if an account's syncedAt is old or missing, call taylor_os_update first. " + untrusted + " Read-only.",
+            "Read the saved Outlook agenda for today and up to the next six days across included Taylor OS calendars, with overlapping events listed as conflicts. " +
+            "Uses the local cache; if an account's coverage is incomplete or its syncedAt is old, call taylor_os_update first. " + untrusted + " Read-only.",
         parameters: {
             type: "object",
             properties: { days: { type: "integer", minimum: 1, maximum: 7, default: 7 } },
@@ -228,7 +228,7 @@ export function createAssistantTools(getServices = services, now = () => new Dat
         defer: "never",
         description:
             "Find open time within working hours (local time zone) in the saved agenda, from now through up to the next six days. " +
-            "All-day events don't block time. Uses the local cache; call taylor_os_update first if it may be stale. Read-only; it never books anything.",
+            "Excluded calendars and all-day events don't block time. Uses the local cache; call taylor_os_update first if coverage is incomplete or stale. Read-only; it never books anything.",
         parameters: {
             type: "object",
             properties: {

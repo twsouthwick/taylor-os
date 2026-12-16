@@ -307,6 +307,22 @@ export function openStore(options = {}) {
             return listConnections().map(({ connectionId, ...account }) => account);
         },
         listConnections,
+        /** @param {StoredConnection} account @returns {Promise<string[] | null>} */
+        async loadAgendaSelection(account) {
+            const key = `agenda-selection:${account.id}`;
+            const saved = getSetting(key);
+            return saved === null ? null : JSON.parse(await open(saved, key));
+        },
+        /** @param {StoredConnection} account @param {string[] | null} calendarIds */
+        async saveAgendaSelection(account, calendarIds) {
+            const key = `agenda-selection:${account.id}`;
+            const value = await seal(JSON.stringify(calendarIds), key);
+            const { changes } = db.prepare(`INSERT INTO settings (key, value)
+                SELECT ?, ? FROM accounts WHERE id = ? AND connection_id = ?
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+                .run(key, value, account.id, account.connectionId);
+            if (!changes) throw new Error("The account changed. Choose calendars again for the current connection.");
+        },
         /** @param {StoredConnection} account @returns {Promise<import("./agenda.mjs").AgendaSnapshot | null>} */
         async loadAgenda(account) {
             const row = db.prepare(`SELECT content FROM calendar_agenda JOIN accounts ON accounts.id = account_id
@@ -368,8 +384,16 @@ export function openStore(options = {}) {
         },
         /** @param {string} id */
         removeAccount(id) {
-            db.prepare("DELETE FROM accounts WHERE id = ?").run(id);
-            db.prepare("DELETE FROM settings WHERE key = ?").run(`email-cleanup-rules:${id}`);
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                db.prepare("DELETE FROM accounts WHERE id = ?").run(id);
+                db.prepare("DELETE FROM settings WHERE key = ?").run(`agenda-selection:${id}`);
+                db.prepare("DELETE FROM settings WHERE key = ?").run(`email-cleanup-rules:${id}`);
+                db.exec("COMMIT");
+            } catch (error) {
+                db.exec("ROLLBACK");
+                throw error;
+            }
         },
         /** @param {string} accountId */
         async listEmailCleanupRules(accountId) {

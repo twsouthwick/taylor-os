@@ -66,10 +66,15 @@ export function setupToday({ byId, request, visible, openView }) {
         const today = result.days[0]?.events ?? [];
         const now = Date.now();
         const upcoming = today.filter((event) => event.allDay || Date.parse(event.end) > now);
+        const noneSelected = result.accounts.every(({ noCalendarsSelected }) => noCalendarsSelected);
+        const complete = result.accounts.every((account) => account.complete && !account.error);
         const synced = result.accounts.map(({ syncedAt }) => syncedAt).filter(Boolean).sort()[0];
         const nodes = [];
-        if (!upcoming.length) nodes.push(element("p", today.length ? "Nothing else on your calendar today." : "Nothing on your calendar today.", "muted"));
-        else {
+        if (!upcoming.length) {
+            const empty = noneSelected ? "No calendars selected." : !complete ? "No upcoming events in the saved agenda."
+                : today.length ? "Nothing else on your calendar today." : "Nothing on your calendar today.";
+            nodes.push(element("p", empty, "muted"));
+        } else {
             const list = element("ul");
             for (const event of upcoming) {
                 const timed = !event.allDay;

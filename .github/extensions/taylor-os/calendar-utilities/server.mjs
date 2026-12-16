@@ -11,7 +11,7 @@ import { connectionScopes, createCalendarAccounts, hasPermission } from "./accou
 import { agenda, refreshAgenda } from "./agenda.mjs";
 
 const maxRequestBytes = 8192;
-export const canvasViews = ["today", "dashboard", "accounts", "calendar-agenda", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"];
+export const canvasViews = ["today", "dashboard", "accounts", "calendar-agenda", "calendar-import", "calendar-clear", "calendar-settings", "email-clean", "email-activity", "email-learned"];
 
 /** @typedef {import("./accounts.mjs").CalendarSession} CalendarSession */
 /** @typedef {import("./store.mjs").StoredConnection} StoredConnection */
@@ -413,12 +413,25 @@ export async function startServer({
                 accountCalendars.delete(input.accountId);
                 preview = null;
                 json({});
-            } else if (path === "calendars") {
+            } else if (path === "calendars" || path === "agenda-calendars") {
                 const account = await calendarAccounts.ready(input.accountId, signal);
                 const choices = await calendars(account, signal);
+                const calendarIds = path === "agenda-calendars" ? await store.loadAgendaSelection(account) : undefined;
                 calendarAccounts.assertCurrent(account);
                 accountCalendars.set(account.id, { connectionId: account.connectionId, choices });
-                json({ calendars: choices });
+                json({ calendars: choices, calendarIds });
+            } else if (path === "agenda-calendar-selection") {
+                const account = calendarAccounts.get(input.accountId);
+                if (!account) throw new Error("Choose a connected Microsoft account.");
+                const cached = accountCalendars.get(account.id);
+                if (cached?.connectionId !== account.connectionId) throw new Error("Reload the list of calendars before saving.");
+                const known = new Set(cached.choices.map(({ id }) => id));
+                const { calendarIds } = input;
+                if (calendarIds !== null && (!Array.isArray(calendarIds) || !calendarIds.every((id) => known.has(id)))) {
+                    throw new Error("Choose calendars from this Microsoft account.");
+                }
+                await store.saveAgendaSelection(account, calendarIds === null ? null : [...new Set(calendarIds)]);
+                json({});
             } else if (path === "preview") {
                 preview = null;
                 const source = await calendarAccounts.ready(input.sourceId, signal);

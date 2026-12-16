@@ -114,6 +114,128 @@ test("canvas serves the cached agenda and refreshes only from its own origin", a
     assert.deepEqual(await (await post(url.origin)).json(), cached);
 });
 
+test("calendar settings persists the per-account selection and filters saved and refreshed events by ID", async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "tayos-calendar-selection-"));
+    const path = join(directory, "tayos.db");
+    const store = testStore({ path });
+    const accounts = createCalendarAccounts(store);
+    /** @param {string} id @param {string} [connectionId] */
+    const connect = (id, connectionId) => accounts.save(
+        { id, label: id, clientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" },
+        { access_token: id, refresh_token: id }, connectionId,
+    );
+    await connect("home");
+    await connect("work");
+    const server = await startServer({ store, calendarAccounts: accounts, initialView: "calendar-settings" });
+    t.after(async () => { server.close(); store.close(); await rm(directory, { recursive: true, force: true }); });
+    const fetchHttp = globalThis.fetch;
+    const start = new Date();
+    start.setHours(12, 0, 0, 0);
+    const end = new Date(start.valueOf() + 30 * 60_000);
+    const time = (/** @type {Date} */ date) => ({ dateTime: date.toISOString().slice(0, -1), timeZone: "UTC" });
+    /** @type {string[]} */
+    const eventReads = [];
+    t.mock.method(globalThis, "fetch", (/** @type {URL} */ url, /** @type {RequestInit} */ options) => {
+        if (url.hostname !== "graph.microsoft.com") return fetchHttp(url, options);
+        assert.equal(options.method, undefined);
+        const work = new Headers(options.headers).get("authorization") === "Bearer work";
+        const ids = work ? ["team"] : ["primary", "shared"];
+        if (url.pathname === "/v1.0/me/calendars") {
+            return Response.json({ value: ids.map((id) => ({ id, name: "Calendar", canEdit: id !== "shared" })) });
+        }
+        const id = url.pathname.split("/").at(-2);
+        assert.ok(id && ids.includes(id));
+        eventReads.push(id);
+        return Response.json({ value: [{ id, subject: id, start: time(start), end: time(end) }] });
+    });
+    const get = (/** @type {string} */ route) => fetch(new URL(route, server.url)).then((response) => response.json());
+    const post = (/** @type {string} */ route, /** @type {object} */ body, origin = new URL(server.url).origin) =>
+        fetch(new URL(route, server.url), {
+            method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
+        });
+    const refresh = async () => {
+        const response = await post("agenda-refresh", {});
+        assert.equal(response.status, 200);
+        return response.json();
+    };
+    const choices = () => post("agenda-calendars", { accountId: "home" }).then((response) => response.json());
+    /** @param {string[] | null} calendarIds @param {string} [origin] */
+    const choose = (calendarIds, origin) =>
+        post("agenda-calendar-selection", { accountId: "home", calendarIds }, origin);
+    const subjects = (/** @type {Awaited<ReturnType<typeof agenda>>} */ result) =>
+        result.days[0].events.map(({ subject }) => subject).sort();
+
+    assert.deepEqual(await get("view"), { view: "calendar-settings" });
+    const canvas = await fetch(server.url).then((response) => response.text());
+    assert.match(canvas, /aria-controls="calendar-settings"[^>]*>Settings<\/button>/);
+    assert.match(canvas, /<section id="calendar-settings"[^>]*>[^]*?<form id="agenda-selection"[^>]*/);
+    assert.doesNotMatch(canvas.match(/<section id="agenda"[^>]*>[^]*?<\/section>/)?.[0] ?? "", /id="agenda-selection"/);
+    assert.deepEqual(subjects(await refresh()), ["primary", "shared", "team"]);
+    assert.deepEqual(await choices(), { calendars: [
+        { id: "primary", label: "Calendar", canEdit: true },
+        { id: "shared", label: "Calendar", canEdit: false },
+    ], calendarIds: null });
+    assert.equal((await choose(["shared"], "https://example.test")).status, 403);
+    assert.equal((await choose(["team"])).status, 400);
+    assert.equal((await choose(["shared"])).status, 200);
+    assert.deepEqual(subjects(await get("agenda")), ["shared", "team"]);
+
+    const connection = store.getConnection("home");
+    const work = store.getConnection("work");
+    assert.ok(connection && work);
+    const reopened = testStore({ path });
+    try {
+        assert.deepEqual(await reopened.loadAgendaSelection(connection), ["shared"]);
+        assert.equal(await reopened.loadAgendaSelection(work), null);
+    } finally {
+        reopened.close();
+    }
+
+    eventReads.length = 0;
+    assert.deepEqual(subjects(await refresh()), ["shared", "team"]);
+    assert.deepEqual(eventReads.sort(), ["shared", "team"]);
+    assert.deepEqual((await store.loadAgenda(connection))?.events.map(({ subject }) => subject), ["shared"]);
+
+    assert.equal((await choose([])).status, 200);
+    eventReads.length = 0;
+    assert.deepEqual(subjects(await refresh()), ["team"]);
+    assert.deepEqual(eventReads, ["team"]);
+    assert.deepEqual((await store.loadAgenda(connection))?.events, []);
+    assert.equal((await choose(null)).status, 200);
+    assert.equal((await get("agenda")).accounts.find((/** @type {{account: string}} */ status) => status.account === "home").complete, false);
+    assert.deepEqual(subjects(await refresh()), ["primary", "shared", "team"]);
+
+    assert.equal((await choose(["shared"])).status, 200);
+    await connect("home", connection.connectionId);
+    assert.equal((await choose(["primary"])).status, 400);
+    assert.deepEqual((await choices()).calendarIds, ["shared"]);
+    accounts.remove("home");
+    await connect("home");
+    assert.equal((await choices()).calendarIds, null);
+});
+
+test("a custom calendar selection hides legacy snapshots without calendar IDs until refreshed", async (t) => {
+    const store = testStore();
+    t.after(() => store.close());
+    const accounts = createCalendarAccounts(store);
+    await accounts.save({ id: "acct", label: "Work", clientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" },
+        { access_token: "access", refresh_token: "refresh" });
+    const account = store.getConnection("acct");
+    assert.ok(account);
+    const now = new Date(2026, 2, 7, 10);
+    const from = new Date(2026, 2, 7).toISOString();
+    const until = new Date(2026, 2, 14).toISOString();
+    await store.saveAgenda(account, now.valueOf(), { from, until, syncedAt: now.toISOString(), events: [
+        { subject: "Legacy event", calendar: "Calendar", start: "2026-03-07", end: "2026-03-08", allDay: true, location: "" },
+    ] });
+    const read = () => agenda(store, accounts, false, now);
+    assert.equal((await read()).days[0].events[0].subject, "Legacy event");
+    await store.saveAgendaSelection(account, ["primary"]);
+    const selected = await read();
+    assert.equal(selected.accounts[0].complete, false);
+    assert.deepEqual(selected.days[0].events, []);
+});
+
 const mailboxes = async () => [{ id: "acct", alias: "home" }];
 const daysAgo = (/** @type {number} */ days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 /** @param {string} id @param {string} sender @param {string} subject @param {Record<string, unknown>} [extra] */
