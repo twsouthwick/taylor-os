@@ -6,6 +6,7 @@
     <title>Taylor OS</title>
     <style>
         :root { --status-bar-color: var(--background-color-default, #fff); }
+        [hidden] { display: none !important; }
         body {
             margin: 0;
             padding: 1.25rem;
@@ -37,6 +38,40 @@
         .subtabs { margin-top: 1rem; }
         .accounts { padding: 0; list-style: none; }
         .accounts li { display: flex; gap: .75rem; align-items: center; justify-content: space-between; padding-block: .4rem; border-bottom: 1px solid var(--border-color-default, #8888); }
+        #accounts-area h1 { margin: 1rem 0 .25rem; }
+        #accounts-area h1 + p { margin-top: 0; }
+        #accounts-area h2 { margin: 1.5rem 0 .5rem; }
+        #accounts-status:empty { display: none; }
+        .account-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; }
+        .account-list:empty { display: none; }
+        .account-list li { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; padding: .65rem .85rem; }
+        .account-list li + li { border-top: 1px solid var(--border-color-default, #8888); }
+        .account-who { flex: 1; min-width: 12rem; display: grid; gap: .1rem; }
+        .account-who strong { font-weight: var(--font-weight-semibold, 600); }
+        .account-who .muted, .account-who .error { font-size: var(--text-body-small, 12px); }
+        .account-actions { display: flex; gap: .4rem; }
+        .empty { margin: 0; padding: .75rem .85rem; border: 1px dashed var(--border-color-default, #8888); border-radius: .5rem; }
+        .empty:empty { display: none; }
+        .chip { font-size: var(--text-body-small, 12px); font-weight: 600; padding: .05rem .5rem; border-radius: 1rem; white-space: nowrap; border: 1px solid currentColor; }
+        .chip.microsoft { color: var(--true-color-blue, #0969da); }
+        .chip.google { color: var(--true-color-red, #cf222e); }
+        .provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: .75rem; }
+        .card { display: flex; flex-direction: column; gap: .6rem; padding: .85rem 1rem; border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; }
+        .card p { margin: 0; }
+        .card-head { display: flex; gap: .5rem; align-items: center; }
+        .card-head h3 { margin: 0; font-size: var(--text-title-small, 16px); }
+        .card-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+        .card-actions:not(:has(> :not([hidden]))) { display: none; }
+        .card-form { display: grid; gap: .5rem; padding-top: .6rem; border-top: 1px solid var(--border-color-default, #8888); }
+        .card-form label { margin: 0; }
+        .hint { font-size: var(--text-body-small, 12px); }
+        button.primary { background: var(--true-color-blue, #0969da); border-color: var(--true-color-blue, #0969da); color: var(--color-white, #fff); font-weight: 600; }
+        button.link { border-color: transparent; background: none; color: var(--true-color-blue, #0969da); padding-inline: .25rem; }
+        button.link:not(:disabled):hover { text-decoration: underline; }
+        button.danger { color: var(--true-color-red, #cf222e); }
+        .callout { display: grid; gap: .5rem; justify-items: start; margin-block: .75rem; padding: .75rem 1rem; border: 1px solid var(--true-color-blue, #0969da); border-left-width: 4px; border-radius: .5rem; background: var(--true-color-blue-muted, #ddf4ff); }
+        .callout p { margin: 0; }
+        .callout code { letter-spacing: .1em; }
         .error { color: var(--true-color-red, #cf222e); }
         [role="tab"][aria-selected="true"] { border-bottom-color: var(--true-color-blue, #0969da); font-weight: 600; }
         .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
@@ -107,20 +142,64 @@
     </section>
 
     <section id="accounts-area" role="tabpanel" aria-labelledby="area-accounts" hidden>
-        <p class="muted">Connect Microsoft accounts for Calendar and Email. Reconnect an existing account if Microsoft asks you to grant Email access. Sign-in tokens are encrypted for your Windows user.</p>
-        <ul id="account-list" class="accounts"></ul>
-        <p id="accounts" class="muted"></p>
-        <button id="connect" type="button" hidden>Connect Microsoft account</button>
-        <button id="edit-client-id" type="button" aria-controls="client-settings" aria-expanded="false" hidden>Change client ID</button>
-        <form id="client-settings" hidden>
-            <label>Microsoft application client ID <input id="client-id" autocomplete="off" spellcheck="false" required></label>
-            <p class="muted">Used for future sign-ins. Changing it does not change existing connections.</p>
-            <button type="submit">Save client ID</button>
-            <button id="cancel-client-id" type="button" hidden>Cancel</button>
-        </form>
-        <button id="cancel" type="button" hidden>Cancel sign-in</button>
-        <p id="device" hidden>Open <a id="verification" target="_blank" rel="noopener noreferrer">Microsoft sign-in</a>
-            and enter <code id="user-code"></code>. Sign in as the account you want to add.</p>
+        <h1>Accounts</h1>
+        <p class="muted">Microsoft accounts work with Calendar and Email. Google Workspace accounts work with Email. Sign-in credentials are encrypted for your Windows user.</p>
+        <p id="accounts-status" class="muted" role="status" aria-live="polite"></p>
+
+        <div id="sign-in" class="callout" hidden>
+            <p id="device" hidden>Open <a id="verification" target="_blank" rel="noopener noreferrer">Microsoft sign-in</a>
+                and enter <code id="user-code"></code>. Sign in as the account you want to add.</p>
+            <p id="google-sign-in" hidden>Open <a id="google-authorization" target="_blank" rel="noopener noreferrer">Google sign-in</a>
+                and choose the account you want to connect. This page updates when you finish.</p>
+            <button id="cancel" type="button" hidden>Cancel sign-in</button>
+        </div>
+
+        <h2>Connected</h2>
+        <ul id="account-list" class="account-list" aria-label="Connected accounts"></ul>
+        <p id="accounts" class="empty muted"></p>
+
+        <h2>Add an account</h2>
+        <div class="provider-grid">
+            <article class="card" aria-labelledby="microsoft-title">
+                <div class="card-head">
+                    <span class="chip microsoft" aria-hidden="true">Outlook</span>
+                    <h3 id="microsoft-title">Microsoft</h3>
+                </div>
+                <p class="muted">Outlook mail and calendar for work, school, or personal accounts.</p>
+                <div class="card-actions">
+                    <button id="connect" class="primary" type="button" hidden>Connect Microsoft account</button>
+                    <button id="edit-client-id" class="link" type="button" aria-controls="client-settings" aria-expanded="false" hidden>Change client ID</button>
+                </div>
+                <form id="client-settings" class="card-form" hidden>
+                    <label>Application (client) ID <input id="client-id" autocomplete="off" spellcheck="false" required></label>
+                    <p class="hint muted">From a Microsoft Entra public-client app. Applies to future sign-ins; existing connections are unchanged.</p>
+                    <div class="card-actions">
+                        <button class="primary" type="submit">Save client ID</button>
+                        <button id="cancel-client-id" type="button" hidden>Cancel</button>
+                    </div>
+                </form>
+            </article>
+            <article class="card" aria-labelledby="google-title">
+                <div class="card-head">
+                    <span class="chip google" aria-hidden="true">Gmail</span>
+                    <h3 id="google-title">Google Workspace</h3>
+                </div>
+                <p class="muted">Gmail only. Google Calendar is not connected.</p>
+                <div class="card-actions">
+                    <button id="connect-google" class="primary" type="button" hidden>Connect Google account</button>
+                    <button id="edit-google-client" class="link" type="button" aria-controls="google-client-form" aria-expanded="false" hidden>Change OAuth client</button>
+                </div>
+                <form id="google-client-form" class="card-form" autocomplete="off" hidden>
+                    <label>OAuth client ID <input id="google-client-id" spellcheck="false" placeholder="….apps.googleusercontent.com" required></label>
+                    <label><span>Client secret <span class="muted">(optional)</span></span> <input id="google-client-secret" type="password"></label>
+                    <p class="hint muted">From a Google Cloud Desktop app OAuth client with the Gmail API enabled. Leave the secret blank unless Google sign-in reports that it is missing.</p>
+                    <div class="card-actions">
+                        <button class="primary" type="submit">Save OAuth client</button>
+                        <button id="cancel-google-client" type="button" hidden>Cancel</button>
+                    </div>
+                </form>
+            </article>
+        </div>
     </section>
 
     <section id="calendar" role="tabpanel" aria-labelledby="area-calendar" hidden>
@@ -178,7 +257,7 @@
             <button id="email-sync" type="button" disabled>Sync now</button>
         </div>
         <div id="email-setup" hidden>
-            <p class="muted">Connect a Microsoft account in Accounts to use Calendar and Email.</p>
+            <p class="muted">Connect a Microsoft or Google account in Accounts to use Email.</p>
         </div>
         <p id="email-sync-status" class="muted" role="status" aria-live="polite"></p>
         <p id="email-status" role="status" aria-live="polite"></p>
@@ -191,7 +270,7 @@
         <section id="email-clean" role="tabpanel" aria-labelledby="email-tab-clean">
             <section id="email-needs" aria-labelledby="email-needs-title" hidden>
                 <h2 id="email-needs-title"></h2>
-                <p class="muted">Replies, actions, verifications, and flagged or important mail. Marking something handled only updates Taylor OS, not Outlook.</p>
+                <p class="muted">Replies, actions, verifications, and flagged or important mail. Marking something handled only updates Taylor OS, not your mailbox.</p>
                 <ul id="email-needs-list" class="messages needs"></ul>
             </section>
             <p id="email-overview"></p>
@@ -213,7 +292,7 @@
             <section id="email-confirm" class="confirm" aria-labelledby="email-confirm-title" hidden>
                 <h2 id="email-confirm-title" tabindex="-1">Confirm changes</h2>
                 <ul id="email-confirm-list"></ul>
-                <p class="muted">Deleted mail goes to Deleted Items. Suggestions you saw but didn't select count as skips; skipping similar mail in two separate reviews teaches Taylor OS to leave it alone.</p>
+                <p class="muted">Deleted mail goes to Outlook Deleted Items or Gmail Trash. Moving Gmail applies the chosen label and removes the message from Inbox. Suggestions you saw but didn't select count as skips; skipping similar mail in two separate reviews teaches Taylor OS to leave it alone.</p>
                 <button id="email-apply" type="button">Apply changes</button>
                 <button id="email-cancel" type="button">Cancel</button>
             </section>

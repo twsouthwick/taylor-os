@@ -376,7 +376,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         const { mailboxes } = await request("email-mailboxes");
         status.textContent = "";
         byId("email-setup").hidden = mailboxes.length > 0;
-        options(mailbox, mailboxes, mailboxes.length ? "Choose mailbox" : "No Microsoft accounts connected");
+        options(mailbox, mailboxes, mailboxes.length ? "Choose mailbox" : "No mailboxes connected");
         const saved = previous || localStorage.getItem("taylor-os-mailbox");
         mailbox.value = mailboxes.some(({ id }) => id === saved) ? saved : mailboxes.length === 1 ? mailboxes[0].id : "";
         if (previous !== mailbox.value || (mailbox.value && (!review || review.sync.error))) {

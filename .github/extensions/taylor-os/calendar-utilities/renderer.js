@@ -8,6 +8,11 @@ const clientSettings = byId("client-settings");
 const editClientId = byId("edit-client-id");
 const cancelClientId = byId("cancel-client-id");
 const connect = byId("connect");
+const connectGoogle = byId("connect-google");
+const editGoogleClient = byId("edit-google-client");
+const cancelGoogleClient = byId("cancel-google-client");
+const googleClientForm = byId("google-client-form");
+const accountStatus = byId("accounts-status");
 const cancel = byId("cancel");
 const progress = byId("calendar-progress");
 const progressBar = byId("calendar-progress-bar");
@@ -38,6 +43,8 @@ let locked = false;
 let signingIn = false;
 let savedClientId = null;
 let editingClientId = false;
+let googleConfigured = false;
+let editingGoogleClient = false;
 
 const today = new Date().toISOString().slice(0, 10);
 importer.from.value = clearer.from.value = today;
@@ -57,44 +64,56 @@ function options(select, choices, placeholder) {
     select.replaceChildren(new Option(placeholder, ""), ...choices.map(({ id, label }) => new Option(label, id)));
 }
 
+function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+
+function button(text, label, onclick, className) {
+    const node = element("button", text, className);
+    node.type = "button";
+    node.setAttribute("aria-label", label);
+    node.onclick = onclick;
+    return node;
+}
+
+/** Microsoft labels are "Name (address)"; Google labels are the address. */
+function accountName(label) {
+    const match = /^(.*) \(([^()]+)\)$/.exec(label);
+    return match ? { name: match[1], address: match[2] } : { name: label, address: "" };
+}
+
 function showAccounts(accounts) {
-    connected = accounts;
-    byId("accounts").textContent = accounts.length ? "" : "No accounts connected yet.";
-    byId("no-accounts").hidden = accounts.length > 0;
-    byId("account-list").replaceChildren(...accounts.map(({ id, label, error }) => {
-        const item = document.createElement("li");
-        const text = document.createElement("span");
-        text.textContent = label;
-        if (error) {
-            const note = document.createElement("span");
-            note.className = "error";
-            note.textContent = ` - ${error}`;
-            text.append(note);
-        }
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.textContent = "Remove";
-        remove.setAttribute("aria-label", `Remove ${label}`);
-        remove.onclick = () => {
-            invalidateReview();
-            void run(async () => {
-                await request("remove-account", { accountId: id });
-                await pollSignIn(false);
-                status.textContent = `Removed ${label}.`;
-            });
-        };
-        const reconnect = document.createElement("button");
-        reconnect.type = "button";
-        reconnect.textContent = "Reconnect";
-        reconnect.setAttribute("aria-label", `Reconnect ${label}`);
-        reconnect.onclick = () => connectAccount(id);
-        const actions = document.createElement("span");
-        actions.className = "toolbar";
-        actions.append(reconnect, remove);
-        item.append(text, actions);
+    connected = accounts.filter(({ provider }) => provider !== "google");
+    byId("accounts").textContent = accounts.length ? "" : "No accounts connected yet. Add one below.";
+    byId("no-accounts").hidden = connected.length > 0;
+    byId("account-list").replaceChildren(...accounts.map(({ id, label, error, provider }) => {
+        const google = provider === "google";
+        const { name, address } = accountName(label);
+        const who = element("div", "", "account-who");
+        who.append(element("strong", name));
+        const details = [address, google ? "Email" : "Calendar and Email"].filter(Boolean).join(" · ");
+        who.append(element("span", details, "muted"));
+        if (error) who.append(element("span", error, "error"));
+        const actions = element("div", "", "account-actions");
+        actions.append(
+            button("Reconnect", `Reconnect ${label}`, () => connectAccount(id, provider)),
+            button("Remove", `Remove ${label}`, () => {
+                invalidateReview();
+                void run(async () => {
+                    await request("remove-account", { accountId: id });
+                    await pollSignIn(false);
+                    accountStatus.textContent = `Removed ${label}.`;
+                });
+            }, "danger"),
+        );
+        const item = element("li");
+        item.append(element("span", google ? "Gmail" : "Outlook", `chip ${google ? "google" : "microsoft"}`), who, actions);
         return item;
     }));
-    for (const select of [importer.source, importer.destination, clearer.account]) options(select, accounts, "Choose account");
+    for (const select of [importer.source, importer.destination, clearer.account]) options(select, connected, "Choose account");
     for (const select of [importer.sourceCalendar, importer.destinationCalendar, clearer.calendar]) options(select, [], "Choose calendar");
 }
 
@@ -108,7 +127,16 @@ function refreshControls() {
     clientSettings.hidden = !editingClientId;
     cancelClientId.hidden = !savedClientId;
     for (const control of clientSettings.elements) control.disabled = !idle;
+    connectGoogle.hidden = !googleConfigured;
+    connectGoogle.disabled = !idle || editingGoogleClient;
+    editGoogleClient.hidden = !googleConfigured;
+    editGoogleClient.disabled = !idle || editingGoogleClient;
+    editGoogleClient.setAttribute("aria-expanded", String(editingGoogleClient));
+    googleClientForm.hidden = !editingGoogleClient && googleConfigured;
+    cancelGoogleClient.hidden = !googleConfigured;
+    for (const control of googleClientForm.elements) control.disabled = !idle;
     cancel.hidden = !signingIn;
+    byId("sign-in").hidden = !signingIn;
     for (const utility of utilities) utility.fields.disabled = !idle || connected.length === 0;
     for (const button of byId("account-list").querySelectorAll("button")) button.disabled = !idle;
     importer.preview.disabled = !(importer.sourceCalendar.value && importer.destinationCalendar.value && importer.from.value);
@@ -134,7 +162,7 @@ async function run(action, queryLabel) {
         }
         await action();
     } catch (error) {
-        status.textContent = error.message;
+        (areas.accounts.panel.hidden ? status : accountStatus).textContent = error.message;
     } finally {
         if (queryLabel) progress.hidden = true;
         locked = false;
@@ -368,12 +396,16 @@ async function pollSignIn(reset) {
         byId("verification").removeAttribute("href");
         byId("user-code").textContent = "";
     }
+    byId("google-sign-in").hidden = !state.googleSignInUrl;
+    if (state.googleSignInUrl) byId("google-authorization").href = state.googleSignInUrl;
+    else byId("google-authorization").removeAttribute("href");
+    const provider = state.signInProvider === "google" ? "Google" : "Microsoft";
     if (state.signIn) {
-        status.textContent = "Waiting for Microsoft sign-in.";
+        accountStatus.textContent = `Waiting for ${provider} sign-in…`;
         setTimeout(() => { void run(() => pollSignIn(true)); }, 1000);
     } else {
         showAccounts(state.accounts);
-        if (reset) status.textContent = state.signInError || "Microsoft account connected.";
+        if (reset) accountStatus.textContent = state.signInError || `${provider} account connected.`;
     }
 }
 
@@ -386,7 +418,7 @@ editClientId.onclick = () => {
 
 cancelClientId.onclick = () => {
     editingClientId = false;
-    status.textContent = "";
+    accountStatus.textContent = "";
     refreshControls();
     editClientId.focus();
 };
@@ -397,20 +429,50 @@ clientSettings.onsubmit = (event) => {
         const settings = await request("settings", { clientId: clientId.value.trim() });
         savedClientId = settings.clientId;
         editingClientId = false;
-        status.textContent = "Client ID saved.";
+        accountStatus.textContent = "Microsoft client ID saved.";
     }).then(() => {
         if (!editingClientId) connect.focus();
     });
 };
 
-function connectAccount(accountId) {
+editGoogleClient.onclick = () => {
+    editingGoogleClient = true;
+    refreshControls();
+    byId("google-client-id").focus();
+};
+
+cancelGoogleClient.onclick = () => {
+    editingGoogleClient = false;
+    googleClientForm.reset();
+    accountStatus.textContent = "";
+    refreshControls();
+    editGoogleClient.focus();
+};
+
+googleClientForm.onsubmit = (event) => {
+    event.preventDefault();
+    void run(async () => {
+        await request("google-settings", {
+            clientId: byId("google-client-id").value, clientSecret: byId("google-client-secret").value,
+        });
+        googleClientForm.reset();
+        googleConfigured = true;
+        editingGoogleClient = false;
+        accountStatus.textContent = "Google OAuth client saved.";
+    }).then(() => {
+        if (!editingGoogleClient) connectGoogle.focus();
+    });
+};
+
+function connectAccount(accountId, provider) {
     invalidateReview();
     void run(async () => {
-        await request("connect", { accountId });
+        await request(provider === "google" ? "connect-google" : "connect", { accountId });
         await pollSignIn(true);
     });
 }
 connect.onclick = () => connectAccount();
+connectGoogle.onclick = () => connectAccount(undefined, "google");
 cancel.onclick = () => { void run(() => request("cancel", {})); };
 
 function loadCalendars(account, select, writable) {
@@ -502,9 +564,10 @@ confirm.onclick = () => {
 
 void run(async () => {
     await pollSignIn(false);
-    const settings = await request("settings");
+    const [settings, google] = await Promise.all([request("settings"), request("google-settings")]);
     savedClientId = settings.clientId;
     editingClientId = !savedClientId;
+    googleConfigured = google.configured;
 }).then(() => {
     if (!areas.today.panel.hidden) void refreshToday();
 });
