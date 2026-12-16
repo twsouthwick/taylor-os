@@ -22,16 +22,21 @@ Each account's refresh token is encrypted with AES-256-GCM; the key is stored in
 Schema changes are numbered migrations in `store.mjs` and are applied in order using SQLite's `user_version`. Add new tables by appending a migration rather than editing existing ones.
 ## Import events
 
-**Preview copy** reads the source and the destination; **Apply changes** writes to the selected destination only. Each import reads up to 500 source event occurrences and copies them as standalone appointments. It preserves titles, times, all-day dates, location names, visibility, and availability, but does not copy descriptions, invite attendees, or recreate attachments or reminders.
+**Preview copy** reads the source and the destination; **Apply changes** writes to the selected destination only. Each import considers up to 500 source events and occurrences. Standalone events become appointments. A recurring series with an occurrence in the date window is copied as **one recurring appointment**, with its original dates, recurrence time zone, and any edited, moved, or cancelled occurrences. The date window selects the series; it does not shorten it. Review the series dates before applying: a change can affect occurrences outside the window, including past dates and series with no end date. If Microsoft does not provide enough recurrence data to copy a series safely, the preview stops without writing.
+
+The import preserves titles, times, all-day dates, location names, visibility, and availability, but does not copy descriptions, invite attendees, or recreate attachments or reminders.
 
 Imports are safe to repeat, for example while you move to a new calendar. Each copy carries a hidden extended property naming its source account, calendar, and event. On each run the preview lists:
 
 - **Add**: source events with no copy in the destination.
 - **Update**: copies whose source event changed since the last run. Updates overwrite edits made to the copy.
-- **Remove** (only with **Remove copies whose source event was deleted**): copies in the date range whose source event no longer exists or was cancelled. Only events this canvas created from the same source calendar are removed.
+- **Series changes**: the series and occurrence changes, including replacement when Outlook cannot restore an occurrence in place. The old series remains until the new one is ready. Earlier standalone copies that can be verified against this series in the preview are listed separately and removed only once the series is ready. Other standalone copies, including copies outside the date window, may remain.
+- **Remove** (only with **Remove copies whose source event was deleted**): tagged standalone copies missing from the source window and tagged series verified as deleted or cancelled in the source. A series is not removed just because it has no occurrences in the window. Only events this canvas created from the same source calendar are removed.
 
-Copies that are already up to date are skipped. Destination events without the tag are never changed; if one has the same title, start, and end as a source event, that event is treated as already present and is not copied. If an import stops partway through, preview it again: completed changes are not repeated.
+Destination events without the tag are never changed. An untagged event with the same title, start, and end as a standalone source event counts as already present. For a recurring series, the preview warns about possible overlaps instead of treating a single match as proof that the series already exists.
+
+While an import runs, **Cancel operation** stops it after the current Microsoft Graph request. Confirmed changes stay in place and are reported. Preview again to finish a partial import without repeating changes that already landed.
 
 ## Clear calendar
 
-**Preview clear** lists up to 500 events in the chosen writable calendar that start in the date range, and **Delete events** removes them after you confirm. Recurring series lose only the occurrences in the range. Meetings with attendees are kept, because deleting a meeting you organize sends cancellations. Deleted events go to Deleted Items. Clearing removes every non-meeting event in the range, including ones you added yourself; to remove only copies whose source is gone, use the Remove option in **Import events** instead.
+**Preview clear** lists up to 500 events in the chosen writable calendar that start in the date range, and **Delete events** removes them after you confirm. Recurring series lose only the occurrences in the range. Meetings with attendees are kept, because deleting a meeting you organize sends cancellations. Deleted events go to Deleted Items. Clearing removes every non-meeting event in the range, including ones you added yourself; to remove only copies whose source is gone, use the Remove option in **Import events** instead. **Cancel operation** stops after the current request and reports completed deletions. Preview again to see which events remain.

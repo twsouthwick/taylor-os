@@ -5,6 +5,9 @@ const editClientId = byId("edit-client-id");
 const cancelClientId = byId("cancel-client-id");
 const connect = byId("connect");
 const cancel = byId("cancel");
+const stopWrite = byId("stop-write");
+/** @type {{id: string, stopping: boolean} | null} */
+let activeWrite = null;
 const status = byId("status");
 const review = byId("review");
 const confirm = byId("confirm");
@@ -90,6 +93,8 @@ function refreshControls() {
     cancelClientId.hidden = !savedClientId;
     for (const control of clientSettings.elements) control.disabled = !idle;
     cancel.hidden = !signingIn;
+    stopWrite.hidden = !activeWrite;
+    stopWrite.disabled = activeWrite?.stopping !== false;
     for (const utility of utilities) utility.fields.disabled = !idle || connected.length === 0;
     for (const button of byId("account-list").querySelectorAll("button")) button.disabled = !idle;
     importer.preview.disabled = !(importer.sourceCalendar.value && importer.destinationCalendar.value && importer.from.value);
@@ -223,18 +228,18 @@ function showReview(kind, result, note) {
     const copying = kind === "copy";
     byId("review-title").textContent = copying ? "Review import" : "Review clear";
     if (copying) {
-        const count = (action) => result.events.filter((item) => item.action === action).length;
-        const parts = [`${count("Add")} to add`, `${count("Update")} to update`];
-        if (importer.removeMissing.checked) parts.push(`${count("Remove")} to remove`);
-        byId("summary").textContent = `${parts.join(", ")} in ${result.destination}.`;
+        byId("summary").textContent = `${result.events.length} planned change(s) in ${result.destination}.`;
     } else {
         byId("summary").textContent = `${result.events.length} event(s) to delete from ${result.destination}.`;
     }
     byId("note").textContent = note;
-    byId("events").replaceChildren(...result.events.map(({ action, subject, start, isAllDay }) => {
+    byId("events").replaceChildren(...result.events.map(({ action, subject, start, isAllDay, recurrence, zone, dateOnly }) => {
         const item = document.createElement("li");
-        const when = isAllDay ? `${start.slice(0, 10)} (all day)` : `${start.slice(0, 16).replace("T", " ")} UTC`;
-        item.textContent = `${action ? `${action}: ` : ""}${subject} - ${when}`;
+        const when = dateOnly ? start : isAllDay ? `${start.slice(0, 10)} (all day)` : `${start.slice(0, 16).replace("T", " ")} ${zone || "UTC"}`;
+        const range = recurrence?.range;
+        const series = range ? `; repeating series from ${range.startDate}, ${range.type === "endDate" ? `through ${range.endDate}` :
+            range.type === "numbered" ? `${range.numberOfOccurrences} occurrences` : "no end date"}` : "";
+        item.textContent = `${action ? `${action}: ` : ""}${subject} - ${when}${series}`;
         return item;
     }));
     pending = { id: result.id, kind };
@@ -254,11 +259,12 @@ importer.preview.onclick = () => {
         if (result.unchanged) skipped.push(`${result.unchanged} already copied and unchanged`);
         if (result.matched) skipped.push(`${result.matched} already in the destination with the same title and times`);
         const skippedText = skipped.length ? ` Skipping ${skipped.join("; ")}.` : "";
+        const overlap = result.overlaps ? ` ${result.overlaps} series may overlap untagged destination events; those events will not be changed.` : "";
         if (!result.events.length) {
             status.textContent = `The destination is up to date for this date range.${skippedText}`;
             return;
         }
-        showReview("copy", result, `Recurring occurrences become separate events. Descriptions, attendees, attachments, and reminders are not copied. Updates overwrite edits made to copies in the destination.${skippedText}`);
+        showReview("copy", result, `The dates select whole recurring series. A series can add or remove occurrences outside these dates. Only earlier standalone copies verified in this range are replaced; other copies may remain. Descriptions, attendees, attachments, and reminders are not copied. Updates overwrite changes made to imported copies.${overlap}${skippedText}`);
     });
 };
 
@@ -283,12 +289,41 @@ confirm.onclick = () => {
     const { id, kind } = pending;
     invalidateReview();
     void run(async () => {
-        status.textContent = kind === "copy" ? "Applying changes..." : "Deleting events...";
-        const result = await request(kind, { previewId: id });
-        status.textContent = kind === "copy"
-            ? `Added ${result.added}, updated ${result.updated}, removed ${result.removed} event(s).`
-            : `Deleted ${result.completed} event(s).`;
+        activeWrite = { id, stopping: false };
+        refreshControls();
+        try {
+            status.textContent = kind === "copy" ? "Applying changes..." : "Deleting events...";
+            const result = await request(kind, { previewId: id });
+            let counts = kind === "copy"
+                ? `Added ${result.added}, updated ${result.updated}, removed ${result.removed} event(s).`
+                : `Deleted ${result.completed} event(s).`;
+            if (result.editedOccurrences || result.cancelledOccurrences) {
+                counts += ` Edited ${result.editedOccurrences} and cancelled ${result.cancelledOccurrences} recurring occurrence(s).`;
+            }
+            if (result.incompleteSeries) counts += " A recurring series was only partly updated.";
+            status.textContent = result.stopped ? `Stopped. ${counts} Preview again to see what remains.` : counts;
+        } finally {
+            activeWrite = null;
+        }
     });
+};
+
+stopWrite.onclick = async () => {
+    const operation = activeWrite;
+    if (!operation || operation.stopping) return;
+    operation.stopping = true;
+    refreshControls();
+    try {
+        const result = await request("stop-calendar-write", { previewId: operation.id });
+        if (activeWrite === operation && result.stopping) status.textContent = "Stopping after the current Microsoft Graph request...";
+    } catch (error) {
+        if (activeWrite === operation) {
+            status.textContent = `Couldn't request cancellation: ${error.message}`;
+            operation.stopping = false;
+        }
+    } finally {
+        refreshControls();
+    }
 };
 
 void run(async () => {

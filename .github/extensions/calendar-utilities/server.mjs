@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { requestAnyAccountDeviceCode, waitForDeviceToken, postForm } from "../personal-mail/device-auth.mjs";
 import { loadConfig } from "../personal-mail/storage.mjs";
-import { calendars, createEvent, deleteEvent, graph, previewClear, previewCopy, summary, updateEvent } from "./calendar.mjs";
+import { applySeries, calendars, createEvent, deleteEvent, graph, previewClear, previewCopy, removeCopy, seriesSummary, summary, updateEvent } from "./calendar.mjs";
 
 const scopes = ["offline_access", "User.Read", "Calendars.ReadWrite"];
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -59,8 +59,25 @@ export async function startServer({ store }) {
     let signIn = null;
     let signInError = "";
     let busy = false;
+    /** @type {{id: string, stopping: boolean} | null} */
+    let activeWrite = null;
+    let stoppedPreview = "";
     let origin = "";
     let host = "";
+
+    /** @param {string} id */
+    function beginWrite(id) {
+        const operation = { id, stopping: stoppedPreview === id };
+        activeWrite = operation;
+        stoppedPreview = "";
+        return {
+            signal: lifetime.signal,
+            beforeRequest() {
+                if (operation.stopping) throw stopped;
+            },
+        };
+    }
+    const stopped = new Error("Stopped at your request.");
 
     /**
      * Returns the account with a current access token, using the saved refresh token when needed.
@@ -180,6 +197,19 @@ export async function startServer({ store }) {
                 json({});
                 return;
             }
+            if (path === "stop-calendar-write") {
+                const { previewId } = await readInput(req);
+                if (activeWrite?.id === previewId && activeWrite) {
+                    activeWrite.stopping = true;
+                } else if (preview?.id === previewId && preview) {
+                    stoppedPreview = preview.id;
+                } else {
+                    json({ stopping: false });
+                    return;
+                }
+                json({ stopping: true });
+                return;
+            }
             if (busy || signIn) {
                 json({ error: "Wait for the current calendar operation to finish." }, 409);
                 return;
@@ -217,44 +247,70 @@ export async function startServer({ store }) {
                 const toCalendar = accountCalendars.get(destination.id)?.find((item) => item.id === input.destinationCalendarId && item.canEdit);
                 if (!fromCalendar || !toCalendar) throw new Error("Choose a source calendar and a writable destination calendar.");
                 const plan = await previewCopy(source, fromCalendar, destination, toCalendar, input, signal);
-                if (input.removeMissing !== true) plan.remove = [];
                 const id = randomBytes(24).toString("base64url");
                 preview = { kind: "copy", id, destination, calendar: toCalendar, plan };
                 json({
                     id, destination: `${toCalendar.label} in ${destination.label}`,
-                    unchanged: plan.unchanged, matched: plan.matched,
+                    unchanged: plan.unchanged, matched: plan.matched, overlaps: plan.overlaps,
                     events: [
                         ...plan.create.map((copy) => ({ action: "Add", ...summary(copy) })),
                         ...plan.update.map((copy) => ({ action: "Update", ...summary(copy) })),
-                        ...plan.remove.map(({ subject, start, isAllDay }) => ({ action: "Remove", subject, start, isAllDay })),
+                        ...plan.series.flatMap((change) => {
+                            const details = seriesSummary(change.desired);
+                            const masterAction = !change.existingId ? "Add series" : change.overwrite ? "Update series" : null;
+                            return [
+                                ...(masterAction ? [{ action: masterAction, ...details }] : []),
+                                ...change.edits.map(({ original, fields }) => ({
+                                    action: `Edit occurrence (original start ${new Date(original).toISOString().slice(0, 16).replace("T", " ")} UTC)`,
+                                    subject: fields.subject, start: fields.start.dateTime, isAllDay: fields.isAllDay, zone: fields.start.timeZone,
+                                })),
+                                ...change.cancellations.map((date) => ({
+                                    action: "Cancel occurrence", subject: details.subject, start: date, isAllDay: false, dateOnly: true,
+                                })),
+                                ...change.retire.map(({ id, expectedTag, ...item }) => ({ action: "Remove earlier series", ...item })),
+                                ...change.legacy.map(({ id, expectedTag, ...item }) => ({ action: "Replace earlier standalone copy", ...item })),
+                            ];
+                        }),
+                        ...plan.remove.map(({ id, expectedTag, ...item }) => ({ action: "Remove", ...item })),
                     ],
                 });
             } else if (path === "copy") {
                 if (!preview || preview.kind !== "copy" || preview.id !== input.previewId) throw new Error("Preview the copy again before confirming.");
                 const { destination, calendar, plan } = preview;
                 preview = null;
-                const total = plan.create.length + plan.update.length + plan.remove.length;
-                const done = { added: 0, updated: 0, removed: 0 };
+                const request = beginWrite(input.previewId);
+                const done = { added: 0, updated: 0, removed: 0, editedOccurrences: 0, cancelledOccurrences: 0 };
+                const counts = () => plan.series.length ? done : { added: done.added, updated: done.updated, removed: done.removed };
+                let incompleteSeries = false;
                 try {
                     for (const copy of plan.create) {
-                        signal.throwIfAborted();
-                        await createEvent(destination, calendar, copy, signal);
+                        await createEvent(destination, calendar, copy, request);
                         done.added++;
                     }
                     for (const copy of plan.update) {
-                        signal.throwIfAborted();
-                        await updateEvent(destination, copy, signal);
+                        await updateEvent(destination, copy, request);
                         done.updated++;
                     }
+                    for (const change of plan.series) {
+                        const before = Object.values(done).reduce((sum, count) => sum + count, 0);
+                        try {
+                            await applySeries(destination, calendar, change, request, (kind) => { done[kind]++; });
+                        } catch (error) {
+                            incompleteSeries = Object.values(done).reduce((sum, count) => sum + count, 0) > before;
+                            throw error;
+                        }
+                    }
                     for (const item of plan.remove) {
-                        signal.throwIfAborted();
-                        await deleteEvent(destination, item.id, signal);
+                        await removeCopy(destination, item, request);
                         done.removed++;
                     }
-                    json(done);
+                    json(counts());
                 } catch (error) {
-                    const completed = done.added + done.updated + done.removed;
-                    json({ error: `${message(error)} Microsoft confirmed ${completed} of ${total} changes. Preview the import again to finish; completed changes will not be repeated.` }, 502);
+                    const completed = Object.values(done).reduce((sum, count) => sum + count, 0);
+                    if (error === stopped) json(incompleteSeries
+                        ? { ...counts(), stopped: true, incompleteSeries: true }
+                        : { ...counts(), stopped: true });
+                    else json({ error: `${message(error)} Microsoft confirmed ${completed} changes.${incompleteSeries ? " A recurring series was only partly updated." : ""} Preview the import again to finish.` }, 502);
                 }
             } else if (path === "preview-clear") {
                 preview = null;
@@ -272,16 +328,17 @@ export async function startServer({ store }) {
                 if (!preview || preview.kind !== "clear" || preview.id !== input.previewId) throw new Error("Preview the clear again before confirming.");
                 const { destination, events } = preview;
                 preview = null;
+                const request = beginWrite(input.previewId);
                 let completed = 0;
                 try {
                     for (const event of events) {
-                        signal.throwIfAborted();
-                        await deleteEvent(destination, event.id, signal);
+                        await deleteEvent(destination, event.id, request);
                         completed++;
                     }
                     json({ completed });
                 } catch (error) {
-                    json({ error: `${message(error)} Microsoft confirmed ${completed} of ${events.length} deletions. Preview the clear again to see what remains.` }, 502);
+                    if (error === stopped) json({ completed, stopped: true });
+                    else json({ error: `${message(error)} Microsoft confirmed ${completed} of ${events.length} deletions. Preview the clear again to see what remains.` }, 502);
                 }
             } else {
                 res.writeHead(404).end();
@@ -289,7 +346,10 @@ export async function startServer({ store }) {
         } catch (error) {
             json({ error: message(error) }, 400);
         } finally {
-            if (ownsBusy) busy = false;
+            if (ownsBusy) {
+                activeWrite = null;
+                busy = false;
+            }
         }
     });
 

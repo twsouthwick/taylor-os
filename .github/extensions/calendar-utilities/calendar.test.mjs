@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { requestAnyAccountDeviceCode } from "../personal-mail/device-auth.mjs";
-import { sourceTag } from "./calendar.mjs";
+import { copyEvent, sourceTag } from "./calendar.mjs";
+import { createHash } from "node:crypto";
 import { startServer } from "./server.mjs";
 import { openStore } from "./store.mjs";
 
@@ -20,7 +21,7 @@ const testStore = (options) => openStore({
 const clientId = "12345678-0000-0000-0000-123456789abc";
 const newClientId = "87654321-0000-0000-0000-123456789abc";
 
-test("repeated imports add, update, and remove only tagged copies; clear is a separate preview", async (t) => {
+test("calendar import and clear preserve ownership, reconcile series, and stop between requests", { timeout: 15000 }, async (t) => {
     const localFetch = globalThis.fetch;
     const store = testStore();
     let app = await startServer({ store });
@@ -47,6 +48,33 @@ test("repeated imports add, update, and remove only tagged copies; clear is a se
         ["meeting", { id: "meeting", subject: "Meeting", start: at("2026-03-13T15:00:00"), end: at("2026-03-13T16:00:00"), attendees: [{}] }],
     ]);
     const writes = { POST: 0, PATCH: 0, DELETE: 0 };
+    /** @type {Map<string, Record<string, any>>} */
+    const sourceMasters = new Map();
+    const preDst = "2026-03-01T17:00:00";
+    const postDst = "2026-03-08T16:00:00";
+    const cancelledDate = "2026-03-15";
+    const cancelledSlot = `${cancelledDate}T16:00:00`;
+    const movedSlot = "2026-03-22T16:00:00";
+    const slots = [preDst, postDst, cancelledSlot, movedSlot];
+    const occurrences = new Map();
+    /** @type {{entered: () => void, release: Promise<void>} | null} */
+    let hold = null;
+    let failWrite = false;
+    let instanceLookups = 0;
+    /** @param {string} id @param {string} slot */
+    function instance(id, slot) {
+        return {
+            id: `${id}-${slot}`, type: "occurrence", seriesMasterId: id, originalStart: `${slot}Z`,
+            subject: "Recurring lunch", start: at(slot), end: at(slot.replace(/:00:00$/, ":30:00")), attendees: [],
+        };
+    }
+    /** @param {Record<string, any>} master */
+    function metadata(master) {
+        return {
+            ...master, exceptionOccurrences: master.exceptionOccurrences ?? [],
+            cancelledOccurrences: master.cancelledOccurrences ?? [], attendees: master.attendees ?? [],
+        };
+    }
     /** @param {URLSearchParams} form */
     function tokenResponse(form) {
         if (form.get("grant_type") === "refresh_token") {
@@ -84,7 +112,14 @@ test("repeated imports add, update, and remove only tagged copies; clear is a se
                 ? { value: [first, ...rest] }
                 : { value: [first], "@odata.nextLink": `${url.origin}${url.pathname}?next=true` });
         }
+        if (url.pathname === "/v1.0/me/calendars/sourceCal/events") {
+            return Response.json({ value: [...sourceMasters.values()] });
+        }
         if (url.pathname.startsWith("/v1.0/me/calendars/sourceCal/events/")) {
+            const master = sourceMasters.get(decodeURIComponent(url.pathname.split("/").at(-1) ?? ""));
+            if (master) return Response.json(url.searchParams.has("$expand") ? master : {
+                start: master.start, end: master.end,
+            });
             assert.match(options.headers.Prefer, /Pacific Standard Time/);
             const day = sourceEvents.find((item) => item.id === "event1")?.start.dateTime.slice(0, 10);
             return Response.json({ start: { dateTime: `${day}T00:00:00`, timeZone: "PST" }, end: { dateTime: "2026-03-09T00:00:00", timeZone: "PST" } });
@@ -94,24 +129,81 @@ test("repeated imports add, update, and remove only tagged copies; clear is a se
             const from = Date.parse(url.searchParams.get("startDateTime") ?? "");
             const until = Date.parse(url.searchParams.get("endDateTime") ?? "");
             const tags = url.searchParams.get("$expand")?.includes(sourceTag);
-            return Response.json({ value: [...destination.values()]
+            return Response.json({ value: [...destination.values()].flatMap((item) =>
+                item.type === "seriesMaster" ? [...occurrences.values()].filter((row) => row.seriesMasterId === item.id) : [item])
                 .filter((item) => Date.parse(`${item.start.dateTime}Z`) < until && Date.parse(`${item.end.dateTime}Z`) > from)
                 .map(({ singleValueExtendedProperties, ...item }) => tags && singleValueExtendedProperties ? { ...item, singleValueExtendedProperties } : item) });
         }
+        if (hold && options.method && options.method !== "GET") {
+            const blocked = hold;
+            hold = null;
+            blocked.entered();
+            await blocked.release;
+        }
+        if (failWrite && options.method && options.method !== "GET") {
+            failWrite = false;
+            return new Response(null, { status: 503 });
+        }
         if (url.pathname === "/v1.0/me/calendars/destCal/events") {
+            if (!options.method) return Response.json({ value: [...destination.values()] });
             assert.equal(options.method, "POST");
             const body = JSON.parse(String(options.body));
             assert.equal(body.attendees, undefined);
             const id = `copy${++nextId}`;
-            destination.set(id, { ...body, id });
+            if (body.recurrence) {
+                assert.ok(body.transactionId);
+                assert.match(options.headers.Prefer, /ImmutableId/);
+                destination.set(id, { ...metadata(body), id, type: "seriesMaster" });
+                for (const slot of slots) {
+                    const row = instance(id, slot);
+                    occurrences.set(row.id, row);
+                }
+            } else {
+                destination.set(id, { ...body, id });
+            }
             writes.POST++;
             return Response.json({ id }, { status: 201 });
         }
+        if (url.pathname.startsWith("/v1.0/me/calendars/destCal/events/")) {
+            const master = destination.get(decodeURIComponent(url.pathname.split("/").at(-1) ?? ""));
+            assert.ok(master);
+            return Response.json(master);
+        }
+        if (url.pathname.endsWith("/instances")) {
+            instanceLookups++;
+            const id = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");
+            const from = Date.parse(url.searchParams.get("startDateTime") ?? "");
+            const until = Date.parse(url.searchParams.get("endDateTime") ?? "");
+            return Response.json({ value: [...occurrences.values()].filter((row) =>
+                row.seriesMasterId === id && Date.parse(`${row.start.dateTime}Z`) >= from && Date.parse(`${row.start.dateTime}Z`) < until)
+                .map((row) => options.headers.Prefer.includes("Pacific Standard Time")
+                    ? { ...row, start: { ...row.start, timeZone: "Pacific Standard Time" } } : row) });
+        }
         const id = decodeURIComponent(url.pathname.slice("/v1.0/me/events/".length));
+        const row = occurrences.get(id);
+        if (row) {
+            const master = destination.get(row.seriesMasterId);
+            assert.ok(master);
+            if (options.method === "DELETE") {
+                occurrences.delete(id);
+                master.cancelledOccurrences.push(`OID.${master.id}.${row.originalStart.slice(0, 10)}`);
+                master.exceptionOccurrences = master.exceptionOccurrences.filter((/** @type {{id: string}} */ item) => item.id !== id);
+                writes.DELETE++;
+                return new Response(null, { status: 204 });
+            }
+            assert.equal(options.method, "PATCH");
+            const edit = { ...row, ...JSON.parse(String(options.body)), type: "exception" };
+            occurrences.set(id, edit);
+            master.exceptionOccurrences = [...master.exceptionOccurrences.filter((/** @type {{id: string}} */ item) => item.id !== id), edit];
+            writes.PATCH++;
+            return Response.json({ id });
+        }
         assert.ok(destination.has(id));
+        if (!options.method) return Response.json(destination.get(id));
         writes[/** @type {"PATCH" | "DELETE"} */ (options.method)]++;
         if (options.method === "DELETE") {
             destination.delete(id);
+            for (const [key, row] of occurrences) if (row.seriesMasterId === id) occurrences.delete(key);
             return new Response(null, { status: 204 });
         }
         assert.equal(options.method, "PATCH");
@@ -190,6 +282,158 @@ test("repeated imports add, update, and remove only tagged copies; clear is a se
     assert.equal((await local("copy", { previewId: clear.id })).status, 400);
     assert.deepEqual(await call("clear", { previewId: clear.id }), { completed: 2 });
     assert.deepEqual([...destination.keys()], ["meeting"]);
+
+    const zone = "Pacific Standard Time";
+    const recurrence = {
+        pattern: { type: "weekly", interval: 1, daysOfWeek: ["sunday"], firstDayOfWeek: "sunday" },
+        range: { type: "noEnd", startDate: "2026-03-01", recurrenceTimeZone: zone },
+    };
+    const moved = {
+        ...instance("master", movedSlot), type: "exception", subject: "Moved lunch",
+        start: at("2026-03-23T18:00:00"), end: at("2026-03-23T18:30:00"),
+    };
+    sourceMasters.set("master", {
+        id: "master", type: "seriesMaster", subject: "Recurring lunch", originalStartTimeZone: zone, recurrence,
+        start: { dateTime: "2026-03-01T09:00:00", timeZone: zone },
+        end: { dateTime: "2026-03-01T09:30:00", timeZone: zone },
+        exceptionOccurrences: [moved], cancelledOccurrences: [`OID.master.${cancelledDate}`],
+    });
+    const selectedOccurrence = instance("master", postDst);
+    const recurringSelection = { ...selection, from: "2026-03-07", until: "2026-03-10", removeMissing: false };
+    sourceEvents = [selectedOccurrence];
+    const sourceKey = createHash("sha256").update(JSON.stringify(["source", "sourceCal"])).digest("base64url").slice(0, 32);
+    const oldCopy = copyEvent(selectedOccurrence, sourceKey);
+    destination.set("legacy", { ...oldCopy.body, id: "legacy", attendees: [] });
+    destination.set("unowned", { ...selectedOccurrence, id: "unowned", type: "singleInstance", seriesMasterId: undefined });
+    const series = await call("preview", recurringSelection);
+    assert.deepEqual(series.events.map((/** @type {{action: string}} */ row) => row.action.split(" (")[0]), [
+        "Add series", "Edit occurrence", "Cancel occurrence", "Replace earlier standalone copy",
+    ]);
+    assert.deepEqual(series.events[0].recurrence, recurrence);
+    assert.equal(series.overlaps, 1);
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    hold = { entered: () => entered.resolve(undefined), release: release.promise };
+    const apply = call("copy", { previewId: series.id });
+    await entered.promise;
+    try {
+        assert.equal((await local("stop-calendar-write", { previewId: series.id }, "https://example.test")).status, 403);
+        assert.deepEqual(await call("stop-calendar-write", { previewId: "stale" }), { stopping: false });
+        assert.deepEqual(await call("stop-calendar-write", { previewId: series.id }), { stopping: true });
+        assert.equal((await local("preview", recurringSelection)).status, 409);
+    } finally {
+        release.resolve(undefined);
+    }
+    assert.deepEqual(await apply, {
+        added: 1, updated: 0, removed: 0, editedOccurrences: 0, cancelledOccurrences: 0, stopped: true, incompleteSeries: true,
+    });
+    assert.ok(destination.has("legacy"));
+    const native = [...destination.values()].find((item) => item.type === "seriesMaster");
+    assert.ok(native);
+    assert.deepEqual(native.start, { dateTime: "2026-03-01T09:00:00", timeZone: zone });
+    assert.deepEqual(native.recurrence, recurrence);
+    assert.equal(native.exceptionOccurrences.length, 0);
+    assert.equal(native.cancelledOccurrences.length, 0);
+    assert.equal(instanceLookups, 0);
+    const resume = await call("preview", recurringSelection);
+    assert.equal(resume.events.length, 3);
+    assert.deepEqual(await call("copy", { previewId: resume.id }), {
+        added: 0, updated: 0, removed: 1, editedOccurrences: 1, cancelledOccurrences: 1,
+    });
+    assert.equal(native.exceptionOccurrences[0].id, `${native.id}-${movedSlot}`);
+    assert.deepEqual(native.exceptionOccurrences[0].start, moved.start);
+    assert.deepEqual(native.cancelledOccurrences, [`OID.${native.id}.${cancelledDate}`]);
+    assert.ok(destination.has("unowned"));
+    assert.ok(!destination.has("legacy"));
+    const settled = await call("preview", recurringSelection);
+    assert.deepEqual(settled.events, []);
+    assert.equal(settled.unchanged, 1);
+
+    const sourceMaster = sourceMasters.get("master");
+    assert.ok(sourceMaster);
+    sourceMaster.exceptionOccurrences = [{ ...moved, subject: "Edited again" }];
+    const revised = await call("preview", recurringSelection);
+    assert.equal(revised.events.length, 1);
+    assert.match(revised.events[0].action, /^Edit occurrence/);
+    assert.deepEqual(await call("copy", { previewId: revised.id }), {
+        added: 0, updated: 0, removed: 0, editedOccurrences: 1, cancelledOccurrences: 0,
+    });
+    assert.equal(native.exceptionOccurrences[0].subject, "Edited again");
+    assert.equal(instanceLookups, 2);
+
+    sourceMaster.exceptionOccurrences = [];
+    sourceMaster.cancelledOccurrences = [];
+    sourceMaster.subject = "New recurring lunch";
+    const restore = await call("preview", recurringSelection);
+    assert.deepEqual(restore.events.map((/** @type {{action: string}} */ row) => row.action), ["Add series", "Remove earlier series"]);
+    assert.deepEqual(await call("copy", { previewId: restore.id }), {
+        added: 1, updated: 0, removed: 1, editedOccurrences: 0, cancelledOccurrences: 0,
+    });
+    assert.equal(destination.has(native.id), false);
+    const replacement = [...destination.values()].find((item) => item.type === "seriesMaster");
+    assert.ok(replacement);
+    assert.equal(occurrences.get(`${replacement.id}-${cancelledSlot}`)?.type, "occurrence");
+    assert.equal(occurrences.get(`${replacement.id}-${movedSlot}`)?.type, "occurrence");
+
+    sourceMaster.subject = "Renamed series";
+    const rename = await call("preview", recurringSelection);
+    assert.deepEqual(rename.events.map((/** @type {{action: string}} */ row) => row.action), ["Update series"]);
+    assert.deepEqual(await call("copy", { previewId: rename.id }), {
+        added: 0, updated: 1, removed: 0, editedOccurrences: 0, cancelledOccurrences: 0,
+    });
+    assert.equal(destination.get(replacement.id)?.subject, "Renamed series");
+    assert.deepEqual((await call("preview", recurringSelection)).events, []);
+
+    delete sourceMaster.cancelledOccurrences;
+    const missingMetadata = await local("preview", recurringSelection);
+    assert.equal(missingMetadata.status, 400);
+    assert.match((await missingMetadata.json()).error, /exception and cancellation data/);
+    sourceMaster.cancelledOccurrences = [];
+
+    sourceEvents = [instance("other", postDst)];
+    assert.equal((await local("preview", recurringSelection)).status, 400);
+    sourceEvents = [{ ...selectedOccurrence, subject: "Outside repeat", seriesMasterId: undefined, type: "singleInstance" }];
+    const retained = await call("preview", { ...recurringSelection, removeMissing: true });
+    assert.deepEqual(retained.events.map((/** @type {{action: string}} */ row) => row.action), ["Add"]);
+    sourceMasters.clear();
+    const deleted = await call("preview", { ...recurringSelection, removeMissing: true });
+    assert.equal(deleted.events[1].action, "Remove");
+    assert.deepEqual(deleted.events[1].recurrence, recurrence);
+
+    const clearRange = { destinationId: "destination", destinationCalendarId: "destCal", from: "2026-03-07", until: "2026-03-10" };
+    const stopClear = await call("preview-clear", clearRange);
+    assert.equal(stopClear.events.length, 2);
+    const clearEntered = Promise.withResolvers();
+    const clearRelease = Promise.withResolvers();
+    hold = { entered: () => clearEntered.resolve(undefined), release: clearRelease.promise };
+    const clearing = call("clear", { previewId: stopClear.id });
+    await clearEntered.promise;
+    try {
+        assert.deepEqual(await call("stop-calendar-write", { previewId: stopClear.id }), { stopping: true });
+    } finally {
+        clearRelease.resolve(undefined);
+    }
+    assert.deepEqual(await clearing, { completed: 1, stopped: true });
+    const remaining = await call("preview-clear", clearRange);
+    assert.equal(remaining.events.length, 1);
+    failWrite = true;
+    const failed = await local("clear", { previewId: remaining.id });
+    assert.equal(failed.status, 502);
+    assert.match((await failed.json()).error, /confirmed 0 of 1 deletions/);
+    const last = await call("preview-clear", clearRange);
+    const lastEntered = Promise.withResolvers();
+    const lastRelease = Promise.withResolvers();
+    hold = { entered: () => lastEntered.resolve(undefined), release: lastRelease.promise };
+    const finishing = call("clear", { previewId: last.id });
+    await lastEntered.promise;
+    try {
+        assert.deepEqual(await call("stop-calendar-write", { previewId: stopClear.id }), { stopping: false });
+        assert.deepEqual(await call("stop-calendar-write", { previewId: last.id }), { stopping: true });
+    } finally {
+        lastRelease.resolve(undefined);
+    }
+    assert.deepEqual(await finishing, { completed: 1 });
 
     assert.equal((await local("remove-account", { accountId: "source" })).status, 200);
     assert.deepEqual(store.listAccounts().map((item) => item.id), ["destination"]);
