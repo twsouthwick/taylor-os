@@ -386,12 +386,26 @@ export async function getMessageLocations(account, probes) {
  * @param {PersonalAccount} account
  * @param {Array<{ref: string, id: string, action: "Move"|"Delete", destinationId: string|null}>} steps
  * @param {typeof graphRequest} [request]
+ * @param {AbortSignal} [signal]
+ * @param {(completed: number, total: number) => void} [onProgress]
  * @returns {Promise<Array<{ref: string, status: string, error: string|null, resolvedMessageId: string|null}>>}
  */
-export async function executeMessageSteps(account, steps, request = graphRequest) {
+export async function executeMessageSteps(account, steps, request = graphRequest, signal, onProgress) {
     const outcomes = [];
     for (let offset = 0; offset < steps.length; offset += GRAPH_BATCH_SIZE) {
+        if (signal?.aborted) {
+            outcomes.push(...steps.slice(offset).map((step) => ({
+                ref: step.ref,
+                status: "cancelled",
+                error: "Stopped before this batch was sent.",
+                resolvedMessageId: null,
+            })));
+            onProgress?.(outcomes.length, steps.length);
+            break;
+        }
         const group = steps.slice(offset, offset + GRAPH_BATCH_SIZE);
+        const cancellableRequest = (target, path, options = {}) =>
+            request(target, path, { ...options, signal });
         const responses = await graphBatchWithRetry(
             account,
             group.map((step, index) => {
@@ -410,7 +424,7 @@ export async function executeMessageSteps(account, steps, request = graphRequest
                           url: `/me/messages/${encodedId}`,
                       };
             }),
-            request,
+            cancellableRequest,
         );
         const byRef = new Map();
         for (const response of responses) {
@@ -445,6 +459,7 @@ export async function executeMessageSteps(account, steps, request = graphRequest
                     },
             ),
         );
+        onProgress?.(outcomes.length, steps.length);
     }
     return outcomes;
 }

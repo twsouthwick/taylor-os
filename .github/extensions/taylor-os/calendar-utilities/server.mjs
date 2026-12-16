@@ -6,7 +6,7 @@ import { requestAnyAccountDeviceCode, waitForDeviceToken, postForm } from "../pe
 import { loadLegacyClientId } from "../personal-mail/storage.mjs";
 import { clientIdPattern } from "./store.mjs";
 import { applySeries, calendars, createEvent, deleteEvent, graph, previewClear, previewCopy, removeCopy, seriesSummary, summary, updateEvent } from "./calendar.mjs";
-import { classifyPrompt, createMail } from "./mail.mjs";
+import { createMail } from "./mail.mjs";
 import { calendarScopes, connectionScopes, hasPermission } from "./accounts.mjs";
 
 const maxRequestBytes = 8192;
@@ -40,12 +40,20 @@ async function readInput(req, limit = maxRequestBytes) {
 }
 
 /**
- * @param {{store: import("./store.mjs").Store, mail?: import("./mail.mjs").Mail, sendToChat?: (prompt: string) => Promise<void>}} options
+ * @param {{
+ *   store: import("./store.mjs").Store,
+ *   mail?: import("./mail.mjs").Mail,
+ *   initialView?: string,
+ *   workQueue?: ReturnType<import("../work-queue.mjs").createWorkQueue>,
+ *   startInboxClassification?: (alias: string) => Promise<unknown>,
+ * }} options
  */
 export async function startServer({
     store,
     mail = createMail({ store }),
-    sendToChat = async () => { throw new Error("Copilot chat is not available to this canvas."); },
+    initialView = "calendar-import",
+    workQueue,
+    startInboxClassification = async () => { throw new Error("The background Inbox classifier is not available."); },
 }) {
     const assets = new Map(await Promise.all(
         ["index.html", "renderer.js", "email-renderer.js"].map(async (name) => /** @type {const} */ ([
@@ -70,8 +78,18 @@ export async function startServer({
     /** @type {{id: string, stopping: boolean, completed: number} | null} */
     let activeWrite = null;
     let stoppedPreview = "";
+    let view = ["dashboard", "accounts", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"].includes(initialView)
+        ? initialView
+        : "calendar-import";
     let origin = "";
     let host = "";
+    /** @type {Set<import("node:http").ServerResponse>} */
+    const viewListeners = new Set();
+    const unsubscribeWorkQueue = workQueue?.subscribe((items) => {
+        for (const listener of viewListeners) {
+            if (!listener.write(`event: work-items\ndata: ${JSON.stringify(items)}\n\n`)) viewListeners.delete(listener);
+        }
+    });
     const getClientId = () => store.getOrSeedClientId(loadLegacyClientId);
 
     /** @param {string} id */
@@ -81,6 +99,9 @@ export async function startServer({
         stoppedPreview = "";
         return {
             signal: lifetime.signal,
+            cancel() {
+                operation.stopping = true;
+            },
             confirmed: () => ++operation.completed,
             completed: () => operation.completed,
             beforeRequest() {
@@ -89,6 +110,36 @@ export async function startServer({
         };
     }
     const stopped = new Error("Stopped at your request.");
+
+    async function monitorInboxSync(alias, workItemId) {
+        try {
+            while (true) {
+                const review = await mail.review(alias);
+                if (!review.sync.running) {
+                    const item = workQueue?.list().find(({ id }) => id === workItemId);
+                    const cancelled = item?.cancelRequested;
+                    workQueue?.update(workItemId, {
+                        status: cancelled ? "stopped" : review.sync.error ? "failed" : "completed",
+                        progress: cancelled || review.sync.error ? undefined : 100,
+                        detail: cancelled
+                            ? "Stopped at your request."
+                            : review.sync.error
+                                ? `Inbox sync failed: ${review.sync.error}`
+                                : `Inbox sync finished; received ${review.sync.progress?.received ?? 0} message(s).`,
+                    });
+                    return;
+                }
+                const progress = review.sync.progress;
+                workQueue?.update(workItemId, {
+                    progress: 0,
+                    detail: `Syncing Inbox; received ${progress?.received ?? 0}, removed ${progress?.removed ?? 0}`,
+                });
+                await new Promise((resolve) => setTimeout(resolve, 500));
+            }
+        } catch (error) {
+            workQueue?.update(workItemId, { status: "failed", detail: message(error) });
+        }
+    }
 
     /**
      * Returns the account with a current access token, using the saved refresh token when needed.
@@ -172,7 +223,8 @@ export async function startServer({
             res.writeHead(404).end();
             return;
         }
-        const path = req.url.slice(root.length);
+        const requestUrl = new URL(req.url, "http://localhost");
+        const path = requestUrl.pathname.slice(root.length);
         const asset = assets.get(path);
         if (req.method === "GET" && asset) {
             res.writeHead(200, { "Content-Type": path ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8" })
@@ -181,12 +233,36 @@ export async function startServer({
         }
 
         let ownsBusy = false;
+        /** @type {string | undefined} */
+        let workItemId;
+        let monitorSyncInBackground = false;
+        let workCompletionStatus = "completed";
+        let workCompletionDetail = "Inbox operation completed.";
         try {
             if (req.method === "GET" && path === "state") {
                 json({
                     accounts: Array.from(accounts.values(), ({ id, label, error }) => ({ id, label, error })),
                     signIn: Boolean(signIn), device, signInError,
                 });
+                return;
+            }
+            if (req.method === "GET" && path === "view") {
+                json({ view });
+                return;
+            }
+            if (req.method === "GET" && path === "work-items") {
+                json(workQueue?.list() ?? []);
+                return;
+            }
+            if (req.method === "GET" && path === "events") {
+                res.writeHead(200, {
+                    "Content-Type": "text/event-stream",
+                    "Connection": "keep-alive",
+                });
+                res.write(`event: view\ndata: ${JSON.stringify({ view })}\n\n`);
+                res.write(`event: work-items\ndata: ${JSON.stringify(workQueue?.list() ?? [])}\n\n`);
+                viewListeners.add(res);
+                res.on("close", () => viewListeners.delete(res));
                 return;
             }
             if (req.method === "GET" && path === "settings") {
@@ -207,20 +283,50 @@ export async function startServer({
                 json({});
                 return;
             }
+            if (path === "work-cancel") {
+                const input = await readInput(req);
+                json({ cancelled: await workQueue?.cancel(input.workItemId) ?? false });
+                return;
+            }
             if (path.startsWith("email-")) {
                 const input = await readInput(req, 512 * 1024);
+                if (path === "email-sync") {
+                    workItemId = workQueue?.start({ title: "Sync Inbox", kind: "email-sync", detail: "Starting Inbox sync" });
+                    if (workItemId) workQueue?.setCancelAction(workItemId, () => mail.cancelSync(input.alias));
+                } else if (path === "email-apply") {
+                    workItemId = workQueue?.start({ title: "Apply Inbox review", kind: "email-apply", detail: "Applying confirmed mail changes" });
+                    if (workItemId) workQueue?.setCancelAction(workItemId, () => mail.cancelApply(input.planId));
+                }
                 if (path === "email-review") json(await mail.review(input.alias));
-                else if (path === "email-sync") json(await mail.sync(input.alias));
+                else if (path === "email-sync") {
+                    await mail.sync(input.alias);
+                    monitorSyncInBackground = true;
+                    if (workItemId) void monitorInboxSync(input.alias, workItemId);
+                    json({ workItemId });
+                }
                 else if (path === "email-keep") json(await mail.keep(input.alias, input.refs));
                 else if (path === "email-unkeep") json(await mail.unkeep(input.alias, input.refs));
                 else if (path === "email-plan") json(await mail.plan(input.alias, input.refs, input.reviewed));
-                else if (path === "email-apply") json(await mail.apply(input.planId));
+                else if (path === "email-apply") {
+                    const result = await mail.apply(input.planId, {
+                        onProgress: (completed, total) => {
+                            if (workItemId) workQueue?.update(workItemId, {
+                                progress: Math.min(95, Math.floor(completed / total * 100)),
+                                detail: `Applied ${completed} of ${total} mailbox changes`,
+                            });
+                        },
+                    });
+                    workCompletionStatus = result.stopped ? "stopped" : "completed";
+                    workCompletionDetail = result.stopped
+                        ? `Stopped after moving ${result.moved} and deleting ${result.deleted} message(s).`
+                        : `Moved ${result.moved} and deleted ${result.deleted} message(s); ${result.failed} failed.`;
+                    json(result);
+                }
                 else if (path === "email-activity") json(await mail.activity(input.alias));
                 else if (path === "email-classify") {
                     const account = (await mail.mailboxes()).find(({ alias }) => alias === input.alias);
                     if (!account) throw new Error("Choose a connected Taylor OS account.");
-                    await sendToChat(classifyPrompt(account.alias));
-                    json({});
+                    json(await startInboxClassification(account.alias));
                 } else if (path === "email-preferences" || path === "email-forget") {
                     const account = (await mail.mailboxes()).find(({ alias }) => alias === input.alias);
                     if (!account) throw new Error("Choose a connected Taylor OS account.");
@@ -233,6 +339,13 @@ export async function startServer({
                     json({ preferences: await store.listEmailPreferences(account.id) });
                 } else {
                     res.writeHead(404).end();
+                }
+                if (workItemId && !monitorSyncInBackground) {
+                    workQueue?.update(workItemId, {
+                        status: workCompletionStatus,
+                        progress: workCompletionStatus === "completed" ? 100 : undefined,
+                        detail: workCompletionDetail,
+                    });
                 }
                 return;
             }
@@ -324,27 +437,48 @@ export async function startServer({
                 if (!preview || preview.kind !== "copy" || preview.id !== input.previewId) throw new Error("Preview the copy again before confirming.");
                 const { destination, calendar, plan } = preview;
                 preview = null;
+                workItemId = workQueue?.start({
+                    title: "Import calendar events",
+                    kind: "calendar-import",
+                    detail: `Applying ${plan.create.length + plan.update.length + plan.series.length + plan.remove.length} planned change(s)`,
+                });
                 const request = beginWrite(input.previewId);
+                if (workItemId) workQueue?.setCancelAction(workItemId, () => request.cancel());
                 const done = { added: 0, updated: 0, removed: 0, editedOccurrences: 0, cancelledOccurrences: 0 };
                 const counts = () => plan.series.length ? done : { added: done.added, updated: done.updated, removed: done.removed };
+                const total = plan.create.length + plan.update.length + plan.series.length + plan.remove.length;
+                let completedOperations = 0;
                 const confirmed = (/** @type {keyof typeof done} */ kind) => {
                     done[kind]++;
                     request.confirmed();
+                };
+                const reportProgress = () => {
+                    if (!workItemId) return;
+                    workQueue?.update(workItemId, {
+                        progress: total ? Math.min(95, Math.floor(completedOperations / total * 95)) : 95,
+                        detail: `${completedOperations} of ${total} planned step(s) applied`,
+                    });
                 };
                 let incompleteSeries = false;
                 try {
                     for (const copy of plan.create) {
                         await createEvent(destination, calendar, copy, request);
                         confirmed("added");
+                        completedOperations++;
+                        reportProgress();
                     }
                     for (const copy of plan.update) {
                         await updateEvent(destination, copy, request);
                         confirmed("updated");
+                        completedOperations++;
+                        reportProgress();
                     }
                     for (const change of plan.series) {
                         const before = request.completed();
                         try {
                             await applySeries(destination, calendar, change, request, confirmed);
+                            completedOperations++;
+                            reportProgress();
                         } catch (error) {
                             incompleteSeries = request.completed() > before;
                             throw error;
@@ -353,14 +487,22 @@ export async function startServer({
                     for (const item of plan.remove) {
                         await removeCopy(destination, item, request);
                         confirmed("removed");
+                        completedOperations++;
+                        reportProgress();
                     }
+                    if (workItemId) workQueue?.update(workItemId, { status: "completed", progress: 100, detail: "Calendar import completed." });
                     json(counts());
                 } catch (error) {
                     const completed = request.completed();
-                    if (error === stopped) json(incompleteSeries
-                        ? { ...counts(), stopped: true, incompleteSeries: true }
-                        : { ...counts(), stopped: true });
-                    else json({ error: `${message(error)} Microsoft confirmed ${completed} changes.${incompleteSeries ? " A recurring series was only partly updated." : ""} Preview the import again to finish.` }, 502);
+                    if (error === stopped) {
+                        if (workItemId) workQueue?.update(workItemId, { status: "stopped", detail: `Stopped after ${completed} confirmed change(s).` });
+                        json(incompleteSeries
+                            ? { ...counts(), stopped: true, incompleteSeries: true }
+                            : { ...counts(), stopped: true });
+                    } else {
+                        if (workItemId) workQueue?.update(workItemId, { status: "failed", detail: message(error) });
+                        json({ error: `${message(error)} Microsoft confirmed ${completed} changes.${incompleteSeries ? " A recurring series was only partly updated." : ""} Preview the import again to finish.` }, 502);
+                    }
                 }
             } else if (path === "preview-clear") {
                 preview = null;
@@ -378,22 +520,46 @@ export async function startServer({
                 if (!preview || preview.kind !== "clear" || preview.id !== input.previewId) throw new Error("Preview the clear again before confirming.");
                 const { destination, events } = preview;
                 preview = null;
+                workItemId = workQueue?.start({
+                    title: "Clear calendar",
+                    kind: "calendar-clear",
+                    detail: `Deleting ${events.length} selected event(s)`,
+                });
                 const request = beginWrite(input.previewId);
+                if (workItemId) workQueue?.setCancelAction(workItemId, () => request.cancel());
                 try {
                     for (const event of events) {
                         await deleteEvent(destination, event.id, request);
                         request.confirmed();
+                        const completed = request.completed();
+                        if (workItemId) workQueue?.update(workItemId, {
+                            progress: Math.min(95, Math.floor(completed / events.length * 95)),
+                            detail: `Deleted ${completed} of ${events.length} event(s)`,
+                        });
                     }
-                    json({ completed: request.completed() });
+                    const completed = request.completed();
+                    if (workItemId) workQueue?.update(workItemId, { status: "completed", progress: 100, detail: `Deleted ${completed} event(s).` });
+                    json({ completed });
                 } catch (error) {
                     const completed = request.completed();
-                    if (error === stopped) json({ completed, stopped: true });
-                    else json({ error: `${message(error)} Microsoft confirmed ${completed} of ${events.length} deletions. Preview the clear again to see what remains.` }, 502);
+                    if (error === stopped) {
+                        if (workItemId) workQueue?.update(workItemId, { status: "stopped", detail: `Stopped after deleting ${completed} event(s).` });
+                        json({ completed, stopped: true });
+                    } else {
+                        if (workItemId) workQueue?.update(workItemId, { status: "failed", detail: message(error) });
+                        json({ error: `${message(error)} Microsoft confirmed ${completed} of ${events.length} deletions. Preview the clear again to see what remains.` }, 502);
+                    }
                 }
             } else {
                 res.writeHead(404).end();
             }
         } catch (error) {
+            if (workItemId) {
+                workQueue?.update(workItemId, {
+                    status: "failed",
+                    detail: message(error),
+                });
+            }
             json({ error: message(error) }, 400);
         } finally {
             if (ownsBusy) {
@@ -415,8 +581,22 @@ export async function startServer({
     return {
         url: `${origin}${root}`,
         status: () => ({ connectedAccounts: accounts.size, busy: busy || Boolean(signIn) }),
+        workItems: () => workQueue?.list() ?? [],
+        cancelWork: (id) => workQueue?.cancel(id) ?? false,
+        showView(nextView) {
+            if (!["dashboard", "accounts", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"].includes(nextView)) {
+                throw new Error("Choose a supported Taylor OS view.");
+            }
+            view = nextView;
+            for (const listener of viewListeners) {
+                if (!listener.write(`event: view\ndata: ${JSON.stringify({ view })}\n\n`)) viewListeners.delete(listener);
+            }
+            return { view };
+        },
         close() {
             lifetime.abort();
+            unsubscribeWorkQueue?.();
+            viewListeners.clear();
             server.close();
             server.closeAllConnections();
         },
