@@ -3,10 +3,12 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-/** @typedef {{id: string, title: string, kind: string, status: string, progress: number, detail: string, canCancel: number, cancelRequested: number, startedAt: string, updatedAt: string, completedAt: string | null, runId: string | null}} JobRow */
+/** @typedef {{id: string, title: string, kind: string, status: string, progress: number, detail: string, canCancel: number, cancelRequested: number, startedAt: string, updatedAt: string, completedAt: string | null, runId: string | null, sessionId: string | null, resumable: number | null, logSummary: string | null, logCount: number}} JobRow */
+/** @typedef {{seq: number, recordedAt: number, kind: string, text: string}} JobLogLine */
+/** @typedef {{lineCount: number, firstAt: number, lastAt: number, phases: string[], notes: string[]}} JobLogSummary */
 
-/** @param {{path?: string, historyLimit?: number, pollMs?: number, leaseMs?: number}} [options] */
-export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs = 500, leaseMs = 60_000 } = {}) {
+/** @param {{path?: string, historyLimit?: number, pollMs?: number, leaseMs?: number, logLimit?: number, logGraceMs?: number}} [options] */
+export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs = 500, leaseMs = 60_000, logLimit = 500, logGraceMs = 30_000 } = {}) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     const db = new DatabaseSync(path);
     db.exec(`
@@ -18,8 +20,18 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
             cancelRequested INTEGER NOT NULL DEFAULT 0, startedAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
             completedAt TEXT, runId TEXT
         );
+        CREATE TABLE IF NOT EXISTS work_job_logs (
+            jobId TEXT NOT NULL, seq INTEGER NOT NULL, recordedAt INTEGER NOT NULL,
+            kind TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (jobId, seq)
+        );
     `);
+    const columns = new Set(db.prepare("PRAGMA table_info(work_jobs)").all().map(({ name }) => name));
+    if (!columns.has("sessionId")) db.exec("ALTER TABLE work_jobs ADD COLUMN sessionId TEXT");
+    if (!columns.has("resumable")) db.exec("ALTER TABLE work_jobs ADD COLUMN resumable INTEGER");
+    if (!columns.has("logSummary")) db.exec("ALTER TABLE work_jobs ADD COLUMN logSummary TEXT");
     const owner = randomUUID();
+    /** @type {string | null} */
+    let sessionId = null;
     const active = "completedAt IS NULL";
     /** @type {Map<string, () => unknown>} */
     const cancelActions = new Map();
@@ -37,11 +49,56 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
             SELECT id FROM work_jobs WHERE completedAt IS NOT NULL
             ORDER BY completedAt DESC, rowid DESC LIMIT -1 OFFSET ?
         )`).run(historyLimit);
+        db.prepare("DELETE FROM work_job_logs WHERE jobId NOT IN (SELECT id FROM work_jobs)").run();
+        const settled = new Date(Date.now() - logGraceMs).toISOString();
+        for (const { id } of db.prepare(`SELECT id FROM work_jobs WHERE completedAt IS NOT NULL AND completedAt <= ?
+            AND logSummary IS NULL AND EXISTS (SELECT 1 FROM work_job_logs WHERE jobId = work_jobs.id)`).all(settled)) {
+            if (typeof id === "string") compactLog(id);
+        }
         const rows = /** @type {JobRow[]} */ (/** @type {unknown} */ (db.prepare(`
-            SELECT id, title, kind, status, progress, detail, canCancel, cancelRequested, startedAt, updatedAt, completedAt, runId
+            SELECT id, title, kind, status, progress, detail, canCancel, cancelRequested, startedAt, updatedAt, completedAt, runId,
+                sessionId, resumable, logSummary, (SELECT count(*) FROM work_job_logs WHERE jobId = work_jobs.id) AS logCount
             FROM work_jobs ORDER BY completedAt IS NOT NULL, startedAt DESC, rowid DESC
         `).all()));
-        return rows.map((row) => ({ ...row, canCancel: row.status === "queued" || Boolean(row.canCancel), cancelRequested: Boolean(row.cancelRequested) }));
+        return rows.map((row) => ({
+            ...row,
+            canCancel: row.status === "queued" || Boolean(row.canCancel),
+            cancelRequested: Boolean(row.cancelRequested),
+            resumable: row.resumable === null ? null : Boolean(row.resumable),
+            logSummary: row.logSummary ? /** @type {JobLogSummary} */ (JSON.parse(row.logSummary)) : null,
+            isCurrentSession: Boolean(sessionId) && row.sessionId === sessionId,
+        }));
+    }
+
+    /**
+     * Replaces a finished job's cached log lines with a compact summary so history doesn't grow.
+     * @param {string} id
+     */
+    function compactLog(id) {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+            const lines = /** @type {JobLogLine[]} */ (/** @type {unknown} */ (db.prepare(`SELECT seq, recordedAt, kind, text
+                FROM work_job_logs WHERE jobId = ? ORDER BY seq`).all(id)));
+            let changed = false;
+            if (lines.length) {
+                /** @type {JobLogSummary} */
+                const summary = {
+                    lineCount: lines.length,
+                    firstAt: lines[0].recordedAt,
+                    lastAt: lines[lines.length - 1].recordedAt,
+                    phases: [...new Set(lines.filter(({ kind }) => kind === "phase").map(({ text }) => text))],
+                    notes: lines.filter(({ kind }) => kind === "log").slice(-5).map(({ text }) => text),
+                };
+                changed = Boolean(db.prepare(`UPDATE work_jobs SET logSummary = ?
+                    WHERE id = ? AND completedAt IS NOT NULL AND logSummary IS NULL`).run(JSON.stringify(summary), id).changes);
+                if (changed) db.prepare("DELETE FROM work_job_logs WHERE jobId = ?").run(id);
+            }
+            db.exec("COMMIT");
+            return changed;
+        } catch (error) {
+            db.exec("ROLLBACK");
+            throw error;
+        }
     }
 
     function notify() {
@@ -88,6 +145,15 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
 
     return {
         list,
+        /** Associates this queue's jobs with the Copilot session that owns them. @param {string} id */
+        setSessionId(id) {
+            sessionId = id;
+            db.prepare(`UPDATE work_jobs SET sessionId = ? WHERE owner = ? AND sessionId IS NULL`).run(id, owner);
+            notify();
+        },
+        get sessionId() {
+            return sessionId;
+        },
         close() {
             clearInterval(heartbeat);
             db.close();
@@ -105,12 +171,12 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
             const epoch = Date.now();
             const now = new Date(epoch).toISOString();
             const id = randomUUID();
-            const result = db.prepare(`INSERT INTO work_jobs (id, owner, lease, title, kind, status, detail, canCancel, startedAt, updatedAt)
-                SELECT ?, ?, ?, ?, ?, ?, ?, 0, ?, ?
+            const result = db.prepare(`INSERT INTO work_jobs (id, owner, lease, title, kind, status, detail, canCancel, startedAt, updatedAt, sessionId)
+                SELECT ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?
                 WHERE ? = 0 OR NOT EXISTS (
                     SELECT 1 FROM work_jobs WHERE kind = ? AND title = ? AND ${active} AND lease > ?
                 )`).run(id, owner, epoch + leaseMs, title, kind, status, detail,
-                now, now, Number(unique), kind, title, epoch);
+                now, now, sessionId, Number(unique), kind, title, epoch);
             if (!result.changes) throw new Error(`${title} is already queued or running.`);
             notify();
             return id;
@@ -132,6 +198,53 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
             }
             notify();
             return Boolean(result.changes);
+        },
+        /**
+         * Records the outcome of a settled job that this session owns, even after it completes.
+         * @param {string} id @param {{resumable: boolean}} outcome
+         */
+        recordOutcome(id, { resumable }) {
+            const result = db.prepare(`UPDATE work_jobs SET resumable = ?, updatedAt = ? WHERE id = ? AND owner = ?`)
+                .run(Number(resumable), new Date().toISOString(), id, owner);
+            notify();
+            return Boolean(result.changes);
+        },
+        /**
+         * Appends log lines to a job this session owns until its log is summarized. Lines are keyed by sequence, so replays are ignored.
+         * @param {string} id @param {JobLogLine[]} lines
+         */
+        appendLogs(id, lines) {
+            if (!lines.length || !db.prepare("SELECT 1 FROM work_jobs WHERE id = ? AND owner = ? AND logSummary IS NULL").get(id, owner)) return 0;
+            const insert = db.prepare(`INSERT OR IGNORE INTO work_job_logs (jobId, seq, recordedAt, kind, text) VALUES (?, ?, ?, ?, ?)`);
+            let added = 0;
+            db.exec("BEGIN");
+            try {
+                for (const { seq, recordedAt, kind, text } of lines) {
+                    added += Number(insert.run(id, seq, recordedAt, kind, text).changes);
+                }
+                db.prepare(`DELETE FROM work_job_logs WHERE jobId = ? AND seq NOT IN (
+                    SELECT seq FROM work_job_logs WHERE jobId = ? ORDER BY seq DESC LIMIT ?
+                )`).run(id, id, logLimit);
+                db.exec("COMMIT");
+            } catch (error) {
+                db.exec("ROLLBACK");
+                throw error;
+            }
+            if (added) notify();
+            return added;
+        },
+        /** Summarizes a finished job's log and drops its cached lines. @param {string} id */
+        compactLog(id) {
+            const changed = compactLog(id);
+            if (changed) notify();
+            return changed;
+        },
+        /** Reads a job's cached log from any session. @param {string} id @param {{afterSeq?: number, limit?: number}} [options] */
+        logs(id, { afterSeq = -1, limit = 200 } = {}) {
+            const capped = Math.max(1, Math.min(logLimit, Math.floor(limit)));
+            return /** @type {JobLogLine[]} */ (/** @type {unknown} */ (db.prepare(`
+                SELECT seq, recordedAt, kind, text FROM work_job_logs WHERE jobId = ? AND seq > ? ORDER BY seq LIMIT ?
+            `).all(id, afterSeq, capped)));
         },
         /** @param {string} id @param {() => unknown} action */
         setCancelAction(id, action) {

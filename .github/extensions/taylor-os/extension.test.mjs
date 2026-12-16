@@ -23,6 +23,7 @@ const mockSdk = `data:text/javascript,${encodeURIComponent(`
         const calls = Reflect.get(globalThis, Symbol.for("taylor-os.test.canvas-calls")) ?? [];
         Reflect.set(globalThis, Symbol.for("taylor-os.test.canvas-calls"), calls);
         return {
+            sessionId: "test-session-id",
             log: async (message) => Reflect.set(globalThis, Symbol.for("taylor-os.test.log"), message),
             workflow: {
                 start: async (workflow, options) => ({
@@ -33,6 +34,8 @@ const mockSdk = `data:text/javascript,${encodeURIComponent(`
                 }),
                 cancel: async () => ({ status: "cancelled" }),
                 waitForRun: () => new Promise(() => {}),
+                getRunProgress: async () => ({ records: [], oldestSeq: null, newestSeq: null, hasMoreOlder: false, hasMoreNewer: false, revision: 0 }),
+                getRunDetail: async () => ({ canResume: false }),
             },
             rpc: { canvas: {
                 open: async (args) => {

@@ -82,6 +82,7 @@ export function createInboxClassificationWorkflow(workQueue) {
                 let result = await mail.pending(alias, 50);
                 const initialRemaining = Math.min(result.remaining, maxMessages);
                 const folders = result.folders;
+                ctx.log(`Found ${result.remaining} pending message(s); classifying up to ${initialRemaining}.`);
 
                 while (classified < maxMessages && result.messages.length > 0) {
                     ctx.phase("Classify messages");
@@ -118,6 +119,7 @@ export function createInboxClassificationWorkflow(workQueue) {
                     ctx.phase("Save review suggestions");
                     const saved = await mail.suggest(alias, suggestions);
                     classified += saved.saved;
+                    ctx.log(`Saved ${saved.saved} suggestion(s) from a batch of ${rows.length}; ${classified} saved so far.`);
                     if (saved.saved === 0) throw new Error("No Inbox suggestions were saved; review the reported rejected items and try again.");
                     const progress = initialRemaining
                         ? Math.min(99, Math.floor(classified / initialRemaining * 100))
@@ -133,6 +135,7 @@ export function createInboxClassificationWorkflow(workQueue) {
                 const remaining = result.remaining;
                 const summary = `Saved suggestions for ${classified} message(s); ${remaining} remain pending.`;
                 workQueue.update(workItemId, { status: "completed", progress: 100, detail: summary });
+                ctx.log(summary);
                 return { classified, remaining, summary };
             } catch (error) {
                 const cancelled = workQueue.list().find(({ id }) => id === workItemId)?.cancelRequested;
@@ -286,6 +289,23 @@ export function createTaylorOsCanvas({ workQueue, startInboxClassification, getS
                 const entry = await servers.get(instanceId);
                 if (!entry) throw new CanvasError("calendar_unavailable", "The Taylor OS canvas is closed.");
                 return entry.workItems();
+            },
+        }, {
+            name: "work_log",
+            description: "Read the copied progress log of a Taylor OS job from any session. Read-only.",
+            inputSchema: {
+                type: "object",
+                properties: { workItemId: { type: "string" }, afterSeq: { type: "integer" } },
+                required: ["workItemId"],
+                additionalProperties: false,
+            },
+            handler: async ({ instanceId, input }) => {
+                const entry = await servers.get(instanceId);
+                if (!entry) throw new CanvasError("calendar_unavailable", "The Taylor OS canvas is closed.");
+                const workItemId = stringInput(input, "workItemId");
+                if (!workItemId) throw new CanvasError("canvas_input_invalid", "Choose a Taylor OS work item.");
+                const afterSeq = input && typeof input === "object" && "afterSeq" in input && typeof input.afterSeq === "number" ? input.afterSeq : undefined;
+                return entry.workLog(workItemId, afterSeq);
             },
         }, {
             name: "cancel_work",

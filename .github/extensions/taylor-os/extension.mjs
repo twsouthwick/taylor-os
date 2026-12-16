@@ -2,6 +2,7 @@ import { joinSession } from "@microsoft/copilot-sdk/extension";
 import { canvasTools, canvasViews, createInboxClassificationWorkflow, createTaylorOsCanvas } from "./calendar-utilities/canvas.mjs";
 import { createMailCommands, mailTools, mailWorkflows } from "./personal-mail/mail-tools.mjs";
 import { createWorkQueue } from "./work-queue.mjs";
+import { mirrorWorkflowLog } from "./workflow-log.mjs";
 import { configuredStorePath } from "./calendar-utilities/store.mjs";
 
 /** @type {Awaited<ReturnType<typeof joinSession>> | undefined} */
@@ -43,6 +44,13 @@ async function launchInboxClassification(alias, workItemId) {
             notifyOnComplete: false,
         });
         workQueue.update(workItemId, { runId: run.runId });
+        const log = mirrorWorkflowLog({
+            workflow, workQueue, runId: run.runId, workItemId,
+            onError: (error) => requireSession().log(
+                `Could not copy the Inbox classification log: ${error instanceof Error ? error.message : String(error)}`,
+                { level: "warning" },
+            ),
+        });
         workQueue.setCancelAction(workItemId, async () => {
             const result = await workflow.cancel(run.runId);
             if (result.status === "cancelled") {
@@ -61,7 +69,7 @@ async function launchInboxClassification(alias, workItemId) {
                 status: "failed",
                 detail: `Lost track of the classification workflow: ${error instanceof Error ? error.message : String(error)}`,
             });
-        });
+        }).finally(() => log.finish());
         return { workItemId, runId: run.runId };
     } catch (error) {
         workQueue.update(workItemId, {
@@ -188,3 +196,4 @@ session = await joinSession({
     },
     workflows: [...mailWorkflows, inboxClassificationWorkflow],
 });
+if (session.sessionId) workQueue.setSessionId(session.sessionId);

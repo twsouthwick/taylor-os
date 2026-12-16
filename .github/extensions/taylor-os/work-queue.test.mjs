@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { createWorkQueue } from "./work-queue.mjs";
 
@@ -116,4 +117,100 @@ test("an interrupted worker leaves a durable failed job, not a replay", (t) => {
     assert.equal(job.status, "failed");
     assert.equal(job.progress, 25);
     assert.match(job.detail, /partial changes/);
+});
+
+test("jobs record their owning session and share a capped log cache across sessions", (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "tayos-jobs-"));
+    const path = join(directory, "tayos.db");
+    const worker = createWorkQueue({ path, logLimit: 3 });
+    const viewer = createWorkQueue({ path });
+    t.after(() => {
+        viewer.close();
+        worker.close();
+        rmSync(directory, { recursive: true });
+    });
+    const early = worker.start({ title: "Classify", kind: "inbox-classify" });
+    worker.setSessionId("session-a");
+    viewer.setSessionId("session-b");
+    worker.start({ title: "Sync", kind: "email-sync" });
+    assert.deepEqual(worker.list().map(({ sessionId, isCurrentSession }) => [sessionId, isCurrentSession]), [["session-a", true], ["session-a", true]]);
+    assert.equal(viewer.list()[0].isCurrentSession, false);
+
+    const line = (/** @type {number} */ seq) => ({ seq, recordedAt: seq, kind: "log", text: `line ${seq}` });
+    assert.equal(viewer.appendLogs(early, [line(1)]), 0);
+    assert.equal(worker.appendLogs(early, [1, 2, 3, 4].map(line)), 4);
+    assert.equal(worker.appendLogs(early, [line(4)]), 0);
+    assert.deepEqual(viewer.logs(early).map(({ seq }) => seq), [2, 3, 4]);
+    assert.deepEqual(viewer.logs(early, { afterSeq: 3 }).map(({ text }) => text), ["line 4"]);
+    assert.equal(viewer.list().find(({ id }) => id === early)?.logCount, 3);
+
+    worker.update(early, { status: "completed" });
+    assert.equal(worker.recordOutcome(early, { resumable: true }), true);
+    assert.equal(viewer.list().find(({ id }) => id === early)?.resumable, true);
+});
+
+test("a finished job's log cache is replaced by a summary", (t) => {
+    const queue = createWorkQueue({ logGraceMs: 60_000 });
+    t.after(() => queue.close());
+    const id = queue.start({ title: "Classify", kind: "inbox-classify" });
+    queue.appendLogs(id, [
+        { seq: 1, recordedAt: 10, kind: "phase", text: "Load Inbox" },
+        { seq: 2, recordedAt: 20, kind: "log", text: "Found 3 pending message(s)" },
+        { seq: 3, recordedAt: 30, kind: "phase", text: "Classify messages" },
+        { seq: 4, recordedAt: 40, kind: "log", text: "Saved 3 suggestion(s)" },
+    ]);
+    assert.equal(queue.compactLog(id), false);
+
+    queue.update(id, { status: "completed" });
+    assert.equal(queue.list()[0].logSummary, null);
+    assert.equal(queue.compactLog(id), true);
+    const [job] = queue.list();
+    assert.deepEqual(job.logSummary, {
+        lineCount: 4, firstAt: 10, lastAt: 40,
+        phases: ["Load Inbox", "Classify messages"],
+        notes: ["Found 3 pending message(s)", "Saved 3 suggestion(s)"],
+    });
+    assert.equal(job.logCount, 0);
+    assert.equal(queue.appendLogs(id, [{ seq: 5, recordedAt: 50, kind: "log", text: "late" }]), 0);
+});
+
+test("finished logs left behind by a stopped session are summarized after a grace period", (t) => {
+    const queue = createWorkQueue({ logGraceMs: 1_000 });
+    t.after(() => queue.close());
+    const id = queue.start({ title: "Classify", kind: "inbox-classify" });
+    queue.appendLogs(id, [{ seq: 1, recordedAt: 10, kind: "log", text: "started" }]);
+    queue.update(id, { status: "failed" });
+    assert.equal(queue.list()[0].logCount, 1);
+
+    const later = Date.now() + 1_001;
+    t.mock.method(Date, "now", () => later);
+    const [job] = queue.list();
+    assert.equal(job.logCount, 0);
+    assert.deepEqual(job.logSummary?.notes, ["started"]);
+});
+
+test("a database from before session logs gains the new columns", (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "tayos-jobs-"));
+    const path = join(directory, "tayos.db");
+    const legacy = new DatabaseSync(path);
+    legacy.exec(`CREATE TABLE work_jobs (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, lease INTEGER NOT NULL,
+        title TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL,
+        progress INTEGER NOT NULL DEFAULT 0, canCancel INTEGER NOT NULL DEFAULT 0,
+        cancelRequested INTEGER NOT NULL DEFAULT 0, startedAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
+        completedAt TEXT, runId TEXT
+    )`);
+    legacy.close();
+    const queue = createWorkQueue({ path });
+    t.after(() => {
+        queue.close();
+        rmSync(directory, { recursive: true });
+    });
+    queue.setSessionId("session-a");
+    queue.start({ title: "Import", kind: "calendar-import" });
+    const [job] = queue.list();
+    assert.equal(job.sessionId, "session-a");
+    assert.equal(job.resumable, null);
+    assert.equal(job.logSummary, null);
+    assert.equal(job.logCount, 0);
 });

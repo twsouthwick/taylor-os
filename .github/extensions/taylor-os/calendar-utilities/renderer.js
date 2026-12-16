@@ -197,7 +197,73 @@ function selectView(view) {
     }
 }
 
+const workLogs = new Map();
+
+function renderLogSummary({ lineCount, firstAt, lastAt, phases, notes }) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Log summary";
+    const span = document.createElement("p");
+    span.className = "muted";
+    span.textContent = `${lineCount} progress line${lineCount === 1 ? "" : "s"} from ${new Date(firstAt).toLocaleTimeString()} to ${new Date(lastAt).toLocaleTimeString()}.`;
+    details.append(summary, span);
+    if (phases.length) {
+        const phaseList = document.createElement("p");
+        phaseList.textContent = `Phases: ${phases.join(" → ")}`;
+        details.append(phaseList);
+    }
+    if (notes.length) {
+        const noteList = document.createElement("ul");
+        noteList.append(...notes.map((note) => {
+            const entry = document.createElement("li");
+            entry.textContent = note;
+            return entry;
+        }));
+        details.append(noteList);
+    }
+    return details;
+}
+
+function renderWorkLog(item) {
+    let log = workLogs.get(item.id);
+    if (!log) {
+        log = { open: false, lines: [], loading: null };
+        workLogs.set(item.id, log);
+    }
+    const details = document.createElement("details");
+    details.open = log.open;
+    const summary = document.createElement("summary");
+    summary.textContent = `Log (${item.logCount} line${item.logCount === 1 ? "" : "s"})`;
+    const output = document.createElement("pre");
+    output.className = "work-log";
+    const show = () => {
+        output.textContent = log.lines.map(({ recordedAt, text }) => `${new Date(recordedAt).toLocaleTimeString()}  ${text}`).join("\n");
+    };
+    const load = () => {
+        if (log.loading) return log.loading;
+        const afterSeq = log.lines.at(-1)?.seq;
+        log.loading = request("work-log", afterSeq === undefined ? { workItemId: item.id } : { workItemId: item.id, afterSeq })
+            .then(({ lines }) => {
+                log.lines.push(...lines);
+                show();
+            })
+            .catch((error) => { output.textContent = `Couldn't load the log: ${error.message}`; })
+            .finally(() => { log.loading = null; });
+        return log.loading;
+    };
+    details.ontoggle = () => {
+        log.open = details.open;
+        if (details.open) void load();
+    };
+    show();
+    if (log.open && log.lines.length < item.logCount) void load();
+    details.append(summary, output);
+    return details;
+}
+
 function renderWorkItems(items) {
+    const ids = new Set(items.map(({ id }) => id));
+    for (const id of workLogs.keys()) if (!ids.has(id)) workLogs.delete(id);
     workQueueStatus.textContent = items.length ? `${items.filter(({ status }) => status === "running" || status === "queued").length} active operation(s).` : "No active or recent operations.";
     workItemsList.replaceChildren(...items.map((item) => {
         const row = document.createElement("li");
@@ -210,12 +276,28 @@ function renderWorkItems(items) {
         timestamp.className = "muted";
         timestamp.textContent = `Updated ${new Date(item.updatedAt).toLocaleTimeString()}`;
         row.append(heading, detail);
+        if (item.sessionId) {
+            const owner = document.createElement("p");
+            owner.className = "muted";
+            owner.textContent = `Copilot session: ${item.sessionId}${item.isCurrentSession ? " (this session)" : ""}`;
+            row.append(owner);
+        }
         if (item.runId) {
             const run = document.createElement("p");
             run.className = "muted";
             run.textContent = `Agent workflow run: ${item.runId}`;
             row.append(run);
         }
+        if (item.completedAt && item.runId && item.resumable !== null) {
+            const resume = document.createElement("p");
+            resume.className = "muted";
+            resume.textContent = item.resumable
+                ? `This run can only be resumed from Copilot session ${item.sessionId ?? "that started it"}.`
+                : "This run can't be resumed.";
+            row.append(resume);
+        }
+        if (item.logSummary) row.append(renderLogSummary(item.logSummary));
+        else if (item.logCount > 0) row.append(renderWorkLog(item));
         if (item.status === "running" || item.status === "queued") {
             if (item.progress > 0) {
                 const progress = document.createElement("progress");
