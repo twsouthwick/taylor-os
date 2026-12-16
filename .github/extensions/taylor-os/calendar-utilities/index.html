@@ -14,10 +14,13 @@
             color: var(--text-color-default, #1f2328);
             font: var(--text-body-medium, 14px)/1.5 var(--font-sans, system-ui);
         }
+        h1, h2, h3 { font-weight: var(--font-weight-semibold, 600); }
+        h1 { font-size: var(--text-title-large, 26px); }
         h2 { font-size: var(--text-title-medium, 18px); }
+        h3 { font-size: var(--text-title-small, 16px); }
         section, fieldset { margin-block: 1rem; }
         fieldset { border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; min-width: 0; }
-        label { display: grid; gap: .25rem; margin-block: .5rem; }
+        label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; margin-block: .5rem; }
         input, select, button {
             font: inherit;
             color: inherit;
@@ -25,6 +28,7 @@
             border: 1px solid var(--border-color-default, #8888);
             border-radius: .35rem;
             padding: .4rem .6rem;
+            box-sizing: border-box;
             max-width: 100%;
         }
         button:not(:disabled) { cursor: pointer; }
@@ -33,33 +37,37 @@
         code { font: 600 1rem var(--font-mono, monospace); }
         .muted { color: var(--text-color-muted, #59636e); }
         li { overflow-wrap: anywhere; }
-        [role="tablist"] { display: flex; gap: .5rem; border-bottom: 1px solid var(--border-color-default, #8888); }
+        [role="tablist"] { display: flex; flex-wrap: wrap; gap: .25rem .5rem; border-bottom: 1px solid var(--border-color-default, #8888); }
         [role="tab"] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; }
         .subtabs { margin-top: 1rem; }
-        .accounts { padding: 0; list-style: none; }
-        .accounts li { display: flex; gap: .75rem; align-items: center; justify-content: space-between; padding-block: .4rem; border-bottom: 1px solid var(--border-color-default, #8888); }
-        #accounts-area h1 { margin: 1rem 0 .25rem; }
-        #accounts-area h1 + p { margin-top: 0; }
-        #accounts-area h2 { margin: 1.5rem 0 .5rem; }
-        #accounts-status:empty { display: none; }
-        .account-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; }
-        .account-list:empty { display: none; }
-        .account-list li { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; padding: .65rem .85rem; }
-        .account-list li + li { border-top: 1px solid var(--border-color-default, #8888); }
-        .account-who { flex: 1; min-width: 12rem; display: grid; gap: .1rem; }
+        .screen-header { margin-block: 0 .75rem; }
+        .screen-header :is(h1, h2, p) { margin: 0; }
+        .screen-header p { color: var(--text-color-muted, #59636e); }
+        .screen-header :is(h1, h2) + p { margin-top: .25rem; }
+        .section-title { margin: 1.5rem 0 .5rem; }
+        .screen-status { margin-block: .5rem .75rem; overflow-wrap: anywhere; }
+        .screen-status:empty, .row-list:empty { display: none; }
+        .row-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; }
+        .row-list > li { padding: .65rem .85rem; }
+        .row-list > li + li { border-top: 1px solid var(--border-color-default, #8888); }
+        .account-list > li, .preference-list > li { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
+        .preference-list > li > span { flex: 1 1 12rem; }
+        .account-who { flex: 1 1 12rem; min-width: 0; display: grid; gap: .1rem; }
         .account-who strong { font-weight: var(--font-weight-semibold, 600); }
         .account-who .muted, .account-who .error { font-size: var(--text-body-small, 12px); }
-        .account-actions { display: flex; gap: .4rem; }
+        .account-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
         .empty { margin: 0; padding: .75rem .85rem; border: 1px dashed var(--border-color-default, #8888); border-radius: .5rem; }
         .empty:empty { display: none; }
-        .chip { font-size: var(--text-body-small, 12px); font-weight: 600; padding: .05rem .5rem; border-radius: 1rem; white-space: nowrap; border: 1px solid currentColor; }
+        .chip { display: inline-block; font-size: var(--text-body-small, 12px); font-weight: 600; padding: .05rem .5rem; border-radius: 1rem; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; border: 1px solid currentColor; }
         .chip.microsoft { color: var(--true-color-blue, #0969da); }
         .chip.google { color: var(--true-color-red, #cf222e); }
-        .provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: .75rem; }
-        .card { display: flex; flex-direction: column; gap: .6rem; padding: .85rem 1rem; border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; }
-        .card p { margin: 0; }
-        .card-head { display: flex; gap: .5rem; align-items: center; }
-        .card-head h3 { margin: 0; font-size: var(--text-title-small, 16px); }
+        .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .75rem; }
+        .card { display: flex; flex-direction: column; gap: .6rem; min-width: 0; padding: .85rem 1rem; border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; overflow-wrap: anywhere; }
+        .card-grid > .card { margin: 0; }
+        #today .card-grid { margin-top: 1rem; }
+        .card > :is(h2, h3, p) { margin: 0; }
+        .card-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+        .card-head :is(h2, h3) { margin: 0; font-size: var(--text-title-small, 16px); }
         .card-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
         .card-actions:not(:has(> :not([hidden]))) { display: none; }
         .card-form { display: grid; gap: .5rem; padding-top: .6rem; border-top: 1px solid var(--border-color-default, #8888); }
@@ -69,44 +77,46 @@
         button.link { border-color: transparent; background: none; color: var(--true-color-blue, #0969da); padding-inline: .25rem; }
         button.link:not(:disabled):hover { text-decoration: underline; }
         button.danger { color: var(--true-color-red, #cf222e); }
+        button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+            outline: 2px solid var(--color-focus-outline, #0969da);
+            outline-offset: 2px;
+        }
         .callout { display: grid; gap: .5rem; justify-items: start; margin-block: .75rem; padding: .75rem 1rem; border: 1px solid var(--true-color-blue, #0969da); border-left-width: 4px; border-radius: .5rem; background: var(--true-color-blue-muted, #ddf4ff); }
-        .callout p { margin: 0; }
+        .callout > :is(h2, p) { margin: 0; }
         .callout code { letter-spacing: .1em; }
         .error { color: var(--true-color-red, #cf222e); }
         [role="tab"][aria-selected="true"] { border-bottom-color: var(--true-color-blue, #0969da); font-weight: 600; }
         .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
-        .toolbar label { margin: 0; }
+        .toolbar label { margin: 0; min-width: 0; }
         #calendar-settings label:has(input[type="checkbox"]) { display: flex; align-items: baseline; }
-        .group { border-top: 1px solid var(--border-color-default, #8888); padding-block: .5rem; }
-        .group-head { display: flex; gap: .5rem; align-items: baseline; margin: 0; cursor: pointer; }
+        .group { margin-block: .6rem; }
+        .group-head { display: flex; flex-wrap: wrap; gap: .35rem .5rem; align-items: baseline; margin: 0; cursor: pointer; }
         .group details summary { cursor: pointer; color: var(--text-color-muted, #59636e); margin-left: 1.6rem; }
-        .badge { font-size: .8em; font-weight: 600; padding: 0 .4rem; border-radius: 1rem; border: 1px solid currentColor; white-space: nowrap; }
-        .badge.delete { color: var(--true-color-red, #cf222e); }
-        .badge.move { color: var(--true-color-blue, #0969da); }
+        .chip.delete, .chip.failed { color: var(--true-color-red, #cf222e); }
+        .chip.move, .chip.running { color: var(--true-color-blue, #0969da); }
         .messages { list-style: none; padding-left: 1.6rem; }
+        .messages.row-list { padding: 0; }
         .messages li { margin-block: .5rem; }
-        .messages label { display: flex; gap: .5rem; align-items: baseline; margin: 0; }
+        .messages.row-list > li { margin: 0; }
+        .messages label { display: flex; flex-wrap: wrap; gap: .25rem .5rem; align-items: baseline; margin: 0; }
         .messages .preview { margin: 0 0 0 1.6rem; }
         .unread { font-weight: 600; }
         .actionbar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding-block: .6rem; background: var(--background-color-default, #fff); border-top: 1px solid var(--border-color-default, #8888); }
         .actionbar span { flex: 1; }
-        .confirm { border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; padding: .25rem 1rem 1rem; }
-        .activity li { margin-block: .6rem; }
-        .work-items { list-style: none; padding: 0; }
-        .work-item { border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; margin-block: .75rem; padding: .75rem; }
-        .work-item h2 { margin: 0; font-size: var(--text-title-small, 16px); }
-        .work-item progress { display: block; width: 100%; margin-block: .5rem; }
+        .work-items { list-style: none; padding: 0; display: grid; gap: .75rem; }
         .work-log { max-height: 16rem; overflow: auto; white-space: pre-wrap; font-size: var(--text-body-small, 12px); }
-        .area-jobs { list-style: none; padding: .5rem .75rem; border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; }
-        .area-jobs li { margin-block: .25rem; }
-        .area-jobs progress { display: block; width: 100%; }
-        .needs-item { border-left: 3px solid var(--true-color-blue, #0969da); padding-left: .6rem; }
+        progress { display: block; width: 100%; accent-color: var(--true-color-blue, #0969da); }
+        .area-jobs { margin-bottom: .75rem; }
+        .area-jobs progress { margin-top: .25rem; }
         .needs-item p { margin: .15rem 0; }
-        .badge.attention.reply, .badge.attention.takeaction { color: var(--true-color-orange, #bc4c00); }
-        .badge.attention.verify { color: var(--true-color-red, #cf222e); }
-        .badge.attention.flagged, .badge.attention.important { color: var(--true-color-purple, #8250df); }
-        .badge.attention.read { color: var(--text-color-muted, #59636e); }
-        .toolbar h1 { margin: 0; flex: 1; }
+        .chip.attention.reply, .chip.attention.takeaction { color: var(--true-color-orange, #bc4c00); }
+        .chip.attention.verify { color: var(--true-color-red, #cf222e); }
+        .chip.attention.flagged, .chip.attention.important { color: var(--true-color-purple, #8250df); }
+        .chip.attention.read { color: var(--text-color-muted, #59636e); }
+        .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0 .75rem; }
+        .form-grid label { min-width: 0; }
+        .utility-form { padding: .75rem 1rem 1rem; }
+        .utility-form legend { font-weight: var(--font-weight-semibold, 600); }
     </style>
     <script type="module" src="renderer.js"></script>
 </head>
@@ -118,34 +128,47 @@
         <button id="area-email" role="tab" type="button" aria-selected="false" aria-controls="email" tabindex="-1">Email</button>
         <button id="area-accounts" role="tab" type="button" aria-selected="false" aria-controls="accounts-area" tabindex="-1">Accounts</button>
     </nav>
+    <p id="status" class="screen-status" role="status" aria-live="polite"></p>
+    <div id="calendar-progress" class="callout" hidden>
+        <label id="calendar-progress-label" for="calendar-progress-bar"></label>
+        <progress id="calendar-progress-bar"></progress>
+    </div>
 
     <section id="today" role="tabpanel" aria-labelledby="area-today">
-        <div class="toolbar">
+        <header class="screen-header">
             <h1 id="today-title">Today</h1>
-            <button id="today-refresh" type="button">Refresh mail and calendar</button>
+            <p>See what's coming up and which mail needs your attention.</p>
+        </header>
+        <p id="today-status" class="screen-status muted" role="status" aria-live="polite"></p>
+        <ul id="today-jobs" class="area-jobs row-list" aria-label="Background work" hidden></ul>
+        <button id="today-refresh" class="primary" type="button">Refresh mail and calendar</button>
+        <div class="card-grid">
+            <section class="card" aria-labelledby="today-agenda-title">
+                <h2 id="today-agenda-title">Calendar</h2>
+                <div id="today-agenda"></div>
+            </section>
+            <section class="card" aria-labelledby="today-needs-title">
+                <h2 id="today-needs-title">Needs you</h2>
+                <div id="today-needs"></div>
+            </section>
         </div>
-        <p id="today-status" class="muted" role="status" aria-live="polite"></p>
-        <ul id="today-jobs" class="area-jobs" aria-label="Background work" hidden></ul>
-        <section aria-labelledby="today-agenda-title">
-            <h2 id="today-agenda-title">Calendar</h2>
-            <div id="today-agenda"></div>
-        </section>
-        <section aria-labelledby="today-needs-title">
-            <h2 id="today-needs-title">Needs you</h2>
-            <div id="today-needs"></div>
-        </section>
     </section>
 
     <section id="dashboard" role="tabpanel" aria-labelledby="area-dashboard" hidden>
-        <h1>Jobs</h1>
-        <p id="work-queue-status" class="muted" role="status" aria-live="polite"></p>
+        <header class="screen-header">
+            <h1>Jobs</h1>
+            <p>Track active and recent Taylor OS operations across your local sessions.</p>
+        </header>
+        <p id="work-queue-status" class="screen-status muted" role="status" aria-live="polite"></p>
         <ul id="work-items" class="work-items"></ul>
     </section>
 
     <section id="accounts-area" role="tabpanel" aria-labelledby="area-accounts" hidden>
-        <h1>Accounts</h1>
-        <p class="muted">Microsoft accounts work with Calendar and Email. Google Workspace accounts work with Email. Sign-in credentials are encrypted for your Windows user.</p>
-        <p id="accounts-status" class="muted" role="status" aria-live="polite"></p>
+        <header class="screen-header">
+            <h1>Accounts</h1>
+            <p>Microsoft accounts work with Calendar and Email. Google Workspace accounts work with Email. Sign-in credentials are encrypted for your Windows user.</p>
+        </header>
+        <p id="accounts-status" class="screen-status muted" role="status" aria-live="polite"></p>
 
         <div id="sign-in" class="callout" hidden>
             <p id="device" hidden>Open <a id="verification" target="_blank" rel="noopener noreferrer">Microsoft sign-in</a>
@@ -155,12 +178,12 @@
             <button id="cancel" type="button" hidden>Cancel sign-in</button>
         </div>
 
-        <h2>Connected</h2>
-        <ul id="account-list" class="account-list" aria-label="Connected accounts"></ul>
+        <h2 class="section-title">Connected</h2>
+        <ul id="account-list" class="row-list account-list" aria-label="Connected accounts"></ul>
         <p id="accounts" class="empty muted"></p>
 
-        <h2>Add an account</h2>
-        <div class="provider-grid">
+        <h2 class="section-title">Add an account</h2>
+        <div class="card-grid">
             <article class="card" aria-labelledby="microsoft-title">
                 <div class="card-head">
                     <span class="chip microsoft" aria-hidden="true">Outlook</span>
@@ -204,139 +227,165 @@
     </section>
 
     <section id="calendar" role="tabpanel" aria-labelledby="area-calendar" hidden>
+    <header class="screen-header">
+        <h1>Calendar</h1>
+        <p>See your Outlook agenda, manage included calendars, or preview calendar changes.</p>
+    </header>
+    <p id="no-accounts" class="callout" hidden>Connect a Microsoft account in Accounts to use Calendar.</p>
+    <ul id="calendar-jobs" class="area-jobs row-list" aria-label="Calendar background work" hidden></ul>
     <div role="tablist" aria-label="Calendar utilities" class="subtabs">
         <button id="tab-agenda" role="tab" type="button" aria-selected="true" aria-controls="agenda">Agenda</button>
         <button id="tab-import" role="tab" type="button" aria-selected="false" aria-controls="import" tabindex="-1">Import events</button>
         <button id="tab-clear" role="tab" type="button" aria-selected="false" aria-controls="clear" tabindex="-1">Clear calendar</button>
         <button id="tab-calendar-settings" role="tab" type="button" aria-selected="false" aria-controls="calendar-settings" tabindex="-1">Settings</button>
     </div>
-    <p id="no-accounts" class="muted" hidden>Connect a Microsoft account in Accounts to use Calendar.</p>
-    <ul id="calendar-jobs" class="area-jobs" aria-label="Calendar background work" hidden></ul>
-
     <section id="agenda" role="tabpanel" aria-labelledby="tab-agenda">
-        <div class="toolbar">
-            <p class="muted">Today and the next six days across your selected Outlook calendars.</p>
-            <button id="agenda-refresh" type="button">Refresh</button>
-        </div>
-        <p id="agenda-status" role="status"></p>
-        <ul id="agenda-accounts" class="muted" aria-label="Calendar sync status" hidden></ul>
+        <header class="screen-header">
+            <h2>Agenda</h2>
+            <p>Today and the next six days across your selected Outlook calendars.</p>
+        </header>
+        <p id="agenda-status" class="screen-status" role="status"></p>
+        <button id="agenda-refresh" class="primary" type="button">Refresh</button>
+        <ul id="agenda-accounts" class="row-list screen-status muted" aria-label="Calendar sync status" hidden></ul>
         <div id="agenda-days"></div>
     </section>
 
     <section id="import" role="tabpanel" aria-labelledby="tab-import" hidden>
-        <p class="muted">Copy events from one calendar into another without changing the source.</p>
-        <fieldset id="import-fields" disabled>
+        <header class="screen-header">
+            <h2>Import events</h2>
+            <p>Copy events from one calendar into another without changing the source.</p>
+        </header>
+        <fieldset id="import-fields" class="utility-form" disabled>
             <legend>Copy from and to</legend>
-            <label>Account to copy from <select id="source"></select></label>
-            <label>Calendar to copy from <select id="source-calendar"></select></label>
-            <label>Account to copy to <select id="destination"></select></label>
-            <label>Calendar to copy to <select id="destination-calendar"></select></label>
-            <label>From (UTC) <input id="import-from" type="date"></label>
-            <label>Until (UTC, exclusive, optional) <input id="import-until" type="date"></label>
+            <div class="form-grid">
+                <label>Account to copy from <select id="source"></select></label>
+                <label>Calendar to copy from <select id="source-calendar"></select></label>
+                <label>Account to copy to <select id="destination"></select></label>
+                <label>Calendar to copy to <select id="destination-calendar"></select></label>
+                <label>From (UTC) <input id="import-from" type="date"></label>
+                <label>Until (UTC, exclusive, optional) <input id="import-until" type="date"></label>
+            </div>
             <p class="muted">Leave Until blank to cover one year from From.</p>
             <label><span><input id="remove-missing" type="checkbox"> Remove copies whose source event was deleted</span></label>
             <p class="muted">Safe to run again: events already copied are skipped, and copies whose source changed are updated.</p>
-            <button id="preview-import" type="button" disabled>Preview copy</button>
+            <button id="preview-import" class="primary" type="button" disabled>Preview copy</button>
         </fieldset>
     </section>
 
     <section id="clear" role="tabpanel" aria-labelledby="tab-clear" hidden>
-        <p class="muted">Delete events that start between two dates in one calendar.</p>
-        <fieldset id="clear-fields" disabled>
+        <header class="screen-header">
+            <h2>Clear calendar</h2>
+            <p>Delete events that start between two dates in one calendar.</p>
+        </header>
+        <fieldset id="clear-fields" class="utility-form" disabled>
             <legend>Calendar to clear</legend>
-            <label>Account <select id="clear-account"></select></label>
-            <label>Calendar <select id="clear-calendar"></select></label>
-            <label>From (UTC) <input id="clear-from" type="date"></label>
-            <label>Until (UTC, exclusive, optional) <input id="clear-until" type="date"></label>
+            <div class="form-grid">
+                <label>Account <select id="clear-account"></select></label>
+                <label>Calendar <select id="clear-calendar"></select></label>
+                <label>From (UTC) <input id="clear-from" type="date"></label>
+                <label>Until (UTC, exclusive, optional) <input id="clear-until" type="date"></label>
+            </div>
             <p class="muted">Leave Until blank to cover one year from From.</p>
-            <button id="preview-clear" type="button" disabled>Preview clear</button>
+            <button id="preview-clear" class="primary" type="button" disabled>Preview clear</button>
         </fieldset>
     </section>
 
     <section id="calendar-settings" role="tabpanel" aria-labelledby="tab-calendar-settings" hidden>
-        <h2>Calendar settings</h2>
-        <p class="muted">Choose which calendars appear in Today, Agenda, and free-time results. This does not change Outlook.</p>
+        <header class="screen-header">
+            <h2>Calendar settings</h2>
+            <p>Choose which calendars appear in Today, Agenda, and free-time results. This does not change Outlook.</p>
+        </header>
+        <p id="agenda-picker-status" class="screen-status" role="status"></p>
         <form id="agenda-selection" hidden>
             <label>Microsoft account <select id="agenda-picker-account"></select></label>
-            <fieldset id="agenda-picker-fields" hidden>
+            <fieldset id="agenda-picker-fields" class="utility-form" hidden>
                 <legend>Calendars to include</legend>
                 <label><input id="agenda-include-all" type="checkbox"> Include all calendars, including new ones</label>
                 <div id="agenda-picker-calendars"></div>
-                <button type="submit">Save calendars</button>
+                <button class="primary" type="submit">Save calendars</button>
             </fieldset>
         </form>
-        <p id="agenda-picker-status" role="status"></p>
+    </section>
+    <section id="review" class="callout" aria-labelledby="review-title" hidden>
+        <h2 id="review-title"></h2>
+        <p id="summary"></p>
+        <p id="note" class="muted"></p>
+        <details>
+            <summary>Show events</summary>
+            <ul id="events" class="row-list"></ul>
+        </details>
+        <button id="confirm" type="button"></button>
     </section>
     </section>
     <section id="email" role="tabpanel" aria-labelledby="area-email" hidden>
+        <header class="screen-header">
+            <h1>Email</h1>
+            <p>Review mail that needs you and organize the Inbox for a connected mailbox.</p>
+        </header>
+        <p id="email-sync-status" class="screen-status muted" role="status" aria-live="polite"></p>
+        <p id="email-status" class="screen-status" role="status" aria-live="polite"></p>
+        <ul id="email-jobs" class="area-jobs row-list" aria-label="Email background work" hidden></ul>
         <div class="toolbar">
             <label>Mailbox <select id="email-mailbox" disabled><option value="">Loading mailboxes…</option></select></label>
-            <button id="email-sync" type="button" disabled>Sync now</button>
+            <button id="email-sync" class="primary" type="button" disabled>Sync now</button>
         </div>
-        <div id="email-setup" hidden>
-            <p class="muted">Connect a Microsoft or Google account in Accounts to use Email.</p>
-        </div>
-        <p id="email-sync-status" class="muted" role="status" aria-live="polite"></p>
-        <p id="email-status" role="status" aria-live="polite"></p>
-        <ul id="email-jobs" class="area-jobs" aria-label="Email background work" hidden></ul>
+        <p id="email-setup" class="callout" hidden>Connect a Microsoft or Google account in Accounts to use Email.</p>
         <nav role="tablist" aria-label="Email" class="subtabs">
             <button id="email-tab-clean" role="tab" type="button" aria-selected="true" aria-controls="email-clean">Clean &amp; organize</button>
             <button id="email-tab-activity" role="tab" type="button" aria-selected="false" aria-controls="email-activity" tabindex="-1">Activity</button>
             <button id="email-tab-learned" role="tab" type="button" aria-selected="false" aria-controls="email-learned" tabindex="-1">Learned</button>
         </nav>
         <section id="email-clean" role="tabpanel" aria-labelledby="email-tab-clean">
+            <header class="screen-header">
+                <h2>Clean &amp; organize</h2>
+                <p>Review suggested Inbox changes before anything is moved or deleted.</p>
+            </header>
             <section id="email-needs" aria-labelledby="email-needs-title" hidden>
-                <h2 id="email-needs-title"></h2>
+                <h3 id="email-needs-title"></h3>
                 <p class="muted">Replies, actions, verifications, and flagged or important mail. Marking something handled only updates Taylor OS, not your mailbox.</p>
-                <ul id="email-needs-list" class="messages needs"></ul>
+                <ul id="email-needs-list" class="messages row-list"></ul>
             </section>
-            <p id="email-overview"></p>
-            <p id="email-pending" hidden>
-                <span id="email-pending-text"></span>
-                <button id="email-classify" type="button">Ask Copilot to classify</button>
-            </p>
+            <p id="email-overview" class="screen-status"></p>
+            <div id="email-pending" class="callout" hidden>
+                <p id="email-pending-text"></p>
+                <button id="email-classify" class="primary" type="button">Ask Copilot to classify</button>
+            </div>
             <div id="email-groups"></div>
             <details id="email-left-alone" hidden>
                 <summary id="email-left-alone-title"></summary>
                 <p class="muted">Protected, kept, handled, and learned mail never appears in the changes above.</p>
-                <ul id="email-left-alone-list" class="messages"></ul>
+                <ul id="email-left-alone-list" class="messages row-list"></ul>
             </details>
             <div id="email-actions" class="actionbar" hidden>
                 <span id="email-selection" role="status"></span>
                 <button id="email-keep" type="button" disabled>Keep selected</button>
-                <button id="email-plan" type="button" disabled>Review changes</button>
+                <button id="email-plan" class="primary" type="button" disabled>Review changes</button>
             </div>
-            <section id="email-confirm" class="confirm" aria-labelledby="email-confirm-title" hidden>
+            <section id="email-confirm" class="callout" aria-labelledby="email-confirm-title" hidden>
                 <h2 id="email-confirm-title" tabindex="-1">Confirm changes</h2>
-                <ul id="email-confirm-list"></ul>
+                <ul id="email-confirm-list" class="row-list"></ul>
                 <p class="muted">Deleted mail goes to Outlook Deleted Items or Gmail Trash. Moving Gmail applies the chosen label and removes the message from Inbox. Suggestions you saw but didn't select count as skips; skipping similar mail in two separate reviews teaches Taylor OS to leave it alone.</p>
-                <button id="email-apply" type="button">Apply changes</button>
-                <button id="email-cancel" type="button">Cancel</button>
+                <div class="card-actions">
+                    <button id="email-apply" class="primary" type="button">Apply changes</button>
+                    <button id="email-cancel" type="button">Cancel</button>
+                </div>
             </section>
         </section>
         <section id="email-activity" role="tabpanel" aria-labelledby="email-tab-activity" hidden>
-            <ul id="email-activity-list" class="activity"></ul>
+            <header class="screen-header">
+                <h2>Activity</h2>
+                <p>See applied changes and any failures for this mailbox.</p>
+            </header>
+            <ul id="email-activity-list" class="row-list"></ul>
         </section>
         <section id="email-learned" role="tabpanel" aria-labelledby="email-tab-learned" hidden>
-            <p class="muted">Taylor OS learns to leave similar mail alone when you skip or keep it in two separate reviews. Preferences are per mailbox; a # in a pattern matches any number. Forgetting a preference doesn't change your mail.</p>
-            <p id="email-preference-status" role="status"></p>
-            <ul id="email-preference-list" class="accounts"></ul>
+            <header class="screen-header">
+                <h2>Learned</h2>
+                <p>Taylor OS learns to leave similar mail alone when you skip or keep it in two separate reviews. Preferences are per mailbox; a # in a pattern matches any number. Forgetting a preference doesn't change your mail.</p>
+            </header>
+            <p id="email-preference-status" class="screen-status" role="status"></p>
+            <ul id="email-preference-list" class="row-list preference-list"></ul>
         </section>
-    </section>
-    <p id="status" role="status" aria-live="polite"></p>
-    <div id="calendar-progress" hidden>
-        <label id="calendar-progress-label" for="calendar-progress-bar"></label>
-        <progress id="calendar-progress-bar"></progress>
-    </div>
-    <section id="review" aria-labelledby="review-title" hidden>
-        <h2 id="review-title"></h2>
-        <p id="summary"></p>
-        <p id="note" class="muted"></p>
-        <details>
-            <summary>Show events</summary>
-            <ul id="events"></ul>
-        </details>
-        <button id="confirm" type="button"></button>
     </section>
 </body>
 </html>

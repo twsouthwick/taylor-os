@@ -89,7 +89,9 @@ export function setupEmail({ byId, request, options, tabList }) {
 
     function renderSync() {
         const { sync, total } = review;
-        syncStatus.className = sync.error && !sync.running ? "error" : "muted";
+        const failed = Boolean(sync.error && !sync.running);
+        syncStatus.classList.toggle("error", failed);
+        syncStatus.classList.toggle("muted", !failed);
         syncStatus.textContent = sync.running ? `Syncing Inbox… ${plural(sync.progress?.received ?? 0, "message")} received so far.`
             : sync.error ? `Last sync failed: ${sync.error}`
                 : sync.syncedAt ? `${plural(total, "message")} in Inbox · synced ${since(sync.syncedAt)}`
@@ -97,12 +99,12 @@ export function setupEmail({ byId, request, options, tabList }) {
     }
 
     function renderGroup(group) {
-        const container = element("div", "", "group");
+        const container = element("div", "", "group card");
         const head = element("label", "", "group-head");
         const all = element("input");
         all.type = "checkbox";
-        const badge = element("span", group.action === "Move" ? `Move → ${group.destination}` : "Delete", `badge ${group.action.toLowerCase()}`);
-        head.append(all, badge, element("strong", group.rows.length.toLocaleString()), element("span", `${group.sender} — ${group.subject}`),
+        const chip = element("span", group.action === "Move" ? `Move → ${group.destination}` : "Delete", `chip ${group.action.toLowerCase()}`);
+        head.append(all, chip, element("strong", group.rows.length.toLocaleString()), element("span", `${group.sender} — ${group.subject}`),
             element("span", group.source, "muted"));
         container.append(head);
         if (group.rationale) {
@@ -164,7 +166,7 @@ export function setupEmail({ byId, request, options, tabList }) {
                 : suggested ? `${plural(suggested, "suggested change")} in ${plural(review.groups.length, "group")}. Nothing changes until you confirm.`
                     : "Nothing to clean up right now.";
         byId("email-pending").hidden = !review.pending;
-        byId("email-pending-text").textContent = `${plural(review.pending, "message")} ${review.pending === 1 ? "hasn't" : "haven't"} been classified yet. `;
+        byId("email-pending-text").textContent = `${plural(review.pending, "message")} ${review.pending === 1 ? "hasn't" : "haven't"} been classified yet.`;
 
         byId("email-groups").replaceChildren(...review.groups.map(renderGroup));
 
@@ -190,7 +192,7 @@ export function setupEmail({ byId, request, options, tabList }) {
             const item = element("li");
             item.append(element("span", row.subject, row.unread ? "unread" : ""), element("span", ` — ${row.reason} · ${row.sender} · ${date(row.receivedAt)}`, "muted"));
             if (row.kept || row.handled) {
-                const undo = element("button", row.handled ? "Undo handled" : "Undo keep");
+                const undo = element("button", row.handled ? "Undo handled" : "Undo keep", "link");
                 undo.type = "button";
                 undo.setAttribute("aria-label", `${row.handled ? "Undo handled" : "Undo keep"} for ${row.subject}`);
                 undo.onclick = () => void run(async () => {
@@ -282,8 +284,8 @@ export function setupEmail({ byId, request, options, tabList }) {
         byId("email-preference-list").replaceChildren(...preferences.map(({ pattern, label, batches }) => {
             const item = element("li");
             const text = element("span", label);
-            const state = element("span", batches >= 2 ? " Leaves similar mail alone" : " Still learning (skipped in 1 review)", "muted");
-            const forget = element("button", "Forget");
+            const state = element("span", batches >= 2 ? "Leaves similar mail alone" : "Still learning (skipped in 1 review)", "chip muted");
+            const forget = element("button", "Forget", "link");
             forget.type = "button";
             forget.setAttribute("aria-label", `Forget ${label}`);
             forget.onclick = () => void run(async () => {
@@ -292,7 +294,7 @@ export function setupEmail({ byId, request, options, tabList }) {
                 feedback.textContent = "Preference forgotten. Matching mail can be suggested again.";
                 await loadReview();
             }, feedback);
-            const wrap = element("span");
+            const wrap = element("span", "", "card-head");
             wrap.append(text, state);
             item.append(wrap, forget);
             return item;

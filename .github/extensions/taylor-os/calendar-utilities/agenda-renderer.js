@@ -100,18 +100,19 @@ export function setupAgenda({ byId, request, visible }) {
         accounts.hidden = !result.accounts.length;
         const complete = result.accounts.every((account) => account.complete && !account.error);
         if (result.accounts.length && result.accounts.every(({ noCalendarsSelected }) => noCalendarsSelected)) {
-            days.replaceChildren(text("p", "No calendars selected.", "muted"));
+            days.replaceChildren(text("p", "No calendars selected.", "empty muted"));
             return;
         }
         days.replaceChildren(...(result.accounts.length ? result.days.map(({ date, events }, index) => {
             const section = document.createElement("section");
+            section.className = "card";
             const heading = dayFormat.format(new Date(`${date}T00:00:00Z`));
             section.append(text("h3", index === 0 ? `Today · ${heading}` : heading));
             if (!events.length) {
                 section.append(text("p", complete ? "No events." : "No saved events.", "muted"));
                 return section;
             }
-            const list = document.createElement("ul");
+            const list = text("ul", "", "row-list");
             for (const event of events) {
                 const item = document.createElement("li");
                 const time = (value) => {
