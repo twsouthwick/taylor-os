@@ -41,16 +41,16 @@ test("queue keeps only the configured number of terminal items", () => {
 test("queue does not dispatch duplicate cancellation requests", async () => {
     const queue = createWorkQueue();
     const id = queue.start({ title: "Sync Inbox", kind: "email-sync" });
-    let finishCancellation;
+    const { promise, resolve } = Promise.withResolvers();
     let calls = 0;
     queue.setCancelAction(id, () => {
         calls++;
-        return new Promise((resolve) => { finishCancellation = resolve; });
+        return promise;
     });
 
     const first = queue.cancel(id);
     assert.equal(await queue.cancel(id), false);
     assert.equal(calls, 1);
-    finishCancellation(true);
+    resolve(true);
     assert.equal(await first, true);
 });

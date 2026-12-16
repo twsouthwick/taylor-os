@@ -37,7 +37,6 @@ test("canvas dashboard reads session activity and cancels work through the share
     const workQueue = createWorkQueue();
     const server = await startServer({
         store,
-        mail: { mailboxes: async () => [] },
         workQueue,
         initialView: "dashboard",
     });
@@ -71,9 +70,9 @@ function fakeGraph(/** @type {Array<Record<string, unknown>>} */ ...pages) {
     const calls = [];
     return {
         calls,
-        /** @param {unknown} _account @param {string} path @param {{headers?: Record<string, string>}} [options] */
+        /** @param {unknown} _account @param {string} path @param {RequestInit} [options] */
         graph: async (_account, path, options) => {
-            calls.push({ path, prefer: options?.headers?.Prefer ?? "" });
+            calls.push({ path, prefer: new Headers(options?.headers).get("prefer") ?? "" });
             const page = pages.shift();
             if (!page) throw new Error("Unexpected Graph request");
             return page;
@@ -101,7 +100,7 @@ test("Inbox mirror syncs with delta, applies local rules and protections, and dr
         },
         { value: [{ id: "usps", "@removed": { reason: "deleted" } }], "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=two" },
     );
-    const mail = createMail({ store, graph: /** @type {any} */ (graph), mailboxes, mapFolders: async () => [] });
+    const mail = createMail({ store, graph, mailboxes, mapFolders: async () => [] });
 
     await mail.syncNow("home");
     assert.match(calls[0].path, /^\/me\/mailFolders\/inbox\/messages\/delta\?\$select=.*body/);
@@ -151,7 +150,7 @@ test("applying confirmed changes removes them locally, and repeated skips across
         executed.push(steps);
         return steps.map(({ ref, id }) => ({ ref, status: id === "receipt" ? "failed" : "success", error: id === "receipt" ? "Access denied" : null, resolvedMessageId: null }));
     };
-    const options = { graph: /** @type {any} */ (graph), mailboxes, execute: /** @type {any} */ (execute), mapFolders: async () => [{ path: "Receipts", id: "folder-receipts", displayName: "Receipts" }] };
+    const options = { graph, mailboxes, execute, mapFolders: async () => [{ path: "Receipts", id: "folder-receipts" }] };
     let mail = createMail({ store, ...options });
     await mail.syncNow("home");
 
@@ -210,6 +209,41 @@ test("applying confirmed changes removes them locally, and repeated skips across
     assert.ok((await mail.review("home")).groups.some(({ rows }) => rows.some(({ subject }) => subject === "Delivery 1")));
 });
 
+test("Inbox apply rejects newly kept mail, changed destinations, and expired confirmations before writing", async (t) => {
+    const store = testStore();
+    t.after(() => store.close());
+    const { graph } = fakeGraph({ value: ["kept", "moved", "expired"].map((id) => inboxMessage(id, "shop@example.test", `Review ${id}`)) });
+    let time = Date.now();
+    const execute = t.mock.fn(async () => []);
+    const mail = createMail({
+        store, graph, mailboxes, execute, now: () => new Date(time),
+        mapFolders: async () => [{ path: "Archive", id: "original" }],
+    });
+    await mail.syncNow("home");
+    const { messages: [kept, moved, expired] } = await mail.pending("home", 50);
+    await mail.suggest("home", [
+        { ref: kept.ref, action: "Delete", rationale: "Old" },
+        { ref: moved.ref, action: "Move", destination: "Archive", rationale: "Archive it" },
+        { ref: expired.ref, action: "Delete", rationale: "Old" },
+    ]);
+    const keepPlan = await mail.plan("home", [kept.ref], []);
+    const movePlan = await mail.plan("home", [moved.ref], []);
+    const expiringPlan = await mail.plan("home", [expired.ref], []);
+
+    await mail.keep("home", [kept.ref]);
+    await assert.rejects(mail.apply(keepPlan.planId), /selected messages changed/);
+    await store.saveMailSync("acct", {
+        folders: [{ path: "Archive", id: "replacement" }],
+        deltaLink: null, syncedAt: new Date(time).toISOString(), error: null,
+    });
+    await assert.rejects(mail.apply(movePlan.planId), /selected messages changed/);
+
+    time += 15 * 60 * 1000;
+    await assert.rejects(mail.apply(expiringPlan.planId), /confirmation expired/);
+    assert.equal(execute.mock.callCount(), 0);
+    assert.equal((await mail.review("home")).total, 3);
+});
+
 test("canceling an Inbox apply aborts its current batch and retains unresolved messages", async (t) => {
     const store = testStore();
     t.after(() => store.close());
@@ -217,11 +251,10 @@ test("canceling an Inbox apply aborts its current batch and retains unresolved m
         value: [inboxMessage("shop", "shop@example.test", "Delivery update")],
         "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=one",
     });
-    let markStarted;
-    const started = new Promise((resolve) => { markStarted = resolve; });
+    const { promise: started, resolve: markStarted } = Promise.withResolvers();
     /** @param {unknown} _account @param {Array<{ref: string}>} steps @param {AbortSignal} signal */
     const execute = async (_account, steps, signal) => {
-        markStarted();
+        markStarted(undefined);
         return new Promise((resolve) => {
             signal.addEventListener("abort", () => resolve(steps.map(({ ref }) => ({
                 ref, status: "unresolved", error: "The in-flight batch was stopped.", resolvedMessageId: null,
@@ -230,10 +263,10 @@ test("canceling an Inbox apply aborts its current batch and retains unresolved m
     };
     const mail = createMail({
         store,
-        graph: /** @type {any} */ (graph),
+        graph,
         mailboxes,
         mapFolders: async () => [{ path: "Archive", id: "archive" }],
-        execute: /** @type {any} */ (execute),
+        execute,
     });
     await mail.syncNow("home");
     const { messages } = await mail.pending("home", 50);
@@ -252,11 +285,12 @@ test("canceling an Inbox apply aborts its current batch and retains unresolved m
 test("canceling an Inbox sync aborts the request without recording a sync failure", async (t) => {
     const store = testStore();
     t.after(() => store.close());
-    let markStarted;
-    const started = new Promise((resolve) => { markStarted = resolve; });
-    const graph = async (_account, _path, { signal }) => new Promise((_resolve, reject) => {
-        markStarted();
-        signal.addEventListener("abort", () => reject(new Error("Sync was aborted.")), { once: true });
+    const { promise: started, resolve: markStarted } = Promise.withResolvers();
+    /** @param {unknown} _account @param {string} _path @param {RequestInit} [options] */
+    const graph = async (_account, _path, options) => new Promise((_resolve, reject) => {
+        assert.ok(options?.signal);
+        markStarted(undefined);
+        options.signal.addEventListener("abort", () => reject(new Error("Sync was aborted.")), { once: true });
     });
     const mail = createMail({ store, graph, mailboxes, mapFolders: async () => [] });
 
@@ -358,6 +392,62 @@ test("Email discovers the Accounts connections and syncs through their own Graph
         mailboxes: [{ id: "second", label: "Second Calendar" }],
     });
     await assert.rejects(mail.syncNow("acct"), /Choose a connected Taylor OS account/);
+});
+
+test("removing and reconnecting a Calendar account invalidates other panels' cached credentials and previews", async (t) => {
+    const store = testStore();
+    const account = { id: "account", label: "Calendar", clientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" };
+    await store.saveAccount({ ...account, refreshToken: "original" });
+    const first = await startServer({ store });
+    const second = await startServer({ store });
+    t.after(() => { first.close(); second.close(); store.close(); });
+    const localFetch = globalThis.fetch;
+    /** @type {string[]} */
+    const graphTokens = [];
+    let deletes = 0;
+    t.mock.method(globalThis, "fetch", async (/** @type {string | URL} */ input, /** @type {RequestInit} */ init) => {
+        const url = new URL(input);
+        if (url.hostname === "127.0.0.1") return localFetch(input, init);
+        if (url.hostname === "login.microsoftonline.com") {
+            return Response.json({ access_token: new URLSearchParams(String(init.body)).get("refresh_token"), expires_in: 3600 });
+        }
+        assert.equal(url.origin, "https://graph.microsoft.com");
+        graphTokens.push(new Headers(init.headers).get("authorization") ?? "");
+        if (url.pathname === "/v1.0/me/calendars") return Response.json({ value: [{ id: "calendar", canEdit: true }] });
+        if (url.pathname === "/v1.0/me/calendars/calendar/calendarView") return Response.json({ value: [{
+            id: "appointment", subject: "Appointment",
+            start: { dateTime: "2026-03-10T12:00:00", timeZone: "UTC" },
+            end: { dateTime: "2026-03-10T13:00:00", timeZone: "UTC" }, attendees: [],
+        }] });
+        assert.equal(init.method, "DELETE");
+        deletes++;
+        return new Response(null, { status: 204 });
+    });
+    /** @param {string} base @param {string} path @param {object} body */
+    const post = (base, path, body) => fetch(new URL(path, base), {
+        method: "POST",
+        headers: { Origin: new URL(base).origin, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+    });
+    const selection = { destinationId: account.id, destinationCalendarId: "calendar", from: "2026-03-10", until: "2026-03-11" };
+    assert.equal((await post(first.url, "calendars", { accountId: account.id })).status, 200);
+    const { id } = await (await post(first.url, "preview-clear", selection)).json();
+    assert.ok(id);
+
+    assert.equal((await post(second.url, "remove-account", { accountId: account.id })).status, 200);
+    assert.equal(first.status().connectedAccounts, 0);
+    assert.equal((await post(first.url, "calendars", { accountId: account.id })).status, 400);
+    assert.deepEqual(graphTokens, ["Bearer original", "Bearer original"]);
+
+    await store.saveAccount({ ...account, refreshToken: "replacement" });
+    const stale = await post(first.url, "clear", { previewId: id });
+    assert.equal(stale.status, 400);
+    assert.match((await stale.json()).error, /removed or reconnected/);
+    assert.equal(deletes, 0);
+    assert.equal((await post(first.url, "calendars", { accountId: account.id })).status, 200);
+    const fresh = await (await post(first.url, "preview-clear", selection)).json();
+    assert.deepEqual(await (await post(first.url, "clear", { previewId: fresh.id })).json(), { completed: 1 });
+    assert.deepEqual(graphTokens.slice(2), ["Bearer replacement", "Bearer replacement", "Bearer replacement"]);
 });
 
 test("calendar import and clear preserve ownership, reconcile series, and stop between requests", { timeout: 15000 }, async (t) => {

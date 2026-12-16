@@ -28,16 +28,20 @@ const MAIL_SECURITY_NOTICE =
 const MAX_RESULTS = 50;
 const MAX_BATCH_ITEMS = 100;
 const WORKIQ_ALIAS = "workiq";
-/** @type {any} */
+/** @typedef {Awaited<ReturnType<typeof listConnectedMailboxes>>[number]} ConnectedMailbox */
+/** @typedef {import("./email-provider.mjs").PersonalAccount} PersonalAccount */
+/** @type {({provider: "workiq", alias: string, label?: never} | {provider: "personal", alias: string, id: string, label: string})|null} */
 let selectedMailbox = null;
 const pagination = createCursorCodec();
 
 /** @typedef {import("@microsoft/copilot-sdk/extension").JoinedSession["log"]} Log */
 
+/** @param {unknown} value */
 function success(value) {
     return JSON.stringify(value, null, 2);
 }
 
+/** @param {unknown} error */
 function failure(error) {
     return {
         textResultForLlm: error instanceof Error ? error.message : String(error),
@@ -45,6 +49,7 @@ function failure(error) {
     };
 }
 
+/** @param {(mailbox: string, account: ConnectedMailbox) => Promise<string>} handler */
 async function withSelectedMailbox(handler) {
     if (!selectedMailbox) {
         return failure(
@@ -57,15 +62,7 @@ async function withSelectedMailbox(handler) {
         );
     }
     try {
-        const account = (await listConnectedMailboxes()).find(
-            (candidate) => candidate.alias === selectedMailbox.alias,
-        );
-        if (!account || account.id !== selectedMailbox.id) {
-            selectedMailbox = null;
-            throw new Error(
-                "The selected mailbox registration changed. Run /mailbox use <alias> again.",
-            );
-        }
+        const account = await requireSelectedAccount();
         return await handler(account.alias, account);
     } catch (error) {
         return failure(error);
@@ -81,10 +78,10 @@ async function requireSelectedAccount() {
             "The WorkIQ mailbox is selected. Prepared personal-mail operations cannot run against it.",
         );
     }
-    const account = (await listConnectedMailboxes()).find(
-        (candidate) => candidate.alias === selectedMailbox.alias,
-    );
-    if (!account || account.id !== selectedMailbox.id) {
+    const accounts = await listConnectedMailboxes();
+    const current = selectedMailbox;
+    const account = accounts.find((candidate) => candidate.alias === current?.alias);
+    if (!account || current?.provider !== "personal" || account.id !== current.id) {
         selectedMailbox = null;
         throw new Error(
             "The selected mailbox registration changed. Run /mailbox use <alias> again.",
@@ -149,7 +146,7 @@ async function resolveActiveMailbox(aliasValue = null) {
     if (aliasValue !== null && aliasValue !== undefined) {
         return resolveMailboxByAlias(aliasValue);
     }
-    const current = /** @type {any} */ (selectedMailbox);
+    const current = selectedMailbox;
     if (!current) {
         throw new Error("Select a mailbox with /mailbox use <alias> first.");
     }
@@ -177,6 +174,7 @@ const manifestStore = createManifestStore({
     keyProvider: loadManifestKey,
 });
 
+/** @param {unknown} value */
 function boundedTop(value) {
     const top = Number(value ?? 20);
     if (!Number.isInteger(top) || top < 1 || top > MAX_RESULTS) {
@@ -185,6 +183,7 @@ function boundedTop(value) {
     return top;
 }
 
+/** @param {unknown} value */
 function messageIds(value) {
     if (!Array.isArray(value)) {
         throw new Error("messageIds must be an array.");
@@ -198,6 +197,7 @@ function messageIds(value) {
     return ids;
 }
 
+/** @param {PersonalAccount} account @param {string[]} ids */
 async function previewMessages(account, ids) {
     const previews = [];
     for (const group of chunks(ids)) {
@@ -211,7 +211,7 @@ async function previewMessages(account, ids) {
         );
         for (const response of responses) {
             if (response.status >= 200 && response.status < 300) {
-                previews.push(messageSummary(response.body));
+                previews.push(messageSummary(/** @type {import("./graph.mjs").GraphMessage} */ (response.body)));
             } else {
                 const originalId = group[Number(response.id)];
                 previews.push({
@@ -224,6 +224,11 @@ async function previewMessages(account, ids) {
     return previews;
 }
 
+/**
+ * @param {PersonalAccount} account
+ * @param {import("./operations.mjs").MessageBatchAction} action
+ * @param {import("./operations.mjs").MessageBatchPayload} payload
+ */
 async function executeMessageBatch(account, action, payload) {
     const results = [];
     for (const group of chunks(payload.messageIds)) {
@@ -299,19 +304,21 @@ async function executeMessageBatch(account, action, payload) {
     };
 }
 
+/** @param {import("./operations.mjs").PreparedOperation} operation */
 async function executeOperation(operation) {
     const account = {
         alias: operation.mailboxAlias,
         id: operation.accountId,
     };
-    if (["move", "delete", "permanent-delete"].includes(operation.action)) {
+    const { action } = operation;
+    if (action === "move" || action === "delete" || action === "permanent-delete") {
         return executeMessageBatch(
             account,
             operation.action,
             operation.payload,
         );
     }
-    if (operation.action === "delete-folder") {
+    if (action === "delete-folder") {
         try {
             await graphRequest(
                 account,
@@ -334,7 +341,7 @@ async function executeOperation(operation) {
             };
         }
     }
-    throw new Error(`Unsupported operation: ${operation.action}`);
+    throw new Error(`Unsupported operation: ${action}`);
 }
 
 async function listMailboxes() {
@@ -408,6 +415,7 @@ function currentMailbox() {
           };
 }
 
+/** @param {string} operationId */
 async function confirmOperation(operationId) {
     const account = await requireSelectedAccount();
     const operation = beginOperation(operationId, account);
@@ -968,7 +976,7 @@ export const mailTools = [
                 });
             }),
     },
-    ...[
+    .../** @type {const} */ ([
         {
             name: "personal_mail_move_batch_prepare",
             action: "move",
@@ -990,7 +998,7 @@ export const mailTools = [
                 "Prepare permanently deleting up to 100 messages from the selected mailbox. The user must confirm with /mail confirm.",
             destination: false,
         },
-    ].map(/** @returns {import("@microsoft/copilot-sdk").Tool<any>} */ ({ name, action, description, destination }) => ({
+    ]).map(/** @returns {import("@microsoft/copilot-sdk").Tool<any>} */ ({ name, action, description, destination }) => ({
         name,
         description,
         defer: "never",

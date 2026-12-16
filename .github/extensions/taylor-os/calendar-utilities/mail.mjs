@@ -19,6 +19,10 @@ const PLAN_LIFETIME_MS = 15 * 60 * 1000;
 /** @typedef {import("./store.mjs").MailMessage} MailMessage */
 /** @typedef {{action: "Move" | "Delete" | "Keep", destination: string | null, rationale: string, source: "rule" | "copilot",
  * protection: string, priority: string, attention: string}} Suggestion */
+/** @typedef {{ref: number, messageId: string, subject: string, action: "Move" | "Delete", destination: string | null, destinationId: string | null}} CleanupStep */
+/** @typedef {(completed: number, total: number) => void} ApplyProgress */
+/** @typedef {(account: Mailbox, steps: Parameters<typeof executeMessageSteps>[1], signal: AbortSignal, onProgress?: ApplyProgress) => ReturnType<typeof executeMessageSteps>} ExecuteCleanup */
+/** @typedef {(account: Mailbox, signal: AbortSignal) => Promise<Array<{path: string, id: string}>>} LoadFolders */
 
 /** @param {string} value */
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -97,8 +101,8 @@ function leftAloneReason(m, learned) {
 }
 
 /**
- * @param {{store: Store, accounts?: ReturnType<typeof createMailboxAccounts>, graph?: (account: Mailbox, path: string, options?: RequestInit) => Promise<any>, execute?: typeof executeMessageSteps,
- * mapFolders?: typeof mapFoldersRecursively, mailboxes?: () => Promise<Mailbox[]>, now?: () => Date}} options
+ * @param {{store: Store, accounts?: ReturnType<typeof createMailboxAccounts>, graph?: (account: Mailbox, path: string, options?: RequestInit) => Promise<any>,
+ * execute?: ExecuteCleanup, mapFolders?: LoadFolders, mailboxes?: () => Promise<Mailbox[]>, now?: () => Date}} options
  */
 export function createMail({
     store,
@@ -116,7 +120,7 @@ export function createMail({
     const executeSteps = execute ?? ((account, steps, signal, onProgress) => executeMessageSteps(account, steps, request, signal, onProgress));
     /** @type {Map<string, {progress: {received: number, removed: number, startedAt: string}, done: Promise<void>, controller: AbortController}>} */
     const syncing = new Map();
-    /** @type {Map<string, {alias: string, accountId: string, createdAt: number, steps: Array<{ref: number, messageId: string, subject: string, action: "Move" | "Delete", destination: string | null, destinationId: string | null}>, skipped: MailMessage[]}>} */
+    /** @type {Map<string, {alias: string, accountId: string, expiresAt: number, steps: CleanupStep[], skipped: MailMessage[]}>} */
     const plans = new Map();
     let applying = false;
     /** @type {{planId: string, controller: AbortController} | null} */
@@ -222,6 +226,26 @@ export function createMail({
             }
         }
         return { state, messages, groups: [...groups.values()].sort((a, b) => b.messages.length - a.messages.length), leftAlone, pending };
+    }
+
+    /** @param {Mailbox} account */
+    async function selectableChanges(account) {
+        const { state, groups } = await analyze(account);
+        const selectable = new Map(groups.flatMap((group) => group.messages.map((m) => /** @type {const} */ ([m.ref, { m, group }]))));
+        const folders = new Map((state?.folders ?? []).map(({ path, id }) => [path.toLowerCase(), id]));
+        return {
+            selectable,
+            /** @param {number} ref @returns {CleanupStep} */
+            step(ref) {
+                const item = selectable.get(ref);
+                if (!item) throw new Error("Some selected messages changed. Refresh the review and try again.");
+                const { m, group: { action, destination } } = item;
+                if (action !== "Move" && action !== "Delete") throw new Error("A selected message no longer has a cleanup action. Review the changes again.");
+                const destinationId = action === "Move" && destination ? folders.get(destination.toLowerCase()) ?? null : null;
+                if (action === "Move" && !destinationId) throw new Error(`The folder "${destination}" was not found. Sync again or choose other messages.`);
+                return { ref, messageId: m.messageId, subject: m.content.subject, action, destination: action === "Move" ? destination : null, destinationId };
+            },
+        };
     }
 
     /** @param {unknown} refs */
@@ -347,22 +371,13 @@ export function createMail({
             const account = await mailbox(alias);
             const selected = new Set(refList(refs));
             const seen = new Set(Array.isArray(reviewed) ? reviewed : []);
-            const { state, groups } = await analyze(account);
-            const selectable = new Map(groups.flatMap((group) => group.messages.map((m) => /** @type {const} */ ([m.ref, { m, group }]))));
-            if ([...selected].some((ref) => !selectable.has(ref))) throw new Error("Some selected messages changed. Refresh the review and try again.");
-            const folders = new Map((state?.folders ?? []).map(({ path, id }) => [path.toLowerCase(), id]));
-            const steps = [...selected].map((ref) => {
-                const { m, group } = /** @type {{m: MailMessage, group: {action: string, destination: string | null}}} */ (selectable.get(ref));
-                const action = /** @type {"Move" | "Delete"} */ (group.action);
-                const destinationId = action === "Move" ? folders.get(String(group.destination).toLowerCase()) ?? null : null;
-                if (action === "Move" && !destinationId) throw new Error(`The folder "${group.destination}" was not found. Sync again or choose other messages.`);
-                return { ref, messageId: m.messageId, subject: m.content.subject, action, destination: action === "Move" ? group.destination : null, destinationId };
-            });
+            const { selectable, step } = await selectableChanges(account);
+            const steps = [...selected].map(step);
             const skipped = [...selectable.values()].filter(({ m }) => !selected.has(m.ref) && seen.has(m.ref)).map(({ m }) => m);
-            const cutoff = Date.now() - PLAN_LIFETIME_MS;
-            for (const [id, plan] of plans) if (plan.createdAt < cutoff) plans.delete(id);
+            const time = now().getTime();
+            for (const [id, plan] of plans) if (plan.expiresAt <= time) plans.delete(id);
             const planId = randomUUID();
-            plans.set(planId, { alias: account.alias, accountId: account.id, createdAt: Date.now(), steps, skipped });
+            plans.set(planId, { alias: account.alias, accountId: account.id, expiresAt: time + PLAN_LIFETIME_MS, steps, skipped });
             /** @type {Map<string, number>} */
             const moves = new Map();
             for (const step of steps) if (step.destination) moves.set(step.destination, (moves.get(step.destination) ?? 0) + 1);
@@ -374,18 +389,32 @@ export function createMail({
             };
         },
 
-        /** Applies a confirmed plan. Messages that leave the Inbox are removed from the local database. @param {unknown} planId */
+        /**
+         * Applies a confirmed plan. Messages that leave the Inbox are removed from the local database.
+         * @param {unknown} planId @param {{onProgress?: ApplyProgress}} [options]
+         */
         async apply(planId, { onProgress } = {}) {
-            const plan = typeof planId === "string" ? plans.get(planId) : undefined;
+            if (typeof planId !== "string") throw new Error("This confirmation expired. Review the changes again.");
+            const plan = plans.get(planId);
             if (!plan) throw new Error("This confirmation expired. Review the changes again.");
             if (applying) throw new Error("Wait for the current changes to finish.");
-            plans.delete(/** @type {string} */ (planId));
+            plans.delete(planId);
             applying = true;
             const controller = new AbortController();
-            activeApply = { planId: /** @type {string} */ (planId), controller };
+            activeApply = { planId, controller };
             try {
+                if (plan.expiresAt <= now().getTime()) throw new Error("This confirmation expired. Review the changes again.");
                 const account = await mailbox(plan.alias);
                 if (account.id !== plan.accountId) throw new Error("The mailbox changed. Review the changes again.");
+                const { step } = await selectableChanges(account);
+                for (const approved of plan.steps) {
+                    const current = step(approved.ref);
+                    if (current.messageId !== approved.messageId || current.subject !== approved.subject || current.action !== approved.action
+                        || current.destination !== approved.destination || current.destinationId !== approved.destinationId) {
+                        throw new Error("Some selected messages changed. Refresh the review and try again.");
+                    }
+                }
+                if (plan.expiresAt <= now().getTime()) throw new Error("This confirmation expired. Review the changes again.");
                 const outcomes = await executeSteps(
                     account,
                     plan.steps.map(({ ref, messageId, action, destinationId }) => ({ ref: String(ref), id: messageId, action, destinationId })),
@@ -398,7 +427,7 @@ export function createMail({
                 const failures = plan.steps.filter(({ ref }) => byRef.get(String(ref))?.status !== "success").map(({ ref, subject }) => ({
                     subject, error: byRef.get(String(ref))?.error ?? "No result was reported.",
                 }));
-                const learned = await recordSkips(account, plan.skipped, /** @type {string} */ (planId));
+                const learned = await recordSkips(account, plan.skipped, planId);
                 const summary = {
                     moved: succeeded.filter(({ action }) => action === "Move").length,
                     deleted: succeeded.filter(({ action }) => action === "Delete").length,
@@ -407,7 +436,7 @@ export function createMail({
                     learned,
                     stopped: controller.signal.aborted,
                 };
-                await store.addMailOperation(account.id, /** @type {string} */ (planId), summary);
+                await store.addMailOperation(account.id, planId, summary);
                 // Reconcile anything with an unknown outcome; delta reports messages that left the Inbox.
                 if (failures.length) void startSync(account);
                 return summary;

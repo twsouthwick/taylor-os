@@ -7,3 +7,9 @@ Open **Taylor OS** in Copilot to connect Microsoft accounts and use them for Cal
 - [Mail tools and workflows](personal-mail/README.md)
 
 The extension keeps using the existing Taylor OS database and mail workflow storage. If you have an older Calendar-only connection, reconnect it in **Accounts** to grant Email access.
+
+## Extension layout
+
+`extension.mjs` registers the canvas, chat tools, commands, and workflows with Copilot. The canvas owns its loopback server and preview state per panel. Calendar panels share an account service backed by `tayos.db`, and all panels share the session's activity queue and Inbox mirror. `personal-mail/` owns the direct mailbox commands and approval-based bulk workflows; those workflows keep their checkpoints in a separate encrypted manifest store.
+
+See the [development commands](personal-mail/README.md#development) for testing and type checking.

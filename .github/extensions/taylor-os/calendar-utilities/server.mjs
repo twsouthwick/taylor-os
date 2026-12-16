@@ -2,22 +2,22 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { requestAnyAccountDeviceCode, waitForDeviceToken, postForm } from "../personal-mail/device-auth.mjs";
+import { requestAnyAccountDeviceCode, waitForDeviceToken } from "../personal-mail/device-auth.mjs";
 import { loadLegacyClientId } from "../personal-mail/storage.mjs";
 import { clientIdPattern } from "./store.mjs";
 import { applySeries, calendars, createEvent, deleteEvent, graph, previewClear, previewCopy, removeCopy, seriesSummary, summary, updateEvent } from "./calendar.mjs";
 import { createMail } from "./mail.mjs";
-import { calendarScopes, connectionScopes, hasPermission } from "./accounts.mjs";
+import { connectionScopes, createCalendarAccounts, hasPermission } from "./accounts.mjs";
 
 const maxRequestBytes = 8192;
-const refreshMarginMs = 5 * 60 * 1000;
+export const canvasViews = ["dashboard", "accounts", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"];
 
-/** @typedef {import("./calendar.mjs").Account} Account */
-/** @typedef {import("./store.mjs").StoredAccount & {accessToken: string, expiresAt: number, error: string}} Session */
+/** @typedef {import("./accounts.mjs").CalendarSession} CalendarSession */
+/** @typedef {import("./store.mjs").StoredConnection} StoredConnection */
 /** @typedef {import("./calendar.mjs").Choice} Choice */
 /** @typedef {Awaited<ReturnType<typeof calendars>>} Calendars */
-/** @typedef {{kind: "copy", id: string, destination: Account, calendar: Choice, plan: import("./calendar.mjs").CopyPlan}} CopyPreview */
-/** @typedef {{kind: "clear", id: string, destination: Account, calendar: Choice, events: Awaited<ReturnType<typeof previewClear>>["events"]}} ClearPreview */
+/** @typedef {{kind: "copy", id: string, source: CalendarSession, destination: CalendarSession, calendar: Choice, plan: import("./calendar.mjs").CopyPlan}} CopyPreview */
+/** @typedef {{kind: "clear", id: string, destination: CalendarSession, events: Awaited<ReturnType<typeof previewClear>>["events"]}} ClearPreview */
 /** @typedef {CopyPreview | ClearPreview} Preview */
 
 /** @param {unknown} error */
@@ -42,6 +42,7 @@ async function readInput(req, limit = maxRequestBytes) {
 /**
  * @param {{
  *   store: import("./store.mjs").Store,
+ *   calendarAccounts?: ReturnType<typeof createCalendarAccounts>,
  *   mail?: import("./mail.mjs").Mail,
  *   initialView?: string,
  *   workQueue?: ReturnType<import("../work-queue.mjs").createWorkQueue>,
@@ -50,6 +51,7 @@ async function readInput(req, limit = maxRequestBytes) {
  */
 export async function startServer({
     store,
+    calendarAccounts = createCalendarAccounts(store),
     mail = createMail({ store }),
     initialView = "calendar-import",
     workQueue,
@@ -63,9 +65,7 @@ export async function startServer({
     const key = randomBytes(24).toString("base64url");
     const root = `/${key}/`;
     const lifetime = new AbortController();
-    /** @type {Map<string, Session>} */
-    const accounts = new Map(store.listAccounts().map((account) => [account.id, { ...account, accessToken: "", expiresAt: 0, error: "" }]));
-    /** @type {Map<string, Calendars>} */
+    /** @type {Map<string, {connectionId: string, choices: Calendars}>} */
     const accountCalendars = new Map();
     /** @type {Preview | null} */
     let preview = null;
@@ -78,9 +78,7 @@ export async function startServer({
     /** @type {{id: string, stopping: boolean, completed: number} | null} */
     let activeWrite = null;
     let stoppedPreview = "";
-    let view = ["dashboard", "accounts", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"].includes(initialView)
-        ? initialView
-        : "calendar-import";
+    let view = canvasViews.includes(initialView) ? initialView : "calendar-import";
     let origin = "";
     let host = "";
     /** @type {Set<import("node:http").ServerResponse>} */
@@ -92,8 +90,8 @@ export async function startServer({
     });
     const getClientId = () => store.getOrSeedClientId(loadLegacyClientId);
 
-    /** @param {string} id */
-    function beginWrite(id) {
+    /** @param {string} id @param {CalendarSession[]} connections */
+    function beginWrite(id, connections) {
         const operation = { id, stopping: stoppedPreview === id, completed: 0 };
         activeWrite = operation;
         stoppedPreview = "";
@@ -106,11 +104,13 @@ export async function startServer({
             completed: () => operation.completed,
             beforeRequest() {
                 if (operation.stopping) throw stopped;
+                for (const connection of connections) calendarAccounts.assertCurrent(connection);
             },
         };
     }
     const stopped = new Error("Stopped at your request.");
 
+    /** @param {string} alias @param {string} workItemId */
     async function monitorInboxSync(alias, workItemId) {
         try {
             while (true) {
@@ -142,40 +142,18 @@ export async function startServer({
     }
 
     /**
-     * Returns the account with a current access token, using the saved refresh token when needed.
+     * @param {CalendarSession} account
      * @param {unknown} id
-     * @returns {Promise<Account>}
+     * @param {boolean} [writable]
      */
-    async function ready(id) {
-        const session = typeof id === "string" ? accounts.get(id) : undefined;
-        if (!session) throw new Error("Select a connected Microsoft account.");
-        if (session.accessToken && session.expiresAt - refreshMarginMs > Date.now()) return session;
-        const credential = await store.loadAccountCredential(session.id);
-        if (!credential) throw new Error(`Reconnect ${session.label} on the Accounts tab.`);
-        const { response, body } = await postForm(`${session.authority}/token`, {
-            grant_type: "refresh_token",
-            client_id: session.clientId,
-            refresh_token: credential.refreshToken,
-            scope: calendarScopes.join(" "),
-        }, lifetime.signal);
-        if (!response.ok || !body.access_token) {
-            session.error = "Sign-in expired. Reconnect this account.";
-            throw new Error(`${session.label} needs to be reconnected on the Accounts tab: ${body.error_description ?? body.error ?? "token refresh failed"}`);
-        }
-        if (!await store.rotateAccountCredential(session.id, credential, body.refresh_token)) {
-            throw new Error("The account changed during sign-in. Try again with the current connection.");
-        }
-        Object.assign(session, { accessToken: body.access_token, expiresAt: expiry(body), error: "" });
-        return session;
+    function selectedCalendar(account, id, writable = false) {
+        const cached = accountCalendars.get(account.id);
+        if (cached?.connectionId !== account.connectionId) return undefined;
+        return cached.choices.find((item) => item.id === id && (!writable || item.canEdit));
     }
 
-    /** @param {{expires_in?: unknown}} body */
-    function expiry(body) {
-        return Date.now() + Math.max(60, Number(body.expires_in) || 3600) * 1000;
-    }
-
-    /** @param {string} clientId @param {string} [expectedId] */
-    async function connect(clientId, expectedId) {
+    /** @param {string} clientId @param {StoredConnection} [expected] */
+    async function connect(clientId, expected) {
         const controller = new AbortController();
         signIn = controller;
         const signal = AbortSignal.any([controller.signal, lifetime.signal]);
@@ -194,11 +172,9 @@ export async function startServer({
             }
             const user = await graph(token.access_token, "/v1.0/me?$select=id,displayName,mail,userPrincipalName", { signal });
             if (!user?.id) throw new Error("Microsoft did not identify the signed-in account.");
-            if (expectedId && expectedId !== user.id) throw new Error("That is a different Microsoft account. Reconnect using the original account.");
+            if (expected && expected.id !== user.id) throw new Error("That is a different Microsoft account. Reconnect using the original account.");
             const label = `${user.displayName || "Microsoft account"} (${user.mail || user.userPrincipalName || user.id})`;
-            const session = { id: user.id, label, clientId, authority, accessToken: token.access_token, expiresAt: expiry(token), error: "" };
-            await store.saveAccount({ ...session, refreshToken: token.refresh_token });
-            accounts.set(user.id, session);
+            await calendarAccounts.save({ id: user.id, label, clientId, authority }, token, expected?.connectionId);
             accountCalendars.delete(user.id);
             preview = null;
         } catch (error) {
@@ -241,7 +217,7 @@ export async function startServer({
         try {
             if (req.method === "GET" && path === "state") {
                 json({
-                    accounts: Array.from(accounts.values(), ({ id, label, error }) => ({ id, label, error })),
+                    accounts: calendarAccounts.list(),
                     signIn: Boolean(signIn), device, signInError,
                 });
                 return;
@@ -380,34 +356,36 @@ export async function startServer({
                 store.setSetting("client-id", clientId);
                 json({ clientId });
             } else if (path === "connect") {
-                const account = typeof input.accountId === "string" ? accounts.get(input.accountId) : undefined;
+                const account = calendarAccounts.get(input.accountId);
                 if (input.accountId !== undefined && !account) throw new Error("Choose a saved Microsoft account to reconnect.");
                 const clientId = store.getSetting("client-id") ?? account?.clientId;
                 if (!clientId || !clientIdPattern.test(clientId)) throw new Error("Save a Microsoft application client ID on the Accounts tab before connecting.");
-                void connect(clientId, account?.id);
+                void connect(clientId, account);
                 json({});
             } else if (path === "remove-account") {
-                if (typeof input.accountId !== "string" || !accounts.has(input.accountId)) throw new Error("Choose a saved account to remove.");
-                store.removeAccount(input.accountId);
-                accounts.delete(input.accountId);
+                if (typeof input.accountId !== "string" || !calendarAccounts.get(input.accountId)) throw new Error("Choose a saved account to remove.");
+                calendarAccounts.remove(input.accountId);
                 accountCalendars.delete(input.accountId);
                 preview = null;
                 json({});
             } else if (path === "calendars") {
-                const account = await ready(input.accountId);
+                const account = await calendarAccounts.ready(input.accountId, signal);
                 const choices = await calendars(account, signal);
-                accountCalendars.set(account.id, choices);
+                calendarAccounts.assertCurrent(account);
+                accountCalendars.set(account.id, { connectionId: account.connectionId, choices });
                 json({ calendars: choices });
             } else if (path === "preview") {
                 preview = null;
-                const source = await ready(input.sourceId);
-                const destination = await ready(input.destinationId);
-                const fromCalendar = accountCalendars.get(source.id)?.find((item) => item.id === input.sourceCalendarId);
-                const toCalendar = accountCalendars.get(destination.id)?.find((item) => item.id === input.destinationCalendarId && item.canEdit);
+                const source = await calendarAccounts.ready(input.sourceId, signal);
+                const destination = await calendarAccounts.ready(input.destinationId, signal);
+                const fromCalendar = selectedCalendar(source, input.sourceCalendarId);
+                const toCalendar = selectedCalendar(destination, input.destinationCalendarId, true);
                 if (!fromCalendar || !toCalendar) throw new Error("Choose a source calendar and a writable destination calendar.");
                 const plan = await previewCopy(source, fromCalendar, destination, toCalendar, input, signal);
+                calendarAccounts.assertCurrent(source);
+                calendarAccounts.assertCurrent(destination);
                 const id = randomBytes(24).toString("base64url");
-                preview = { kind: "copy", id, destination, calendar: toCalendar, plan };
+                preview = { kind: "copy", id, source, destination, calendar: toCalendar, plan };
                 json({
                     id, destination: `${toCalendar.label} in ${destination.label}`,
                     unchanged: plan.unchanged, matched: plan.matched, overlaps: plan.overlaps,
@@ -435,14 +413,17 @@ export async function startServer({
                 });
             } else if (path === "copy") {
                 if (!preview || preview.kind !== "copy" || preview.id !== input.previewId) throw new Error("Preview the copy again before confirming.");
-                const { destination, calendar, plan } = preview;
+                const { source, destination: reviewedDestination, calendar, plan } = preview;
                 preview = null;
+                calendarAccounts.assertCurrent(source);
+                calendarAccounts.assertCurrent(reviewedDestination);
+                const destination = await calendarAccounts.ready(reviewedDestination.id, signal);
                 workItemId = workQueue?.start({
                     title: "Import calendar events",
                     kind: "calendar-import",
                     detail: `Applying ${plan.create.length + plan.update.length + plan.series.length + plan.remove.length} planned change(s)`,
                 });
-                const request = beginWrite(input.previewId);
+                const request = beginWrite(input.previewId, [source, reviewedDestination]);
                 if (workItemId) workQueue?.setCancelAction(workItemId, () => request.cancel());
                 const done = { added: 0, updated: 0, removed: 0, editedOccurrences: 0, cancelledOccurrences: 0 };
                 const counts = () => plan.series.length ? done : { added: done.added, updated: done.updated, removed: done.removed };
@@ -506,26 +487,29 @@ export async function startServer({
                 }
             } else if (path === "preview-clear") {
                 preview = null;
-                const account = await ready(input.destinationId);
-                const calendar = accountCalendars.get(account.id)?.find((item) => item.id === input.destinationCalendarId && item.canEdit);
+                const account = await calendarAccounts.ready(input.destinationId, signal);
+                const calendar = selectedCalendar(account, input.destinationCalendarId, true);
                 if (!calendar) throw new Error("Choose a writable destination calendar to clear.");
                 const { events, meetings } = await previewClear(account, calendar, input, signal);
+                calendarAccounts.assertCurrent(account);
                 const id = randomBytes(24).toString("base64url");
-                preview = { kind: "clear", id, destination: account, calendar, events };
+                preview = { kind: "clear", id, destination: account, events };
                 json({
                     id, destination: `${calendar.label} in ${account.label}`, meetings,
                     events: events.map(({ subject, start, isAllDay }) => ({ subject, start, isAllDay })),
                 });
             } else if (path === "clear") {
                 if (!preview || preview.kind !== "clear" || preview.id !== input.previewId) throw new Error("Preview the clear again before confirming.");
-                const { destination, events } = preview;
+                const { destination: reviewedDestination, events } = preview;
                 preview = null;
+                calendarAccounts.assertCurrent(reviewedDestination);
+                const destination = await calendarAccounts.ready(reviewedDestination.id, signal);
                 workItemId = workQueue?.start({
                     title: "Clear calendar",
                     kind: "calendar-clear",
                     detail: `Deleting ${events.length} selected event(s)`,
                 });
-                const request = beginWrite(input.previewId);
+                const request = beginWrite(input.previewId, [reviewedDestination]);
                 if (workItemId) workQueue?.setCancelAction(workItemId, () => request.cancel());
                 try {
                     for (const event of events) {
@@ -580,11 +564,12 @@ export async function startServer({
     origin = `http://${host}`;
     return {
         url: `${origin}${root}`,
-        status: () => ({ connectedAccounts: accounts.size, busy: busy || Boolean(signIn) }),
+        status: () => ({ connectedAccounts: calendarAccounts.list().length, busy: busy || Boolean(signIn) }),
         workItems: () => workQueue?.list() ?? [],
-        cancelWork: (id) => workQueue?.cancel(id) ?? false,
+        cancelWork: (/** @type {string} */ id) => workQueue?.cancel(id) ?? false,
+        /** @param {string} nextView */
         showView(nextView) {
-            if (!["dashboard", "accounts", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"].includes(nextView)) {
+            if (!canvasViews.includes(nextView)) {
                 throw new Error("Choose a supported Taylor OS view.");
             }
             view = nextView;

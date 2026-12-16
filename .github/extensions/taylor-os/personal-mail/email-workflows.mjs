@@ -103,6 +103,9 @@ const DAILY_TRIAGE_SCHEMA = Object.freeze({
  * @typedef {import("./email-factory-core.mjs").FolderMapEntry} FolderMapEntry
  * @typedef {import("./email-factory-core.mjs").MailboxIdentity} MailboxIdentity
  * @typedef {import("./email-provider.mjs").PersonalAccount} PersonalAccount
+ * @typedef {import("./email-factory-core.mjs").ApprovalPayload} ApprovalPayload
+ * @typedef {Extract<import("./email-factory-core.mjs").AttentionStep, {type: "CreateDraft"}>} DraftStep
+ * @typedef {Parameters<typeof applyAttentionOutcome>[1]} AttentionOutcome
  */
 
 /**
@@ -1049,32 +1052,35 @@ export function createEmailWorkflows(deps) {
             );
             const batchId = String(args.batchId ?? "");
             const expectedRevision = Number(args.expectedRevision);
+            /** @type {ApprovalPayload|null} */
             const approval = isObject(args.approval) ? args.approval : null;
             const attentionApproval = isObject(args.attentionApproval)
                 ? args.attentionApproval
                 : null;
+            const invalidRequest =
+                "email-execute-batch requires batchId, an integer expectedRevision, and exactly one of approval or attentionApproval.";
             if (
                 !batchId ||
                 !Number.isInteger(expectedRevision) ||
-                (!approval && !attentionApproval) ||
                 (approval && attentionApproval)
             ) {
-                throw new Error(
-                    "email-execute-batch requires batchId, an integer expectedRevision, and exactly one of approval or attentionApproval.",
-                );
+                throw new Error(invalidRequest);
             }
 
-            const active = await deps.resolveActiveMailbox();
-            if (attentionApproval) {
+            if (!approval) {
+                if (!attentionApproval) {
+                    throw new Error(invalidRequest);
+                }
                 return executeAttentionActions(
                     ctx,
                     deps,
-                    active,
+                    await deps.resolveActiveMailbox(),
                     batchId,
                     expectedRevision,
                     attentionApproval,
                 );
             }
+            const active = await deps.resolveActiveMailbox();
 
             ctx.phase("Approve");
             // Atomically record the approval before any write. Idempotent across
@@ -1088,7 +1094,7 @@ export function createEmailWorkflows(deps) {
                     manifest.approval &&
                     manifest.approval.baseRevision === expectedRevision
                 ) {
-                    const suppliedKey = approvalKey(/** @type {any} */ (approval));
+                    const suppliedKey = approvalKey(approval);
                     if (suppliedKey !== manifest.approval.key) {
                         throw new Error(
                             "This batch already has a different recorded approval. Resume with the original exclusions and overrides.",
@@ -1114,7 +1120,7 @@ export function createEmailWorkflows(deps) {
 
                 const plan = planExecution(
                     manifest.rows,
-                    /** @type {any} */ (approval),
+                    approval,
                     manifest.folderMap,
                 );
                 const approvedManifest = {
@@ -1123,7 +1129,7 @@ export function createEmailWorkflows(deps) {
                     approval: {
                         approvedAt: new Date().toISOString(),
                         baseRevision: expectedRevision,
-                        key: approvalKey(/** @type {any} */ (approval)),
+                        key: approvalKey(approval),
                         mode: "approveAll",
                         exclusions: approval.exclusions ?? [],
                         overrides: approval.overrides ?? [],
@@ -1254,12 +1260,9 @@ async function executeAttentionActions(
         return { steps: plan.steps, excluded: plan.excluded };
     });
 
-    const planned = /** @type {any[]} */ (
-        /** @type {any} */ (approvalResult).steps ?? []
-    );
-    const excluded = /** @type {Array<{ref: string, reason: string}>} */ (
-        /** @type {any} */ (approvalResult).excluded ?? []
-    );
+    const journaledPlan = /** @type {Partial<import("./email-factory-core.mjs").AttentionPlan>} */ (approvalResult);
+    const planned = journaledPlan.steps ?? [];
+    const excluded = journaledPlan.excluded ?? [];
     let manifest = await deps.manifestStore.load(batchId);
     assertMailboxMatch(manifest.mailbox, active.identity);
     const byRef = new Map(manifest.rows.map((/** @type {any} */ row) => [row.ref, row]));
@@ -1271,7 +1274,7 @@ async function executeAttentionActions(
     const draftSteps = steps.filter((step) => step.type === "CreateDraft");
     ctx.phase("Create Drafts");
     for (const step of draftSteps) {
-        /** @type {{status: "success"|"failed"|"unresolved"|"unsupported", error?: string|null}} */
+        /** @type {AttentionOutcome} */
         let outcome;
         if (active.provider === "personal") {
             outcome = {
@@ -1280,7 +1283,7 @@ async function executeAttentionActions(
                     "The selected personal-mail provider does not expose persisted reply-draft creation.",
             };
         } else {
-            outcome = /** @type {any} */ (
+            outcome = /** @type {AttentionOutcome} */ (
                 await ctx.step(`attention-draft-${step.ref}-v2`, () =>
                     createWorkiqReplyDraft(ctx, manifest, step),
                 )
@@ -1323,11 +1326,14 @@ async function executeAttentionActions(
     const unsubscribeSteps = steps.filter((step) => step.type === "Unsubscribe");
     ctx.phase("Unsubscribe Emails");
     for (const step of unsubscribeSteps) {
+        /** @type {AttentionOutcome} */
         let outcome;
         if (active.provider === "personal") {
             try {
-                const provider = createPersonalProvider(active.account);
-                await unsubscribeMessage(provider, step.id);
+                if (!active.account) {
+                    throw new Error("The personal mailbox is missing its account binding.");
+                }
+                await unsubscribeMessage(active.account, step.id);
                 outcome = { status: "success", error: null };
             } catch (error) {
                 outcome = {
@@ -1339,7 +1345,7 @@ async function executeAttentionActions(
                 };
             }
         } else {
-            const result = await ctx.agent(
+            const output = await ctx.agent(
                 [
                     UNTRUSTED_NOTICE,
                     "",
@@ -1370,17 +1376,19 @@ async function executeAttentionActions(
                     },
                 },
             );
+            /** @type {Record<string, unknown>} */
+            const result = isObject(output) ? output : {};
             outcome = {
                 status:
-                    result && result.status === "success"
+                    result.status === "success"
                         ? "success"
-                        : result && result.status === "unsupported"
+                        : result.status === "unsupported"
                           ? "unsupported"
-                          : result && result.status === "unresolved"
+                          : result.status === "unresolved"
                             ? "unresolved"
                             : "failed",
                 error:
-                    result && typeof result.error === "string" && result.error.length > 0
+                    typeof result.error === "string" && result.error.length > 0
                         ? result.error
                         : "The unsubscribe action was not confirmed.",
             };
@@ -1411,7 +1419,7 @@ async function executeAttentionActions(
  *
  * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
  * @param {any} manifest
- * @param {any} step
+ * @param {DraftStep} step
  * @returns {Promise<{status: "success"|"failed"|"unresolved", error?: string|null}>}
  */
 async function createWorkiqReplyDraft(ctx, manifest, step) {
@@ -1473,7 +1481,7 @@ async function createWorkiqReplyDraft(ctx, manifest, step) {
  * contains the approved proposal before checkpointing success.
  *
  * @param {import("@microsoft/copilot-sdk/extension").WorkflowContext} ctx
- * @param {any} step
+ * @param {DraftStep} step
  * @returns {Promise<{verified: boolean, error?: string|null}>}
  */
 async function verifyWorkiqReplyDraft(ctx, step) {
@@ -1509,7 +1517,7 @@ async function verifyWorkiqReplyDraft(ctx, step) {
         return {
             verified: false,
             error:
-                typeof result?.error === "string"
+                isObject(result) && typeof result.error === "string"
                     ? result.error
                     : "The WorkIQ verification agent produced no exact draft match.",
         };
@@ -1521,7 +1529,7 @@ async function verifyWorkiqReplyDraft(ctx, step) {
  * @param {import("./manifest-store.mjs").ManifestStore} store
  * @param {any} manifest
  * @param {string} ref
- * @param {{status: "success"|"failed"|"unresolved"|"unsupported", error?: string|null}} outcome
+ * @param {AttentionOutcome} outcome
  * @returns {Promise<any>}
  */
 async function checkpointAttention(store, manifest, ref, outcome) {
