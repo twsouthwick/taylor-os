@@ -1,0 +1,302 @@
+const byId = (id) => document.getElementById(id);
+const clientId = byId("client-id");
+const clientSettings = byId("client-settings");
+const editClientId = byId("edit-client-id");
+const cancelClientId = byId("cancel-client-id");
+const connect = byId("connect");
+const cancel = byId("cancel");
+const status = byId("status");
+const review = byId("review");
+const confirm = byId("confirm");
+const importer = {
+    tab: byId("tab-import"), panel: byId("import"), fields: byId("import-fields"),
+    source: byId("source"), sourceCalendar: byId("source-calendar"),
+    destination: byId("destination"), destinationCalendar: byId("destination-calendar"),
+    from: byId("import-from"), until: byId("import-until"), removeMissing: byId("remove-missing"), preview: byId("preview-import"),
+};
+const clearer = {
+    tab: byId("tab-clear"), panel: byId("clear"), fields: byId("clear-fields"),
+    account: byId("clear-account"), calendar: byId("clear-calendar"),
+    from: byId("clear-from"), until: byId("clear-until"), preview: byId("preview-clear"),
+};
+const utilities = [importer, clearer];
+let connected = [];
+/** @type {{id: string, kind: "copy" | "clear"} | null} */
+let pending = null;
+let locked = false;
+let signingIn = false;
+let savedClientId = null;
+let editingClientId = false;
+
+const today = new Date().toISOString().slice(0, 10);
+importer.from.value = clearer.from.value = today;
+
+async function request(path, body) {
+    const response = await fetch(path, body === undefined ? undefined : {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `Calendar request failed (HTTP ${response.status}).`);
+    return result;
+}
+
+function options(select, choices, placeholder) {
+    select.replaceChildren(new Option(placeholder, ""), ...choices.map(({ id, label }) => new Option(label, id)));
+}
+
+function showAccounts(accounts) {
+    connected = accounts;
+    byId("accounts").textContent = accounts.length ? "" : "No accounts connected yet.";
+    byId("no-accounts").hidden = accounts.length > 0;
+    byId("account-list").replaceChildren(...accounts.map(({ id, label, error }) => {
+        const item = document.createElement("li");
+        const text = document.createElement("span");
+        text.textContent = label;
+        if (error) {
+            const note = document.createElement("span");
+            note.className = "error";
+            note.textContent = ` - ${error}`;
+            text.append(note);
+        }
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Remove";
+        remove.setAttribute("aria-label", `Remove ${label}`);
+        remove.onclick = () => {
+            invalidateReview();
+            void run(async () => {
+                await request("remove-account", { accountId: id });
+                await pollSignIn(false);
+                status.textContent = `Removed ${label}.`;
+            });
+        };
+        item.append(text, remove);
+        return item;
+    }));
+    for (const select of [importer.source, importer.destination, clearer.account]) options(select, accounts, "Choose account");
+    for (const select of [importer.sourceCalendar, importer.destinationCalendar, clearer.calendar]) options(select, [], "Choose calendar");
+}
+
+function refreshControls() {
+    const idle = !locked && !signingIn;
+    connect.hidden = !savedClientId;
+    connect.disabled = !idle || editingClientId;
+    editClientId.hidden = !savedClientId;
+    editClientId.disabled = !idle || editingClientId;
+    editClientId.setAttribute("aria-expanded", String(editingClientId));
+    clientSettings.hidden = !editingClientId;
+    cancelClientId.hidden = !savedClientId;
+    for (const control of clientSettings.elements) control.disabled = !idle;
+    cancel.hidden = !signingIn;
+    for (const utility of utilities) utility.fields.disabled = !idle || connected.length === 0;
+    for (const button of byId("account-list").querySelectorAll("button")) button.disabled = !idle;
+    importer.preview.disabled = !(importer.sourceCalendar.value && importer.destinationCalendar.value && importer.from.value);
+    clearer.preview.disabled = !(clearer.calendar.value && clearer.from.value);
+    confirm.disabled = locked || !pending;
+}
+
+function invalidateReview() {
+    pending = null;
+    review.hidden = true;
+    status.textContent = "";
+    refreshControls();
+}
+
+async function run(action) {
+    locked = true;
+    refreshControls();
+    try {
+        await action();
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        locked = false;
+        refreshControls();
+    }
+}
+
+/** Wires a WAI-ARIA tab list; each entry needs `tab` and `panel` elements. */
+function tabList(entries, onSelect) {
+    const select = (selected) => {
+        if (locked) return;
+        for (const entry of entries) {
+            const active = entry === selected;
+            entry.tab.setAttribute("aria-selected", String(active));
+            entry.tab.tabIndex = active ? 0 : -1;
+            entry.panel.hidden = !active;
+        }
+        onSelect?.(selected);
+    };
+    for (const entry of entries) {
+        entry.tab.onclick = () => select(entry);
+        entry.tab.onkeydown = (event) => {
+            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            const next = entries[(entries.indexOf(entry) + (event.key === "ArrowRight" ? 1 : entries.length - 1)) % entries.length];
+            select(next);
+            next.tab.focus();
+        };
+    }
+    return select;
+}
+const areas = {
+    calendar: { tab: byId("area-calendar"), panel: byId("calendar") },
+    accounts: { tab: byId("area-accounts"), panel: byId("accounts-area") },
+};
+const selectArea = tabList([areas.calendar, areas.accounts], invalidateReview);
+tabList(utilities, invalidateReview);
+byId("go-accounts").onclick = () => selectArea(areas.accounts);
+async function pollSignIn(reset) {
+    const state = await request("state");
+    signingIn = state.signIn;
+    byId("device").hidden = !state.device;
+    if (state.device) {
+        byId("verification").href = state.device.verificationUri;
+        byId("user-code").textContent = state.device.userCode;
+    } else {
+        byId("verification").removeAttribute("href");
+        byId("user-code").textContent = "";
+    }
+    if (state.signIn) {
+        status.textContent = "Waiting for Microsoft sign-in.";
+        setTimeout(() => { void run(() => pollSignIn(true)); }, 1000);
+    } else {
+        showAccounts(state.accounts);
+        if (reset) status.textContent = state.signInError || "Microsoft account connected.";
+    }
+}
+
+editClientId.onclick = () => {
+    clientId.value = savedClientId;
+    editingClientId = true;
+    refreshControls();
+    clientId.focus();
+};
+
+cancelClientId.onclick = () => {
+    editingClientId = false;
+    status.textContent = "";
+    refreshControls();
+    editClientId.focus();
+};
+
+clientSettings.onsubmit = (event) => {
+    event.preventDefault();
+    void run(async () => {
+        const settings = await request("settings", { clientId: clientId.value.trim() });
+        savedClientId = settings.clientId;
+        editingClientId = false;
+        status.textContent = "Client ID saved.";
+    }).then(() => {
+        if (!editingClientId) connect.focus();
+    });
+};
+
+connect.onclick = () => {
+    invalidateReview();
+    void run(async () => {
+        await request("connect", {});
+        await pollSignIn(true);
+    });
+};
+cancel.onclick = () => { void run(() => request("cancel", {})); };
+
+function loadCalendars(account, select, writable) {
+    invalidateReview();
+    options(select, [], "Choose calendar");
+    if (!account.value) return;
+    void run(async () => {
+        const { calendars } = await request("calendars", { accountId: account.value });
+        const choices = calendars.filter((entry) => !writable || entry.canEdit);
+        options(select, choices, "Choose calendar");
+        if (!choices.length) status.textContent = writable ? "No writable calendars found." : "No calendars found.";
+    });
+}
+importer.source.onchange = () => loadCalendars(importer.source, importer.sourceCalendar, false);
+importer.destination.onchange = () => loadCalendars(importer.destination, importer.destinationCalendar, true);
+clearer.account.onchange = () => loadCalendars(clearer.account, clearer.calendar, true);
+for (const input of [importer.sourceCalendar, importer.destinationCalendar, importer.from, importer.until, importer.removeMissing,
+    clearer.calendar, clearer.from, clearer.until]) input.onchange = invalidateReview;
+
+function showReview(kind, result, note) {
+    const copying = kind === "copy";
+    byId("review-title").textContent = copying ? "Review import" : "Review clear";
+    if (copying) {
+        const count = (action) => result.events.filter((item) => item.action === action).length;
+        const parts = [`${count("Add")} to add`, `${count("Update")} to update`];
+        if (importer.removeMissing.checked) parts.push(`${count("Remove")} to remove`);
+        byId("summary").textContent = `${parts.join(", ")} in ${result.destination}.`;
+    } else {
+        byId("summary").textContent = `${result.events.length} event(s) to delete from ${result.destination}.`;
+    }
+    byId("note").textContent = note;
+    byId("events").replaceChildren(...result.events.map(({ action, subject, start, isAllDay }) => {
+        const item = document.createElement("li");
+        const when = isAllDay ? `${start.slice(0, 10)} (all day)` : `${start.slice(0, 16).replace("T", " ")} UTC`;
+        item.textContent = `${action ? `${action}: ` : ""}${subject} - ${when}`;
+        return item;
+    }));
+    pending = { id: result.id, kind };
+    confirm.textContent = copying ? `Apply ${result.events.length} change(s)` : `Delete ${result.events.length} event(s)`;
+    review.hidden = false;
+}
+
+importer.preview.onclick = () => {
+    invalidateReview();
+    void run(async () => {
+        const result = await request("preview", {
+            sourceId: importer.source.value, sourceCalendarId: importer.sourceCalendar.value,
+            destinationId: importer.destination.value, destinationCalendarId: importer.destinationCalendar.value,
+            from: importer.from.value, until: importer.until.value, removeMissing: importer.removeMissing.checked,
+        });
+        const skipped = [];
+        if (result.unchanged) skipped.push(`${result.unchanged} already copied and unchanged`);
+        if (result.matched) skipped.push(`${result.matched} already in the destination with the same title and times`);
+        const skippedText = skipped.length ? ` Skipping ${skipped.join("; ")}.` : "";
+        if (!result.events.length) {
+            status.textContent = `The destination is up to date for this date range.${skippedText}`;
+            return;
+        }
+        showReview("copy", result, `Recurring occurrences become separate events. Descriptions, attendees, attachments, and reminders are not copied. Updates overwrite edits made to copies in the destination.${skippedText}`);
+    });
+};
+
+clearer.preview.onclick = () => {
+    invalidateReview();
+    void run(async () => {
+        const result = await request("preview-clear", {
+            destinationId: clearer.account.value, destinationCalendarId: clearer.calendar.value,
+            from: clearer.from.value, until: clearer.until.value,
+        });
+        const kept = result.meetings ? ` ${result.meetings} meeting(s) with attendees will be kept, because deleting them can send cancellations.` : "";
+        if (!result.events.length) {
+            status.textContent = `No events to delete in this date range.${kept}`;
+            return;
+        }
+        showReview("clear", result, `Deletes events that start in this range, including single occurrences of recurring series. Deleted events go to Deleted Items.${kept}`);
+    });
+};
+
+confirm.onclick = () => {
+    if (!pending || locked) return;
+    const { id, kind } = pending;
+    invalidateReview();
+    void run(async () => {
+        status.textContent = kind === "copy" ? "Applying changes..." : "Deleting events...";
+        const result = await request(kind, { previewId: id });
+        status.textContent = kind === "copy"
+            ? `Added ${result.added}, updated ${result.updated}, removed ${result.removed} event(s).`
+            : `Deleted ${result.completed} event(s).`;
+    });
+};
+
+void run(async () => {
+    await pollSignIn(false);
+    const settings = await request("settings");
+    savedClientId = settings.clientId;
+    editingClientId = !savedClientId;
+    if (editingClientId) clientId.value = settings.suggestedClientId;
+}).then(() => {
+    if (!connected.length) selectArea(areas.accounts);
+});

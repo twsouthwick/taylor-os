@@ -1,0 +1,162 @@
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import { protect, unprotect } from "../personal-mail/storage.mjs";
+
+const stateDirectory = join(
+    process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"),
+    "TaylorOS",
+);
+export const defaultStorePath = join(stateDirectory, "tayos.db");
+const legacyStorePath = join(stateDirectory, "calendar-utilities", "utilities.db");
+
+/** Each entry upgrades the schema by one version; append new migrations, never edit old ones. */
+const migrations = [
+    `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+     CREATE TABLE accounts (
+         id TEXT PRIMARY KEY,
+         label TEXT NOT NULL,
+         client_id TEXT NOT NULL,
+         authority TEXT NOT NULL,
+         refresh_token TEXT NOT NULL,
+         updated_at TEXT NOT NULL
+     );`,
+    `DELETE FROM accounts
+       WHERE client_id = '00000000-0000-0000-0000-000000000000'
+         AND ((id = 'source' AND label = 'Microsoft account (source)')
+           OR (id = 'destination' AND label = 'Microsoft account (destination)'));
+     DELETE FROM settings
+       WHERE key = 'client-id' AND value = '00000000-0000-0000-0000-000000000000';`,
+];
+
+/** @typedef {{id: string, label: string, clientId: string, authority: string}} StoredAccount */
+
+/**
+ * Opens the TaylorOS datastore. Refresh tokens are encrypted with AES-256-GCM using a key
+ * that is itself protected for the current Windows user with DPAPI.
+ * @param {{path?: string, legacyPath?: string, protectKey?: (value: string) => Promise<string>, unprotectKey?: (value: string) => Promise<string>}} [options]
+ */
+export function openStore({
+    path = defaultStorePath,
+    legacyPath = path === defaultStorePath ? legacyStorePath : undefined,
+    protectKey = protect,
+    unprotectKey = unprotect,
+} = {}) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    const db = new DatabaseSync(path);
+    try {
+        db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
+        db.exec("BEGIN IMMEDIATE");
+        let attachedLegacy = false;
+        try {
+            const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+            if (version > migrations.length) throw new Error("tayos.db was created by a newer version of TaylorOS.");
+            for (let next = version; next < migrations.length; next++) {
+                db.exec(migrations[next]);
+                if (next === 0 && legacyPath && existsSync(legacyPath)) {
+                    // Copy the encrypted tokens and their DPAPI-protected key together, including committed WAL data.
+                    db.prepare("ATTACH DATABASE ? AS legacy").run(`${pathToFileURL(legacyPath).href}?mode=ro`);
+                    attachedLegacy = true;
+                    db.exec(`INSERT INTO main.settings (key, value) SELECT key, value FROM legacy.settings;
+                             INSERT INTO main.accounts (id, label, client_id, authority, refresh_token, updated_at)
+                                 SELECT id, label, client_id, authority, refresh_token, updated_at FROM legacy.accounts;`);
+                }
+                db.exec(`PRAGMA user_version = ${next + 1}`);
+            }
+            db.exec("COMMIT");
+        } catch (error) {
+            db.exec("ROLLBACK");
+            throw error;
+        }
+        if (attachedLegacy) db.exec("DETACH DATABASE legacy");
+    } catch (error) {
+        db.close();
+        throw error;
+    }
+
+    /** @param {string} key */
+    function getSetting(key) {
+        const row = /** @type {{value: string} | undefined} */ (db.prepare("SELECT value FROM settings WHERE key = ?").get(key));
+        return row?.value ?? null;
+    }
+    /** @param {string} key @param {string} value */
+    function setSetting(key, value) {
+        db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+    }
+
+    /** @type {Promise<Buffer> | null} */
+    let keyPromise = null;
+    function encryptionKey() {
+        keyPromise ??= (async () => {
+            let stored = getSetting("encryption-key");
+            if (!stored) {
+                const key = randomBytes(32);
+                const protectedKey = await protectKey(key.toString("base64"));
+                const { changes } = db.prepare("INSERT INTO settings (key, value) VALUES ('encryption-key', ?) ON CONFLICT(key) DO NOTHING").run(protectedKey);
+                if (changes) return key;
+                stored = getSetting("encryption-key");
+            }
+            if (!stored) throw new Error("The TaylorOS encryption key is missing.");
+            const key = Buffer.from(await unprotectKey(stored), "base64");
+            if (key.length !== 32) throw new Error("The TaylorOS encryption key is corrupt.");
+            return key;
+        })().catch((error) => {
+            keyPromise = null;
+            throw error;
+        });
+        return keyPromise;
+    }
+
+    /** @param {string} plaintext @param {string} context */
+    async function seal(plaintext, context) {
+        const iv = randomBytes(12);
+        const cipher = createCipheriv("aes-256-gcm", await encryptionKey(), iv).setAAD(Buffer.from(context));
+        const data = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+        return ["v1", iv, cipher.getAuthTag(), data].map((part) => typeof part === "string" ? part : part.toString("base64url")).join(".");
+    }
+    /** @param {string} sealed @param {string} context */
+    async function open(sealed, context) {
+        const [format, iv, tag, data] = sealed.split(".");
+        if (format !== "v1" || !iv || !tag || !data) throw new Error("A stored credential is corrupt.");
+        const decipher = createDecipheriv("aes-256-gcm", await encryptionKey(), Buffer.from(iv, "base64url"))
+            .setAAD(Buffer.from(context))
+            .setAuthTag(Buffer.from(tag, "base64url"));
+        return Buffer.concat([decipher.update(Buffer.from(data, "base64url")), decipher.final()]).toString("utf8");
+    }
+
+    return {
+        getSetting,
+        setSetting,
+        /** @returns {StoredAccount[]} */
+        listAccounts() {
+            return /** @type {Array<{id: string, label: string, client_id: string, authority: string}>} */ (
+                db.prepare("SELECT id, label, client_id, authority FROM accounts ORDER BY label").all()
+            ).map(({ id, label, client_id, authority }) => ({ id, label, clientId: client_id, authority }));
+        },
+        /** @param {StoredAccount & {refreshToken: string}} account */
+        async saveAccount({ id, label, clientId, authority, refreshToken }) {
+            const sealed = await seal(refreshToken, `account:${id}`);
+            db.prepare(`INSERT INTO accounts (id, label, client_id, authority, refresh_token, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET label = excluded.label, client_id = excluded.client_id, authority = excluded.authority,
+                refresh_token = excluded.refresh_token, updated_at = excluded.updated_at`)
+                .run(id, label, clientId, authority, sealed, new Date().toISOString());
+        },
+        /** @param {string} id */
+        async loadRefreshToken(id) {
+            const row = /** @type {{refresh_token: string} | undefined} */ (db.prepare("SELECT refresh_token FROM accounts WHERE id = ?").get(id));
+            return row ? open(row.refresh_token, `account:${id}`) : null;
+        },
+        /** @param {string} id */
+        removeAccount(id) {
+            db.prepare("DELETE FROM accounts WHERE id = ?").run(id);
+        },
+        close() {
+            db.close();
+        },
+    };
+}
+
+/** @typedef {ReturnType<typeof openStore>} Store */
