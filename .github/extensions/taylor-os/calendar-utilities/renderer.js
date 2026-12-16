@@ -15,6 +15,8 @@ const progressLabel = byId("calendar-progress-label");
 let activeWrite = null;
 const status = byId("status");
 const review = byId("review");
+const workItemsList = byId("work-items");
+const workQueueStatus = byId("work-queue-status");
 const confirm = byId("confirm");
 const importer = {
     tab: byId("tab-import"), panel: byId("import"), fields: byId("import-fields"),
@@ -168,13 +170,82 @@ const areas = {
     calendar: { tab: byId("area-calendar"), panel: byId("calendar") },
     email: { tab: byId("area-email"), panel: byId("email") },
     accounts: { tab: byId("area-accounts"), panel: byId("accounts-area") },
+    dashboard: { tab: byId("area-dashboard"), panel: byId("dashboard") },
 };
 const refreshEmail = setupEmail({ byId, request, options, tabList });
-const selectArea = tabList([areas.calendar, areas.email, areas.accounts], (area) => {
+const selectArea = tabList([areas.calendar, areas.email, areas.accounts, areas.dashboard], (area) => {
     invalidateReview();
     if (area === areas.email) void refreshEmail();
 });
-tabList(utilities, invalidateReview);
+const selectUtility = tabList(utilities, invalidateReview);
+const selectEmailView = (view) => refreshEmail(view);
+
+function selectView(view) {
+    if (view === "dashboard") {
+        selectArea(areas.dashboard);
+    } else if (view === "accounts") {
+        selectArea(areas.accounts);
+    } else if (view === "calendar-import" || view === "calendar-clear") {
+        selectArea(areas.calendar);
+        selectUtility(view === "calendar-import" ? importer : clearer);
+    } else if (view === "email-clean" || view === "email-activity" || view === "email-learned") {
+        selectArea(areas.email);
+        void selectEmailView(view.slice("email-".length));
+    }
+}
+
+function renderWorkItems(items) {
+    workQueueStatus.textContent = items.length ? `${items.filter(({ status }) => status === "running" || status === "queued").length} active operation(s).` : "No active or recent operations.";
+    workItemsList.replaceChildren(...items.map((item) => {
+        const row = document.createElement("li");
+        row.className = "work-item";
+        const heading = document.createElement("h2");
+        heading.textContent = `${item.title} — ${item.status}`;
+        const detail = document.createElement("p");
+        detail.textContent = item.detail;
+        const timestamp = document.createElement("p");
+        timestamp.className = "muted";
+        timestamp.textContent = `Updated ${new Date(item.updatedAt).toLocaleTimeString()}`;
+        row.append(heading, detail);
+        if (item.status === "running" || item.status === "queued") {
+            if (item.progress > 0) {
+                const progress = document.createElement("progress");
+                progress.max = 100;
+                progress.value = item.progress;
+                row.append(progress);
+            }
+            if (item.canCancel) {
+                const cancel = document.createElement("button");
+                cancel.type = "button";
+                cancel.textContent = item.cancelRequested ? "Stopping…" : "Cancel";
+                cancel.disabled = item.cancelRequested;
+                cancel.onclick = () => {
+                    cancel.disabled = true;
+                    void request("work-cancel", { workItemId: item.id }).then(({ cancelled }) => {
+                        if (!cancelled) workQueueStatus.textContent = "That operation is already finished or cannot be cancelled.";
+                    }).catch((error) => {
+                        cancel.disabled = false;
+                        workQueueStatus.textContent = `Couldn't cancel operation: ${error.message}`;
+                    });
+                };
+                row.append(cancel);
+            }
+        }
+        row.append(timestamp);
+        return row;
+    }));
+}
+
+const initialView = new URLSearchParams(location.search).get("view");
+if (initialView) selectView(initialView);
+const canvasEvents = new EventSource("events");
+canvasEvents.addEventListener("view", (event) => {
+    const { view } = JSON.parse(event.data);
+    selectView(view);
+});
+canvasEvents.addEventListener("work-items", (event) => {
+    renderWorkItems(JSON.parse(event.data));
+});
 async function pollSignIn(reset) {
     const state = await request("state");
     signingIn = state.signIn;
@@ -377,5 +448,5 @@ void run(async () => {
     savedClientId = settings.clientId;
     editingClientId = !savedClientId;
 }).then(() => {
-    if (!connected.length && areas.calendar.tab.getAttribute("aria-selected") === "true") selectArea(areas.accounts);
+    if (!connected.length && !initialView) selectArea(areas.accounts);
 });
