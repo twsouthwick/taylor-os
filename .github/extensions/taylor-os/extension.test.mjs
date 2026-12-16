@@ -56,7 +56,7 @@ const loader = `
 `;
 register(`data:text/javascript,${encodeURIComponent(loader)}`, import.meta.url);
 await import("./extension.mjs");
-const { createTaylorOsCanvas } = await import("./calendar-utilities/canvas.mjs");
+const { createTaylorOsCanvas, createUpdateTool } = await import("./calendar-utilities/canvas.mjs");
 const { createEmailWorkflows } = await import("./personal-mail/email-workflows.mjs");
 
 /**
@@ -90,10 +90,10 @@ test("one Taylor OS registration exposes the canvas, Inbox tools, and approval-b
     assert.equal(registration.factories, undefined);
     const toolNames = new Set(registration.tools.definitions.map(({ name }) => name));
     assert.equal(toolNames.size, registration.tools.definitions.length);
-    for (const name of ["taylor_os_open_canvas", "taylor_os_work_queue", "taylor_os_cancel_work", "taylor_os_start_inbox_classification", "mailbox_select", "taylor_os_mail_sync", "taylor_os_mail_pending", "taylor_os_mail_suggest"]) {
+    for (const name of ["taylor_os_open_canvas", "taylor_os_work_queue", "taylor_os_cancel_work", "taylor_os_start_inbox_classification", "mailbox_select", "taylor_os_update", "taylor_os_mail_pending", "taylor_os_mail_suggest"]) {
         assert.ok(toolNames.has(name));
     }
-    for (const name of ["mailbox_add", "mailbox_configure", "mailbox_remove"]) {
+    for (const name of ["mailbox_add", "mailbox_configure", "mailbox_remove", "taylor_os_mail_sync"]) {
         assert.ok(!toolNames.has(name));
     }
     assert.deepEqual(
@@ -125,6 +125,51 @@ test("the chat canvas tool opens the requested view and navigates the existing i
         { method: "open", args: { canvasId: "taylor-os", instanceId: "taylor-os-chat", input: { view: "email-clean" } } },
         { method: "invoke", args: { instanceId: "taylor-os-chat", actionName: "show_view", input: { view: "email-clean" } } },
     ]);
+});
+
+test("scheduled update refreshes the agenda even when Inbox sync fails, without returning event content", async (t) => {
+    const store = openStore({
+        path: ":memory:", protectKey: async (key) => key, unprotectKey: async (key) => key,
+    });
+    t.after(() => store.close());
+    const calendarAccounts = createCalendarAccounts(store);
+    await calendarAccounts.save({ id: "work", label: "Work", clientId: "client", authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" },
+        { access_token: "access", refresh_token: "refresh" });
+    let mailFinished = false;
+    let failMail = true;
+    const mail = {
+        async syncAll() {
+            mailFinished = true;
+            if (failMail) throw new Error("Inbox unavailable");
+            return [{ mailbox: "work", label: "Work", syncedAt: null, error: null, pending: 2 }];
+        },
+    };
+    t.mock.method(globalThis, "fetch", (/** @type {URL} */ url) => {
+        assert.equal(mailFinished, true);
+        if (url.pathname.endsWith("/calendars")) return Response.json({ value: [{ id: "cal" }] });
+        const dateTime = new Date().toISOString().slice(0, -1);
+        const time = { dateTime, timeZone: "UTC" };
+        return Response.json({ value: [{ id: "evt", subject: "private event", start: time, end: time }] });
+    });
+    const tool = createUpdateTool(() => ({ store, mail, calendarAccounts }));
+    const handler = tool.handler;
+    assert.ok(handler);
+    const invoke = () => handler({}, { sessionId: "test", toolCallId: "update", toolName: tool.name, arguments: {} });
+    const partial = await invoke();
+    assert.ok(typeof partial === "string");
+    assert.equal(JSON.parse(partial).errors.inbox, "Inbox unavailable");
+    assert.ok(JSON.parse(partial).calendars[0].syncedAt);
+    assert.doesNotMatch(partial, /private event/);
+    const account = store.getConnection("work");
+    assert.ok(account);
+    assert.equal((await store.loadAgenda(account))?.events[0].subject, "private event");
+
+    failMail = false;
+    mailFinished = false;
+    const complete = await invoke();
+    assert.ok(typeof complete === "string");
+    assert.equal(JSON.parse(complete).mailboxes[0].pending, 2);
+    assert.deepEqual(JSON.parse(complete).errors, { inbox: null, calendar: null });
 });
 
 test("the canvas provider reuses an open instance and releases its loopback server on close", async (t) => {

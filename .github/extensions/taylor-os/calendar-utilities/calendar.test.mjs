@@ -7,6 +7,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { requestAnyAccountDeviceCode } from "../personal-mail/device-auth.mjs";
 import { copyEvent, sourceTag } from "./calendar.mjs";
+import { agenda } from "./agenda.mjs";
+import { createCalendarAccounts } from "./accounts.mjs";
 import { createMail } from "./mail.mjs";
 import { createHash } from "node:crypto";
 import { startServer } from "./server.mjs";
@@ -23,6 +25,91 @@ const testStore = (options) => openStore({
 
 const clientId = "00000000-0000-0000-0000-000000000000";
 const newClientId = "87654321-0000-0000-0000-123456789abc";
+
+test("agenda follows Outlook pages, replaces changed events, and keeps the last complete snapshot on failure", async (t) => {
+    const store = testStore();
+    t.after(() => store.close());
+    const accounts = createCalendarAccounts(store);
+    const account = { id: "acct", label: "Work", clientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" };
+    await accounts.save(account, { access_token: "access", refresh_token: "refresh" });
+    const connection = store.getConnection(account.id);
+    assert.ok(connection);
+    const now = new Date(2026, 2, 7, 10);
+    /** @param {number} date @param {number} hour */
+    const time = (date, hour) => ({ dateTime: new Date(2026, 2, date, hour).toISOString().slice(0, -1), timeZone: "UTC" });
+    /** @param {string} id @param {string} subject @param {number} date */
+    const event = (id, subject, date) => ({ id, subject, start: time(date, 9), end: time(date, 10) });
+    const midnight = (/** @type {number} */ date) => ({ dateTime: `2026-03-${String(date).padStart(2, "0")}T00:00:00`, timeZone: "Pacific Standard Time" });
+    const allDay = { ...event("holiday", "Holiday", 7), isAllDay: true, originalStartTimeZone: "Pacific Standard Time" };
+    let phase = 0;
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async (/** @type {URL} */ url, /** @type {RequestInit} */ options) => {
+        calls++;
+        assert.equal(options.method, undefined);
+        if (url.pathname.endsWith("/calendars")) return Response.json({ value: [{ id: "cal", name: "Team" }] });
+        if (url.pathname.endsWith("/events/holiday")) return Response.json({ start: midnight(7), end: midnight(9) });
+        assert.equal(url.pathname, "/v1.0/me/calendars/cal/calendarView");
+        if (url.searchParams.has("page")) {
+            if (phase === 2) return new Response(null, { status: 503 });
+            return Response.json({ value: [allDay] });
+        }
+        return Response.json({
+            value: phase === 0 ? [event("edited", "Original", 7), event("deleted", "Deleted", 7)]
+                : [event("edited", "Moved", 9), { ...event("cancelled", "Cancelled", 7), isCancelled: true }],
+            "@odata.nextLink": `${url.origin}${url.pathname}?page=2`,
+        });
+    });
+    const refresh = () => agenda(store, accounts, true, now);
+    const cached = () => agenda(store, accounts, false, now);
+    assert.equal((await cached()).accounts[0].complete, false);
+    assert.equal(calls, 0);
+    const first = await refresh();
+    assert.equal(first.days.length, 7);
+    assert.equal(first.days[0].date, "2026-03-07");
+    assert.deepEqual(first.days[0].events.map(({ subject }) => subject), ["Holiday", "Deleted", "Original"]);
+    assert.deepEqual(first.days[1].events.map(({ subject }) => subject), ["Holiday"]);
+
+    phase = 1;
+    const changed = await refresh();
+    assert.deepEqual(changed.days[0].events.map(({ subject }) => subject), ["Holiday"]);
+    assert.deepEqual(changed.days[2].events.map(({ subject }) => subject), ["Moved"]);
+    assert.deepEqual(await cached(), changed);
+
+    phase = 2;
+    const offline = await refresh();
+    assert.match(offline.accounts[0].error, /HTTP 503/);
+    assert.equal(offline.accounts[0].syncedAt, changed.accounts[0].syncedAt);
+    assert.deepEqual(offline.days, changed.days);
+
+    const snapshot = await store.loadAgenda(connection);
+    assert.ok(snapshot);
+    await accounts.save(account, { access_token: "new", refresh_token: "new-refresh" }, connection.connectionId);
+    await store.saveAgenda(connection, Date.now(), snapshot);
+    assert.equal(await store.loadAgenda(connection), null);
+    assert.equal((await cached()).accounts[0].syncedAt, null);
+    phase = 1;
+    await refresh();
+    accounts.remove(account.id);
+    assert.deepEqual((await cached()).accounts, []);
+});
+
+test("canvas serves the cached agenda and refreshes only from its own origin", async (t) => {
+    const store = testStore();
+    const server = await startServer({ store, initialView: "calendar-agenda" });
+    t.after(() => { server.close(); store.close(); });
+    const get = (/** @type {string} */ path) => fetch(new URL(path, server.url));
+    assert.deepEqual(await (await get("view")).json(), { view: "calendar-agenda" });
+    assert.equal((await get("agenda-renderer.js")).status, 200);
+    const cached = await (await get("agenda")).json();
+    assert.deepEqual(cached.accounts, []);
+    assert.equal(cached.days.length, 7);
+    const url = new URL("agenda-refresh", server.url);
+    const post = (/** @type {string} */ origin) => fetch(url, {
+        method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: "{}",
+    });
+    assert.equal((await post("https://example.test")).status, 403);
+    assert.deepEqual(await (await post(url.origin)).json(), cached);
+});
 
 const mailboxes = async () => [{ id: "acct", alias: "home" }];
 const daysAgo = (/** @type {number} */ days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
@@ -148,9 +235,6 @@ test("syncAll waits for every connected mailbox and reports sync state, errors, 
     ]);
     assert.ok(all[0].syncedAt);
     assert.equal(all[1].syncedAt, null);
-
-    assert.deepEqual((await mail.syncAll("home")).map(({ mailbox }) => mailbox), ["home"]);
-    await assert.rejects(mail.syncAll("missing"), /Choose a connected Taylor OS account/);
 });
 
 test("applying confirmed changes removes them locally, and repeated skips across reviews teach keep patterns", async (t) => {

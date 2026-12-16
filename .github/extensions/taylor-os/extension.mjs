@@ -1,5 +1,5 @@
 import { joinSession } from "@microsoft/copilot-sdk/extension";
-import { canvasMailTools, canvasViews, createInboxClassificationWorkflow, createTaylorOsCanvas } from "./calendar-utilities/canvas.mjs";
+import { canvasTools, canvasViews, createInboxClassificationWorkflow, createTaylorOsCanvas } from "./calendar-utilities/canvas.mjs";
 import { createMailCommands, mailTools, mailWorkflows } from "./personal-mail/mail-tools.mjs";
 import { createWorkQueue } from "./work-queue.mjs";
 
@@ -150,7 +150,7 @@ const startInboxClassificationTool = {
 // Register eagerly so mail workflows are available without opening the canvas first.
 session = await joinSession({
     canvases: { definitions: [createTaylorOsCanvas({ workQueue, startInboxClassification })] },
-    tools: { definitions: [openCanvasTool, workQueueTool, cancelWorkTool, startInboxClassificationTool, ...canvasMailTools, ...mailTools] },
+    tools: { definitions: [openCanvasTool, workQueueTool, cancelWorkTool, startInboxClassificationTool, ...canvasTools, ...mailTools] },
     interaction: {
         commands: createMailCommands((...args) => requireSession().log(...args)),
     },

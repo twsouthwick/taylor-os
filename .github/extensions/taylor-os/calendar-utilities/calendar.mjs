@@ -200,6 +200,39 @@ async function localAllDay(account, path, item, signal) {
     return { ...item, start: local.start, end: local.end };
 }
 
+/**
+ * @param {Account} account @param {Date} start @param {Date} end @param {AbortSignal} signal
+ * @returns {Promise<import("./agenda.mjs").AgendaEvent[]>}
+ */
+export async function readAgenda(account, start, end, signal) {
+    const events = [];
+    // All-day events are displayed on their original dates, even across the date line.
+    const query = new URLSearchParams({
+        startDateTime: new Date(start.valueOf() - 2 * day).toISOString(),
+        endDateTime: new Date(end.valueOf() + 2 * day).toISOString(),
+        $select: "id,subject,start,end,isAllDay,isCancelled,originalStartTimeZone,location",
+    });
+    for (const calendar of await calendars(account, signal)) {
+        const path = calendarPath(calendar.id);
+        const seen = new Set();
+        for await (const item of /** @type {AsyncIterable<GraphEvent>} */ (
+            pages(account, `${path}/calendarView?${query}`, { headers: { Prefer: `${utc}, ${immutable}` }, signal })
+        )) {
+            if (item.isCancelled || seen.has(item.id)) continue;
+            if (typeof item.id !== "string" || !item.id) throw new Error("Microsoft returned a calendar event without an ID.");
+            seen.add(item.id);
+            const fields = eventFields(await localAllDay(account, path, item, signal), item.isAllDay ? item.originalStartTimeZone : undefined);
+            const normalize = (/** @type {GraphTime} */ time) => fields.isAllDay
+                ? time.dateTime.slice(0, 10) : new Date(`${time.dateTime}Z`).toISOString();
+            events.push({
+                subject: fields.subject, start: normalize(fields.start), end: normalize(fields.end),
+                allDay: fields.isAllDay, location: fields.location.displayName, calendar: calendar.label,
+            });
+        }
+    }
+    return events;
+}
+
 /** @param {GraphTime | undefined} time */
 function instant(time) {
     return typeof time?.dateTime === "string" ? time.dateTime.slice(0, 19) : "";
