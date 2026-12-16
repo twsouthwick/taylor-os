@@ -30,8 +30,16 @@ async function ensureStateDirectories() {
     await mkdir(STATE_DIR, { recursive: true });
 }
 
+/** @param {number} milliseconds */
 function sleep(milliseconds) {
     return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+/** @param {unknown} error */
+function errorCode(error) {
+    return error !== null && typeof error === "object" && "code" in error
+        ? error.code
+        : undefined;
 }
 
 async function acquireConfigLock() {
@@ -43,7 +51,7 @@ async function acquireConfigLock() {
         try {
             await mkdir(CONFIG_LOCK_PATH);
         } catch (error) {
-            if (error?.code !== "EEXIST") {
+            if (errorCode(error) !== "EEXIST") {
                 throw error;
             }
             if (await recoverStaleConfigLock()) {
@@ -72,12 +80,13 @@ async function acquireConfigLock() {
     throw new Error("Timed out waiting for another mailbox process to update configuration.");
 }
 
+/** @param {number} pid */
 function isProcessAlive(pid) {
     try {
         process.kill(pid, 0);
         return true;
     } catch (error) {
-        return error?.code !== "ESRCH";
+        return errorCode(error) !== "ESRCH";
     }
 }
 
@@ -88,13 +97,13 @@ async function recoverStaleConfigLock() {
         lockStats = await stat(CONFIG_LOCK_OWNER_PATH);
         owner = JSON.parse(await readFile(CONFIG_LOCK_OWNER_PATH, "utf8"));
     } catch (error) {
-        if (error?.code !== "ENOENT") {
+        if (errorCode(error) !== "ENOENT") {
             throw error;
         }
         try {
             lockStats = await stat(CONFIG_LOCK_PATH);
         } catch (lockError) {
-            if (lockError?.code === "ENOENT") {
+            if (errorCode(lockError) === "ENOENT") {
                 return true;
             }
             throw lockError;
@@ -117,7 +126,7 @@ async function recoverStaleConfigLock() {
     try {
         await rename(CONFIG_LOCK_PATH, stalePath);
     } catch (error) {
-        if (error?.code === "ENOENT") {
+        if (errorCode(error) === "ENOENT") {
             return true;
         }
         throw error;
@@ -126,6 +135,7 @@ async function recoverStaleConfigLock() {
     return true;
 }
 
+/** @param {string} script @param {string} input @returns {Promise<string>} */
 function runPowerShell(script, input) {
     if (process.platform !== "win32") {
         throw new Error("Encrypted token storage currently requires Windows DPAPI.");
@@ -160,6 +170,7 @@ function runPowerShell(script, input) {
     });
 }
 
+/** @param {string} plaintext */
 export async function protect(plaintext) {
     const script = [
         "Add-Type -AssemblyName System.Security",
@@ -173,6 +184,7 @@ export async function protect(plaintext) {
     return runPowerShell(script, plaintext);
 }
 
+/** @param {string} ciphertext */
 export async function unprotect(ciphertext) {
     const script = [
         "Add-Type -AssemblyName System.Security",
@@ -191,11 +203,12 @@ export async function loadLegacyClientId() {
         const { clientId } = JSON.parse(await readFile(CONFIG_PATH, "utf8"));
         return typeof clientId === "string" ? clientId : null;
     } catch (error) {
-        if (/** @type {NodeJS.ErrnoException} */ (error)?.code === "ENOENT") return null;
+        if (errorCode(error) === "ENOENT") return null;
         throw error;
     }
 }
 
+/** @template T @param {() => Promise<T>} callback */
 async function withConfigLock(callback) {
     const owner = await acquireConfigLock();
     let heartbeatError = null;
@@ -209,7 +222,7 @@ async function withConfigLock(callback) {
                 await utimes(CONFIG_LOCK_OWNER_PATH, now, now);
             }
         } catch (error) {
-            if (error?.code !== "ENOENT") {
+            if (errorCode(error) !== "ENOENT") {
                 heartbeatError = error;
             }
         }
@@ -233,7 +246,7 @@ async function withConfigLock(callback) {
                 await rm(CONFIG_LOCK_PATH, { recursive: true, force: true });
             }
         } catch (error) {
-            if (error?.code !== "ENOENT") {
+            if (errorCode(error) !== "ENOENT") {
                 throw error;
             }
         }
@@ -267,10 +280,7 @@ export function loadManifestKey() {
                 }
                 return key;
             } catch (error) {
-                if (
-                    !(error && typeof error === "object" && "code" in error) ||
-                    /** @type {{code?: unknown}} */ (error).code !== "ENOENT"
-                ) {
+                if (errorCode(error) !== "ENOENT") {
                     throw error;
                 }
             }
@@ -286,10 +296,7 @@ export function loadManifestKey() {
                     }
                     return key;
                 } catch (error) {
-                    if (
-                        !(error && typeof error === "object" && "code" in error) ||
-                        /** @type {{code?: unknown}} */ (error).code !== "ENOENT"
-                    ) {
+                    if (errorCode(error) !== "ENOENT") {
                         throw error;
                     }
                 }

@@ -31,10 +31,9 @@ test("operations are bound to immutable account identity and retain results", ()
         results: [{ messageId: "one", status: "unknown" }],
     });
     assert.equal(completed.state, "needs-review");
-    assert.equal(
-        getOperationStatus(operation.id, personal).result.results[0].status,
-        "unknown",
-    );
+    const results = getOperationStatus(operation.id, personal).result?.results;
+    assert.ok(results);
+    assert.equal(results[0].status, "unknown");
     assert.throws(
         () => beginOperation(operation.id, personal),
         /already needs-review/,
@@ -42,27 +41,27 @@ test("operations are bound to immutable account identity and retain results", ()
 });
 
 test("operations expire and can be canceled", () => {
-    const expired = prepareOperation(personal, "delete", {}, {});
+    const expired = prepareOperation(personal, "delete", { messageIds: ["one"] }, {});
     pruneOperations(expired.expiresAt);
     assert.throws(
         () => beginOperation(expired.id, personal),
         /does not exist or has expired/,
     );
 
-    const canceled = prepareOperation(personal, "delete", {}, {});
+    const canceled = prepareOperation(personal, "delete", { messageIds: ["one"] }, {});
     assert.equal(cancelOperation(canceled.id, personal), true);
     assert.equal(cancelOperation(canceled.id, personal), false);
 });
 
 test("executing operations are not pruned while results are pending", () => {
-    const operation = prepareOperation(personal, "move", {}, {});
+    const operation = prepareOperation(personal, "move", { messageIds: ["one"], destinationFolderId: "archive" }, {});
     beginOperation(operation.id, personal);
     pruneOperations(Number.MAX_SAFE_INTEGER);
     assert.equal(getOperationStatus(operation.id, personal).state, "executing");
 });
 
 test("delivery failures cannot overwrite finalized operation results", () => {
-    const operation = prepareOperation(personal, "delete", {}, {});
+    const operation = prepareOperation(personal, "delete", { messageIds: ["one"] }, {});
     beginOperation(operation.id, personal);
     finishOperation(operation.id, {
         results: [{ messageId: "one", status: "succeeded" }],
@@ -71,6 +70,7 @@ test("delivery failures cannot overwrite finalized operation results", () => {
 
     const status = getOperationStatus(operation.id, personal);
     assert.equal(status.state, "completed");
+    assert.ok(status.result?.results);
     assert.equal(status.result.results[0].status, "succeeded");
 });
 
@@ -109,6 +109,7 @@ test("pagination cursors are signed and bound to tool and account", () => {
         "mail-list",
         personal,
     );
+    assert.ok(cursor);
 
     assert.equal(
         codec.decode(cursor, "mail-list", personal),

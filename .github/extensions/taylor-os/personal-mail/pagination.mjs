@@ -6,20 +6,27 @@ import {
 
 const CURSOR_TTL_MS = 30 * 60 * 1000;
 
+/** @typedef {import("./email-provider.mjs").PersonalAccount} PersonalAccount */
+/** @typedef {{nextLink: string, kind: string, mailboxAlias: string, accountId: string, expiresAt: number}} CursorPayload */
+
+/** @param {CursorPayload} value */
 function encodeJson(value) {
     return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 }
 
+/** @param {string} value @returns {CursorPayload} */
 function decodeJson(value) {
     return JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
 }
 
 export function createCursorCodec(secret = randomBytes(32)) {
+    /** @param {string} payload */
     function sign(payload) {
         return createHmac("sha256", secret).update(payload).digest("base64url");
     }
 
     return {
+        /** @param {string|null|undefined} nextLink @param {string} kind @param {PersonalAccount} account */
         encode(nextLink, kind, account) {
             if (!nextLink) {
                 return null;
@@ -34,6 +41,7 @@ export function createCursorCodec(secret = randomBytes(32)) {
             return `${payload}.${sign(payload)}`;
         },
 
+        /** @param {string} cursor @param {string} expectedKind @param {PersonalAccount} account */
         decode(cursor, expectedKind, account) {
             const [payload, suppliedSignature, extra] = String(cursor).split(".");
             if (!payload || !suppliedSignature || extra !== undefined) {

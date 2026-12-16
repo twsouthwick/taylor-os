@@ -1,12 +1,14 @@
 import { CanvasError, createCanvas, defineWorkflow } from "@microsoft/copilot-sdk/extension";
 import { getMailboxAccounts, getStore } from "../accounts.mjs";
+import { createCalendarAccounts } from "./accounts.mjs";
 import { createMail } from "./mail.mjs";
-import { startServer } from "./server.mjs";
+import { canvasViews, startServer } from "./server.mjs";
+
+export { canvasViews };
 
 /** @type {Map<string, ReturnType<typeof startServer>>} */
 const servers = new Map();
-const views = ["dashboard", "accounts", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"];
-/** @type {{store: import("./store.mjs").Store, mail: import("./mail.mjs").Mail} | undefined} */
+/** @type {{store: import("./store.mjs").Store, mail: import("./mail.mjs").Mail, calendarAccounts: ReturnType<typeof createCalendarAccounts>} | undefined} */
 let shared;
 
 /** Opens the datastore and starts the background Inbox sync on first use. */
@@ -15,9 +17,15 @@ function services() {
         const store = getStore();
         const mail = createMail({ store, accounts: getMailboxAccounts() });
         mail.startAutoSync();
-        shared = { store, mail };
+        shared = { store, mail, calendarAccounts: createCalendarAccounts(store) };
     }
     return shared;
+}
+
+/** @param {import("@microsoft/copilot-sdk").JsonValue | undefined} input @param {string} key */
+function stringInput(input, key) {
+    const value = input && typeof input === "object" && !Array.isArray(input) ? input[key] : undefined;
+    return typeof value === "string" ? value : undefined;
 }
 
 /**
@@ -59,9 +67,10 @@ export function createInboxClassificationWorkflow(workQueue) {
             limits: { maxConcurrentSubagents: 3, maxTotalSubagents: 50, timeoutSeconds: 900 },
         },
         run: async (ctx) => {
+            const alias = stringInput(ctx.args, "alias");
+            const workItemId = stringInput(ctx.args, "workItemId");
+            if (!alias || !workItemId) throw new Error("Inbox classification requires a mailbox and work item.");
             const { mail } = services();
-            const alias = ctx.args.alias;
-            const workItemId = ctx.args.workItemId;
             let classified = 0;
             const maxMessages = 500;
             try {
@@ -72,7 +81,7 @@ export function createInboxClassificationWorkflow(workQueue) {
                 const folders = result.folders;
 
                 while (classified < maxMessages && result.messages.length > 0) {
-                    ctx.phase("Classify messages", `${classified} of up to ${initialRemaining}`);
+                    ctx.phase("Classify messages");
                     const rows = result.messages.slice(0, Math.min(50, maxMessages - classified));
                     const groups = [];
                     for (let index = 0; index < rows.length; index += 10) groups.push(rows.slice(index, index + 10));
@@ -209,16 +218,16 @@ export const canvasMailTools = [
 ];
 
 /**
- * @param {{workQueue: ReturnType<import("../work-queue.mjs").createWorkQueue>, startInboxClassification: (alias: string) => Promise<unknown>}} options
+ * @param {{workQueue: ReturnType<import("../work-queue.mjs").createWorkQueue>, startInboxClassification: (alias: string) => Promise<unknown>, getServices?: typeof services}} options
  */
-export function createTaylorOsCanvas({ workQueue, startInboxClassification }) {
+export function createTaylorOsCanvas({ workQueue, startInboxClassification, getServices = services }) {
     return createCanvas({
         id: "taylor-os",
         displayName: "Taylor OS",
         description: "Manage Microsoft accounts, import or clear calendar events, and review or organize the Inbox.",
         inputSchema: {
             type: "object",
-            properties: { view: { type: "string", enum: views } },
+            properties: { view: { type: "string", enum: canvasViews } },
             additionalProperties: false,
         },
         actions: [{
@@ -249,29 +258,34 @@ export function createTaylorOsCanvas({ workQueue, startInboxClassification }) {
             handler: async ({ instanceId, input }) => {
                 const entry = await servers.get(instanceId);
                 if (!entry) throw new CanvasError("calendar_unavailable", "The Taylor OS canvas is closed.");
-                return entry.cancelWork(input.workItemId);
+                const workItemId = stringInput(input, "workItemId");
+                if (!workItemId) throw new CanvasError("canvas_input_invalid", "Choose a Taylor OS work item.");
+                return entry.cancelWork(workItemId);
             },
         }, {
             name: "show_view",
             description: "Navigate the open Taylor OS canvas to an account, calendar, or email view without changing data.",
             inputSchema: {
                 type: "object",
-                properties: { view: { type: "string", enum: views } },
+                properties: { view: { type: "string", enum: canvasViews } },
                 required: ["view"],
                 additionalProperties: false,
             },
             handler: async ({ instanceId, input }) => {
                 const entry = await servers.get(instanceId);
                 if (!entry) throw new CanvasError("calendar_unavailable", "The Taylor OS canvas is closed.");
-                return entry.showView(input.view);
+                const view = stringInput(input, "view");
+                if (!view) throw new CanvasError("canvas_input_invalid", "Choose a supported Taylor OS view.");
+                return entry.showView(view);
             },
         }],
         open: async ({ instanceId, input }) => {
+            const view = stringInput(input, "view") ?? "calendar-import";
             let entry = servers.get(instanceId);
             if (!entry) {
-                const { store, mail } = services();
+                const { store, mail, calendarAccounts } = getServices();
                 entry = startServer({
-                    store, mail, initialView: input?.view, workQueue,
+                    store, mail, calendarAccounts, initialView: view, workQueue,
                     startInboxClassification,
                 });
                 servers.set(instanceId, entry);
@@ -280,7 +294,7 @@ export function createTaylorOsCanvas({ workQueue, startInboxClassification }) {
                 const server = await entry;
                 return {
                     title: "Taylor OS",
-                    url: `${server.url}?view=${encodeURIComponent(input?.view ?? "calendar-import")}`,
+                    url: `${server.url}?view=${encodeURIComponent(view)}`,
                 };
             } catch (error) {
                 if (servers.get(instanceId) === entry) servers.delete(instanceId);

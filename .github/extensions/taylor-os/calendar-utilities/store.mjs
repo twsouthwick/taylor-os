@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -91,9 +91,13 @@ const migrations = [
          SELECT account_id, pattern, message_key, batch_id, label FROM email_keep_observations;
      DROP TABLE email_keep_observations;
      ALTER TABLE email_keep_observations_v2 RENAME TO email_keep_observations;`,
+    `ALTER TABLE accounts ADD COLUMN connection_id TEXT NOT NULL DEFAULT '';
+     UPDATE accounts SET connection_id = lower(hex(randomblob(16)));`,
 ];
 
 /** @typedef {{id: string, label: string, clientId: string, authority: string}} StoredAccount */
+/** @typedef {StoredAccount & {connectionId: string}} StoredConnection */
+/** @typedef {{id: string, label: string, client_id: string, authority: string, connection_id: string}} AccountRow */
 /** @typedef {{deltaLink: string | null, folders: Array<{path: string, id: string}>, syncedAt: string | null, error: string | null}} MailSyncState */
 /**
  * @typedef {{ref: number, messageId: string, receivedAt: string, pattern: string | null,
@@ -153,8 +157,8 @@ export function openStore(options = {}) {
                 db.exec(`INSERT INTO main.settings (key, value)
                             SELECT key, value FROM seed.settings WHERE key = 'encryption-key'
                               AND EXISTS (SELECT 1 FROM seed.accounts);
-                         INSERT INTO main.accounts (id, label, client_id, authority, refresh_token, updated_at)
-                            SELECT id, label, client_id, authority, refresh_token, updated_at FROM seed.accounts;`);
+                         INSERT INTO main.accounts (id, label, client_id, authority, refresh_token, updated_at, connection_id)
+                            SELECT id, label, client_id, authority, refresh_token, updated_at, lower(hex(randomblob(16))) FROM seed.accounts;`);
             }
             db.exec("COMMIT");
         } catch (error) {
@@ -232,23 +236,48 @@ export function openStore(options = {}) {
         return Buffer.concat([decipher.update(Buffer.from(data, "base64url")), decipher.final()]).toString("utf8");
     }
 
+    /** @param {AccountRow} row @returns {StoredConnection} */
+    function toConnection({ id, label, client_id, authority, connection_id }) {
+        return { id, label, clientId: client_id, authority, connectionId: connection_id };
+    }
+
+    function listConnections() {
+        return /** @type {AccountRow[]} */ (
+            db.prepare("SELECT id, label, client_id, authority, connection_id FROM accounts ORDER BY label").all()
+        ).map(toConnection);
+    }
+
     return {
         getSetting,
         getOrSeedClientId,
         setSetting,
         /** @returns {StoredAccount[]} */
         listAccounts() {
-            return /** @type {Array<{id: string, label: string, client_id: string, authority: string}>} */ (
-                db.prepare("SELECT id, label, client_id, authority FROM accounts ORDER BY label").all()
-            ).map(({ id, label, client_id, authority }) => ({ id, label, clientId: client_id, authority }));
+            return listConnections().map(({ connectionId, ...account }) => account);
         },
-        /** @param {StoredAccount & {refreshToken: string}} account */
-        async saveAccount({ id, label, clientId, authority, refreshToken }) {
+        listConnections,
+        /** @param {string} id */
+        getConnection(id) {
+            const row = /** @type {AccountRow | undefined} */ (
+                db.prepare("SELECT id, label, client_id, authority, connection_id FROM accounts WHERE id = ?").get(id)
+            );
+            return row ? toConnection(row) : undefined;
+        },
+        /** @param {StoredAccount & {refreshToken: string}} account @param {string} [replacing] */
+        async saveAccount({ id, label, clientId, authority, refreshToken }, replacing) {
             const sealed = await seal(refreshToken, `account:${id}`);
-            db.prepare(`INSERT INTO accounts (id, label, client_id, authority, refresh_token, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET label = excluded.label, client_id = excluded.client_id, authority = excluded.authority,
-                refresh_token = excluded.refresh_token, updated_at = excluded.updated_at`)
-                .run(id, label, clientId, authority, sealed, new Date().toISOString());
+            const connectionId = randomUUID();
+            const updatedAt = new Date().toISOString();
+            const result = replacing === undefined
+                ? db.prepare(`INSERT INTO accounts (id, label, client_id, authority, refresh_token, updated_at, connection_id) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET label = excluded.label, client_id = excluded.client_id, authority = excluded.authority,
+                    refresh_token = excluded.refresh_token, updated_at = excluded.updated_at, connection_id = excluded.connection_id`)
+                    .run(id, label, clientId, authority, sealed, updatedAt, connectionId)
+                : db.prepare(`UPDATE accounts SET label = ?, client_id = ?, authority = ?, refresh_token = ?, updated_at = ?, connection_id = ?
+                    WHERE id = ? AND connection_id = ?`)
+                    .run(label, clientId, authority, sealed, updatedAt, connectionId, id, replacing);
+            if (!result.changes) throw new Error("The account changed during sign-in. Try again with the current connection.");
+            return connectionId;
         },
         /** @param {string} id */
         async loadRefreshToken(id) {

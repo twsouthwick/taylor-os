@@ -23,7 +23,7 @@ The app registration must support the account types you connect. Sign-in starts 
 
 Utilities use the shared TaylorOS SQLite database at `%LOCALAPPDATA%\TaylorOS\tayos.db` (Node's built-in `node:sqlite`). On first use, existing settings and account records are copied from the old `calendar-utilities\utilities.db` if present; the old file is left intact and no longer used.
 
-Each account's refresh token is encrypted with AES-256-GCM; the key is stored in the same database, protected with Windows DPAPI for the current user. Access tokens stay in memory and are refreshed when they expire. **Remove** deletes the account and its token from the current database. If Microsoft rejects a saved token, connect the account again to replace the token.
+Each account's refresh token is encrypted with AES-256-GCM; the key is stored in the same database, protected with Windows DPAPI for the current user. Access tokens stay in memory and are refreshed when they expire. **Remove** deletes the account and its token from the current database. Removing or reconnecting an account invalidates its outstanding Calendar previews, including in other open panels. If Microsoft rejects a saved token, connect the account again to replace the token.
 
 Schema changes are numbered migrations in `store.mjs` and are applied in order using SQLite's `user_version`. Add new tables by appending a migration rather than editing existing ones.
 
@@ -38,18 +38,18 @@ For a **new** isolated database, also set `TAYOS_SEED_ACCOUNTS=1` to copy saved 
 
 Email uses the same accounts as Calendar. If an older connection lacks `Mail.ReadWrite`, add that delegated permission to the Microsoft Entra app, then choose **Reconnect** next to the account in **Accounts** and approve both permissions. After sign-in, return to **Email** and use **Sync now** if there was a previous sync error. If a mailbox was only set up through the old chat registration, connect it in **Accounts**; the old credential files are not changed.
 
-The first time, Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync, then keeps it current in the background every 10 minutes while Copilot is running, or when you choose **Sync now**. Only messages currently in the Inbox are stored. Anything moved or deleted, from the canvas or in Outlook, is removed from the database. Each message's headers, preview, and text body are encrypted with the same DPAPI-protected key as account tokens.
+Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync. In each Copilot session, opening the canvas or using an Inbox suggestion tool starts the 10-minute background timer for previously synced mailboxes. Choose **Sync now** to refresh on demand. Only messages currently in the Inbox are stored; items moved or deleted here or in Outlook are removed on sync. Message headers, previews, and text bodies are encrypted with the same DPAPI-protected key as account tokens.
 
 ### Clean & organize
 
 Suggestions come from two sources:
 
 - **Cleanup rules** from the mail extension (for example, expired delivery notices and verification codes) apply instantly during sync.
-- **Ask Copilot to classify** sends a request to chat. Copilot reads unclassified messages with `taylor_os_mail_pending` and saves suggestions with `taylor_os_mail_suggest`. These tools only store suggestions; they never change the mailbox.
+- **Ask Copilot to classify** launches a background workflow and reports progress in **Dashboard**. It only stores suggestions; it never changes the mailbox. The `taylor_os_mail_pending` and `taylor_os_mail_suggest` tools also let chat read pending items and save suggestions directly.
 
 Similar messages (same sender, subject with numbers treated as `#`) are grouped. Moves to different folders and deletions stay separate. Flagged, high-importance, protected, security, attention-needed, kept, and learned mail appears under **Left alone** and is never selectable.
 
-Select whole groups or single messages, then choose **Review changes** to see exact counts per folder and deletions. Nothing changes until you choose **Apply**. Deleted mail goes to Deleted Items. **Keep selected** leaves messages in the Inbox and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
+Select whole groups or single messages, then choose **Review changes** to see exact counts per folder and deletions. Nothing changes until you choose **Apply**. A confirmation expires after 15 minutes; if the synced data shows that a selected message or destination changed, review it again before applying. Deleted mail goes to Deleted Items. **Keep selected** leaves messages in the Inbox and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
 
 ### Learning
 

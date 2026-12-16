@@ -27,7 +27,7 @@ import {
  * typecheck happy when indexing into typed arrays via find().
  *
  * @template T
- * @param {T | undefined} value
+ * @param {T | null | undefined} value
  * @returns {T}
  */
 function nn(value) {
@@ -81,20 +81,18 @@ function messages(count, overrides = () => ({})) {
 }
 
 /**
- * @param {Array<{ref: string, action: string, destinationPath?: string}>} entries
+ * @param {import("./email-factory-core.mjs").Classification[]} entries
  * @returns {import("./email-factory-core.mjs").Classification[]}
  */
 function classify(entries) {
-    return /** @type {import("./email-factory-core.mjs").Classification[]} */ (
-        entries.map((entry) => ({
-            attention: "None",
-            priority: "Normal",
-            protection: "None",
-            confidence: "High",
-            summary: `Summary for ${entry.ref}`,
-            ...entry,
-        }))
-    );
+    return entries.map((entry) => ({
+        attention: "None",
+        priority: "Normal",
+        protection: "None",
+        confidence: "High",
+        summary: `Summary for ${entry.ref}`,
+        ...entry,
+    }));
 }
 
 test("resolveBatchSize applies default and enforces 1-500 bounds", () => {
@@ -421,8 +419,8 @@ test("attachResponseProposals keeps only grounded Ready proposals write-ready", 
             missingInformation: [],
         },
     ]);
-    assert.equal(withProposals[0].responseProposal.status, "Ready");
-    assert.equal(withProposals[1].responseProposal.status, "NeedsInput");
+    assert.equal(nn(withProposals[0].responseProposal).status, "Ready");
+    assert.equal(nn(withProposals[1].responseProposal).status, "NeedsInput");
     assert.equal(withProposals[2].responseProposal, null);
 });
 
