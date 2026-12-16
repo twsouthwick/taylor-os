@@ -17,7 +17,7 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 - Use environment variables and service discovery instead of ad hoc connection strings in app startup code when Aspire can provide the dependency.
 
 ## Build, test, and validation commands
-- .NET SDK: the repo pins `.NET 11 preview` in `global.json` (`11.0.100-preview.7.26381.103`). Use the repo-local toolchain rather than a lower SDK.
+- .NET SDK: `global.json` selects .NET 11 SDK `11.0.101` or a newer stable .NET 11.0 SDK.
 - Build the web app:
   - `dotnet build src/os-web/os-web.csproj --nologo`
 - Build the AppHost and its composition root:
