@@ -203,7 +203,7 @@ function runPowerShell(script, input) {
     });
 }
 
-async function protect(plaintext) {
+export async function protect(plaintext) {
     const script = [
         "Add-Type -AssemblyName System.Security",
         "[Console]::InputEncoding = [Text.Encoding]::UTF8",
@@ -216,7 +216,7 @@ async function protect(plaintext) {
     return runPowerShell(script, plaintext);
 }
 
-async function unprotect(ciphertext) {
+export async function unprotect(ciphertext) {
     const script = [
         "Add-Type -AssemblyName System.Security",
         "[Console]::InputEncoding = [Text.Encoding]::UTF8",

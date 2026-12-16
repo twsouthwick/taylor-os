@@ -1,0 +1,314 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { requestAnyAccountDeviceCode, waitForDeviceToken, postForm } from "../personal-mail/device-auth.mjs";
+import { loadConfig } from "../personal-mail/storage.mjs";
+import { calendars, createEvent, deleteEvent, graph, previewClear, previewCopy, summary, updateEvent } from "./calendar.mjs";
+
+const scopes = ["offline_access", "User.Read", "Calendars.ReadWrite"];
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const maxRequestBytes = 8192;
+const refreshMarginMs = 5 * 60 * 1000;
+
+/** @typedef {import("./calendar.mjs").Account} Account */
+/** @typedef {import("./store.mjs").StoredAccount & {accessToken: string, expiresAt: number, error: string}} Session */
+/** @typedef {import("./calendar.mjs").Choice} Choice */
+/** @typedef {Awaited<ReturnType<typeof calendars>>} Calendars */
+/** @typedef {{kind: "copy", id: string, destination: Account, calendar: Choice, plan: import("./calendar.mjs").CopyPlan}} CopyPreview */
+/** @typedef {{kind: "clear", id: string, destination: Account, calendar: Choice, events: Awaited<ReturnType<typeof previewClear>>["events"]}} ClearPreview */
+/** @typedef {CopyPreview | ClearPreview} Preview */
+
+/** @param {unknown} error */
+function message(error) {
+    return error instanceof Error ? error.message : "The calendar operation failed.";
+}
+
+/** @param {import("node:http").IncomingMessage} req */
+async function readInput(req) {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) {
+        size += chunk.length;
+        if (size > maxRequestBytes) throw new Error("The calendar request is too large.");
+        chunks.push(chunk);
+    }
+    const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Expected a calendar request object.");
+    return input;
+}
+
+/** @param {{store: import("./store.mjs").Store}} options */
+export async function startServer({ store }) {
+    const [html, script] = await Promise.all([
+        readFile(new URL("./index.html", import.meta.url)),
+        readFile(new URL("./renderer.js", import.meta.url)),
+    ]);
+    const key = randomBytes(24).toString("base64url");
+    const root = `/${key}/`;
+    const lifetime = new AbortController();
+    /** @type {Map<string, Session>} */
+    const accounts = new Map(store.listAccounts().map((account) => [account.id, { ...account, accessToken: "", expiresAt: 0, error: "" }]));
+    /** @type {Map<string, Calendars>} */
+    const accountCalendars = new Map();
+    /** @type {Preview | null} */
+    let preview = null;
+    /** @type {{userCode: string, verificationUri: string} | null} */
+    let device = null;
+    /** @type {AbortController | null} */
+    let signIn = null;
+    let signInError = "";
+    let busy = false;
+    let origin = "";
+    let host = "";
+
+    /**
+     * Returns the account with a current access token, using the saved refresh token when needed.
+     * @param {unknown} id
+     * @returns {Promise<Account>}
+     */
+    async function ready(id) {
+        const session = typeof id === "string" ? accounts.get(id) : undefined;
+        if (!session) throw new Error("Select a connected Microsoft account.");
+        if (session.accessToken && session.expiresAt - refreshMarginMs > Date.now()) return session;
+        const refreshToken = await store.loadRefreshToken(session.id);
+        if (!refreshToken) throw new Error(`Reconnect ${session.label} on the Accounts tab.`);
+        const { response, body } = await postForm(`${session.authority}/token`, {
+            grant_type: "refresh_token",
+            client_id: session.clientId,
+            refresh_token: refreshToken,
+            scope: scopes.join(" "),
+        }, lifetime.signal);
+        if (!response.ok || !body.access_token) {
+            session.error = "Sign-in expired. Reconnect this account.";
+            throw new Error(`${session.label} needs to be reconnected on the Accounts tab: ${body.error_description ?? body.error ?? "token refresh failed"}`);
+        }
+        Object.assign(session, { accessToken: body.access_token, expiresAt: expiry(body), error: "" });
+        if (body.refresh_token && body.refresh_token !== refreshToken) {
+            await store.saveAccount({ ...session, refreshToken: body.refresh_token });
+        }
+        return session;
+    }
+
+    /** @param {{expires_in?: unknown}} body */
+    function expiry(body) {
+        return Date.now() + Math.max(60, Number(body.expires_in) || 3600) * 1000;
+    }
+
+    /** @param {string} clientId */
+    async function connect(clientId) {
+        const controller = new AbortController();
+        signIn = controller;
+        const signal = AbortSignal.any([controller.signal, lifetime.signal]);
+        signInError = "";
+        try {
+            const { authority, grant } = await requestAnyAccountDeviceCode(clientId, scopes, signal);
+            const verify = new URL(grant.verification_uri);
+            if (verify.protocol !== "https:" || !["microsoft.com", "www.microsoft.com", "login.microsoftonline.com"].includes(verify.hostname)) {
+                throw new Error("Microsoft returned an unexpected sign-in URL.");
+            }
+            device = { userCode: grant.user_code, verificationUri: verify.href };
+            const token = await waitForDeviceToken(authority, clientId, grant, signal);
+            if (!token.access_token) throw new Error("Microsoft did not return a calendar access token.");
+            const user = await graph(token.access_token, "/v1.0/me?$select=id,displayName,mail,userPrincipalName", { signal });
+            if (!user?.id) throw new Error("Microsoft did not identify the signed-in account.");
+            const label = `${user.displayName || "Microsoft account"} (${user.mail || user.userPrincipalName || user.id})`;
+            const session = { id: user.id, label, clientId, authority, accessToken: token.access_token, expiresAt: expiry(token), error: "" };
+            if (token.refresh_token) {
+                await store.saveAccount({ ...session, refreshToken: token.refresh_token });
+            } else {
+                store.removeAccount(user.id);
+                signInError = "Connected for this panel only: Microsoft did not allow offline access, so the account will not be remembered.";
+            }
+            accounts.set(user.id, session);
+            accountCalendars.delete(user.id);
+            preview = null;
+        } catch (error) {
+            signInError = signal.aborted ? "Sign-in cancelled." : message(error);
+        } finally {
+            signIn = null;
+            device = null;
+        }
+    }
+
+    const server = createServer(async (req, res) => {
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("Referrer-Policy", "no-referrer");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'");
+        /** @param {unknown} value @param {number} [status] */
+        function json(value, status = 200) {
+            res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+        }
+
+        if (req.headers.host !== host || !req.url?.startsWith(root)) {
+            res.writeHead(404).end();
+            return;
+        }
+        const path = req.url.slice(root.length);
+        if (req.method === "GET" && (path === "" || path === "renderer.js")) {
+            res.writeHead(200, { "Content-Type": path ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8" })
+                .end(path ? script : html);
+            return;
+        }
+
+        let ownsBusy = false;
+        try {
+            if (req.method === "GET" && path === "state") {
+                json({
+                    accounts: Array.from(accounts.values(), ({ id, label, error }) => ({ id, label, error })),
+                    signIn: Boolean(signIn), device, signInError,
+                });
+                return;
+            }
+            if (req.method === "GET" && path === "settings") {
+                const clientId = store.getSetting("client-id");
+                if (clientId && uuid.test(clientId)) {
+                    json({ clientId });
+                } else {
+                    const suggested = process.env.GRAPH_CLIENT_ID || (await loadConfig()).clientId;
+                    json({ clientId: null, suggestedClientId: typeof suggested === "string" && uuid.test(suggested) ? suggested : "" });
+                }
+                return;
+            }
+            if (req.method !== "POST" || req.headers.origin !== origin || req.headers["content-type"] !== "application/json") {
+                res.writeHead(403).end();
+                return;
+            }
+            if (path === "cancel") {
+                signIn?.abort();
+                json({});
+                return;
+            }
+            if (busy || signIn) {
+                json({ error: "Wait for the current calendar operation to finish." }, 409);
+                return;
+            }
+            busy = ownsBusy = true;
+            const input = await readInput(req);
+            const signal = lifetime.signal;
+            if (path === "settings") {
+                const clientId = typeof input.clientId === "string" ? input.clientId.trim() : "";
+                if (!uuid.test(clientId)) throw new Error("Enter a valid Microsoft application client ID.");
+                store.setSetting("client-id", clientId);
+                json({ clientId });
+            } else if (path === "connect") {
+                const clientId = store.getSetting("client-id");
+                if (!clientId || !uuid.test(clientId)) throw new Error("Save a Microsoft application client ID on the Accounts tab before connecting.");
+                void connect(clientId);
+                json({});
+            } else if (path === "remove-account") {
+                if (typeof input.accountId !== "string" || !accounts.has(input.accountId)) throw new Error("Choose a saved account to remove.");
+                store.removeAccount(input.accountId);
+                accounts.delete(input.accountId);
+                accountCalendars.delete(input.accountId);
+                preview = null;
+                json({});
+            } else if (path === "calendars") {
+                const account = await ready(input.accountId);
+                const choices = await calendars(account, signal);
+                accountCalendars.set(account.id, choices);
+                json({ calendars: choices });
+            } else if (path === "preview") {
+                preview = null;
+                const source = await ready(input.sourceId);
+                const destination = await ready(input.destinationId);
+                const fromCalendar = accountCalendars.get(source.id)?.find((item) => item.id === input.sourceCalendarId);
+                const toCalendar = accountCalendars.get(destination.id)?.find((item) => item.id === input.destinationCalendarId && item.canEdit);
+                if (!fromCalendar || !toCalendar) throw new Error("Choose a source calendar and a writable destination calendar.");
+                const plan = await previewCopy(source, fromCalendar, destination, toCalendar, input, signal);
+                if (input.removeMissing !== true) plan.remove = [];
+                const id = randomBytes(24).toString("base64url");
+                preview = { kind: "copy", id, destination, calendar: toCalendar, plan };
+                json({
+                    id, destination: `${toCalendar.label} in ${destination.label}`,
+                    unchanged: plan.unchanged, matched: plan.matched,
+                    events: [
+                        ...plan.create.map((copy) => ({ action: "Add", ...summary(copy) })),
+                        ...plan.update.map((copy) => ({ action: "Update", ...summary(copy) })),
+                        ...plan.remove.map(({ subject, start, isAllDay }) => ({ action: "Remove", subject, start, isAllDay })),
+                    ],
+                });
+            } else if (path === "copy") {
+                if (!preview || preview.kind !== "copy" || preview.id !== input.previewId) throw new Error("Preview the copy again before confirming.");
+                const { destination, calendar, plan } = preview;
+                preview = null;
+                const total = plan.create.length + plan.update.length + plan.remove.length;
+                const done = { added: 0, updated: 0, removed: 0 };
+                try {
+                    for (const copy of plan.create) {
+                        signal.throwIfAborted();
+                        await createEvent(destination, calendar, copy, signal);
+                        done.added++;
+                    }
+                    for (const copy of plan.update) {
+                        signal.throwIfAborted();
+                        await updateEvent(destination, copy, signal);
+                        done.updated++;
+                    }
+                    for (const item of plan.remove) {
+                        signal.throwIfAborted();
+                        await deleteEvent(destination, item.id, signal);
+                        done.removed++;
+                    }
+                    json(done);
+                } catch (error) {
+                    const completed = done.added + done.updated + done.removed;
+                    json({ error: `${message(error)} Microsoft confirmed ${completed} of ${total} changes. Preview the import again to finish; completed changes will not be repeated.` }, 502);
+                }
+            } else if (path === "preview-clear") {
+                preview = null;
+                const account = await ready(input.destinationId);
+                const calendar = accountCalendars.get(account.id)?.find((item) => item.id === input.destinationCalendarId && item.canEdit);
+                if (!calendar) throw new Error("Choose a writable destination calendar to clear.");
+                const { events, meetings } = await previewClear(account, calendar, input, signal);
+                const id = randomBytes(24).toString("base64url");
+                preview = { kind: "clear", id, destination: account, calendar, events };
+                json({
+                    id, destination: `${calendar.label} in ${account.label}`, meetings,
+                    events: events.map(({ subject, start, isAllDay }) => ({ subject, start, isAllDay })),
+                });
+            } else if (path === "clear") {
+                if (!preview || preview.kind !== "clear" || preview.id !== input.previewId) throw new Error("Preview the clear again before confirming.");
+                const { destination, events } = preview;
+                preview = null;
+                let completed = 0;
+                try {
+                    for (const event of events) {
+                        signal.throwIfAborted();
+                        await deleteEvent(destination, event.id, signal);
+                        completed++;
+                    }
+                    json({ completed });
+                } catch (error) {
+                    json({ error: `${message(error)} Microsoft confirmed ${completed} of ${events.length} deletions. Preview the clear again to see what remains.` }, 502);
+                }
+            } else {
+                res.writeHead(404).end();
+            }
+        } catch (error) {
+            json({ error: message(error) }, 400);
+        } finally {
+            if (ownsBusy) busy = false;
+        }
+    });
+
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") {
+        server.close();
+        throw new Error("Could not start the calendar canvas listener.");
+    }
+    host = `127.0.0.1:${address.port}`;
+    origin = `http://${host}`;
+    return {
+        url: `${origin}${root}`,
+        status: () => ({ connectedAccounts: accounts.size, busy: busy || Boolean(signIn) }),
+        close() {
+            lifetime.abort();
+            server.close();
+            server.closeAllConnections();
+        },
+    };
+}

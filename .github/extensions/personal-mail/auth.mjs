@@ -9,7 +9,9 @@ import {
     withConfigLock,
 } from "./storage.mjs";
 
-const AUTHORITY = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
+import { requestDeviceCode, waitForDeviceToken, postForm, authorizationError, deviceAuthority } from "./device-auth.mjs";
+
+const AUTHORITY = deviceAuthority("consumers");
 const GRAPH_ROOT = "https://graph.microsoft.com/v1.0";
 const SCOPES = [
     "openid",
@@ -19,25 +21,6 @@ const SCOPES = [
     "Mail.ReadWrite",
 ];
 const refreshPromises = new Map();
-
-async function postForm(url, values) {
-    let response;
-    try {
-        response = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams(values),
-        });
-    } catch (error) {
-        const cause = error instanceof Error ? error.cause : null;
-        const detail = cause instanceof Error && cause.message
-            ? cause.message
-            : error instanceof Error ? error.message : String(error);
-        throw new Error(`Microsoft sign-in request failed: ${detail}`, { cause: error });
-    }
-    const body = await response.json();
-    return { response, body };
-}
 
 function tokenRecord(body) {
     if (!body.access_token || !body.refresh_token) {
@@ -51,20 +34,6 @@ function tokenRecord(body) {
     };
 }
 
-function sleep(milliseconds) {
-    return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
-
-function authorizationError(body, fallback) {
-    const message = body.error_description ?? body.error ?? fallback;
-    if (String(message).includes("AADSTS70002")) {
-        return new Error(
-            `${message}\nIn the Entra app registration, open Authentication, add the Mobile and desktop applications platform with https://login.microsoftonline.com/common/oauth2/nativeclient, enable Allow public client flows, and save.`,
-        );
-    }
-    return new Error(message);
-}
-
 export async function authenticateMailbox(alias, log) {
     const normalizedAlias = normalizeAlias(alias);
     const config = await loadConfig();
@@ -74,51 +43,13 @@ export async function authenticateMailbox(alias, log) {
         );
     }
 
-    const { response, body } = await postForm(`${AUTHORITY}/devicecode`, {
-        client_id: config.clientId,
-        scope: SCOPES.join(" "),
-    });
-    if (!response.ok) {
-        throw authorizationError(body, "Microsoft device authorization failed.");
-    }
+    const body = await requestDeviceCode(AUTHORITY, config.clientId, SCOPES);
 
     await log(
         `${body.message}\nWaiting for sign-in to complete for mailbox alias "${normalizedAlias}".`,
     );
 
-    let interval = Number(body.interval ?? 5);
-    const deadline = Date.now() + Number(body.expires_in) * 1000;
-    let tokenBody;
-
-    while (Date.now() < deadline) {
-        await sleep(interval * 1000);
-        const tokenResponse = await postForm(`${AUTHORITY}/token`, {
-            grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-            client_id: config.clientId,
-            device_code: body.device_code,
-        });
-
-        if (tokenResponse.response.ok) {
-            tokenBody = tokenResponse.body;
-            break;
-        }
-        if (tokenResponse.body.error === "authorization_pending") {
-            continue;
-        }
-        if (tokenResponse.body.error === "slow_down") {
-            interval += 5;
-            continue;
-        }
-        throw authorizationError(
-            tokenResponse.body,
-            "Microsoft sign-in was not completed.",
-        );
-    }
-
-    if (!tokenBody) {
-        throw new Error("Microsoft sign-in expired before it was completed.");
-    }
-
+    const tokenBody = await waitForDeviceToken(AUTHORITY, config.clientId, body);
     const token = tokenRecord(tokenBody);
     const profileResponse = await fetch(
         `${GRAPH_ROOT}/me?$select=id,displayName,mail,userPrincipalName`,
