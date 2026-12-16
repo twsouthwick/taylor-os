@@ -119,16 +119,28 @@ const inboxMessage = (id, sender, subject, extra = {}) => ({
     isRead: true, importance: "normal", flag: { flagStatus: "notFlagged" }, bodyPreview: `${subject} preview`, body: { content: `${subject} body` }, ...extra,
 });
 
-test("canvas dashboard reads session activity and cancels work through the shared queue", async (t) => {
+test("canvas defaults to Dashboard and keeps a queued agenda refresh running after the panel closes", { timeout: 5000 }, async (t) => {
     const store = testStore();
+    const accounts = createCalendarAccounts(store);
+    await accounts.save({ id: "acct", label: "Work", clientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" },
+        { access_token: "access", refresh_token: "refresh" });
+    const { promise: graphResponse, resolve: finishGraph } = Promise.withResolvers();
+    const { promise: graphStarted, resolve: startGraph } = Promise.withResolvers();
+    const fetchHttp = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", (/** @type {URL} */ url, /** @type {RequestInit} */ options) => {
+        if (url.hostname !== "graph.microsoft.com") return fetchHttp(url, options);
+        startGraph(undefined);
+        return graphResponse;
+    });
     const workQueue = createWorkQueue();
     const server = await startServer({
         store,
+        calendarAccounts: accounts,
         workQueue,
-        initialView: "dashboard",
     });
     t.after(() => {
         server.close();
+        workQueue.close();
         store.close();
     });
 
@@ -149,6 +161,27 @@ test("canvas dashboard reads session activity and cancels work through the share
     });
     assert.deepEqual(await response.json(), { cancelled: true });
     assert.equal(cancelled, true);
+
+    const refresh = new URL("agenda-refresh", server.url);
+    const queued = await fetch(refresh, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: refresh.origin },
+        body: "{}",
+    });
+    assert.equal(queued.status, 202);
+    const job = await queued.json();
+    assert.equal(job.status, "queued");
+    await graphStarted;
+    assert.ok(workQueue.list().some(({ id, status }) => id === job.workItemId && status === "running"));
+    const { promise, resolve } = Promise.withResolvers();
+    const unsubscribe = workQueue.subscribe((jobs) => {
+        const result = jobs.find((item) => item.id === job.workItemId);
+        if (result?.completedAt) resolve(result.status);
+    });
+    t.after(unsubscribe);
+    server.close();
+    finishGraph(Response.json({ value: [] }));
+    assert.equal(await promise, "completed");
 });
 
 /** Graph delta fake: each call returns the next scripted page and records the request. */

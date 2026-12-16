@@ -2,6 +2,7 @@
 
 Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
+- **Dashboard** opens first and shows active and recent jobs from local sessions using the same database. Cancel requests stop work after the current request where possible.
 - **Calendar**
   - **Agenda** shows today and the next six days across connected Outlook calendars.
   - **Import events** copies events from a source calendar into a destination calendar.
@@ -10,11 +11,10 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
   - **Clean & organize** groups similar Inbox mail from a local copy and applies the changes you confirm.
   - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
 - **Accounts** connects and removes the Microsoft accounts shared by Calendar and Email.
-- **Dashboard** shows active and recently completed calendar and Inbox operations. Cancel requests stop work after the current request where possible.
 
 Chat can open the canvas directly to a supported view. Inbox classification runs in a background workflow so the foreground chat stays available; suggestions still require review before mail changes. Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
-The progress bar runs without a total while calendars are queried. After confirmation, it counts completed changes against the reviewed total as Microsoft Graph confirms them. If an operation is stopped or fails, the result reports the changes confirmed so far.
+Calendar previews show an indeterminate progress bar while querying Outlook. Confirming a write queues a job; **Dashboard** shows its progress and any partial result if it stops or fails.
 
 ## Accounts and storage
 
@@ -30,7 +30,7 @@ Schema changes are numbered migrations in `store.mjs` and are applied in order u
 
 ## Calendar agenda
 
-The agenda reads the encrypted local cache first and refreshes from Outlook when opened, every five minutes while visible, or on **Refresh**. Outlook is the source of truth: after all pages for an account load successfully, its saved snapshot is replaced so edits, moved or cancelled occurrences, and deletions appear without leaving old entries behind. Failed refreshes keep the last saved events and show their sync time and error. Removing or reconnecting an account clears that connection's snapshot. The agenda never writes to Outlook.
+The agenda displays the encrypted local cache. **Refresh** queues an Outlook refresh on **Dashboard**. Outlook is the source of truth: after all pages for an account load successfully, its saved snapshot is replaced so edits, moved or cancelled occurrences, and deletions appear without leaving old entries behind. Failed refreshes keep the last saved events and show their sync time and error. Removing or reconnecting an account clears that connection's snapshot. The agenda never writes to Outlook.
 
 ### Isolated development databases
 

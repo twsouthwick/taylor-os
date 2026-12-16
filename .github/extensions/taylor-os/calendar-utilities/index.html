@@ -65,13 +65,13 @@
 </head>
 <body>
     <nav role="tablist" aria-label="Taylor OS">
-        <button id="area-calendar" role="tab" type="button" aria-selected="true" aria-controls="calendar">Calendar</button>
+        <button id="area-dashboard" role="tab" type="button" aria-selected="true" aria-controls="dashboard">Dashboard</button>
+        <button id="area-calendar" role="tab" type="button" aria-selected="false" aria-controls="calendar" tabindex="-1">Calendar</button>
         <button id="area-email" role="tab" type="button" aria-selected="false" aria-controls="email" tabindex="-1">Email</button>
         <button id="area-accounts" role="tab" type="button" aria-selected="false" aria-controls="accounts-area" tabindex="-1">Accounts</button>
-        <button id="area-dashboard" role="tab" type="button" aria-selected="false" aria-controls="dashboard" tabindex="-1">Dashboard</button>
     </nav>
 
-    <section id="dashboard" role="tabpanel" aria-labelledby="area-dashboard" hidden>
+    <section id="dashboard" role="tabpanel" aria-labelledby="area-dashboard">
         <h1>Work in progress</h1>
         <p id="work-queue-status" class="muted" role="status" aria-live="polite"></p>
         <ul id="work-items" class="work-items"></ul>
@@ -94,7 +94,7 @@
             and enter <code id="user-code"></code>. Sign in as the account you want to add.</p>
     </section>
 
-    <section id="calendar" role="tabpanel" aria-labelledby="area-calendar">
+    <section id="calendar" role="tabpanel" aria-labelledby="area-calendar" hidden>
     <div role="tablist" aria-label="Calendar utilities" class="subtabs">
         <button id="tab-agenda" role="tab" type="button" aria-selected="false" aria-controls="agenda" tabindex="-1">Agenda</button>
         <button id="tab-import" role="tab" type="button" aria-selected="true" aria-controls="import">Import events</button>
@@ -196,7 +196,6 @@
         <label id="calendar-progress-label" for="calendar-progress-bar"></label>
         <progress id="calendar-progress-bar"></progress>
     </div>
-    <button id="stop-write" type="button" hidden>Cancel operation</button>
     <section id="review" aria-labelledby="review-title" hidden>
         <h2 id="review-title"></h2>
         <p id="summary"></p>

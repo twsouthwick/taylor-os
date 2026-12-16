@@ -8,12 +8,10 @@ const editClientId = byId("edit-client-id");
 const cancelClientId = byId("cancel-client-id");
 const connect = byId("connect");
 const cancel = byId("cancel");
-const stopWrite = byId("stop-write");
 const progress = byId("calendar-progress");
 const progressBar = byId("calendar-progress-bar");
 const progressLabel = byId("calendar-progress-label");
 /** @type {{id: string, stopping: boolean} | null} */
-let activeWrite = null;
 const status = byId("status");
 const review = byId("review");
 const workItemsList = byId("work-items");
@@ -33,7 +31,7 @@ const clearer = {
 const utilities = [importer, clearer];
 const agenda = { tab: byId("tab-agenda"), panel: byId("agenda") };
 let connected = [];
-/** @type {{id: string, kind: "copy" | "clear", total: number} | null} */
+/** @type {{id: string, kind: "copy" | "clear"} | null} */
 let pending = null;
 let locked = false;
 let signingIn = false;
@@ -110,8 +108,6 @@ function refreshControls() {
     cancelClientId.hidden = !savedClientId;
     for (const control of clientSettings.elements) control.disabled = !idle;
     cancel.hidden = !signingIn;
-    stopWrite.hidden = !activeWrite;
-    stopWrite.disabled = activeWrite?.stopping !== false;
     for (const utility of utilities) utility.fields.disabled = !idle || connected.length === 0;
     for (const button of byId("account-list").querySelectorAll("button")) button.disabled = !idle;
     importer.preview.disabled = !(importer.sourceCalendar.value && importer.destinationCalendar.value && importer.from.value);
@@ -176,7 +172,7 @@ const areas = {
 };
 const refreshEmail = setupEmail({ byId, request, options, tabList });
 const refreshAgenda = setupAgenda({ byId, request, visible: () => !areas.calendar.panel.hidden && !agenda.panel.hidden });
-const selectArea = tabList([areas.calendar, areas.email, areas.accounts, areas.dashboard], (area) => {
+const selectArea = tabList([areas.dashboard, areas.calendar, areas.email, areas.accounts], (area) => {
     invalidateReview();
     if (area === areas.email) void refreshEmail();
     if (area === areas.calendar && !agenda.panel.hidden) void refreshAgenda();
@@ -214,6 +210,12 @@ function renderWorkItems(items) {
         timestamp.className = "muted";
         timestamp.textContent = `Updated ${new Date(item.updatedAt).toLocaleTimeString()}`;
         row.append(heading, detail);
+        if (item.runId) {
+            const run = document.createElement("p");
+            run.className = "muted";
+            run.textContent = `Agent workflow run: ${item.runId}`;
+            row.append(run);
+        }
         if (item.status === "running" || item.status === "queued") {
             if (item.progress > 0) {
                 const progress = document.createElement("progress");
@@ -245,13 +247,17 @@ function renderWorkItems(items) {
 
 const initialView = new URLSearchParams(location.search).get("view");
 if (initialView) selectView(initialView);
+let activeAgendaJobs = new Set();
 const canvasEvents = new EventSource("events");
 canvasEvents.addEventListener("view", (event) => {
     const { view } = JSON.parse(event.data);
     selectView(view);
 });
 canvasEvents.addEventListener("work-items", (event) => {
-    renderWorkItems(JSON.parse(event.data));
+    const items = JSON.parse(event.data);
+    renderWorkItems(items);
+    if (items.some((item) => item.completedAt && activeAgendaJobs.has(item.id))) void refreshAgenda();
+    activeAgendaJobs = new Set(items.filter((item) => item.kind === "agenda-refresh" && !item.completedAt).map((item) => item.id));
 });
 async function pollSignIn(reset) {
     const state = await request("state");
@@ -344,7 +350,7 @@ function showReview(kind, result, note) {
         item.textContent = `${action ? `${action}: ` : ""}${subject} - ${when}${series}`;
         return item;
     }));
-    pending = { id: result.id, kind, total: result.events.length };
+    pending = { id: result.id, kind };
     confirm.textContent = copying ? `Apply ${result.events.length} change(s)` : `Delete ${result.events.length} event(s)`;
     review.hidden = false;
 }
@@ -388,65 +394,12 @@ clearer.preview.onclick = () => {
 
 confirm.onclick = () => {
     if (!pending || locked) return;
-    const { id, kind, total } = pending;
+    const { id, kind } = pending;
     invalidateReview();
     void run(async () => {
-        const operation = { id, stopping: false };
-        activeWrite = operation;
-        refreshControls();
-        const showCompleted = (completed) => {
-            progressBar.value = completed;
-            progressLabel.textContent = `${completed} of ${total} changes confirmed`;
-        };
-        progressBar.max = total;
-        showCompleted(0);
-        progress.hidden = false;
-        const pollProgress = async () => {
-            try {
-                const { completed } = await request("calendar-write-progress", { previewId: id });
-                if (activeWrite === operation && completed !== null) showCompleted(completed);
-            } catch (error) {
-                if (activeWrite === operation) progressLabel.textContent = `Couldn't refresh progress: ${error.message}`;
-            } finally {
-                if (activeWrite === operation) timer = setTimeout(pollProgress, 400);
-            }
-        };
-        let timer = setTimeout(pollProgress, 400);
-        try {
-            status.textContent = kind === "copy" ? "Applying changes..." : "Deleting events...";
-            const result = await request(kind, { previewId: id });
-            let counts = kind === "copy"
-                ? `Added ${result.added}, updated ${result.updated}, removed ${result.removed} event(s).`
-                : `Deleted ${result.completed} event(s).`;
-            if (result.editedOccurrences || result.cancelledOccurrences) {
-                counts += ` Edited ${result.editedOccurrences} and cancelled ${result.cancelledOccurrences} recurring occurrence(s).`;
-            }
-            if (result.incompleteSeries) counts += " A recurring series was only partly updated.";
-            status.textContent = result.stopped ? `Stopped. ${counts} Preview again to see what remains.` : counts;
-        } finally {
-            activeWrite = null;
-            clearTimeout(timer);
-            progress.hidden = true;
-        }
+        await request(kind, { previewId: id });
+        status.textContent = "Job queued. See Dashboard for progress and results.";
     });
-};
-
-stopWrite.onclick = async () => {
-    const operation = activeWrite;
-    if (!operation || operation.stopping) return;
-    operation.stopping = true;
-    refreshControls();
-    try {
-        const result = await request("stop-calendar-write", { previewId: operation.id });
-        if (activeWrite === operation && result.stopping) status.textContent = "Stopping after the current Microsoft Graph request...";
-    } catch (error) {
-        if (activeWrite === operation) {
-            status.textContent = `Couldn't request cancellation: ${error.message}`;
-            operation.stopping = false;
-        }
-    } finally {
-        refreshControls();
-    }
 };
 
 void run(async () => {
@@ -454,6 +407,4 @@ void run(async () => {
     const settings = await request("settings");
     savedClientId = settings.clientId;
     editingClientId = !savedClientId;
-}).then(() => {
-    if (!connected.length && !initialView) selectArea(areas.accounts);
 });

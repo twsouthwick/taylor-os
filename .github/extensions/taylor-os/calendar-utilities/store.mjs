@@ -114,15 +114,19 @@ const migrations = [
  * status: "new" | "suggested" | "kept", content: Record<string, any>, suggestion: Record<string, any> | null}} MailMessage
  */
 
+export function configuredStorePath() {
+    const requested = process.env.TAYOS_DB_PATH?.trim();
+    if (requested && !isAbsolute(requested)) throw new Error("TAYOS_DB_PATH must be an absolute path.");
+    return requested ? resolve(requested) : defaultStorePath;
+}
+
 /**
  * Opens the TaylorOS datastore. Refresh tokens are encrypted with AES-256-GCM using a key
  * that is itself protected for the current Windows user with DPAPI.
  * @param {{path?: string, legacyPath?: string, seedPath?: string, seedAccounts?: boolean, protectKey?: (value: string) => Promise<string>, unprotectKey?: (value: string) => Promise<string>}} [options]
  */
 export function openStore(options = {}) {
-    const requested = !options.path && process.env.TAYOS_DB_PATH?.trim();
-    if (requested && !isAbsolute(requested)) throw new Error("TAYOS_DB_PATH must be an absolute path.");
-    const override = requested ? resolve(requested) : undefined;
+    const override = options.path ? undefined : configuredStorePath();
     const sharedPath = resolve(defaultStorePath);
     const isShared = !override || (process.platform === "win32"
         ? override.toLowerCase() === sharedPath.toLowerCase() : override === sharedPath);
