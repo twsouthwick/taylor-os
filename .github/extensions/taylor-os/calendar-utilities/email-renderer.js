@@ -37,7 +37,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         activity: { tab: byId("email-tab-activity"), panel: byId("email-activity") },
         learned: { tab: byId("email-tab-learned"), panel: byId("email-learned") },
     };
-    tabList(Object.values(tabs), (entry) => {
+    const selectTab = tabList(Object.values(tabs), (entry) => {
         if (entry === tabs.activity) void run(loadActivity);
         if (entry === tabs.learned) void run(loadPreferences, byId("email-preference-status"));
     });
@@ -316,9 +316,9 @@ export function setupEmail({ byId, request, options, tabList }) {
         await loadReview();
     });
     byId("email-classify").onclick = () => void run(async () => {
-        await request("email-classify", { alias: alias() });
+        const { workItemId } = await request("email-classify", { alias: alias() });
         pollUntil = Date.now() + 15 * 60 * 1000;
-        status.textContent = "Asked Copilot to classify in chat. Suggestions appear here as they're saved; nothing changes in your mailbox.";
+        status.textContent = `Started background Inbox classification${workItemId ? ` (${workItemId})` : ""}. The foreground chat is available; suggestions appear here as they're saved. Nothing changes in your mailbox.`;
         schedulePoll();
     });
 
@@ -372,5 +372,11 @@ export function setupEmail({ byId, request, options, tabList }) {
         }
     }
 
-    return () => run(loadMailboxes);
+    return async (view) => {
+        if (view) {
+            const tab = tabs[view];
+            if (tab) selectTab(tab);
+        }
+        await run(loadMailboxes);
+    };
 }

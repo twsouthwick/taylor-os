@@ -9,8 +9,9 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
   - **Clean & organize** groups similar Inbox mail from a local copy and applies the changes you confirm.
   - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
 - **Accounts** connects and removes the Microsoft accounts shared by Calendar and Email.
+- **Dashboard** shows active and recently completed calendar and Inbox operations. Cancel requests stop work after the current request where possible.
 
-Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
+Chat can open the canvas directly to a supported view. Inbox classification runs in a background workflow so the foreground chat stays available; suggestions still require review before mail changes. Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
 ## Accounts and storage
 
