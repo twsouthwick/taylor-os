@@ -54,7 +54,7 @@ Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync.
 Suggestions come from two sources:
 
 - **Cleanup rules** from the mail extension (for example, expired delivery notices and verification codes) apply instantly during sync.
-- **Ask Copilot to classify** launches a background workflow and reports progress in **Dashboard**. It only stores suggestions; it never changes the mailbox. The `taylor_os_mail_pending` and `taylor_os_mail_suggest` tools also let chat read pending items and save suggestions directly.
+- **Ask Copilot to classify** queues one analysis job per email pending when classification starts, with no total message cap. **Dashboard** shows mailbox-wide progress and individual active and recent analysis jobs. Each suggestion is saved locally as soon as its email finishes. If the worker disappears, reopening Taylor OS resumes unfinished analysis after the worker's lease expires, without analyzing completed emails again. An explicit stop stays stopped; start classification again to process mail that still needs a suggestion. New arrivals can be picked up by a later run. Classification never moves or deletes mail; those changes still require review and confirmation. The `taylor_os_mail_pending` and `taylor_os_mail_suggest` tools also let chat read pending items and save suggestions directly.
 
 ### Scheduled sync and classification
 
