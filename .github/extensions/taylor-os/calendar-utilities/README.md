@@ -8,6 +8,7 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
   - **Agenda** (the default) shows today and the next six days across connected Outlook calendars.
   - **Import events** copies events from a source calendar into a destination calendar.
   - **Clear calendar** deletes events from one calendar between two dates.
+  - **Settings** controls which calendars are included in the agenda.
 - **Email**
   - **Clean & organize** lists **Needs you** mail first, then groups similar Inbox mail from a local copy and applies the changes you confirm.
   - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
@@ -31,7 +32,9 @@ Schema changes are numbered migrations in `store.mjs` and are applied in order u
 
 ## Calendar agenda
 
-The agenda displays the encrypted local cache. **Refresh** queues an Outlook refresh on **Jobs**. Outlook is the source of truth: after all pages for an account load successfully, its saved snapshot is replaced so edits, moved or cancelled occurrences, and deletions appear without leaving old entries behind. Failed refreshes keep the last saved events and show their sync time and error. Removing or reconnecting an account clears that connection's snapshot. The agenda never writes to Outlook.
+Use **Calendar > Settings** to save which calendars to include for each account. All calendars are included by default. Turn off **Include all calendars, including new ones** to pick individual calendars, or uncheck every calendar to omit that account from the agenda. The selection applies to **Today**, **Agenda**, and chat agenda and free-time results. It does not affect Import events or Clear calendar.
+
+The agenda displays the encrypted local cache. **Refresh** queues an Outlook refresh on **Jobs** and loads events from the selected calendars. Excluded events are hidden immediately; refresh after adding a calendar that isn't cached. On the first refresh after upgrading, a custom selection also needs a fresh snapshot because older snapshots don't identify calendars by ID. A successful refresh replaces the saved snapshot for that account; a failed refresh keeps the last saved events and shows the sync time and error. Reconnecting clears the snapshot but keeps the selection; removing the account clears both. The agenda never writes to Outlook.
 
 Chat can read the same cache with `taylor_os_agenda` (events for up to seven days, plus overlapping events listed as conflicts) and `taylor_os_find_free_time` (open slots of a given length within working hours in the local time zone; all-day events don't block time). Both are read-only, report each account's last sync time so the agent can call `taylor_os_update` first when the cache is stale, and never create or change events.
 
