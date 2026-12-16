@@ -1195,7 +1195,7 @@ for (const hasAgenda of [false, true]) {
     });
 }
 
-test("linked worktrees seed accounts once while isolating their databases", async (t) => {
+test("linked worktrees share data unless marked for schema testing", async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "tayos-worktrees-"));
     const environment = {
         LOCALAPPDATA: process.env.LOCALAPPDATA,
@@ -1232,11 +1232,23 @@ test("linked worktrees seed accounts once while isolating their databases", asyn
         stores.push(store);
         return store;
     }
+    const firstCheckout = join(dir, "first");
+    const secondCheckout = join(dir, "second");
     const shared = openCheckout(regular);
     const account = { id: "shared", label: "Shared", clientId: newClientId, authority: "authority" };
     shared.setSetting("client-id", newClientId);
     await shared.saveAccount({ ...account, refreshToken: "test-token" });
     const sharedPath = join(dir, "TaylorOS", "tayos.db");
+    const normalWorktree = openCheckout(firstCheckout);
+    assert.equal(configuredStorePath(firstCheckout), sharedPath);
+    assert.deepEqual(normalWorktree.listAccounts(), [account]);
+    normalWorktree.setSetting("shared-from-worktree", "yes");
+    assert.equal(openCheckout(secondCheckout).getSetting("shared-from-worktree"), "yes");
+
+    await writeFile(join(firstCheckout, ".tayos-test-db"), "");
+    await writeFile(join(secondCheckout, ".tayos-test-db"), "");
+    process.env.TAYOS_DB_PATH = sharedPath;
+    process.env.TAYOS_SEED_ACCOUNTS = "1";
     const newer = new DatabaseSync(sharedPath);
     try {
         newer.exec("PRAGMA user_version = 99");
@@ -1244,26 +1256,21 @@ test("linked worktrees seed accounts once while isolating their databases", asyn
         newer.close();
     }
 
-    const first = openCheckout(join(dir, "first"));
-    assert.equal(await first.getOrSeedClientId(async () => null), newClientId);
-    assert.deepEqual(first.listAccounts(), [account]);
-    assert.equal(await first.loadRefreshToken(account.id), "test-token");
+    const first = openCheckout(firstCheckout);
+    assert.notEqual(configuredStorePath(firstCheckout), sharedPath);
+    assert.equal(await first.getOrSeedClientId(async () => null), null);
+    assert.deepEqual(first.listAccounts(), []);
+    assert.equal(first.getSetting("encryption-key"), null);
+    assert.equal(first.getSetting("shared-from-worktree"), null);
     first.setSetting("local-only", "first");
-    first.removeAccount(account.id);
-    const reopened = openCheckout(join(dir, "first"));
+    const reopened = openCheckout(firstCheckout);
     assert.equal(reopened.getSetting("local-only"), "first");
-    assert.deepEqual(reopened.listAccounts(), []);
-    assert.deepEqual(shared.listAccounts(), [account]);
     assert.equal(shared.getSetting("local-only"), null);
 
-    process.env.TAYOS_SEED_ACCOUNTS = "0";
-    const second = openCheckout(join(dir, "second"));
+    const second = openCheckout(secondCheckout);
     assert.equal(second.getSetting("local-only"), null);
-    assert.deepEqual(second.listAccounts(), []);
-    assert.equal(second.getSetting("encryption-key"), null);
-
-    process.env.TAYOS_DB_PATH = sharedPath;
-    assert.throws(() => openCheckout(join(dir, "first")), /created by a newer version/);
+    await rm(join(firstCheckout, ".tayos-test-db"));
+    assert.throws(() => openCheckout(firstCheckout), /created by a newer version/);
 });
 
 test("custom development databases reuse the client ID and copy encrypted accounts only when enabled", async () => {
@@ -1349,17 +1356,14 @@ test("custom development databases reuse the client ID and copy encrypted accoun
     }
 });
 
-test("the job queue uses the same isolated worktree database as the calendar store", async (t) => {
+test("the job queue uses the same schema-test database as the calendar store", async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "tayos-worktree-"));
     const environment = { LOCALAPPDATA: process.env.LOCALAPPDATA, TAYOS_DB_PATH: process.env.TAYOS_DB_PATH };
     process.env.LOCALAPPDATA = dir;
     delete process.env.TAYOS_DB_PATH;
     const checkout = join(dir, "repo");
-    const admin = join(dir, ".git", "worktrees", "one");
     await mkdir(checkout, { recursive: true });
-    await mkdir(admin, { recursive: true });
-    await writeFile(join(checkout, ".git"), `gitdir: ${join("..", ".git", "worktrees", "one")}\n`);
-    await writeFile(join(admin, "commondir"), "../..\n");
+    await writeFile(join(checkout, ".tayos-test-db"), "");
     const store = openStore({ checkoutPath: checkout, protectKey: async (value) => `p:${value}`, unprotectKey: async (value) => value.slice(2) });
     const queue = createWorkQueue({ path: configuredStorePath(checkout) });
     t.after(() => {

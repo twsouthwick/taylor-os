@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -13,23 +13,16 @@ const retiredClientFingerprint = "149bad5dcb53163262ecce7211f1ec607a2d0b2c6aa21e
 const retiredClientPlaceholder = "00000000-0000-0000-0000-000000000000";
 export const clientIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/** @param {string} checkoutPath @param {string} stateDirectory */
-function worktreeStorePath(checkoutPath, stateDirectory) {
-    const marker = join(checkoutPath, ".git");
-    if (!statSync(marker, { throwIfNoEntry: false })?.isFile()) return undefined;
-
-    const gitdir = /^gitdir: (.+)$/.exec(readFileSync(marker, "utf8").trimEnd())?.[1];
-    if (!gitdir) throw new Error("Cannot select a Taylor OS database: invalid .git file.");
-    const gitDirectory = resolve(checkoutPath, gitdir);
-    if (!statSync(gitDirectory, { throwIfNoEntry: false })?.isDirectory()) {
-        throw new Error("Cannot select a Taylor OS database: the .git file points to a missing Git directory.");
-    }
-    // A linked worktree has a commondir file; submodules and separate Git directories can also use a .git file.
-    if (!statSync(join(gitDirectory, "commondir"), { throwIfNoEntry: false })?.isFile()) return undefined;
-
-    const key = createHash("sha256").update(realpathSync.native(checkoutPath)).digest("hex");
-    return join(stateDirectory, "worktrees", `${key}.db`);
+/** @param {string} checkoutPath */
+function testStoreKey(checkoutPath) {
+    const marker = statSync(join(checkoutPath, ".tayos-test-db"), { throwIfNoEntry: false });
+    if (!marker) return undefined;
+    if (!marker.isFile()) throw new Error(".tayos-test-db must be a file.");
+    return createHash("sha256").update(realpathSync.native(checkoutPath)).digest("hex");
 }
+
+// Keep the eager job queue and the lazy account store on the same database until extension reload.
+const extensionTestKey = testStoreKey(extensionCheckout);
 
 /** @param {DatabaseSync} db @param {string} key */
 function readSetting(db, key) {
@@ -139,12 +132,28 @@ const migrations = [
  * status: "new" | "suggested" | "kept" | "handled", content: Record<string, any>, suggestion: Record<string, any> | null}} MailMessage
  */
 
-/** @param {string} [checkoutPath] */
-export function configuredStorePath(checkoutPath = extensionCheckout) {
+/** @param {string} [checkoutPath] @param {string} [explicitPath] */
+function storeConfiguration(checkoutPath, explicitPath) {
+    const directory = stateDirectory();
+    const sharedPath = join(directory, "tayos.db");
+    const legacyPath = join(directory, "calendar-utilities", "utilities.db");
+    if (explicitPath !== undefined) return { path: explicitPath, legacyPath: explicitPath === sharedPath ? legacyPath : undefined };
+
+    const testKey = checkoutPath === undefined ? extensionTestKey : testStoreKey(checkoutPath);
+    if (testKey) return { path: join(directory, "schema-tests", `${testKey}.db`) };
+
     const requested = process.env.TAYOS_DB_PATH?.trim();
     if (requested && !isAbsolute(requested)) throw new Error("TAYOS_DB_PATH must be an absolute path.");
-    const directory = stateDirectory();
-    return requested ? resolve(requested) : worktreeStorePath(checkoutPath, directory) ?? join(directory, "tayos.db");
+    const path = requested ? resolve(requested) : sharedPath;
+    const isShared = process.platform === "win32" ? path.toLowerCase() === sharedPath.toLowerCase() : path === sharedPath;
+    return isShared
+        ? { path: sharedPath, legacyPath }
+        : { path, seedPath: sharedPath, seedAccounts: process.env.TAYOS_SEED_ACCOUNTS === "1" };
+}
+
+/** @param {string} [checkoutPath] */
+export function configuredStorePath(checkoutPath) {
+    return storeConfiguration(checkoutPath).path;
 }
 
 /**
@@ -153,21 +162,12 @@ export function configuredStorePath(checkoutPath = extensionCheckout) {
  * @param {{path?: string, checkoutPath?: string, legacyPath?: string, seedPath?: string, seedAccounts?: boolean, protectKey?: (value: string) => Promise<string>, unprotectKey?: (value: string) => Promise<string>}} [options]
  */
 export function openStore(options = {}) {
-    const directory = stateDirectory();
-    const sharedPath = join(directory, "tayos.db");
-    const requested = options.path === undefined ? process.env.TAYOS_DB_PATH?.trim() : undefined;
-    if (requested && !isAbsolute(requested)) throw new Error("TAYOS_DB_PATH must be an absolute path.");
-    const automaticPath = options.path === undefined && !requested
-        ? worktreeStorePath(options.checkoutPath ?? extensionCheckout, directory) : undefined;
-    const override = requested ? resolve(requested) : automaticPath;
-    const isShared = !override || (process.platform === "win32"
-        ? override.toLowerCase() === sharedPath.toLowerCase() : override === sharedPath);
-    const seedPreference = process.env.TAYOS_SEED_ACCOUNTS;
+    const config = storeConfiguration(options.checkoutPath, options.path);
     const {
-        path = !isShared && override ? override : sharedPath,
-        legacyPath = path === sharedPath ? join(directory, "calendar-utilities", "utilities.db") : undefined,
-        seedPath = options.path === undefined && !isShared ? sharedPath : undefined,
-        seedAccounts = options.path === undefined && (seedPreference === undefined ? !!automaticPath : seedPreference === "1"),
+        path = config.path,
+        legacyPath = config.legacyPath,
+        seedPath = config.seedPath,
+        seedAccounts = config.seedAccounts ?? false,
         protectKey = protect,
         unprotectKey = unprotect,
     } = options;
