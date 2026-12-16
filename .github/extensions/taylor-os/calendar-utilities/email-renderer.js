@@ -1,42 +1,3 @@
-const day = 24 * 60 * 60 * 1000;
-const ago = (days) => new Date(Date.now() - days * day).toISOString();
-const sample = {
-    sample: true,
-    mailbox: "Sample mailbox",
-    sync: { running: false, progress: null, syncedAt: ago(0), error: null },
-    total: 9,
-    pending: 2,
-    groups: [
-        {
-            key: 1, action: "Delete", destination: null, source: "Cleanup rule", sender: "USPS",
-            subject: "USPS® Expected Delivery by Friday", rationale: "Expired USPS expected-delivery notifications, older than 14 days",
-            rows: [
-                { ref: 1, subject: "USPS® Expected Delivery by Friday", sender: "USPS", receivedAt: ago(30), preview: "Your package is scheduled for delivery…", unread: false },
-                { ref: 2, subject: "USPS® Expected Delivery on Monday", sender: "USPS", receivedAt: ago(21), preview: "Your package is scheduled for delivery…", unread: false },
-            ],
-        },
-        {
-            key: 3, action: "Move", destination: "Receipts", source: "Copilot", sender: "Contoso Store",
-            subject: "Your order 4182 receipt", rationale: "Receipt worth keeping outside the Inbox",
-            rows: [
-                { ref: 3, subject: "Your order 4182 receipt", sender: "Contoso Store", receivedAt: ago(12), preview: "Thanks for your order. Total: $42.10", unread: false },
-                { ref: 4, subject: "Your order 5371 receipt", sender: "Contoso Store", receivedAt: ago(4), preview: "Thanks for your order. Total: $18.99", unread: true },
-            ],
-        },
-        {
-            key: 5, action: "Delete", destination: null, source: "Copilot", sender: "Fabrikam Deals",
-            subject: "Weekend sale ends tonight", rationale: "Promotion that has ended",
-            rows: [{ ref: 5, subject: "Weekend sale ends tonight", sender: "Fabrikam Deals", receivedAt: ago(9), preview: "Last chance for 30% off…", unread: true }],
-        },
-    ],
-    leftAloneCount: 2,
-    leftAlone: [
-        { ref: 6, subject: "Microsoft account security info was added", sender: "Microsoft account team", receivedAt: ago(2), reason: "Microsoft account security-info change notices, still recent", kept: false },
-        { ref: 7, subject: "Dinner Saturday?", sender: "Alex", receivedAt: ago(1), reason: "Flagged in Outlook", kept: false },
-    ],
-    folders: ["Receipts"],
-};
-
 function element(tag, text, className) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -81,7 +42,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         if (entry === tabs.learned) void run(loadPreferences, byId("email-preference-status"));
     });
 
-    const alias = () => (review?.sample ? "" : mailbox.value);
+    const alias = () => mailbox.value;
     const groupRefs = () => (review?.groups ?? []).flatMap(({ rows }) => rows.map(({ ref }) => ref));
 
     async function run(action, feedback = status) {
@@ -110,12 +71,13 @@ export function setupEmail({ byId, request, options, tabList }) {
         byId("email-selection").textContent = total
             ? `Selected ${total.toLocaleString()}: ${counts.Move.toLocaleString()} to move, ${counts.Delete.toLocaleString()} to delete`
             : "Select groups or messages to clean up.";
-        const blocked = busy || !total || Boolean(review?.sample);
+        const blocked = busy || !total;
         keepButton.disabled = blocked;
         planButton.disabled = blocked;
         byId("email-apply").disabled = busy || !plan;
         syncButton.disabled = busy || !mailbox.value || Boolean(review?.sync.running);
-        byId("email-classify").disabled = busy || Boolean(review?.sample);
+        byId("email-classify").disabled = busy || !review?.pending;
+        mailbox.disabled = busy || mailbox.options.length <= 1;
     }
 
     function selectionChanged() {
@@ -126,11 +88,10 @@ export function setupEmail({ byId, request, options, tabList }) {
     function renderSync() {
         const { sync, total } = review;
         syncStatus.className = sync.error && !sync.running ? "error" : "muted";
-        syncStatus.textContent = review.sample ? "Sample data only. Nothing here reads or changes a mailbox."
-            : sync.running ? `Syncing Inbox… ${plural(sync.progress?.received ?? 0, "message")} received so far.`
-                : sync.error ? `Last sync failed: ${sync.error}`
-                    : sync.syncedAt ? `${plural(total, "message")} in Inbox · synced ${since(sync.syncedAt)}`
-                        : "Not synced yet.";
+        syncStatus.textContent = sync.running ? `Syncing Inbox… ${plural(sync.progress?.received ?? 0, "message")} received so far.`
+            : sync.error ? `Last sync failed: ${sync.error}`
+                : sync.syncedAt ? `${plural(total, "message")} in Inbox · synced ${since(sync.syncedAt)}`
+                    : "Not synced yet.";
     }
 
     function renderGroup(group) {
@@ -195,7 +156,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         const refs = new Set(groupRefs());
         for (const ref of selected) if (!refs.has(ref)) selected.delete(ref);
         const suggested = refs.size;
-        const synced = review.sample || review.sync.syncedAt;
+        const synced = review.sync.syncedAt;
         byId("email-overview").textContent = !synced ? (review.sync.running ? "Your Inbox is being copied to Taylor OS. Suggestions appear as soon as it finishes." : "")
             : !review.total ? "Your Inbox is empty."
                 : suggested ? `${plural(suggested, "suggested change")} in ${plural(review.groups.length, "group")}. Nothing changes until you confirm.`
@@ -211,7 +172,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         byId("email-left-alone-list").replaceChildren(...review.leftAlone.map((row) => {
             const item = element("li");
             item.append(element("span", row.subject, row.unread ? "unread" : ""), element("span", ` — ${row.reason} · ${row.sender} · ${date(row.receivedAt)}`, "muted"));
-            if (row.kept && !review.sample) {
+            if (row.kept) {
                 const undo = element("button", "Undo keep");
                 undo.type = "button";
                 undo.setAttribute("aria-label", `Undo keep for ${row.subject}`);
@@ -233,7 +194,7 @@ export function setupEmail({ byId, request, options, tabList }) {
 
     function schedulePoll() {
         clearTimeout(pollTimer);
-        const active = review && !review.sample && (review.sync.running || Date.now() < pollUntil);
+        const active = review && (review.sync.running || Date.now() < pollUntil);
         if (active) pollTimer = setTimeout(() => void poll(), review.sync.running ? 2000 : 5000);
     }
 
@@ -242,7 +203,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         try {
             const polled = mailbox.value;
             const next = await request("email-review", { alias: polled });
-            if (polled !== mailbox.value || review?.sample) return;
+            if (polled !== mailbox.value) return;
             const changed = JSON.stringify(next) !== JSON.stringify(review);
             review = next;
             if (!review.pending) pollUntil = 0;
@@ -264,7 +225,7 @@ export function setupEmail({ byId, request, options, tabList }) {
     async function loadActivity() {
         const list = byId("email-activity-list");
         if (!alias()) {
-            list.replaceChildren(element("li", review?.sample ? "Activity appears here after you apply changes to a real mailbox." : "Choose a mailbox.", "muted"));
+            list.replaceChildren(element("li", "Choose a mailbox.", "muted"));
             return;
         }
         const { operations } = await request("email-activity", { alias: alias() });
@@ -292,7 +253,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         const feedback = byId("email-preference-status");
         if (!alias()) {
             list.replaceChildren();
-            feedback.textContent = review?.sample ? "Learned preferences are saved per real mailbox." : "Choose a mailbox.";
+            feedback.textContent = "Choose a mailbox.";
             return;
         }
         const { preferences } = await request("email-preferences", { alias: alias() });
@@ -324,6 +285,8 @@ export function setupEmail({ byId, request, options, tabList }) {
 
     async function chooseMailbox() {
         localStorage.setItem("taylor-os-mailbox", mailbox.value);
+        clearTimeout(pollTimer);
+        pollUntil = 0;
         selected.clear();
         openGroups.clear();
         hideConfirm();
@@ -336,12 +299,12 @@ export function setupEmail({ byId, request, options, tabList }) {
             byId("email-left-alone").hidden = true;
             byId("email-pending").hidden = true;
             byId("email-overview").textContent = "";
-            return;
-        }
-        await loadReview();
-        if (!review.sync.syncedAt && !review.sync.running && !review.sync.error) {
-            await request("email-sync", { alias: mailbox.value });
+        } else {
             await loadReview();
+            if (!review.sync.syncedAt && !review.sync.running && !review.sync.error) {
+                await request("email-sync", { alias: mailbox.value });
+                await loadReview();
+            }
         }
         if (tabs.activity.tab.getAttribute("aria-selected") === "true") await loadActivity();
         if (tabs.learned.tab.getAttribute("aria-selected") === "true") await loadPreferences();
@@ -352,17 +315,6 @@ export function setupEmail({ byId, request, options, tabList }) {
         await request("email-sync", { alias: mailbox.value });
         await loadReview();
     });
-    byId("email-sample").onclick = () => {
-        clearTimeout(pollTimer);
-        selected.clear();
-        openGroups.clear();
-        hideConfirm();
-        status.textContent = "";
-        review = structuredClone(sample);
-        render();
-        void run(loadActivity);
-        void run(loadPreferences, byId("email-preference-status"));
-    };
     byId("email-classify").onclick = () => void run(async () => {
         await request("email-classify", { alias: alias() });
         pollUntil = Date.now() + 15 * 60 * 1000;
@@ -407,16 +359,18 @@ export function setupEmail({ byId, request, options, tabList }) {
         if (tabs.activity.tab.getAttribute("aria-selected") === "true") await loadActivity();
     });
 
-    void run(async () => {
+    async function loadMailboxes() {
+        const previous = mailbox.value;
         const { mailboxes } = await request("email-mailboxes");
-        options(mailbox, mailboxes, mailboxes.length ? "Choose mailbox" : "No mailboxes registered");
-        if (!mailboxes.length) {
-            syncStatus.className = "muted";
-            syncStatus.textContent = "Register a personal mailbox in Copilot chat with /mailbox add <alias>, then reopen this tab. Or try the sample.";
-            return;
-        }
-        const saved = localStorage.getItem("taylor-os-mailbox");
+        status.textContent = "";
+        byId("email-setup").hidden = mailboxes.length > 0;
+        options(mailbox, mailboxes, mailboxes.length ? "Choose mailbox" : "No Microsoft accounts connected");
+        const saved = previous || localStorage.getItem("taylor-os-mailbox");
         mailbox.value = mailboxes.some(({ id }) => id === saved) ? saved : mailboxes.length === 1 ? mailboxes[0].id : "";
-        if (mailbox.value) await chooseMailbox();
-    });
+        if (previous !== mailbox.value || (mailbox.value && (!review || review.sync.error))) {
+            await chooseMailbox();
+        }
+    }
+
+    return () => run(loadMailboxes);
 }

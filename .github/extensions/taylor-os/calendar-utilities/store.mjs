@@ -256,6 +256,21 @@ export function openStore(options = {}) {
             return row ? open(row.refresh_token, `account:${id}`) : null;
         },
         /** @param {string} id */
+        async loadAccountCredential(id) {
+            const row = /** @type {{refresh_token: string} | undefined} */ (db.prepare("SELECT refresh_token FROM accounts WHERE id = ?").get(id));
+            return row ? { version: row.refresh_token, refreshToken: await open(row.refresh_token, `account:${id}`) } : null;
+        },
+        /** @param {string} id @param {{version: string, refreshToken: string}} current @param {string | undefined} replacement */
+        async rotateAccountCredential(id, current, replacement) {
+            if (!replacement || replacement === current.refreshToken) {
+                return db.prepare("SELECT 1 FROM accounts WHERE id = ? AND refresh_token = ?").get(id, current.version) ? current.version : null;
+            }
+            const sealed = await seal(replacement, `account:${id}`);
+            const result = db.prepare("UPDATE accounts SET refresh_token = ?, updated_at = ? WHERE id = ? AND refresh_token = ?")
+                .run(sealed, new Date().toISOString(), id, current.version);
+            return result.changes ? sealed : null;
+        },
+        /** @param {string} id */
         removeAccount(id) {
             db.prepare("DELETE FROM accounts WHERE id = ?").run(id);
         },

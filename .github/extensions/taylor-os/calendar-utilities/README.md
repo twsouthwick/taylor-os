@@ -8,13 +8,13 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 - **Email**
   - **Clean & organize** groups similar Inbox mail from a local copy and applies the changes you confirm.
   - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
-- **Accounts** connects and removes Microsoft accounts for calendar operations. Email uses the mail extension's own mailbox registration.
+- **Accounts** connects and removes the Microsoft accounts shared by Calendar and Email.
 
 Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
 ## Accounts and storage
 
-On **Accounts**, use the client ID of a Microsoft Entra public-client app with device-code sign-in enabled and delegated `offline_access`, `User.Read`, and `Calendars.ReadWrite` permissions. If no ID is saved, Utilities automatically saves the first valid ID from `GRAPH_CLIENT_ID`, the shared database (for an isolated development database), or the personal-mail configuration, in that order. If none is available, enter it once on the Accounts tab. Choose **Change client ID** to override it for this database. A change applies to future sign-ins; existing accounts keep using the app they were connected with.
+On **Accounts**, use the client ID of a Microsoft Entra public-client app with device-code sign-in enabled and delegated `offline_access`, `User.Read`, `Calendars.ReadWrite`, and `Mail.ReadWrite` permissions. If no ID is saved, Utilities automatically saves the first valid ID from `GRAPH_CLIENT_ID`, the shared database (for an isolated development database), or the legacy personal-mail configuration, in that order. If none is available, enter it once on the Accounts tab. Choose **Change client ID** to override it for this database. A change applies to future sign-ins, including when you reconnect an account.
 
 The app registration must support the account types you connect. Sign-in starts on the `/common` endpoint and retries on `/consumers` when the app accepts only personal Microsoft accounts. Accounts aren't assigned import roles when you connect them; choose which accounts to copy from and to in **Import events** on the **Calendar** tab.
 
@@ -33,7 +33,9 @@ For a **new** isolated database, also set `TAYOS_SEED_ACCOUNTS=1` to copy saved 
 
 ## Email
 
-Pick a registered personal mailbox (add one in Copilot chat with `/mailbox add <alias>`). The first time, Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync, then keeps it current in the background every 10 minutes while Copilot is running, or when you choose **Sync now**. Only messages currently in the Inbox are stored. Anything moved or deleted, from the canvas or in Outlook, is removed from the database. Each message's headers, preview, and text body are encrypted with the same DPAPI-protected key as account tokens. **Try a sample** shows the layout without a mailbox.
+Email uses the same accounts as Calendar. If an older connection lacks `Mail.ReadWrite`, add that delegated permission to the Microsoft Entra app, then choose **Reconnect** next to the account in **Accounts** and approve both permissions. After sign-in, return to **Email** and use **Sync now** if there was a previous sync error. If a mailbox was only set up through the old chat registration, connect it in **Accounts**; the old credential files are not changed.
+
+The first time, Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync, then keeps it current in the background every 10 minutes while Copilot is running, or when you choose **Sync now**. Only messages currently in the Inbox are stored. Anything moved or deleted, from the canvas or in Outlook, is removed from the database. Each message's headers, preview, and text body are encrypted with the same DPAPI-protected key as account tokens.
 
 ### Clean & organize
 
