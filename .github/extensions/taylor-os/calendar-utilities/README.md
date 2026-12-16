@@ -22,7 +22,7 @@ On **Accounts**, use the client ID of a Microsoft Entra public-client app with d
 
 The app registration must support the account types you connect. Sign-in starts on the `/common` endpoint and retries on `/consumers` when the app accepts only personal Microsoft accounts. Accounts aren't assigned import roles when you connect them; choose which accounts to copy from and to in **Import events** on the **Calendar** tab.
 
-Utilities use the shared TaylorOS SQLite database at `%LOCALAPPDATA%\TaylorOS\tayos.db` (Node's built-in `node:sqlite`). On first use, existing settings and account records are copied from the old `calendar-utilities\utilities.db` if present; the old file is left intact and no longer used.
+Regular checkouts use the shared TaylorOS SQLite database at `%LOCALAPPDATA%\TaylorOS\tayos.db` (Node's built-in `node:sqlite`). When the shared database is first created, existing settings and account records are copied from the old `calendar-utilities\utilities.db` if present; the old file is left intact and no longer used.
 
 Each account's refresh token is encrypted with AES-256-GCM; the key is stored in the same database, protected with Windows DPAPI for the current user. Access tokens stay in memory and are refreshed when they expire. **Remove** deletes the account and its token from the current database. Removing or reconnecting an account invalidates its outstanding Calendar previews, including in other open panels. If Microsoft rejects a saved token, connect the account again to replace the token.
 
@@ -34,9 +34,11 @@ The agenda reads the encrypted local cache first and refreshes from Outlook when
 
 ### Isolated development databases
 
-Set `TAYOS_DB_PATH` in the developer app or CLI launch environment to a different absolute SQLite path for each worktree. Without it, Utilities continues to use the normal TaylorOS database. An isolated database gets its schema from the current checkout and can read the shared client ID without upgrading or modifying the shared database.
+When the extension runs from a linked Git worktree, it automatically opens a database under `%LOCALAPPDATA%\TaylorOS\worktrees\` keyed by the worktree's path. Sessions in the same worktree reuse it, while different worktrees never migrate each other's database or the shared one. An isolated database can read the shared client ID without upgrading or modifying the shared database.
 
-For a **new** isolated database, also set `TAYOS_SEED_ACCOUNTS=1` to copy saved account records, encrypted refresh tokens, and their Windows-user-protected key from the shared database once. This is opt-in because the copied accounts can modify real calendars. Account changes in the two databases are not synchronized; the copied credentials are still tied to the same Windows user, and a revoked or expired token may require sign-in again. Keep development databases outside the repository.
+When Taylor OS first creates a worktree database, it copies the shared database's saved accounts, encrypted refresh tokens, and Windows-user-protected key. It does not copy Inbox data or history, and existing worktree databases are not reseeded. The copied accounts still access real mailboxes and calendars; local account changes are not synchronized. Set `TAYOS_SEED_ACCOUNTS=0` in the Copilot app or CLI launch environment before opening a new worktree database to start without accounts.
+
+Set `TAYOS_DB_PATH` to an absolute SQLite path in the Copilot app or CLI launch environment to override the automatic choice. New databases at custom paths still require `TAYOS_SEED_ACCOUNTS=1` to copy accounts. Use a fresh path if you need to test an older schema in the same worktree. Branches without automatic isolation still need the path override before opening Taylor OS. Keep development databases outside the repository.
 
 
 ## Email
