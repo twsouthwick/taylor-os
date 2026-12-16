@@ -88,16 +88,33 @@ jobs:
             echo "No .NET test projects were found; only build validation ran." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "found=true" >> "$GITHUB_OUTPUT"
+            delimiter=EOF
+            while grep -Fxq "$delimiter" <<< "$projects"; do
+              delimiter="${delimiter}_"
+            done
+            {
+              echo "projects<<$delimiter"
+              echo "$projects"
+              echo "$delimiter"
+            } >> "$GITHUB_OUTPUT"
             { echo "Discovered .NET test projects:"; echo "$projects" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Test
         if: steps.discover.outputs.found == 'true'
-        run: >-
-          dotnet test taylor-os.slnx --no-build --configuration Release
-          --logger trx
-          --results-directory "${{ runner.temp }}/TestResults"
-          --collect "XPlat Code Coverage"
+        env:
+          TEST_PROJECTS: ${{ steps.discover.outputs.projects }}
+        shell: bash
+        run: |
+          while IFS= read -r project; do
+            [ -n "$project" ] || continue
+            dotnet test "$project" --configuration Release \
+              -p:TreatWarningsAsErrors=true \
+              -p:WarningsNotAsErrors=NU1900 \
+              --logger "trx;LogFileName=$(basename "$project" .csproj).trx" \
+              --results-directory "$RUNNER_TEMP/TestResults/$project" \
+              --collect "XPlat Code Coverage"
+          done <<< "$TEST_PROJECTS"
 
       - name: Upload test results
         if: always() && steps.discover.outputs.found == 'true'
