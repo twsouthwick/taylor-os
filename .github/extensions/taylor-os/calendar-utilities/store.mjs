@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { protect, unprotect } from "../personal-mail/storage.mjs";
 import { settleInboxJob } from "../inbox-jobs.mjs";
+import { googleAuthority, googleClient } from "./google-auth.mjs";
 
 const extensionCheckout = fileURLToPath(new URL("../../../../", import.meta.url));
 const stateDirectory = () => resolve(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"), "TaylorOS");
@@ -124,7 +125,8 @@ const migrations = [
 ];
 
 /** @typedef {{id: string, label: string, clientId: string, authority: string}} StoredAccount */
-/** @typedef {StoredAccount & {connectionId: string}} StoredConnection */
+/** @typedef {"microsoft" | "google"} AccountProvider */
+/** @typedef {StoredAccount & {connectionId: string, provider: AccountProvider}} StoredConnection */
 /** @typedef {{id: string, label: string, client_id: string, authority: string, connection_id: string}} AccountRow */
 /** @typedef {{deltaLink: string | null, folders: Array<{path: string, id: string}>, syncedAt: string | null, error: string | null}} MailSyncState */
 /**
@@ -289,22 +291,41 @@ export function openStore(options = {}) {
 
     /** @param {AccountRow} row @returns {StoredConnection} */
     function toConnection({ id, label, client_id, authority, connection_id }) {
-        return { id, label, clientId: client_id, authority, connectionId: connection_id };
+        return { id, label, clientId: client_id, authority, connectionId: connection_id, provider: authority === googleAuthority ? "google" : "microsoft" };
     }
 
-    function listConnections() {
+    /** @param {AccountProvider} [provider] */
+    function listConnections(provider) {
         return /** @type {AccountRow[]} */ (
             db.prepare("SELECT id, label, client_id, authority, connection_id FROM accounts ORDER BY label").all()
-        ).map(toConnection);
+        ).map(toConnection).filter((account) => !provider || account.provider === provider);
+    }
+
+    /** @param {string} id @param {string | undefined} connectionId */
+    function assertMailConnection(id, connectionId) {
+        if (connectionId !== undefined && !db.prepare("SELECT 1 FROM accounts WHERE id = ? AND connection_id = ?").get(id, connectionId)) {
+            throw new Error("The mailbox connection changed. Sync or review again.");
+        }
     }
 
     return {
         getSetting,
         getOrSeedClientId,
         setSetting,
+        hasGoogleClient: () => Boolean(getSetting("google-client")),
+        async loadGoogleClient() {
+            const value = getSetting("google-client");
+            if (!value) return null;
+            const client = JSON.parse(await open(value, "google-client"));
+            return googleClient(client.clientId, client.clientSecret);
+        },
+        /** @param {import("./google-auth.mjs").GoogleClient} client */
+        async saveGoogleClient(client) {
+            setSetting("google-client", await seal(JSON.stringify(client), "google-client"));
+        },
         /** @returns {StoredAccount[]} */
         listAccounts() {
-            return listConnections().map(({ connectionId, ...account }) => account);
+            return listConnections().map(({ connectionId, provider, ...account }) => account);
         },
         listConnections,
         /** @param {StoredConnection} account @returns {Promise<string[] | null>} */
@@ -346,9 +367,10 @@ export function openStore(options = {}) {
             );
             return row ? toConnection(row) : undefined;
         },
-        /** @param {StoredAccount & {refreshToken: string}} account @param {string} [replacing] */
-        async saveAccount({ id, label, clientId, authority, refreshToken }, replacing) {
-            const sealed = await seal(refreshToken, `account:${id}`);
+        /** @param {StoredAccount & {refreshToken: string, clientSecret?: string}} account @param {string} [replacing] */
+        async saveAccount({ id, label, clientId, authority, refreshToken, clientSecret }, replacing) {
+            // Google credentials are JSON so an optional legacy client secret can travel with the refresh token.
+            const sealed = await seal(authority === googleAuthority ? JSON.stringify({ refreshToken, clientSecret }) : refreshToken, `account:${id}`);
             const connectionId = randomUUID();
             const updatedAt = new Date().toISOString();
             const result = replacing === undefined
@@ -364,20 +386,31 @@ export function openStore(options = {}) {
         },
         /** @param {string} id */
         async loadRefreshToken(id) {
-            const row = /** @type {{refresh_token: string} | undefined} */ (db.prepare("SELECT refresh_token FROM accounts WHERE id = ?").get(id));
-            return row ? open(row.refresh_token, `account:${id}`) : null;
+            return (await this.loadAccountCredential(id))?.refreshToken ?? null;
         },
-        /** @param {string} id */
-        async loadAccountCredential(id) {
-            const row = /** @type {{refresh_token: string} | undefined} */ (db.prepare("SELECT refresh_token FROM accounts WHERE id = ?").get(id));
-            return row ? { version: row.refresh_token, refreshToken: await open(row.refresh_token, `account:${id}`) } : null;
+        /** @param {string} id @param {string} [connectionId] */
+        async loadAccountCredential(id, connectionId) {
+            const row = /** @type {{refresh_token: string, authority: string} | undefined} */ (db.prepare(
+                "SELECT refresh_token, authority FROM accounts WHERE id = ? AND (? IS NULL OR connection_id = ?)"
+            ).get(id, connectionId ?? null, connectionId ?? null));
+            if (!row) return null;
+            const value = await open(row.refresh_token, `account:${id}`);
+            if (row.authority === googleAuthority) {
+                const { refreshToken, clientSecret } = JSON.parse(value);
+                if (typeof refreshToken !== "string" || !refreshToken || (clientSecret !== undefined && typeof clientSecret !== "string")) {
+                    throw new Error("The Google connection is missing credentials. Reconnect in Accounts.");
+                }
+                return { version: row.refresh_token, refreshToken, clientSecret: clientSecret || undefined, google: true };
+            }
+            return { version: row.refresh_token, refreshToken: value };
         },
-        /** @param {string} id @param {{version: string, refreshToken: string}} current @param {string | undefined} replacement */
+        /** @param {string} id @param {{version: string, refreshToken: string, clientSecret?: string, google?: boolean}} current @param {string | undefined} replacement */
         async rotateAccountCredential(id, current, replacement) {
             if (!replacement || replacement === current.refreshToken) {
                 return db.prepare("SELECT 1 FROM accounts WHERE id = ? AND refresh_token = ?").get(id, current.version) ? current.version : null;
             }
-            const sealed = await seal(replacement, `account:${id}`);
+            const value = current.google ? JSON.stringify({ refreshToken: replacement, clientSecret: current.clientSecret }) : replacement;
+            const sealed = await seal(value, `account:${id}`);
             const result = db.prepare("UPDATE accounts SET refresh_token = ?, updated_at = ? WHERE id = ? AND refresh_token = ?")
                 .run(sealed, new Date().toISOString(), id, current.version);
             return result.changes ? sealed : null;
@@ -394,6 +427,22 @@ export function openStore(options = {}) {
                 throw error;
             }
         },
+        /** @param {StoredConnection} account */
+        removeGoogleAccount({ id, connectionId }) {
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                const removed = db.prepare("DELETE FROM accounts WHERE id = ? AND connection_id = ? AND authority = ?")
+                    .run(id, connectionId, googleAuthority);
+                if (!removed.changes) throw new Error("The Google connection changed. Refresh Accounts and try again.");
+                for (const table of ["mail_sync", "mail_messages", "mail_operations", "email_keep_observations"]) {
+                    db.prepare(`DELETE FROM ${table} WHERE account_id = ?`).run(id);
+                }
+                db.exec("COMMIT");
+            } catch (error) {
+                db.exec("ROLLBACK");
+                throw error;
+            }
+        },
         /** @param {string} accountId @returns {Set<string>} */
         learnedEmailPatterns(accountId) {
             const rows = /** @type {Array<{pattern: string}>} */ (db.prepare(`
@@ -402,8 +451,8 @@ export function openStore(options = {}) {
             `).all(accountId));
             return new Set(rows.map(({ pattern }) => pattern));
         },
-        /** @param {string} accountId @param {string} pattern @param {string} batchId @param {string[]} messageKeys @param {string} label */
-        async recordEmailKeeps(accountId, pattern, batchId, messageKeys, label) {
+        /** @param {string} accountId @param {string} pattern @param {string} batchId @param {string[]} messageKeys @param {string} label @param {string} [connectionId] */
+        async recordEmailKeeps(accountId, pattern, batchId, messageKeys, label, connectionId) {
             const sealed = await seal(label, `email-keep:${accountId}:${pattern}`);
             const insert = db.prepare(`
                 INSERT INTO email_keep_observations (account_id, pattern, batch_id, message_key, label)
@@ -411,6 +460,7 @@ export function openStore(options = {}) {
             `);
             db.exec("BEGIN IMMEDIATE");
             try {
+                assertMailConnection(accountId, connectionId);
                 for (const key of messageKeys) insert.run(accountId, pattern, batchId, key, sealed);
                 db.exec("COMMIT");
             } catch (error) {
@@ -437,9 +487,10 @@ export function openStore(options = {}) {
             const row = /** @type {{state: string} | undefined} */ (db.prepare("SELECT state FROM mail_sync WHERE account_id = ?").get(accountId));
             return row ? /** @type {MailSyncState} */ (JSON.parse(await open(row.state, `mail-sync:${accountId}`))) : null;
         },
-        /** @param {string} accountId @param {MailSyncState} state */
-        async saveMailSync(accountId, state) {
+        /** @param {string} accountId @param {MailSyncState} state @param {string} [connectionId] */
+        async saveMailSync(accountId, state, connectionId) {
             const sealed = await seal(JSON.stringify(state), `mail-sync:${accountId}`);
+            assertMailConnection(accountId, connectionId);
             db.prepare("INSERT INTO mail_sync (account_id, state) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET state = excluded.state")
                 .run(accountId, sealed);
         },
@@ -447,14 +498,21 @@ export function openStore(options = {}) {
         mailSyncAccounts() {
             return /** @type {Array<{account_id: string}>} */ (db.prepare("SELECT account_id FROM mail_sync").all()).map(({ account_id }) => account_id);
         },
+        /** @param {string} accountId */
+        listMailMessageIds(accountId) {
+            return /** @type {Array<{message_id: string}>} */ (
+                db.prepare("SELECT message_id FROM mail_messages WHERE account_id = ?").all(accountId)
+            ).map(({ message_id }) => message_id);
+        },
         /**
          * Inserts or refreshes Inbox messages and drops ones that left the Inbox, in one transaction.
          * Refreshing a message keeps its suggestion and status.
          * @param {string} accountId
          * @param {Array<{messageId: string, receivedAt: string, pattern: string | null, content: Record<string, unknown>}>} upserts
          * @param {string[]} removals
+         * @param {string} [connectionId]
          */
-        async writeMailMessages(accountId, upserts, removals = []) {
+        async writeMailMessages(accountId, upserts, removals = [], connectionId) {
             const sealed = await Promise.all(upserts.map(async (message) => ({
                 ...message, content: await seal(JSON.stringify(message.content), `mail:${accountId}:${message.messageId}`),
             })));
@@ -466,6 +524,7 @@ export function openStore(options = {}) {
             const remove = db.prepare("DELETE FROM mail_messages WHERE account_id = ? AND message_id = ?");
             db.exec("BEGIN IMMEDIATE");
             try {
+                assertMailConnection(accountId, connectionId);
                 for (const { messageId, receivedAt, pattern, content } of sealed) upsert.run(accountId, messageId, receivedAt, pattern, content);
                 for (const messageId of removals) remove.run(accountId, messageId);
                 db.exec("COMMIT");
@@ -506,14 +565,15 @@ export function openStore(options = {}) {
             const value = await seal(JSON.stringify(suggestion), `mail-suggestion:${claim.accountId}:${claim.messageId}`);
             return settleInboxJob(db, claim, "completed", "Suggestion saved for review", { ...message, value });
         },
-        /** @param {string} accountId @param {Array<{messageId: string, suggestion: Record<string, unknown>}>} suggestions */
-        async saveMailSuggestions(accountId, suggestions) {
+        /** @param {string} accountId @param {Array<{messageId: string, suggestion: Record<string, unknown>}>} suggestions @param {string} [connectionId] */
+        async saveMailSuggestions(accountId, suggestions, connectionId) {
             const sealed = await Promise.all(suggestions.map(async ({ messageId, suggestion }) => ({
                 messageId, suggestion: await seal(JSON.stringify(suggestion), `mail-suggestion:${accountId}:${messageId}`),
             })));
             const update = db.prepare("UPDATE mail_messages SET suggestion = ?, status = CASE WHEN status IN ('kept', 'handled') THEN status ELSE 'suggested' END WHERE account_id = ? AND message_id = ?");
             db.exec("BEGIN IMMEDIATE");
             try {
+                assertMailConnection(accountId, connectionId);
                 for (const { messageId, suggestion } of sealed) update.run(suggestion, accountId, messageId);
                 db.exec("COMMIT");
             } catch (error) {
@@ -527,11 +587,13 @@ export function openStore(options = {}) {
                 WHERE account_id = ? AND ref = ?`);
             for (const ref of refs) update.run(status, status, accountId, ref);
         },
-        /** @param {string} accountId @param {string} id @param {Record<string, unknown>} summary */
-        async addMailOperation(accountId, id, summary) {
+        /** @param {string} accountId @param {string} id @param {Record<string, unknown>} summary @param {string} [connectionId] */
+        async addMailOperation(accountId, id, summary, connectionId) {
             const createdAt = new Date().toISOString();
+            const sealed = await seal(JSON.stringify(summary), `mail-operation:${accountId}:${id}`);
+            assertMailConnection(accountId, connectionId);
             db.prepare("INSERT INTO mail_operations (id, account_id, created_at, summary) VALUES (?, ?, ?, ?)")
-                .run(id, accountId, createdAt, await seal(JSON.stringify(summary), `mail-operation:${accountId}:${id}`));
+                .run(id, accountId, createdAt, sealed);
         },
         /** @param {string} accountId @param {number} [limit] */
         async listMailOperations(accountId, limit = 10) {

@@ -101,7 +101,7 @@ export function setupToday({ byId, request, visible, openView }) {
 
     function renderNeeds({ mailboxes }) {
         if (!mailboxes.length) {
-            needs.replaceChildren(element("p", "Connect a Microsoft account in Accounts to see mail that needs you.", "muted"));
+            needs.replaceChildren(element("p", "Connect a Microsoft or Google account in Accounts to see mail that needs you.", "muted"));
             return;
         }
         const total = mailboxes.reduce((sum, { count }) => sum + count, 0);
@@ -170,7 +170,7 @@ export function setupToday({ byId, request, visible, openView }) {
             try {
                 const { mailboxes } = await request("email-mailboxes");
                 await Promise.all([request("agenda-refresh", {}), ...mailboxes.map(({ id }) => request("email-sync", { alias: id }))]);
-                status.textContent = "Refreshing mail and calendar from Outlook. This view updates when it finishes.";
+                status.textContent = "Refreshing connected Inboxes and the Outlook agenda. This view updates when it finishes.";
             } catch (error) {
                 status.textContent = `Couldn't start the refresh: ${error.message}`;
             } finally {

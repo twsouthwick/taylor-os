@@ -9,6 +9,7 @@ import { applySeries, calendars, createEvent, deleteEvent, graph, previewClear, 
 import { createMail } from "./mail.mjs";
 import { connectionScopes, createCalendarAccounts, hasPermission } from "./accounts.mjs";
 import { agenda, refreshAgenda } from "./agenda.mjs";
+import { authorizeGoogle, googleAuthority, googleClient } from "./google-auth.mjs";
 
 const maxRequestBytes = 8192;
 export const canvasViews = ["today", "dashboard", "accounts", "calendar-agenda", "calendar-import", "calendar-clear", "calendar-settings", "email-clean", "email-activity", "email-learned"];
@@ -23,7 +24,7 @@ export const canvasViews = ["today", "dashboard", "accounts", "calendar-agenda",
 
 /** @param {unknown} error */
 function message(error) {
-    return error instanceof Error ? error.message : "The calendar operation failed.";
+    return error instanceof Error ? error.message : "The Taylor OS operation failed.";
 }
 
 /** @param {import("node:http").IncomingMessage} req @param {number} [limit] */
@@ -74,6 +75,8 @@ export async function startServer({
     let device = null;
     /** @type {AbortController | null} */
     let signIn = null;
+    let signInProvider = "microsoft";
+    let googleSignInUrl = "";
     let signInError = "";
     let busy = false;
     /** @type {{id: string, stopping: boolean, completed: number} | null} */
@@ -157,6 +160,7 @@ export async function startServer({
     async function connect(clientId, expected) {
         const controller = new AbortController();
         signIn = controller;
+        signInProvider = "microsoft";
         const signal = AbortSignal.any([controller.signal, lifetime.signal]);
         signInError = "";
         try {
@@ -183,6 +187,32 @@ export async function startServer({
         } finally {
             signIn = null;
             device = null;
+        }
+    }
+
+    /** @param {StoredConnection} [expected] */
+    async function connectGoogle(expected) {
+        const controller = new AbortController();
+        signIn = controller;
+        signInProvider = "google";
+        const signal = AbortSignal.any([controller.signal, lifetime.signal]);
+        signInError = "";
+        try {
+            let client = await store.loadGoogleClient();
+            if (!client && expected) {
+                const credential = await store.loadAccountCredential(expected.id, expected.connectionId);
+                if (credential) client = { clientId: expected.clientId, clientSecret: credential.clientSecret };
+            }
+            if (!client) throw new Error("Save a Google Desktop app OAuth client in Accounts before connecting.");
+            const user = await authorizeGoogle(client, (url) => { googleSignInUrl = url; }, signal);
+            signal.throwIfAborted();
+            if (expected && expected.id !== user.id) throw new Error("That is a different Google account. Reconnect using the original account.");
+            await store.saveAccount({ ...user, ...client, authority: googleAuthority }, expected?.connectionId);
+        } catch (error) {
+            signInError = signal.aborted ? "Sign-in cancelled." : message(error);
+        } finally {
+            signIn = null;
+            googleSignInUrl = "";
         }
     }
 
@@ -230,8 +260,8 @@ export async function startServer({
             }
             if (req.method === "GET" && path === "state") {
                 json({
-                    accounts: calendarAccounts.list(),
-                    signIn: Boolean(signIn), device, signInError,
+                    accounts: [...calendarAccounts.list(), ...store.listConnections("google").map(({ id, label, provider }) => ({ id, label, provider }))],
+                    signIn: Boolean(signIn), device, signInError, signInProvider, googleSignInUrl,
                 });
                 return;
             }
@@ -256,6 +286,10 @@ export async function startServer({
             }
             if (req.method === "GET" && path === "settings") {
                 json({ clientId: await getClientId() });
+                return;
+            }
+            if (req.method === "GET" && path === "google-settings") {
+                json({ configured: store.hasGoogleClient() });
                 return;
             }
             if (req.method === "GET" && path === "email-mailboxes") {
@@ -308,7 +342,7 @@ export async function startServer({
                 else if (path === "email-sync") {
                     const account = (await mail.mailboxes()).find(({ alias }) => alias === input.alias);
                     if (!account) throw new Error("Choose a connected Taylor OS account.");
-                    if (!await enqueue({ title: `Sync Inbox for ${account.alias}`, kind: "email-sync", detail: "Starting Inbox sync", unique: true })) return;
+                    if (!await enqueue({ title: `Sync Inbox for ${account.label ?? account.alias}`, kind: "email-sync", detail: "Starting Inbox sync", unique: true })) return;
                     await mail.sync(input.alias);
                     if (workItemId) {
                         workQueue?.setCancelAction(workItemId, () => mail.cancelSync(input.alias));
@@ -386,7 +420,7 @@ export async function startServer({
                 return;
             }
             if (busy || signIn) {
-                json({ error: "Wait for the current calendar operation to finish." }, 409);
+                json({ error: "Wait for the current account or calendar operation to finish." }, 409);
                 return;
             }
             busy = ownsBusy = true;
@@ -397,6 +431,15 @@ export async function startServer({
                 if (!clientIdPattern.test(clientId)) throw new Error("Enter a valid Microsoft application client ID.");
                 store.setSetting("client-id", clientId);
                 json({ clientId });
+            } else if (path === "google-settings") {
+                await store.saveGoogleClient(googleClient(input.clientId, input.clientSecret));
+                json({ configured: true });
+            } else if (path === "connect-google") {
+                const expected = typeof input.accountId === "string" ? store.getConnection(input.accountId) : undefined;
+                if (input.accountId !== undefined && expected?.provider !== "google") throw new Error("Choose a saved Google account to reconnect.");
+                if (!expected && !store.hasGoogleClient()) throw new Error("Save a Google Desktop app OAuth client in Accounts before connecting.");
+                void connectGoogle(expected);
+                json({});
             } else if (path === "connect") {
                 const account = calendarAccounts.get(input.accountId);
                 if (input.accountId !== undefined && !account) throw new Error("Choose a saved Microsoft account to reconnect.");
@@ -405,10 +448,16 @@ export async function startServer({
                 void connect(clientId, account);
                 json({});
             } else if (path === "remove-account") {
-                if (typeof input.accountId !== "string" || !calendarAccounts.get(input.accountId)) throw new Error("Choose a saved account to remove.");
-                calendarAccounts.remove(input.accountId);
-                accountCalendars.delete(input.accountId);
-                preview = null;
+                const account = typeof input.accountId === "string" ? store.getConnection(input.accountId) : undefined;
+                if (!account) throw new Error("Choose a saved account to remove.");
+                if (account.provider === "google") {
+                    await mail.cancelSync(account.id);
+                    store.removeGoogleAccount(account);
+                } else {
+                    calendarAccounts.remove(account.id);
+                    accountCalendars.delete(account.id);
+                    preview = null;
+                }
                 json({});
             } else if (path === "calendars" || path === "agenda-calendars") {
                 const account = await calendarAccounts.ready(input.accountId, signal);
@@ -624,7 +673,7 @@ export async function startServer({
     origin = `http://${host}`;
     return {
         url: `${origin}${root}`,
-        status: () => ({ connectedAccounts: calendarAccounts.list().length, busy: busy || Boolean(signIn) }),
+        status: () => ({ connectedAccounts: store.listConnections().length, busy: busy || Boolean(signIn) }),
         workItems: () => workQueue?.list() ?? [],
         cancelWork: (/** @type {string} */ id) => workQueue?.cancel(id) ?? false,
         workLog: (/** @type {string} */ id, /** @type {number | undefined} */ afterSeq) => workQueue?.logs(id, { afterSeq }) ?? [],

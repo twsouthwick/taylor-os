@@ -1,28 +1,32 @@
-// Local Inbox mirror for Clean & organize. The Inbox is synced into tayos.db with Graph delta queries so
-// grouping, rules, learned preferences, and Copilot classification work on local data. Only messages that are
-// currently in the Inbox are kept: anything moved or deleted, here or in Outlook, is dropped from the database.
+// Local Inbox mirror for Clean & organize. Outlook delta queries and Gmail history keep
+// grouping, rules, learned preferences, and Copilot classification on the same local data.
 
 import { createHash, randomUUID } from "node:crypto";
 import { applyEmailCleanupRules, EMAIL_CLEANUP_RULES } from "../personal-mail/email-cleanup-rules.mjs";
-import { executeMessageSteps, mapFoldersRecursively } from "../personal-mail/email-provider.mjs";
-import { graphRequestWithToken } from "../personal-mail/graph.mjs";
 import { createMailboxAccounts } from "./accounts.mjs";
+import { createGmail } from "./gmail.mjs";
+import { createOutlookMail } from "./outlook-mail.mjs";
 
-const SELECT = "id,subject,from,receivedDateTime,isRead,importance,flag,hasAttachments,conversationId,bodyPreview,body,inferenceClassification";
-const INITIAL_DELTA = `/me/mailFolders/inbox/messages/delta?$select=${SELECT}`;
-const PREFER = 'odata.maxpagesize=50, outlook.body-content-type="text"';
-const MAX_BODY = 200_000;
 const PLAN_LIFETIME_MS = 15 * 60 * 1000;
 
-/** @typedef {{id: string, alias: string, label?: string}} Mailbox */
+/** @typedef {import("./outlook-mail.mjs").OutlookMailbox | import("./gmail.mjs").GmailMailbox} Mailbox */
 /** @typedef {import("./store.mjs").Store} Store */
 /** @typedef {import("./store.mjs").MailMessage} MailMessage */
 /** @typedef {{action: "Move" | "Delete" | "Keep", destination: string | null, rationale: string, source: "rule" | "copilot",
  * protection: string, priority: string, attention: string}} Suggestion */
 /** @typedef {{ref: number, messageId: string, subject: string, action: "Move" | "Delete", destination: string | null, destinationId: string | null}} CleanupStep */
 /** @typedef {(completed: number, total: number) => void} ApplyProgress */
-/** @typedef {(account: Mailbox, steps: Parameters<typeof executeMessageSteps>[1], signal: AbortSignal, onProgress?: ApplyProgress) => ReturnType<typeof executeMessageSteps>} ExecuteCleanup */
-/** @typedef {(account: Mailbox, signal: AbortSignal) => Promise<Array<{path: string, id: string}>>} LoadFolders */
+/** @typedef {{messageId: string, content: Record<string, unknown> & {receivedAt: string, subject: string, sender: string | null}}} InboxMessage */
+/** @typedef {{ids: () => string[], clear: () => void, write: (upserts: InboxMessage[], removals: string[]) => Promise<void>}} InboxCache */
+/**
+ * @typedef {{
+ *   flaggedReason: string,
+ *   sync: (checkpoint: string | null, cache: InboxCache, signal: AbortSignal) =>
+ *     Promise<{checkpoint: string | null, folders: import("./store.mjs").MailSyncState["folders"]}>,
+ *   apply: (steps: CleanupStep[], signal: AbortSignal, onProgress?: ApplyProgress) =>
+ *     Promise<Array<{ref: string, status: string, error: string | null}>>,
+ * }} InboxProvider
+ */
 
 /** @param {string} value */
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -39,30 +43,6 @@ export function patternFor(sender, subject) {
     const normalized = subject.trim().toLowerCase().replace(/\s+/g, " ").replace(/\b\d+\b/g, "#");
     return address && /^[^\s@]+@[^\s@]+$/.test(address) && /\p{L}/u.test(normalized)
         ? { key: hash(JSON.stringify([address, normalized])), label: `${address} - ${normalized}` } : null;
-}
-
-/** @param {Record<string, any>} item */
-function contentFor(item) {
-    return {
-        subject: String(item.subject ?? "").trim() || "(No subject)",
-        sender: item.from?.emailAddress?.address?.toLowerCase() ?? null,
-        senderName: item.from?.emailAddress?.name ?? null,
-        receivedAt: String(item.receivedDateTime ?? ""),
-        isRead: Boolean(item.isRead),
-        importance: String(item.importance ?? "normal").toLowerCase(),
-        flagged: item.flag?.flagStatus === "flagged",
-        hasAttachments: Boolean(item.hasAttachments),
-        conversationId: item.conversationId ?? null,
-        focused: item.inferenceClassification !== "other",
-        preview: String(item.bodyPreview ?? ""),
-        body: String(item.body?.content ?? "").slice(0, MAX_BODY),
-    };
-}
-
-/** @param {string} link */
-function graphPath(link) {
-    const url = new URL(link, "https://graph.microsoft.com");
-    return `${url.pathname.replace(/^\/v1\.0/, "")}${url.search}`;
 }
 
 /** @param {Record<string, any>} content @param {string} now @returns {Suggestion | null} */
@@ -94,12 +74,12 @@ const ATTENTION_LABELS = /** @type {Record<string, string>} */ ({
 });
 const ATTENTION_ORDER = ["Reply", "TakeAction", "Verify", "Flagged", "Important", "Read"];
 
-/** Why a message needs the user, or null. Kept and handled messages never need attention. @param {MailMessage} m */
-function attentionFor(m) {
+/** Why a message needs the user, or null. @param {MailMessage} m @param {string} flaggedReason */
+function attentionFor(m, flaggedReason) {
     const { content: c, suggestion: s } = m;
     if (m.status === "kept" || m.status === "handled") return null;
     if (s?.attention && ATTENTION_LABELS[s.attention]) return { attention: s.attention, reason: s.rationale || ATTENTION_LABELS[s.attention] };
-    if (c.flagged) return { attention: "Flagged", reason: "Flagged in Outlook" };
+    if (c.flagged) return { attention: "Flagged", reason: flaggedReason };
     if (s && (s.priority === "High" || s.priority === "Critical")) return { attention: "Important", reason: s.rationale || "High priority" };
     if (c.importance === "high") return { attention: "Important", reason: "Marked high importance" };
     return null;
@@ -148,8 +128,8 @@ function classifierSuggestion(entry, folders) {
 }
 
 /**
- * @param {{store: Store, accounts?: ReturnType<typeof createMailboxAccounts>, graph?: (account: Mailbox, path: string, options?: RequestInit) => Promise<any>,
- * execute?: ExecuteCleanup, mapFolders?: LoadFolders, mailboxes?: () => Promise<Mailbox[]>, now?: () => Date}} options
+ * @param {{store: Store, mailboxes?: () => Promise<Mailbox[]>, now?: () => Date}
+ * & Partial<Parameters<typeof createOutlookMail>[0]>} options
  */
 export function createMail({
     store,
@@ -160,14 +140,15 @@ export function createMail({
     mailboxes,
     now = () => new Date(),
 }) {
-    const listMailboxes = mailboxes ?? accounts.list;
-    const request = graph ?? ((account, path, options) => graphRequestWithToken(() => accounts.getAccessToken(account), path, options));
-    const foldersFor = mapFolders ?? ((account, signal) => mapFoldersRecursively(account, (target, path, options = {}) =>
-        request(target, path, { ...options, signal })));
-    const executeSteps = execute ?? ((account, steps, signal, onProgress) => executeMessageSteps(account, steps, request, signal, onProgress));
+    const gmail = createGmail(store);
+    const outlook = createOutlookMail({ accounts, graph, execute, mapFolders });
+    /** @type {() => Promise<Mailbox[]>} */
+    const listMailboxes = mailboxes ?? (async () => [...await outlook.mailboxes(), ...gmail.mailboxes()]);
+    /** @param {Mailbox} account */
+    const providerFor = (account) => account.provider === "google" ? gmail.forAccount(account) : outlook.forAccount(account);
     /** @type {Map<string, {progress: {received: number, removed: number, startedAt: string}, done: Promise<void>, controller: AbortController}>} */
     const syncing = new Map();
-    /** @type {Map<string, {alias: string, accountId: string, expiresAt: number, steps: CleanupStep[], skipped: MailMessage[]}>} */
+    /** @type {Map<string, {alias: string, accountId: string, connectionId?: string, expiresAt: number, steps: CleanupStep[], skipped: MailMessage[]}>} */
     const plans = new Map();
     let applying = false;
     /** @type {{planId: string, controller: AbortController} | null} */
@@ -189,7 +170,7 @@ export function createMail({
             const suggestion = ruleSuggestion(m.content, time);
             if (suggestion && JSON.stringify(suggestion) !== JSON.stringify(m.suggestion)) updates.push({ messageId: m.messageId, suggestion });
         }
-        if (updates.length) await store.saveMailSuggestions(account.id, updates);
+        if (updates.length) await store.saveMailSuggestions(account.id, updates, account.connectionId);
     }
 
     /** @param {Mailbox} account @param {{received: number, removed: number}} progress @param {AbortSignal} signal */
@@ -197,45 +178,25 @@ export function createMail({
         const previous = await store.getMailSync(account.id);
         const state = previous ?? { deltaLink: null, folders: [], syncedAt: null, error: null };
         try {
-            const folders = (await foldersFor(account, signal)).map(({ path, id }) => ({ path, id }));
-            let next = state.deltaLink ?? INITIAL_DELTA;
-            let restarted = !state.deltaLink;
-            let deltaLink = null;
-            while (next) {
-                let body;
-                try {
-                    body = await request(account, next, { headers: { Prefer: PREFER }, signal });
-                } catch (error) {
-                    if (signal.aborted) throw error;
-                    // An expired delta token means a full resync: start over from an empty mirror.
-                    if (restarted || !/\b410\b|syncStateNotFound|resync/i.test(message(error))) throw error;
-                    restarted = true;
-                    store.clearMailMessages(account.id);
-                    next = INITIAL_DELTA;
-                    continue;
-                }
-                const upserts = [];
-                const removals = [];
-                for (const item of body?.value ?? []) {
-                    if (!item?.id) continue;
-                    if (item["@removed"]) {
-                        removals.push(String(item.id));
-                        continue;
-                    }
-                    const content = contentFor(item);
-                    if (!content.receivedAt) continue;
-                    upserts.push({ messageId: String(item.id), receivedAt: content.receivedAt, pattern: patternFor(content.sender, content.subject)?.key ?? null, content });
-                }
-                await store.writeMailMessages(account.id, upserts, removals);
-                progress.received += upserts.length;
-                progress.removed += removals.length;
-                next = body?.["@odata.nextLink"] ? graphPath(body["@odata.nextLink"]) : "";
-                if (body?.["@odata.deltaLink"]) deltaLink = graphPath(body["@odata.deltaLink"]);
-            }
+            const { checkpoint, folders } = await providerFor(account).sync(state.deltaLink, {
+                ids: () => store.listMailMessageIds(account.id),
+                clear: () => store.clearMailMessages(account.id),
+                async write(upserts, removals) {
+                    signal.throwIfAborted();
+                    await store.writeMailMessages(account.id, upserts.map(({ messageId, content }) => ({
+                        messageId, content, receivedAt: content.receivedAt, pattern: patternFor(content.sender, content.subject)?.key ?? null,
+                    })), removals, account.connectionId);
+                    progress.received += upserts.length;
+                    progress.removed += removals.length;
+                },
+            }, signal);
+            signal.throwIfAborted();
             await classifyLocally(account);
-            await store.saveMailSync(account.id, { deltaLink: deltaLink ?? state.deltaLink, folders, syncedAt: now().toISOString(), error: null });
+            await store.saveMailSync(account.id, { deltaLink: checkpoint, folders, syncedAt: now().toISOString(), error: null }, account.connectionId);
         } catch (error) {
-            if (!signal.aborted) await store.saveMailSync(account.id, { ...state, error: message(error) });
+            if (!signal.aborted && (account.connectionId === undefined || store.getConnection(account.id)?.connectionId === account.connectionId)) {
+                await store.saveMailSync(account.id, { ...state, error: message(error) }, account.connectionId);
+            }
         }
     }
 
@@ -261,8 +222,9 @@ export function createMail({
         const leftAlone = [];
         const needsYou = [];
         const pending = [];
+        const { flaggedReason } = providerFor(account);
         for (const m of messages) {
-            const attention = attentionFor(m);
+            const attention = attentionFor(m, flaggedReason);
             const reason = attention ? null : leftAloneReason(m, learned);
             if (attention) needsYou.push({ m, ...attention });
             else if (reason) leftAlone.push({ m, reason });
@@ -321,7 +283,7 @@ export function createMail({
             entry.keys.push(hash(m.messageId));
             byPattern.set(pattern.key, entry);
         }
-        for (const [key, { label, keys }] of byPattern) await store.recordEmailKeeps(account.id, key, observation, keys, label);
+        for (const [key, { label, keys }] of byPattern) await store.recordEmailKeeps(account.id, key, observation, keys, label, account.connectionId);
         const after = store.learnedEmailPatterns(account.id);
         return [...byPattern].filter(([key]) => after.has(key) && !before.has(key)).map(([, { label }]) => label);
     }
@@ -449,7 +411,7 @@ export function createMail({
             };
         },
 
-        /** Marks mail handled in Taylor OS so it leaves Needs you. Outlook is not changed. @param {unknown} alias @param {unknown} refs */
+        /** Marks mail handled locally so it leaves Needs you. @param {unknown} alias @param {unknown} refs */
         async handled(alias, refs) {
             const account = await mailbox(alias);
             store.setMailStatus(account.id, refList(refs), "handled");
@@ -486,7 +448,8 @@ export function createMail({
             const time = now().getTime();
             for (const [id, plan] of plans) if (plan.expiresAt <= time) plans.delete(id);
             const planId = randomUUID();
-            plans.set(planId, { alias: account.alias, accountId: account.id, expiresAt: time + PLAN_LIFETIME_MS, steps, skipped });
+            plans.set(planId, { alias: account.alias, accountId: account.id, connectionId: account.connectionId,
+                expiresAt: time + PLAN_LIFETIME_MS, steps, skipped });
             /** @type {Map<string, number>} */
             const moves = new Map();
             for (const step of steps) if (step.destination) moves.set(step.destination, (moves.get(step.destination) ?? 0) + 1);
@@ -514,7 +477,9 @@ export function createMail({
             try {
                 if (plan.expiresAt <= now().getTime()) throw new Error("This confirmation expired. Review the changes again.");
                 const account = await mailbox(plan.alias);
-                if (account.id !== plan.accountId) throw new Error("The mailbox changed. Review the changes again.");
+                if (account.id !== plan.accountId || account.connectionId !== plan.connectionId) {
+                    throw new Error("The mailbox changed. Review the changes again.");
+                }
                 const { step } = await selectableChanges(account);
                 for (const approved of plan.steps) {
                     const current = step(approved.ref);
@@ -524,15 +489,10 @@ export function createMail({
                     }
                 }
                 if (plan.expiresAt <= now().getTime()) throw new Error("This confirmation expired. Review the changes again.");
-                const outcomes = await executeSteps(
-                    account,
-                    plan.steps.map(({ ref, messageId, action, destinationId }) => ({ ref: String(ref), id: messageId, action, destinationId })),
-                    controller.signal,
-                    onProgress,
-                );
+                const outcomes = await providerFor(account).apply(plan.steps, controller.signal, onProgress);
                 const byRef = new Map(outcomes.map((outcome) => [outcome.ref, outcome]));
                 const succeeded = plan.steps.filter(({ ref }) => byRef.get(String(ref))?.status === "success");
-                await store.writeMailMessages(account.id, [], succeeded.map(({ messageId }) => messageId));
+                await store.writeMailMessages(account.id, [], succeeded.map(({ messageId }) => messageId), account.connectionId);
                 const failures = plan.steps.filter(({ ref }) => byRef.get(String(ref))?.status !== "success").map(({ ref, subject }) => ({
                     subject, error: byRef.get(String(ref))?.error ?? "No result was reported.",
                 }));
@@ -545,8 +505,8 @@ export function createMail({
                     learned,
                     stopped: controller.signal.aborted,
                 };
-                await store.addMailOperation(account.id, planId, summary);
-                // Reconcile anything with an unknown outcome; delta reports messages that left the Inbox.
+                await store.addMailOperation(account.id, planId, summary, account.connectionId);
+                // Reconcile anything with an unknown outcome against the live Inbox.
                 if (failures.length) void startSync(account);
                 return summary;
             } finally {
@@ -600,9 +560,10 @@ export function createMail({
                 throw new Error("The mailbox connection changed. Start a new Inbox analysis.");
             }
             const learned = store.learnedEmailPatterns(accountId);
+            const { flaggedReason } = providerFor(account);
             return {
                 folders: (state?.folders ?? []).map(({ path }) => path),
-                messages: new Map(messages.filter((m) => !m.suggestion && !attentionFor(m) && !leftAloneReason(m, learned))
+                messages: new Map(messages.filter((m) => !m.suggestion && !attentionFor(m, flaggedReason) && !leftAloneReason(m, learned))
                     .map((m) => [m.messageId, { input: classificationInput(m), version: m.version }])),
             };
         },
@@ -652,7 +613,7 @@ export function createMail({
                 }
                 updates.push({ messageId: m.messageId, suggestion });
             }
-            if (updates.length) await store.saveMailSuggestions(account.id, updates);
+            if (updates.length) await store.saveMailSuggestions(account.id, updates, account.connectionId);
             return { saved: updates.length, rejected, remaining: pending.length - updates.length };
         },
     };

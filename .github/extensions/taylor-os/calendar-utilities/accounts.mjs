@@ -25,7 +25,8 @@ export function createCalendarAccounts(store) {
 
     /** @param {unknown} id */
     function get(id) {
-        return typeof id === "string" ? store.getConnection(id) : undefined;
+        const account = typeof id === "string" ? store.getConnection(id) : undefined;
+        return account?.provider === "microsoft" ? account : undefined;
     }
 
     /** @param {import("./store.mjs").StoredConnection} connection */
@@ -39,7 +40,7 @@ export function createCalendarAccounts(store) {
         get,
         assertCurrent,
         list() {
-            const connections = store.listConnections();
+            const connections = store.listConnections("microsoft");
             const current = new Map(connections.map(({ id, connectionId }) => [id, connectionId]));
             for (const [id, session] of sessions) {
                 if (current.get(id) !== session.connectionId) sessions.delete(id);
@@ -58,7 +59,7 @@ export function createCalendarAccounts(store) {
          */
         async save(account, token, replacing) {
             const connectionId = await store.saveAccount({ ...account, refreshToken: token.refresh_token }, replacing);
-            sessions.set(account.id, { ...account, connectionId, accessToken: token.access_token, expiresAt: calendarTokenExpiry(token), error: "" });
+            sessions.set(account.id, { ...account, connectionId, provider: "microsoft", accessToken: token.access_token, expiresAt: calendarTokenExpiry(token), error: "" });
         },
         /** @param {unknown} id @param {AbortSignal} signal */
         async ready(id, signal) {
@@ -99,12 +100,12 @@ export function createMailboxAccounts(store) {
     const tokens = new Map();
     return {
         async list() {
-            return store.listAccounts().map(({ id, label }) => ({ id, alias: id, label }));
+            return store.listConnections("microsoft").map(({ id, label }) => ({ id, alias: id, label }));
         },
         /** @param {{id: string}} mailbox */
         async getAccessToken({ id }) {
-            const account = store.listAccounts().find((candidate) => candidate.id === id);
-            if (!account) throw new Error("This account is no longer connected in Taylor OS.");
+            const account = store.getConnection(id);
+            if (account?.provider !== "microsoft") throw new Error("This account is no longer connected in Taylor OS.");
             const credential = await store.loadAccountCredential(id);
             const reconnect = `Reconnect ${account.label} in Taylor OS > Accounts to grant Email access.`;
             if (!credential) throw new Error(reconnect);
