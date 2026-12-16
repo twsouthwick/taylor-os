@@ -16,7 +16,7 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
 Chat can open the canvas directly to a supported view. Inbox classification runs in a background workflow so the foreground chat stays available; suggestions still require review before mail changes. Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
-Calendar previews show an indeterminate progress bar while querying Outlook. Confirming a write queues a job; its progress appears at the top of **Calendar** (and on **Today** and **Jobs**), along with any partial result if it stops or fails. Email jobs show their progress at the top of **Email** in the same way.
+Status messages appear near the top of each view. Calendar previews show an indeterminate progress bar above the form while querying Outlook, then show the proposed changes below it. Confirming a write queues a job; its progress appears at the top of **Calendar** (and on **Today** and **Jobs**), along with any partial result if it stops or fails. Email jobs show their progress at the top of **Email** in the same way.
 
 ## Accounts and storage
 

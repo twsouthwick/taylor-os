@@ -100,7 +100,7 @@ test("canvas serves the cached agenda and refreshes only from its own origin", a
     const get = (/** @type {string} */ path) => fetch(new URL(path, server.url));
     const canvas = await (await get("")).text();
     assert.match(canvas, /aria-controls="dashboard"[^>]*>Jobs<\/button>/);
-    assert.match(canvas, /<section id="dashboard"[^>]*>\s*<h1>Jobs<\/h1>/);
+    assert.match(canvas, /<section id="dashboard"[^>]*>\s*<header[^>]*>\s*<h1>Jobs<\/h1>/);
     assert.deepEqual(await (await get("view")).json(), { view: "calendar-agenda" });
     assert.equal((await get("agenda-renderer.js")).status, 200);
     const cached = await (await get("agenda")).json();

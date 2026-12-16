@@ -314,16 +314,16 @@ function renderWorkItems(items) {
         ? `${active} active operation(s).${interrupted ? ` ${interrupted} waiting to resume.` : ""}`
         : "No active or recent operations.";
     workItemsList.replaceChildren(...items.map((item) => {
-        const row = document.createElement("li");
-        row.className = "work-item";
-        const heading = document.createElement("h2");
-        heading.textContent = `${item.title} — ${item.status}`;
+        const row = element("li", "", "card");
+        const head = element("div", "", "card-head");
+        head.append(element("h2", item.title), element("span", item.status, `chip ${item.status}`));
         const detail = document.createElement("p");
         detail.textContent = item.detail;
         const timestamp = document.createElement("p");
         timestamp.className = "muted";
         timestamp.textContent = `Updated ${new Date(item.updatedAt).toLocaleTimeString()}`;
-        row.append(heading, detail);
+        row.append(head);
+        if (item.detail) row.append(detail);
         const technical = [];
         if (item.sessionId) technical.push(`Copilot session: ${item.sessionId}${item.isCurrentSession ? " (this session)" : ""}`);
         if (item.runId) technical.push(`Agent workflow run: ${item.runId}`);
@@ -367,7 +367,9 @@ function renderWorkItems(items) {
                         workQueueStatus.textContent = `Couldn't cancel operation: ${error.message}`;
                     });
                 };
-                row.append(cancel);
+                const actions = element("div", "", "card-actions");
+                actions.append(cancel);
+                row.append(actions);
             }
         }
         row.append(timestamp);
@@ -522,6 +524,8 @@ function showReview(kind, result, note) {
     }));
     pending = { id: result.id, kind };
     confirm.textContent = copying ? `Apply ${result.events.length} change(s)` : `Delete ${result.events.length} event(s)`;
+    confirm.classList.toggle("primary", copying);
+    confirm.classList.toggle("danger", !copying);
     review.hidden = false;
 }
 

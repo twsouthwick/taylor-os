@@ -10,11 +10,11 @@ const shortDate = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 
 /** One Needs you row with a Mark handled action. */
 export function attentionItem(row, { mailbox, onHandled }) {
     const item = element("li", "", "needs-item");
-    const head = element("div");
-    head.append(element("span", row.label, `badge attention ${row.attention.toLowerCase()}`), " ",
+    const head = element("div", "", "card-head");
+    head.append(element("span", row.label, `chip attention ${row.attention.toLowerCase()}`),
         element("span", row.subject, row.unread ? "unread" : ""));
     const meta = [row.sender, mailbox, shortDate(row.receivedAt), row.priority === "High" ? "High priority" : ""].filter(Boolean).join(" · ");
-    const handled = element("button", "Mark handled");
+    const handled = element("button", "Mark handled", "link");
     handled.type = "button";
     handled.setAttribute("aria-label", `Mark handled: ${row.subject}`);
     handled.onclick = () => {
@@ -38,7 +38,10 @@ export function renderAreaJobs(list, items, area) {
     list.hidden = !active.length;
     list.replaceChildren(...active.map((item) => {
         const row = element("li");
-        row.append(element("strong", item.title), element("span", ` — ${item.detail || item.status}`, "muted"));
+        const head = element("div", "", "card-head");
+        head.append(element("strong", item.title), element("span", item.status, `chip ${item.status}`));
+        row.append(head);
+        if (item.detail) row.append(element("div", item.detail, "muted"));
         if (item.progress > 0) {
             const bar = element("progress");
             bar.max = 100;
@@ -59,7 +62,7 @@ export function setupToday({ byId, request, visible, openView }) {
 
     function renderAgenda(result) {
         if (!result.accounts.length) {
-            schedule.replaceChildren(element("p", "Connect a Microsoft account in Accounts to see your calendar.", "muted"));
+            schedule.replaceChildren(element("p", "Connect a Microsoft account in Accounts to see your calendar.", "empty muted"));
             return;
         }
         const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: result.timeZone });
@@ -73,9 +76,9 @@ export function setupToday({ byId, request, visible, openView }) {
         if (!upcoming.length) {
             const empty = noneSelected ? "No calendars selected." : !complete ? "No upcoming events in the saved agenda."
                 : today.length ? "Nothing else on your calendar today." : "Nothing on your calendar today.";
-            nodes.push(element("p", empty, "muted"));
+            nodes.push(element("p", empty, "empty muted"));
         } else {
-            const list = element("ul");
+            const list = element("ul", "", "row-list");
             for (const event of upcoming) {
                 const timed = !event.allDay;
                 const when = timed ? `${timeFormat.format(new Date(event.start))} – ${timeFormat.format(new Date(event.end))}` : "All day";
@@ -91,7 +94,7 @@ export function setupToday({ byId, request, visible, openView }) {
             const first = tomorrow.find((event) => !event.allDay) ?? tomorrow[0];
             nodes.push(element("p", `Tomorrow: ${tomorrow.length} event${tomorrow.length === 1 ? "" : "s"}, starting with ${first.subject}${first.allDay ? "" : ` at ${timeFormat.format(new Date(first.start))}`}.`, "muted"));
         }
-        const more = element("button", "Open full agenda");
+        const more = element("button", "Open full agenda", "link");
         more.type = "button";
         more.onclick = () => openView("calendar-agenda");
         nodes.push(more);
@@ -101,13 +104,13 @@ export function setupToday({ byId, request, visible, openView }) {
 
     function renderNeeds({ mailboxes }) {
         if (!mailboxes.length) {
-            needs.replaceChildren(element("p", "Connect a Microsoft or Google account in Accounts to see mail that needs you.", "muted"));
+            needs.replaceChildren(element("p", "Connect a Microsoft or Google account in Accounts to see mail that needs you.", "empty muted"));
             return;
         }
         const total = mailboxes.reduce((sum, { count }) => sum + count, 0);
         byId("today-needs-title").textContent = total ? `Needs you · ${total.toLocaleString()}` : "Needs you";
         const nodes = [];
-        const list = element("ul", "", "messages needs");
+        const list = element("ul", "", "row-list");
         for (const box of mailboxes) {
             for (const row of box.items) {
                 list.append(attentionItem(row, {
@@ -120,7 +123,7 @@ export function setupToday({ byId, request, visible, openView }) {
             }
         }
         if (list.children.length) nodes.push(list);
-        else nodes.push(element("p", "Nothing needs you right now.", "muted"));
+        else nodes.push(element("p", "Nothing needs you right now.", "empty muted"));
         for (const box of mailboxes) {
             const notes = [];
             if (box.count > box.items.length) notes.push(`${(box.count - box.items.length).toLocaleString()} more in ${box.label}`);
@@ -130,7 +133,7 @@ export function setupToday({ byId, request, visible, openView }) {
             if (!notes.length) continue;
             const line = element("p", `${notes.join(" · ")}. `, "muted");
             if (box.pending && !box.error) {
-                const classify = element("button", "Ask Copilot to classify");
+                const classify = element("button", "Ask Copilot to classify", "link");
                 classify.type = "button";
                 classify.onclick = () => {
                     classify.disabled = true;
@@ -142,7 +145,7 @@ export function setupToday({ byId, request, visible, openView }) {
             }
             nodes.push(line);
         }
-        const review = element("button", "Review Inbox cleanup");
+        const review = element("button", "Review Inbox cleanup", "link");
         review.type = "button";
         review.onclick = () => openView("email-clean");
         nodes.push(review);
