@@ -1,0 +1,108 @@
+name: .NET CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
+jobs:
+  dotnet:
+    # This job always reports so it can be a required check; extension-only changes skip the .NET steps.
+    name: .NET build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect .NET-relevant changes
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$PR_BASE"
+          else
+            base="$PUSH_BEFORE"
+          fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "No usable base commit; running .NET validation."
+            echo "dotnet=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$base" HEAD)
+          relevant=$(printf '%s\n' "$changed" | grep -vE '^(\.github/extensions/|\.github/workflows/extension-ci\.yml$|package\.json$|package-lock\.json$|jsconfig\.json$)' | grep -v '^$' || true)
+          if [ -n "$relevant" ] || [ -z "$changed" ]; then
+            echo "dotnet=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "dotnet=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=.NET CI skipped::Only extension files changed; .NET build and test were skipped."
+            echo "Only extension files changed; .NET build and test were skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/setup-dotnet@v6
+        if: steps.changes.outputs.dotnet == 'true'
+        with:
+          global-json-file: global.json
+
+      - uses: actions/cache@v6
+        if: steps.changes.outputs.dotnet == 'true'
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'nuget.config', 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', '**/*.csproj', '**/packages.lock.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore
+        if: steps.changes.outputs.dotnet == 'true'
+        run: dotnet restore taylor-os.slnx -p:TreatWarningsAsErrors=true -p:WarningsNotAsErrors=NU1900
+
+      - name: Build
+        if: steps.changes.outputs.dotnet == 'true'
+        run: dotnet build taylor-os.slnx --no-restore --configuration Release -p:TreatWarningsAsErrors=true
+
+      - name: Discover test projects
+        id: discover
+        if: steps.changes.outputs.dotnet == 'true'
+        shell: bash
+        run: |
+          projects=$(git ls-files '*.csproj' | xargs -r grep -lE 'IsTestProject>\s*true|Microsoft\.NET\.Test\.Sdk|Sdk="MSTest\.Sdk' || true)
+          if [ -z "$projects" ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=No .NET tests::No .NET test projects were found; only build validation ran."
+            echo "No .NET test projects were found; only build validation ran." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            { echo "Discovered .NET test projects:"; echo "$projects" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Test
+        if: steps.discover.outputs.found == 'true'
+        run: >-
+          dotnet test taylor-os.slnx --no-build --configuration Release
+          --logger trx
+          --results-directory "${{ runner.temp }}/TestResults"
+          --collect "XPlat Code Coverage"
+
+      - name: Upload test results
+        if: always() && steps.discover.outputs.found == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dotnet-test-results
+          path: ${{ runner.temp }}/TestResults
+          if-no-files-found: warn
