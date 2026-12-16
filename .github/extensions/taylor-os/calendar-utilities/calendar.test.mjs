@@ -8,7 +8,7 @@ import test from "node:test";
 import { requestAnyAccountDeviceCode } from "../personal-mail/device-auth.mjs";
 import { copyEvent, sourceTag } from "./calendar.mjs";
 import { createMail } from "./mail.mjs";
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash } from "node:crypto";
 import { startServer } from "./server.mjs";
 import { openStore } from "./store.mjs";
 import { createWorkQueue } from "../work-queue.mjs";
@@ -110,6 +110,7 @@ test("Inbox mirror syncs with delta, applies local rules and protections, and dr
     assert.equal(stored.find(({ messageId }) => messageId === "news")?.content.body, "Weekly digest 12 body");
 
     let review = await mail.review("home");
+    assert.deepEqual(review.scope.folderIds, ["inbox"]);
     assert.equal(review.total, 4);
     assert.equal(review.pending, 1);
     assert.deepEqual(review.groups.map(({ action, source, rows }) => [action, source, rows.map(({ subject }) => subject)]),
@@ -148,9 +149,195 @@ test("syncAll waits for every connected mailbox and reports sync state, errors, 
     ]);
     assert.ok(all[0].syncedAt);
     assert.equal(all[1].syncedAt, null);
+    assert.deepEqual(all.map(({ includedFolders }) => includedFolders), [["Inbox"], ["Inbox"]]);
 
     assert.deepEqual((await mail.syncAll("home")).map(({ mailbox }) => mailbox), ["home"]);
     await assert.rejects(mail.syncAll("missing"), /Choose a connected Taylor OS account/);
+});
+
+test("folder settings persist per mailbox and isolate deltas, suggestions, and confirmed changes", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "tayos-scope-"));
+    const path = join(dir, "test.db");
+    const store = testStore({ path });
+    t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+    const archive = "Archive/+example=";
+    let available = true;
+    /** @type {string[]} */
+    const calls = [];
+    let expired = false;
+    const execute = t.mock.fn(async () => []);
+    const mail = createMail({
+        store, execute,
+        mailboxes: async () => [{ id: "acct", alias: "home" }, { id: "work", alias: "work" }],
+        graph: async (_account, requestPath, options) => {
+            assert.equal(options?.method ?? "GET", "GET");
+            const url = new URL(requestPath, "https://graph.microsoft.com");
+            const id = decodeURIComponent(url.pathname.split("/")[3]);
+            const token = url.searchParams.get("$deltatoken");
+            calls.push(`${id}:${token ?? "initial"}`);
+            if (id === archive && token && expired) throw new Error("Graph 410 syncStateNotFound");
+            return {
+                value: token ? [] : [inboxMessage(id === "inbox" ? "one" : expired ? "three" : "two", "example@example.test", `Mail in ${id}`)],
+                "@odata.deltaLink": `${url.pathname}?$deltatoken=${id === "inbox" ? "inbox-cursor" : "archive-cursor"}`,
+            };
+        },
+        mapFolders: async () => available
+            ? [{ id: "inbox", path: "Inbox" }, { id: archive, path: "Projects/Archive" }]
+            : [{ id: "inbox", path: "Inbox" }],
+    });
+    const app = await startServer({ store, mail });
+    t.after(() => app.close());
+    /** @param {string[]} folderIds */
+    const setScope = async (folderIds) => {
+        const url = new URL("email-scope", app.url);
+        return fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Origin: url.origin },
+            body: JSON.stringify({ alias: "home", folderIds }),
+        });
+    };
+    async function waitForScopeSync() {
+        for (let attempt = 0; attempt < 50; attempt++) {
+            const { sync } = await mail.review("home");
+            if (!sync.running) {
+                assert.equal(sync.error, null);
+                return;
+            }
+            await sleep(10);
+        }
+        assert.fail("The scope refresh did not finish");
+    }
+    await mail.syncNow("home");
+    assert.deepEqual(calls.splice(0), ["inbox:initial"]);
+    assert.equal((await setScope(["missing"])).ok, false);
+
+    assert.equal((await setScope(["inbox", archive])).ok, true);
+    await waitForScopeSync();
+    assert.deepEqual(calls.splice(0), ["inbox:inbox-cursor", `${archive}:initial`]);
+    assert.deepEqual((await mail.review("work")).scope.folderIds, ["inbox"]);
+    const reopened = testStore({ path });
+    try {
+        assert.deepEqual((await reopened.getMailSync("acct")).folderIds, ["inbox", archive]);
+    } finally {
+        reopened.close();
+    }
+
+    const archived = (await mail.pending("home", 50)).messages.find(({ folder }) => folder === "Projects/Archive");
+    assert.ok(archived);
+    assert.deepEqual((await mail.suggest("home", [{ ref: archived.ref, action: "Move", destination: "Projects/Archive" }])).rejected,
+        [{ ref: archived.ref, reason: "Already in the destination folder" }]);
+    const { messages: before } = await mail.pending("home", 50);
+    const inbox = before.find(({ folder }) => folder === "Inbox");
+    assert.ok(inbox);
+    assert.equal((await mail.suggest("home", [{ ref: archived.ref, action: "Move", destination: "Inbox" }])).saved, 1);
+    const plan = await mail.plan("home", [archived.ref], []);
+    expired = true;
+    await mail.syncNow("home");
+    assert.deepEqual(calls.splice(0), ["inbox:inbox-cursor", `${archive}:archive-cursor`, `${archive}:initial`]);
+    assert.equal((await mail.pending("home", 50)).messages.find(({ folder }) => folder === "Inbox")?.ref, inbox.ref);
+    const replacement = (await mail.pending("home", 50)).messages.find(({ folder }) => folder === "Projects/Archive");
+    assert.ok(replacement);
+    await assert.rejects(mail.apply(plan.planId), /selected messages changed/);
+
+    await mail.suggest("home", [{ ref: replacement.ref, action: "Delete" }]);
+    const excluded = await mail.plan("home", [replacement.ref], []);
+    assert.equal((await setScope(["inbox"])).ok, true);
+    await waitForScopeSync();
+    assert.deepEqual(calls.splice(0), ["inbox:inbox-cursor"]);
+    assert.deepEqual((await store.listMailMessages("acct")).map(({ messageId }) => messageId), ["one"]);
+    assert.deepEqual((await store.getMailSync("acct")).deltaLinks.map(([id]) => id), ["inbox"]);
+    await assert.rejects(mail.apply(excluded.planId), /selected messages changed/);
+    assert.equal((await mail.suggest("home", [{ ref: replacement.ref, action: "Delete" }])).saved, 0);
+    assert.equal(execute.mock.callCount(), 0);
+
+    expired = false;
+    assert.equal((await setScope([archive])).ok, true);
+    await waitForScopeSync();
+    assert.deepEqual(calls.splice(0), [`${archive}:initial`]);
+    available = false;
+    const sync = (await mail.syncAll("home"))[0];
+    assert.deepEqual(sync.includedFolders, []);
+    assert.equal(sync.pending, 0);
+    assert.equal(sync.error, null);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await store.listMailMessages("acct"), []);
+});
+
+test("a version 5 database keeps its cached Inbox messages and resumes its legacy delta link", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "tayos-scope-migration-"));
+    const path = join(dir, "test.db");
+    const key = Buffer.alloc(32, 9);
+    const seed = testStore({ path });
+    seed.setSetting("encryption-key", `p:${key.toString("base64")}`);
+    seed.close();
+    /** @param {string} aad @param {object} data @param {number} nonce */
+    function seal(aad, data, nonce) {
+        const iv = Buffer.alloc(12, nonce);
+        const cipher = createCipheriv("aes-256-gcm", key, iv).setAAD(Buffer.from(aad));
+        const body = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final()]);
+        return `v1.${[iv, cipher.getAuthTag(), body].map((part) => part.toString("base64url")).join(".")}`;
+    }
+    const deltaLink = "/me/mailFolders/inbox/messages/delta?$deltatoken=legacy";
+    const db = new DatabaseSync(path);
+    db.exec(`DROP INDEX mail_messages_by_folder;
+        ALTER TABLE mail_messages DROP COLUMN folder_key;
+        ALTER TABLE mail_sync DROP COLUMN revision;
+        PRAGMA user_version = 5;`);
+    db.prepare("INSERT INTO mail_sync (account_id, state) VALUES ('acct', ?)").run(seal("mail-sync:acct", {
+        folders: [{ id: "inbox", path: "Inbox" }], deltaLink, syncedAt: daysAgo(1), error: null,
+    }, 1));
+    db.prepare("INSERT INTO mail_messages (account_id, message_id, received_at, content) VALUES ('acct', 'old', ?, ?)")
+        .run(daysAgo(2), seal("mail:acct:old", { subject: "Cached mail", body: "Body" }, 2));
+    db.close();
+
+    const store = testStore({ path });
+    t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+    const { graph, calls } = fakeGraph({ value: [], "@odata.deltaLink": `${deltaLink}-next` });
+    const mail = createMail({ store, graph, mailboxes, mapFolders: async () => [] });
+    assert.equal((await mail.pending("home", 50)).messages[0]?.folder, "Inbox");
+    await mail.syncNow("home");
+    assert.deepEqual(calls.map(({ path }) => path), [deltaLink]);
+    assert.deepEqual((await store.getMailSync("acct")).deltaLinks, [["inbox", `${deltaLink}-next`]]);
+    assert.equal((await mail.pending("home", 50)).messages[0]?.subject, "Cached mail");
+});
+
+test("localized special folders resolve by ID and an Inbox tombstone cannot remove mail from its new folder", async (t) => {
+    const store = testStore();
+    t.after(() => store.close());
+    let moved = false;
+    const mail = createMail({
+        store, mailboxes,
+        graph: async (_account, path) => {
+            const url = new URL(path, "https://graph.microsoft.com");
+            if (url.pathname === "/me/mailFolders") return { value: [
+                { id: "real-inbox", displayName: "Posteingang" },
+                { id: "real-trash", displayName: "Gelöschte Elemente" },
+            ] };
+            if (url.pathname === "/me/mailFolders/inbox") return { id: "real-inbox" };
+            if (url.pathname === "/me/mailFolders/deleteditems") return { id: "real-trash" };
+            const isInbox = url.pathname === "/me/mailFolders/inbox/messages/delta";
+            assert.ok(isInbox || url.pathname === "/me/mailFolders/real-trash/messages/delta");
+            const item = inboxMessage("one", "example@example.test", "A message");
+            const value = isInbox && moved ? [{ id: item.id, "@removed": {} }] : [item];
+            return { value, "@odata.deltaLink": `${url.pathname}?$deltatoken=cursor` };
+        },
+    });
+    await mail.syncNow("home");
+    assert.deepEqual((await mail.review("home")).scope, {
+        folderIds: ["inbox"], options: [{ id: "inbox", path: "Posteingang" }, { id: "real-trash", path: "Gelöschte Elemente" }],
+    });
+    const [original] = (await mail.pending("home", 50)).messages;
+    assert.equal((await mail.suggest("home", [{ ref: original.ref, action: "Move", destination: "Posteingang" }])).saved, 0);
+    moved = true;
+    await mail.setScope("home", ["real-trash", "inbox"]);
+    await mail.syncNow("home");
+    const [message] = (await mail.pending("home", 50)).messages;
+    assert.equal(message.folder, "Gelöschte Elemente");
+    assert.notEqual(message.ref, original.ref);
+    assert.equal(message.inDeletedItems, true);
+    assert.deepEqual((await mail.suggest("home", [{ ref: message.ref, action: "Delete" }])).rejected,
+        [{ ref: message.ref, reason: "Already in Deleted Items" }]);
+    assert.equal((await mail.suggest("home", [{ ref: message.ref, action: "Move", destination: "Posteingang" }])).saved, 1);
 });
 
 test("applying confirmed changes removes them locally, and repeated skips across reviews teach keep patterns", async (t) => {
@@ -261,8 +448,8 @@ test("Inbox apply rejects newly kept mail, changed destinations, and expired con
     await mail.keep("home", [kept.ref]);
     await assert.rejects(mail.apply(keepPlan.planId), /selected messages changed/);
     await store.saveMailSync("acct", {
+        ...await store.getMailSync("acct"),
         folders: [{ path: "Archive", id: "replacement" }],
-        deltaLink: null, syncedAt: new Date(time).toISOString(), error: null,
     });
     await assert.rejects(mail.apply(movePlan.planId), /selected messages changed/);
 
@@ -373,6 +560,7 @@ test("Email discovers the Accounts connections and syncs through their own Graph
         assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer home-mail");
         mailRequests++;
         if (url.pathname === "/v1.0/me/mailFolders") return Response.json({ value: [] });
+        if (url.pathname === "/v1.0/me/mailFolders/inbox") return Response.json({ id: "inbox-id" });
         assert.equal(url.pathname, "/v1.0/me/mailFolders/inbox/messages/delta");
         return Response.json({ value: [], "@odata.deltaLink": url.href });
     };
@@ -411,7 +599,7 @@ test("Email discovers the Accounts connections and syncs through their own Graph
     expectedRefreshToken = "reconnected";
     await mail.syncNow("acct");
     assert.equal((await mail.review("acct")).sync.error, null);
-    assert.equal(mailRequests, 2);
+    assert.equal(mailRequests, 3);
     assert.equal(await store.loadRefreshToken("acct"), "rotated-home");
     assert.equal(await store.loadRefreshToken("second"), "test-second");
 

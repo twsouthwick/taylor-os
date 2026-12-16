@@ -141,6 +141,12 @@
         </div>
         <p id="email-sync-status" class="muted" role="status" aria-live="polite"></p>
         <p id="email-status" role="status" aria-live="polite"></p>
+        <details id="email-folder-scope" hidden>
+            <summary>Included folders</summary>
+            <p class="muted">Only selected folders are synced and reviewed. Clear all to pause mail cleanup. Saving never moves or deletes mail.</p>
+            <fieldset id="email-folder-options" aria-label="Folders to sync and review"></fieldset>
+            <button id="email-save-folders" type="button" disabled>Save included folders</button>
+        </details>
         <nav role="tablist" aria-label="Email" class="subtabs">
             <button id="email-tab-clean" role="tab" type="button" aria-selected="true" aria-controls="email-clean">Clean &amp; organize</button>
             <button id="email-tab-activity" role="tab" type="button" aria-selected="false" aria-controls="email-activity" tabindex="-1">Activity</button>

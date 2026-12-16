@@ -6,12 +6,12 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
   - **Import events** copies events from a source calendar into a destination calendar.
   - **Clear calendar** deletes events from one calendar between two dates.
 - **Email**
-  - **Clean & organize** groups similar Inbox mail from a local copy and applies the changes you confirm.
+  - **Clean & organize** groups similar mail from a local copy of included folders and applies the changes you confirm.
   - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
 - **Accounts** connects and removes the Microsoft accounts shared by Calendar and Email.
-- **Dashboard** shows active and recently completed calendar and Inbox operations. Cancel requests stop work after the current request where possible.
+- **Dashboard** shows active and recently completed calendar and mail operations. Cancel requests stop work after the current request where possible.
 
-Chat can open the canvas directly to a supported view. Inbox classification runs in a background workflow so the foreground chat stays available; suggestions still require review before mail changes. Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
+Chat can open the canvas directly to a supported view. Mail classification runs in a background workflow so the foreground chat stays available; suggestions still require review before mail changes. Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
 The progress bar runs without a total while calendars are queried. After confirmation, it counts completed changes against the reviewed total as Microsoft Graph confirms them. If an operation is stopped or fails, the result reports the changes confirmed so far.
 
@@ -38,7 +38,9 @@ For a **new** isolated database, also set `TAYOS_SEED_ACCOUNTS=1` to copy saved 
 
 Email uses the same accounts as Calendar. If an older connection lacks `Mail.ReadWrite`, add that delegated permission to the Microsoft Entra app, then choose **Reconnect** next to the account in **Accounts** and approve both permissions. After sign-in, return to **Email** and use **Sync now** if there was a previous sync error. If a mailbox was only set up through the old chat registration, connect it in **Accounts**; the old credential files are not changed.
 
-Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync. In each Copilot session, opening the canvas or using an Inbox suggestion tool starts the 10-minute background timer for previously synced mailboxes. Choose **Sync now** to refresh on demand. Only messages currently in the Inbox are stored; items moved or deleted here or in Outlook are removed on sync. Message headers, previews, and text bodies are encrypted with the same DPAPI-protected key as account tokens.
+Taylor OS syncs the **Inbox only** by default, including for existing mailboxes. In **Email → Included folders**, choose which folders to sync and review for each mailbox, or clear all to pause cleanup. Saving persists the selection in `tayos.db`, starts a refresh, and removes excluded folders' messages and sync cursors from the local copy. It never moves or deletes mail in Outlook. Folder IDs, paths, and per-folder Microsoft Graph delta cursors are stored encrypted, as are message headers, previews, and text bodies.
+
+In each Copilot session, opening the canvas or using a mail suggestion tool starts the 10-minute background timer for previously synced mailboxes. Choose **Sync now** to refresh on demand. Messages moved or deleted here or in Outlook are reconciled on sync. Only messages in included folders can be suggested or selected for cleanup; a confirmed move can still use a destination outside the included folders.
 
 ### Clean & organize
 
@@ -53,7 +55,7 @@ The 10-minute timer only runs while a Copilot session has Taylor OS loaded. To s
 
 Similar messages (same sender, subject with numbers treated as `#`) are grouped. Moves to different folders and deletions stay separate. Flagged, high-importance, protected, security, attention-needed, kept, and learned mail appears under **Left alone** and is never selectable.
 
-Select whole groups or single messages, then choose **Review changes** to see exact counts per folder and deletions. Nothing changes until you choose **Apply**. A confirmation expires after 15 minutes; if the synced data shows that a selected message or destination changed, review it again before applying. Deleted mail goes to Deleted Items. **Keep selected** leaves messages in the Inbox and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
+Select whole groups or single messages, then choose **Review changes** to see exact counts per folder and deletions. Nothing changes until you choose **Apply**. A confirmation expires after 15 minutes; if the synced data shows that a selected message or destination changed, review it again before applying. Deleted mail goes to Deleted Items; messages already there cannot be deleted again from this review. **Keep selected** leaves messages in place and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
 
 ### Learning
 

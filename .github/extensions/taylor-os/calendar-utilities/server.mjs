@@ -55,7 +55,7 @@ export async function startServer({
     mail = createMail({ store }),
     initialView = "calendar-import",
     workQueue,
-    startInboxClassification = async () => { throw new Error("The background Inbox classifier is not available."); },
+    startInboxClassification = async () => { throw new Error("The background mail classifier is not available."); },
 }) {
     const assets = new Map(await Promise.all(
         ["index.html", "renderer.js", "email-renderer.js"].map(async (name) => /** @type {const} */ ([
@@ -111,7 +111,7 @@ export async function startServer({
     const stopped = new Error("Stopped at your request.");
 
     /** @param {string} alias @param {string} workItemId */
-    async function monitorInboxSync(alias, workItemId) {
+    async function monitorMailSync(alias, workItemId) {
         try {
             while (true) {
                 const review = await mail.review(alias);
@@ -124,15 +124,15 @@ export async function startServer({
                         detail: cancelled
                             ? "Stopped at your request."
                             : review.sync.error
-                                ? `Inbox sync failed: ${review.sync.error}`
-                                : `Inbox sync finished; received ${review.sync.progress?.received ?? 0} message(s).`,
+                                ? `Mail sync failed: ${review.sync.error}`
+                                : `Mail sync finished; received ${review.sync.progress?.received ?? 0} message(s).`,
                     });
                     return;
                 }
                 const progress = review.sync.progress;
                 workQueue?.update(workItemId, {
                     progress: 0,
-                    detail: `Syncing Inbox; received ${progress?.received ?? 0}, removed ${progress?.removed ?? 0}`,
+                    detail: `Syncing included folders; received ${progress?.received ?? 0}, removed ${progress?.removed ?? 0}`,
                 });
                 await new Promise((resolve) => setTimeout(resolve, 500));
             }
@@ -213,7 +213,7 @@ export async function startServer({
         let workItemId;
         let monitorSyncInBackground = false;
         let workCompletionStatus = "completed";
-        let workCompletionDetail = "Inbox operation completed.";
+        let workCompletionDetail = "Mail operation completed.";
         try {
             if (req.method === "GET" && path === "state") {
                 json({
@@ -267,17 +267,18 @@ export async function startServer({
             if (path.startsWith("email-")) {
                 const input = await readInput(req, 512 * 1024);
                 if (path === "email-sync") {
-                    workItemId = workQueue?.start({ title: "Sync Inbox", kind: "email-sync", detail: "Starting Inbox sync" });
+                    workItemId = workQueue?.start({ title: "Sync included folders", kind: "email-sync", detail: "Starting mail sync" });
                     if (workItemId) workQueue?.setCancelAction(workItemId, () => mail.cancelSync(input.alias));
                 } else if (path === "email-apply") {
-                    workItemId = workQueue?.start({ title: "Apply Inbox review", kind: "email-apply", detail: "Applying confirmed mail changes" });
+                    workItemId = workQueue?.start({ title: "Apply mail review", kind: "email-apply", detail: "Applying confirmed mail changes" });
                     if (workItemId) workQueue?.setCancelAction(workItemId, () => mail.cancelApply(input.planId));
                 }
                 if (path === "email-review") json(await mail.review(input.alias));
+                else if (path === "email-scope") json(await mail.setScope(input.alias, input.folderIds));
                 else if (path === "email-sync") {
                     await mail.sync(input.alias);
                     monitorSyncInBackground = true;
-                    if (workItemId) void monitorInboxSync(input.alias, workItemId);
+                    if (workItemId) void monitorMailSync(input.alias, workItemId);
                     json({ workItemId });
                 }
                 else if (path === "email-keep") json(await mail.keep(input.alias, input.refs));
