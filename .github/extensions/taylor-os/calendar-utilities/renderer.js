@@ -77,7 +77,15 @@ function showAccounts(accounts) {
                 status.textContent = `Removed ${label}.`;
             });
         };
-        item.append(text, remove);
+        const reconnect = document.createElement("button");
+        reconnect.type = "button";
+        reconnect.textContent = "Reconnect";
+        reconnect.setAttribute("aria-label", `Reconnect ${label}`);
+        reconnect.onclick = () => connectAccount(id);
+        const actions = document.createElement("span");
+        actions.className = "toolbar";
+        actions.append(reconnect, remove);
+        item.append(text, actions);
         return item;
     }));
     for (const select of [importer.source, importer.destination, clearer.account]) options(select, accounts, "Choose account");
@@ -152,10 +160,12 @@ const areas = {
     email: { tab: byId("area-email"), panel: byId("email") },
     accounts: { tab: byId("area-accounts"), panel: byId("accounts-area") },
 };
-const selectArea = tabList([areas.calendar, areas.email, areas.accounts], invalidateReview);
+const refreshEmail = setupEmail({ byId, request, options, tabList });
+const selectArea = tabList([areas.calendar, areas.email, areas.accounts], (area) => {
+    invalidateReview();
+    if (area === areas.email) void refreshEmail();
+});
 tabList(utilities, invalidateReview);
-setupEmail({ byId, request, options, tabList });
-byId("go-accounts").onclick = () => selectArea(areas.accounts);
 async function pollSignIn(reset) {
     const state = await request("state");
     signingIn = state.signIn;
@@ -202,13 +212,14 @@ clientSettings.onsubmit = (event) => {
     });
 };
 
-connect.onclick = () => {
+function connectAccount(accountId) {
     invalidateReview();
     void run(async () => {
-        await request("connect", {});
+        await request("connect", { accountId });
         await pollSignIn(true);
     });
-};
+}
+connect.onclick = () => connectAccount();
 cancel.onclick = () => { void run(() => request("cancel", {})); };
 
 function loadCalendars(account, select, writable) {

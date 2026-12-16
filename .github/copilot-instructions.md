@@ -7,7 +7,7 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 - `src/TayOs.AppHost` is the composition root for local runtime wiring. Register dependencies here with Aspire patterns such as `builder.AddProject(...)`, `builder.AddContainer(...)`, `AddRedis(...)`, etc., rather than hard-coding local service URLs or connection strings in app code.
 - The reusable dashboard shell lives in `src/os-web/Components/DashboardShell.razor`, and tab registration occurs in `src/os-web/Components/Pages/Home.razor`. New workstreams should be added as `DashboardTab` entries rather than as separate standalone pages.
 - Shared orchestration contracts live in `src/os-web/Models/WorkItemContracts.cs` and `src/os-web/Services/AgentOrchestratorService.cs`: `TabWorkRequest`, `WorkItemProgress`, `ICopilotTaskRunner`, `IAgentOrchestratorService`, and `InMemoryAgentOrchestratorService` define the lifecycle and UI state for queued/running/completed/failed work items.
-- `.github/extensions/personal-mail` is a separate ESM-based project focused on mailbox/provider tooling and tests. It is distinct from the web app and should be treated as a separate unit of work unless a change specifically spans both.
+- `.github/extensions/taylor-os` is the Node-based Copilot extension that registers the Taylor OS canvas, mailbox tools, and workflows. It is distinct from the web app.
 
 ## Aspire rules
 - Keep the app host in `src/TayOs.AppHost` and use it to register all runtime dependencies.
@@ -29,18 +29,18 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 - Run the TypeScript check for the extension project:
   - `npm run typecheck`
 - Run a single JS test file:
-  - `node --test .github/extensions/personal-mail/email-factory-core.test.mjs`
-  - `node --test .github/extensions/personal-mail/manifest-store.test.mjs`
+  - `node --test .github/extensions/taylor-os/personal-mail/email-factory-core.test.mjs`
+  - `node --test .github/extensions/taylor-os/personal-mail/manifest-store.test.mjs`
 - There is no dedicated lint script in `package.json`; use the repo's existing `npm test` and `npm run typecheck` checks as the validation baseline.
 
 ## Key conventions
 - Keep the dashboard surface extensible: add tabs through `Home.razor` and reuse the shared `DashboardTab` shape.
 - Use `WorkItemProgress` and the orchestrator layer for async work rather than embedding transient state directly in a Razor component.
 - Prefer targeted validation over broad repo-wide runs. For .NET, build the specific project(s) you touched; for JS, target the test file(s) most relevant to the change.
-- The `.github/extensions/personal-mail` area is security-sensitive. Mailbox actions are explicit and account-scoped; destructive operations require approval and should not be treated as implicit.
+- The `.github/extensions/taylor-os/personal-mail` area is security-sensitive. Mailbox actions are explicit and account-scoped; destructive operations require approval and should not be treated as implicit.
 - AppHost is the default place for runtime dependencies and environment wiring. Avoid adding ad hoc `localhost` URLs or startup-time configuration in the web app when Aspire can express the dependency.
 
 ## Current topology
 - `src/os-web` is the web application.
 - `src/TayOs.AppHost` orchestrates the app and can grow to include other services as needed.
-- `.github/extensions/personal-mail` holds CLI extension logic, tests, and inbox management workflows that are intentionally separate from the dashboard runtime.
+- `.github/extensions/taylor-os` holds the canvas, CLI extension logic, and tests, separate from the dashboard runtime.

@@ -5,8 +5,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { applyEmailCleanupRules, EMAIL_CLEANUP_RULES } from "../personal-mail/email-cleanup-rules.mjs";
 import { executeMessageSteps, mapFoldersRecursively } from "../personal-mail/email-provider.mjs";
-import { graphRequest } from "../personal-mail/graph.mjs";
-import { loadConfig } from "../personal-mail/storage.mjs";
+import { graphRequestWithToken } from "../personal-mail/graph.mjs";
+import { createMailboxAccounts } from "./accounts.mjs";
 
 const SELECT = "id,subject,from,receivedDateTime,isRead,importance,flag,hasAttachments,conversationId,bodyPreview,body,inferenceClassification";
 const INITIAL_DELTA = `/me/mailFolders/inbox/messages/delta?$select=${SELECT}`;
@@ -14,7 +14,7 @@ const PREFER = 'odata.maxpagesize=50, outlook.body-content-type="text"';
 const MAX_BODY = 200_000;
 const PLAN_LIFETIME_MS = 15 * 60 * 1000;
 
-/** @typedef {{id: string, alias: string, address?: string}} Mailbox */
+/** @typedef {{id: string, alias: string, label?: string}} Mailbox */
 /** @typedef {import("./store.mjs").Store} Store */
 /** @typedef {import("./store.mjs").MailMessage} MailMessage */
 /** @typedef {{action: "Move" | "Delete" | "Keep", destination: string | null, rationale: string, source: "rule" | "copilot",
@@ -96,24 +96,23 @@ function leftAloneReason(m, learned) {
     return null;
 }
 
-/** @returns {Promise<Mailbox[]>} */
-async function registeredMailboxes() {
-    const { accounts } = await loadConfig();
-    return accounts;
-}
-
 /**
- * @param {{store: Store, graph?: typeof graphRequest, execute?: typeof executeMessageSteps,
+ * @param {{store: Store, accounts?: ReturnType<typeof createMailboxAccounts>, graph?: (account: Mailbox, path: string, options?: RequestInit) => Promise<any>, execute?: typeof executeMessageSteps,
  * mapFolders?: typeof mapFoldersRecursively, mailboxes?: () => Promise<Mailbox[]>, now?: () => Date}} options
  */
 export function createMail({
     store,
-    graph = graphRequest,
-    execute = executeMessageSteps,
-    mapFolders = mapFoldersRecursively,
-    mailboxes = registeredMailboxes,
+    accounts = createMailboxAccounts(store),
+    graph,
+    execute,
+    mapFolders,
+    mailboxes,
     now = () => new Date(),
 }) {
+    const listMailboxes = mailboxes ?? accounts.list;
+    const request = graph ?? ((account, path, options) => graphRequestWithToken(() => accounts.getAccessToken(account), path, options));
+    const foldersFor = mapFolders ?? ((account) => mapFoldersRecursively(account, request));
+    const executeSteps = execute ?? ((account, steps) => executeMessageSteps(account, steps, request));
     /** @type {Map<string, {progress: {received: number, removed: number, startedAt: string}, done: Promise<void>}>} */
     const syncing = new Map();
     /** @type {Map<string, {alias: string, accountId: string, createdAt: number, steps: Array<{ref: number, messageId: string, subject: string, action: "Move" | "Delete", destination: string | null, destinationId: string | null}>, skipped: MailMessage[]}>} */
@@ -122,8 +121,8 @@ export function createMail({
 
     /** @param {unknown} alias */
     async function mailbox(alias) {
-        const found = (await mailboxes()).find((candidate) => candidate.alias === alias);
-        if (!found) throw new Error("Choose a registered personal mailbox.");
+        const found = (await listMailboxes()).find((candidate) => candidate.alias === alias);
+        if (!found) throw new Error("Choose a connected Taylor OS account.");
         return found;
     }
 
@@ -144,14 +143,14 @@ export function createMail({
         const previous = await store.getMailSync(account.id);
         const state = previous ?? { deltaLink: null, folders: [], syncedAt: null, error: null };
         try {
-            const folders = (await mapFolders(account)).map(({ path, id }) => ({ path, id }));
+            const folders = (await foldersFor(account)).map(({ path, id }) => ({ path, id }));
             let next = state.deltaLink ?? INITIAL_DELTA;
             let restarted = !state.deltaLink;
             let deltaLink = null;
             while (next) {
                 let body;
                 try {
-                    body = await graph(account, next, { headers: { Prefer: PREFER } });
+                    body = await request(account, next, { headers: { Prefer: PREFER } });
                 } catch (error) {
                     // An expired delta token means a full resync: start over from an empty mirror.
                     if (restarted || !/\b410\b|syncStateNotFound|resync/i.test(message(error))) throw error;
@@ -252,7 +251,7 @@ export function createMail({
     });
 
     return {
-        mailboxes,
+        mailboxes: listMailboxes,
 
         /** @param {unknown} alias */
         async sync(alias) {
@@ -270,7 +269,7 @@ export function createMail({
             const timer = setInterval(async () => {
                 try {
                     const known = new Set(store.mailSyncAccounts());
-                    for (const account of await mailboxes()) if (known.has(account.id)) void startSync(account);
+                    for (const account of await listMailboxes()) if (known.has(account.id)) void startSync(account);
                 } catch {
                     // Background sync retries on the next tick; errors surface in the canvas sync status.
                 }
@@ -285,7 +284,7 @@ export function createMail({
             const { state, messages, groups, leftAlone, pending } = await analyze(account);
             const running = syncing.get(account.id);
             return {
-                mailbox: account.address ? `${account.alias} (${account.address})` : account.alias,
+                mailbox: account.label ?? account.alias,
                 sync: {
                     running: Boolean(running),
                     progress: running ? { ...running.progress } : null,
@@ -371,7 +370,7 @@ export function createMail({
             try {
                 const account = await mailbox(plan.alias);
                 if (account.id !== plan.accountId) throw new Error("The mailbox changed. Review the changes again.");
-                const outcomes = await execute(account, plan.steps.map(({ ref, messageId, action, destinationId }) => ({ ref: String(ref), id: messageId, action, destinationId })));
+                const outcomes = await executeSteps(account, plan.steps.map(({ ref, messageId, action, destinationId }) => ({ ref: String(ref), id: messageId, action, destinationId })));
                 const byRef = new Map(outcomes.map((outcome) => [outcome.ref, outcome]));
                 const succeeded = plan.steps.filter(({ ref }) => byRef.get(String(ref))?.status === "success");
                 await store.writeMailMessages(account.id, [], succeeded.map(({ messageId }) => messageId));
