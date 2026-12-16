@@ -30,7 +30,7 @@ const JOB_AREAS = {
     email: ["email-sync", "email-apply", "inbox-classify"],
 };
 
-/** Shows active background jobs inline so people don't need to switch to Dashboard. */
+/** Shows active background jobs inline so people don't need to switch to Jobs. */
 export function renderAreaJobs(list, items, area) {
     const kinds = area ? JOB_AREAS[area] : null;
     const active = items.filter((item) => item.kind !== "inbox-email" && !item.completedAt

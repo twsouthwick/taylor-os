@@ -3,7 +3,7 @@
 Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
 - **Today** opens first. It shows the rest of today's calendar (and a glance at tomorrow), mail that needs you across every connected mailbox, and any background work in progress. **Refresh mail and calendar** syncs every Inbox and the agenda from Outlook. **Mark handled** only updates Taylor OS; it never changes Outlook.
-- **Dashboard** shows active and recent jobs from local sessions using the same database. Cancel requests stop work after the current request where possible. Session and workflow run IDs are under **Technical details**.
+- **Jobs** shows active and recent jobs from local sessions using the same database. Cancel requests stop work after the current request where possible. Session and workflow run IDs are under **Technical details**.
 - **Calendar**
   - **Agenda** (the default) shows today and the next six days across connected Outlook calendars.
   - **Import events** copies events from a source calendar into a destination calendar.
@@ -15,7 +15,7 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
 Chat can open the canvas directly to a supported view. Inbox classification runs in a background workflow so the foreground chat stays available; suggestions still require review before mail changes. Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
-Calendar previews show an indeterminate progress bar while querying Outlook. Confirming a write queues a job; its progress appears at the top of **Calendar** (and on **Today** and **Dashboard**), along with any partial result if it stops or fails. Email jobs show their progress at the top of **Email** in the same way.
+Calendar previews show an indeterminate progress bar while querying Outlook. Confirming a write queues a job; its progress appears at the top of **Calendar** (and on **Today** and **Jobs**), along with any partial result if it stops or fails. Email jobs show their progress at the top of **Email** in the same way.
 
 ## Accounts and storage
 
@@ -31,7 +31,7 @@ Schema changes are numbered migrations in `store.mjs` and are applied in order u
 
 ## Calendar agenda
 
-The agenda displays the encrypted local cache. **Refresh** queues an Outlook refresh on **Dashboard**. Outlook is the source of truth: after all pages for an account load successfully, its saved snapshot is replaced so edits, moved or cancelled occurrences, and deletions appear without leaving old entries behind. Failed refreshes keep the last saved events and show their sync time and error. Removing or reconnecting an account clears that connection's snapshot. The agenda never writes to Outlook.
+The agenda displays the encrypted local cache. **Refresh** queues an Outlook refresh on **Jobs**. Outlook is the source of truth: after all pages for an account load successfully, its saved snapshot is replaced so edits, moved or cancelled occurrences, and deletions appear without leaving old entries behind. Failed refreshes keep the last saved events and show their sync time and error. Removing or reconnecting an account clears that connection's snapshot. The agenda never writes to Outlook.
 
 Chat can read the same cache with `taylor_os_agenda` (events for up to seven days, plus overlapping events listed as conflicts) and `taylor_os_find_free_time` (open slots of a given length within working hours in the local time zone; all-day events don't block time). Both are read-only, report each account's last sync time so the agent can call `taylor_os_update` first when the cache is stale, and never create or change events.
 
@@ -57,7 +57,7 @@ Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync.
 Suggestions come from two sources:
 
 - **Cleanup rules** from the mail extension (for example, expired delivery notices and verification codes) apply instantly during sync.
-- **Ask Copilot to classify** queues one analysis job per email pending when classification starts, with no total message cap. **Dashboard** shows mailbox-wide progress and individual active and recent analysis jobs. Each suggestion is saved locally as soon as its email finishes. If the worker disappears, reopening Taylor OS resumes unfinished analysis after the worker's lease expires, without analyzing completed emails again. An explicit stop stays stopped; start classification again to process mail that still needs a suggestion. New arrivals can be picked up by a later run. Classification never moves or deletes mail; those changes still require review and confirmation. The `taylor_os_mail_pending` and `taylor_os_mail_suggest` tools also let chat read pending items and save suggestions directly.
+- **Ask Copilot to classify** queues one analysis job per email pending when classification starts, with no total message cap. **Jobs** shows mailbox-wide progress and individual active and recent analysis jobs. Each suggestion is saved locally as soon as its email finishes. If the worker disappears, reopening Taylor OS resumes unfinished analysis after the worker's lease expires, without analyzing completed emails again. An explicit stop stays stopped; start classification again to process mail that still needs a suggestion. New arrivals can be picked up by a later run. Classification never moves or deletes mail; those changes still require review and confirmation. The `taylor_os_mail_pending` and `taylor_os_mail_suggest` tools also let chat read pending items and save suggestions directly.
 
 ### Scheduled sync and classification
 
