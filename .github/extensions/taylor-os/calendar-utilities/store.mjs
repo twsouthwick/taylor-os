@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { protect, unprotect } from "../personal-mail/storage.mjs";
+import { settleInboxJob } from "../inbox-jobs.mjs";
 
 const extensionCheckout = fileURLToPath(new URL("../../../../", import.meta.url));
 const stateDirectory = () => resolve(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"), "TaylorOS");
@@ -447,10 +448,13 @@ export function openStore(options = {}) {
         clearMailMessages(accountId) {
             db.prepare("DELETE FROM mail_messages WHERE account_id = ?").run(accountId);
         },
-        /** @param {string} accountId @returns {Promise<MailMessage[]>} */
-        async listMailMessages(accountId) {
+        /** @param {string} accountId @param {string[]} [messageIds] */
+        async listMailMessages(accountId, messageIds) {
             const rows = /** @type {Array<{ref: number, message_id: string, received_at: string, pattern: string | null, content: string, suggestion: string | null, status: string}>} */ (
-                db.prepare("SELECT ref, message_id, received_at, pattern, content, suggestion, status FROM mail_messages WHERE account_id = ? ORDER BY received_at DESC").all(accountId)
+                db.prepare(`SELECT ref, message_id, received_at, pattern, content, suggestion, status
+                    FROM mail_messages WHERE account_id = ?
+                    ${messageIds ? "AND message_id IN (SELECT value FROM json_each(?))" : ""}
+                    ORDER BY received_at DESC`).all(accountId, ...(messageIds ? [JSON.stringify(messageIds)] : []))
             );
             return Promise.all(rows.map(async (row) => ({
                 ref: row.ref,
@@ -460,7 +464,17 @@ export function openStore(options = {}) {
                 status: /** @type {MailMessage["status"]} */ (row.status),
                 content: JSON.parse(await open(row.content, `mail:${accountId}:${row.message_id}`)),
                 suggestion: row.suggestion ? JSON.parse(await open(row.suggestion, `mail-suggestion:${accountId}:${row.message_id}`)) : null,
+                ...(messageIds ? { version: row.content } : {}),
             })));
+        },
+        /**
+         * @param {import("../inbox-jobs.mjs").InboxClaim} claim
+         * @param {{ref: number, version: string}} message
+         * @param {Record<string, unknown>} suggestion
+         */
+        async saveInboxAnalysis(claim, message, suggestion) {
+            const value = await seal(JSON.stringify(suggestion), `mail-suggestion:${claim.accountId}:${claim.messageId}`);
+            return settleInboxJob(db, claim, "completed", "Suggestion saved for review", { ...message, value });
         },
         /** @param {string} accountId @param {Array<{messageId: string, suggestion: Record<string, unknown>}>} suggestions */
         async saveMailSuggestions(accountId, suggestions) {

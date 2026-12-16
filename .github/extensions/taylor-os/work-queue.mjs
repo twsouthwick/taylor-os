@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createInboxJobs, inboxJobSchema } from "./inbox-jobs.mjs";
 
 /** @typedef {{id: string, title: string, kind: string, status: string, progress: number, detail: string, canCancel: number, cancelRequested: number, startedAt: string, updatedAt: string, completedAt: string | null, runId: string | null}} JobRow */
 
@@ -18,8 +19,10 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
             cancelRequested INTEGER NOT NULL DEFAULT 0, startedAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
             completedAt TEXT, runId TEXT
         );
+        ${inboxJobSchema}
     `);
     const owner = randomUUID();
+    const inbox = createInboxJobs(db, owner, leaseMs);
     const active = "completedAt IS NULL";
     /** @type {Map<string, () => unknown>} */
     const cancelActions = new Map();
@@ -30,9 +33,14 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
 
     function list() {
         const now = new Date().toISOString();
-        db.prepare(`UPDATE work_jobs SET status = 'failed', canCancel = 0, cancelRequested = 0,
-            detail = 'The owning session stopped reporting. Check for partial changes before retrying.',
-            completedAt = ?, updatedAt = ? WHERE ${active} AND lease <= ?`).run(now, now, Date.now());
+        const recoverable = "EXISTS (SELECT 1 FROM inbox_analysis_runs WHERE work_id = work_jobs.id)";
+        db.prepare(`UPDATE work_jobs SET
+            status = CASE WHEN NOT ${recoverable} THEN 'failed' WHEN cancelRequested = 1 THEN 'stopped' ELSE 'interrupted' END,
+            detail = CASE WHEN NOT ${recoverable} THEN 'The owning session stopped reporting. Check for partial changes before retrying.'
+                WHEN cancelRequested = 1 THEN 'Stopped at your request.' ELSE 'Waiting to resume Inbox analysis' END,
+            completedAt = CASE WHEN ${recoverable} AND cancelRequested = 0 THEN NULL ELSE ? END,
+            canCancel = 0, cancelRequested = 0, updatedAt = ?
+            WHERE ${active} AND lease <= ? AND status <> 'interrupted'`).run(now, now, Date.now());
         db.prepare(`DELETE FROM work_jobs WHERE id IN (
             SELECT id FROM work_jobs WHERE completedAt IS NOT NULL
             ORDER BY completedAt DESC, rowid DESC LIMIT -1 OFFSET ?
@@ -41,7 +49,21 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
             SELECT id, title, kind, status, progress, detail, canCancel, cancelRequested, startedAt, updatedAt, completedAt, runId
             FROM work_jobs ORDER BY completedAt IS NOT NULL, startedAt DESC, rowid DESC
         `).all()));
-        return rows.map((row) => ({ ...row, canCancel: row.status === "queued" || Boolean(row.canCancel), cancelRequested: Boolean(row.cancelRequested) }));
+        const emailRows = /** @type {JobRow[]} */ (/** @type {unknown} */ (db.prepare(`
+            SELECT j.id, 'Analyze Inbox email' AS title, 'inbox-email' AS kind,
+                CASE j.status WHEN 'skipped' THEN 'completed' ELSE j.status END AS status,
+                CASE WHEN j.status IN ('completed', 'skipped') THEN 100 ELSE 0 END AS progress,
+                j.detail, 0 AS canCancel, 0 AS cancelRequested, j.updated_at AS startedAt, j.updated_at AS updatedAt,
+                CASE WHEN j.status = 'running' THEN NULL ELSE j.updated_at END AS completedAt, NULL AS runId
+            FROM inbox_analysis_jobs j JOIN work_jobs w ON w.id = j.work_id
+            WHERE (j.status IN ('completed', 'failed', 'skipped')
+                OR (j.status = 'running' AND w.completedAt IS NULL AND w.status = 'running'))
+            ORDER BY j.status <> 'running', j.updated_at DESC, j.rowid DESC LIMIT ?
+        `).all(historyLimit)));
+        return [...rows, ...emailRows].map((row) => ({
+            ...row, canCancel: row.status === "queued" || row.status === "interrupted" || Boolean(row.canCancel),
+            cancelRequested: Boolean(row.cancelRequested),
+        }));
     }
 
     function notify() {
@@ -87,7 +109,12 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
     heartbeat.unref();
 
     return {
+        inbox,
         list,
+        /** @param {string} id */
+        cancellationRequested(id) {
+            return Boolean(db.prepare("SELECT cancelRequested FROM work_jobs WHERE id = ? AND owner = ?").get(id, owner)?.cancelRequested);
+        },
         close() {
             clearInterval(heartbeat);
             db.close();
@@ -145,13 +172,15 @@ export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs =
         async cancel(id) {
             const now = new Date().toISOString();
             const result = db.prepare(`UPDATE work_jobs SET
-                status = CASE WHEN status = 'queued' THEN 'stopped' ELSE status END,
-                completedAt = CASE WHEN status = 'queued' THEN ? ELSE NULL END,
-                canCancel = CASE WHEN status = 'queued' THEN 0 ELSE canCancel END,
-                cancelRequested = CASE WHEN status = 'queued' THEN 0 ELSE 1 END,
+                status = CASE WHEN status IN ('queued', 'interrupted') THEN 'stopped' ELSE status END,
+                completedAt = CASE WHEN status IN ('queued', 'interrupted') THEN ? ELSE NULL END,
+                canCancel = CASE WHEN status IN ('queued', 'interrupted') THEN 0 ELSE canCancel END,
+                cancelRequested = CASE WHEN status IN ('queued', 'interrupted') THEN 0 ELSE 1 END,
                 detail = CASE WHEN status = 'queued' THEN 'Cancelled before starting.'
+                    WHEN status = 'interrupted' THEN 'Stopped at your request.'
                     ELSE 'Cancellation requested; waiting for the current operation to stop.' END, updatedAt = ?
-                WHERE id = ? AND ${active} AND lease > ? AND (status = 'queued' OR canCancel = 1) AND cancelRequested = 0`)
+                WHERE id = ? AND ${active} AND cancelRequested = 0
+                    AND (status = 'interrupted' OR (lease > ? AND (status = 'queued' OR canCancel = 1)))`)
                 .run(now, now, id, Date.now());
             if (!result.changes) return false;
             notify();
