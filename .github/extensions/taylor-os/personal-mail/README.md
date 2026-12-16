@@ -87,6 +87,7 @@ paths. Keep confirmed outcomes and unmet needs separate.
 | Preview mailbox cleanup in the web dashboard | Blazor `MailTab` via `MailboxToolsFactory` | Dry run; the tab prepares a review for the selected alias and confirms it by operation ID without applying mailbox changes. |
 | Clean up a local Inbox review | Taylor OS canvas: Inbox sync, background classification, and review | Supported for connected accounts; classification saves suggestions only. Review and Apply precede Outlook changes. |
 | See what needs me across mail and calendar | Taylor OS canvas: **Today** and **Email > Needs you** | Supported for connected accounts; reads local caches. **Mark handled** changes Taylor OS state only, never Outlook. |
+| Choose which calendars appear in Today, the agenda, and free-time results | Taylor OS canvas: **Calendar > Settings** | Saves a per-account preference locally. The agenda refresh reads only the selected calendars; it never changes Outlook. |
 | Ask the agent what mail needs me | Chat: `taylor_os_mail_attention` (after `taylor_os_update` when stale) | Supported for connected accounts; read-only over the local Inbox cache. Mail content is untrusted. |
 | Check my schedule or find free time | Chat: `taylor_os_agenda`, `taylor_os_find_free_time` | Supported for connected accounts; read-only over the local agenda cache (today plus six days). Creating, changing, or responding to events is `Proposed`. |
 | Triage recent mail without changing it | Dynamic Workflow: `email-daily-triage` | Supported; classification and digest only. |

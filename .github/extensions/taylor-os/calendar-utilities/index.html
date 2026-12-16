@@ -41,6 +41,7 @@
         [role="tab"][aria-selected="true"] { border-bottom-color: var(--true-color-blue, #0969da); font-weight: 600; }
         .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
         .toolbar label { margin: 0; }
+        #calendar-settings label:has(input[type="checkbox"]) { display: flex; align-items: baseline; }
         .group { border-top: 1px solid var(--border-color-default, #8888); padding-block: .5rem; }
         .group-head { display: flex; gap: .5rem; align-items: baseline; margin: 0; cursor: pointer; }
         .group details summary { cursor: pointer; color: var(--text-color-muted, #59636e); margin-left: 1.6rem; }
@@ -128,13 +129,14 @@
         <button id="tab-agenda" role="tab" type="button" aria-selected="true" aria-controls="agenda">Agenda</button>
         <button id="tab-import" role="tab" type="button" aria-selected="false" aria-controls="import" tabindex="-1">Import events</button>
         <button id="tab-clear" role="tab" type="button" aria-selected="false" aria-controls="clear" tabindex="-1">Clear calendar</button>
+        <button id="tab-calendar-settings" role="tab" type="button" aria-selected="false" aria-controls="calendar-settings" tabindex="-1">Settings</button>
     </div>
     <p id="no-accounts" class="muted" hidden>Connect a Microsoft account in Accounts to use Calendar.</p>
     <ul id="calendar-jobs" class="area-jobs" aria-label="Calendar background work" hidden></ul>
 
     <section id="agenda" role="tabpanel" aria-labelledby="tab-agenda">
         <div class="toolbar">
-            <p class="muted">Today and the next six days across your Outlook calendars.</p>
+            <p class="muted">Today and the next six days across your selected Outlook calendars.</p>
             <button id="agenda-refresh" type="button">Refresh</button>
         </div>
         <p id="agenda-status" role="status"></p>
@@ -170,6 +172,21 @@
             <p class="muted">Leave Until blank to cover one year from From.</p>
             <button id="preview-clear" type="button" disabled>Preview clear</button>
         </fieldset>
+    </section>
+
+    <section id="calendar-settings" role="tabpanel" aria-labelledby="tab-calendar-settings" hidden>
+        <h2>Calendar settings</h2>
+        <p class="muted">Choose which calendars appear in Today, Agenda, and free-time results. This does not change Outlook.</p>
+        <form id="agenda-selection" hidden>
+            <label>Microsoft account <select id="agenda-picker-account"></select></label>
+            <fieldset id="agenda-picker-fields" hidden>
+                <legend>Calendars to include</legend>
+                <label><input id="agenda-include-all" type="checkbox"> Include all calendars, including new ones</label>
+                <div id="agenda-picker-calendars"></div>
+                <button type="submit">Save calendars</button>
+            </fieldset>
+        </form>
+        <p id="agenda-picker-status" role="status"></p>
     </section>
     </section>
     <section id="email" role="tabpanel" aria-labelledby="area-email" hidden>

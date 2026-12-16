@@ -1,5 +1,5 @@
 import { setupEmail } from "./email-renderer.js";
-import { setupAgenda } from "./agenda-renderer.js";
+import { setupAgenda, setupCalendarSettings } from "./agenda-renderer.js";
 import { renderAreaJobs, setupToday } from "./today-renderer.js";
 
 const byId = (id) => document.getElementById(id);
@@ -31,6 +31,10 @@ const clearer = {
 };
 const utilities = [importer, clearer];
 const agenda = { tab: byId("tab-agenda"), panel: byId("agenda") };
+const calendarSettings = { tab: byId("tab-calendar-settings"), panel: byId("calendar-settings") };
+const calendarViews = new Map([
+    ["calendar-agenda", agenda], ["calendar-import", importer], ["calendar-clear", clearer], ["calendar-settings", calendarSettings],
+]);
 let connected = [];
 /** @type {{id: string, kind: "copy" | "clear"} | null} */
 let pending = null;
@@ -174,29 +178,35 @@ const areas = {
 };
 const refreshEmail = setupEmail({ byId, request, options, tabList });
 const refreshAgenda = setupAgenda({ byId, request, visible: () => !areas.calendar.panel.hidden && !agenda.panel.hidden });
+const refreshCalendarSettings = setupCalendarSettings({ byId, request, visible: () => !areas.calendar.panel.hidden && !calendarSettings.panel.hidden });
 const refreshToday = setupToday({ byId, request, visible: () => !areas.today.panel.hidden, openView: (view) => selectView(view) });
+function refreshCalendarView() {
+    void refreshAgenda();
+    void refreshCalendarSettings();
+}
 const selectArea = tabList([areas.today, areas.dashboard, areas.calendar, areas.email, areas.accounts], (area) => {
     invalidateReview();
     if (area === areas.today) void refreshToday();
     if (area === areas.email) void refreshEmail();
-    if (area === areas.calendar && !agenda.panel.hidden) void refreshAgenda();
+    if (area === areas.calendar) refreshCalendarView();
 });
-const selectUtility = tabList([agenda, ...utilities], (utility) => {
+const selectUtility = tabList([...calendarViews.values()], () => {
     invalidateReview();
-    if (utility === agenda) void refreshAgenda();
+    refreshCalendarView();
 });
 const selectEmailView = (view) => refreshEmail(view);
 
 function selectView(view) {
+    const calendarView = calendarViews.get(view);
     if (view === "today") {
         selectArea(areas.today);
     } else if (view === "dashboard") {
         selectArea(areas.dashboard);
     } else if (view === "accounts") {
         selectArea(areas.accounts);
-    } else if (view === "calendar-agenda" || view === "calendar-import" || view === "calendar-clear") {
+    } else if (calendarView) {
+        selectUtility(calendarView);
         selectArea(areas.calendar);
-        selectUtility(view === "calendar-agenda" ? agenda : view === "calendar-import" ? importer : clearer);
     } else if (view === "email-clean" || view === "email-activity" || view === "email-learned") {
         selectArea(areas.email);
         void selectEmailView(view.slice("email-".length));

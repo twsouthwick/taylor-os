@@ -201,10 +201,10 @@ async function localAllDay(account, path, item, signal) {
 }
 
 /**
- * @param {Account} account @param {Date} start @param {Date} end @param {AbortSignal} signal
- * @returns {Promise<import("./agenda.mjs").AgendaEvent[]>}
+ * @param {Account} account @param {Choice[]} included @param {Date} start @param {Date} end @param {AbortSignal} signal
+ * @returns {Promise<import("./agenda.mjs").CachedAgendaEvent[]>}
  */
-export async function readAgenda(account, start, end, signal) {
+export async function readAgenda(account, included, start, end, signal) {
     const events = [];
     // All-day events are displayed on their original dates, even across the date line.
     const query = new URLSearchParams({
@@ -212,7 +212,7 @@ export async function readAgenda(account, start, end, signal) {
         endDateTime: new Date(end.valueOf() + 2 * day).toISOString(),
         $select: "id,subject,start,end,isAllDay,isCancelled,originalStartTimeZone,location",
     });
-    for (const calendar of await calendars(account, signal)) {
+    for (const calendar of included) {
         const path = calendarPath(calendar.id);
         const seen = new Set();
         for await (const item of /** @type {AsyncIterable<GraphEvent>} */ (
@@ -226,7 +226,7 @@ export async function readAgenda(account, start, end, signal) {
                 ? time.dateTime.slice(0, 10) : new Date(`${time.dateTime}Z`).toISOString();
             events.push({
                 subject: fields.subject, start: normalize(fields.start), end: normalize(fields.end),
-                allDay: fields.isAllDay, location: fields.location.displayName, calendar: calendar.label,
+                allDay: fields.isAllDay, location: fields.location.displayName, calendar: calendar.label, calendarId: calendar.id,
             });
         }
     }
