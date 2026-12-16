@@ -162,7 +162,7 @@ export function createUpdateTool(getServices = services) {
         defer: "never",
         description:
             "Refresh all connected Taylor OS Inboxes and the upcoming Outlook calendar agenda in local storage. " +
-            "Waits for both and reports sync status, failures, and pending Inbox suggestion counts without exposing event or message content. Never changes Outlook data.",
+            "Waits for both and reports sync status, failures, and pending Inbox suggestion counts without exposing event or message content. Never changes the mailbox or calendar.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
         handler: async () => {
             try {
@@ -403,7 +403,7 @@ export function createTaylorOsCanvas({
     return createCanvas({
         id: "taylor-os",
         displayName: "Taylor OS",
-        description: "View the Outlook agenda, manage Microsoft accounts and calendars, and organize the Inbox.",
+        description: "View the Outlook agenda and organize connected Outlook and Gmail Inboxes.",
         inputSchema: {
             type: "object",
             properties: { view: { type: "string", enum: canvasViews } },

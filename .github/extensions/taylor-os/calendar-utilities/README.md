@@ -2,7 +2,7 @@
 
 Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
-- **Today** opens first. It shows the rest of today's calendar (and a glance at tomorrow), mail that needs you across every connected mailbox, and any background work in progress. **Refresh mail and calendar** syncs every Inbox and the agenda from Outlook. **Mark handled** only updates Taylor OS; it never changes Outlook.
+- **Today** opens first. It shows the rest of today's calendar (and a glance at tomorrow), mail that needs you across every connected mailbox, and any background work in progress. **Refresh mail and calendar** syncs Outlook and Gmail Inboxes and the Outlook agenda. **Mark handled** only updates Taylor OS.
 - **Jobs** shows active and recent jobs from local sessions using the same database. Cancel requests stop work after the current request where possible. Session and workflow run IDs are under **Technical details**.
 - **Calendar**
   - **Agenda** (the default) shows today and the next six days across connected Outlook calendars.
@@ -12,7 +12,7 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 - **Email**
   - **Clean & organize** starts with **Suggested next steps**: what to reply to, act on, verify, or read, and which cleanup groups to delete or move, each with a one-click Show, Select, or Classify action. **Needs you** is grouped by type with bulk Mark handled, followed by groups of similar Inbox mail from a local copy; only the changes you confirm are applied.
   - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
-- **Accounts** connects and removes the Microsoft accounts shared by Calendar and Email.
+- **Accounts** connects and removes Microsoft accounts for Calendar and Email and Google Workspace accounts for Gmail.
 
 Chat can open the canvas directly to a supported view. Inbox classification runs in a background workflow so the foreground chat stays available; suggestions still require review before mail changes. Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
@@ -23,6 +23,19 @@ Calendar previews show an indeterminate progress bar while querying Outlook. Con
 On **Accounts**, use the client ID of a Microsoft Entra public-client app with device-code sign-in enabled and delegated `offline_access`, `User.Read`, `Calendars.ReadWrite`, and `Mail.ReadWrite` permissions. If no ID is saved, Utilities automatically saves the first valid ID from `GRAPH_CLIENT_ID`, the shared database (for an isolated development database), or the legacy personal-mail configuration, in that order. If none is available, enter it once on the Accounts tab. Choose **Change client ID** to override it for this database. A change applies to future sign-ins, including when you reconnect an account.
 
 The app registration must support the account types you connect. Sign-in starts on the `/common` endpoint and retries on `/consumers` when the app accepts only personal Microsoft accounts. Accounts aren't assigned import roles when you connect them; choose which accounts to copy from and to in **Import events** on the **Calendar** tab.
+
+### Connect Google Workspace Gmail
+
+1. In a Google Cloud project, enable the **Gmail API** and configure the Google OAuth consent screen. Use an **Internal** audience if your Workspace organization owns the project and only its users need access. For an external app in testing, add the account as a test user; Google typically expires those refresh tokens after seven days.
+2. Create an OAuth client of type **Desktop app**. In **Taylor OS > Accounts > Configure Google OAuth client**, enter its client ID. Like the Microsoft app, it is a public client, so sign-in doesn't need the client secret: Microsoft uses device-code sign-in, and Google uses a browser redirect protected by PKCE. Enter the secret only if Google sign-in reports that it is missing; Taylor OS encrypts it with the account credentials. Do not paste credentials into chat.
+3. Choose **Connect Google account** and follow **Google sign-in** in your browser. Select the Workspace account and grant Gmail access. The browser returns to a temporary loopback listener on your computer. If sign-in is blocked, ask your Workspace administrator to allow the OAuth client and its requested Gmail access.
+4. Open **Email > Clean & organize**, choose the mailbox, and select **Sync now**.
+
+Taylor OS requests `gmail.modify` to sync mail and apply confirmed moves or Trash operations. It does not send mail, permanently delete messages, connect Google Calendar, or expose Gmail through `/mailbox` or the direct personal-mail tools. Using Copilot classification or asking about cached mail in chat makes the relevant message text available to Copilot; sync itself stores mail locally.
+
+**Reconnect** requires the original Google account. **Remove** clears that connection's credentials and local Inbox, cleanup history, and learned preferences without touching Gmail. To revoke consent at Google, remove the OAuth app from your Google Account's third-party connections.
+
+### Local storage
 
 Regular checkouts use the shared TaylorOS SQLite database at `%LOCALAPPDATA%\TaylorOS\tayos.db` (Node's built-in `node:sqlite`). When the shared database is first created, existing settings and account records are copied from the old `calendar-utilities\utilities.db` if present; the old file is left intact and no longer used. The migration discards default connections and the saved client ID from the retired calendar prototype. Reconnect those accounts with your own app registration.
 
@@ -51,9 +64,9 @@ Without the marker, you can still set `TAYOS_DB_PATH` to an absolute SQLite path
 
 ## Email
 
-Email uses the same accounts as Calendar. If an older connection lacks `Mail.ReadWrite`, add that delegated permission to the Microsoft Entra app, then choose **Reconnect** next to the account in **Accounts** and approve both permissions. After sign-in, return to **Email** and use **Sync now** if there was a previous sync error. If a mailbox was only set up through the old chat registration, connect it in **Accounts**; the old credential files are not changed.
+Microsoft accounts can be used in both Email and Calendar; Google accounts are Email-only. If an older Microsoft connection lacks `Mail.ReadWrite`, add that delegated permission to the Microsoft Entra app, then choose **Reconnect** next to the account in **Accounts** and approve both permissions. After sign-in, return to **Email** and use **Sync now** if there was a previous sync error. If a mailbox was only set up through the old chat registration, connect it in **Accounts**; the old credential files are not changed.
 
-Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync. In each Copilot session, opening the canvas or using an Inbox suggestion tool starts the 10-minute background timer for previously synced mailboxes. Choose **Sync now** to refresh on demand. Only messages currently in the Inbox are stored; items moved or deleted here or in Outlook are removed on sync. Message headers, previews, and text bodies are encrypted with the same DPAPI-protected key as account tokens.
+Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync or Gmail history sync. In each Copilot session, opening the canvas or using an Inbox suggestion tool starts the 10-minute background timer for previously synced mailboxes. Choose **Sync now** to refresh on demand. Only messages currently in the Inbox are stored; items moved or deleted are removed on sync. Message headers, previews, and text bodies are encrypted with the same DPAPI-protected key as account credentials.
 
 ### Clean & organize
 
@@ -76,7 +89,7 @@ Similar messages (same sender, subject with numbers treated as `#`) are grouped.
 
 Protected, kept, handled, and learned mail, along with mail suggested to keep, appears under **Left alone** and is never selectable.
 
-Select whole groups or single messages, then choose **Review changes** to see exact counts per folder and deletions. Nothing changes until you choose **Apply**. A confirmation expires after 15 minutes; if the synced data shows that a selected message or destination changed, review it again before applying. Deleted mail goes to Deleted Items. **Keep selected** leaves messages in the Inbox and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
+Select whole groups or single messages, then choose **Review changes** to see exact counts per destination and deletions. Nothing changes until you choose **Apply**. A confirmation expires after 15 minutes; if a selected message or destination changed, review it again before applying. Outlook moves go to folders and deletions go to Deleted Items. Gmail moves apply a user-created label and remove the message from Inbox; deletions go to Trash. **Keep selected** leaves messages in the Inbox and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
 
 ### Learning
 
