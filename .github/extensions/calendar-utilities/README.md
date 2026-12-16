@@ -1,11 +1,14 @@
-# Utilities canvas
+# Taylor OS canvas
 
-Open **Utilities** in Copilot. The top-level tabs group utilities by area, so new areas can be added as more tabs:
+Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
 - **Calendar**
   - **Import events** copies events from a source calendar into a destination calendar.
   - **Clear calendar** deletes events from one calendar between two dates.
-- **Accounts** connects and removes the Microsoft accounts every utility uses.
+- **Email**
+  - **Clean & organize** groups similar Inbox mail from a local copy and applies the changes you confirm.
+  - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
+- **Accounts** connects and removes Microsoft accounts for calendar operations. Email uses the mail extension's own mailbox registration.
 
 Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
@@ -27,6 +30,25 @@ Set `TAYOS_DB_PATH` in the developer app or CLI launch environment to a differen
 
 For a **new** isolated database, also set `TAYOS_SEED_ACCOUNTS=1` to copy saved account records, encrypted refresh tokens, and their Windows-user-protected key from the shared database once. This is opt-in because the copied accounts can modify real calendars. Account changes in the two databases are not synchronized; the copied credentials are still tied to the same Windows user, and a revoked or expired token may require sign-in again. Keep development databases outside the repository.
 
+
+## Email
+
+Pick a registered personal mailbox (add one in Copilot chat with `/mailbox add <alias>`). The first time, Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync, then keeps it current in the background every 10 minutes while Copilot is running, or when you choose **Sync now**. Only messages currently in the Inbox are stored. Anything moved or deleted, from the canvas or in Outlook, is removed from the database. Each message's headers, preview, and text body are encrypted with the same DPAPI-protected key as account tokens. **Try a sample** shows the layout without a mailbox.
+
+### Clean & organize
+
+Suggestions come from two sources:
+
+- **Cleanup rules** from the mail extension (for example, expired delivery notices and verification codes) apply instantly during sync.
+- **Ask Copilot to classify** sends a request to chat. Copilot reads unclassified messages with `taylor_os_mail_pending` and saves suggestions with `taylor_os_mail_suggest`. These tools only store suggestions; they never change the mailbox.
+
+Similar messages (same sender, subject with numbers treated as `#`) are grouped. Moves to different folders and deletions stay separate. Flagged, high-importance, protected, security, attention-needed, kept, and learned mail appears under **Left alone** and is never selectable.
+
+Select whole groups or single messages, then choose **Review changes** to see exact counts per folder and deletions. Nothing changes until you choose **Apply**. Deleted mail goes to Deleted Items. **Keep selected** leaves messages in the Inbox and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
+
+### Learning
+
+Suggested messages you saw but didn't select when applying changes count as skips, as do messages you keep. When similar mail is skipped in two separate reviews, Taylor OS learns to leave it alone. **Learned** lists patterns that are active or still learning, and lets you forget one without touching your mail. Learning is per mailbox and stores pattern hashes, message hashes, and an encrypted sender/subject-pattern label.
 ## Import events
 
 **Preview copy** reads the source and the destination; **Apply changes** writes to the selected destination only. Each import considers up to 500 source events and occurrences. Standalone events become appointments. A recurring series with an occurrence in the date window is copied as **one recurring appointment**, with its original dates, recurrence time zone, and any edited, moved, or cancelled occurrences. The date window selects the series; it does not shorten it. Review the series dates before applying: a change can affect occurrences outside the window, including past dates and series with no end date. If Microsoft does not provide enough recurrence data to copy a series safely, the preview stops without writing.
