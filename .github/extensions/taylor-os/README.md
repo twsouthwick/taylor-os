@@ -2,8 +2,8 @@
 
 Open **Taylor OS** in Copilot to connect Microsoft accounts and use them for Calendar and Email. This extension also provides the `/mailbox` and `/mail` commands, mailbox tools, and email workflows without needing to open the canvas first.
 
-- **Dashboard** is the default view. Agenda refresh, confirmed calendar and Inbox changes, Inbox sync, and background Inbox classification appear there as jobs. Other screens still show previews and require confirmation before queuing changes. Opening or switching views never applies or approves changes.
-- Chat can open a specific view with `taylor_os_open_canvas`, read the shared queue with `taylor_os_work_queue`, or start background classification with `taylor_os_start_inbox_classification`. `taylor_os_update` refreshes the local Inbox and agenda caches without changing Outlook.
+- **Today** is the default view: the rest of today's calendar, mail that needs you across connected mailboxes, and active background work. **Dashboard** lists agenda refresh, confirmed calendar and Inbox changes, Inbox sync, and background Inbox classification as jobs, and each area also shows its own jobs inline. Other screens still show previews and require confirmation before queuing changes. Opening or switching views never applies or approves changes.
+- Chat can open a specific view with `taylor_os_open_canvas`, read the shared queue with `taylor_os_work_queue`, or start background classification with `taylor_os_start_inbox_classification`. `taylor_os_update` refreshes the local Inbox and agenda caches without changing Outlook. `taylor_os_mail_attention`, `taylor_os_agenda`, and `taylor_os_find_free_time` read those caches so an agent can answer "what needs me?" and "when am I free?" without changing anything.
 - [Canvas and Microsoft account setup](calendar-utilities/README.md)
 - [Mail tools and workflows](personal-mail/README.md)
 

@@ -11,7 +11,7 @@ import { connectionScopes, createCalendarAccounts, hasPermission } from "./accou
 import { agenda, refreshAgenda } from "./agenda.mjs";
 
 const maxRequestBytes = 8192;
-export const canvasViews = ["dashboard", "accounts", "calendar-agenda", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"];
+export const canvasViews = ["today", "dashboard", "accounts", "calendar-agenda", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"];
 
 /** @typedef {import("./accounts.mjs").CalendarSession} CalendarSession */
 /** @typedef {import("./store.mjs").StoredConnection} StoredConnection */
@@ -54,12 +54,12 @@ export async function startServer({
     store,
     calendarAccounts = createCalendarAccounts(store),
     mail = createMail({ store }),
-    initialView = "dashboard",
+    initialView = "today",
     workQueue,
     startInboxClassification = async () => { throw new Error("The background Inbox classifier is not available."); },
 }) {
     const assets = new Map(await Promise.all(
-        ["index.html", "renderer.js", "email-renderer.js", "agenda-renderer.js"].map(async (name) => /** @type {const} */ ([
+        ["index.html", "renderer.js", "email-renderer.js", "agenda-renderer.js", "today-renderer.js"].map(async (name) => /** @type {const} */ ([
             name === "index.html" ? "" : name, await readFile(new URL(name, import.meta.url)),
         ])),
     ));
@@ -79,7 +79,7 @@ export async function startServer({
     /** @type {{id: string, stopping: boolean, completed: number} | null} */
     let activeWrite = null;
     let stoppedPreview = "";
-    let view = canvasViews.includes(initialView) ? initialView : "dashboard";
+    let view = canvasViews.includes(initialView) ? initialView : "today";
     let origin = "";
     let host = "";
     /** @type {Set<import("node:http").ServerResponse>} */
@@ -263,6 +263,10 @@ export async function startServer({
                 json({ mailboxes: mailboxes.map(({ alias, label }) => ({ id: alias, label: label ?? alias })) });
                 return;
             }
+            if (req.method === "GET" && path === "email-attention") {
+                json(await mail.attention(undefined, 10));
+                return;
+            }
             if (req.method !== "POST" || req.headers.origin !== origin || req.headers["content-type"] !== "application/json") {
                 res.writeHead(403).end();
                 return;
@@ -315,6 +319,7 @@ export async function startServer({
                 }
                 else if (path === "email-keep") json(await mail.keep(input.alias, input.refs));
                 else if (path === "email-unkeep") json(await mail.unkeep(input.alias, input.refs));
+                else if (path === "email-handled") json(await mail.handled(input.alias, input.refs));
                 else if (path === "email-plan") json(await mail.plan(input.alias, input.refs, input.reviewed));
                 else if (path === "email-apply") {
                     if (typeof input.planId !== "string" || !input.planId) throw new Error("Review the Inbox changes before confirming.");

@@ -61,18 +61,46 @@
         .work-item h2 { margin: 0; font-size: var(--text-title-small, 16px); }
         .work-item progress { display: block; width: 100%; margin-block: .5rem; }
         .work-log { max-height: 16rem; overflow: auto; white-space: pre-wrap; font-size: var(--text-body-small, 12px); }
+        .area-jobs { list-style: none; padding: .5rem .75rem; border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; }
+        .area-jobs li { margin-block: .25rem; }
+        .area-jobs progress { display: block; width: 100%; }
+        .needs-item { border-left: 3px solid var(--true-color-blue, #0969da); padding-left: .6rem; }
+        .needs-item p { margin: .15rem 0; }
+        .badge.attention.reply, .badge.attention.takeaction { color: var(--true-color-orange, #bc4c00); }
+        .badge.attention.verify { color: var(--true-color-red, #cf222e); }
+        .badge.attention.flagged, .badge.attention.important { color: var(--true-color-purple, #8250df); }
+        .badge.attention.read { color: var(--text-color-muted, #59636e); }
+        .toolbar h1 { margin: 0; flex: 1; }
     </style>
     <script type="module" src="renderer.js"></script>
 </head>
 <body>
     <nav role="tablist" aria-label="Taylor OS">
-        <button id="area-dashboard" role="tab" type="button" aria-selected="true" aria-controls="dashboard">Dashboard</button>
+        <button id="area-today" role="tab" type="button" aria-selected="true" aria-controls="today">Today</button>
+        <button id="area-dashboard" role="tab" type="button" aria-selected="false" aria-controls="dashboard" tabindex="-1">Dashboard</button>
         <button id="area-calendar" role="tab" type="button" aria-selected="false" aria-controls="calendar" tabindex="-1">Calendar</button>
         <button id="area-email" role="tab" type="button" aria-selected="false" aria-controls="email" tabindex="-1">Email</button>
         <button id="area-accounts" role="tab" type="button" aria-selected="false" aria-controls="accounts-area" tabindex="-1">Accounts</button>
     </nav>
 
-    <section id="dashboard" role="tabpanel" aria-labelledby="area-dashboard">
+    <section id="today" role="tabpanel" aria-labelledby="area-today">
+        <div class="toolbar">
+            <h1 id="today-title">Today</h1>
+            <button id="today-refresh" type="button">Refresh mail and calendar</button>
+        </div>
+        <p id="today-status" class="muted" role="status" aria-live="polite"></p>
+        <ul id="today-jobs" class="area-jobs" aria-label="Background work" hidden></ul>
+        <section aria-labelledby="today-agenda-title">
+            <h2 id="today-agenda-title">Calendar</h2>
+            <div id="today-agenda"></div>
+        </section>
+        <section aria-labelledby="today-needs-title">
+            <h2 id="today-needs-title">Needs you</h2>
+            <div id="today-needs"></div>
+        </section>
+    </section>
+
+    <section id="dashboard" role="tabpanel" aria-labelledby="area-dashboard" hidden>
         <h1>Work in progress</h1>
         <p id="work-queue-status" class="muted" role="status" aria-live="polite"></p>
         <ul id="work-items" class="work-items"></ul>
@@ -97,13 +125,14 @@
 
     <section id="calendar" role="tabpanel" aria-labelledby="area-calendar" hidden>
     <div role="tablist" aria-label="Calendar utilities" class="subtabs">
-        <button id="tab-agenda" role="tab" type="button" aria-selected="false" aria-controls="agenda" tabindex="-1">Agenda</button>
-        <button id="tab-import" role="tab" type="button" aria-selected="true" aria-controls="import">Import events</button>
+        <button id="tab-agenda" role="tab" type="button" aria-selected="true" aria-controls="agenda">Agenda</button>
+        <button id="tab-import" role="tab" type="button" aria-selected="false" aria-controls="import" tabindex="-1">Import events</button>
         <button id="tab-clear" role="tab" type="button" aria-selected="false" aria-controls="clear" tabindex="-1">Clear calendar</button>
     </div>
     <p id="no-accounts" class="muted" hidden>Connect a Microsoft account in Accounts to use Calendar.</p>
+    <ul id="calendar-jobs" class="area-jobs" aria-label="Calendar background work" hidden></ul>
 
-    <section id="agenda" role="tabpanel" aria-labelledby="tab-agenda" hidden>
+    <section id="agenda" role="tabpanel" aria-labelledby="tab-agenda">
         <div class="toolbar">
             <p class="muted">Today and the next six days across your Outlook calendars.</p>
             <button id="agenda-refresh" type="button">Refresh</button>
@@ -113,7 +142,7 @@
         <div id="agenda-days"></div>
     </section>
 
-    <section id="import" role="tabpanel" aria-labelledby="tab-import">
+    <section id="import" role="tabpanel" aria-labelledby="tab-import" hidden>
         <p class="muted">Copy events from one calendar into another without changing the source.</p>
         <fieldset id="import-fields" disabled>
             <legend>Copy from and to</legend>
@@ -153,12 +182,18 @@
         </div>
         <p id="email-sync-status" class="muted" role="status" aria-live="polite"></p>
         <p id="email-status" role="status" aria-live="polite"></p>
+        <ul id="email-jobs" class="area-jobs" aria-label="Email background work" hidden></ul>
         <nav role="tablist" aria-label="Email" class="subtabs">
             <button id="email-tab-clean" role="tab" type="button" aria-selected="true" aria-controls="email-clean">Clean &amp; organize</button>
             <button id="email-tab-activity" role="tab" type="button" aria-selected="false" aria-controls="email-activity" tabindex="-1">Activity</button>
             <button id="email-tab-learned" role="tab" type="button" aria-selected="false" aria-controls="email-learned" tabindex="-1">Learned</button>
         </nav>
         <section id="email-clean" role="tabpanel" aria-labelledby="email-tab-clean">
+            <section id="email-needs" aria-labelledby="email-needs-title" hidden>
+                <h2 id="email-needs-title"></h2>
+                <p class="muted">Replies, actions, verifications, and flagged or important mail. Marking something handled only updates Taylor OS, not Outlook.</p>
+                <ul id="email-needs-list" class="messages needs"></ul>
+            </section>
             <p id="email-overview"></p>
             <p id="email-pending" hidden>
                 <span id="email-pending-text"></span>
@@ -167,7 +202,7 @@
             <div id="email-groups"></div>
             <details id="email-left-alone" hidden>
                 <summary id="email-left-alone-title"></summary>
-                <p class="muted">Important, flagged, protected, and learned mail never appears in the changes above.</p>
+                <p class="muted">Protected, kept, handled, and learned mail never appears in the changes above.</p>
                 <ul id="email-left-alone-list" class="messages"></ul>
             </details>
             <div id="email-actions" class="actionbar" hidden>

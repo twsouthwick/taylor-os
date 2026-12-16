@@ -136,7 +136,7 @@ const migrations = [
 /** @typedef {{deltaLink: string | null, folders: Array<{path: string, id: string}>, syncedAt: string | null, error: string | null}} MailSyncState */
 /**
  * @typedef {{ref: number, messageId: string, receivedAt: string, pattern: string | null,
- * status: "new" | "suggested" | "kept", content: Record<string, any>, suggestion: Record<string, any> | null}} MailMessage
+ * status: "new" | "suggested" | "kept" | "handled", content: Record<string, any>, suggestion: Record<string, any> | null}} MailMessage
  */
 
 /** @param {string} [checkoutPath] */
@@ -487,7 +487,7 @@ export function openStore(options = {}) {
             const sealed = await Promise.all(suggestions.map(async ({ messageId, suggestion }) => ({
                 messageId, suggestion: await seal(JSON.stringify(suggestion), `mail-suggestion:${accountId}:${messageId}`),
             })));
-            const update = db.prepare("UPDATE mail_messages SET suggestion = ?, status = CASE status WHEN 'kept' THEN 'kept' ELSE 'suggested' END WHERE account_id = ? AND message_id = ?");
+            const update = db.prepare("UPDATE mail_messages SET suggestion = ?, status = CASE WHEN status IN ('kept', 'handled') THEN status ELSE 'suggested' END WHERE account_id = ? AND message_id = ?");
             db.exec("BEGIN IMMEDIATE");
             try {
                 for (const { messageId, suggestion } of sealed) update.run(suggestion, accountId, messageId);
@@ -497,7 +497,7 @@ export function openStore(options = {}) {
                 throw error;
             }
         },
-        /** @param {string} accountId @param {number[]} refs @param {"kept" | "suggested" | "new"} status */
+        /** @param {string} accountId @param {number[]} refs @param {"kept" | "handled" | "suggested" | "new"} status */
         setMailStatus(accountId, refs, status) {
             const update = db.prepare(`UPDATE mail_messages SET status = CASE WHEN ? = 'suggested' AND suggestion IS NULL THEN 'new' ELSE ? END
                 WHERE account_id = ? AND ref = ?`);

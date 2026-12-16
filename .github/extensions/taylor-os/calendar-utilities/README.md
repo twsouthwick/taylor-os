@@ -2,19 +2,20 @@
 
 Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
-- **Dashboard** opens first and shows active and recent jobs from local sessions using the same database. Cancel requests stop work after the current request where possible.
+- **Today** opens first. It shows the rest of today's calendar (and a glance at tomorrow), mail that needs you across every connected mailbox, and any background work in progress. **Refresh mail and calendar** syncs every Inbox and the agenda from Outlook. **Mark handled** only updates Taylor OS; it never changes Outlook.
+- **Dashboard** shows active and recent jobs from local sessions using the same database. Cancel requests stop work after the current request where possible. Session and workflow run IDs are under **Technical details**.
 - **Calendar**
-  - **Agenda** shows today and the next six days across connected Outlook calendars.
+  - **Agenda** (the default) shows today and the next six days across connected Outlook calendars.
   - **Import events** copies events from a source calendar into a destination calendar.
   - **Clear calendar** deletes events from one calendar between two dates.
 - **Email**
-  - **Clean & organize** groups similar Inbox mail from a local copy and applies the changes you confirm.
+  - **Clean & organize** lists **Needs you** mail first, then groups similar Inbox mail from a local copy and applies the changes you confirm.
   - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
 - **Accounts** connects and removes the Microsoft accounts shared by Calendar and Email.
 
 Chat can open the canvas directly to a supported view. Inbox classification runs in a background workflow so the foreground chat stays available; suggestions still require review before mail changes. Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
-Calendar previews show an indeterminate progress bar while querying Outlook. Confirming a write queues a job; **Dashboard** shows its progress and any partial result if it stops or fails.
+Calendar previews show an indeterminate progress bar while querying Outlook. Confirming a write queues a job; its progress appears at the top of **Calendar** (and on **Today** and **Dashboard**), along with any partial result if it stops or fails. Email jobs show their progress at the top of **Email** in the same way.
 
 ## Accounts and storage
 
@@ -31,6 +32,8 @@ Schema changes are numbered migrations in `store.mjs` and are applied in order u
 ## Calendar agenda
 
 The agenda displays the encrypted local cache. **Refresh** queues an Outlook refresh on **Dashboard**. Outlook is the source of truth: after all pages for an account load successfully, its saved snapshot is replaced so edits, moved or cancelled occurrences, and deletions appear without leaving old entries behind. Failed refreshes keep the last saved events and show their sync time and error. Removing or reconnecting an account clears that connection's snapshot. The agenda never writes to Outlook.
+
+Chat can read the same cache with `taylor_os_agenda` (events for up to seven days, plus overlapping events listed as conflicts) and `taylor_os_find_free_time` (open slots of a given length within working hours in the local time zone; all-day events don't block time). Both are read-only, report each account's last sync time so the agent can call `taylor_os_update` first when the cache is stale, and never create or change events.
 
 If an older database reports `no such table: calendar_agenda`, opening it with the updated extension restores the missing schema without resetting saved accounts or Inbox data.
 
@@ -60,7 +63,11 @@ Suggestions come from two sources:
 
 The 10-minute Inbox timer only runs while a Copilot session has Taylor OS loaded. To update on a schedule, create or edit a local app automation (for example every two hours) whose prompt calls `taylor_os_update` with no arguments. It syncs all connected Inboxes and refreshes the agenda, then reports per-account sync status and pending Inbox suggestion counts. The automation can then classify pending mail; classification only saves suggestions. Neither sync changes Outlook data.
 
-Similar messages (same sender, subject with numbers treated as `#`) are grouped. Moves to different folders and deletions stay separate. Flagged, high-importance, protected, security, attention-needed, kept, and learned mail appears under **Left alone** and is never selectable.
+Similar messages (same sender, subject with numbers treated as `#`) are grouped. Moves to different folders and deletions stay separate.
+
+**Needs you** lists mail Copilot classified as needing a reply, an action, a verification, or a read, plus high-priority, flagged, and high-importance mail, ordered by priority and then newest first. It is never selectable for cleanup: suggestions that need attention are always saved as Keep. **Mark handled** removes a message from Needs you in Taylor OS only (Outlook and its flag are unchanged); **Undo handled** under **Left alone** brings it back. Chat can read the same list with `taylor_os_mail_attention`.
+
+Protected, kept, handled, and learned mail, along with mail suggested to keep, appears under **Left alone** and is never selectable.
 
 Select whole groups or single messages, then choose **Review changes** to see exact counts per folder and deletions. Nothing changes until you choose **Apply**. A confirmation expires after 15 minutes; if the synced data shows that a selected message or destination changed, review it again before applying. Deleted mail goes to Deleted Items. **Keep selected** leaves messages in the Inbox and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
 
