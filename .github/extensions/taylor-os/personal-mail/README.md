@@ -71,6 +71,25 @@ Folder listings, message listings, and searches return signed `nextCursor`
 values when more results are available. Cursors are valid only for the same
 tool, selected Microsoft account, and extension session.
 
+## Scenario inventory
+
+Track user-facing scenarios here, including gaps agents encounter. For a new
+scenario, record the intended outcome, provider and surface, supporting tool or
+workflow (or `Proposed` if missing), and the write or approval boundary. When
+changing a tool, check which existing rows depend on it and preserve those
+paths. Keep confirmed outcomes and unmet needs separate.
+
+| Scenario | Surface and entry point | Status and boundary |
+| --- | --- | --- |
+| Find and read messages or browse folders | Chat: `mailbox_current`, then `personal_mail_search`, `personal_mail_list`, `personal_mail_get`, `personal_mail_list_folders`, or WorkIQ directly | Supported; explicit mailbox selection and account-scoped pagination for personal mail. |
+| Update message flags, read state, or importance; create or rename folders | Chat: `personal_mail_update`, `personal_mail_create_folder`, `personal_mail_rename_folder` | Supported for the selected personal mailbox. |
+| Move or delete specific messages, or delete a folder | Chat or CLI: `personal_mail_*_prepare` tools, then confirm by operation ID | Supported for the selected personal mailbox; preparation does not write. |
+| Preview mailbox cleanup in the web dashboard | Blazor `MailTab` via `MailboxToolsFactory` | Dry run; the tab prepares a review for the selected alias and confirms it by operation ID without applying mailbox changes. |
+| Clean up a local Inbox review | Taylor OS canvas: Inbox sync, background classification, and review | Supported for connected accounts; classification saves suggestions only. Review and Apply precede Outlook changes. |
+| Triage recent mail without changing it | Dynamic Workflow: `email-daily-triage` | Supported; classification and digest only. |
+| Review and clean up older mail in bulk | Dynamic Workflows: `email-review-batch`, then `email-execute-batch` | Supported for personal mail and WorkIQ; cleanup approval is bound to the mailbox and manifest revision. |
+| Act on bulk-review follow-ups | Dynamic Workflow: `email-execute-batch` with separate attention approval | Provider-dependent; WorkIQ reply drafts are supported, personal reply drafts are unsupported, tasks require a Planner destination, and unsubscribe requires a provider action exposed for the message. The workflow never sends mail. |
+
 ## Confirming destructive operations
 
 Move, delete, permanent-delete, and folder-delete tools only prepare an
