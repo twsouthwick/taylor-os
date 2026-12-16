@@ -90,7 +90,7 @@ test("one Taylor OS registration exposes the canvas, Inbox tools, and approval-b
     assert.equal(registration.factories, undefined);
     const toolNames = new Set(registration.tools.definitions.map(({ name }) => name));
     assert.equal(toolNames.size, registration.tools.definitions.length);
-    for (const name of ["taylor_os_open_canvas", "taylor_os_work_queue", "taylor_os_cancel_work", "taylor_os_start_inbox_classification", "mailbox_select", "taylor_os_mail_pending", "taylor_os_mail_suggest"]) {
+    for (const name of ["taylor_os_open_canvas", "taylor_os_work_queue", "taylor_os_cancel_work", "taylor_os_start_inbox_classification", "mailbox_select", "taylor_os_mail_sync", "taylor_os_mail_pending", "taylor_os_mail_suggest"]) {
         assert.ok(toolNames.has(name));
     }
     for (const name of ["mailbox_add", "mailbox_configure", "mailbox_remove"]) {

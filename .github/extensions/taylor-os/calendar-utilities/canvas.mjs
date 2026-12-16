@@ -153,6 +153,27 @@ const failure = (error) => ({ textResultForLlm: error instanceof Error ? error.m
 /** @type {import("@microsoft/copilot-sdk").Tool<any>[]} */
 export const canvasMailTools = [
     {
+        name: "taylor_os_mail_sync",
+        defer: "never",
+        description:
+            "Sync the Inbox of one connected Taylor OS mailbox, or of every connected mailbox when none is given, into the local mail store and wait for it to finish. " +
+            "Reports each mailbox's last sync time, any sync error, and how many messages still need a cleanup suggestion. Reads from Microsoft Graph only; it never changes mail.",
+        parameters: {
+            type: "object",
+            properties: {
+                mailbox: { type: "string", description: "Optional connected Taylor OS mailbox ID. Omit to sync all connected mailboxes." },
+            },
+            additionalProperties: false,
+        },
+        handler: async (/** @type {{mailbox?: string}} */ { mailbox }) => {
+            try {
+                return success({ mailboxes: await services().mail.syncAll(mailbox) });
+            } catch (error) {
+                return failure(error);
+            }
+        },
+    },
+    {
         name: "taylor_os_mail_pending",
         defer: "never",
         description:
