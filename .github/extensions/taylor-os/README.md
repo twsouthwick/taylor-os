@@ -2,7 +2,7 @@
 
 Open **Taylor OS** in Copilot to connect Microsoft accounts and use them for Calendar and Email. This extension also provides the `/mailbox` and `/mail` commands, mailbox tools, and email workflows without needing to open the canvas first.
 
-- Chat can call `taylor_os_open_canvas` to open or focus the canvas at **Dashboard**, **Accounts**, **Import events**, **Clear calendar**, **Clean & organize**, **Email activity**, or **Learned**. `taylor_os_start_inbox_classification` starts Inbox classification in a background agent and opens the dashboard without occupying the foreground chat. The session-scoped dashboard tracks calendar writes, Inbox sync/apply, and background Inbox classification, and offers cancellation for active operations when safe. Opening or switching views never applies or approves changes.
+- Chat can call `taylor_os_open_canvas` to open or focus the canvas at **Dashboard**, **Accounts**, **Import events**, **Clear calendar**, **Clean & organize**, **Email activity**, or **Learned**. `taylor_os_start_inbox_classification` classifies mail in the mailbox's included folders (Inbox by default) in a background agent and opens the dashboard without occupying the foreground chat. The dashboard tracks calendar writes, mail sync/apply, and classification, and offers cancellation for active operations when safe. Opening or switching views never applies or approves changes.
 - [Canvas and Microsoft account setup](calendar-utilities/README.md)
 - [Mail tools and workflows](personal-mail/README.md)
 
@@ -10,6 +10,6 @@ The extension keeps using the existing Taylor OS database and mail workflow stor
 
 ## Extension layout
 
-`extension.mjs` registers the canvas, chat tools, commands, and workflows with Copilot. The canvas owns its loopback server and preview state per panel. Calendar panels share an account service backed by `tayos.db`, and all panels share the session's activity queue and Inbox mirror. `personal-mail/` owns the direct mailbox commands and approval-based bulk workflows; those workflows keep their checkpoints in a separate encrypted manifest store.
+`extension.mjs` registers the canvas, chat tools, commands, and workflows with Copilot. The canvas owns its loopback server and preview state per panel. Calendar panels share an account service backed by `tayos.db`, and all panels share the session's activity queue and mail mirror. `personal-mail/` owns the direct mailbox commands and approval-based bulk workflows; those workflows keep their checkpoints in a separate encrypted manifest store.
 
 See the [development commands](personal-mail/README.md#development) for testing and type checking.

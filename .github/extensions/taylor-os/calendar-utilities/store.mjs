@@ -93,14 +93,18 @@ const migrations = [
      ALTER TABLE email_keep_observations_v2 RENAME TO email_keep_observations;`,
     `ALTER TABLE accounts ADD COLUMN connection_id TEXT NOT NULL DEFAULT '';
      UPDATE accounts SET connection_id = lower(hex(randomblob(16)));`,
+    `ALTER TABLE mail_messages ADD COLUMN folder_key TEXT NOT NULL DEFAULT 'inbox';
+     CREATE INDEX mail_messages_by_folder ON mail_messages (account_id, folder_key);
+     ALTER TABLE mail_sync ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;`,
 ];
 
 /** @typedef {{id: string, label: string, clientId: string, authority: string}} StoredAccount */
 /** @typedef {StoredAccount & {connectionId: string}} StoredConnection */
 /** @typedef {{id: string, label: string, client_id: string, authority: string, connection_id: string}} AccountRow */
-/** @typedef {{deltaLink: string | null, folders: Array<{path: string, id: string}>, syncedAt: string | null, error: string | null}} MailSyncState */
+/** @typedef {{revision: number, folderIds: string[], deltaLinks: Array<[string, string]>,
+ * folders: Array<{path: string, id: string}>, inboxId?: string, deletedItemsId?: string, syncedAt: string | null, error: string | null}} MailSyncState */
 /**
- * @typedef {{ref: number, messageId: string, receivedAt: string, pattern: string | null,
+ * @typedef {{ref: number, messageId: string, folderKey: string, receivedAt: string, pattern: string | null,
  * status: "new" | "suggested" | "kept", content: Record<string, any>, suggestion: Record<string, any> | null}} MailMessage
  */
 
@@ -341,60 +345,104 @@ export function openStore(options = {}) {
         forgetEmailPreference(accountId, pattern) {
             db.prepare("DELETE FROM email_keep_observations WHERE account_id = ? AND pattern = ?").run(accountId, pattern);
         },
-        /** Sync state (delta link and folder map) for one mailbox's Inbox mirror. @param {string} accountId */
-        async getMailSync(accountId) {
-            const row = /** @type {{state: string} | undefined} */ (db.prepare("SELECT state FROM mail_sync WHERE account_id = ?").get(accountId));
-            return row ? /** @type {MailSyncState} */ (JSON.parse(await open(row.state, `mail-sync:${accountId}`))) : null;
+        /** @param {string} accountId */
+        mailSyncRevision(accountId) {
+            return Number(db.prepare("SELECT revision FROM mail_sync WHERE account_id = ?").get(accountId)?.revision ?? 0);
         },
-        /** @param {string} accountId @param {MailSyncState} state */
-        async saveMailSync(accountId, state) {
+        /** Scope, folder map and delta cursors for one mailbox. @param {string} accountId @returns {Promise<MailSyncState>} */
+        async getMailSync(accountId) {
+            const row = /** @type {{state: string, revision: number} | undefined} */ (
+                db.prepare("SELECT state, revision FROM mail_sync WHERE account_id = ?").get(accountId)
+            );
+            const { deltaLink, deltaLinks, folderIds, ...rest } = row
+                ? JSON.parse(await open(row.state, `mail-sync:${accountId}`))
+                : { folders: [], syncedAt: null, error: null };
+            return {
+                ...rest,
+                revision: row?.revision ?? 0,
+                folderIds: folderIds ?? ["inbox"],
+                deltaLinks: deltaLinks ?? (deltaLink ? [["inbox", deltaLink]] : []),
+            };
+        },
+        /** @param {string} accountId @param {MailSyncState} snapshot @param {string[]} [clearFolders] */
+        async saveMailSync(accountId, { revision, ...state }, clearFolders = []) {
             const sealed = await seal(JSON.stringify(state), `mail-sync:${accountId}`);
-            db.prepare("INSERT INTO mail_sync (account_id, state) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET state = excluded.state")
-                .run(accountId, sealed);
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                const changed = revision === 0
+                    ? db.prepare("INSERT INTO mail_sync (account_id, state) VALUES (?, ?) ON CONFLICT(account_id) DO NOTHING").run(accountId, sealed)
+                    : db.prepare("UPDATE mail_sync SET state = ?, revision = revision + 1 WHERE account_id = ? AND revision = ?").run(sealed, accountId, revision);
+                if (changed.changes) {
+                    const clear = db.prepare("DELETE FROM mail_messages WHERE account_id = ? AND folder_key = ?");
+                    for (const key of clearFolders) clear.run(accountId, key);
+                }
+                db.exec("COMMIT");
+                return Boolean(changed.changes);
+            } catch (error) {
+                db.exec("ROLLBACK");
+                throw error;
+            }
         },
         /** @returns {string[]} */
         mailSyncAccounts() {
             return /** @type {Array<{account_id: string}>} */ (db.prepare("SELECT account_id FROM mail_sync").all()).map(({ account_id }) => account_id);
         },
         /**
-         * Inserts or refreshes Inbox messages and drops ones that left the Inbox, in one transaction.
-         * Refreshing a message keeps its suggestion and status.
+         * Applies a folder delta page only if the sync snapshot is still current.
          * @param {string} accountId
+         * @param {number} revision
+         * @param {string} folderKey
          * @param {Array<{messageId: string, receivedAt: string, pattern: string | null, content: Record<string, unknown>}>} upserts
          * @param {string[]} removals
          */
-        async writeMailMessages(accountId, upserts, removals = []) {
+        async writeMailMessages(accountId, revision, folderKey, upserts, removals) {
             const sealed = await Promise.all(upserts.map(async (message) => ({
                 ...message, content: await seal(JSON.stringify(message.content), `mail:${accountId}:${message.messageId}`),
             })));
             const upsert = db.prepare(`
-                INSERT INTO mail_messages (account_id, message_id, received_at, pattern, content) VALUES (?, ?, ?, ?, ?)
+                INSERT INTO mail_messages (account_id, message_id, received_at, pattern, content, folder_key) VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(account_id, message_id) DO UPDATE SET
                     received_at = excluded.received_at, pattern = excluded.pattern, content = excluded.content
             `);
-            const remove = db.prepare("DELETE FROM mail_messages WHERE account_id = ? AND message_id = ?");
+            const removePrevious = db.prepare("DELETE FROM mail_messages WHERE account_id = ? AND message_id = ? AND folder_key <> ?");
+            const remove = db.prepare("DELETE FROM mail_messages WHERE account_id = ? AND message_id = ? AND folder_key = ?");
             db.exec("BEGIN IMMEDIATE");
             try {
-                for (const { messageId, receivedAt, pattern, content } of sealed) upsert.run(accountId, messageId, receivedAt, pattern, content);
-                for (const messageId of removals) remove.run(accountId, messageId);
+                const current = this.mailSyncRevision(accountId) === revision;
+                if (current) {
+                    for (const { messageId, receivedAt, pattern, content } of sealed) {
+                        // A message found in a different folder needs a fresh review ref.
+                        removePrevious.run(accountId, messageId, folderKey);
+                        upsert.run(accountId, messageId, receivedAt, pattern, content, folderKey);
+                    }
+                    for (const messageId of removals) remove.run(accountId, messageId, folderKey);
+                }
                 db.exec("COMMIT");
+                return current;
             } catch (error) {
                 db.exec("ROLLBACK");
                 throw error;
             }
         },
-        /** @param {string} accountId */
-        clearMailMessages(accountId) {
-            db.prepare("DELETE FROM mail_messages WHERE account_id = ?").run(accountId);
+        /** @param {string} accountId @param {Array<{ref: number, folderKey: string}>} messages */
+        removeAppliedMailMessages(accountId, messages) {
+            const remove = db.prepare("DELETE FROM mail_messages WHERE account_id = ? AND ref = ? AND folder_key = ?");
+            for (const { ref, folderKey } of messages) remove.run(accountId, ref, folderKey);
+        },
+        /** @param {string} accountId @param {Array<{ref: number, folderKey: string, messageId: string}>} messages */
+        mailSourcesMatch(accountId, messages) {
+            const find = db.prepare("SELECT 1 FROM mail_messages WHERE account_id = ? AND ref = ? AND folder_key = ? AND message_id = ?");
+            return messages.every(({ ref, folderKey, messageId }) => Boolean(find.get(accountId, ref, folderKey, messageId)));
         },
         /** @param {string} accountId @returns {Promise<MailMessage[]>} */
         async listMailMessages(accountId) {
-            const rows = /** @type {Array<{ref: number, message_id: string, received_at: string, pattern: string | null, content: string, suggestion: string | null, status: string}>} */ (
-                db.prepare("SELECT ref, message_id, received_at, pattern, content, suggestion, status FROM mail_messages WHERE account_id = ? ORDER BY received_at DESC").all(accountId)
+            const rows = /** @type {Array<{ref: number, message_id: string, folder_key: string, received_at: string, pattern: string | null, content: string, suggestion: string | null, status: string}>} */ (
+                db.prepare("SELECT ref, message_id, folder_key, received_at, pattern, content, suggestion, status FROM mail_messages WHERE account_id = ? ORDER BY received_at DESC").all(accountId)
             );
             return Promise.all(rows.map(async (row) => ({
                 ref: row.ref,
                 messageId: row.message_id,
+                folderKey: row.folder_key,
                 receivedAt: row.received_at,
                 pattern: row.pattern,
                 status: /** @type {MailMessage["status"]} */ (row.status),
@@ -402,26 +450,28 @@ export function openStore(options = {}) {
                 suggestion: row.suggestion ? JSON.parse(await open(row.suggestion, `mail-suggestion:${accountId}:${row.message_id}`)) : null,
             })));
         },
-        /** @param {string} accountId @param {Array<{messageId: string, suggestion: Record<string, unknown>}>} suggestions */
+        /** @param {string} accountId @param {Array<{ref: number, folderKey: string, messageId: string, suggestion: Record<string, unknown>}>} suggestions */
         async saveMailSuggestions(accountId, suggestions) {
-            const sealed = await Promise.all(suggestions.map(async ({ messageId, suggestion }) => ({
-                messageId, suggestion: await seal(JSON.stringify(suggestion), `mail-suggestion:${accountId}:${messageId}`),
+            const sealed = await Promise.all(suggestions.map(async ({ ref, folderKey, messageId, suggestion }) => ({
+                ref, folderKey, suggestion: await seal(JSON.stringify(suggestion), `mail-suggestion:${accountId}:${messageId}`),
             })));
-            const update = db.prepare("UPDATE mail_messages SET suggestion = ?, status = CASE status WHEN 'kept' THEN 'kept' ELSE 'suggested' END WHERE account_id = ? AND message_id = ?");
+            const update = db.prepare("UPDATE mail_messages SET suggestion = ?, status = CASE status WHEN 'kept' THEN 'kept' ELSE 'suggested' END WHERE account_id = ? AND ref = ? AND folder_key = ?");
             db.exec("BEGIN IMMEDIATE");
             try {
-                for (const { messageId, suggestion } of sealed) update.run(suggestion, accountId, messageId);
+                let saved = 0;
+                for (const { ref, folderKey, suggestion } of sealed) saved += Number(update.run(suggestion, accountId, ref, folderKey).changes);
                 db.exec("COMMIT");
+                return saved;
             } catch (error) {
                 db.exec("ROLLBACK");
                 throw error;
             }
         },
-        /** @param {string} accountId @param {number[]} refs @param {"kept" | "suggested" | "new"} status */
-        setMailStatus(accountId, refs, status) {
+        /** @param {string} accountId @param {Array<{ref: number, folderKey: string}>} messages @param {"kept" | "suggested" | "new"} status */
+        setMailStatus(accountId, messages, status) {
             const update = db.prepare(`UPDATE mail_messages SET status = CASE WHEN ? = 'suggested' AND suggestion IS NULL THEN 'new' ELSE ? END
-                WHERE account_id = ? AND ref = ?`);
-            for (const ref of refs) update.run(status, status, accountId, ref);
+                WHERE account_id = ? AND ref = ? AND folder_key = ?`);
+            for (const { ref, folderKey } of messages) update.run(status, status, accountId, ref, folderKey);
         },
         /** @param {string} accountId @param {string} id @param {Record<string, unknown>} summary */
         async addMailOperation(accountId, id, summary) {

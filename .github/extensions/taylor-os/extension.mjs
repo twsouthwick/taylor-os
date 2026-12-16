@@ -17,11 +17,11 @@ function requireSession() {
 async function startInboxClassification(alias) {
     const active = workQueue.list().find((item) =>
         item.kind === "inbox-classify" &&
-        item.title === `Classify Inbox for ${alias}` &&
+        item.title === `Classify mail for ${alias}` &&
         (item.status === "queued" || item.status === "running"));
-    if (active) throw new Error(`Inbox classification is already running for ${alias}.`);
+    if (active) throw new Error(`Mail classification is already running for ${alias}.`);
     const workItemId = workQueue.start({
-        title: `Classify Inbox for ${alias}`,
+        title: `Classify mail for ${alias}`,
         kind: "inbox-classify",
         status: "queued",
         detail: "Waiting for a background agent",
@@ -50,7 +50,7 @@ async function startInboxClassification(alias) {
 const openCanvasTool = {
     name: "taylor_os_open_canvas",
     description:
-        "Open or focus Taylor OS at Dashboard, Accounts, a calendar view, or an Inbox review. The dashboard shows session activity and supports canceling eligible operations. " +
+        "Open or focus Taylor OS at Dashboard, Accounts, a calendar view, or a mail review. The dashboard shows session activity and supports canceling eligible operations. " +
         "Opening or switching views never applies or approves changes.",
     parameters: {
         type: "object",
@@ -122,7 +122,7 @@ const cancelWorkTool = {
 const startInboxClassificationTool = {
     name: "taylor_os_start_inbox_classification",
     description:
-        "Start Inbox classification for a connected Taylor OS mailbox using a background agent, leaving the foreground chat available. " +
+        "Start classification for included folders in a connected Taylor OS mailbox using a background agent, leaving the foreground chat available. " +
         "Opens the Dashboard to show progress. This saves suggestions only; it does not change mail.",
     parameters: {
         type: "object",

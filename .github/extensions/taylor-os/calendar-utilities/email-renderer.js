@@ -20,6 +20,9 @@ export function setupEmail({ byId, request, options, tabList }) {
     const mailbox = byId("email-mailbox");
     const syncButton = byId("email-sync");
     const syncStatus = byId("email-sync-status");
+    const scope = byId("email-folder-scope");
+    const folderOptions = byId("email-folder-options");
+    const saveFolders = byId("email-save-folders");
     const status = byId("email-status");
     const keepButton = byId("email-keep");
     const planButton = byId("email-plan");
@@ -31,6 +34,7 @@ export function setupEmail({ byId, request, options, tabList }) {
     let busy = false;
     let pollUntil = 0;
     let pollTimer = null;
+    let renderedScope = "";
 
     const tabs = {
         clean: { tab: byId("email-tab-clean"), panel: byId("email-clean") },
@@ -44,6 +48,7 @@ export function setupEmail({ byId, request, options, tabList }) {
 
     const alias = () => mailbox.value;
     const groupRefs = () => (review?.groups ?? []).flatMap(({ rows }) => rows.map(({ ref }) => ref));
+    const selectedFolders = () => [...folderOptions.querySelectorAll("input:checked")].map(({ value }) => value);
 
     async function run(action, feedback = status) {
         if (busy) return;
@@ -76,6 +81,10 @@ export function setupEmail({ byId, request, options, tabList }) {
         planButton.disabled = blocked;
         byId("email-apply").disabled = busy || !plan;
         syncButton.disabled = busy || !mailbox.value || Boolean(review?.sync.running);
+        folderOptions.disabled = busy;
+        const savedIds = new Set(review?.scope.folderIds ?? []);
+        const draftIds = selectedFolders();
+        saveFolders.disabled = busy || !review || (draftIds.length === savedIds.size && draftIds.every((id) => savedIds.has(id)));
         byId("email-classify").disabled = busy || !review?.pending;
         mailbox.disabled = busy || mailbox.options.length <= 1;
     }
@@ -88,10 +97,29 @@ export function setupEmail({ byId, request, options, tabList }) {
     function renderSync() {
         const { sync, total } = review;
         syncStatus.className = sync.error && !sync.running ? "error" : "muted";
-        syncStatus.textContent = sync.running ? `Syncing Inbox… ${plural(sync.progress?.received ?? 0, "message")} received so far.`
+        syncStatus.textContent = sync.running ? `Syncing included folders… ${plural(sync.progress?.received ?? 0, "message")} received so far.`
             : sync.error ? `Last sync failed: ${sync.error}`
-                : sync.syncedAt ? `${plural(total, "message")} in Inbox · synced ${since(sync.syncedAt)}`
+                : !review.scope.folderIds.length ? "No folders included."
+                : sync.syncedAt ? `${plural(total, "message")} in included folders · synced ${since(sync.syncedAt)}`
                     : "Not synced yet.";
+    }
+
+    function renderScope() {
+        const signature = JSON.stringify(review.scope);
+        scope.hidden = false;
+        if (signature === renderedScope) return;
+        renderedScope = signature;
+        folderOptions.replaceChildren(...review.scope.options.map(({ id, path }) => {
+            const label = element("label");
+            const box = element("input");
+            box.type = "checkbox";
+            box.value = id;
+            box.checked = review.scope.folderIds.includes(id);
+            const text = element("span");
+            text.append(box, document.createTextNode(` ${path}`));
+            label.append(text);
+            return label;
+        }));
     }
 
     function renderGroup(group) {
@@ -132,7 +160,7 @@ export function setupEmail({ byId, request, options, tabList }) {
                 selectionChanged();
             };
             boxes.push(box);
-            label.append(box, element("span", row.subject, row.unread ? "unread" : ""), element("span", `${row.sender} · ${date(row.receivedAt)}`, "muted"));
+            label.append(box, element("span", row.subject, row.unread ? "unread" : ""), element("span", `${row.sender} · ${row.folder} · ${date(row.receivedAt)}`, "muted"));
             item.append(label);
             if (row.preview) item.append(element("p", row.preview, "muted preview"));
             list.append(item);
@@ -153,12 +181,14 @@ export function setupEmail({ byId, request, options, tabList }) {
 
     function render() {
         renderSync();
+        renderScope();
         const refs = new Set(groupRefs());
         for (const ref of selected) if (!refs.has(ref)) selected.delete(ref);
         const suggested = refs.size;
         const synced = review.sync.syncedAt;
-        byId("email-overview").textContent = !synced ? (review.sync.running ? "Your Inbox is being copied to Taylor OS. Suggestions appear as soon as it finishes." : "")
-            : !review.total ? "Your Inbox is empty."
+        byId("email-overview").textContent = !review.scope.folderIds.length ? ""
+            : !synced ? (review.sync.running ? "The included folders are being copied to Taylor OS. Suggestions appear as soon as it finishes." : "")
+            : !review.total ? "The included folders are empty."
                 : suggested ? `${plural(suggested, "suggested change")} in ${plural(review.groups.length, "group")}. Nothing changes until you confirm.`
                     : "Nothing to clean up right now.";
         byId("email-pending").hidden = !review.pending;
@@ -171,7 +201,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         byId("email-left-alone-title").textContent = `Left alone · ${review.leftAloneCount.toLocaleString()}`;
         byId("email-left-alone-list").replaceChildren(...review.leftAlone.map((row) => {
             const item = element("li");
-            item.append(element("span", row.subject, row.unread ? "unread" : ""), element("span", ` — ${row.reason} · ${row.sender} · ${date(row.receivedAt)}`, "muted"));
+            item.append(element("span", row.subject, row.unread ? "unread" : ""), element("span", ` — ${row.reason} · ${row.sender} · ${row.folder} · ${date(row.receivedAt)}`, "muted"));
             if (row.kept) {
                 const undo = element("button", "Undo keep");
                 undo.type = "button";
@@ -203,7 +233,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         try {
             const polled = mailbox.value;
             const next = await request("email-review", { alias: polled });
-            if (polled !== mailbox.value) return;
+            if (polled !== mailbox.value || busy) return schedulePoll();
             const changed = JSON.stringify(next) !== JSON.stringify(review);
             review = next;
             if (!review.pending) pollUntil = 0;
@@ -292,6 +322,9 @@ export function setupEmail({ byId, request, options, tabList }) {
         hideConfirm();
         status.textContent = "";
         review = null;
+        scope.hidden = true;
+        scope.open = false;
+        renderedScope = "";
         if (!mailbox.value) {
             syncStatus.textContent = "";
             byId("email-groups").replaceChildren();
@@ -315,10 +348,18 @@ export function setupEmail({ byId, request, options, tabList }) {
         await request("email-sync", { alias: mailbox.value });
         await loadReview();
     });
+    folderOptions.onchange = updateActions;
+    saveFolders.onclick = () => void run(async () => {
+        await request("email-scope", { alias: alias(), folderIds: selectedFolders() });
+        hideConfirm();
+        selected.clear();
+        status.textContent = "Included folders saved.";
+        await loadReview();
+    });
     byId("email-classify").onclick = () => void run(async () => {
         const { workItemId } = await request("email-classify", { alias: alias() });
         pollUntil = Date.now() + 15 * 60 * 1000;
-        status.textContent = `Started background Inbox classification${workItemId ? ` (${workItemId})` : ""}. The foreground chat is available; suggestions appear here as they're saved. Nothing changes in your mailbox.`;
+        status.textContent = `Started background mail classification${workItemId ? ` (${workItemId})` : ""}. The foreground chat is available; suggestions appear here as they're saved. Nothing changes in your mailbox.`;
         schedulePoll();
     });
 
@@ -326,7 +367,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         const refs = [...selected];
         const { learned } = await request("email-keep", { alias: alias(), refs });
         selected.clear();
-        status.textContent = `Kept ${plural(refs.length, "message")} in your Inbox and out of suggestions.`
+        status.textContent = `Kept ${plural(refs.length, "message")} in place and out of suggestions.`
             + (learned.length ? ` Learned to leave alone: ${learned.join("; ")}.` : "");
         await loadReview();
     });
