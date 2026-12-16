@@ -30,9 +30,55 @@ const migrations = [
            OR (id = 'destination' AND label = 'Microsoft account (destination)'));
      DELETE FROM settings
        WHERE key = 'client-id' AND value = '12345678-0000-0000-0000-123456789abc';`,
+    `CREATE TABLE email_keep_observations (
+         account_id TEXT NOT NULL,
+         pattern TEXT NOT NULL,
+         message_key TEXT NOT NULL,
+         batch_id TEXT NOT NULL,
+         label TEXT NOT NULL,
+         PRIMARY KEY (account_id, pattern, message_key)
+     );`,
+    `CREATE TABLE mail_sync (
+         account_id TEXT PRIMARY KEY,
+         state TEXT NOT NULL
+     );
+     CREATE TABLE mail_messages (
+         ref INTEGER PRIMARY KEY AUTOINCREMENT,
+         account_id TEXT NOT NULL,
+         message_id TEXT NOT NULL,
+         received_at TEXT NOT NULL,
+         pattern TEXT,
+         content TEXT NOT NULL,
+         suggestion TEXT,
+         status TEXT NOT NULL DEFAULT 'new',
+         UNIQUE (account_id, message_id)
+     );
+     CREATE TABLE mail_operations (
+         id TEXT PRIMARY KEY,
+         account_id TEXT NOT NULL,
+         created_at TEXT NOT NULL,
+         summary TEXT NOT NULL
+     );
+     CREATE TABLE email_keep_observations_v2 (
+         account_id TEXT NOT NULL,
+         pattern TEXT NOT NULL,
+         message_key TEXT NOT NULL,
+         batch_id TEXT NOT NULL,
+         label TEXT NOT NULL,
+         PRIMARY KEY (account_id, pattern, batch_id, message_key)
+     );
+     INSERT INTO email_keep_observations_v2 (account_id, pattern, message_key, batch_id, label)
+         SELECT account_id, pattern, message_key, batch_id, label FROM email_keep_observations;
+     DROP TABLE email_keep_observations;
+     ALTER TABLE email_keep_observations_v2 RENAME TO email_keep_observations;`,
 ];
 
 /** @typedef {{id: string, label: string, clientId: string, authority: string}} StoredAccount */
+/** @typedef {{deltaLink: string | null, folders: Array<{path: string, id: string}>, syncedAt: string | null, error: string | null}} MailSyncState */
+/**
+ * @typedef {{ref: number, messageId: string, receivedAt: string, pattern: string | null,
+ * status: "new" | "suggested" | "kept", content: Record<string, any>, suggestion: Record<string, any> | null}} MailMessage
+ */
 
 /**
  * Opens the TaylorOS datastore. Refresh tokens are encrypted with AES-256-GCM using a key
@@ -152,6 +198,141 @@ export function openStore({
         /** @param {string} id */
         removeAccount(id) {
             db.prepare("DELETE FROM accounts WHERE id = ?").run(id);
+        },
+        /** @param {string} accountId @returns {Set<string>} */
+        learnedEmailPatterns(accountId) {
+            const rows = /** @type {Array<{pattern: string}>} */ (db.prepare(`
+                SELECT pattern FROM email_keep_observations WHERE account_id = ?
+                GROUP BY pattern HAVING COUNT(DISTINCT batch_id) >= 2
+            `).all(accountId));
+            return new Set(rows.map(({ pattern }) => pattern));
+        },
+        /** @param {string} accountId @param {string} pattern @param {string} batchId @param {string[]} messageKeys @param {string} label */
+        async recordEmailKeeps(accountId, pattern, batchId, messageKeys, label) {
+            const sealed = await seal(label, `email-keep:${accountId}:${pattern}`);
+            const insert = db.prepare(`
+                INSERT INTO email_keep_observations (account_id, pattern, batch_id, message_key, label)
+                VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+            `);
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                for (const key of messageKeys) insert.run(accountId, pattern, batchId, key, sealed);
+                db.exec("COMMIT");
+            } catch (error) {
+                db.exec("ROLLBACK");
+                throw error;
+            }
+        },
+        /** @param {string} accountId */
+        async listEmailPreferences(accountId) {
+            const rows = /** @type {Array<{pattern: string, label: string, batches: number}>} */ (db.prepare(`
+                SELECT pattern, MIN(label) AS label, COUNT(DISTINCT batch_id) AS batches
+                FROM email_keep_observations WHERE account_id = ? GROUP BY pattern ORDER BY batches DESC, pattern
+            `).all(accountId));
+            return Promise.all(rows.map(async ({ pattern, label, batches }) => ({
+                pattern, batches, label: await open(label, `email-keep:${accountId}:${pattern}`),
+            })));
+        },
+        /** @param {string} accountId @param {string} pattern */
+        forgetEmailPreference(accountId, pattern) {
+            db.prepare("DELETE FROM email_keep_observations WHERE account_id = ? AND pattern = ?").run(accountId, pattern);
+        },
+        /** Sync state (delta link and folder map) for one mailbox's Inbox mirror. @param {string} accountId */
+        async getMailSync(accountId) {
+            const row = /** @type {{state: string} | undefined} */ (db.prepare("SELECT state FROM mail_sync WHERE account_id = ?").get(accountId));
+            return row ? /** @type {MailSyncState} */ (JSON.parse(await open(row.state, `mail-sync:${accountId}`))) : null;
+        },
+        /** @param {string} accountId @param {MailSyncState} state */
+        async saveMailSync(accountId, state) {
+            const sealed = await seal(JSON.stringify(state), `mail-sync:${accountId}`);
+            db.prepare("INSERT INTO mail_sync (account_id, state) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET state = excluded.state")
+                .run(accountId, sealed);
+        },
+        /** @returns {string[]} */
+        mailSyncAccounts() {
+            return /** @type {Array<{account_id: string}>} */ (db.prepare("SELECT account_id FROM mail_sync").all()).map(({ account_id }) => account_id);
+        },
+        /**
+         * Inserts or refreshes Inbox messages and drops ones that left the Inbox, in one transaction.
+         * Refreshing a message keeps its suggestion and status.
+         * @param {string} accountId
+         * @param {Array<{messageId: string, receivedAt: string, pattern: string | null, content: Record<string, unknown>}>} upserts
+         * @param {string[]} removals
+         */
+        async writeMailMessages(accountId, upserts, removals = []) {
+            const sealed = await Promise.all(upserts.map(async (message) => ({
+                ...message, content: await seal(JSON.stringify(message.content), `mail:${accountId}:${message.messageId}`),
+            })));
+            const upsert = db.prepare(`
+                INSERT INTO mail_messages (account_id, message_id, received_at, pattern, content) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(account_id, message_id) DO UPDATE SET
+                    received_at = excluded.received_at, pattern = excluded.pattern, content = excluded.content
+            `);
+            const remove = db.prepare("DELETE FROM mail_messages WHERE account_id = ? AND message_id = ?");
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                for (const { messageId, receivedAt, pattern, content } of sealed) upsert.run(accountId, messageId, receivedAt, pattern, content);
+                for (const messageId of removals) remove.run(accountId, messageId);
+                db.exec("COMMIT");
+            } catch (error) {
+                db.exec("ROLLBACK");
+                throw error;
+            }
+        },
+        /** @param {string} accountId */
+        clearMailMessages(accountId) {
+            db.prepare("DELETE FROM mail_messages WHERE account_id = ?").run(accountId);
+        },
+        /** @param {string} accountId @returns {Promise<MailMessage[]>} */
+        async listMailMessages(accountId) {
+            const rows = /** @type {Array<{ref: number, message_id: string, received_at: string, pattern: string | null, content: string, suggestion: string | null, status: string}>} */ (
+                db.prepare("SELECT ref, message_id, received_at, pattern, content, suggestion, status FROM mail_messages WHERE account_id = ? ORDER BY received_at DESC").all(accountId)
+            );
+            return Promise.all(rows.map(async (row) => ({
+                ref: row.ref,
+                messageId: row.message_id,
+                receivedAt: row.received_at,
+                pattern: row.pattern,
+                status: /** @type {MailMessage["status"]} */ (row.status),
+                content: JSON.parse(await open(row.content, `mail:${accountId}:${row.message_id}`)),
+                suggestion: row.suggestion ? JSON.parse(await open(row.suggestion, `mail-suggestion:${accountId}:${row.message_id}`)) : null,
+            })));
+        },
+        /** @param {string} accountId @param {Array<{messageId: string, suggestion: Record<string, unknown>}>} suggestions */
+        async saveMailSuggestions(accountId, suggestions) {
+            const sealed = await Promise.all(suggestions.map(async ({ messageId, suggestion }) => ({
+                messageId, suggestion: await seal(JSON.stringify(suggestion), `mail-suggestion:${accountId}:${messageId}`),
+            })));
+            const update = db.prepare("UPDATE mail_messages SET suggestion = ?, status = CASE status WHEN 'kept' THEN 'kept' ELSE 'suggested' END WHERE account_id = ? AND message_id = ?");
+            db.exec("BEGIN IMMEDIATE");
+            try {
+                for (const { messageId, suggestion } of sealed) update.run(suggestion, accountId, messageId);
+                db.exec("COMMIT");
+            } catch (error) {
+                db.exec("ROLLBACK");
+                throw error;
+            }
+        },
+        /** @param {string} accountId @param {number[]} refs @param {"kept" | "suggested" | "new"} status */
+        setMailStatus(accountId, refs, status) {
+            const update = db.prepare(`UPDATE mail_messages SET status = CASE WHEN ? = 'suggested' AND suggestion IS NULL THEN 'new' ELSE ? END
+                WHERE account_id = ? AND ref = ?`);
+            for (const ref of refs) update.run(status, status, accountId, ref);
+        },
+        /** @param {string} accountId @param {string} id @param {Record<string, unknown>} summary */
+        async addMailOperation(accountId, id, summary) {
+            const createdAt = new Date().toISOString();
+            db.prepare("INSERT INTO mail_operations (id, account_id, created_at, summary) VALUES (?, ?, ?, ?)")
+                .run(id, accountId, createdAt, await seal(JSON.stringify(summary), `mail-operation:${accountId}:${id}`));
+        },
+        /** @param {string} accountId @param {number} [limit] */
+        async listMailOperations(accountId, limit = 10) {
+            const rows = /** @type {Array<{id: string, created_at: string, summary: string}>} */ (
+                db.prepare("SELECT id, created_at, summary FROM mail_operations WHERE account_id = ? ORDER BY created_at DESC LIMIT ?").all(accountId, limit)
+            );
+            return Promise.all(rows.map(async ({ id, created_at, summary }) => ({
+                id, createdAt: created_at, ...JSON.parse(await open(summary, `mail-operation:${accountId}:${id}`)),
+            })));
         },
         close() {
             db.close();

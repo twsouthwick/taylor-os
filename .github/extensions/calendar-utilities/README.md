@@ -1,11 +1,14 @@
-# Utilities canvas
+# Taylor OS canvas
 
-Open **Utilities** in Copilot. The top-level tabs group utilities by area, so new areas can be added as more tabs:
+Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
 - **Calendar**
   - **Import events** copies events from a source calendar into a destination calendar.
   - **Clear calendar** deletes events from one calendar between two dates.
-- **Accounts** connects and removes the Microsoft accounts every utility uses.
+- **Email**
+  - **Clean & organize** groups similar Inbox mail from a local copy and applies the changes you confirm.
+  - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
+- **Accounts** connects and removes Microsoft accounts for calendar operations. Email uses the mail extension's own mailbox registration.
 
 Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
@@ -20,6 +23,25 @@ Utilities use the shared TaylorOS SQLite database at `%LOCALAPPDATA%\TaylorOS\ta
 Each account's refresh token is encrypted with AES-256-GCM; the key is stored in the same database, protected with Windows DPAPI for the current user. Access tokens stay in memory and are refreshed when they expire. **Remove** deletes the account and its token from the current database. If Microsoft rejects a saved token, connect the account again to replace the token.
 
 Schema changes are numbered migrations in `store.mjs` and are applied in order using SQLite's `user_version`. Add new tables by appending a migration rather than editing existing ones.
+
+## Email
+
+Pick a registered personal mailbox (add one in Copilot chat with `/mailbox add <alias>`). The first time, Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync, then keeps it current in the background every 10 minutes while Copilot is running, or when you choose **Sync now**. Only messages currently in the Inbox are stored. Anything moved or deleted, from the canvas or in Outlook, is removed from the database. Each message's headers, preview, and text body are encrypted with the same DPAPI-protected key as account tokens. **Try a sample** shows the layout without a mailbox.
+
+### Clean & organize
+
+Suggestions come from two sources:
+
+- **Cleanup rules** from the mail extension (for example, expired delivery notices and verification codes) apply instantly during sync.
+- **Ask Copilot to classify** sends a request to chat. Copilot reads unclassified messages with `taylor_os_mail_pending` and saves suggestions with `taylor_os_mail_suggest`. These tools only store suggestions; they never change the mailbox.
+
+Similar messages (same sender, subject with numbers treated as `#`) are grouped. Moves to different folders and deletions stay separate. Flagged, high-importance, protected, security, attention-needed, kept, and learned mail appears under **Left alone** and is never selectable.
+
+Select whole groups or single messages, then choose **Review changes** to see exact counts per folder and deletions. Nothing changes until you choose **Apply**. Deleted mail goes to Deleted Items. **Keep selected** leaves messages in the Inbox and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
+
+### Learning
+
+Suggested messages you saw but didn't select when applying changes count as skips, as do messages you keep. When similar mail is skipped in two separate reviews, Taylor OS learns to leave it alone. **Learned** lists patterns that are active or still learning, and lets you forget one without touching your mail. Learning is per mailbox and stores pattern hashes, message hashes, and an encrypted sender/subject-pattern label.
 ## Import events
 
 **Preview copy** reads the source and the destination; **Apply changes** writes to the selected destination only. Each import reads up to 500 source event occurrences and copies them as standalone appointments. It preserves titles, times, all-day dates, location names, visibility, and availability, but does not copy descriptions, invite attendees, or recreate attachments or reminders.

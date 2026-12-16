@@ -1,3 +1,5 @@
+import { setupEmail } from "./email-renderer.js";
+
 const byId = (id) => document.getElementById(id);
 const clientId = byId("client-id");
 const clientSettings = byId("client-settings");
@@ -38,7 +40,7 @@ async function request(path, body) {
         body: JSON.stringify(body),
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || `Calendar request failed (HTTP ${response.status}).`);
+    if (!response.ok) throw new Error(result.error || `Request failed (HTTP ${response.status}).`);
     return result;
 }
 
@@ -142,10 +144,12 @@ function tabList(entries, onSelect) {
 }
 const areas = {
     calendar: { tab: byId("area-calendar"), panel: byId("calendar") },
+    email: { tab: byId("area-email"), panel: byId("email") },
     accounts: { tab: byId("area-accounts"), panel: byId("accounts-area") },
 };
-const selectArea = tabList([areas.calendar, areas.accounts], invalidateReview);
+const selectArea = tabList([areas.calendar, areas.email, areas.accounts], invalidateReview);
 tabList(utilities, invalidateReview);
+setupEmail({ byId, request, options, tabList });
 byId("go-accounts").onclick = () => selectArea(areas.accounts);
 async function pollSignIn(reset) {
     const state = await request("state");
@@ -298,5 +302,5 @@ void run(async () => {
     editingClientId = !savedClientId;
     if (editingClientId) clientId.value = settings.suggestedClientId;
 }).then(() => {
-    if (!connected.length) selectArea(areas.accounts);
+    if (!connected.length && areas.calendar.tab.getAttribute("aria-selected") === "true") selectArea(areas.accounts);
 });

@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { requestAnyAccountDeviceCode, waitForDeviceToken, postForm } from "../personal-mail/device-auth.mjs";
 import { loadConfig } from "../personal-mail/storage.mjs";
 import { calendars, createEvent, deleteEvent, graph, previewClear, previewCopy, summary, updateEvent } from "./calendar.mjs";
+import { classifyPrompt, createMail } from "./mail.mjs";
 
 const scopes = ["offline_access", "User.Read", "Calendars.ReadWrite"];
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -24,13 +25,13 @@ function message(error) {
     return error instanceof Error ? error.message : "The calendar operation failed.";
 }
 
-/** @param {import("node:http").IncomingMessage} req */
-async function readInput(req) {
+/** @param {import("node:http").IncomingMessage} req @param {number} [limit] */
+async function readInput(req, limit = maxRequestBytes) {
     const chunks = [];
     let size = 0;
     for await (const chunk of req) {
         size += chunk.length;
-        if (size > maxRequestBytes) throw new Error("The calendar request is too large.");
+        if (size > limit) throw new Error("The request is too large.");
         chunks.push(chunk);
     }
     const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -38,12 +39,19 @@ async function readInput(req) {
     return input;
 }
 
-/** @param {{store: import("./store.mjs").Store}} options */
-export async function startServer({ store }) {
-    const [html, script] = await Promise.all([
-        readFile(new URL("./index.html", import.meta.url)),
-        readFile(new URL("./renderer.js", import.meta.url)),
-    ]);
+/**
+ * @param {{store: import("./store.mjs").Store, mail?: import("./mail.mjs").Mail, sendToChat?: (prompt: string) => Promise<void>}} options
+ */
+export async function startServer({
+    store,
+    mail = createMail({ store }),
+    sendToChat = async () => { throw new Error("Copilot chat is not available to this canvas."); },
+}) {
+    const assets = new Map(await Promise.all(
+        ["index.html", "renderer.js", "email-renderer.js"].map(async (name) => /** @type {const} */ ([
+            name === "index.html" ? "" : name, await readFile(new URL(name, import.meta.url)),
+        ])),
+    ));
     const key = randomBytes(24).toString("base64url");
     const root = `/${key}/`;
     const lifetime = new AbortController();
@@ -146,9 +154,10 @@ export async function startServer({ store }) {
             return;
         }
         const path = req.url.slice(root.length);
-        if (req.method === "GET" && (path === "" || path === "renderer.js")) {
+        const asset = assets.get(path);
+        if (req.method === "GET" && asset) {
             res.writeHead(200, { "Content-Type": path ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8" })
-                .end(path ? script : html);
+                .end(asset);
             return;
         }
 
@@ -171,6 +180,11 @@ export async function startServer({ store }) {
                 }
                 return;
             }
+            if (req.method === "GET" && path === "email-mailboxes") {
+                const accounts = await mail.mailboxes();
+                json({ mailboxes: accounts.map(({ alias, address }) => ({ id: alias, label: address ? `${alias} (${address})` : alias })) });
+                return;
+            }
             if (req.method !== "POST" || req.headers.origin !== origin || req.headers["content-type"] !== "application/json") {
                 res.writeHead(403).end();
                 return;
@@ -178,6 +192,35 @@ export async function startServer({ store }) {
             if (path === "cancel") {
                 signIn?.abort();
                 json({});
+                return;
+            }
+            if (path.startsWith("email-")) {
+                const input = await readInput(req, 512 * 1024);
+                if (path === "email-review") json(await mail.review(input.alias));
+                else if (path === "email-sync") json(await mail.sync(input.alias));
+                else if (path === "email-keep") json(await mail.keep(input.alias, input.refs));
+                else if (path === "email-unkeep") json(await mail.unkeep(input.alias, input.refs));
+                else if (path === "email-plan") json(await mail.plan(input.alias, input.refs, input.reviewed));
+                else if (path === "email-apply") json(await mail.apply(input.planId));
+                else if (path === "email-activity") json(await mail.activity(input.alias));
+                else if (path === "email-classify") {
+                    const account = (await mail.mailboxes()).find(({ alias }) => alias === input.alias);
+                    if (!account) throw new Error("Choose a registered personal mailbox.");
+                    await sendToChat(classifyPrompt(account.alias));
+                    json({});
+                } else if (path === "email-preferences" || path === "email-forget") {
+                    const account = (await mail.mailboxes()).find(({ alias }) => alias === input.alias);
+                    if (!account) throw new Error("Choose a registered personal mailbox.");
+                    if (path === "email-forget") {
+                        if (typeof input.pattern !== "string" || !/^[a-f0-9]{64}$/.test(input.pattern)) {
+                            throw new Error("Choose a saved email preference to forget.");
+                        }
+                        store.forgetEmailPreference(account.id, input.pattern);
+                    }
+                    json({ preferences: await store.listEmailPreferences(account.id) });
+                } else {
+                    res.writeHead(404).end();
+                }
                 return;
             }
             if (busy || signIn) {
