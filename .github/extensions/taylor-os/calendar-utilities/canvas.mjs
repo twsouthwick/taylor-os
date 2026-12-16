@@ -83,6 +83,7 @@ export function createInboxClassificationWorkflow(workQueue, getMail = () => ser
                 const snapshot = await mail.inboxAnalysisSnapshot(alias);
                 if (!inbox.seed(workItemId, snapshot)) return;
                 identity = snapshot;
+                ctx.log(`Queued ${snapshot.messageIds.length} pending email(s) for analysis.`);
             }
             ctx.phase("Classify and save suggestions");
             for (let offset = 0; offset < chunkSize; offset += concurrency) {
@@ -124,6 +125,7 @@ export function createInboxClassificationWorkflow(workQueue, getMail = () => ser
                 const { queued, running, completed, skipped, failed } = inbox.counts(workItemId);
                 const finished = completed + skipped + failed;
                 if (!inbox.active(workItemId)) return;
+                ctx.log(`${completed} saved, ${skipped} skipped, ${failed} failed, ${queued + running} pending.`);
                 workQueue.update(workItemId, {
                     progress: Math.min(99, Math.floor(finished / (finished + queued + running) * 100)),
                     detail: `${completed} saved, ${skipped} skipped, ${failed} failed, ${queued + running} pending`,
@@ -276,6 +278,23 @@ export function createTaylorOsCanvas({
                 const entry = await servers.get(instanceId);
                 if (!entry) throw new CanvasError("calendar_unavailable", "The Taylor OS canvas is closed.");
                 return entry.workItems();
+            },
+        }, {
+            name: "work_log",
+            description: "Read the copied progress log of a Taylor OS job from any session. Read-only.",
+            inputSchema: {
+                type: "object",
+                properties: { workItemId: { type: "string" }, afterSeq: { type: "integer" } },
+                required: ["workItemId"],
+                additionalProperties: false,
+            },
+            handler: async ({ instanceId, input }) => {
+                const entry = await servers.get(instanceId);
+                if (!entry) throw new CanvasError("calendar_unavailable", "The Taylor OS canvas is closed.");
+                const workItemId = stringInput(input, "workItemId");
+                if (!workItemId) throw new CanvasError("canvas_input_invalid", "Choose a Taylor OS work item.");
+                const afterSeq = input && typeof input === "object" && "afterSeq" in input && typeof input.afterSeq === "number" ? input.afterSeq : undefined;
+                return entry.workLog(workItemId, afterSeq);
             },
         }, {
             name: "cancel_work",

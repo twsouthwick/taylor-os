@@ -285,6 +285,13 @@ export async function startServer({
                 json(result);
                 return;
             }
+            if (path === "work-log") {
+                const input = await readInput(req);
+                if (typeof input.workItemId !== "string" || !input.workItemId) throw new Error("Choose a Taylor OS job.");
+                const afterSeq = typeof input.afterSeq === "number" ? input.afterSeq : undefined;
+                json({ lines: workQueue?.logs(input.workItemId, { afterSeq }) ?? [] });
+                return;
+            }
             if (path === "work-cancel") {
                 const input = await readInput(req);
                 if (typeof input.workItemId !== "string" || !input.workItemId) throw new Error("Choose a Taylor OS job to cancel.");
@@ -602,6 +609,7 @@ export async function startServer({
         status: () => ({ connectedAccounts: calendarAccounts.list().length, busy: busy || Boolean(signIn) }),
         workItems: () => workQueue?.list() ?? [],
         cancelWork: (/** @type {string} */ id) => workQueue?.cancel(id) ?? false,
+        workLog: (/** @type {string} */ id, /** @type {number | undefined} */ afterSeq) => workQueue?.logs(id, { afterSeq }) ?? [],
         /** @param {string} nextView */
         showView(nextView) {
             if (!canvasViews.includes(nextView)) {

@@ -2,6 +2,7 @@ import { joinSession } from "@microsoft/copilot-sdk/extension";
 import { canvasTools, canvasViews, createInboxClassificationWorkflow, createTaylorOsCanvas } from "./calendar-utilities/canvas.mjs";
 import { createMailCommands, mailTools, mailWorkflows } from "./personal-mail/mail-tools.mjs";
 import { createWorkQueue } from "./work-queue.mjs";
+import { mirrorWorkflowLog } from "./workflow-log.mjs";
 import { configuredStorePath } from "./calendar-utilities/store.mjs";
 
 /** @type {Awaited<ReturnType<typeof joinSession>> | undefined} */
@@ -60,7 +61,19 @@ async function launchInboxClassification(alias, workItemId) {
                     return;
                 }
                 workQueue.update(workItemId, { runId });
-                const { status } = await workflow.waitForRun(runId);
+                const log = mirrorWorkflowLog({
+                    workflow, workQueue, runId, workItemId,
+                    onError: (error) => requireSession().log(
+                        `Could not copy the Inbox classification log: ${error instanceof Error ? error.message : String(error)}`,
+                        { level: "warning" },
+                    ),
+                });
+                let status;
+                try {
+                    ({ status } = await workflow.waitForRun(runId));
+                } finally {
+                    await log.finish();
+                }
                 runId = "";
                 if (workQueue.cancellationRequested(workItemId)) {
                     stop();
@@ -90,7 +103,7 @@ async function launchInboxClassification(alias, workItemId) {
                 status: "failed",
                 detail: `Inbox analysis could not continue: ${error instanceof Error ? error.message : String(error)}`,
             });
-        });
+        }).finally(() => workQueue.compactLog(workItemId));
         return { workItemId, runId: first.runId, status: "started" };
     } catch (error) {
         if (workQueue.cancellationRequested(workItemId)) {
@@ -225,3 +238,4 @@ session = await joinSession({
     },
     workflows: [...mailWorkflows, inboxClassificationWorkflow],
 });
+if (session.sessionId) workQueue.setSessionId(session.sessionId);

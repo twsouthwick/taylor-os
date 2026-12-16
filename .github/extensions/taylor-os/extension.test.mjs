@@ -25,6 +25,7 @@ const mockSdk = `data:text/javascript,${encodeURIComponent(`
         const calls = Reflect.get(globalThis, Symbol.for("taylor-os.test.canvas-calls")) ?? [];
         Reflect.set(globalThis, Symbol.for("taylor-os.test.canvas-calls"), calls);
         return {
+            sessionId: "test-session-id",
             log: async (message) => Reflect.set(globalThis, Symbol.for("taylor-os.test.log"), message),
             workflow: {
                 start: async (workflow, options) => ({
@@ -35,6 +36,8 @@ const mockSdk = `data:text/javascript,${encodeURIComponent(`
                 }),
                 cancel: async () => ({ status: "cancelled" }),
                 waitForRun: () => new Promise(() => {}),
+                getRunProgress: async () => ({ records: [], oldestSeq: null, newestSeq: null, hasMoreOlder: false, hasMoreNewer: false, revision: 0 }),
+                getRunDetail: async () => ({ canResume: false }),
             },
             rpc: { canvas: {
                 open: async (args) => {
@@ -254,7 +257,7 @@ test("Inbox recovery checkpoints each email before its peers finish and fences a
     assert.ok("run" in workflow && typeof workflow.run === "function");
     const context = {
         args: { alias: account.alias, workItemId }, signal: new AbortController().signal, agents: { classifier: "test-classifier" },
-        phase: () => {}, parallel: (/** @type {Array<() => Promise<boolean>>} */ jobs) => Promise.all(jobs.map((job) => job())),
+        phase: () => {}, log: () => {}, parallel: (/** @type {Array<() => Promise<boolean>>} */ jobs) => Promise.all(jobs.map((job) => job())),
     };
     const gated = Promise.withResolvers();
     const result = workflow.run({
@@ -362,7 +365,7 @@ test("Inbox workflow drains more than 500 email jobs across bounded attempts wit
         attempts++;
         const before = analyzed.size;
         await workflow.run({
-            args: { alias: "home", workItemId }, signal: new AbortController().signal, agents: { classifier: "test-classifier" }, phase: () => {},
+            args: { alias: "home", workItemId }, signal: new AbortController().signal, agents: { classifier: "test-classifier" }, phase: () => {}, log: () => {},
             parallel: (/** @type {Array<() => Promise<boolean>>} */ jobs) => Promise.all(jobs.map((job) => job())),
             agent: async (/** @type {string} */ prompt) => {
                 const { ref } = JSON.parse(prompt.split("\n").find((line) => line.startsWith("Message: "))?.slice(9) ?? "");
