@@ -22,7 +22,7 @@ On **Accounts**, use the client ID of a Microsoft Entra public-client app with d
 
 The app registration must support the account types you connect. Sign-in starts on the `/common` endpoint and retries on `/consumers` when the app accepts only personal Microsoft accounts. Accounts aren't assigned import roles when you connect them; choose which accounts to copy from and to in **Import events** on the **Calendar** tab.
 
-Regular checkouts use the shared TaylorOS SQLite database at `%LOCALAPPDATA%\TaylorOS\tayos.db` (Node's built-in `node:sqlite`). When the shared database is first created, existing settings and account records are copied from the old `calendar-utilities\utilities.db` if present; the old file is left intact and no longer used.
+Regular checkouts use the shared TaylorOS SQLite database at `%LOCALAPPDATA%\TaylorOS\tayos.db` (Node's built-in `node:sqlite`). When the shared database is first created, existing settings and account records are copied from the old `calendar-utilities\utilities.db` if present; the old file is left intact and no longer used. The migration discards default connections and the saved client ID from the retired calendar prototype. Reconnect those accounts with your own app registration.
 
 Each account's refresh token is encrypted with AES-256-GCM; the key is stored in the same database, protected with Windows DPAPI for the current user. Access tokens stay in memory and are refreshed when they expire. **Remove** deletes the account and its token from the current database. Removing or reconnecting an account invalidates its outstanding Calendar previews, including in other open panels. If Microsoft rejects a saved token, connect the account again to replace the token.
 

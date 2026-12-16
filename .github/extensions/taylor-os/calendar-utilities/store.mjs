@@ -9,6 +9,8 @@ import { settleInboxJob } from "../inbox-jobs.mjs";
 
 const extensionCheckout = fileURLToPath(new URL("../../../../", import.meta.url));
 const stateDirectory = () => resolve(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"), "TaylorOS");
+const retiredClientFingerprint = "149bad5dcb53163262ecce7211f1ec607a2d0b2c6aa21e7f66f4be6976165404";
+const retiredClientPlaceholder = "00000000-0000-0000-0000-000000000000";
 export const clientIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** @param {string} checkoutPath @param {string} stateDirectory */
@@ -75,11 +77,11 @@ const migrations = [
          updated_at TEXT NOT NULL
      );`,
     `DELETE FROM accounts
-       WHERE client_id = '00000000-0000-0000-0000-000000000000'
+       WHERE is_retired_calendar_client(client_id)
          AND ((id = 'source' AND label = 'Microsoft account (source)')
            OR (id = 'destination' AND label = 'Microsoft account (destination)'));
      DELETE FROM settings
-       WHERE key = 'client-id' AND value = '00000000-0000-0000-0000-000000000000';`,
+       WHERE key = 'client-id' AND is_retired_calendar_client(value);`,
     `CREATE TABLE email_keep_observations (
          account_id TEXT NOT NULL,
          pattern TEXT NOT NULL,
@@ -172,6 +174,10 @@ export function openStore(options = {}) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     const db = new DatabaseSync(path);
     try {
+        // Match the old registration without embedding its ID in the migration.
+        db.function("is_retired_calendar_client", { deterministic: true }, value =>
+            Number(typeof value === "string" && (value === retiredClientPlaceholder ||
+                createHash("sha256").update(value).digest("hex") === retiredClientFingerprint)));
         db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
         db.exec("BEGIN IMMEDIATE");
         let attachedLegacy = false;

@@ -23,7 +23,7 @@ const testStore = (options) => openStore({
     unprotectKey: async (value) => value.slice(2),
 });
 
-const clientId = "00000000-0000-0000-0000-000000000000";
+const clientId = "12345678-0000-4000-8000-123456789abc";
 const newClientId = "87654321-0000-0000-0000-123456789abc";
 
 test("agenda follows Outlook pages, replaces changed events, and keeps the last complete snapshot on failure", async (t) => {
@@ -1071,17 +1071,20 @@ test("tayos.db migrates saved accounts, credentials, and settings only once", as
     const path = join(dir, "tayos.db");
     const legacy = testStore({ path: legacyPath });
     const account = { id: "a", label: "A", clientId: newClientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" };
+    const retiredClientId = "00000000-0000-0000-0000-000000000000";
+    const customAccount = { ...account, id: "custom", label: "Custom calendar", clientId: retiredClientId };
     try {
-        legacy.setSetting("client-id", clientId);
+        legacy.setSetting("client-id", retiredClientId);
         await legacy.saveAccount({ ...account, refreshToken: "legacy-token" });
+        await legacy.saveAccount({ ...customAccount, refreshToken: "custom-token" });
         for (const id of ["source", "destination"]) {
-            await legacy.saveAccount({ ...account, id, label: `Microsoft account (${id})`, clientId, refreshToken: "test-token" });
+            await legacy.saveAccount({ ...account, id, label: `Microsoft account (${id})`, clientId: retiredClientId, refreshToken: "test-token" });
         }
 
         const migrated = testStore({ path, legacyPath });
         try {
             assert.equal(migrated.getSetting("client-id"), null);
-            assert.deepEqual(migrated.listAccounts(), [account]);
+            assert.deepEqual(migrated.listAccounts(), [account, customAccount]);
             assert.equal(await migrated.loadRefreshToken(account.id), "legacy-token");
             migrated.setSetting("client-id", newClientId);
             migrated.removeAccount(account.id);
@@ -1092,9 +1095,9 @@ test("tayos.db migrates saved accounts, credentials, and settings only once", as
         const reopened = testStore({ path, legacyPath });
         try {
             assert.equal(reopened.getSetting("client-id"), newClientId);
-            assert.deepEqual(reopened.listAccounts(), []);
-            assert.equal(legacy.getSetting("client-id"), clientId);
-            assert.deepEqual(legacy.listAccounts().map(({ id }) => id).sort(), ["a", "destination", "source"]);
+            assert.deepEqual(reopened.listAccounts(), [customAccount]);
+            assert.equal(legacy.getSetting("client-id"), retiredClientId);
+            assert.deepEqual(legacy.listAccounts().map(({ id }) => id).sort(), ["a", "custom", "destination", "source"]);
         } finally {
             reopened.close();
         }
