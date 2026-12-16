@@ -99,7 +99,7 @@ test("one Taylor OS registration exposes the canvas, Inbox tools, and approval-b
     assert.equal(registration.factories, undefined);
     const toolNames = new Set(registration.tools.definitions.map(({ name }) => name));
     assert.equal(toolNames.size, registration.tools.definitions.length);
-    for (const name of ["taylor_os_open_canvas", "taylor_os_work_queue", "taylor_os_cancel_work", "taylor_os_start_inbox_classification", "mailbox_select", "taylor_os_update", "taylor_os_mail_pending", "taylor_os_mail_suggest", "taylor_os_agenda", "taylor_os_find_free_time", "taylor_os_mail_attention"]) {
+    for (const name of ["taylor_os_open_canvas", "taylor_os_work_queue", "taylor_os_cancel_work", "taylor_os_start_inbox_classification", "mailbox_select", "taylor_os_update", "taylor_os_mail_pending", "taylor_os_mail_suggest", "taylor_os_mail_rules", "taylor_os_agenda", "taylor_os_find_free_time", "taylor_os_mail_attention"]) {
         assert.ok(toolNames.has(name));
     }
     for (const name of ["mailbox_add", "mailbox_configure", "mailbox_remove", "taylor_os_mail_sync"]) {
@@ -265,7 +265,7 @@ test("Inbox recovery checkpoints each email before its peers finish and fences a
         agent: async (/** @type {string} */ prompt) => {
             const message = JSON.parse(prompt.split("\n").find((line) => line.startsWith("Message: "))?.slice(9) ?? "");
             if (message.subject === "second") await gated.promise;
-            return { ref: message.ref, action: "Keep", rationale: "Original worker" };
+            return { ref: message.ref, action: "Keep", rationale: "Original worker", group: "Inbox" };
         },
     });
     try {
@@ -288,7 +288,7 @@ test("Inbox recovery checkpoints each email before its peers finish and fences a
         assert.equal(viewer.inbox.counts(workItemId).running, 1);
         assert.equal((await mail.pending(account.alias, 10)).remaining, 1);
         assert.equal(await mail.saveInboxAnalysis(claim, message, [], {
-            ref: message.input.ref, action: "Keep", rationale: "Recovered worker",
+            ref: message.input.ref, action: "Keep", rationale: "Recovered worker", group: "Personal",
         }), "saved");
     } finally {
         gated.resolve(undefined);
@@ -371,7 +371,7 @@ test("Inbox workflow drains more than 500 email jobs across bounded attempts wit
                 const { ref } = JSON.parse(prompt.split("\n").find((line) => line.startsWith("Message: "))?.slice(9) ?? "");
                 assert.ok(!analyzed.has(ref), `duplicate analysis: ${ref}`);
                 analyzed.add(ref);
-                return { ref, action: ref === 1 ? "invalid" : "Keep", rationale: "Review" };
+                return { ref, action: ref === 1 ? "invalid" : "Keep", rationale: "Review", group: "Inbox" };
             },
         });
         assert.ok(analyzed.size > before && analyzed.size - before <= 24);

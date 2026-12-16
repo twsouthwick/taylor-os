@@ -341,6 +341,9 @@ export async function startServer({
                     json(result);
                 }
                 else if (path === "email-activity") json(await mail.activity(input.alias));
+                else if (path === "email-rules") json(await mail.listRules(input.alias));
+                else if (path === "email-rule-add") json(await mail.addRule(input.alias, input));
+                else if (path === "email-rule-remove") json(await mail.removeRule(input.alias, input.ruleId));
                 else if (path === "email-classify") {
                     const account = (await mail.mailboxes()).find(({ alias }) => alias === input.alias);
                     if (!account) throw new Error("Choose a connected Taylor OS account.");

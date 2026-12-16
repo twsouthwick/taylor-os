@@ -9,7 +9,7 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
   - **Import events** copies events from a source calendar into a destination calendar.
   - **Clear calendar** deletes events from one calendar between two dates.
 - **Email**
-  - **Clean & organize** lists **Needs you** mail first, then groups similar Inbox mail from a local copy and applies the changes you confirm.
+  - **Clean & organize** starts with **Suggested next steps**: what to reply to, act on, verify, or read, and which cleanup groups to delete or move, each with a one-click Show, Select, or Classify action. **Needs you** is grouped by type with bulk Mark handled, followed by groups of similar Inbox mail from a local copy; only the changes you confirm are applied.
   - **Activity** and **Learned** show what was applied and what Taylor OS learned to leave alone.
 - **Accounts** connects and removes the Microsoft accounts shared by Calendar and Email.
 
@@ -53,6 +53,10 @@ Email uses the same accounts as Calendar. If an older connection lacks `Mail.Rea
 Taylor OS copies the **Inbox** into `tayos.db` using Microsoft Graph delta sync. In each Copilot session, opening the canvas or using an Inbox suggestion tool starts the 10-minute background timer for previously synced mailboxes. Choose **Sync now** to refresh on demand. Only messages currently in the Inbox are stored; items moved or deleted here or in Outlook are removed on sync. Message headers, previews, and text bodies are encrypted with the same DPAPI-protected key as account tokens.
 
 ### Clean & organize
+
+Chat and the cleanup canvas can add, list, and remove mailbox-specific rules with `taylor_os_mail_rules` or the **Customize cleanup rules** form. Rules match one exact sender and subject and can suggest Keep, Delete, or Move, optionally after a wait in days. Existing matching Inbox messages are reevaluated when a rule is added or removed. Rules only create local suggestions; review and Apply are still required to change Outlook.
+
+When you ask Copilot to classify pending mail, Taylor OS retrieves up to three lexically similar examples from that mailbox's synced Inbox, including short cached body snippets, and gives those as untrusted context to the classifier. The classifier assigns concise topic labels so suggestions can group across different senders and subjects. Retrieval is local to the synced Inbox; no vector service or other folder is queried, and retrieved text can only inform suggestions.
 
 Suggestions come from two sources:
 

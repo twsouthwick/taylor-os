@@ -64,6 +64,11 @@
         .area-jobs { list-style: none; padding: .5rem .75rem; border: 1px solid var(--border-color-default, #8888); border-radius: .5rem; }
         .area-jobs li { margin-block: .25rem; }
         .area-jobs progress { display: block; width: 100%; }
+        .summary { list-style: none; padding: 0; margin: 0 0 1rem; }
+        .summary li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .4rem 0; border-top: 1px solid var(--border-color-default, #8888); }
+        .summary li > span:first-of-type { flex: 1; min-width: 12rem; }
+        .needs-type > summary { cursor: pointer; font-weight: 600; padding-block: .3rem; }
+        .needs-type > summary button { margin-left: .5rem; font-weight: normal; }
         .needs-item { border-left: 3px solid var(--true-color-blue, #0969da); padding-left: .6rem; }
         .needs-item p { margin: .15rem 0; }
         .badge.attention.reply, .badge.attention.takeaction { color: var(--true-color-orange, #bc4c00); }
@@ -189,15 +194,38 @@
             <button id="email-tab-learned" role="tab" type="button" aria-selected="false" aria-controls="email-learned" tabindex="-1">Learned</button>
         </nav>
         <section id="email-clean" role="tabpanel" aria-labelledby="email-tab-clean">
+            <section id="email-summary" aria-labelledby="email-summary-title" hidden>
+                <h2 id="email-summary-title">Suggested next steps</h2>
+                <ul id="email-summary-list" class="summary"></ul>
+            </section>
+            <p id="email-overview"></p>
             <section id="email-needs" aria-labelledby="email-needs-title" hidden>
                 <h2 id="email-needs-title"></h2>
                 <p class="muted">Replies, actions, verifications, and flagged or important mail. Marking something handled only updates Taylor OS, not Outlook.</p>
-                <ul id="email-needs-list" class="messages needs"></ul>
+                <div id="email-needs-list"></div>
             </section>
-            <p id="email-overview"></p>
+            <p class="muted">Similar messages are grouped automatically by sender and subject. Ask Copilot to classify pending mail for agent-generated suggestions; review and apply any Outlook changes yourself.</p>
+            <details id="email-rules">
+                <summary>Customize cleanup rules</summary>
+                <p class="muted">Rules match an exact sender and subject. They can suggest keeping, deleting, or moving messages after a chosen age. Rules and Copilot suggestions never change Outlook until you review and apply them.</p>
+                <form id="email-rule-form">
+                    <label>Exact sender <input id="email-rule-sender" type="email" maxlength="254" autocomplete="off" required></label>
+                    <label>Exact subject <input id="email-rule-subject" type="text" maxlength="300" required></label>
+                    <label>Suggestion <select id="email-rule-action">
+                        <option value="Delete">Delete</option>
+                        <option value="Move">Move</option>
+                        <option value="Keep">Keep</option>
+                    </select></label>
+                    <label id="email-rule-age-label">Wait before suggesting (days) <input id="email-rule-age" type="number" min="0" max="3650" value="0" step="1"></label>
+                    <label id="email-rule-destination-label" hidden>Move to <select id="email-rule-destination"></select></label>
+                    <button id="email-rule-save" type="submit">Save rule</button>
+                </form>
+                <p id="email-rule-status" role="status" aria-live="polite"></p>
+                <ul id="email-rule-list" class="accounts"></ul>
+            </details>
             <p id="email-pending" hidden>
                 <span id="email-pending-text"></span>
-                <button id="email-classify" type="button">Ask Copilot to classify</button>
+                <button id="email-classify" type="button">Classify &amp; group with Copilot</button>
             </p>
             <div id="email-groups"></div>
             <details id="email-left-alone" hidden>

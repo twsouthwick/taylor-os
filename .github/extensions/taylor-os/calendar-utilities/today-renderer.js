@@ -125,12 +125,12 @@ export function setupToday({ byId, request, visible, openView }) {
             if (!notes.length) continue;
             const line = element("p", `${notes.join(" · ")}. `, "muted");
             if (box.pending && !box.error) {
-                const classify = element("button", "Ask Copilot to classify");
+                const classify = element("button", "Classify & group with Copilot");
                 classify.type = "button";
                 classify.onclick = () => {
                     classify.disabled = true;
                     void request("email-classify", { alias: box.mailbox })
-                        .then(() => { status.textContent = `Classifying ${box.label} in the background. Results appear here as they're saved.`; })
+                        .then(() => { status.textContent = `Classifying and grouping ${box.label} with related Inbox messages. Suggestions appear as they're saved; nothing changes in Outlook.`; })
                         .catch((error) => { status.textContent = error.message; classify.disabled = false; });
                 };
                 line.append(classify);

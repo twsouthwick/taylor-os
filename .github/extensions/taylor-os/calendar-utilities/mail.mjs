@@ -13,12 +13,14 @@ const INITIAL_DELTA = `/me/mailFolders/inbox/messages/delta?$select=${SELECT}`;
 const PREFER = 'odata.maxpagesize=50, outlook.body-content-type="text"';
 const MAX_BODY = 200_000;
 const PLAN_LIFETIME_MS = 15 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** @typedef {{id: string, alias: string, label?: string}} Mailbox */
 /** @typedef {import("./store.mjs").Store} Store */
 /** @typedef {import("./store.mjs").MailMessage} MailMessage */
 /** @typedef {{action: "Move" | "Delete" | "Keep", destination: string | null, rationale: string, source: "rule" | "copilot",
- * protection: string, priority: string, attention: string}} Suggestion */
+ * protection: string, priority: string, attention: string, ruleId?: string, previousSuggestion?: Suggestion | null}} Suggestion */
+/** @typedef {{id: string, sender: string, subject: string, action: "Move" | "Delete" | "Keep", destination: string | null, afterDays: number, createdAt: string}} EmailCleanupRule */
 /** @typedef {{ref: number, messageId: string, subject: string, action: "Move" | "Delete", destination: string | null, destinationId: string | null}} CleanupStep */
 /** @typedef {(completed: number, total: number) => void} ApplyProgress */
 /** @typedef {(account: Mailbox, steps: Parameters<typeof executeMessageSteps>[1], signal: AbortSignal, onProgress?: ApplyProgress) => ReturnType<typeof executeMessageSteps>} ExecuteCleanup */
@@ -87,6 +89,44 @@ function ruleSuggestion(content, now) {
     };
 }
 
+/** @param {string} value */
+function normalizeSubject(value) {
+    return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * @param {Record<string, any>} content
+ * @param {EmailCleanupRule} rule
+ * @param {string} time
+ * @param {Suggestion | null} [previousSuggestion]
+ * @returns {Suggestion | null}
+ */
+function userRuleSuggestion(content, rule, time, previousSuggestion = null) {
+    if (content.sender?.trim().toLowerCase() !== rule.sender || normalizeSubject(content.subject) !== normalizeSubject(rule.subject)) {
+        return null;
+    }
+    const received = Date.parse(content.receivedAt);
+    const reviewed = Date.parse(time);
+    if (!Number.isFinite(received) || !Number.isFinite(reviewed)) return null;
+    const expired = reviewed - received >= rule.afterDays * DAY_MS;
+    const action = rule.action === "Keep" || expired ? rule.action : "Keep";
+    return {
+        action,
+        destination: action === "Move" ? rule.destination : null,
+        rationale: rule.action === "Keep"
+            ? "Your saved Taylor OS rule says to keep this message"
+            : expired
+                ? `Your saved Taylor OS rule: ${rule.action.toLowerCase()} after ${rule.afterDays} day(s)`
+                : `Your saved Taylor OS rule: keep until ${rule.afterDays} day(s) have passed`,
+        source: "rule",
+        protection: "None",
+        priority: "Normal",
+        attention: "None",
+        ruleId: rule.id,
+        previousSuggestion,
+    };
+}
+
 export const ATTENTION_TYPES = ["None", "Reply", "TakeAction", "Verify", "Read"];
 export const PRIORITIES = ["Low", "Normal", "High"];
 const ATTENTION_LABELS = /** @type {Record<string, string>} */ ({
@@ -132,7 +172,7 @@ function classificationInput(m) {
     };
 }
 
-/** @param {{action?: unknown, destination?: unknown, important?: unknown, rationale?: unknown, attention?: unknown, priority?: unknown}} entry @param {Map<string, string>} folders */
+/** @param {{action?: unknown, destination?: unknown, important?: unknown, rationale?: unknown, attention?: unknown, priority?: unknown, group?: unknown}} entry @param {Map<string, string>} folders */
 function classifierSuggestion(entry, folders) {
     const attention = ATTENTION_TYPES.find((value) => value === entry.attention) ?? "None";
     const priority = PRIORITIES.find((value) => value === entry.priority) ?? (entry.important ? "High" : "Normal");
@@ -140,10 +180,12 @@ function classifierSuggestion(entry, folders) {
     const action = entry.important || attention !== "None" ? "Keep" : entry.action;
     const destination = action === "Move" ? folders.get(String(entry.destination ?? "").toLowerCase()) : null;
     if (!["Move", "Delete", "Keep"].some((value) => value === action) || (action === "Move" && !destination)) return null;
+    const group = typeof entry.group === "string" ? entry.group.trim().replace(/\s+/g, " ").slice(0, 60) : "";
     return {
         action, destination: destination ?? null, source: "copilot",
         rationale: String(entry.rationale ?? "").slice(0, 300),
         protection: entry.important ? "Important" : "None", priority, attention,
+        ...(group ? { group } : {}),
     };
 }
 
@@ -180,14 +222,40 @@ export function createMail({
         return found;
     }
 
+    /** @param {string} accountId @param {MailMessage[]} messages */
+    async function relatedMessages(accountId, messages) {
+        return store.findSimilarMailMessages(accountId, messages.map((m) => ({
+            messageId: m.messageId,
+            query: `${m.content.sender ?? ""} ${m.content.subject} ${m.content.preview} ${String(m.content.body).slice(0, 1200)}`,
+        })));
+    }
+
     /** @param {Mailbox} account */
     async function classifyLocally(account) {
         const time = now().toISOString();
+        const customRules = await store.listEmailCleanupRules(account.id);
         const updates = [];
         for (const m of await store.listMailMessages(account.id)) {
-            if (m.status === "kept" || m.status === "handled" || (m.suggestion && m.suggestion.source !== "rule")) continue;
-            const suggestion = ruleSuggestion(m.content, time);
-            if (suggestion && JSON.stringify(suggestion) !== JSON.stringify(m.suggestion)) updates.push({ messageId: m.messageId, suggestion });
+            if (m.status === "kept" || m.status === "handled") continue;
+            const matchingRule = customRules.find((rule) =>
+                m.content.sender?.trim().toLowerCase() === rule.sender &&
+                normalizeSubject(m.content.subject) === normalizeSubject(rule.subject));
+            let suggestion;
+            if (matchingRule) {
+                const previous = m.suggestion?.ruleId === matchingRule.id
+                    ? m.suggestion.previousSuggestion ?? null
+                    : m.suggestion;
+                suggestion = userRuleSuggestion(m.content, matchingRule, time, previous);
+            } else if (m.suggestion?.ruleId) {
+                suggestion = m.suggestion.previousSuggestion ?? ruleSuggestion(m.content, time);
+            } else if (m.suggestion && m.suggestion.source !== "rule") {
+                continue;
+            } else {
+                suggestion = ruleSuggestion(m.content, time);
+            }
+            if (JSON.stringify(suggestion) !== JSON.stringify(m.suggestion)) {
+                updates.push({ messageId: m.messageId, suggestion });
+            }
         }
         if (updates.length) await store.saveMailSuggestions(account.id, updates);
     }
@@ -269,8 +337,11 @@ export function createMail({
             else if (!m.suggestion) pending.push(m);
             else {
                 const s = /** @type {Suggestion} */ (m.suggestion);
-                const key = JSON.stringify([m.pattern ?? `ref:${m.ref}`, s.action, s.destination ?? null]);
-                const group = groups.get(key) ?? { action: s.action, destination: s.destination ?? null, source: s.source, messages: [] };
+                const label = typeof s.group === "string" ? s.group.trim().toLowerCase() : "";
+                const key = JSON.stringify([label ? `topic:${label}` : m.pattern ?? `ref:${m.ref}`, s.action, s.destination ?? null]);
+                const group = groups.get(key) ?? {
+                    action: s.action, destination: s.destination ?? null, source: s.source, label: s.group ?? null, messages: [],
+                };
                 group.messages.push(m);
                 groups.set(key, group);
             }
@@ -340,6 +411,79 @@ export function createMail({
     return {
         mailboxes: listMailboxes,
 
+        /** Lists custom cleanup rules for a selected mailbox. @param {unknown} alias */
+        async listRules(alias) {
+            const account = await mailbox(alias);
+            return { mailbox: account.label ?? account.alias, rules: await store.listEmailCleanupRules(account.id) };
+        },
+
+        /**
+         * Saves an exact sender-and-subject rule. Suggestions remain review-only.
+         * @param {unknown} alias
+         * @param {{sender?: unknown, subject?: unknown, action?: unknown, destination?: unknown, afterDays?: unknown}} input
+         */
+        async addRule(alias, input) {
+            const account = await mailbox(alias);
+            const sender = typeof input.sender === "string" ? input.sender.trim().toLowerCase() : "";
+            const subject = typeof input.subject === "string" ? input.subject.trim() : "";
+            const action = input.action;
+            const afterDays = input.afterDays === undefined ? 0 : input.afterDays;
+            if (sender.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender)) {
+                throw new Error("Provide an exact sender email address.");
+            }
+            if (!subject || subject.length > 300 || /[\r\n]/.test(subject)) {
+                throw new Error("Provide one exact subject of 1 to 300 characters.");
+            }
+            if (!["Move", "Delete", "Keep"].includes(String(action))) {
+                throw new Error("Choose Move, Delete, or Keep for the rule action.");
+            }
+            if (!Number.isInteger(afterDays) || Number(afterDays) < 0 || Number(afterDays) > 3650) {
+                throw new Error("afterDays must be a whole number from 0 to 3650.");
+            }
+            if (action === "Keep" && afterDays !== 0) {
+                throw new Error("Keep rules do not use afterDays.");
+            }
+            const existing = await store.listEmailCleanupRules(account.id);
+            if (existing.some((rule) =>
+                rule.sender === sender && normalizeSubject(rule.subject) === normalizeSubject(subject))) {
+                throw new Error("A rule already exists for that exact sender and subject. Remove it before adding a replacement.");
+            }
+            let destination = null;
+            if (action === "Move") {
+                if (typeof input.destination !== "string" || !input.destination.trim()) {
+                    throw new Error("Choose a destination folder for a Move rule.");
+                }
+                const state = await store.getMailSync(account.id);
+                destination = state?.folders.find(({ path }) => path.toLowerCase() === input.destination.trim().toLowerCase())?.path ?? null;
+                if (!destination) throw new Error("Choose a folder returned by Taylor OS Inbox sync.");
+            }
+            const rule = {
+                id: randomUUID(),
+                sender,
+                subject,
+                action: /** @type {"Move" | "Delete" | "Keep"} */ (action),
+                destination,
+                afterDays: Number(afterDays),
+                createdAt: now().toISOString(),
+            };
+            await store.saveEmailCleanupRule(account.id, rule);
+            await classifyLocally(account);
+            return {
+                mailbox: account.label ?? account.alias,
+                rule,
+                note: "The rule is saved in Taylor OS and only creates Inbox suggestions. Review and apply changes in the canvas to affect Outlook.",
+            };
+        },
+
+        /** Removes a saved rule and restores its previous local suggestions where available. @param {unknown} alias @param {unknown} ruleId */
+        async removeRule(alias, ruleId) {
+            const account = await mailbox(alias);
+            if (typeof ruleId !== "string" || !ruleId) throw new Error("Choose a saved rule ID to remove.");
+            if (!await store.removeEmailCleanupRule(account.id, ruleId)) throw new Error("That cleanup rule was not found.");
+            await classifyLocally(account);
+            return { mailbox: account.label ?? account.alias, removed: ruleId };
+        },
+
         /** @param {unknown} alias */
         async sync(alias) {
             startSync(await mailbox(alias));
@@ -407,6 +551,7 @@ export function createMail({
                 pending: pending.length,
                 groups: groups.map(({ action, destination, source, messages: rows }) => ({
                     key: rows[0].ref,
+                    group: rows[0].suggestion?.group ?? null,
                     action,
                     destination,
                     source: source === "rule" ? "Cleanup rule" : "Copilot",
@@ -416,6 +561,11 @@ export function createMail({
                     rows: rows.map((m) => ({ ...summaryRow(m), rationale: m.suggestion?.rationale ?? "" })),
                 })),
                 needsYouCount: needsYou.length,
+                needsYouByType: ATTENTION_ORDER.map((attention) => ({
+                    attention,
+                    label: ATTENTION_LABELS[attention],
+                    count: needsYou.filter((entry) => entry.attention === attention).length,
+                })).filter(({ count }) => count > 0),
                 needsYou: needsYou.slice(0, 100).map(attentionRow),
                 leftAloneCount: leftAlone.length,
                 leftAlone: leftAlone.slice(0, 200).map(({ m, reason }) => ({
@@ -572,11 +722,16 @@ export function createMail({
             const account = await mailbox(alias);
             const size = Number.isInteger(limit) ? Math.min(50, Math.max(1, Number(limit))) : 25;
             const { state, pending } = await analyze(account);
+            const messages = pending.slice(0, size);
+            const related = await relatedMessages(account.id, messages);
             return {
                 mailbox: account.alias,
                 folders: (state?.folders ?? []).map(({ path }) => path),
                 remaining: pending.length,
-                messages: pending.slice(0, size).map(classificationInput),
+                messages: messages.map((message) => ({
+                    ...classificationInput(message),
+                    related: related.get(message.messageId) ?? [],
+                })),
             };
         },
 
@@ -600,10 +755,15 @@ export function createMail({
                 throw new Error("The mailbox connection changed. Start a new Inbox analysis.");
             }
             const learned = store.learnedEmailPatterns(accountId);
+            const candidates = messages.filter((m) => !m.suggestion && !attentionFor(m) && !leftAloneReason(m, learned));
+            const related = await relatedMessages(accountId, candidates);
             return {
                 folders: (state?.folders ?? []).map(({ path }) => path),
-                messages: new Map(messages.filter((m) => !m.suggestion && !attentionFor(m) && !leftAloneReason(m, learned))
-                    .map((m) => [m.messageId, { input: classificationInput(m), version: m.version }])),
+                messages: new Map(candidates.map((m) => [m.messageId, {
+                    input: classificationInput(m),
+                    version: m.version,
+                    related: related.get(m.messageId) ?? [],
+                }])),
             };
         },
 
@@ -617,6 +777,7 @@ export function createMail({
             if (!result || typeof result !== "object" || !("ref" in result) || result.ref !== message.input.ref
                 || !("action" in result) || !["Move", "Delete", "Keep"].some((action) => "action" in result && result.action === action)
                 || !("rationale" in result) || typeof result.rationale !== "string" || !result.rationale.trim()
+                || !("group" in result) || typeof result.group !== "string" || !result.group.trim() || result.group.length > 60
                 || ("important" in result && typeof result.important !== "boolean")
                 || ("attention" in result && !ATTENTION_TYPES.some((value) => value === result.attention))
                 || ("priority" in result && !PRIORITIES.some((value) => value === result.priority))

@@ -250,6 +250,97 @@ test("Inbox mirror syncs with delta, applies local rules and protections, and dr
     assert.equal(review.groups.length, 0);
 });
 
+test("custom cleanup rules are encrypted, exact-match, mailbox-scoped suggestions and can be removed", async (t) => {
+    const store = testStore();
+    /** @type {Awaited<ReturnType<typeof startServer>> | undefined} */
+    let server;
+    t.after(() => { server?.close(); store.close(); });
+    const now = new Date("2026-12-16T22:00:00.000Z");
+    const old = new Date(now.getTime() - 40 * 24 * 60 * 60 * 1000).toISOString();
+    const recent = new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000).toISOString();
+    const { graph } = fakeGraph({
+        value: [
+            inboxMessage("old-match", "alerts@example.test", "Monthly report", { receivedDateTime: old }),
+            inboxMessage("recent-match", "alerts@example.test", "Monthly report", { receivedDateTime: recent }),
+            inboxMessage("different-subject", "alerts@example.test", "Monthly report 2", { receivedDateTime: old }),
+            inboxMessage("different-sender", "other@example.test", "Monthly report", { receivedDateTime: old }),
+        ],
+        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=one",
+    });
+    /** @type {unknown[]} */
+    const executed = [];
+    const mail = createMail({
+        store, graph, mailboxes, now: () => now,
+        mapFolders: async () => [{ path: "Archive", id: "archive" }],
+        execute: async (_account, steps) => {
+            executed.push(...steps);
+            return [];
+        },
+    });
+    await mail.syncNow("home");
+    const identity = await mail.inboxAnalysisSnapshot("home");
+    const loaded = await mail.loadInboxAnalysis("home", identity, ["old-match"]);
+    const related = loaded.messages.get("old-match")?.related ?? [];
+    assert.ok(related.some(({ messageId }) => messageId === "recent-match"));
+    assert.ok(related.find(({ messageId }) => messageId === "recent-match")?.snippet.includes("Monthly report body"));
+    const batchRelated = await store.findSimilarMailMessages("acct", [
+        { messageId: "old-match", query: "alerts@example.test Monthly report Monthly report body" },
+        { messageId: "recent-match", query: "alerts@example.test Monthly report Monthly report body" },
+    ]);
+    assert.ok(batchRelated.get("old-match")?.some(({ messageId }) => messageId === "recent-match"));
+    assert.ok(batchRelated.get("recent-match")?.some(({ messageId }) => messageId === "old-match"));
+    const pending = await mail.pending("home", 4);
+    assert.ok(pending.messages.some(({ related }) => related.length > 0));
+    const added = await mail.addRule("home", {
+        sender: "ALERTS@example.test", subject: "Monthly report", action: "Delete", afterDays: 30,
+    });
+    const rule = added.rule;
+    assert.equal(rule.sender, "alerts@example.test");
+    assert.equal((await store.listEmailCleanupRules("acct")).length, 1);
+    assert.doesNotMatch(store.getSetting("email-cleanup-rules:acct"), /Monthly report|alerts@example\.test/);
+    await assert.rejects(mail.addRule("home", {
+        sender: "alerts@example.test", subject: " monthly   report ", action: "Delete",
+    }), /already exists/);
+
+    const review = await mail.review("home");
+    assert.deepEqual(review.groups.flatMap(({ rows }) => rows.map(({ subject }) => subject)), ["Monthly report"]);
+    assert.equal(review.groups[0].rows.length, 1);
+    assert.equal(review.groups[0].action, "Delete");
+    assert.deepEqual(review.leftAlone.map(({ subject, reason }) => [subject, reason]), [
+        ["Monthly report", "Your saved Taylor OS rule: keep until 30 day(s) have passed"],
+    ]);
+    assert.equal(review.pending, 2);
+    assert.deepEqual(executed, []);
+
+    const activeServer = await startServer({ store, mail, initialView: "email-clean" });
+    server = activeServer;
+    /** @param {string} path @param {Record<string, unknown>} body */
+    const api = (path, body) => fetch(new URL(path, activeServer.url), {
+        method: "POST",
+        headers: { Origin: new URL(activeServer.url).origin, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+    });
+    const listed = await (await api("email-rules", { alias: "home" })).json();
+    assert.equal(listed.rules[0].id, rule.id);
+    const removed = await (await api("email-rule-remove", { alias: "home", ruleId: rule.id })).json();
+    assert.equal(removed.removed, rule.id);
+    const afterRemoval = await mail.review("home");
+    assert.equal(afterRemoval.groups.length, 0);
+    assert.equal(afterRemoval.pending, 4);
+    assert.deepEqual(await store.listEmailCleanupRules("acct"), []);
+
+    const messages = await store.listMailMessages("acct");
+    const reportRefs = messages.filter(({ messageId }) => ["old-match", "different-sender"].includes(messageId)).map(({ ref }) => ref);
+    await mail.suggest("home", reportRefs.map((ref) => ({
+        ref, action: "Delete", rationale: "Same topic", group: "Monthly reports",
+    })));
+    const grouped = await mail.review("home");
+    assert.equal(grouped.groups.length, 1);
+    assert.equal(grouped.groups[0].group, "Monthly reports");
+    assert.equal(grouped.groups[0].rows.length, 2);
+    assert.deepEqual(executed, []);
+});
+
 test("syncAll waits for every connected mailbox and reports sync state, errors, and pending counts", async (t) => {
     const store = testStore();
     t.after(() => store.close());
@@ -387,6 +478,8 @@ test("Needs you surfaces attention mail first, keeps it out of cleanup, and leav
     assert.deepEqual(review.needsYou.map(({ subject, label }) => [subject, label]),
         [["Invoice due Friday", "Needs action"], ["Can you review the plan?", "Needs a reply"], ["Board deck", "Important"]]);
     assert.equal(review.needsYouCount, 3);
+    assert.deepEqual(review.needsYouByType.map(({ attention, count }) => [attention, count]),
+        [["Reply", 1], ["TakeAction", 1], ["Important", 1]]);
     assert.deepEqual(review.groups.flatMap(({ rows }) => rows.map(({ subject }) => subject)), ["Weekly digest 5"]);
     await assert.rejects(mail.plan("home", [ref("Can you review the plan?")], []), /selected messages changed/);
 

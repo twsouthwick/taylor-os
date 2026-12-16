@@ -369,6 +369,36 @@ export function openStore(options = {}) {
         /** @param {string} id */
         removeAccount(id) {
             db.prepare("DELETE FROM accounts WHERE id = ?").run(id);
+            db.prepare("DELETE FROM settings WHERE key = ?").run(`email-cleanup-rules:${id}`);
+        },
+        /** @param {string} accountId */
+        async listEmailCleanupRules(accountId) {
+            const stored = getSetting(`email-cleanup-rules:${accountId}`);
+            if (!stored) return [];
+            const rules = JSON.parse(await open(stored, `email-cleanup-rules:${accountId}`));
+            if (!Array.isArray(rules)) throw new Error("Stored email cleanup rules are corrupt.");
+            return rules;
+        },
+        /** @param {string} accountId @param {Record<string, unknown>} rule */
+        async saveEmailCleanupRule(accountId, rule) {
+            const key = `email-cleanup-rules:${accountId}`;
+            const existing = getSetting(key);
+            const rules = existing ? JSON.parse(await open(existing, key)) : [];
+            if (!Array.isArray(rules)) throw new Error("Stored email cleanup rules are corrupt.");
+            const stored = await seal(JSON.stringify([...rules, rule]), key);
+            setSetting(key, stored);
+        },
+        /** @param {string} accountId @param {string} ruleId */
+        async removeEmailCleanupRule(accountId, ruleId) {
+            const key = `email-cleanup-rules:${accountId}`;
+            const stored = getSetting(key);
+            const rules = stored ? JSON.parse(await open(stored, key)) : [];
+            if (!Array.isArray(rules)) throw new Error("Stored email cleanup rules are corrupt.");
+            const updated = rules.filter((/** @type {{id?: string}} */ rule) => rule.id !== ruleId);
+            if (updated.length === rules.length) return false;
+            if (updated.length) setSetting(key, await seal(JSON.stringify(updated), key));
+            else db.prepare("DELETE FROM settings WHERE key = ?").run(key);
+            return true;
         },
         /** @param {string} accountId @returns {Set<string>} */
         learnedEmailPatterns(accountId) {
@@ -474,6 +504,68 @@ export function openStore(options = {}) {
             })));
         },
         /**
+         * Lexically retrieves the strongest related Inbox examples for each query without exposing
+         * the full encrypted mailbox corpus to callers.
+         * @param {string} accountId
+         * @param {Array<{messageId: string, query: string}>} queries
+         * @param {number} [limit]
+         */
+        async findSimilarMailMessages(accountId, queries, limit = 3) {
+            if (!queries.length) return new Map();
+            const stopWords = new Set([
+                "about", "after", "again", "also", "and", "are", "because", "been", "before", "being",
+                "but", "can", "could", "from", "have", "here", "into", "just", "more", "most", "not",
+                "only", "other", "our", "out", "please", "same", "some", "than", "that", "the", "their",
+                "them", "then", "there", "these", "they", "this", "those", "through", "under", "very",
+                "was", "were", "what", "when", "where", "which", "while", "will", "with", "would", "your",
+            ]);
+            /** @param {string} text */
+            const terms = (text) => new Set(
+                (text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !stopWords.has(word)),
+            );
+            const targets = queries.map(({ messageId, query }) => ({ messageId, terms: terms(query) }))
+                .filter(({ terms: queryTerms }) => queryTerms.size > 0);
+            /** @type {Map<string, Array<{score: number, messageId: string, receivedAt: string, sender: string, subject: string, snippet: string, group: string|null}>>} */
+            const matches = new Map(targets.map(({ messageId }) => [messageId, []]));
+            const rows = /** @type {Iterable<{message_id: string, received_at: string, content: string, suggestion: string|null}>} */ (db.prepare(`
+                SELECT message_id, received_at, content, suggestion
+                FROM mail_messages WHERE account_id = ? ORDER BY received_at DESC
+            `).iterate(accountId));
+            for (const row of rows) {
+                const content = JSON.parse(await open(row.content, `mail:${accountId}:${row.message_id}`));
+                const candidateTerms = terms([
+                    content.senderName, content.sender, content.subject, content.preview, String(content.body ?? "").slice(0, 1200),
+                ].filter(Boolean).join(" "));
+                if (!candidateTerms.size) continue;
+                const suggestion = row.suggestion
+                    ? JSON.parse(await open(row.suggestion, `mail-suggestion:${accountId}:${row.message_id}`))
+                    : null;
+                for (const target of targets) {
+                    if (target.messageId === row.message_id) continue;
+                    let overlap = 0;
+                    for (const term of target.terms) if (candidateTerms.has(term)) overlap++;
+                    const score = overlap / Math.sqrt(target.terms.size * candidateTerms.size);
+                    if (score < 0.08) continue;
+                    const list = matches.get(target.messageId);
+                    list.push({
+                        score,
+                        messageId: row.message_id,
+                        receivedAt: row.received_at,
+                        sender: content.senderName || content.sender || "Unknown sender",
+                        subject: content.subject,
+                        snippet: String(content.body || content.preview).replace(/\s+/g, " ").slice(0, 360),
+                        group: typeof suggestion?.group === "string" ? suggestion.group : null,
+                    });
+                    list.sort((a, b) => b.score - a.score || b.receivedAt.localeCompare(a.receivedAt));
+                    if (list.length > limit) list.length = limit;
+                }
+            }
+            return new Map([...matches].map(([messageId, list]) => [
+                messageId,
+                list.map(({ score, ...example }) => example),
+            ]));
+        },
+        /**
          * @param {import("../inbox-jobs.mjs").InboxClaim} claim
          * @param {{ref: number, version: string}} message
          * @param {Record<string, unknown>} suggestion
@@ -482,7 +574,7 @@ export function openStore(options = {}) {
             const value = await seal(JSON.stringify(suggestion), `mail-suggestion:${claim.accountId}:${claim.messageId}`);
             return settleInboxJob(db, claim, "completed", "Suggestion saved for review", { ...message, value });
         },
-        /** @param {string} accountId @param {Array<{messageId: string, suggestion: Record<string, unknown>}>} suggestions */
+        /** @param {string} accountId @param {Array<{messageId: string, suggestion: Record<string, unknown> | null}>} suggestions */
         async saveMailSuggestions(accountId, suggestions) {
             const sealed = await Promise.all(suggestions.map(async ({ messageId, suggestion }) => ({
                 messageId, suggestion: await seal(JSON.stringify(suggestion), `mail-suggestion:${accountId}:${messageId}`),
