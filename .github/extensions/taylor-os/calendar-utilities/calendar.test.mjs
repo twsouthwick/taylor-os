@@ -125,6 +125,34 @@ test("Inbox mirror syncs with delta, applies local rules and protections, and dr
     assert.equal(review.groups.length, 0);
 });
 
+test("syncAll waits for every connected mailbox and reports sync state, errors, and pending counts", async (t) => {
+    const store = testStore();
+    t.after(() => store.close());
+    /** @param {{id: string}} account */
+    const graph = async (account) => {
+        if (account.id === "work") throw new Error("Graph unavailable");
+        return {
+            value: [inboxMessage("news", "news@example.test", "Weekly digest 3")],
+            "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=one",
+        };
+    };
+    const mail = createMail({
+        store, graph, mapFolders: async () => [],
+        mailboxes: async () => [{ id: "acct", alias: "home", label: "Home" }, { id: "work", alias: "work" }],
+    });
+
+    const all = await mail.syncAll();
+    assert.deepEqual(all.map(({ mailbox, label, error, pending }) => ({ mailbox, label, error, pending })), [
+        { mailbox: "home", label: "Home", error: null, pending: 1 },
+        { mailbox: "work", label: "work", error: "Graph unavailable", pending: 0 },
+    ]);
+    assert.ok(all[0].syncedAt);
+    assert.equal(all[1].syncedAt, null);
+
+    assert.deepEqual((await mail.syncAll("home")).map(({ mailbox }) => mailbox), ["home"]);
+    await assert.rejects(mail.syncAll("missing"), /Choose a connected Taylor OS account/);
+});
+
 test("applying confirmed changes removes them locally, and repeated skips across reviews teach keep patterns", async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "tayos-mail-"));
     const path = join(dir, "test.db");

@@ -302,6 +302,25 @@ export function createMail({
             await startSync(await mailbox(alias));
         },
 
+        /**
+         * Syncs one or every connected mailbox, waits for completion, and reports each mailbox's sync state.
+         * @param {unknown} [alias]
+         */
+        async syncAll(alias) {
+            const targets = alias === undefined ? await listMailboxes() : [await mailbox(alias)];
+            await Promise.all(targets.map((account) => startSync(account)));
+            return Promise.all(targets.map(async (account) => {
+                const { state, pending } = await analyze(account);
+                return {
+                    mailbox: account.alias,
+                    label: account.label ?? account.alias,
+                    syncedAt: state?.syncedAt ?? null,
+                    error: state?.error ?? null,
+                    pending: pending.length,
+                };
+            }));
+        },
+
         /** Syncs every mailbox that has been synced before; returns a stop function. @param {number} [intervalMs] */
         startAutoSync(intervalMs = 10 * 60 * 1000) {
             const timer = setInterval(async () => {
