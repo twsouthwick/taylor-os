@@ -75,7 +75,7 @@ export async function startServer({
     let signIn = null;
     let signInError = "";
     let busy = false;
-    /** @type {{id: string, stopping: boolean} | null} */
+    /** @type {{id: string, stopping: boolean, completed: number} | null} */
     let activeWrite = null;
     let stoppedPreview = "";
     let view = ["dashboard", "accounts", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"].includes(initialView)
@@ -94,7 +94,7 @@ export async function startServer({
 
     /** @param {string} id */
     function beginWrite(id) {
-        const operation = { id, stopping: stoppedPreview === id };
+        const operation = { id, stopping: stoppedPreview === id, completed: 0 };
         activeWrite = operation;
         stoppedPreview = "";
         return {
@@ -102,6 +102,8 @@ export async function startServer({
             cancel() {
                 operation.stopping = true;
             },
+            confirmed: () => ++operation.completed,
+            completed: () => operation.completed,
             beforeRequest() {
                 if (operation.stopping) throw stopped;
             },
@@ -360,6 +362,11 @@ export async function startServer({
                 json({ stopping: true });
                 return;
             }
+            if (path === "calendar-write-progress") {
+                const { previewId } = await readInput(req);
+                json({ completed: activeWrite?.id === previewId && activeWrite ? activeWrite.completed : null });
+                return;
+            }
             if (busy || signIn) {
                 json({ error: "Wait for the current calendar operation to finish." }, 409);
                 return;
@@ -441,49 +448,52 @@ export async function startServer({
                 const counts = () => plan.series.length ? done : { added: done.added, updated: done.updated, removed: done.removed };
                 const total = plan.create.length + plan.update.length + plan.series.length + plan.remove.length;
                 let completedOperations = 0;
+                const confirmed = (/** @type {keyof typeof done} */ kind) => {
+                    done[kind]++;
+                    request.confirmed();
+                };
                 const reportProgress = () => {
                     if (!workItemId) return;
-                    const complete = Object.values(done).reduce((sum, count) => sum + count, 0);
                     workQueue?.update(workItemId, {
                         progress: total ? Math.min(95, Math.floor(completedOperations / total * 95)) : 95,
-                        detail: `${complete} of ${total} planned change(s) applied`,
+                        detail: `${completedOperations} of ${total} planned step(s) applied`,
                     });
                 };
                 let incompleteSeries = false;
                 try {
                     for (const copy of plan.create) {
                         await createEvent(destination, calendar, copy, request);
-                        done.added++;
+                        confirmed("added");
                         completedOperations++;
                         reportProgress();
                     }
                     for (const copy of plan.update) {
                         await updateEvent(destination, copy, request);
-                        done.updated++;
+                        confirmed("updated");
                         completedOperations++;
                         reportProgress();
                     }
                     for (const change of plan.series) {
-                        const before = Object.values(done).reduce((sum, count) => sum + count, 0);
+                        const before = request.completed();
                         try {
-                            await applySeries(destination, calendar, change, request, (kind) => { done[kind]++; });
+                            await applySeries(destination, calendar, change, request, confirmed);
                             completedOperations++;
                             reportProgress();
                         } catch (error) {
-                            incompleteSeries = Object.values(done).reduce((sum, count) => sum + count, 0) > before;
+                            incompleteSeries = request.completed() > before;
                             throw error;
                         }
                     }
                     for (const item of plan.remove) {
                         await removeCopy(destination, item, request);
-                        done.removed++;
+                        confirmed("removed");
                         completedOperations++;
                         reportProgress();
                     }
                     if (workItemId) workQueue?.update(workItemId, { status: "completed", progress: 100, detail: "Calendar import completed." });
                     json(counts());
                 } catch (error) {
-                    const completed = Object.values(done).reduce((sum, count) => sum + count, 0);
+                    const completed = request.completed();
                     if (error === stopped) {
                         if (workItemId) workQueue?.update(workItemId, { status: "stopped", detail: `Stopped after ${completed} confirmed change(s).` });
                         json(incompleteSeries
@@ -517,19 +527,21 @@ export async function startServer({
                 });
                 const request = beginWrite(input.previewId);
                 if (workItemId) workQueue?.setCancelAction(workItemId, () => request.cancel());
-                let completed = 0;
                 try {
                     for (const event of events) {
                         await deleteEvent(destination, event.id, request);
-                        completed++;
+                        request.confirmed();
+                        const completed = request.completed();
                         if (workItemId) workQueue?.update(workItemId, {
-                            progress: Math.min(95, Math.floor(completed / events.length * 100)),
+                            progress: Math.min(95, Math.floor(completed / events.length * 95)),
                             detail: `Deleted ${completed} of ${events.length} event(s)`,
                         });
                     }
+                    const completed = request.completed();
                     if (workItemId) workQueue?.update(workItemId, { status: "completed", progress: 100, detail: `Deleted ${completed} event(s).` });
                     json({ completed });
                 } catch (error) {
+                    const completed = request.completed();
                     if (error === stopped) {
                         if (workItemId) workQueue?.update(workItemId, { status: "stopped", detail: `Stopped after deleting ${completed} event(s).` });
                         json({ completed, stopped: true });
