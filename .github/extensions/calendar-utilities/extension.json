@@ -4,8 +4,8 @@
   "canvases": [
     {
       "id": "calendar-utilities",
-      "displayName": "Utilities",
-      "description": "Utilities for saved Microsoft accounts. Calendar: import events from another calendar, or clear a calendar between dates. Accounts: connect or remove accounts.",
+      "displayName": "Taylor OS",
+      "description": "Utilities for Microsoft accounts: import or clear calendar events, clean up and organize the Inbox, and manage calendar connections.",
       "actions": [
         {
           "name": "status",

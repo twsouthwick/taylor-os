@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { requestAnyAccountDeviceCode } from "../personal-mail/device-auth.mjs";
 import { copyEvent, sourceTag } from "./calendar.mjs";
+import { createMail } from "./mail.mjs";
 import { createHash } from "node:crypto";
 import { startServer } from "./server.mjs";
 import { openStore } from "./store.mjs";
@@ -21,6 +22,159 @@ const testStore = (options) => openStore({
 
 const clientId = "00000000-0000-0000-0000-000000000000";
 const newClientId = "87654321-0000-0000-0000-123456789abc";
+
+const mailboxes = async () => [{ id: "acct", alias: "home" }];
+const daysAgo = (/** @type {number} */ days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+/** @param {string} id @param {string} sender @param {string} subject @param {Record<string, unknown>} [extra] */
+const inboxMessage = (id, sender, subject, extra = {}) => ({
+    id, subject, from: { emailAddress: { address: sender, name: sender } }, receivedDateTime: daysAgo(30),
+    isRead: true, importance: "normal", flag: { flagStatus: "notFlagged" }, bodyPreview: `${subject} preview`, body: { content: `${subject} body` }, ...extra,
+});
+
+/** Graph delta fake: each call returns the next scripted page and records the request. */
+function fakeGraph(/** @type {Array<Record<string, unknown>>} */ ...pages) {
+    /** @type {Array<{path: string, prefer: string}>} */
+    const calls = [];
+    return {
+        calls,
+        /** @param {unknown} _account @param {string} path @param {{headers?: Record<string, string>}} [options] */
+        graph: async (_account, path, options) => {
+            calls.push({ path, prefer: options?.headers?.Prefer ?? "" });
+            const page = pages.shift();
+            if (!page) throw new Error("Unexpected Graph request");
+            return page;
+        },
+    };
+}
+
+test("Inbox mirror syncs with delta, applies local rules and protections, and drops mail that leaves the Inbox", async (t) => {
+    const store = testStore();
+    t.after(() => store.close());
+    const { graph, calls } = fakeGraph(
+        {
+            value: [
+                inboxMessage("usps", "auto-reply@usps.com", "USPS® Expected Delivery by Friday"),
+                inboxMessage("flagged", "friend@example.test", "Dinner?", { flag: { flagStatus: "flagged" } }),
+            ],
+            "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$skiptoken=next",
+        },
+        {
+            value: [
+                inboxMessage("security", "account-security-noreply@accountprotection.microsoft.com", "Microsoft account security info was added", { receivedDateTime: daysAgo(1) }),
+                inboxMessage("news", "news@example.test", "Weekly digest 12"),
+            ],
+            "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=one",
+        },
+        { value: [{ id: "usps", "@removed": { reason: "deleted" } }], "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=two" },
+    );
+    const mail = createMail({ store, graph: /** @type {any} */ (graph), mailboxes, mapFolders: async () => [] });
+
+    await mail.syncNow("home");
+    assert.match(calls[0].path, /^\/me\/mailFolders\/inbox\/messages\/delta\?\$select=.*body/);
+    assert.match(calls[0].prefer, /outlook\.body-content-type="text"/);
+    assert.equal(calls[1].path, "/me/mailFolders/inbox/messages/delta?$skiptoken=next");
+    const stored = await store.listMailMessages("acct");
+    assert.equal(stored.find(({ messageId }) => messageId === "news")?.content.body, "Weekly digest 12 body");
+
+    let review = await mail.review("home");
+    assert.equal(review.total, 4);
+    assert.equal(review.pending, 1);
+    assert.deepEqual(review.groups.map(({ action, source, rows }) => [action, source, rows.map(({ subject }) => subject)]),
+        [["Delete", "Cleanup rule", ["USPS® Expected Delivery by Friday"]]]);
+    assert.deepEqual(review.leftAlone.map(({ reason }) => reason).sort(),
+        ["Flagged in Outlook", "Microsoft account security-info change notices, still recent"]);
+    assert.equal("messageId" in review.groups[0].rows[0], false);
+
+    await mail.syncNow("home");
+    assert.equal(calls[2].path, "/me/mailFolders/inbox/messages/delta?$deltatoken=one");
+    review = await mail.review("home");
+    assert.equal(review.total, 3);
+    assert.equal(review.groups.length, 0);
+});
+
+test("applying confirmed changes removes them locally, and repeated skips across reviews teach keep patterns", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "tayos-mail-"));
+    const path = join(dir, "test.db");
+    let store = testStore({ path });
+    t.after(async () => {
+        store.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+    const { graph } = fakeGraph({
+        value: [
+            inboxMessage("shop1", "shop@example.test", "Delivery 1"),
+            inboxMessage("shop2", "shop@example.test", "Delivery 2"),
+            inboxMessage("news1", "news@example.test", "Weekly digest 1"),
+            inboxMessage("news2", "news@example.test", "Weekly digest 2"),
+            inboxMessage("receipt", "store@example.test", "Your receipt"),
+        ],
+        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=one",
+    });
+    /** @type {Array<Array<{ref: string, id: string, action: string, destinationId: string | null}>>} */
+    const executed = [];
+    /** @param {unknown} _account @param {Array<{ref: string, id: string, action: string, destinationId: string | null}>} steps */
+    const execute = async (_account, steps) => {
+        executed.push(steps);
+        return steps.map(({ ref, id }) => ({ ref, status: id === "receipt" ? "failed" : "success", error: id === "receipt" ? "Access denied" : null, resolvedMessageId: null }));
+    };
+    const options = { graph: /** @type {any} */ (graph), mailboxes, execute: /** @type {any} */ (execute), mapFolders: async () => [{ path: "Receipts", id: "folder-receipts", displayName: "Receipts" }] };
+    let mail = createMail({ store, ...options });
+    await mail.syncNow("home");
+
+    const pending = await mail.pending("home", 50);
+    assert.equal(pending.remaining, 5);
+    assert.deepEqual(pending.folders, ["Receipts"]);
+    const ref = (/** @type {string} */ subject) => /** @type {number} */ (pending.messages.find((m) => m.subject === subject)?.ref);
+    const saved = await mail.suggest("home", [
+        ...["Delivery 1", "Delivery 2", "Weekly digest 1", "Weekly digest 2"].map((subject) => ({ ref: ref(subject), action: "Delete", rationale: "Old" })),
+        { ref: ref("Your receipt"), action: "Move", destination: "receipts", rationale: "Receipt" },
+        { ref: 9999, action: "Delete", rationale: "Unknown" },
+    ]);
+    assert.equal(saved.saved, 5);
+    assert.equal(saved.rejected.length, 1);
+
+    let review = await mail.review("home");
+    const all = review.groups.flatMap(({ rows }) => rows.map((row) => row.ref));
+    await assert.rejects(mail.apply("missing"), /expired/);
+    let plan = await mail.plan("home", [ref("Weekly digest 1"), ref("Your receipt")], all);
+    assert.deepEqual(plan.moves, [{ destination: "Receipts", count: 1 }]);
+    assert.equal(plan.deletes, 1);
+    const first = await mail.apply(plan.planId);
+    assert.deepEqual(executed[0].map(({ id, action, destinationId }) => [id, action, destinationId]).sort(),
+        [["news1", "Delete", null], ["receipt", "Move", "folder-receipts"]]);
+    assert.deepEqual([first.deleted, first.failed, first.learned], [1, 1, []]);
+    await assert.rejects(mail.apply(plan.planId), /expired/);
+
+    const remaining = (await store.listMailMessages("acct")).map(({ messageId }) => messageId).sort();
+    assert.deepEqual(remaining, ["news2", "receipt", "shop1", "shop2"]);
+
+    review = await mail.review("home");
+    plan = await mail.plan("home", [ref("Weekly digest 2")], review.groups.flatMap(({ rows }) => rows.map((row) => row.ref)));
+    const second = await mail.apply(plan.planId);
+    assert.deepEqual(second.learned, ["shop@example.test - delivery #"]);
+
+    store.close();
+    store = testStore({ path });
+    mail = createMail({ store, ...options });
+    review = await mail.review("home");
+    assert.deepEqual(review.leftAlone.filter(({ reason }) => reason === "Matches a learned keep pattern").map(({ subject }) => subject).sort(), ["Delivery 1", "Delivery 2"]);
+    const [preference] = await store.listEmailPreferences("acct");
+    assert.equal(preference.batches, 2);
+    const { operations } = await mail.activity("home");
+    assert.deepEqual(operations.map(({ deleted, failed }) => [deleted, failed]).sort(), [[1, 0], [1, 1]]);
+    assert.equal(operations.find(({ failed }) => failed)?.failures[0].error, "Access denied");
+
+    store.forgetEmailPreference("acct", preference.pattern);
+    review = await mail.review("home");
+    assert.ok(review.groups.some(({ subject }) => subject === "Delivery 1"));
+
+    const { learned } = await mail.keep("home", [ref("Delivery 1")]);
+    assert.deepEqual(learned, []);
+    review = await mail.review("home");
+    assert.ok(review.leftAlone.some(({ subject, kept }) => subject === "Delivery 1" && kept));
+    await mail.unkeep("home", [ref("Delivery 1")]);
+    assert.ok((await mail.review("home")).groups.some(({ rows }) => rows.some(({ subject }) => subject === "Delivery 1")));
+});
 
 test("calendar import and clear preserve ownership, reconcile series, and stop between requests", { timeout: 15000 }, async (t) => {
     const localFetch = globalThis.fetch;
