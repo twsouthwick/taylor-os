@@ -11,7 +11,30 @@ const mockSdk = `data:text/javascript,${encodeURIComponent(`
         const registrations = Reflect.get(globalThis, key) ?? [];
         registrations.push(options);
         Reflect.set(globalThis, key, registrations);
-        return { log: async (message) => Reflect.set(globalThis, Symbol.for("taylor-os.test.log"), message) };
+        const calls = Reflect.get(globalThis, Symbol.for("taylor-os.test.canvas-calls")) ?? [];
+        Reflect.set(globalThis, Symbol.for("taylor-os.test.canvas-calls"), calls);
+        return {
+            log: async (message) => Reflect.set(globalThis, Symbol.for("taylor-os.test.log"), message),
+            workflow: {
+                start: async (workflow, options) => ({
+                    runId: "test-run",
+                    status: "running",
+                    workflow,
+                    options,
+                }),
+                cancel: async () => ({ status: "cancelled" }),
+            },
+            rpc: { canvas: {
+                open: async (args) => {
+                    calls.push({ method: "open", args });
+                    return { instanceId: args.instanceId };
+                },
+                action: { invoke: async (args) => {
+                    calls.push({ method: "invoke", args });
+                    return { result: args.actionName === "cancel_work" ? { cancelled: true } : [] };
+                } },
+            } },
+        };
     }
 `)}`;
 const loader = `
@@ -28,17 +51,13 @@ await import("./extension.mjs");
 /**
  * @typedef {{
  *   meta: {name: string},
- *   run: (context: {args: object, phase?: (name: string) => void, agent?: (prompt: string, options: {label: string}) => Promise<unknown>}) => Promise<{
- *     mailbox: {provider: string, alias: string},
- *     summary: {reviewCount: number},
- *     items: unknown[]
- *   }>
+ *   run: (...args: any[]) => Promise<any>
  * }} TestWorkflow
  * @typedef {{
  *   canvases: {definitions: Array<{id: string, actions: Array<{name: string}>}>},
  *   workflows: TestWorkflow[],
  *   factories?: unknown,
- *   tools: {definitions: Array<{name: string, handler: (args: {alias: string}) => Promise<string>}>},
+ *   tools: {definitions: Array<{name: string, handler: (args: Record<string, any>) => Promise<string>}>},
  *   interaction: {commands: import("@microsoft/copilot-sdk").CommandDefinition[]}
  * }} TestRegistration
  */
@@ -52,14 +71,15 @@ test("one Taylor OS registration exposes the canvas, Inbox tools, and approval-b
     assert.equal(registrations.length, 1);
     assert.deepEqual(registration.canvases.definitions.map(({ id }) => id), ["taylor-os"]);
     assert.ok(registration.canvases.definitions[0].actions.some(({ name }) => name === "status"));
+    assert.ok(registration.canvases.definitions[0].actions.some(({ name }) => name === "show_view"));
     assert.deepEqual(
         registration.workflows.map((workflow) => workflow.meta.name),
-        ["email-daily-triage", "email-review-batch", "email-execute-batch"],
+        ["email-daily-triage", "email-review-batch", "email-execute-batch", "taylor-os-inbox-classify"],
     );
     assert.equal(registration.factories, undefined);
     const toolNames = new Set(registration.tools.definitions.map(({ name }) => name));
     assert.equal(toolNames.size, registration.tools.definitions.length);
-    for (const name of ["mailbox_select", "taylor_os_mail_pending", "taylor_os_mail_suggest"]) {
+    for (const name of ["taylor_os_open_canvas", "taylor_os_work_queue", "taylor_os_cancel_work", "taylor_os_start_inbox_classification", "mailbox_select", "taylor_os_mail_pending", "taylor_os_mail_suggest"]) {
         assert.ok(toolNames.has(name));
     }
     for (const name of ["mailbox_add", "mailbox_configure", "mailbox_remove"]) {
@@ -84,6 +104,43 @@ test("one Taylor OS registration exposes the canvas, Inbox tools, and approval-b
         execute.run({ args: { ...args, approval: { approveAll: true } } }),
         /Select a mailbox/,
     );
+});
+
+test("the chat canvas tool opens the requested view and navigates the existing instance", async () => {
+    const tool = registration.tools.definitions.find(({ name }) => name === "taylor_os_open_canvas");
+    assert.ok(tool);
+    assert.equal(await tool.handler({ view: "email-clean" }), "Opened Taylor OS at email-clean (instance taylor-os-chat). No changes were applied.");
+    assert.deepEqual(Reflect.get(globalThis, Symbol.for("taylor-os.test.canvas-calls")), [
+        { method: "open", args: { canvasId: "taylor-os", instanceId: "taylor-os-chat", input: { view: "email-clean" } } },
+        { method: "invoke", args: { instanceId: "taylor-os-chat", actionName: "show_view", input: { view: "email-clean" } } },
+    ]);
+});
+
+test("the chat cancellation tool opens the dashboard and invokes the canvas cancellation action", async () => {
+    const tool = registration.tools.definitions.find(({ name }) => name === "taylor_os_cancel_work");
+    assert.ok(tool);
+    const calls = Reflect.get(globalThis, Symbol.for("taylor-os.test.canvas-calls"));
+    calls.length = 0;
+    assert.equal(await tool.handler({ workItemId: "work-123" }), JSON.stringify({ result: { cancelled: true } }));
+    assert.deepEqual(calls, [
+        { method: "open", args: { canvasId: "taylor-os", instanceId: "taylor-os-chat", input: { view: "dashboard" } } },
+        { method: "invoke", args: { instanceId: "taylor-os-chat", actionName: "cancel_work", input: { workItemId: "work-123" } } },
+    ]);
+});
+
+test("chat starts Inbox classification as a background workflow and opens its dashboard", async () => {
+    const tool = registration.tools.definitions.find(({ name }) => name === "taylor_os_start_inbox_classification");
+    assert.ok(tool);
+    const calls = Reflect.get(globalThis, Symbol.for("taylor-os.test.canvas-calls"));
+    calls.length = 0;
+    const result = JSON.parse(await tool.handler({ alias: "home" }));
+    assert.equal(result.runId, "test-run");
+    assert.equal(result.status, "started");
+    assert.ok(result.workItemId);
+    assert.deepEqual(calls, [
+        { method: "open", args: { canvasId: "taylor-os", instanceId: "taylor-os-chat", input: { view: "dashboard" } } },
+        { method: "invoke", args: { instanceId: "taylor-os-chat", actionName: "show_view", input: { view: "dashboard" } } },
+    ]);
 });
 
 test("the mailbox command can select WorkIQ through the unified registration", async () => {

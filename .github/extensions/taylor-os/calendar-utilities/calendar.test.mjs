@@ -11,6 +11,7 @@ import { createMail } from "./mail.mjs";
 import { createHash } from "node:crypto";
 import { startServer } from "./server.mjs";
 import { openStore } from "./store.mjs";
+import { createWorkQueue } from "../work-queue.mjs";
 
 /** @param {Parameters<typeof openStore>[0]} [options] */
 const testStore = (options) => openStore({
@@ -29,6 +30,39 @@ const daysAgo = (/** @type {number} */ days) => new Date(Date.now() - days * 24 
 const inboxMessage = (id, sender, subject, extra = {}) => ({
     id, subject, from: { emailAddress: { address: sender, name: sender } }, receivedDateTime: daysAgo(30),
     isRead: true, importance: "normal", flag: { flagStatus: "notFlagged" }, bodyPreview: `${subject} preview`, body: { content: `${subject} body` }, ...extra,
+});
+
+test("canvas dashboard reads session activity and cancels work through the shared queue", async (t) => {
+    const store = testStore();
+    const workQueue = createWorkQueue();
+    const server = await startServer({
+        store,
+        mail: { mailboxes: async () => [] },
+        workQueue,
+        initialView: "dashboard",
+    });
+    t.after(() => {
+        server.close();
+        store.close();
+    });
+
+    const view = await fetch(new URL("view", server.url)).then((response) => response.json());
+    assert.deepEqual(view, { view: "dashboard" });
+
+    let cancelled = false;
+    const workItemId = workQueue.start({ title: "Test import", kind: "calendar-import" });
+    workQueue.setCancelAction(workItemId, () => { cancelled = true; });
+    const items = await fetch(new URL("work-items", server.url)).then((response) => response.json());
+    assert.equal(items[0].id, workItemId);
+
+    const url = new URL("work-cancel", server.url);
+    const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: url.origin },
+        body: JSON.stringify({ workItemId }),
+    });
+    assert.deepEqual(await response.json(), { cancelled: true });
+    assert.equal(cancelled, true);
 });
 
 /** Graph delta fake: each call returns the next scripted page and records the request. */
@@ -174,6 +208,68 @@ test("applying confirmed changes removes them locally, and repeated skips across
     assert.ok(review.leftAlone.some(({ subject, kept }) => subject === "Delivery 1" && kept));
     await mail.unkeep("home", [ref("Delivery 1")]);
     assert.ok((await mail.review("home")).groups.some(({ rows }) => rows.some(({ subject }) => subject === "Delivery 1")));
+});
+
+test("canceling an Inbox apply aborts its current batch and retains unresolved messages", async (t) => {
+    const store = testStore();
+    t.after(() => store.close());
+    const { graph } = fakeGraph({
+        value: [inboxMessage("shop", "shop@example.test", "Delivery update")],
+        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=one",
+    });
+    let markStarted;
+    const started = new Promise((resolve) => { markStarted = resolve; });
+    /** @param {unknown} _account @param {Array<{ref: string}>} steps @param {AbortSignal} signal */
+    const execute = async (_account, steps, signal) => {
+        markStarted();
+        return new Promise((resolve) => {
+            signal.addEventListener("abort", () => resolve(steps.map(({ ref }) => ({
+                ref, status: "unresolved", error: "The in-flight batch was stopped.", resolvedMessageId: null,
+            }))), { once: true });
+        });
+    };
+    const mail = createMail({
+        store,
+        graph: /** @type {any} */ (graph),
+        mailboxes,
+        mapFolders: async () => [{ path: "Archive", id: "archive" }],
+        execute: /** @type {any} */ (execute),
+    });
+    await mail.syncNow("home");
+    const { messages } = await mail.pending("home", 50);
+    await mail.suggest("home", [{ ref: messages[0].ref, action: "Move", destination: "Archive", rationale: "Keep it outside Inbox." }]);
+    const plan = await mail.plan("home", [messages[0].ref], [messages[0].ref]);
+
+    const applying = mail.apply(plan.planId);
+    await started;
+    assert.equal(await mail.cancelApply(plan.planId), true);
+    const result = await applying;
+    assert.equal(result.stopped, true);
+    assert.equal(result.failed, 1);
+    assert.equal((await store.listMailMessages("acct")).length, 1);
+});
+
+test("canceling an Inbox sync aborts the request without recording a sync failure", async (t) => {
+    const store = testStore();
+    t.after(() => store.close());
+    let markStarted;
+    const started = new Promise((resolve) => { markStarted = resolve; });
+    const graph = async (_account, _path, { signal }) => new Promise((_resolve, reject) => {
+        markStarted();
+        signal.addEventListener("abort", () => reject(new Error("Sync was aborted.")), { once: true });
+    });
+    const mail = createMail({ store, graph, mailboxes, mapFolders: async () => [] });
+
+    await mail.sync("home");
+    await started;
+    assert.equal(await mail.cancelSync("home"), true);
+    let review = await mail.review("home");
+    for (let attempt = 0; attempt < 20 && review.sync.running; attempt++) {
+        await sleep(10);
+        review = await mail.review("home");
+    }
+    assert.equal(review.sync.running, false);
+    assert.equal(review.sync.error, null);
 });
 
 test("Email discovers the Accounts connections and syncs through their own Graph credentials", async (t) => {
