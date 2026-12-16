@@ -12,7 +12,7 @@ import { createCalendarAccounts } from "./accounts.mjs";
 import { createMail } from "./mail.mjs";
 import { createHash } from "node:crypto";
 import { startServer } from "./server.mjs";
-import { openStore } from "./store.mjs";
+import { configuredStorePath, openStore } from "./store.mjs";
 import { createWorkQueue } from "../work-queue.mjs";
 
 /** @param {Parameters<typeof openStore>[0]} [options] */
@@ -119,16 +119,28 @@ const inboxMessage = (id, sender, subject, extra = {}) => ({
     isRead: true, importance: "normal", flag: { flagStatus: "notFlagged" }, bodyPreview: `${subject} preview`, body: { content: `${subject} body` }, ...extra,
 });
 
-test("canvas dashboard reads session activity and cancels work through the shared queue", async (t) => {
+test("canvas defaults to Dashboard and keeps a queued agenda refresh running after the panel closes", { timeout: 5000 }, async (t) => {
     const store = testStore();
+    const accounts = createCalendarAccounts(store);
+    await accounts.save({ id: "acct", label: "Work", clientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" },
+        { access_token: "access", refresh_token: "refresh" });
+    const { promise: graphResponse, resolve: finishGraph } = Promise.withResolvers();
+    const { promise: graphStarted, resolve: startGraph } = Promise.withResolvers();
+    const fetchHttp = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", (/** @type {URL} */ url, /** @type {RequestInit} */ options) => {
+        if (url.hostname !== "graph.microsoft.com") return fetchHttp(url, options);
+        startGraph(undefined);
+        return graphResponse;
+    });
     const workQueue = createWorkQueue();
     const server = await startServer({
         store,
+        calendarAccounts: accounts,
         workQueue,
-        initialView: "dashboard",
     });
     t.after(() => {
         server.close();
+        workQueue.close();
         store.close();
     });
 
@@ -149,6 +161,27 @@ test("canvas dashboard reads session activity and cancels work through the share
     });
     assert.deepEqual(await response.json(), { cancelled: true });
     assert.equal(cancelled, true);
+
+    const refresh = new URL("agenda-refresh", server.url);
+    const queued = await fetch(refresh, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: refresh.origin },
+        body: "{}",
+    });
+    assert.equal(queued.status, 202);
+    const job = await queued.json();
+    assert.equal(job.status, "queued");
+    await graphStarted;
+    assert.ok(workQueue.list().some(({ id, status }) => id === job.workItemId && status === "running"));
+    const { promise, resolve } = Promise.withResolvers();
+    const unsubscribe = workQueue.subscribe((jobs) => {
+        const result = jobs.find((item) => item.id === job.workItemId);
+        if (result?.completedAt) resolve(result.status);
+    });
+    t.after(unsubscribe);
+    server.close();
+    finishGraph(Response.json({ value: [] }));
+    assert.equal(await promise, "completed");
 });
 
 /** Graph delta fake: each call returns the next scripted page and records the request. */
@@ -1222,6 +1255,39 @@ test("custom development databases reuse the client ID and copy encrypted accoun
             else process.env[name] = value;
         }
         await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("the job queue uses the same isolated worktree database as the calendar store", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "tayos-worktree-"));
+    const environment = { LOCALAPPDATA: process.env.LOCALAPPDATA, TAYOS_DB_PATH: process.env.TAYOS_DB_PATH };
+    process.env.LOCALAPPDATA = dir;
+    delete process.env.TAYOS_DB_PATH;
+    const checkout = join(dir, "repo");
+    const admin = join(dir, ".git", "worktrees", "one");
+    await mkdir(checkout, { recursive: true });
+    await mkdir(admin, { recursive: true });
+    await writeFile(join(checkout, ".git"), `gitdir: ${join("..", ".git", "worktrees", "one")}\n`);
+    await writeFile(join(admin, "commondir"), "../..\n");
+    const store = openStore({ checkoutPath: checkout, protectKey: async (value) => `p:${value}`, unprotectKey: async (value) => value.slice(2) });
+    const queue = createWorkQueue({ path: configuredStorePath(checkout) });
+    t.after(() => {
+        queue.close();
+        store.close();
+        for (const [name, value] of Object.entries(environment)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+        return rm(dir, { recursive: true, force: true });
+    });
+    store.setSetting("queue-shared", "yes");
+    const id = queue.start({ title: "Test", kind: "test" });
+    const queueDb = new DatabaseSync(configuredStorePath(checkout));
+    try {
+        assert.ok(queueDb.prepare("SELECT id FROM work_jobs WHERE id = ?").get(id));
+        assert.equal(queueDb.prepare("SELECT value FROM settings WHERE key = 'queue-shared'").get()?.value, "yes");
+    } finally {
+        queueDb.close();
     }
 });
 

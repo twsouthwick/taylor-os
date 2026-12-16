@@ -76,7 +76,9 @@ export function createInboxClassificationWorkflow(workQueue) {
             const maxMessages = 500;
             try {
                 ctx.phase("Load Inbox");
-                workQueue.update(workItemId, { status: "running", progress: 1, detail: "Loading pending Inbox messages" });
+                if (!workQueue.update(workItemId, { status: "running", progress: 1, detail: "Loading pending Inbox messages", runId: ctx.runId })) {
+                    throw new Error("The classification job is no longer active.");
+                }
                 let result = await mail.pending(alias, 50);
                 const initialRemaining = Math.min(result.remaining, maxMessages);
                 const folders = result.folders;
@@ -319,7 +321,7 @@ export function createTaylorOsCanvas({ workQueue, startInboxClassification, getS
             },
         }],
         open: async ({ instanceId, input }) => {
-            const view = stringInput(input, "view") ?? "calendar-import";
+            const view = stringInput(input, "view") ?? "dashboard";
             let entry = servers.get(instanceId);
             if (!entry) {
                 const { store, mail, calendarAccounts } = getServices();

@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { protect, unprotect } from "../personal-mail/storage.mjs";
 
 const extensionCheckout = fileURLToPath(new URL("../../../../", import.meta.url));
+const stateDirectory = () => resolve(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"), "TaylorOS");
 export const clientIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** @param {string} checkoutPath @param {string} stateDirectory */
@@ -127,25 +128,33 @@ const migrations = [
  * status: "new" | "suggested" | "kept", content: Record<string, any>, suggestion: Record<string, any> | null}} MailMessage
  */
 
+/** @param {string} [checkoutPath] */
+export function configuredStorePath(checkoutPath = extensionCheckout) {
+    const requested = process.env.TAYOS_DB_PATH?.trim();
+    if (requested && !isAbsolute(requested)) throw new Error("TAYOS_DB_PATH must be an absolute path.");
+    const directory = stateDirectory();
+    return requested ? resolve(requested) : worktreeStorePath(checkoutPath, directory) ?? join(directory, "tayos.db");
+}
+
 /**
  * Opens the TaylorOS datastore. Refresh tokens are encrypted with AES-256-GCM using a key
  * that is itself protected for the current Windows user with DPAPI.
  * @param {{path?: string, checkoutPath?: string, legacyPath?: string, seedPath?: string, seedAccounts?: boolean, protectKey?: (value: string) => Promise<string>, unprotectKey?: (value: string) => Promise<string>}} [options]
  */
 export function openStore(options = {}) {
-    const stateDirectory = resolve(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"), "TaylorOS");
-    const sharedPath = join(stateDirectory, "tayos.db");
+    const directory = stateDirectory();
+    const sharedPath = join(directory, "tayos.db");
     const requested = options.path === undefined ? process.env.TAYOS_DB_PATH?.trim() : undefined;
     if (requested && !isAbsolute(requested)) throw new Error("TAYOS_DB_PATH must be an absolute path.");
     const automaticPath = options.path === undefined && !requested
-        ? worktreeStorePath(options.checkoutPath ?? extensionCheckout, stateDirectory) : undefined;
+        ? worktreeStorePath(options.checkoutPath ?? extensionCheckout, directory) : undefined;
     const override = requested ? resolve(requested) : automaticPath;
     const isShared = !override || (process.platform === "win32"
         ? override.toLowerCase() === sharedPath.toLowerCase() : override === sharedPath);
     const seedPreference = process.env.TAYOS_SEED_ACCOUNTS;
     const {
         path = !isShared && override ? override : sharedPath,
-        legacyPath = path === sharedPath ? join(stateDirectory, "calendar-utilities", "utilities.db") : undefined,
+        legacyPath = path === sharedPath ? join(directory, "calendar-utilities", "utilities.db") : undefined,
         seedPath = options.path === undefined && !isShared ? sharedPath : undefined,
         seedAccounts = options.path === undefined && (seedPreference === undefined ? !!automaticPath : seedPreference === "1"),
         protectKey = protect,

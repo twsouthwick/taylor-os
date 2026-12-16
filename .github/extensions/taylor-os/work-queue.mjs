@@ -1,113 +1,161 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
-const terminalStatuses = new Set(["completed", "failed", "stopped"]);
+/** @typedef {{id: string, title: string, kind: string, status: string, progress: number, detail: string, canCancel: number, cancelRequested: number, startedAt: string, updatedAt: string, completedAt: string | null, runId: string | null}} JobRow */
 
-/**
- * Creates a session-scoped activity queue shared by Taylor OS canvas instances.
- * @param {{historyLimit?: number}} [options]
- */
-export function createWorkQueue({ historyLimit = 25 } = {}) {
-    /** @type {Array<{id: string, title: string, kind: string, status: string, progress: number, detail: string, canCancel: boolean, cancelRequested: boolean, startedAt: string, updatedAt: string, completedAt?: string}>} */
-    let items = [];
-    const listeners = new Set();
+/** @param {{path?: string, historyLimit?: number, pollMs?: number, leaseMs?: number}} [options] */
+export function createWorkQueue({ path = ":memory:", historyLimit = 25, pollMs = 500, leaseMs = 60_000 } = {}) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    const db = new DatabaseSync(path);
+    db.exec(`
+        PRAGMA busy_timeout = 5000;
+        CREATE TABLE IF NOT EXISTS work_jobs (
+            id TEXT PRIMARY KEY, owner TEXT NOT NULL, lease INTEGER NOT NULL,
+            title TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL,
+            progress INTEGER NOT NULL DEFAULT 0, canCancel INTEGER NOT NULL DEFAULT 0,
+            cancelRequested INTEGER NOT NULL DEFAULT 0, startedAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
+            completedAt TEXT, runId TEXT
+        );
+    `);
+    const owner = randomUUID();
+    const active = "completedAt IS NULL";
+    /** @type {Map<string, () => unknown>} */
     const cancelActions = new Map();
+    const dispatched = new Set();
+    /** @type {Set<(items: ReturnType<typeof list>) => void>} */
+    const listeners = new Set();
+    let lastSnapshot = "";
 
-    function snapshot() {
-        return items.map((item) => ({ ...item }));
+    function list() {
+        const now = new Date().toISOString();
+        db.prepare(`UPDATE work_jobs SET status = 'failed', canCancel = 0, cancelRequested = 0,
+            detail = 'The owning session stopped reporting. Check for partial changes before retrying.',
+            completedAt = ?, updatedAt = ? WHERE ${active} AND lease <= ?`).run(now, now, Date.now());
+        db.prepare(`DELETE FROM work_jobs WHERE id IN (
+            SELECT id FROM work_jobs WHERE completedAt IS NOT NULL
+            ORDER BY completedAt DESC, rowid DESC LIMIT -1 OFFSET ?
+        )`).run(historyLimit);
+        const rows = /** @type {JobRow[]} */ (/** @type {unknown} */ (db.prepare(`
+            SELECT id, title, kind, status, progress, detail, canCancel, cancelRequested, startedAt, updatedAt, completedAt, runId
+            FROM work_jobs ORDER BY completedAt IS NOT NULL, startedAt DESC, rowid DESC
+        `).all()));
+        return rows.map((row) => ({ ...row, canCancel: row.status === "queued" || Boolean(row.canCancel), cancelRequested: Boolean(row.cancelRequested) }));
     }
 
     function notify() {
-        const current = snapshot();
-        for (const listener of listeners) listener(current);
+        if (!listeners.size) return;
+        const items = list();
+        const snapshot = JSON.stringify(items);
+        if (snapshot === lastSnapshot) return;
+        lastSnapshot = snapshot;
+        for (const listener of listeners) listener(items);
     }
 
-    function trimHistory() {
-        let terminalCount = 0;
-        items = items.filter((item) => !terminalStatuses.has(item.status) || ++terminalCount <= historyLimit);
+    /** @param {string} id */
+    async function dispatchCancel(id) {
+        const action = cancelActions.get(id);
+        if (!action || dispatched.has(id)) return true;
+        dispatched.add(id);
+        /** @param {string} detail */
+        function reset(detail) {
+            db.prepare(`UPDATE work_jobs SET cancelRequested = 0, detail = ?, updatedAt = ?
+                WHERE id = ? AND owner = ? AND ${active}`).run(detail, new Date().toISOString(), id, owner);
+            dispatched.delete(id);
+            notify();
+        }
+        try {
+            if (await action() !== false) return true;
+            reset("The worker could not stop this operation.");
+            return false;
+        } catch (error) {
+            reset(`Cancellation failed: ${error instanceof Error ? error.message : String(error)}`);
+            return false;
+        }
     }
+
+    const heartbeat = setInterval(() => {
+        const now = Date.now();
+        db.prepare(`UPDATE work_jobs SET lease = ? WHERE owner = ? AND ${active} AND lease > ?`)
+            .run(now + leaseMs, owner, now);
+        for (const { id } of db.prepare(`SELECT id FROM work_jobs WHERE owner = ? AND ${active} AND cancelRequested = 1`).all(owner)) {
+            if (typeof id === "string") void dispatchCancel(id);
+        }
+        notify();
+    }, pollMs);
+    heartbeat.unref();
 
     return {
-        list: snapshot,
-        /** @param {(items: ReturnType<typeof snapshot>) => void} listener */
+        list,
+        close() {
+            clearInterval(heartbeat);
+            db.close();
+        },
+        /** @param {(items: ReturnType<typeof list>) => void} listener */
         subscribe(listener) {
+            const items = list();
+            if (!listeners.size) lastSnapshot = JSON.stringify(items);
             listeners.add(listener);
-            listener(snapshot());
+            listener(items);
             return () => listeners.delete(listener);
         },
-        /** @param {{title: string, kind: string, status?: string, detail?: string}} input */
-        start({ title, kind, status = "running", detail = "Started" }) {
+        /** @param {{title: string, kind: string, status?: string, detail?: string, unique?: boolean}} input */
+        start({ title, kind, status = "running", detail = "Started", unique = false }) {
+            const epoch = Date.now();
+            const now = new Date(epoch).toISOString();
+            const id = randomUUID();
+            const result = db.prepare(`INSERT INTO work_jobs (id, owner, lease, title, kind, status, detail, canCancel, startedAt, updatedAt)
+                SELECT ?, ?, ?, ?, ?, ?, ?, 0, ?, ?
+                WHERE ? = 0 OR NOT EXISTS (
+                    SELECT 1 FROM work_jobs WHERE kind = ? AND title = ? AND ${active} AND lease > ?
+                )`).run(id, owner, epoch + leaseMs, title, kind, status, detail,
+                now, now, Number(unique), kind, title, epoch);
+            if (!result.changes) throw new Error(`${title} is already queued or running.`);
+            notify();
+            return id;
+        },
+        /** @param {string} id @param {{status?: string, progress?: number, detail?: string, runId?: string}} update */
+        update(id, { status, progress, detail, runId }) {
             const now = new Date().toISOString();
-            const item = {
-                id: randomUUID(),
-                title,
-                kind,
-                status,
-                progress: 0,
-                canCancel: false,
-                cancelRequested: false,
-                detail,
-                startedAt: now,
-                updatedAt: now,
-            };
-            items.unshift(item);
-            trimHistory();
-            notify();
-            return item.id;
-        },
-        /** @param {string} id @param {{status?: string, progress?: number, detail?: string}} update */
-        update(id, { status, progress, detail }) {
-            const item = items.find((entry) => entry.id === id);
-            if (!item) return false;
-            if (status !== undefined) item.status = status;
-            if (progress !== undefined) item.progress = Math.max(0, Math.min(100, progress));
-            if (detail !== undefined) item.detail = detail;
-            item.updatedAt = new Date().toISOString();
-            if (terminalStatuses.has(item.status)) item.completedAt = item.updatedAt;
-            if (terminalStatuses.has(item.status)) {
-                item.canCancel = false;
-                item.cancelRequested = false;
+            const done = status === "completed" || status === "failed" || status === "stopped";
+            const result = db.prepare(`UPDATE work_jobs SET status = coalesce(?, status), progress = coalesce(?, progress),
+                detail = coalesce(?, detail), runId = coalesce(?, runId), updatedAt = ?, completedAt = ?,
+                canCancel = CASE WHEN ? THEN 0 ELSE canCancel END,
+                cancelRequested = CASE WHEN ? THEN 0 ELSE cancelRequested END
+                WHERE id = ? AND owner = ? AND ${active} AND lease > ?`)
+                .run(status ?? null, progress === undefined ? null : Math.max(0, Math.min(100, progress)),
+                    detail ?? null, runId ?? null, now, done ? now : null, Number(done), Number(done), id, owner, Date.now());
+            if (done) {
                 cancelActions.delete(id);
+                dispatched.delete(id);
             }
-            trimHistory();
             notify();
-            return true;
+            return Boolean(result.changes);
         },
-        /** @param {string} id @param {() => Promise<unknown> | unknown} action */
+        /** @param {string} id @param {() => unknown} action */
         setCancelAction(id, action) {
-            const item = items.find((entry) => entry.id === id);
-            if (!item || terminalStatuses.has(item.status)) return false;
+            const result = db.prepare(`UPDATE work_jobs SET canCancel = 1 WHERE id = ? AND owner = ? AND ${active}`).run(id, owner);
+            if (!result.changes) return false;
             cancelActions.set(id, action);
-            item.canCancel = true;
-            item.updatedAt = new Date().toISOString();
             notify();
             return true;
         },
         /** @param {string} id */
         async cancel(id) {
-            const item = items.find((entry) => entry.id === id);
-            const action = cancelActions.get(id);
-            if (!item || terminalStatuses.has(item.status) || item.cancelRequested || !action) return false;
-            item.cancelRequested = true;
-            item.detail = "Cancellation requested; waiting for the current operation to stop.";
-            item.updatedAt = new Date().toISOString();
+            const now = new Date().toISOString();
+            const result = db.prepare(`UPDATE work_jobs SET
+                status = CASE WHEN status = 'queued' THEN 'stopped' ELSE status END,
+                completedAt = CASE WHEN status = 'queued' THEN ? ELSE NULL END,
+                canCancel = CASE WHEN status = 'queued' THEN 0 ELSE canCancel END,
+                cancelRequested = CASE WHEN status = 'queued' THEN 0 ELSE 1 END,
+                detail = CASE WHEN status = 'queued' THEN 'Cancelled before starting.'
+                    ELSE 'Cancellation requested; waiting for the current operation to stop.' END, updatedAt = ?
+                WHERE id = ? AND ${active} AND lease > ? AND (status = 'queued' OR canCancel = 1) AND cancelRequested = 0`)
+                .run(now, now, id, Date.now());
+            if (!result.changes) return false;
             notify();
-            try {
-                const result = await action();
-                if (result === false) {
-                    item.cancelRequested = false;
-                    item.detail = "The operation had already finished.";
-                    item.updatedAt = new Date().toISOString();
-                    notify();
-                    return false;
-                }
-                return true;
-            } catch (error) {
-                item.cancelRequested = false;
-                item.detail = `Cancellation failed: ${error instanceof Error ? error.message : String(error)}`;
-                item.updatedAt = new Date().toISOString();
-                notify();
-                throw error;
-            }
+            return dispatchCancel(id);
         },
     };
 }

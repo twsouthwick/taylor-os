@@ -54,7 +54,7 @@ export async function startServer({
     store,
     calendarAccounts = createCalendarAccounts(store),
     mail = createMail({ store }),
-    initialView = "calendar-import",
+    initialView = "dashboard",
     workQueue,
     startInboxClassification = async () => { throw new Error("The background Inbox classifier is not available."); },
 }) {
@@ -79,25 +79,25 @@ export async function startServer({
     /** @type {{id: string, stopping: boolean, completed: number} | null} */
     let activeWrite = null;
     let stoppedPreview = "";
-    let view = canvasViews.includes(initialView) ? initialView : "calendar-import";
+    let view = canvasViews.includes(initialView) ? initialView : "dashboard";
     let origin = "";
     let host = "";
     /** @type {Set<import("node:http").ServerResponse>} */
     const viewListeners = new Set();
     const unsubscribeWorkQueue = workQueue?.subscribe((items) => {
         for (const listener of viewListeners) {
-            if (!listener.write(`event: work-items\ndata: ${JSON.stringify(items)}\n\n`)) viewListeners.delete(listener);
+            listener.write(`event: work-items\ndata: ${JSON.stringify(items)}\n\n`);
         }
     });
     const getClientId = () => store.getOrSeedClientId(loadLegacyClientId);
 
-    /** @param {string} id @param {CalendarSession[]} connections */
-    function beginWrite(id, connections) {
+    /** @param {string} id @param {CalendarSession[]} connections @param {AbortSignal} signal */
+    function beginWrite(id, connections, signal) {
         const operation = { id, stopping: stoppedPreview === id, completed: 0 };
         activeWrite = operation;
         stoppedPreview = "";
         return {
-            signal: lifetime.signal,
+            signal,
             cancel() {
                 operation.stopping = true;
             },
@@ -193,6 +193,7 @@ export async function startServer({
         res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'");
         /** @param {unknown} value @param {number} [status] */
         function json(value, status = 200) {
+            if (res.writableEnded) return;
             res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
         }
 
@@ -212,7 +213,14 @@ export async function startServer({
         let ownsBusy = false;
         /** @type {string | undefined} */
         let workItemId;
-        let monitorSyncInBackground = false;
+        /** @param {{title: string, kind: string, detail: string, unique?: boolean}} job */
+        async function enqueue(job) {
+            if (!workQueue) return true;
+            workItemId = workQueue.start({ ...job, status: "queued", detail: "Waiting to start" });
+            json({ workItemId, status: "queued" }, 202);
+            await new Promise((resolve) => setImmediate(resolve));
+            return workQueue.update(workItemId, { status: "running", detail: job.detail });
+        }
         let workCompletionStatus = "completed";
         let workCompletionDetail = "Inbox operation completed.";
         try {
@@ -266,35 +274,45 @@ export async function startServer({
             }
             if (path === "agenda-refresh") {
                 await readInput(req);
-                json(await refreshAgenda(store, calendarAccounts));
+                if (!await enqueue({ title: "Refresh agenda", kind: "agenda-refresh", detail: "Refreshing from Outlook", unique: true })) return;
+                const result = await refreshAgenda(store, calendarAccounts);
+                const failures = result.accounts.filter((account) => account.error).length;
+                if (workItemId) workQueue?.update(workItemId, {
+                    status: failures ? "failed" : "completed",
+                    progress: 100,
+                    detail: failures ? `${failures} account(s) could not refresh. Saved events are still available.` : "Agenda refreshed.",
+                });
+                json(result);
                 return;
             }
             if (path === "work-cancel") {
                 const input = await readInput(req);
+                if (typeof input.workItemId !== "string" || !input.workItemId) throw new Error("Choose a Taylor OS job to cancel.");
                 json({ cancelled: await workQueue?.cancel(input.workItemId) ?? false });
                 return;
             }
             if (path.startsWith("email-")) {
                 const input = await readInput(req, 512 * 1024);
-                if (path === "email-sync") {
-                    workItemId = workQueue?.start({ title: "Sync Inbox", kind: "email-sync", detail: "Starting Inbox sync" });
-                    if (workItemId) workQueue?.setCancelAction(workItemId, () => mail.cancelSync(input.alias));
-                } else if (path === "email-apply") {
-                    workItemId = workQueue?.start({ title: "Apply Inbox review", kind: "email-apply", detail: "Applying confirmed mail changes" });
-                    if (workItemId) workQueue?.setCancelAction(workItemId, () => mail.cancelApply(input.planId));
-                }
                 if (path === "email-review") json(await mail.review(input.alias));
                 else if (path === "email-sync") {
+                    const account = (await mail.mailboxes()).find(({ alias }) => alias === input.alias);
+                    if (!account) throw new Error("Choose a connected Taylor OS account.");
+                    if (!await enqueue({ title: `Sync Inbox for ${account.alias}`, kind: "email-sync", detail: "Starting Inbox sync", unique: true })) return;
                     await mail.sync(input.alias);
-                    monitorSyncInBackground = true;
-                    if (workItemId) void monitorInboxSync(input.alias, workItemId);
+                    if (workItemId) {
+                        workQueue?.setCancelAction(workItemId, () => mail.cancelSync(input.alias));
+                        await monitorInboxSync(input.alias, workItemId);
+                        return;
+                    }
                     json({ workItemId });
                 }
                 else if (path === "email-keep") json(await mail.keep(input.alias, input.refs));
                 else if (path === "email-unkeep") json(await mail.unkeep(input.alias, input.refs));
                 else if (path === "email-plan") json(await mail.plan(input.alias, input.refs, input.reviewed));
                 else if (path === "email-apply") {
-                    const result = await mail.apply(input.planId, {
+                    if (typeof input.planId !== "string" || !input.planId) throw new Error("Review the Inbox changes before confirming.");
+                    if (!await enqueue({ title: "Apply Inbox review", kind: "email-apply", detail: "Applying confirmed mail changes" })) return;
+                    const applying = mail.apply(input.planId, {
                         onProgress: (completed, total) => {
                             if (workItemId) workQueue?.update(workItemId, {
                                 progress: Math.min(95, Math.floor(completed / total * 100)),
@@ -302,7 +320,9 @@ export async function startServer({
                             });
                         },
                     });
-                    workCompletionStatus = result.stopped ? "stopped" : "completed";
+                    if (workItemId) workQueue?.setCancelAction(workItemId, () => mail.cancelApply(input.planId));
+                    const result = await applying;
+                    workCompletionStatus = result.stopped ? "stopped" : result.failed ? "failed" : "completed";
                     workCompletionDetail = result.stopped
                         ? `Stopped after moving ${result.moved} and deleting ${result.deleted} message(s).`
                         : `Moved ${result.moved} and deleted ${result.deleted} message(s); ${result.failed} failed.`;
@@ -326,7 +346,7 @@ export async function startServer({
                 } else {
                     res.writeHead(404).end();
                 }
-                if (workItemId && !monitorSyncInBackground) {
+                if (workItemId) {
                     workQueue?.update(workItemId, {
                         status: workCompletionStatus,
                         progress: workCompletionStatus === "completed" ? 100 : undefined,
@@ -427,13 +447,14 @@ export async function startServer({
                 preview = null;
                 calendarAccounts.assertCurrent(source);
                 calendarAccounts.assertCurrent(reviewedDestination);
-                const destination = await calendarAccounts.ready(reviewedDestination.id, signal);
-                workItemId = workQueue?.start({
+                if (!await enqueue({
                     title: "Import calendar events",
                     kind: "calendar-import",
                     detail: `Applying ${plan.create.length + plan.update.length + plan.series.length + plan.remove.length} planned change(s)`,
-                });
-                const request = beginWrite(input.previewId, [source, reviewedDestination]);
+                })) return;
+                const jobSignal = workItemId ? new AbortController().signal : signal;
+                const destination = await calendarAccounts.ready(reviewedDestination.id, jobSignal);
+                const request = beginWrite(input.previewId, [source, reviewedDestination], jobSignal);
                 if (workItemId) workQueue?.setCancelAction(workItemId, () => request.cancel());
                 const done = { added: 0, updated: 0, removed: 0, editedOccurrences: 0, cancelledOccurrences: 0 };
                 const counts = () => plan.series.length ? done : { added: done.added, updated: done.updated, removed: done.removed };
@@ -481,7 +502,8 @@ export async function startServer({
                         completedOperations++;
                         reportProgress();
                     }
-                    if (workItemId) workQueue?.update(workItemId, { status: "completed", progress: 100, detail: "Calendar import completed." });
+                    if (workItemId) workQueue?.update(workItemId, { status: "completed", progress: 100,
+                        detail: `Added ${done.added}, updated ${done.updated}, removed ${done.removed}; edited ${done.editedOccurrences} and cancelled ${done.cancelledOccurrences} occurrence(s).` });
                     json(counts());
                 } catch (error) {
                     const completed = request.completed();
@@ -491,8 +513,9 @@ export async function startServer({
                             ? { ...counts(), stopped: true, incompleteSeries: true }
                             : { ...counts(), stopped: true });
                     } else {
-                        if (workItemId) workQueue?.update(workItemId, { status: "failed", detail: message(error) });
-                        json({ error: `${message(error)} Microsoft confirmed ${completed} changes.${incompleteSeries ? " A recurring series was only partly updated." : ""} Preview the import again to finish.` }, 502);
+                        const detail = `${message(error)} Microsoft confirmed ${completed} changes.${incompleteSeries ? " A recurring series was only partly updated." : ""} Preview the import again to finish.`;
+                        if (workItemId) workQueue?.update(workItemId, { status: "failed", detail });
+                        json({ error: detail }, 502);
                     }
                 }
             } else if (path === "preview-clear") {
@@ -513,13 +536,14 @@ export async function startServer({
                 const { destination: reviewedDestination, events } = preview;
                 preview = null;
                 calendarAccounts.assertCurrent(reviewedDestination);
-                const destination = await calendarAccounts.ready(reviewedDestination.id, signal);
-                workItemId = workQueue?.start({
+                if (!await enqueue({
                     title: "Clear calendar",
                     kind: "calendar-clear",
                     detail: `Deleting ${events.length} selected event(s)`,
-                });
-                const request = beginWrite(input.previewId, [reviewedDestination]);
+                })) return;
+                const jobSignal = workItemId ? new AbortController().signal : signal;
+                const destination = await calendarAccounts.ready(reviewedDestination.id, jobSignal);
+                const request = beginWrite(input.previewId, [reviewedDestination], jobSignal);
                 if (workItemId) workQueue?.setCancelAction(workItemId, () => request.cancel());
                 try {
                     for (const event of events) {
@@ -540,8 +564,9 @@ export async function startServer({
                         if (workItemId) workQueue?.update(workItemId, { status: "stopped", detail: `Stopped after deleting ${completed} event(s).` });
                         json({ completed, stopped: true });
                     } else {
-                        if (workItemId) workQueue?.update(workItemId, { status: "failed", detail: message(error) });
-                        json({ error: `${message(error)} Microsoft confirmed ${completed} of ${events.length} deletions. Preview the clear again to see what remains.` }, 502);
+                        const detail = `${message(error)} Microsoft confirmed ${completed} of ${events.length} deletions. Preview the clear again to see what remains.`;
+                        if (workItemId) workQueue?.update(workItemId, { status: "failed", detail });
+                        json({ error: detail }, 502);
                     }
                 }
             } else {
