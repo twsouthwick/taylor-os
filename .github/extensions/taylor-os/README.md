@@ -7,7 +7,7 @@ Open **Taylor OS** in Copilot to connect Microsoft accounts and use them for Cal
 - [Canvas and Microsoft account setup](calendar-utilities/README.md)
 - [Mail tools and workflows](personal-mail/README.md)
 
-The extension keeps using the existing Taylor OS database from regular checkouts and [automatically isolates the database in linked Git worktrees](calendar-utilities/README.md#isolated-development-databases). Mail workflow storage is unchanged. If you have an older Calendar-only connection, reconnect it in **Accounts** to grant Email access.
+The extension uses the same Taylor OS database across checkouts and worktrees. [Opt into an isolated test database](calendar-utilities/README.md#isolated-development-databases) before changing the schema. Mail workflow storage is unchanged. If you have an older Calendar-only connection, reconnect it in **Accounts** to grant Email access.
 
 ## Extension layout
 

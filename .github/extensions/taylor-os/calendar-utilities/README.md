@@ -39,11 +39,11 @@ If an older database reports `no such table: calendar_agenda`, opening it with t
 
 ### Isolated development databases
 
-When the extension runs from a linked Git worktree, it automatically opens a database under `%LOCALAPPDATA%\TaylorOS\worktrees\` keyed by the worktree's path. Sessions in the same worktree reuse it, while different worktrees never migrate each other's database or the shared one. An isolated database can read the shared client ID without upgrading or modifying the shared database.
+All checkouts and linked worktrees use the shared database by default, including the Jobs queue. Old databases under `%LOCALAPPDATA%\TaylorOS\worktrees\` are left untouched; their local changes and history are not merged into the shared database.
 
-When Taylor OS first creates a worktree database, it copies the shared database's saved accounts, encrypted refresh tokens, and Windows-user-protected key. It does not copy Inbox data or history, and existing worktree databases are not reseeded. The copied accounts still access real mailboxes and calendars; local account changes are not synchronized. Set `TAYOS_SEED_ACCOUNTS=0` in the Copilot app or CLI launch environment before opening a new worktree database to start without accounts.
+Before changing the schema, create an empty `.tayos-test-db` file in the checkout root (it is Git-ignored), then reload the Taylor OS extension in each affected session before running its canvas or tools. The marker takes precedence over `TAYOS_DB_PATH` and selects a database under `%LOCALAPPDATA%\TaylorOS\schema-tests\`, keyed by checkout path. It starts without copied accounts, credentials, or data. Keep the marker while running unmerged schema changes. Once back on a compatible branch, remove the marker and reload to return to the shared database.
 
-Set `TAYOS_DB_PATH` to an absolute SQLite path in the Copilot app or CLI launch environment to override the automatic choice. New databases at custom paths still require `TAYOS_SEED_ACCOUNTS=1` to copy accounts. Use a fresh path if you need to test an older schema in the same worktree. Branches without automatic isolation still need the path override before opening Taylor OS. Keep development databases outside the repository.
+Without the marker, you can still set `TAYOS_DB_PATH` to an absolute SQLite path in the Copilot app or CLI launch environment. A new database at a custom path can read the shared client ID, but only copies accounts if `TAYOS_SEED_ACCOUNTS=1`. Copied accounts still access real mailboxes and calendars. Use a fresh database for older schemas and keep development databases outside the repository.
 
 
 ## Email
