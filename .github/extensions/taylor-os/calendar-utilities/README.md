@@ -47,6 +47,10 @@ Suggestions come from two sources:
 - **Cleanup rules** from the mail extension (for example, expired delivery notices and verification codes) apply instantly during sync.
 - **Ask Copilot to classify** launches a background workflow and reports progress in **Dashboard**. It only stores suggestions; it never changes the mailbox. The `taylor_os_mail_pending` and `taylor_os_mail_suggest` tools also let chat read pending items and save suggestions directly.
 
+### Scheduled sync and classification
+
+The 10-minute timer only runs while a Copilot session has Taylor OS loaded. To sync and classify on a schedule, create an app automation (for example every two hours) whose prompt calls `taylor_os_mail_sync`, then classifies pending mail. `taylor_os_mail_sync` syncs every connected mailbox (or one, given `mailbox`), waits for completion, and reports each mailbox's `syncedAt`, `error`, and `pending` count. It only reads from Microsoft Graph. Classification still only saves suggestions; nothing moves until you review and apply it in **Clean & organize**.
+
 Similar messages (same sender, subject with numbers treated as `#`) are grouped. Moves to different folders and deletions stay separate. Flagged, high-importance, protected, security, attention-needed, kept, and learned mail appears under **Left alone** and is never selectable.
 
 Select whole groups or single messages, then choose **Review changes** to see exact counts per folder and deletions. Nothing changes until you choose **Apply**. A confirmation expires after 15 minutes; if the synced data shows that a selected message or destination changed, review it again before applying. Deleted mail goes to Deleted Items. **Keep selected** leaves messages in the Inbox and out of future suggestions (**Undo keep** reverses it). **Activity** lists each applied change set with failures.
