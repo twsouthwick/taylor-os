@@ -1104,6 +1104,47 @@ test("tayos.db migrates saved accounts, credentials, and settings only once", as
     }
 });
 
+for (const hasAgenda of [false, true]) {
+    test(`tayos.db upgrades version 6 ${hasAgenda ? "with" : "without"} the agenda cache`, async (t) => {
+        const dir = await mkdtemp(join(tmpdir(), "tayos-agenda-migration-"));
+        t.after(() => rm(dir, { recursive: true, force: true }));
+        const path = join(dir, "tayos.db");
+        const account = { id: "a", label: "A", clientId: newClientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" };
+        const inbox = { deltaLink: "saved-delta-link", folders: [], syncedAt: null, error: null };
+        const snapshot = { events: [], from: "2026-12-16", until: "2026-12-23", syncedAt: "2026-12-16T12:00:00Z" };
+        const original = testStore({ path });
+        try {
+            await original.saveAccount({ ...account, refreshToken: "original-token" });
+            await original.saveMailSync(account.id, inbox);
+            await original.saveAgenda(original.listConnections()[0], 1, snapshot);
+        } finally {
+            original.close();
+        }
+
+        const db = new DatabaseSync(path);
+        try {
+            if (!hasAgenda) db.exec("DROP TRIGGER clear_agenda_on_reconnect; DROP TABLE calendar_agenda;");
+            db.exec("PRAGMA user_version = 6");
+        } finally {
+            db.close();
+        }
+
+        const upgraded = testStore({ path });
+        try {
+            const [connection] = upgraded.listConnections();
+            assert.equal(await upgraded.loadRefreshToken(account.id), "original-token");
+            assert.deepEqual(await upgraded.getMailSync(account.id), inbox);
+            assert.deepEqual(await upgraded.loadAgenda(connection), hasAgenda ? snapshot : null);
+            await upgraded.saveAgenda(connection, 2, snapshot);
+            assert.deepEqual(await upgraded.loadAgenda(connection), snapshot);
+            await upgraded.saveAccount({ ...account, refreshToken: "new-token" });
+            assert.equal(await upgraded.loadAgenda(upgraded.listConnections()[0]), null);
+        } finally {
+            upgraded.close();
+        }
+    });
+}
+
 test("linked worktrees seed accounts once while isolating their databases", async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "tayos-worktrees-"));
     const environment = {
