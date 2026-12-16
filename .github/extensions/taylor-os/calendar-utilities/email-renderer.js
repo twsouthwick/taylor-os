@@ -301,10 +301,6 @@ export function setupEmail({ byId, request, options, tabList }) {
             byId("email-overview").textContent = "";
         } else {
             await loadReview();
-            if (!review.sync.syncedAt && !review.sync.running && !review.sync.error) {
-                await request("email-sync", { alias: mailbox.value });
-                await loadReview();
-            }
         }
         if (tabs.activity.tab.getAttribute("aria-selected") === "true") await loadActivity();
         if (tabs.learned.tab.getAttribute("aria-selected") === "true") await loadPreferences();
@@ -313,12 +309,14 @@ export function setupEmail({ byId, request, options, tabList }) {
     mailbox.onchange = () => void run(chooseMailbox);
     syncButton.onclick = () => void run(async () => {
         await request("email-sync", { alias: mailbox.value });
-        await loadReview();
+        status.textContent = "Inbox sync queued. See Dashboard for progress.";
+        pollUntil = Date.now() + 15 * 60 * 1000;
+        schedulePoll();
     });
     byId("email-classify").onclick = () => void run(async () => {
-        const { workItemId } = await request("email-classify", { alias: alias() });
+        await request("email-classify", { alias: alias() });
         pollUntil = Date.now() + 15 * 60 * 1000;
-        status.textContent = `Started background Inbox classification${workItemId ? ` (${workItemId})` : ""}. The foreground chat is available; suggestions appear here as they're saved. Nothing changes in your mailbox.`;
+        status.textContent = "Inbox classification queued. See Dashboard for progress. Suggestions appear here as they're saved.";
         schedulePoll();
     });
 
@@ -348,15 +346,11 @@ export function setupEmail({ byId, request, options, tabList }) {
     byId("email-apply").onclick = () => void run(async () => {
         const planId = plan?.planId;
         hideConfirm();
-        status.textContent = "Applying changes…";
-        const result = await request("email-apply", { planId });
+        await request("email-apply", { planId });
         selected.clear();
-        const done = [result.moved && `moved ${plural(result.moved, "message")}`, result.deleted && `deleted ${plural(result.deleted, "message")}`].filter(Boolean);
-        status.textContent = (done.length ? `Done: ${done.join(" and ")}.` : "No changes were made.")
-            + (result.failed ? ` ${plural(result.failed, "change")} failed; see Activity.` : "")
-            + (result.learned.length ? ` Learned to leave alone: ${result.learned.join("; ")}.` : "");
-        await loadReview();
-        if (tabs.activity.tab.getAttribute("aria-selected") === "true") await loadActivity();
+        status.textContent = "Confirmed changes queued. See Dashboard for progress.";
+        pollUntil = Date.now() + 15 * 60 * 1000;
+        schedulePoll();
     });
 
     async function loadMailboxes() {

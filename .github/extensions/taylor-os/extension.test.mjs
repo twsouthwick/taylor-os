@@ -32,6 +32,7 @@ const mockSdk = `data:text/javascript,${encodeURIComponent(`
                     options,
                 }),
                 cancel: async () => ({ status: "cancelled" }),
+                waitForRun: () => new Promise(() => {}),
             },
             rpc: { canvas: {
                 open: async (args) => {
@@ -50,6 +51,9 @@ const loader = `
     export async function resolve(specifier, context, nextResolve) {
         if (specifier === "@microsoft/copilot-sdk/extension") {
             return { url: ${JSON.stringify(mockSdk)}, shortCircuit: true };
+        }
+        if (specifier === "./calendar-utilities/store.mjs" && context.parentURL?.endsWith("/extension.mjs")) {
+            return { url: "data:text/javascript,export const configuredStorePath = () => ':memory:';", shortCircuit: true };
         }
         return nextResolve(specifier, context);
     }

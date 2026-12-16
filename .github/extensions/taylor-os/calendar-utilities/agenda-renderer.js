@@ -61,12 +61,7 @@ export function setupAgenda({ byId, request, visible }) {
                 status.textContent = "Connect a Microsoft account in Accounts to see your agenda.";
                 return;
             }
-            status.textContent = "Refreshing from Outlook…";
-            const updated = await request("agenda-refresh", {});
-            render(updated);
-            status.textContent = updated.accounts.some((account) => account.error)
-                ? "Some calendars could not refresh. Showing saved events where available."
-                : updated.accounts.length ? "" : "Connect a Microsoft account in Accounts to see your agenda.";
+            status.textContent = "";
         } catch (error) {
             status.textContent = `Couldn't load the agenda: ${error.message}`;
         } finally {
@@ -75,7 +70,17 @@ export function setupAgenda({ byId, request, visible }) {
         }
     }
 
-    refresh.onclick = load;
+    refresh.onclick = async () => {
+        refresh.disabled = true;
+        try {
+            await request("agenda-refresh", {});
+            status.textContent = "Agenda refresh queued. See Dashboard for progress.";
+        } catch (error) {
+            status.textContent = `Couldn't queue the refresh: ${error.message}`;
+        } finally {
+            refresh.disabled = false;
+        }
+    };
     setInterval(() => { if (!document.hidden) void load(); }, 5 * 60 * 1000);
     return load;
 }
