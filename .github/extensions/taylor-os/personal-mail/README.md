@@ -253,11 +253,16 @@ keeps the user informed about current operational work and hides routine noise.
 
 ## Development
 
-Run `npm install` from the repository root for SDK IntelliSense, then:
+Use Node.js 24 and run these commands from the repository root:
 
 ```shell
+npm ci --ignore-scripts
 npm test
 npm run typecheck
 ```
+
+The [extension CI workflow](../../../workflows/extension-ci.yml) runs the same
+checks on Windows for pull requests and pushes to `main`. The tests use
+Node's built-in runner and don't require Microsoft sign-in.
 
 Copilot CLI provides `@microsoft/copilot-sdk/extension` when the extension runs.

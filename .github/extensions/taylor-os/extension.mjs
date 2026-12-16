@@ -1,5 +1,5 @@
 import { joinSession } from "@microsoft/copilot-sdk/extension";
-import { canvasMailTools, createInboxClassificationWorkflow, createTaylorOsCanvas } from "./calendar-utilities/canvas.mjs";
+import { canvasMailTools, canvasViews, createInboxClassificationWorkflow, createTaylorOsCanvas } from "./calendar-utilities/canvas.mjs";
 import { createMailCommands, mailTools, mailWorkflows } from "./personal-mail/mail-tools.mjs";
 import { createWorkQueue } from "./work-queue.mjs";
 
@@ -13,8 +13,7 @@ function requireSession() {
     return session;
 }
 
-const canvasViews = ["dashboard", "accounts", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"];
-
+/** @param {string} alias */
 async function startInboxClassification(alias) {
     const active = workQueue.list().find((item) =>
         item.kind === "inbox-classify" &&
@@ -59,7 +58,7 @@ const openCanvasTool = {
         required: ["view"],
         additionalProperties: false,
     },
-    handler: async ({ view }) => {
+    handler: async (/** @type {{view: string}} */ { view }) => {
         const activeSession = requireSession();
         const opened = await activeSession.rpc.canvas.open({
             canvasId: "taylor-os",
@@ -104,7 +103,7 @@ const cancelWorkTool = {
         required: ["workItemId"],
         additionalProperties: false,
     },
-    handler: async ({ workItemId }) => {
+    handler: async (/** @type {{workItemId: string}} */ { workItemId }) => {
         const activeSession = requireSession();
         const opened = await activeSession.rpc.canvas.open({
             canvasId: "taylor-os",
@@ -131,7 +130,7 @@ const startInboxClassificationTool = {
         required: ["alias"],
         additionalProperties: false,
     },
-    handler: async ({ alias }) => {
+    handler: async (/** @type {{alias: string}} */ { alias }) => {
         const activeSession = requireSession();
         const opened = await activeSession.rpc.canvas.open({
             canvasId: "taylor-os",

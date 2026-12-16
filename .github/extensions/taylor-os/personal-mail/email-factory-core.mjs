@@ -839,12 +839,21 @@ export function approvalKey(approval) {
 }
 
 /**
+ * @typedef {Pick<ManifestRow, "ref"|"id"|"conversationId"|"subject"|"sender"|"receivedDateTime"|"previewFingerprint"> & (
+ *   {type: "CreateDraft", proposal: NonNullable<ManifestRow["responseProposal"]>} |
+ *   {type: "CreateTask"|"Unsubscribe", proposal: NonNullable<ManifestRow["taskProposal"]>}
+ * )} AttentionStep
+ */
+
+/** @typedef {{steps: AttentionStep[], excluded: Array<{ref: string, reason: string}>}} AttentionPlan */
+
+/**
  * Plan separately approved attention writes. The caller must choose at least
  * one write type and may narrow it to explicit refs.
  *
  * @param {ManifestRow[]} rows
  * @param {{approveDrafts?: boolean, approveTasks?: boolean, approveUnsubscribes?: boolean, refs?: string[]}} approval
- * @returns {{steps: Array<{ref: string, id: string, conversationId: string|null, type: "CreateDraft"|"CreateTask"|"Unsubscribe", proposal: any, subject: string, sender: string|null, receivedDateTime: string, previewFingerprint: string}>, excluded: Array<{ref: string, reason: string}>}}
+ * @returns {AttentionPlan}
  */
 export function planAttentionExecution(rows, approval) {
     if (
@@ -869,6 +878,7 @@ export function planAttentionExecution(rows, approval) {
         }
     }
 
+    /** @type {AttentionStep[]} */
     const steps = [];
     const excluded = [];
     for (const row of rows) {
@@ -924,6 +934,7 @@ export function planAttentionExecution(rows, approval) {
             approval.approveUnsubscribes === true &&
             isUnsubscribeCandidate(row)
         ) {
+            /** @type {NonNullable<ManifestRow["taskProposal"]>} */
             const proposal = {
                 status: "Ready",
                 title: "Unsubscribe from this list",
@@ -1131,7 +1142,12 @@ export function summarizeForConversation(manifest) {
     const moves = [];
     const deletes = [];
     const keeps = [];
-    /** @type {Record<string, Array<Record<string, any>>>} */
+    /**
+     * @type {Record<Exclude<ManifestRow["attention"], "None">, Array<
+     *   Pick<ManifestRow, "ref"|"subject"|"sender"|"priority"|"protection"|"summary"|"suggestedAction"> &
+     *   {received: string, responseProposal?: ManifestRow["responseProposal"]}
+     * >>}
+     */
     const digest = { Verify: [], Reply: [], TakeAction: [], Summarize: [] };
     const protectedItems = [];
     const lowConfidence = [];
@@ -1372,6 +1388,7 @@ export function summarizeAttentionExecution(rows, excluded = []) {
     const relevant = rows.filter((row) =>
         ["Reply", "TakeAction"].includes(row.attention),
     );
+    /** @type {Record<Exclude<ManifestRow["attentionStatus"], "not_applicable">, number> & {not_applicable?: number}} */
     const counts = {
         success: 0,
         failed: 0,

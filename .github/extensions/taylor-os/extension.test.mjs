@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
 import { register } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { createCalendarAccounts } from "./calendar-utilities/accounts.mjs";
+import { createMail } from "./calendar-utilities/mail.mjs";
+import { openStore } from "./calendar-utilities/store.mjs";
+import { MANIFEST_VERSION, buildManifestRows, buildReviewSet } from "./personal-mail/email-factory-core.mjs";
+import { createManifestStore } from "./personal-mail/manifest-store.mjs";
+import { createWorkQueue } from "./work-queue.mjs";
 
 const mockSdk = `data:text/javascript,${encodeURIComponent(`
     export class CanvasError extends Error {}
@@ -47,6 +56,8 @@ const loader = `
 `;
 register(`data:text/javascript,${encodeURIComponent(loader)}`, import.meta.url);
 await import("./extension.mjs");
+const { createTaylorOsCanvas } = await import("./calendar-utilities/canvas.mjs");
+const { createEmailWorkflows } = await import("./personal-mail/email-workflows.mjs");
 
 /**
  * @typedef {{
@@ -114,6 +125,34 @@ test("the chat canvas tool opens the requested view and navigates the existing i
         { method: "open", args: { canvasId: "taylor-os", instanceId: "taylor-os-chat", input: { view: "email-clean" } } },
         { method: "invoke", args: { instanceId: "taylor-os-chat", actionName: "show_view", input: { view: "email-clean" } } },
     ]);
+});
+
+test("the canvas provider reuses an open instance and releases its loopback server on close", async (t) => {
+    const store = openStore({ path: ":memory:" });
+    const mail = createMail({ store });
+    const calendarAccounts = createCalendarAccounts(store);
+    const workQueue = createWorkQueue();
+    const canvas = createTaylorOsCanvas({
+        workQueue,
+        startInboxClassification: async () => { throw new Error("Unexpected classifier launch"); },
+        getServices: () => ({ store, mail, calendarAccounts }),
+    });
+    const context = {
+        sessionId: "test-session", extensionId: "project:taylor-os", canvasId: "taylor-os",
+        instanceId: "lifecycle", input: { view: "dashboard" },
+    };
+    t.after(async () => { await canvas.onClose?.(context); store.close(); });
+    const [opened, reopened] = await Promise.all([canvas.open(context), canvas.open(context)]);
+    assert.ok(opened.url);
+    assert.equal(opened.url, reopened.url);
+    const viewUrl = new URL("view", opened.url);
+    assert.deepEqual(await (await fetch(viewUrl)).json(), { view: "dashboard" });
+
+    await canvas.onClose?.(context);
+    await assert.rejects(fetch(viewUrl));
+    const fresh = await canvas.open({ ...context, input: { view: "accounts" } });
+    assert.ok(fresh.url);
+    assert.deepEqual(await (await fetch(new URL("view", fresh.url))).json(), { view: "accounts" });
 });
 
 test("the chat cancellation tool opens the dashboard and invokes the canvas cancellation action", async () => {
@@ -185,7 +224,7 @@ test("daily triage reports an agent failure rather than an empty success", async
     const result = await daily.run({
         args: {},
         phase: () => {},
-        agent: async (prompt, options) => options.label === "daily-triage:workiq"
+        agent: async (/** @type {string} */ prompt, /** @type {{label: string}} */ options) => options.label === "daily-triage:workiq"
             ? {
                 items: [{ ref: "message", category: "Review", priority: "Normal", summary: "Review", reason: "Relevant" }],
                 summary: { criticalCount: 0, reviewCount: 1, junkCount: 0, focus: "One message" },
@@ -195,4 +234,58 @@ test("daily triage reports an agent failure rather than an empty success", async
     assert.deepEqual(result.mailbox, { provider: "workiq", alias: "workiq" });
     assert.equal(result.summary.reviewCount, 1);
     assert.equal(result.items.length, 1);
+});
+
+test("approved cleanup checkpoints and verifies WorkIQ writes without repeating them on resume", async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "tayos-workflow-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const manifestStore = createManifestStore({ directory, keyProvider: async () => Buffer.alloc(32, 1) });
+    /** @type {import("./personal-mail/email-factory-core.mjs").MailboxIdentity} */
+    const mailbox = { provider: "workiq", alias: "workiq" };
+    const workflow = createEmailWorkflows({
+        manifestStore,
+        resolveActiveMailbox: async () => ({ provider: "workiq", identity: mailbox }),
+    }).find(({ meta }) => meta.name === "email-execute-batch");
+    assert.ok(workflow && "run" in workflow && typeof workflow.run === "function");
+    const folderMap = [{ path: "Inbox", id: "inbox" }];
+    const { rows } = buildReviewSet([
+        { id: "to-delete", subject: "Old reminder", receivedDateTime: "2026-03-01T10:00:00Z", from: "news@example.test" },
+        { id: "to-keep", subject: "Keep me", receivedDateTime: "2026-03-01T11:00:00Z", from: "news@example.test" },
+    ], 2);
+    const batchId = "batch-workiq";
+    await manifestStore.create({
+        batchId, version: MANIFEST_VERSION, revision: 0, mailbox, folderMap,
+        source: { folderId: "inbox", folderDisplay: "Inbox" },
+        rows: buildManifestRows(rows, [
+            { ref: "m1", action: "Delete", confidence: "High", attention: "None", priority: "Normal", protection: "None" },
+            { ref: "m2", action: "Keep", confidence: "High", attention: "None", priority: "Normal", protection: "None" },
+        ], folderMap),
+    });
+
+    let writes = 0;
+    const context = {
+        args: { batchId, expectedRevision: 0, approval: { approveAll: true } },
+        phase: () => {}, log: () => {},
+        step: async (/** @type {string} */ _id, /** @type {() => Promise<unknown>} */ run) => run(),
+        agent: async (/** @type {string} */ prompt, /** @type {{label: string}} */ { label }) => {
+            if (label === "workiq-message-locations") return { locations: [{ key: "m1", status: "found", parentFolderId: "inbox" }] };
+            if (label === "workiq-execute-steps") {
+                assert.equal((await manifestStore.load(batchId)).approval.baseRevision, 0);
+                assert.match(prompt, /to-delete/);
+                assert.doesNotMatch(prompt, /to-keep/);
+                writes++;
+                return { outcomes: [{ ref: "m1", status: "success" }] };
+            }
+            if (label === "workiq-verify:0") {
+                const checkpoint = await manifestStore.load(batchId);
+                assert.equal(checkpoint.rows[0].status, "success");
+                return { results: [{ ref: "m1", verified: true }, { ref: "m2", verified: true }] };
+            }
+            throw new Error(`Unexpected agent call: ${label}`);
+        },
+    };
+    assert.equal((await workflow.run(context)).complete, true);
+    assert.equal((await manifestStore.load(batchId)).rows[0].verificationStatus, "verified");
+    assert.equal((await workflow.run(context)).complete, true);
+    assert.equal(writes, 1);
 });

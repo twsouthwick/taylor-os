@@ -3,11 +3,36 @@ import { getAccessToken } from "../accounts.mjs";
 const GRAPH_ROOT = "https://graph.microsoft.com/v1.0";
 const MAX_ATTEMPTS = 3;
 
+/** @typedef {import("./email-provider.mjs").PersonalAccount} PersonalAccount */
+/** @typedef {{emailAddress?: {address?: string|null, name?: string|null}|null}} GraphRecipient */
+/**
+ * @typedef {Object} GraphMessage
+ * @property {string} id
+ * @property {string|null} [conversationId]
+ * @property {string|null} [subject]
+ * @property {GraphRecipient|null} [from]
+ * @property {GraphRecipient[]} [toRecipients]
+ * @property {GraphRecipient[]} [ccRecipients]
+ * @property {{contentType?: string|null, content?: string|null}|null} [body]
+ * @property {string|null} [receivedDateTime]
+ * @property {boolean|null} [isRead]
+ * @property {string|null} [importance]
+ * @property {string|null} [bodyPreview]
+ * @property {string|null} [parentFolderId]
+ * @property {boolean|null} [hasAttachments]
+ */
+/** @typedef {{id: string, method: string, url: string, headers?: Record<string, string>, body?: object}} GraphBatchRequest */
+/** @typedef {{id: string, status: number, headers?: Record<string, string>, body?: (Partial<GraphMessage> & {error?: {message?: string}})|null, outcome?: "unknown"}} GraphBatchResponse */
+
+/** @param {number} status @param {unknown} body */
 function graphError(status, body) {
-    const message = body?.error?.message ?? body?.error ?? `HTTP ${status}`;
+    const error = body && typeof body === "object" && "error" in body ? body.error : undefined;
+    const detail = error && typeof error === "object" && "message" in error ? error.message : undefined;
+    const message = detail ?? error ?? `HTTP ${status}`;
     return new Error(`Microsoft Graph request failed: ${message}`);
 }
 
+/** @param {Response} response */
 async function parseBody(response) {
     const text = await response.text();
     if (!text) {
@@ -20,6 +45,7 @@ async function parseBody(response) {
     }
 }
 
+/** @param {Response} response @param {number} attempt */
 function retryDelay(response, attempt) {
     const retryAfter = Number(response.headers.get("retry-after"));
     return Number.isFinite(retryAfter) && retryAfter > 0
@@ -27,11 +53,12 @@ function retryDelay(response, attempt) {
         : 500 * 2 ** attempt;
 }
 
+/** @param {number} milliseconds */
 function sleep(milliseconds) {
     return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-/** @param {{id: string, alias: string}} account @param {string} path @param {RequestInit} [options] */
+/** @param {PersonalAccount} account @param {string} path @param {RequestInit} [options] */
 export async function graphRequest(account, path, options = {}) {
     return graphRequestWithToken(() => getAccessToken(account), path, options);
 }
@@ -64,6 +91,12 @@ export async function graphRequestWithToken(acquireToken, path, options = {}) {
     throw new Error("Microsoft Graph request retry limit was exceeded.");
 }
 
+/**
+ * @param {PersonalAccount} account
+ * @param {GraphBatchRequest[]} requests
+ * @param {typeof graphRequest} [request]
+ * @returns {Promise<GraphBatchResponse[]>}
+ */
 export async function graphBatch(account, requests, request = graphRequest) {
     if (requests.length > 20) {
         throw new Error("Microsoft Graph batches cannot contain more than 20 requests.");
@@ -75,8 +108,14 @@ export async function graphBatch(account, requests, request = graphRequest) {
     return body.responses;
 }
 
+/**
+ * @param {PersonalAccount} account
+ * @param {GraphBatchRequest[]} requests
+ * @param {typeof graphRequest} [request]
+ */
 export async function graphBatchWithRetry(account, requests, request = graphRequest) {
     let pending = [...requests];
+    /** @type {Map<string, GraphBatchResponse>} */
     const completed = new Map();
 
     for (let attempt = 0; attempt < MAX_ATTEMPTS && pending.length > 0; attempt += 1) {
@@ -139,9 +178,11 @@ export async function graphBatchWithRetry(account, requests, request = graphRequ
         }
     }
 
-    return requests.map((request) => completed.get(String(request.id)));
+    // Every request is recorded on completion, including omitted responses and exhausted retries.
+    return requests.map((request) => /** @type {GraphBatchResponse} */ (completed.get(String(request.id))));
 }
 
+/** @template T @param {readonly T[]} values */
 export function chunks(values, size = 20) {
     const result = [];
     for (let index = 0; index < values.length; index += size) {
@@ -150,6 +191,7 @@ export function chunks(values, size = 20) {
     return result;
 }
 
+/** @param {GraphMessage} message */
 export function messageSummary(message) {
     return {
         id: message.id,

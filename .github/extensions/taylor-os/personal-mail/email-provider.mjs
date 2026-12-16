@@ -19,6 +19,8 @@ const GRAPH_BATCH_SIZE = 20;
  * @property {string} [address]
  */
 
+/** @typedef {{subject: string, sender: string|import("./graph.mjs").GraphRecipient|null, receivedDateTime: string, previewFingerprint: string}} ExactMessageMatch */
+
 /**
  * Build a folder map from full display path to folder ID by walking the whole
  * mail-folder tree, including child folders. Display names are not globally
@@ -172,12 +174,8 @@ export async function fetchMessageContexts(account, messageIds) {
             contexts.set(id, {
                 subject: message.subject ?? "(no subject)",
                 from: message.from?.emailAddress ?? null,
-                toRecipients: (message.toRecipients ?? []).map(
-                    (/** @type {any} */ recipient) => recipient.emailAddress,
-                ),
-                ccRecipients: (message.ccRecipients ?? []).map(
-                    (/** @type {any} */ recipient) => recipient.emailAddress,
-                ),
+                toRecipients: (message.toRecipients ?? []).map((recipient) => recipient.emailAddress),
+                ccRecipients: (message.ccRecipients ?? []).map((recipient) => recipient.emailAddress),
                 bodyType: message.body?.contentType ?? null,
                 body: String(message.body?.content ?? message.bodyPreview ?? "").slice(
                     0,
@@ -288,7 +286,7 @@ export async function messageInFolder(account, folderId, messageId) {
  *
  * @param {PersonalAccount} account
  * @param {string} folderId
- * @param {{subject: string, sender: string|null, receivedDateTime: string, previewFingerprint: string}} expected
+ * @param {ExactMessageMatch} expected
  * @returns {Promise<Array<{id: string}>>}
  */
 export async function findExactInFolder(account, folderId, expected) {
@@ -404,6 +402,7 @@ export async function executeMessageSteps(account, steps, request = graphRequest
             break;
         }
         const group = steps.slice(offset, offset + GRAPH_BATCH_SIZE);
+        /** @type {typeof graphRequest} */
         const cancellableRequest = (target, path, options = {}) =>
             request(target, path, { ...options, signal });
         const responses = await graphBatchWithRetry(
@@ -510,7 +509,7 @@ export function createPersonalProvider(account) {
             messageInFolder(account, folderId, messageId),
         /**
          * @param {string} folderId
-         * @param {{subject: string, sender: string|null, receivedDateTime: string, previewFingerprint: string}} expected
+         * @param {ExactMessageMatch} expected
          */
         findExactInFolder: (folderId, expected) =>
             findExactInFolder(account, folderId, expected),
@@ -574,8 +573,12 @@ export function createWorkiqProvider(ctx, mailbox = { provider: "workiq", alias:
             if (!isObject(output) || !Array.isArray(output.folders)) {
                 return [];
             }
-            return output.folders
-                .filter((folder) => isObject(folder) && typeof folder.path === "string" && typeof folder.id === "string")
+            /** @type {unknown[]} */
+            const folders = output.folders;
+            return folders
+                .filter(/** @returns {folder is {path: string, id: string}} */ (folder) =>
+                    isObject(folder) && typeof folder.path === "string" && typeof folder.id === "string",
+                )
                 .map((folder) => ({ path: folder.path, id: folder.id }));
         },
         /**
@@ -625,6 +628,7 @@ export function createWorkiqProvider(ctx, mailbox = { provider: "workiq", alias:
             }
             return output.messages.filter((message) => isObject(message));
         },
+        /** @param {string[]} messageIds */
         fetchContexts: async (messageIds) => {
             if (!Array.isArray(messageIds) || messageIds.length === 0) {
                 return new Map();
@@ -668,6 +672,7 @@ export function createWorkiqProvider(ctx, mailbox = { provider: "workiq", alias:
             }
             return contexts;
         },
+        /** @param {string} folder */
         resolveSourceFolder: async (folder) => {
             const resolved = String(folder ?? "Inbox");
             const output = await ctx.agent(
@@ -696,7 +701,7 @@ export function createWorkiqProvider(ctx, mailbox = { provider: "workiq", alias:
             );
             if (!isObject(output) || output.status !== "resolved") {
                 throw new Error(
-                    output && typeof output.error === "string"
+                    isObject(output) && typeof output.error === "string"
                         ? output.error
                         : `WorkIQ could not resolve the folder "${resolved}" without ambiguity.`,
                 );
@@ -710,6 +715,7 @@ export function createWorkiqProvider(ctx, mailbox = { provider: "workiq", alias:
                         : resolved,
             };
         },
+        /** @param {string} messageId @param {string} destinationId */
         move: async (messageId, destinationId) => {
             const output = await ctx.agent(
                 [
@@ -737,6 +743,7 @@ export function createWorkiqProvider(ctx, mailbox = { provider: "workiq", alias:
             }
             return output;
         },
+        /** @param {string} messageId */
         delete: async (messageId) => {
             const output = await ctx.agent(
                 [

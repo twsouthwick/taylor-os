@@ -50,7 +50,7 @@ const ADVISORY_DELETE = Object.freeze({
  * @property {string} guidance
  */
 
-/** @type {CleanupRule[]} */
+/** @type {readonly CleanupRule[]} */
 export const EMAIL_CLEANUP_RULES = Object.freeze([
     {
         id: "microsoft-single-use-code",
@@ -363,7 +363,7 @@ function validateRules(rules) {
         if (
             rule.mode === "advisory" &&
             [rule.activeOverride, rule.expiredOverride]
-                .filter(Boolean)
+                .filter((override) => override !== null)
                 .some((override) =>
                     ["attention", "protection", "confidence"].some((key) =>
                         Object.hasOwn(override, key),
