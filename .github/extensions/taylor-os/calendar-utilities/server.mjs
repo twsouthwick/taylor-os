@@ -8,9 +8,10 @@ import { clientIdPattern } from "./store.mjs";
 import { applySeries, calendars, createEvent, deleteEvent, graph, previewClear, previewCopy, removeCopy, seriesSummary, summary, updateEvent } from "./calendar.mjs";
 import { createMail } from "./mail.mjs";
 import { connectionScopes, createCalendarAccounts, hasPermission } from "./accounts.mjs";
+import { agenda, refreshAgenda } from "./agenda.mjs";
 
 const maxRequestBytes = 8192;
-export const canvasViews = ["dashboard", "accounts", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"];
+export const canvasViews = ["dashboard", "accounts", "calendar-agenda", "calendar-import", "calendar-clear", "email-clean", "email-activity", "email-learned"];
 
 /** @typedef {import("./accounts.mjs").CalendarSession} CalendarSession */
 /** @typedef {import("./store.mjs").StoredConnection} StoredConnection */
@@ -58,7 +59,7 @@ export async function startServer({
     startInboxClassification = async () => { throw new Error("The background Inbox classifier is not available."); },
 }) {
     const assets = new Map(await Promise.all(
-        ["index.html", "renderer.js", "email-renderer.js"].map(async (name) => /** @type {const} */ ([
+        ["index.html", "renderer.js", "email-renderer.js", "agenda-renderer.js"].map(async (name) => /** @type {const} */ ([
             name === "index.html" ? "" : name, await readFile(new URL(name, import.meta.url)),
         ])),
     ));
@@ -215,6 +216,10 @@ export async function startServer({
         let workCompletionStatus = "completed";
         let workCompletionDetail = "Inbox operation completed.";
         try {
+            if (req.method === "GET" && path === "agenda") {
+                json(await agenda(store, calendarAccounts, false));
+                return;
+            }
             if (req.method === "GET" && path === "state") {
                 json({
                     accounts: calendarAccounts.list(),
@@ -257,6 +262,11 @@ export async function startServer({
             if (path === "cancel") {
                 signIn?.abort();
                 json({});
+                return;
+            }
+            if (path === "agenda-refresh") {
+                await readInput(req);
+                json(await refreshAgenda(store, calendarAccounts));
                 return;
             }
             if (path === "work-cancel") {

@@ -93,6 +93,16 @@ const migrations = [
      ALTER TABLE email_keep_observations_v2 RENAME TO email_keep_observations;`,
     `ALTER TABLE accounts ADD COLUMN connection_id TEXT NOT NULL DEFAULT '';
      UPDATE accounts SET connection_id = lower(hex(randomblob(16)));`,
+    `CREATE TABLE calendar_agenda (
+         account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+         started_at INTEGER NOT NULL,
+         content TEXT NOT NULL
+     );
+     CREATE TRIGGER clear_agenda_on_reconnect AFTER UPDATE OF connection_id ON accounts
+     WHEN OLD.connection_id <> NEW.connection_id
+     BEGIN
+         DELETE FROM calendar_agenda WHERE account_id = OLD.id;
+     END;`,
 ];
 
 /** @typedef {{id: string, label: string, clientId: string, authority: string}} StoredAccount */
@@ -256,6 +266,22 @@ export function openStore(options = {}) {
             return listConnections().map(({ connectionId, ...account }) => account);
         },
         listConnections,
+        /** @param {StoredConnection} account @returns {Promise<import("./agenda.mjs").AgendaSnapshot | null>} */
+        async loadAgenda(account) {
+            const row = db.prepare(`SELECT content FROM calendar_agenda JOIN accounts ON accounts.id = account_id
+                WHERE account_id = ? AND connection_id = ?`).get(account.id, account.connectionId);
+            return row && typeof row.content === "string"
+                ? JSON.parse(await open(row.content, `agenda:${account.connectionId}`)) : null;
+        },
+        /** @param {StoredConnection} account @param {number} startedAt @param {import("./agenda.mjs").AgendaSnapshot} snapshot */
+        async saveAgenda(account, startedAt, snapshot) {
+            const content = await seal(JSON.stringify(snapshot), `agenda:${account.connectionId}`);
+            db.prepare(`INSERT INTO calendar_agenda (account_id, started_at, content)
+                SELECT id, ?, ? FROM accounts WHERE id = ? AND connection_id = ?
+                ON CONFLICT(account_id) DO UPDATE SET started_at = excluded.started_at, content = excluded.content
+                WHERE excluded.started_at >= calendar_agenda.started_at`)
+                .run(startedAt, content, account.id, account.connectionId);
+        },
         /** @param {string} id */
         getConnection(id) {
             const row = /** @type {AccountRow | undefined} */ (

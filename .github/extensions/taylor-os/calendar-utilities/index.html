@@ -96,10 +96,21 @@
 
     <section id="calendar" role="tabpanel" aria-labelledby="area-calendar">
     <div role="tablist" aria-label="Calendar utilities" class="subtabs">
+        <button id="tab-agenda" role="tab" type="button" aria-selected="false" aria-controls="agenda" tabindex="-1">Agenda</button>
         <button id="tab-import" role="tab" type="button" aria-selected="true" aria-controls="import">Import events</button>
         <button id="tab-clear" role="tab" type="button" aria-selected="false" aria-controls="clear" tabindex="-1">Clear calendar</button>
     </div>
     <p id="no-accounts" class="muted" hidden>Connect a Microsoft account in Accounts to use Calendar.</p>
+
+    <section id="agenda" role="tabpanel" aria-labelledby="tab-agenda" hidden>
+        <div class="toolbar">
+            <p class="muted">Today and the next six days across your Outlook calendars.</p>
+            <button id="agenda-refresh" type="button">Refresh</button>
+        </div>
+        <p id="agenda-status" role="status"></p>
+        <ul id="agenda-accounts" class="muted" aria-label="Calendar sync status" hidden></ul>
+        <div id="agenda-days"></div>
+    </section>
 
     <section id="import" role="tabpanel" aria-labelledby="tab-import">
         <p class="muted">Copy events from one calendar into another without changing the source.</p>

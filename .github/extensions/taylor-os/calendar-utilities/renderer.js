@@ -1,4 +1,5 @@
 import { setupEmail } from "./email-renderer.js";
+import { setupAgenda } from "./agenda-renderer.js";
 
 const byId = (id) => document.getElementById(id);
 const clientId = byId("client-id");
@@ -30,6 +31,7 @@ const clearer = {
     from: byId("clear-from"), until: byId("clear-until"), preview: byId("preview-clear"),
 };
 const utilities = [importer, clearer];
+const agenda = { tab: byId("tab-agenda"), panel: byId("agenda") };
 let connected = [];
 /** @type {{id: string, kind: "copy" | "clear", total: number} | null} */
 let pending = null;
@@ -173,11 +175,16 @@ const areas = {
     dashboard: { tab: byId("area-dashboard"), panel: byId("dashboard") },
 };
 const refreshEmail = setupEmail({ byId, request, options, tabList });
+const refreshAgenda = setupAgenda({ byId, request, visible: () => !areas.calendar.panel.hidden && !agenda.panel.hidden });
 const selectArea = tabList([areas.calendar, areas.email, areas.accounts, areas.dashboard], (area) => {
     invalidateReview();
     if (area === areas.email) void refreshEmail();
+    if (area === areas.calendar && !agenda.panel.hidden) void refreshAgenda();
 });
-const selectUtility = tabList(utilities, invalidateReview);
+const selectUtility = tabList([agenda, ...utilities], (utility) => {
+    invalidateReview();
+    if (utility === agenda) void refreshAgenda();
+});
 const selectEmailView = (view) => refreshEmail(view);
 
 function selectView(view) {
@@ -185,9 +192,9 @@ function selectView(view) {
         selectArea(areas.dashboard);
     } else if (view === "accounts") {
         selectArea(areas.accounts);
-    } else if (view === "calendar-import" || view === "calendar-clear") {
+    } else if (view === "calendar-agenda" || view === "calendar-import" || view === "calendar-clear") {
         selectArea(areas.calendar);
-        selectUtility(view === "calendar-import" ? importer : clearer);
+        selectUtility(view === "calendar-agenda" ? agenda : view === "calendar-import" ? importer : clearer);
     } else if (view === "email-clean" || view === "email-activity" || view === "email-learned") {
         selectArea(areas.email);
         void selectEmailView(view.slice("email-".length));

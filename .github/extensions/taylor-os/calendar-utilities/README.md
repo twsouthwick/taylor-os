@@ -3,6 +3,7 @@
 Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
 - **Calendar**
+  - **Agenda** shows today and the next six days across connected Outlook calendars.
   - **Import events** copies events from a source calendar into a destination calendar.
   - **Clear calendar** deletes events from one calendar between two dates.
 - **Email**
@@ -27,6 +28,10 @@ Each account's refresh token is encrypted with AES-256-GCM; the key is stored in
 
 Schema changes are numbered migrations in `store.mjs` and are applied in order using SQLite's `user_version`. Add new tables by appending a migration rather than editing existing ones.
 
+## Calendar agenda
+
+The agenda reads the encrypted local cache first and refreshes from Outlook when opened, every five minutes while visible, or on **Refresh**. Outlook is the source of truth: after all pages for an account load successfully, its saved snapshot is replaced so edits, moved or cancelled occurrences, and deletions appear without leaving old entries behind. Failed refreshes keep the last saved events and show their sync time and error. Removing or reconnecting an account clears that connection's snapshot. The agenda never writes to Outlook.
+
 ### Isolated development databases
 
 Set `TAYOS_DB_PATH` in the developer app or CLI launch environment to a different absolute SQLite path for each worktree. Without it, Utilities continues to use the normal TaylorOS database. An isolated database gets its schema from the current checkout and can read the shared client ID without upgrading or modifying the shared database.
@@ -49,7 +54,7 @@ Suggestions come from two sources:
 
 ### Scheduled sync and classification
 
-The 10-minute timer only runs while a Copilot session has Taylor OS loaded. To sync and classify on a schedule, create an app automation (for example every two hours) whose prompt calls `taylor_os_mail_sync`, then classifies pending mail. `taylor_os_mail_sync` syncs every connected mailbox (or one, given `mailbox`), waits for completion, and reports each mailbox's `syncedAt`, `error`, and `pending` count. It only reads from Microsoft Graph. Classification still only saves suggestions; nothing moves until you review and apply it in **Clean & organize**.
+The 10-minute Inbox timer only runs while a Copilot session has Taylor OS loaded. To update on a schedule, create or edit a local app automation (for example every two hours) whose prompt calls `taylor_os_update` with no arguments. It syncs all connected Inboxes and refreshes the agenda, then reports per-account sync status and pending Inbox suggestion counts. The automation can then classify pending mail; classification only saves suggestions. Neither sync changes Outlook data.
 
 Similar messages (same sender, subject with numbers treated as `#`) are grouped. Moves to different folders and deletions stay separate. Flagged, high-importance, protected, security, attention-needed, kept, and learned mail appears under **Left alone** and is never selectable.
 
