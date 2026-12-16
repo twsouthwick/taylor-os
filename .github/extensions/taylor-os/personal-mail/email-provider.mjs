@@ -25,9 +25,10 @@ const GRAPH_BATCH_SIZE = 20;
  * unique, so destinations are keyed by full path.
  *
  * @param {PersonalAccount} account
+ * @param {typeof graphRequest} [request]
  * @returns {Promise<Array<{path: string, id: string, displayName: string}>>}
  */
-export async function mapFoldersRecursively(account) {
+export async function mapFoldersRecursively(account, request = graphRequest) {
     /** @type {Array<{path: string, id: string, displayName: string}>} */
     const result = [];
 
@@ -38,7 +39,7 @@ export async function mapFoldersRecursively(account) {
     async function walk(path, prefix) {
         let next = path;
         while (next) {
-            const body = await graphRequest(account, next);
+            const body = await request(account, next);
             for (const folder of body.value ?? []) {
                 const fullPath = prefix
                     ? `${prefix}/${folder.displayName}`
@@ -384,9 +385,10 @@ export async function getMessageLocations(account, probes) {
  *
  * @param {PersonalAccount} account
  * @param {Array<{ref: string, id: string, action: "Move"|"Delete", destinationId: string|null}>} steps
+ * @param {typeof graphRequest} [request]
  * @returns {Promise<Array<{ref: string, status: string, error: string|null, resolvedMessageId: string|null}>>}
  */
-export async function executeMessageSteps(account, steps) {
+export async function executeMessageSteps(account, steps, request = graphRequest) {
     const outcomes = [];
     for (let offset = 0; offset < steps.length; offset += GRAPH_BATCH_SIZE) {
         const group = steps.slice(offset, offset + GRAPH_BATCH_SIZE);
@@ -408,6 +410,7 @@ export async function executeMessageSteps(account, steps) {
                           url: `/me/messages/${encodedId}`,
                       };
             }),
+            request,
         );
         const byRef = new Map();
         for (const response of responses) {

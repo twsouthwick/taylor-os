@@ -176,6 +176,94 @@ test("applying confirmed changes removes them locally, and repeated skips across
     assert.ok((await mail.review("home")).groups.some(({ rows }) => rows.some(({ subject }) => subject === "Delivery 1")));
 });
 
+test("Email discovers the Accounts connections and syncs through their own Graph credentials", async (t) => {
+    const fetchLocal = globalThis.fetch;
+    const store = testStore();
+    const authority = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
+    await store.saveAccount({ id: "acct", label: "Home Calendar", clientId, authority, refreshToken: "test-home" });
+    await store.saveAccount({ id: "second", label: "Second Calendar", clientId, authority, refreshToken: "test-second" });
+    const mail = createMail({ store });
+    const app = await startServer({ store, mail });
+    t.after(() => { globalThis.fetch = fetchLocal; app.close(); store.close(); });
+    let consent = false;
+    let signedInId = "second";
+    let expectedRefreshToken = "test-home";
+    let mailRequests = 0;
+    globalThis.fetch = async (input, init) => {
+        const url = new URL(String(input));
+        if (url.hostname === "127.0.0.1") return fetchLocal(input, init);
+        if (url.hostname === "login.microsoftonline.com") {
+            const form = new URLSearchParams(String(init?.body));
+            if (url.pathname.endsWith("/devicecode")) {
+                assert.equal(form.get("scope"), "offline_access User.Read Calendars.ReadWrite Mail.ReadWrite");
+                return Response.json({ device_code: "device", user_code: "CODE", verification_uri: "https://microsoft.com/devicelogin", expires_in: 60, interval: 1 });
+            }
+            if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
+                return Response.json({ access_token: "device-login", refresh_token: "reconnected", expires_in: 3600, scope: "User.Read Calendars.ReadWrite Mail.ReadWrite" });
+            }
+            assert.equal(form.get("scope"), "offline_access Mail.ReadWrite");
+            assert.equal(form.get("refresh_token"), expectedRefreshToken);
+            return consent
+                ? Response.json({ access_token: "home-mail", refresh_token: "rotated-home", expires_in: 3600, scope: "Mail.ReadWrite" })
+                : Response.json({ error: "interaction_required" }, { status: 400 });
+        }
+        assert.equal(url.origin, "https://graph.microsoft.com");
+        if (url.pathname === "/v1.0/me") {
+            assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer device-login");
+            return Response.json({ id: signedInId, displayName: "Home Calendar" });
+        }
+        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer home-mail");
+        mailRequests++;
+        if (url.pathname === "/v1.0/me/mailFolders") return Response.json({ value: [] });
+        assert.equal(url.pathname, "/v1.0/me/mailFolders/inbox/messages/delta");
+        return Response.json({ value: [], "@odata.deltaLink": url.href });
+    };
+    const discover = async () => {
+        const response = await fetch(new URL("email-mailboxes", app.url));
+        assert.equal(response.status, 200);
+        return response.json();
+    };
+
+    assert.deepEqual(await discover(), {
+        mailboxes: [{ id: "acct", label: "Home Calendar" }, { id: "second", label: "Second Calendar" }],
+    });
+
+    await mail.syncNow("acct");
+    assert.match((await mail.review("acct")).sync.error ?? "", /Reconnect Home Calendar in Taylor OS > Accounts/);
+    assert.equal(mailRequests, 0);
+
+    async function reconnect() {
+        const response = await fetch(new URL("connect", app.url), {
+            method: "POST",
+            headers: { Origin: new URL(app.url).origin, "Content-Type": "application/json" },
+            body: JSON.stringify({ accountId: "acct" }),
+        });
+        assert.equal(response.status, 200);
+        for (let attempt = 0; app.status().busy && attempt < 100; attempt++) await sleep(25);
+        assert.equal(app.status().busy, false);
+        return (await fetch(new URL("state", app.url))).json();
+    }
+
+    assert.match((await reconnect()).signInError, /different Microsoft account/);
+    assert.equal(await store.loadRefreshToken("acct"), "test-home");
+    signedInId = "acct";
+    assert.equal((await reconnect()).signInError, "");
+    assert.equal(await store.loadRefreshToken("acct"), "reconnected");
+    consent = true;
+    expectedRefreshToken = "reconnected";
+    await mail.syncNow("acct");
+    assert.equal((await mail.review("acct")).sync.error, null);
+    assert.equal(mailRequests, 2);
+    assert.equal(await store.loadRefreshToken("acct"), "rotated-home");
+    assert.equal(await store.loadRefreshToken("second"), "test-second");
+
+    store.removeAccount("acct");
+    assert.deepEqual(await discover(), {
+        mailboxes: [{ id: "second", label: "Second Calendar" }],
+    });
+    await assert.rejects(mail.syncNow("acct"), /Choose a connected Taylor OS account/);
+});
+
 test("calendar import and clear preserve ownership, reconcile series, and stop between requests", { timeout: 15000 }, async (t) => {
     const localFetch = globalThis.fetch;
     const store = testStore();
@@ -239,7 +327,7 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
             return { access_token: access, refresh_token: `refresh-${access}`, expires_in: 3600 };
         }
         const access = String(form.get("device_code"));
-        return { access_token: access, refresh_token: `refresh-${access}`, expires_in: 3600 };
+        return { access_token: access, refresh_token: `refresh-${access}`, expires_in: 3600, scope: "User.Read Calendars.ReadWrite Mail.ReadWrite" };
     }
     /**
      * @param {string | URL} input
@@ -250,7 +338,7 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
         if (url.hostname === "login.microsoftonline.com") {
             const form = new URLSearchParams(options.body);
             assert.equal(form.get("client_id"), clientId);
-            if (url.pathname.endsWith("/devicecode")) assert.match(String(form.get("scope")), /offline_access/);
+            if (url.pathname.endsWith("/devicecode")) assert.equal(form.get("scope"), "offline_access User.Read Calendars.ReadWrite Mail.ReadWrite");
             return Response.json(url.pathname.endsWith("/devicecode")
                 ? { device_code: `device-${++signIns}`, user_code: "CODE", verification_uri: "https://microsoft.com/devicelogin", expires_in: 60, interval: 1 }
                 : tokenResponse(form));

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
     mkdir,
     readFile,
@@ -18,7 +18,6 @@ const STATE_DIR = join(
     "personal-mail",
 );
 const CONFIG_PATH = join(STATE_DIR, "config.json");
-const TOKEN_DIR = join(STATE_DIR, "tokens");
 const MANIFEST_DIR = join(STATE_DIR, "manifests");
 const MANIFEST_KEY_PATH = join(STATE_DIR, "manifest.key");
 const CONFIG_LOCK_PATH = join(STATE_DIR, "config.lock");
@@ -28,28 +27,7 @@ const STALE_LOCK_MS = 30_000;
 const MAX_LOCK_AGE_MS = 5 * 60 * 1000;
 
 async function ensureStateDirectories() {
-    await mkdir(TOKEN_DIR, { recursive: true });
-}
-
-async function readJson(path, fallback) {
-    try {
-        return JSON.parse(await readFile(path, "utf8"));
-    } catch (error) {
-        if (error?.code === "ENOENT") {
-            return fallback;
-        }
-        throw error;
-    }
-}
-
-async function writeJsonAtomic(path, value) {
-    await ensureStateDirectories();
-    const temporaryPath = `${path}.${randomUUID()}.tmp`;
-    await writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, {
-        encoding: "utf8",
-        mode: 0o600,
-    });
-    await rename(temporaryPath, path);
+    await mkdir(STATE_DIR, { recursive: true });
 }
 
 function sleep(milliseconds) {
@@ -148,27 +126,6 @@ async function recoverStaleConfigLock() {
     return true;
 }
 
-function assertAlias(alias) {
-    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(alias)) {
-        throw new Error(
-            "Mailbox aliases must contain 1-32 letters, numbers, underscores, or hyphens.",
-        );
-    }
-}
-
-function tokenPath(accountId) {
-    if (!accountId) {
-        throw new Error("A Microsoft account ID is required for token storage.");
-    }
-    const digest = createHash("sha256").update(String(accountId)).digest("hex");
-    return join(TOKEN_DIR, `${digest}.dpapi`);
-}
-
-function legacyTokenPath(alias) {
-    assertAlias(alias);
-    return join(TOKEN_DIR, `${alias.toLowerCase()}.dpapi`);
-}
-
 function runPowerShell(script, input) {
     if (process.platform !== "win32") {
         throw new Error("Encrypted token storage currently requires Windows DPAPI.");
@@ -229,15 +186,17 @@ export async function unprotect(ciphertext) {
     return runPowerShell(script, ciphertext);
 }
 
-export async function loadConfig() {
-    return readJson(CONFIG_PATH, { clientId: null, accounts: [] });
+export async function loadLegacyClientId() {
+    try {
+        const { clientId } = JSON.parse(await readFile(CONFIG_PATH, "utf8"));
+        return typeof clientId === "string" ? clientId : null;
+    } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error)?.code === "ENOENT") return null;
+        throw error;
+    }
 }
 
-export async function saveConfig(config) {
-    await writeJsonAtomic(CONFIG_PATH, config);
-}
-
-export async function withConfigLock(callback) {
+async function withConfigLock(callback) {
     const owner = await acquireConfigLock();
     let heartbeatError = null;
     const heartbeat = setInterval(async () => {
@@ -279,36 +238,6 @@ export async function withConfigLock(callback) {
             }
         }
     }
-}
-
-export async function saveToken(accountId, token) {
-    const encrypted = await protect(JSON.stringify(token));
-    await ensureStateDirectories();
-    const path = tokenPath(accountId);
-    const temporaryPath = `${path}.${randomUUID()}.tmp`;
-    await writeFile(temporaryPath, `${encrypted}\n`, {
-        encoding: "utf8",
-        mode: 0o600,
-    });
-    await rename(temporaryPath, path);
-}
-
-export async function loadToken(accountId) {
-    const encrypted = (await readFile(tokenPath(accountId), "utf8")).trim();
-    return JSON.parse(await unprotect(encrypted));
-}
-
-export async function removeToken(accountId) {
-    await rm(tokenPath(accountId), { force: true });
-}
-
-export async function removeLegacyToken(alias) {
-    await rm(legacyTokenPath(alias), { force: true });
-}
-
-export function normalizeAlias(alias) {
-    assertAlias(alias);
-    return alias.toLowerCase();
 }
 
 /** @type {Promise<Buffer>|null} */
@@ -382,5 +311,4 @@ export function loadManifestKey() {
     return manifestKeyPromise;
 }
 
-export const stateDirectory = STATE_DIR;
 export const manifestDirectory = MANIFEST_DIR;
