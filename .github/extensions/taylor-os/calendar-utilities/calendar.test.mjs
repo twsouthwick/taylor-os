@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1071,7 +1071,78 @@ test("tayos.db migrates saved accounts, credentials, and settings only once", as
     }
 });
 
-test("new development databases reuse the client ID and optionally copy encrypted accounts once", async () => {
+test("linked worktrees seed accounts once while isolating their databases", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "tayos-worktrees-"));
+    const environment = {
+        LOCALAPPDATA: process.env.LOCALAPPDATA,
+        GRAPH_CLIENT_ID: process.env.GRAPH_CLIENT_ID,
+        TAYOS_DB_PATH: process.env.TAYOS_DB_PATH,
+        TAYOS_SEED_ACCOUNTS: process.env.TAYOS_SEED_ACCOUNTS,
+    };
+    /** @type {ReturnType<typeof openStore>[]} */
+    const stores = [];
+    t.after(async () => {
+        for (const store of stores) store.close();
+        for (const [name, value] of Object.entries(environment)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+        await rm(dir, { recursive: true, force: true });
+    });
+    process.env.LOCALAPPDATA = dir;
+    delete process.env.GRAPH_CLIENT_ID;
+    delete process.env.TAYOS_DB_PATH;
+    delete process.env.TAYOS_SEED_ACCOUNTS;
+    const regular = join(dir, "repo");
+    for (const name of ["first", "second"]) {
+        const admin = join(regular, ".git", "worktrees", name);
+        const worktree = join(dir, name);
+        await mkdir(admin, { recursive: true });
+        await mkdir(worktree);
+        await writeFile(join(worktree, ".git"), `gitdir: ${join("..", "repo", ".git", "worktrees", name)}\n`);
+        await writeFile(join(admin, "commondir"), "../..\n");
+    }
+    /** @param {string} checkoutPath */
+    function openCheckout(checkoutPath) {
+        const store = testStore({ path: undefined, checkoutPath });
+        stores.push(store);
+        return store;
+    }
+    const shared = openCheckout(regular);
+    const account = { id: "shared", label: "Shared", clientId: newClientId, authority: "authority" };
+    shared.setSetting("client-id", newClientId);
+    await shared.saveAccount({ ...account, refreshToken: "test-token" });
+    const sharedPath = join(dir, "TaylorOS", "tayos.db");
+    const newer = new DatabaseSync(sharedPath);
+    try {
+        newer.exec("PRAGMA user_version = 99");
+    } finally {
+        newer.close();
+    }
+
+    const first = openCheckout(join(dir, "first"));
+    assert.equal(await first.getOrSeedClientId(async () => null), newClientId);
+    assert.deepEqual(first.listAccounts(), [account]);
+    assert.equal(await first.loadRefreshToken(account.id), "test-token");
+    first.setSetting("local-only", "first");
+    first.removeAccount(account.id);
+    const reopened = openCheckout(join(dir, "first"));
+    assert.equal(reopened.getSetting("local-only"), "first");
+    assert.deepEqual(reopened.listAccounts(), []);
+    assert.deepEqual(shared.listAccounts(), [account]);
+    assert.equal(shared.getSetting("local-only"), null);
+
+    process.env.TAYOS_SEED_ACCOUNTS = "0";
+    const second = openCheckout(join(dir, "second"));
+    assert.equal(second.getSetting("local-only"), null);
+    assert.deepEqual(second.listAccounts(), []);
+    assert.equal(second.getSetting("encryption-key"), null);
+
+    process.env.TAYOS_DB_PATH = sharedPath;
+    assert.throws(() => openCheckout(join(dir, "first")), /created by a newer version/);
+});
+
+test("custom development databases reuse the client ID and copy encrypted accounts only when enabled", async () => {
     const dir = await mkdtemp(join(tmpdir(), "tayos-dev-"));
     const seedPath = join(dir, "shared.db");
     const idOnlyPath = join(dir, "id-only.db");
@@ -1099,7 +1170,9 @@ test("new development databases reuse the client ID and optionally copy encrypte
             newer.close();
         }
         const unexpectedFallback = async () => { throw new Error("The saved ID should be available."); };
-        const idOnly = testStore({ path: idOnlyPath, seedPath });
+        process.env.TAYOS_DB_PATH = idOnlyPath;
+        delete process.env.TAYOS_SEED_ACCOUNTS;
+        const idOnly = testStore({ path: undefined, seedPath });
         try {
             const app = await startServer({ store: idOnly });
             try {
