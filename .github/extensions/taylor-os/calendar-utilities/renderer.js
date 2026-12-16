@@ -8,6 +8,9 @@ const cancelClientId = byId("cancel-client-id");
 const connect = byId("connect");
 const cancel = byId("cancel");
 const stopWrite = byId("stop-write");
+const progress = byId("calendar-progress");
+const progressBar = byId("calendar-progress-bar");
+const progressLabel = byId("calendar-progress-label");
 /** @type {{id: string, stopping: boolean} | null} */
 let activeWrite = null;
 const status = byId("status");
@@ -28,7 +31,7 @@ const clearer = {
 };
 const utilities = [importer, clearer];
 let connected = [];
-/** @type {{id: string, kind: "copy" | "clear"} | null} */
+/** @type {{id: string, kind: "copy" | "clear", total: number} | null} */
 let pending = null;
 let locked = false;
 let signingIn = false;
@@ -121,14 +124,20 @@ function invalidateReview() {
     refreshControls();
 }
 
-async function run(action) {
+async function run(action, queryLabel) {
     locked = true;
     refreshControls();
     try {
+        if (queryLabel) {
+            progressBar.removeAttribute("value");
+            progressLabel.textContent = queryLabel;
+            progress.hidden = false;
+        }
         await action();
     } catch (error) {
         status.textContent = error.message;
     } finally {
+        if (queryLabel) progress.hidden = true;
         locked = false;
         refreshControls();
     }
@@ -302,7 +311,7 @@ function loadCalendars(account, select, writable) {
         const choices = calendars.filter((entry) => !writable || entry.canEdit);
         options(select, choices, "Choose calendar");
         if (!choices.length) status.textContent = writable ? "No writable calendars found." : "No calendars found.";
-    });
+    }, "Loading calendars...");
 }
 importer.source.onchange = () => loadCalendars(importer.source, importer.sourceCalendar, false);
 importer.destination.onchange = () => loadCalendars(importer.destination, importer.destinationCalendar, true);
@@ -328,7 +337,7 @@ function showReview(kind, result, note) {
         item.textContent = `${action ? `${action}: ` : ""}${subject} - ${when}${series}`;
         return item;
     }));
-    pending = { id: result.id, kind };
+    pending = { id: result.id, kind, total: result.events.length };
     confirm.textContent = copying ? `Apply ${result.events.length} change(s)` : `Delete ${result.events.length} event(s)`;
     review.hidden = false;
 }
@@ -351,7 +360,7 @@ importer.preview.onclick = () => {
             return;
         }
         showReview("copy", result, `The dates select whole recurring series. A series can add or remove occurrences outside these dates. Only earlier standalone copies verified in this range are replaced; other copies may remain. Descriptions, attendees, attachments, and reminders are not copied. Updates overwrite changes made to imported copies.${overlap}${skippedText}`);
-    });
+    }, "Checking the source and destination calendars...");
 };
 
 clearer.preview.onclick = () => {
@@ -367,16 +376,35 @@ clearer.preview.onclick = () => {
             return;
         }
         showReview("clear", result, `Deletes events that start in this range, including single occurrences of recurring series. Deleted events go to Deleted Items.${kept}`);
-    });
+    }, "Checking the destination calendar...");
 };
 
 confirm.onclick = () => {
     if (!pending || locked) return;
-    const { id, kind } = pending;
+    const { id, kind, total } = pending;
     invalidateReview();
     void run(async () => {
-        activeWrite = { id, stopping: false };
+        const operation = { id, stopping: false };
+        activeWrite = operation;
         refreshControls();
+        const showCompleted = (completed) => {
+            progressBar.value = completed;
+            progressLabel.textContent = `${completed} of ${total} changes confirmed`;
+        };
+        progressBar.max = total;
+        showCompleted(0);
+        progress.hidden = false;
+        const pollProgress = async () => {
+            try {
+                const { completed } = await request("calendar-write-progress", { previewId: id });
+                if (activeWrite === operation && completed !== null) showCompleted(completed);
+            } catch (error) {
+                if (activeWrite === operation) progressLabel.textContent = `Couldn't refresh progress: ${error.message}`;
+            } finally {
+                if (activeWrite === operation) timer = setTimeout(pollProgress, 400);
+            }
+        };
+        let timer = setTimeout(pollProgress, 400);
         try {
             status.textContent = kind === "copy" ? "Applying changes..." : "Deleting events...";
             const result = await request(kind, { previewId: id });
@@ -390,6 +418,8 @@ confirm.onclick = () => {
             status.textContent = result.stopped ? `Stopped. ${counts} Preview again to see what remains.` : counts;
         } finally {
             activeWrite = null;
+            clearTimeout(timer);
+            progress.hidden = true;
         }
     });
 };

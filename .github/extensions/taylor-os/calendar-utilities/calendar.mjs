@@ -247,8 +247,28 @@ function cancellationDate(value) {
 
 /** @param {GraphEvent} event */
 function originalTime(event) {
-    const time = typeof event.originalStart === "string" && /Z$|[+-]\d{2}:\d{2}$/.test(event.originalStart)
+    return typeof event.originalStart === "string" && /Z$|[+-]\d{2}:\d{2}$/.test(event.originalStart)
         ? Date.parse(event.originalStart) : NaN;
+}
+
+/**
+ * @param {Account} account @param {string} path @param {GraphEvent} event
+ * @param {AbortSignal} signal @param {WriteRequest["beforeRequest"]} [beforeRequest]
+ */
+async function resolveOriginalTime(account, path, event, signal, beforeRequest) {
+    const projected = originalTime(event);
+    if (Number.isFinite(projected)) return projected;
+    if (!event.id || (event.type !== "occurrence" && event.type !== "exception")) {
+        throw new Error("Microsoft returned an invalid recurring occurrence.");
+    }
+    // Graph collections and expanded relationships can omit originalStart.
+    const current = await graph(account.accessToken, `${path}/events/${encodeURIComponent(event.id)}?$select=id,type,originalStart`, {
+        headers: { Prefer: `${utc}, ${immutable}` }, signal,
+    }, beforeRequest);
+    if (current?.id !== event.id || current.type !== event.type) {
+        throw new Error("Microsoft returned a different event while looking up a recurring occurrence.");
+    }
+    const time = originalTime(current);
     if (!Number.isFinite(time)) throw new Error("Microsoft did not identify the original start of a recurring occurrence.");
     return time;
 }
@@ -342,7 +362,7 @@ async function readSeries(account, path, id, signal) {
     const edits = new Map();
     for (const event of metadata.exceptions) {
         if (!event.id || event.type !== "exception" || event.isCancelled) throw new Error("Microsoft returned an invalid modified occurrence.");
-        const original = originalTime(event);
+        const original = await resolveOriginalTime(account, path, event, signal);
         if (edits.has(original)) throw new Error("Microsoft returned duplicate modified occurrences for the same slot.");
         const local = await localAllDay(account, path, event, signal);
         edits.set(original, { original, fields: eventFields(local, event.isAllDay ? event.originalStartTimeZone : undefined) });
@@ -648,7 +668,8 @@ async function occurrence(account, masterId, slot, zone, request) {
         request.beforeRequest,
     ))) {
         if (item.isCancelled) continue;
-        const sameSlot = typeof slot === "number" ? originalTime(item) === slot
+        const sameSlot = typeof slot === "number"
+            ? (await resolveOriginalTime(account, "/v1.0/me", item, request.signal, request.beforeRequest)) === slot
             : item.occurrenceId ? cancellationDate(item.occurrenceId) === slot
             : item.type === "occurrence" && item.start?.timeZone === zone && item.start.dateTime.slice(0, 10) === slot;
         if (!sameSlot) continue;
