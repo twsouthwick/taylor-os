@@ -1,18 +1,31 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { protect, unprotect } from "../personal-mail/storage.mjs";
 
-const stateDirectory = join(
-    process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"),
-    "TaylorOS",
-);
-export const defaultStorePath = join(stateDirectory, "tayos.db");
-const legacyStorePath = join(stateDirectory, "calendar-utilities", "utilities.db");
+const extensionCheckout = fileURLToPath(new URL("../../../../", import.meta.url));
 export const clientIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** @param {string} checkoutPath @param {string} stateDirectory */
+function worktreeStorePath(checkoutPath, stateDirectory) {
+    const marker = join(checkoutPath, ".git");
+    if (!statSync(marker, { throwIfNoEntry: false })?.isFile()) return undefined;
+
+    const gitdir = /^gitdir: (.+)$/.exec(readFileSync(marker, "utf8").trimEnd())?.[1];
+    if (!gitdir) throw new Error("Cannot select a Taylor OS database: invalid .git file.");
+    const gitDirectory = resolve(checkoutPath, gitdir);
+    if (!statSync(gitDirectory, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Error("Cannot select a Taylor OS database: the .git file points to a missing Git directory.");
+    }
+    // A linked worktree has a commondir file; submodules and separate Git directories can also use a .git file.
+    if (!statSync(join(gitDirectory, "commondir"), { throwIfNoEntry: false })?.isFile()) return undefined;
+
+    const key = createHash("sha256").update(realpathSync.native(checkoutPath)).digest("hex");
+    return join(stateDirectory, "worktrees", `${key}.db`);
+}
 
 /** @param {DatabaseSync} db @param {string} key */
 function readSetting(db, key) {
@@ -107,20 +120,24 @@ const migrations = [
 /**
  * Opens the TaylorOS datastore. Refresh tokens are encrypted with AES-256-GCM using a key
  * that is itself protected for the current Windows user with DPAPI.
- * @param {{path?: string, legacyPath?: string, seedPath?: string, seedAccounts?: boolean, protectKey?: (value: string) => Promise<string>, unprotectKey?: (value: string) => Promise<string>}} [options]
+ * @param {{path?: string, checkoutPath?: string, legacyPath?: string, seedPath?: string, seedAccounts?: boolean, protectKey?: (value: string) => Promise<string>, unprotectKey?: (value: string) => Promise<string>}} [options]
  */
 export function openStore(options = {}) {
-    const requested = !options.path && process.env.TAYOS_DB_PATH?.trim();
+    const stateDirectory = resolve(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"), "TaylorOS");
+    const sharedPath = join(stateDirectory, "tayos.db");
+    const requested = options.path === undefined ? process.env.TAYOS_DB_PATH?.trim() : undefined;
     if (requested && !isAbsolute(requested)) throw new Error("TAYOS_DB_PATH must be an absolute path.");
-    const override = requested ? resolve(requested) : undefined;
-    const sharedPath = resolve(defaultStorePath);
+    const automaticPath = options.path === undefined && !requested
+        ? worktreeStorePath(options.checkoutPath ?? extensionCheckout, stateDirectory) : undefined;
+    const override = requested ? resolve(requested) : automaticPath;
     const isShared = !override || (process.platform === "win32"
         ? override.toLowerCase() === sharedPath.toLowerCase() : override === sharedPath);
+    const seedPreference = process.env.TAYOS_SEED_ACCOUNTS;
     const {
-        path = !isShared && override ? override : defaultStorePath,
-        legacyPath = path === defaultStorePath ? legacyStorePath : undefined,
-        seedPath = !options.path && !isShared ? defaultStorePath : undefined,
-        seedAccounts = !options.path && process.env.TAYOS_SEED_ACCOUNTS === "1",
+        path = !isShared && override ? override : sharedPath,
+        legacyPath = path === sharedPath ? join(stateDirectory, "calendar-utilities", "utilities.db") : undefined,
+        seedPath = options.path === undefined && !isShared ? sharedPath : undefined,
+        seedAccounts = options.path === undefined && (seedPreference === undefined ? !!automaticPath : seedPreference === "1"),
         protectKey = protect,
         unprotectKey = unprotect,
     } = options;
