@@ -4,10 +4,10 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { requestAnyAccountDeviceCode, waitForDeviceToken, postForm } from "../personal-mail/device-auth.mjs";
 import { loadConfig } from "../personal-mail/storage.mjs";
+import { clientIdPattern } from "./store.mjs";
 import { applySeries, calendars, createEvent, deleteEvent, graph, previewClear, previewCopy, removeCopy, seriesSummary, summary, updateEvent } from "./calendar.mjs";
 
 const scopes = ["offline_access", "User.Read", "Calendars.ReadWrite"];
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const maxRequestBytes = 8192;
 const refreshMarginMs = 5 * 60 * 1000;
 
@@ -64,6 +64,7 @@ export async function startServer({ store }) {
     let stoppedPreview = "";
     let origin = "";
     let host = "";
+    const getClientId = () => store.getOrSeedClientId(async () => (await loadConfig()).clientId);
 
     /** @param {string} id */
     function beginWrite(id) {
@@ -179,13 +180,7 @@ export async function startServer({ store }) {
                 return;
             }
             if (req.method === "GET" && path === "settings") {
-                const clientId = store.getSetting("client-id");
-                if (clientId && uuid.test(clientId)) {
-                    json({ clientId });
-                } else {
-                    const suggested = process.env.GRAPH_CLIENT_ID || (await loadConfig()).clientId;
-                    json({ clientId: null, suggestedClientId: typeof suggested === "string" && uuid.test(suggested) ? suggested : "" });
-                }
+                json({ clientId: await getClientId() });
                 return;
             }
             if (req.method !== "POST" || req.headers.origin !== origin || req.headers["content-type"] !== "application/json") {
@@ -219,12 +214,12 @@ export async function startServer({ store }) {
             const signal = lifetime.signal;
             if (path === "settings") {
                 const clientId = typeof input.clientId === "string" ? input.clientId.trim() : "";
-                if (!uuid.test(clientId)) throw new Error("Enter a valid Microsoft application client ID.");
+                if (!clientIdPattern.test(clientId)) throw new Error("Enter a valid Microsoft application client ID.");
                 store.setSetting("client-id", clientId);
                 json({ clientId });
             } else if (path === "connect") {
                 const clientId = store.getSetting("client-id");
-                if (!clientId || !uuid.test(clientId)) throw new Error("Save a Microsoft application client ID on the Accounts tab before connecting.");
+                if (!clientId || !clientIdPattern.test(clientId)) throw new Error("Save a Microsoft application client ID on the Accounts tab before connecting.");
                 void connect(clientId);
                 json({});
             } else if (path === "remove-account") {

@@ -11,7 +11,7 @@ Calendar utilities use a UTC date range. Until is optional; leave it blank to co
 
 ## Accounts and storage
 
-On **Accounts**, save the client ID of a Microsoft Entra public-client app with device-code sign-in enabled and delegated `offline_access`, `User.Read`, and `Calendars.ReadWrite` permissions. If no ID is saved, the form suggests one from `GRAPH_CLIENT_ID` or the personal-mail configuration when available. The ID is saved in SQLite separately from account connections. The field stays hidden once saved unless you choose **Change client ID**. A change applies to future sign-ins; existing accounts keep using the app they were connected with.
+On **Accounts**, use the client ID of a Microsoft Entra public-client app with device-code sign-in enabled and delegated `offline_access`, `User.Read`, and `Calendars.ReadWrite` permissions. If no ID is saved, Utilities automatically saves the first valid ID from `GRAPH_CLIENT_ID`, the shared database (for an isolated development database), or the personal-mail configuration, in that order. If none is available, enter it once on the Accounts tab. Choose **Change client ID** to override it for this database. A change applies to future sign-ins; existing accounts keep using the app they were connected with.
 
 The app registration must support the account types you connect. Sign-in starts on the `/common` endpoint and retries on `/consumers` when the app accepts only personal Microsoft accounts. Accounts aren't assigned import roles when you connect them; choose which accounts to copy from and to in **Import events** on the **Calendar** tab.
 
@@ -20,6 +20,13 @@ Utilities use the shared TaylorOS SQLite database at `%LOCALAPPDATA%\TaylorOS\ta
 Each account's refresh token is encrypted with AES-256-GCM; the key is stored in the same database, protected with Windows DPAPI for the current user. Access tokens stay in memory and are refreshed when they expire. **Remove** deletes the account and its token from the current database. If Microsoft rejects a saved token, connect the account again to replace the token.
 
 Schema changes are numbered migrations in `store.mjs` and are applied in order using SQLite's `user_version`. Add new tables by appending a migration rather than editing existing ones.
+
+### Isolated development databases
+
+Set `TAYOS_DB_PATH` in the developer app or CLI launch environment to a different absolute SQLite path for each worktree. Without it, Utilities continues to use the normal TaylorOS database. An isolated database gets its schema from the current checkout and can read the shared client ID without upgrading or modifying the shared database.
+
+For a **new** isolated database, also set `TAYOS_SEED_ACCOUNTS=1` to copy saved account records, encrypted refresh tokens, and their Windows-user-protected key from the shared database once. This is opt-in because the copied accounts can modify real calendars. Account changes in the two databases are not synchronized; the copied credentials are still tied to the same Windows user, and a revoked or expired token may require sign-in again. Keep development databases outside the repository.
+
 ## Import events
 
 **Preview copy** reads the source and the destination; **Apply changes** writes to the selected destination only. Each import considers up to 500 source events and occurrences. Standalone events become appointments. A recurring series with an occurrence in the date window is copied as **one recurring appointment**, with its original dates, recurrence time zone, and any edited, moved, or cancelled occurrences. The date window selects the series; it does not shorten it. Review the series dates before applying: a change can affect occurrences outside the window, including past dates and series with no end date. If Microsoft does not provide enough recurrence data to copy a series safely, the preview stops without writing.

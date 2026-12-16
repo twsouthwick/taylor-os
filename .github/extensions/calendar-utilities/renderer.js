@@ -331,7 +331,6 @@ void run(async () => {
     const settings = await request("settings");
     savedClientId = settings.clientId;
     editingClientId = !savedClientId;
-    if (editingClientId) clientId.value = settings.suggestedClientId;
 }).then(() => {
     if (!connected.length) selectArea(areas.accounts);
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { requestAnyAccountDeviceCode } from "../personal-mail/device-auth.mjs";
@@ -487,6 +488,87 @@ test("tayos.db migrates saved accounts, credentials, and settings only once", as
         }
     } finally {
         legacy.close();
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("new development databases reuse the client ID and optionally copy encrypted accounts once", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tayos-dev-"));
+    const seedPath = join(dir, "shared.db");
+    const idOnlyPath = join(dir, "id-only.db");
+    const withAccountsPath = join(dir, "with-accounts.db");
+    const account = { id: "dev-account", label: "Development", clientId: newClientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" };
+    const environment = {
+        GRAPH_CLIENT_ID: process.env.GRAPH_CLIENT_ID,
+        TAYOS_DB_PATH: process.env.TAYOS_DB_PATH,
+        TAYOS_SEED_ACCOUNTS: process.env.TAYOS_SEED_ACCOUNTS,
+    };
+    delete process.env.GRAPH_CLIENT_ID;
+    try {
+        const shared = testStore({ path: seedPath });
+        try {
+            shared.setSetting("client-id", clientId);
+            shared.setSetting("unrelated", "not copied");
+            await shared.saveAccount({ ...account, refreshToken: "test-token" });
+        } finally {
+            shared.close();
+        }
+        const newer = new DatabaseSync(seedPath);
+        try {
+            newer.exec("PRAGMA user_version = 99");
+        } finally {
+            newer.close();
+        }
+        const unexpectedFallback = async () => { throw new Error("The saved ID should be available."); };
+        const idOnly = testStore({ path: idOnlyPath, seedPath });
+        try {
+            const app = await startServer({ store: idOnly });
+            try {
+                const response = await fetch(`${app.url}settings`);
+                assert.equal(response.status, 200);
+                assert.deepEqual(await response.json(), { clientId });
+            } finally {
+                app.close();
+            }
+            assert.equal(idOnly.getSetting("client-id"), clientId);
+            assert.deepEqual(idOnly.listAccounts(), []);
+            assert.equal(idOnly.getSetting("encryption-key"), null);
+        } finally {
+            idOnly.close();
+        }
+        process.env.TAYOS_DB_PATH = withAccountsPath;
+        process.env.TAYOS_SEED_ACCOUNTS = "1";
+        const withAccounts = testStore({ path: undefined, seedPath });
+        try {
+            process.env.GRAPH_CLIENT_ID = newClientId;
+            assert.equal(await withAccounts.getOrSeedClientId(unexpectedFallback), newClientId);
+            assert.deepEqual(withAccounts.listAccounts(), [account]);
+            assert.equal(await withAccounts.loadRefreshToken(account.id), "test-token");
+            assert.equal(withAccounts.getSetting("unrelated"), null);
+            withAccounts.setSetting("client-id", clientId);
+            withAccounts.removeAccount(account.id);
+        } finally {
+            withAccounts.close();
+        }
+        const reopened = testStore({ path: undefined, seedPath });
+        try {
+            assert.equal(await reopened.getOrSeedClientId(unexpectedFallback), clientId);
+            assert.deepEqual(reopened.listAccounts(), []);
+        } finally {
+            reopened.close();
+        }
+        const sharedCheck = new DatabaseSync(seedPath, { readOnly: true });
+        try {
+            assert.equal(sharedCheck.prepare("PRAGMA user_version").get()?.user_version, 99);
+            assert.equal(sharedCheck.prepare("SELECT count(*) AS count FROM accounts").get()?.count, 1);
+        } finally {
+            sharedCheck.close();
+        }
+    } finally {
+        for (const [name, value] of Object.entries(environment)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
         await rm(dir, { recursive: true, force: true });
     }
 });
