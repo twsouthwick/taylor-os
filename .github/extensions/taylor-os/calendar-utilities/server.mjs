@@ -67,7 +67,7 @@ export async function startServer({
     let signIn = null;
     let signInError = "";
     let busy = false;
-    /** @type {{id: string, stopping: boolean} | null} */
+    /** @type {{id: string, stopping: boolean, completed: number} | null} */
     let activeWrite = null;
     let stoppedPreview = "";
     let origin = "";
@@ -76,11 +76,13 @@ export async function startServer({
 
     /** @param {string} id */
     function beginWrite(id) {
-        const operation = { id, stopping: stoppedPreview === id };
+        const operation = { id, stopping: stoppedPreview === id, completed: 0 };
         activeWrite = operation;
         stoppedPreview = "";
         return {
             signal: lifetime.signal,
+            confirmed: () => ++operation.completed,
+            completed: () => operation.completed,
             beforeRequest() {
                 if (operation.stopping) throw stopped;
             },
@@ -247,6 +249,11 @@ export async function startServer({
                 json({ stopping: true });
                 return;
             }
+            if (path === "calendar-write-progress") {
+                const { previewId } = await readInput(req);
+                json({ completed: activeWrite?.id === previewId && activeWrite ? activeWrite.completed : null });
+                return;
+            }
             if (busy || signIn) {
                 json({ error: "Wait for the current calendar operation to finish." }, 409);
                 return;
@@ -320,32 +327,36 @@ export async function startServer({
                 const request = beginWrite(input.previewId);
                 const done = { added: 0, updated: 0, removed: 0, editedOccurrences: 0, cancelledOccurrences: 0 };
                 const counts = () => plan.series.length ? done : { added: done.added, updated: done.updated, removed: done.removed };
+                const confirmed = (/** @type {keyof typeof done} */ kind) => {
+                    done[kind]++;
+                    request.confirmed();
+                };
                 let incompleteSeries = false;
                 try {
                     for (const copy of plan.create) {
                         await createEvent(destination, calendar, copy, request);
-                        done.added++;
+                        confirmed("added");
                     }
                     for (const copy of plan.update) {
                         await updateEvent(destination, copy, request);
-                        done.updated++;
+                        confirmed("updated");
                     }
                     for (const change of plan.series) {
-                        const before = Object.values(done).reduce((sum, count) => sum + count, 0);
+                        const before = request.completed();
                         try {
-                            await applySeries(destination, calendar, change, request, (kind) => { done[kind]++; });
+                            await applySeries(destination, calendar, change, request, confirmed);
                         } catch (error) {
-                            incompleteSeries = Object.values(done).reduce((sum, count) => sum + count, 0) > before;
+                            incompleteSeries = request.completed() > before;
                             throw error;
                         }
                     }
                     for (const item of plan.remove) {
                         await removeCopy(destination, item, request);
-                        done.removed++;
+                        confirmed("removed");
                     }
                     json(counts());
                 } catch (error) {
-                    const completed = Object.values(done).reduce((sum, count) => sum + count, 0);
+                    const completed = request.completed();
                     if (error === stopped) json(incompleteSeries
                         ? { ...counts(), stopped: true, incompleteSeries: true }
                         : { ...counts(), stopped: true });
@@ -368,14 +379,14 @@ export async function startServer({
                 const { destination, events } = preview;
                 preview = null;
                 const request = beginWrite(input.previewId);
-                let completed = 0;
                 try {
                     for (const event of events) {
                         await deleteEvent(destination, event.id, request);
-                        completed++;
+                        request.confirmed();
                     }
-                    json({ completed });
+                    json({ completed: request.completed() });
                 } catch (error) {
+                    const completed = request.completed();
                     if (error === stopped) json({ completed, stopped: true });
                     else json({ error: `${message(error)} Microsoft confirmed ${completed} of ${events.length} deletions. Preview the clear again to see what remains.` }, 502);
                 }
