@@ -1,5 +1,6 @@
 import { setupEmail } from "./email-renderer.js";
 import { setupAgenda } from "./agenda-renderer.js";
+import { renderAreaJobs, setupToday } from "./today-renderer.js";
 
 const byId = (id) => document.getElementById(id);
 const clientId = byId("client-id");
@@ -165,6 +166,7 @@ function tabList(entries, onSelect) {
     return select;
 }
 const areas = {
+    today: { tab: byId("area-today"), panel: byId("today") },
     calendar: { tab: byId("area-calendar"), panel: byId("calendar") },
     email: { tab: byId("area-email"), panel: byId("email") },
     accounts: { tab: byId("area-accounts"), panel: byId("accounts-area") },
@@ -172,8 +174,10 @@ const areas = {
 };
 const refreshEmail = setupEmail({ byId, request, options, tabList });
 const refreshAgenda = setupAgenda({ byId, request, visible: () => !areas.calendar.panel.hidden && !agenda.panel.hidden });
-const selectArea = tabList([areas.dashboard, areas.calendar, areas.email, areas.accounts], (area) => {
+const refreshToday = setupToday({ byId, request, visible: () => !areas.today.panel.hidden, openView: (view) => selectView(view) });
+const selectArea = tabList([areas.today, areas.dashboard, areas.calendar, areas.email, areas.accounts], (area) => {
     invalidateReview();
+    if (area === areas.today) void refreshToday();
     if (area === areas.email) void refreshEmail();
     if (area === areas.calendar && !agenda.panel.hidden) void refreshAgenda();
 });
@@ -184,7 +188,9 @@ const selectUtility = tabList([agenda, ...utilities], (utility) => {
 const selectEmailView = (view) => refreshEmail(view);
 
 function selectView(view) {
-    if (view === "dashboard") {
+    if (view === "today") {
+        selectArea(areas.today);
+    } else if (view === "dashboard") {
         selectArea(areas.dashboard);
     } else if (view === "accounts") {
         selectArea(areas.accounts);
@@ -280,25 +286,25 @@ function renderWorkItems(items) {
         timestamp.className = "muted";
         timestamp.textContent = `Updated ${new Date(item.updatedAt).toLocaleTimeString()}`;
         row.append(heading, detail);
-        if (item.sessionId) {
-            const owner = document.createElement("p");
-            owner.className = "muted";
-            owner.textContent = `Copilot session: ${item.sessionId}${item.isCurrentSession ? " (this session)" : ""}`;
-            row.append(owner);
-        }
-        if (item.runId) {
-            const run = document.createElement("p");
-            run.className = "muted";
-            run.textContent = `Agent workflow run: ${item.runId}`;
-            row.append(run);
-        }
+        const technical = [];
+        if (item.sessionId) technical.push(`Copilot session: ${item.sessionId}${item.isCurrentSession ? " (this session)" : ""}`);
+        if (item.runId) technical.push(`Agent workflow run: ${item.runId}`);
         if (item.completedAt && item.runId && item.resumable !== null) {
-            const resume = document.createElement("p");
-            resume.className = "muted";
-            resume.textContent = item.resumable
+            technical.push(item.resumable
                 ? `This run can only be resumed from Copilot session ${item.sessionId ?? "that started it"}.`
-                : "This run can't be resumed.";
-            row.append(resume);
+                : "This run can't be resumed.");
+        }
+        if (technical.length) {
+            const details = document.createElement("details");
+            const summary = document.createElement("summary");
+            summary.textContent = "Technical details";
+            details.append(summary, ...technical.map((text) => {
+                const line = document.createElement("p");
+                line.className = "muted";
+                line.textContent = text;
+                return line;
+            }));
+            row.append(details);
         }
         if (item.logSummary) row.append(renderLogSummary(item.logSummary));
         else if (item.logCount > 0) row.append(renderWorkLog(item));
@@ -334,6 +340,7 @@ function renderWorkItems(items) {
 const initialView = new URLSearchParams(location.search).get("view");
 if (initialView) selectView(initialView);
 let activeAgendaJobs = new Set();
+let activeJobs = new Set();
 const canvasEvents = new EventSource("events");
 canvasEvents.addEventListener("view", (event) => {
     const { view } = JSON.parse(event.data);
@@ -342,8 +349,13 @@ canvasEvents.addEventListener("view", (event) => {
 canvasEvents.addEventListener("work-items", (event) => {
     const items = JSON.parse(event.data);
     renderWorkItems(items);
+    renderAreaJobs(byId("today-jobs"), items);
+    renderAreaJobs(byId("calendar-jobs"), items, "calendar");
+    renderAreaJobs(byId("email-jobs"), items, "email");
     if (items.some((item) => item.completedAt && activeAgendaJobs.has(item.id))) void refreshAgenda();
+    if (items.some((item) => item.completedAt && activeJobs.has(item.id))) void refreshToday();
     activeAgendaJobs = new Set(items.filter((item) => item.kind === "agenda-refresh" && !item.completedAt).map((item) => item.id));
+    activeJobs = new Set(items.filter((item) => item.kind !== "inbox-email" && !item.completedAt).map((item) => item.id));
 });
 async function pollSignIn(reset) {
     const state = await request("state");
@@ -484,7 +496,7 @@ confirm.onclick = () => {
     invalidateReview();
     void run(async () => {
         await request(kind, { previewId: id });
-        status.textContent = "Job queued. See Dashboard for progress and results.";
+        status.textContent = "Job started. Progress shows at the top of Calendar.";
     });
 };
 
@@ -493,4 +505,6 @@ void run(async () => {
     const settings = await request("settings");
     savedClientId = settings.clientId;
     editingClientId = !savedClientId;
+}).then(() => {
+    if (!areas.today.panel.hidden) void refreshToday();
 });

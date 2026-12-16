@@ -1,3 +1,5 @@
+import { attentionItem } from "./today-renderer.js";
+
 function element(tag, text, className) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -166,19 +168,34 @@ export function setupEmail({ byId, request, options, tabList }) {
 
         byId("email-groups").replaceChildren(...review.groups.map(renderGroup));
 
+        const needs = byId("email-needs");
+        needs.hidden = !review.needsYouCount;
+        byId("email-needs-title").textContent = `Needs you · ${review.needsYouCount.toLocaleString()}`;
+        byId("email-needs-list").replaceChildren(...review.needsYou.map((row) => attentionItem(row, {
+            mailbox: "",
+            onHandled: () => run(async () => {
+                await request("email-handled", { alias: alias(), refs: [row.ref] });
+                status.textContent = `Marked “${row.subject}” handled. Undo it under Left alone.`;
+                await loadReview();
+            }),
+        })));
+        if (review.needsYouCount > review.needsYou.length) {
+            byId("email-needs-list").append(element("li", `…and ${plural(review.needsYouCount - review.needsYou.length, "more message")}.`, "muted"));
+        }
+
         const leftAlone = byId("email-left-alone");
         leftAlone.hidden = !review.leftAloneCount;
         byId("email-left-alone-title").textContent = `Left alone · ${review.leftAloneCount.toLocaleString()}`;
         byId("email-left-alone-list").replaceChildren(...review.leftAlone.map((row) => {
             const item = element("li");
             item.append(element("span", row.subject, row.unread ? "unread" : ""), element("span", ` — ${row.reason} · ${row.sender} · ${date(row.receivedAt)}`, "muted"));
-            if (row.kept) {
-                const undo = element("button", "Undo keep");
+            if (row.kept || row.handled) {
+                const undo = element("button", row.handled ? "Undo handled" : "Undo keep");
                 undo.type = "button";
-                undo.setAttribute("aria-label", `Undo keep for ${row.subject}`);
+                undo.setAttribute("aria-label", `${row.handled ? "Undo handled" : "Undo keep"} for ${row.subject}`);
                 undo.onclick = () => void run(async () => {
                     await request("email-unkeep", { alias: alias(), refs: [row.ref] });
-                    status.textContent = "Moved back into suggestions.";
+                    status.textContent = row.handled ? "Moved back into Needs you or suggestions." : "Moved back into suggestions.";
                     await loadReview();
                 });
                 item.append(" ", undo);
@@ -297,6 +314,7 @@ export function setupEmail({ byId, request, options, tabList }) {
             byId("email-groups").replaceChildren();
             byId("email-actions").hidden = true;
             byId("email-left-alone").hidden = true;
+            byId("email-needs").hidden = true;
             byId("email-pending").hidden = true;
             byId("email-overview").textContent = "";
         } else {
@@ -309,14 +327,14 @@ export function setupEmail({ byId, request, options, tabList }) {
     mailbox.onchange = () => void run(chooseMailbox);
     syncButton.onclick = () => void run(async () => {
         await request("email-sync", { alias: mailbox.value });
-        status.textContent = "Inbox sync queued. See Dashboard for progress.";
+        status.textContent = "Inbox sync started. Progress shows above.";
         pollUntil = Date.now() + 15 * 60 * 1000;
         schedulePoll();
     });
     byId("email-classify").onclick = () => void run(async () => {
         await request("email-classify", { alias: alias() });
         pollUntil = Date.now() + 15 * 60 * 1000;
-        status.textContent = "Inbox classification queued. See Dashboard for progress. Suggestions appear here as they're saved.";
+        status.textContent = "Classifying in the background. Progress shows above, and suggestions appear here as they're saved.";
         schedulePoll();
     });
 
@@ -348,7 +366,7 @@ export function setupEmail({ byId, request, options, tabList }) {
         hideConfirm();
         await request("email-apply", { planId });
         selected.clear();
-        status.textContent = "Confirmed changes queued. See Dashboard for progress.";
+        status.textContent = "Applying confirmed changes. Progress shows above.";
         pollUntil = Date.now() + 15 * 60 * 1000;
         schedulePoll();
     });

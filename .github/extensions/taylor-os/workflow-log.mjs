@@ -4,7 +4,7 @@
  */
 
 /**
- * Copies a workflow run's durable progress into the shared work queue so any session's Dashboard can show it.
+ * Copies a workflow run's durable progress into the shared work queue so any session's Jobs view can show it.
  * Runs are scoped to the session that started them, so only the owning session can read them from the SDK.
  * @param {{workflow: WorkflowLogSource, workQueue: WorkflowLogSink, runId: string, workItemId: string,
  *   intervalMs?: number, onError?: (error: unknown) => void}} options

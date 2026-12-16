@@ -120,7 +120,7 @@ async function launchInboxClassification(alias, workItemId) {
 const openCanvasTool = {
     name: "taylor_os_open_canvas",
     description:
-        "Open or focus Taylor OS at Dashboard, Accounts, a calendar view, or an Inbox review. The dashboard shows shared jobs and supports canceling eligible operations. " +
+        "Open or focus Taylor OS at Jobs, Accounts, a calendar view, or an Inbox review. Jobs shows shared work and supports canceling eligible operations. " +
         "Opening or switching views never applies or approves changes.",
     parameters: {
         type: "object",
@@ -146,7 +146,7 @@ const openCanvasTool = {
 
 const workQueueTool = {
     name: "taylor_os_work_queue",
-    description: "Open the Taylor OS Dashboard and read active and recent jobs across local sessions. Read-only.",
+    description: "Open the Taylor OS Jobs tab and read active and recent jobs across local sessions. Read-only.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
     handler: async () => {
         const activeSession = requireSession();
@@ -171,7 +171,7 @@ const workQueueTool = {
 
 const cancelWorkTool = {
     name: "taylor_os_cancel_work",
-    description: "Open the Taylor OS Dashboard and request cancellation of the specified active operation after its current request. Use only when the user explicitly asks to cancel it.",
+    description: "Open the Taylor OS Jobs tab and request cancellation of the specified active operation after its current request. Use only when the user explicitly asks to cancel it.",
     parameters: {
         type: "object",
         properties: { workItemId: { type: "string" } },
@@ -198,7 +198,7 @@ const startInboxClassificationTool = {
     name: "taylor_os_start_inbox_classification",
     description:
         "Start Inbox classification for a connected Taylor OS mailbox using a background agent, leaving the foreground chat available. " +
-        "Opens the Dashboard to show progress. This saves suggestions only; it does not change mail.",
+        "Opens Jobs to show progress. This saves suggestions only; it does not change mail.",
     parameters: {
         type: "object",
         properties: { alias: { type: "string", description: "Connected Taylor OS mailbox alias." } },

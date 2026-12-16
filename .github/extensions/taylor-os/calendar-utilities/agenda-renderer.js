@@ -74,7 +74,7 @@ export function setupAgenda({ byId, request, visible }) {
         refresh.disabled = true;
         try {
             await request("agenda-refresh", {});
-            status.textContent = "Agenda refresh queued. See Dashboard for progress.";
+            status.textContent = "Refreshing from Outlook. The agenda updates when it finishes.";
         } catch (error) {
             status.textContent = `Couldn't queue the refresh: ${error.message}`;
         } finally {

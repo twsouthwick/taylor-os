@@ -87,14 +87,30 @@ function ruleSuggestion(content, now) {
     };
 }
 
+export const ATTENTION_TYPES = ["None", "Reply", "TakeAction", "Verify", "Read"];
+export const PRIORITIES = ["Low", "Normal", "High"];
+const ATTENTION_LABELS = /** @type {Record<string, string>} */ ({
+    Reply: "Needs a reply", TakeAction: "Needs action", Verify: "Verify", Read: "Worth reading", Flagged: "Flagged", Important: "Important",
+});
+const ATTENTION_ORDER = ["Reply", "TakeAction", "Verify", "Flagged", "Important", "Read"];
+
+/** Why a message needs the user, or null. Kept and handled messages never need attention. @param {MailMessage} m */
+function attentionFor(m) {
+    const { content: c, suggestion: s } = m;
+    if (m.status === "kept" || m.status === "handled") return null;
+    if (s?.attention && ATTENTION_LABELS[s.attention]) return { attention: s.attention, reason: s.rationale || ATTENTION_LABELS[s.attention] };
+    if (c.flagged) return { attention: "Flagged", reason: "Flagged in Outlook" };
+    if (s && (s.priority === "High" || s.priority === "Critical")) return { attention: "Important", reason: s.rationale || "High priority" };
+    if (c.importance === "high") return { attention: "Important", reason: "Marked high importance" };
+    return null;
+}
+
 /** Why a message is left out of the selectable changes, or null when it can be cleaned up. @param {MailMessage} m @param {Set<string>} learned */
 function leftAloneReason(m, learned) {
-    const { content: c, suggestion: s } = m;
+    const { suggestion: s } = m;
     if (m.status === "kept") return "You chose to keep this";
-    if (c.flagged) return "Flagged in Outlook";
-    if (c.importance === "high") return "Marked high importance";
+    if (m.status === "handled") return "You marked this handled";
     if (s && s.protection && s.protection !== "None") return s.rationale || "Protected";
-    if (s && (s.priority === "High" || s.priority === "Critical" || (s.attention && s.attention !== "None"))) return s.rationale || "Needs your attention";
     if (m.pattern && learned.has(m.pattern)) return "Matches a learned keep pattern";
     if (s?.action === "Keep") return s.rationale || "Suggested to keep";
     return null;
@@ -116,15 +132,18 @@ function classificationInput(m) {
     };
 }
 
-/** @param {{action?: unknown, destination?: unknown, important?: unknown, rationale?: unknown}} entry @param {Map<string, string>} folders */
+/** @param {{action?: unknown, destination?: unknown, important?: unknown, rationale?: unknown, attention?: unknown, priority?: unknown}} entry @param {Map<string, string>} folders */
 function classifierSuggestion(entry, folders) {
-    const action = entry.important ? "Keep" : entry.action;
+    const attention = ATTENTION_TYPES.find((value) => value === entry.attention) ?? "None";
+    const priority = PRIORITIES.find((value) => value === entry.priority) ?? (entry.important ? "High" : "Normal");
+    // Mail that needs the user is never offered for cleanup.
+    const action = entry.important || attention !== "None" ? "Keep" : entry.action;
     const destination = action === "Move" ? folders.get(String(entry.destination ?? "").toLowerCase()) : null;
     if (!["Move", "Delete", "Keep"].some((value) => value === action) || (action === "Move" && !destination)) return null;
     return {
         action, destination: destination ?? null, source: "copilot",
         rationale: String(entry.rationale ?? "").slice(0, 300),
-        protection: entry.important ? "Important" : "None", priority: entry.important ? "High" : "Normal", attention: "None",
+        protection: entry.important ? "Important" : "None", priority, attention,
     };
 }
 
@@ -166,7 +185,7 @@ export function createMail({
         const time = now().toISOString();
         const updates = [];
         for (const m of await store.listMailMessages(account.id)) {
-            if (m.status === "kept" || (m.suggestion && m.suggestion.source !== "rule")) continue;
+            if (m.status === "kept" || m.status === "handled" || (m.suggestion && m.suggestion.source !== "rule")) continue;
             const suggestion = ruleSuggestion(m.content, time);
             if (suggestion && JSON.stringify(suggestion) !== JSON.stringify(m.suggestion)) updates.push({ messageId: m.messageId, suggestion });
         }
@@ -240,10 +259,13 @@ export function createMail({
         /** @type {Map<string, {action: string, destination: string | null, source: string, messages: MailMessage[]}>} */
         const groups = new Map();
         const leftAlone = [];
+        const needsYou = [];
         const pending = [];
         for (const m of messages) {
-            const reason = leftAloneReason(m, learned);
-            if (reason) leftAlone.push({ m, reason });
+            const attention = attentionFor(m);
+            const reason = attention ? null : leftAloneReason(m, learned);
+            if (attention) needsYou.push({ m, ...attention });
+            else if (reason) leftAlone.push({ m, reason });
             else if (!m.suggestion) pending.push(m);
             else {
                 const s = /** @type {Suggestion} */ (m.suggestion);
@@ -253,7 +275,10 @@ export function createMail({
                 groups.set(key, group);
             }
         }
-        return { state, messages, groups: [...groups.values()].sort((a, b) => b.messages.length - a.messages.length), leftAlone, pending };
+        const rank = (/** @type {{m: MailMessage, attention: string}} */ { m, attention }) =>
+            (m.suggestion?.priority === "High" || m.suggestion?.priority === "Critical" ? 0 : 10) + ATTENTION_ORDER.indexOf(attention);
+        needsYou.sort((a, b) => rank(a) - rank(b) || b.m.receivedAt.localeCompare(a.m.receivedAt));
+        return { state, messages, groups: [...groups.values()].sort((a, b) => b.messages.length - a.messages.length), leftAlone, needsYou, pending };
     }
 
     /** @param {Mailbox} account */
@@ -305,6 +330,11 @@ export function createMail({
     const summaryRow = (m) => ({
         ref: m.ref, subject: m.content.subject, sender: m.content.senderName || m.content.sender || "Unknown sender",
         receivedAt: m.receivedAt, preview: String(m.content.preview).slice(0, 180), unread: !m.content.isRead,
+    });
+
+    /** @param {{m: MailMessage, attention: string, reason: string}} entry */
+    const attentionRow = ({ m, attention, reason }) => ({
+        ...summaryRow(m), attention, label: ATTENTION_LABELS[attention], reason, priority: String(m.suggestion?.priority ?? "Normal"),
     });
 
     return {
@@ -363,7 +393,7 @@ export function createMail({
         /** @param {unknown} alias */
         async review(alias) {
             const account = await mailbox(alias);
-            const { state, messages, groups, leftAlone, pending } = await analyze(account);
+            const { state, messages, groups, leftAlone, needsYou, pending } = await analyze(account);
             const running = syncing.get(account.id);
             return {
                 mailbox: account.label ?? account.alias,
@@ -385,10 +415,45 @@ export function createMail({
                     rationale: rows[0].suggestion?.rationale ?? "",
                     rows: rows.map((m) => ({ ...summaryRow(m), rationale: m.suggestion?.rationale ?? "" })),
                 })),
+                needsYouCount: needsYou.length,
+                needsYou: needsYou.slice(0, 100).map(attentionRow),
                 leftAloneCount: leftAlone.length,
-                leftAlone: leftAlone.slice(0, 200).map(({ m, reason }) => ({ ...summaryRow(m), reason, kept: m.status === "kept" })),
+                leftAlone: leftAlone.slice(0, 200).map(({ m, reason }) => ({
+                    ...summaryRow(m), reason, kept: m.status === "kept", handled: m.status === "handled",
+                })),
                 folders: (state?.folders ?? []).map(({ path }) => path),
             };
+        },
+
+        /**
+         * Mail that needs the user, across one mailbox or all of them. Read-only and local.
+         * @param {unknown} [alias] @param {unknown} [limit]
+         */
+        async attention(alias, limit) {
+            const size = Number.isInteger(limit) ? Math.min(100, Math.max(1, Number(limit))) : 20;
+            const targets = alias === undefined || alias === null || alias === "" ? await listMailboxes() : [await mailbox(alias)];
+            return {
+                mailboxes: await Promise.all(targets.map(async (account) => {
+                    const { state, needsYou, pending } = await analyze(account);
+                    return {
+                        mailbox: account.alias,
+                        label: account.label ?? account.alias,
+                        syncedAt: state?.syncedAt ?? null,
+                        syncing: syncing.has(account.id),
+                        error: state?.error ?? null,
+                        pending: pending.length,
+                        count: needsYou.length,
+                        items: needsYou.slice(0, size).map(attentionRow),
+                    };
+                })),
+            };
+        },
+
+        /** Marks mail handled in Taylor OS so it leaves Needs you. Outlook is not changed. @param {unknown} alias @param {unknown} refs */
+        async handled(alias, refs) {
+            const account = await mailbox(alias);
+            store.setMailStatus(account.id, refList(refs), "handled");
+            return {};
         },
 
         /** Keeps messages in the Inbox and out of future suggestions; this counts as one skip of their pattern. @param {unknown} alias @param {unknown} refs */
@@ -537,7 +602,7 @@ export function createMail({
             const learned = store.learnedEmailPatterns(accountId);
             return {
                 folders: (state?.folders ?? []).map(({ path }) => path),
-                messages: new Map(messages.filter((m) => !m.suggestion && !leftAloneReason(m, learned))
+                messages: new Map(messages.filter((m) => !m.suggestion && !attentionFor(m) && !leftAloneReason(m, learned))
                     .map((m) => [m.messageId, { input: classificationInput(m), version: m.version }])),
             };
         },
@@ -553,6 +618,8 @@ export function createMail({
                 || !("action" in result) || !["Move", "Delete", "Keep"].some((action) => "action" in result && result.action === action)
                 || !("rationale" in result) || typeof result.rationale !== "string" || !result.rationale.trim()
                 || ("important" in result && typeof result.important !== "boolean")
+                || ("attention" in result && !ATTENTION_TYPES.some((value) => value === result.attention))
+                || ("priority" in result && !PRIORITIES.some((value) => value === result.priority))
                 || ("destination" in result && typeof result.destination !== "string")) {
                 return "invalid";
             }

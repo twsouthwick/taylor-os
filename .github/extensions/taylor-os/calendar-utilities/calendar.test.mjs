@@ -98,6 +98,9 @@ test("canvas serves the cached agenda and refreshes only from its own origin", a
     const server = await startServer({ store, initialView: "calendar-agenda" });
     t.after(() => { server.close(); store.close(); });
     const get = (/** @type {string} */ path) => fetch(new URL(path, server.url));
+    const canvas = await (await get("")).text();
+    assert.match(canvas, /aria-controls="dashboard"[^>]*>Jobs<\/button>/);
+    assert.match(canvas, /<section id="dashboard"[^>]*>\s*<h1>Jobs<\/h1>/);
     assert.deepEqual(await (await get("view")).json(), { view: "calendar-agenda" });
     assert.equal((await get("agenda-renderer.js")).status, 200);
     const cached = await (await get("agenda")).json();
@@ -119,7 +122,7 @@ const inboxMessage = (id, sender, subject, extra = {}) => ({
     isRead: true, importance: "normal", flag: { flagStatus: "notFlagged" }, bodyPreview: `${subject} preview`, body: { content: `${subject} body` }, ...extra,
 });
 
-test("canvas defaults to Dashboard and keeps a queued agenda refresh running after the panel closes", { timeout: 5000 }, async (t) => {
+test("canvas defaults to Today and keeps a queued agenda refresh running after the panel closes", { timeout: 5000 }, async (t) => {
     const store = testStore();
     const accounts = createCalendarAccounts(store);
     await accounts.save({ id: "acct", label: "Work", clientId, authority: "https://login.microsoftonline.com/consumers/oauth2/v2.0" },
@@ -145,7 +148,8 @@ test("canvas defaults to Dashboard and keeps a queued agenda refresh running aft
     });
 
     const view = await fetch(new URL("view", server.url)).then((response) => response.json());
-    assert.deepEqual(view, { view: "dashboard" });
+    assert.deepEqual(view, { view: "today" });
+    assert.equal((await fetch(new URL("today-renderer.js", server.url))).status, 200);
 
     let cancelled = false;
     const workItemId = workQueue.start({ title: "Test import", kind: "calendar-import" });
@@ -234,8 +238,9 @@ test("Inbox mirror syncs with delta, applies local rules and protections, and dr
     assert.equal(review.pending, 1);
     assert.deepEqual(review.groups.map(({ action, source, rows }) => [action, source, rows.map(({ subject }) => subject)]),
         [["Delete", "Cleanup rule", ["USPS® Expected Delivery by Friday"]]]);
-    assert.deepEqual(review.leftAlone.map(({ reason }) => reason).sort(),
-        ["Flagged in Outlook", "Microsoft account security-info change notices, still recent"]);
+    assert.deepEqual(review.leftAlone, []);
+    assert.deepEqual(review.needsYou.map(({ attention, reason }) => [attention, reason]),
+        [["Verify", "Microsoft account security-info change notices, still recent"], ["Flagged", "Flagged in Outlook"]]);
     assert.equal("messageId" in review.groups[0].rows[0], false);
 
     await mail.syncNow("home");
@@ -352,6 +357,48 @@ test("applying confirmed changes removes them locally, and repeated skips across
     assert.ok(review.leftAlone.some(({ subject, kept }) => subject === "Delivery 1" && kept));
     await mail.unkeep("home", [ref("Delivery 1")]);
     assert.ok((await mail.review("home")).groups.some(({ rows }) => rows.some(({ subject }) => subject === "Delivery 1")));
+});
+
+test("Needs you surfaces attention mail first, keeps it out of cleanup, and leaves it when marked handled", async (t) => {
+    const store = testStore();
+    t.after(() => store.close());
+    const { graph } = fakeGraph({
+        value: [
+            inboxMessage("ask", "boss@example.test", "Can you review the plan?", { receivedDateTime: daysAgo(2) }),
+            inboxMessage("bill", "billing@example.test", "Invoice due Friday", { receivedDateTime: daysAgo(1) }),
+            inboxMessage("news", "news@example.test", "Weekly digest 5"),
+            inboxMessage("urgent", "ceo@example.test", "Board deck", { importance: "high" }),
+        ],
+        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=one",
+    });
+    const mail = createMail({ store, graph, mailboxes, mapFolders: async () => [] });
+    await mail.syncNow("home");
+    const { messages } = await mail.pending("home", 50);
+    assert.deepEqual(messages.map(({ subject }) => subject).sort(), ["Can you review the plan?", "Invoice due Friday", "Weekly digest 5"]);
+    const ref = (/** @type {string} */ subject) => /** @type {number} */ (messages.find((m) => m.subject === subject)?.ref);
+    const saved = await mail.suggest("home", [
+        { ref: ref("Can you review the plan?"), action: "Delete", attention: "Reply", rationale: "Asks for a review by Monday" },
+        { ref: ref("Invoice due Friday"), action: "Keep", attention: "TakeAction", priority: "High", rationale: "Pay by Friday" },
+        { ref: ref("Weekly digest 5"), action: "Delete", rationale: "Newsletter" },
+    ]);
+    assert.equal(saved.saved, 3);
+
+    let review = await mail.review("home");
+    assert.deepEqual(review.needsYou.map(({ subject, label }) => [subject, label]),
+        [["Invoice due Friday", "Needs action"], ["Can you review the plan?", "Needs a reply"], ["Board deck", "Important"]]);
+    assert.equal(review.needsYouCount, 3);
+    assert.deepEqual(review.groups.flatMap(({ rows }) => rows.map(({ subject }) => subject)), ["Weekly digest 5"]);
+    await assert.rejects(mail.plan("home", [ref("Can you review the plan?")], []), /selected messages changed/);
+
+    const { mailboxes: [summary] } = await mail.attention(undefined, 1);
+    assert.deepEqual([summary.mailbox, summary.count, summary.items.length, summary.items[0].subject], ["home", 3, 1, "Invoice due Friday"]);
+
+    await mail.handled("home", [ref("Invoice due Friday")]);
+    review = await mail.review("home");
+    assert.equal(review.needsYouCount, 2);
+    assert.ok(review.leftAlone.some(({ subject, handled }) => subject === "Invoice due Friday" && handled));
+    await mail.unkeep("home", [ref("Invoice due Friday")]);
+    assert.equal((await mail.review("home")).needsYouCount, 3);
 });
 
 test("Inbox apply rejects newly kept mail, changed destinations, and expired confirmations before writing", async (t) => {
