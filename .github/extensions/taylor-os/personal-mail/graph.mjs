@@ -1,4 +1,4 @@
-import { getAccessToken } from "./auth.mjs";
+import { getAccessToken } from "../accounts.mjs";
 
 const GRAPH_ROOT = "https://graph.microsoft.com/v1.0";
 const MAX_ATTEMPTS = 3;
@@ -31,20 +31,22 @@ function sleep(milliseconds) {
     return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+/** @param {{id: string, alias: string}} account @param {string} path @param {RequestInit} [options] */
 export async function graphRequest(account, path, options = {}) {
+    return graphRequestWithToken(() => getAccessToken(account), path, options);
+}
+
+/** @param {() => Promise<string>} acquireToken @param {string} path @param {RequestInit} [options] */
+export async function graphRequestWithToken(acquireToken, path, options = {}) {
     const method = String(options.method ?? "GET").toUpperCase();
     const canRetry = method === "GET" || method === "HEAD";
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-        const accessToken = await getAccessToken(account);
-        const response = await fetch(`${GRAPH_ROOT}${path}`, {
-            ...options,
-            headers: {
-                Authorization: `Bearer ${accessToken}`,
-                Accept: "application/json",
-                ...(options.body ? { "Content-Type": "application/json" } : {}),
-                ...options.headers,
-            },
-        });
+        const accessToken = await acquireToken();
+        const headers = new Headers(options.headers);
+        headers.set("Authorization", `Bearer ${accessToken}`);
+        if (!headers.has("Accept")) headers.set("Accept", "application/json");
+        if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+        const response = await fetch(`${GRAPH_ROOT}${path}`, { ...options, headers });
         const body = await parseBody(response);
         if (response.ok) {
             return body;
@@ -62,25 +64,25 @@ export async function graphRequest(account, path, options = {}) {
     throw new Error("Microsoft Graph request retry limit was exceeded.");
 }
 
-export async function graphBatch(account, requests) {
+export async function graphBatch(account, requests, request = graphRequest) {
     if (requests.length > 20) {
         throw new Error("Microsoft Graph batches cannot contain more than 20 requests.");
     }
-    const body = await graphRequest(account, "/$batch", {
+    const body = await request(account, "/$batch", {
         method: "POST",
         body: JSON.stringify({ requests }),
     });
     return body.responses;
 }
 
-export async function graphBatchWithRetry(account, requests) {
+export async function graphBatchWithRetry(account, requests, request = graphRequest) {
     let pending = [...requests];
     const completed = new Map();
 
     for (let attempt = 0; attempt < MAX_ATTEMPTS && pending.length > 0; attempt += 1) {
         let responses;
         try {
-            responses = await graphBatch(account, pending);
+            responses = await graphBatch(account, pending, request);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             for (const request of pending) {

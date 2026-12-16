@@ -3,12 +3,12 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { requestAnyAccountDeviceCode, waitForDeviceToken, postForm } from "../personal-mail/device-auth.mjs";
-import { loadConfig } from "../personal-mail/storage.mjs";
+import { loadLegacyClientId } from "../personal-mail/storage.mjs";
 import { clientIdPattern } from "./store.mjs";
 import { applySeries, calendars, createEvent, deleteEvent, graph, previewClear, previewCopy, removeCopy, seriesSummary, summary, updateEvent } from "./calendar.mjs";
 import { classifyPrompt, createMail } from "./mail.mjs";
+import { calendarScopes, connectionScopes, hasPermission } from "./accounts.mjs";
 
-const scopes = ["offline_access", "User.Read", "Calendars.ReadWrite"];
 const maxRequestBytes = 8192;
 const refreshMarginMs = 5 * 60 * 1000;
 
@@ -72,7 +72,7 @@ export async function startServer({
     let stoppedPreview = "";
     let origin = "";
     let host = "";
-    const getClientId = () => store.getOrSeedClientId(async () => (await loadConfig()).clientId);
+    const getClientId = () => store.getOrSeedClientId(loadLegacyClientId);
 
     /** @param {string} id */
     function beginWrite(id) {
@@ -97,22 +97,22 @@ export async function startServer({
         const session = typeof id === "string" ? accounts.get(id) : undefined;
         if (!session) throw new Error("Select a connected Microsoft account.");
         if (session.accessToken && session.expiresAt - refreshMarginMs > Date.now()) return session;
-        const refreshToken = await store.loadRefreshToken(session.id);
-        if (!refreshToken) throw new Error(`Reconnect ${session.label} on the Accounts tab.`);
+        const credential = await store.loadAccountCredential(session.id);
+        if (!credential) throw new Error(`Reconnect ${session.label} on the Accounts tab.`);
         const { response, body } = await postForm(`${session.authority}/token`, {
             grant_type: "refresh_token",
             client_id: session.clientId,
-            refresh_token: refreshToken,
-            scope: scopes.join(" "),
+            refresh_token: credential.refreshToken,
+            scope: calendarScopes.join(" "),
         }, lifetime.signal);
         if (!response.ok || !body.access_token) {
             session.error = "Sign-in expired. Reconnect this account.";
             throw new Error(`${session.label} needs to be reconnected on the Accounts tab: ${body.error_description ?? body.error ?? "token refresh failed"}`);
         }
-        Object.assign(session, { accessToken: body.access_token, expiresAt: expiry(body), error: "" });
-        if (body.refresh_token && body.refresh_token !== refreshToken) {
-            await store.saveAccount({ ...session, refreshToken: body.refresh_token });
+        if (!await store.rotateAccountCredential(session.id, credential, body.refresh_token)) {
+            throw new Error("The account changed during sign-in. Try again with the current connection.");
         }
+        Object.assign(session, { accessToken: body.access_token, expiresAt: expiry(body), error: "" });
         return session;
     }
 
@@ -121,31 +121,30 @@ export async function startServer({
         return Date.now() + Math.max(60, Number(body.expires_in) || 3600) * 1000;
     }
 
-    /** @param {string} clientId */
-    async function connect(clientId) {
+    /** @param {string} clientId @param {string} [expectedId] */
+    async function connect(clientId, expectedId) {
         const controller = new AbortController();
         signIn = controller;
         const signal = AbortSignal.any([controller.signal, lifetime.signal]);
         signInError = "";
         try {
-            const { authority, grant } = await requestAnyAccountDeviceCode(clientId, scopes, signal);
+            const { authority, grant } = await requestAnyAccountDeviceCode(clientId, connectionScopes, signal);
             const verify = new URL(grant.verification_uri);
             if (verify.protocol !== "https:" || !["microsoft.com", "www.microsoft.com", "login.microsoftonline.com"].includes(verify.hostname)) {
                 throw new Error("Microsoft returned an unexpected sign-in URL.");
             }
             device = { userCode: grant.user_code, verificationUri: verify.href };
             const token = await waitForDeviceToken(authority, clientId, grant, signal);
-            if (!token.access_token) throw new Error("Microsoft did not return a calendar access token.");
+            if (!token.access_token || !token.refresh_token) throw new Error("Microsoft did not grant offline access. The account connection was not changed.");
+            if (!hasPermission(token.scope, "Calendars.ReadWrite") || !hasPermission(token.scope, "Mail.ReadWrite")) {
+                throw new Error("Microsoft did not grant both Calendar and Email permissions. Check the Microsoft application's delegated permissions and try again.");
+            }
             const user = await graph(token.access_token, "/v1.0/me?$select=id,displayName,mail,userPrincipalName", { signal });
             if (!user?.id) throw new Error("Microsoft did not identify the signed-in account.");
+            if (expectedId && expectedId !== user.id) throw new Error("That is a different Microsoft account. Reconnect using the original account.");
             const label = `${user.displayName || "Microsoft account"} (${user.mail || user.userPrincipalName || user.id})`;
             const session = { id: user.id, label, clientId, authority, accessToken: token.access_token, expiresAt: expiry(token), error: "" };
-            if (token.refresh_token) {
-                await store.saveAccount({ ...session, refreshToken: token.refresh_token });
-            } else {
-                store.removeAccount(user.id);
-                signInError = "Connected for this panel only: Microsoft did not allow offline access, so the account will not be remembered.";
-            }
+            await store.saveAccount({ ...session, refreshToken: token.refresh_token });
             accounts.set(user.id, session);
             accountCalendars.delete(user.id);
             preview = null;
@@ -193,8 +192,8 @@ export async function startServer({
                 return;
             }
             if (req.method === "GET" && path === "email-mailboxes") {
-                const accounts = await mail.mailboxes();
-                json({ mailboxes: accounts.map(({ alias, address }) => ({ id: alias, label: address ? `${alias} (${address})` : alias })) });
+                const mailboxes = await mail.mailboxes();
+                json({ mailboxes: mailboxes.map(({ alias, label }) => ({ id: alias, label: label ?? alias })) });
                 return;
             }
             if (req.method !== "POST" || req.headers.origin !== origin || req.headers["content-type"] !== "application/json") {
@@ -217,12 +216,12 @@ export async function startServer({
                 else if (path === "email-activity") json(await mail.activity(input.alias));
                 else if (path === "email-classify") {
                     const account = (await mail.mailboxes()).find(({ alias }) => alias === input.alias);
-                    if (!account) throw new Error("Choose a registered personal mailbox.");
+                    if (!account) throw new Error("Choose a connected Taylor OS account.");
                     await sendToChat(classifyPrompt(account.alias));
                     json({});
                 } else if (path === "email-preferences" || path === "email-forget") {
                     const account = (await mail.mailboxes()).find(({ alias }) => alias === input.alias);
-                    if (!account) throw new Error("Choose a registered personal mailbox.");
+                    if (!account) throw new Error("Choose a connected Taylor OS account.");
                     if (path === "email-forget") {
                         if (typeof input.pattern !== "string" || !/^[a-f0-9]{64}$/.test(input.pattern)) {
                             throw new Error("Choose a saved email preference to forget.");
@@ -261,9 +260,11 @@ export async function startServer({
                 store.setSetting("client-id", clientId);
                 json({ clientId });
             } else if (path === "connect") {
-                const clientId = store.getSetting("client-id");
+                const account = typeof input.accountId === "string" ? accounts.get(input.accountId) : undefined;
+                if (input.accountId !== undefined && !account) throw new Error("Choose a saved Microsoft account to reconnect.");
+                const clientId = store.getSetting("client-id") ?? account?.clientId;
                 if (!clientId || !clientIdPattern.test(clientId)) throw new Error("Save a Microsoft application client ID on the Accounts tab before connecting.");
-                void connect(clientId);
+                void connect(clientId, account?.id);
                 json({});
             } else if (path === "remove-account") {
                 if (typeof input.accountId !== "string" || !accounts.has(input.accountId)) throw new Error("Choose a saved account to remove.");

@@ -1,5 +1,4 @@
-import { joinSession } from "@microsoft/copilot-sdk/extension";
-import { authenticateMailbox, configureClient } from "./auth.mjs";
+import { listConnectedMailboxes } from "../accounts.mjs";
 import {
     chunks,
     graphBatchWithRetry,
@@ -16,15 +15,8 @@ import {
 } from "./operations.mjs";
 import { createCursorCodec } from "./pagination.mjs";
 import {
-    loadConfig,
     loadManifestKey,
     manifestDirectory,
-    normalizeAlias,
-    removeLegacyToken,
-    removeToken,
-    saveConfig,
-    stateDirectory,
-    withConfigLock,
 } from "./storage.mjs";
 import { createManifestStore } from "./manifest-store.mjs";
 import { createEmailWorkflows } from "./email-workflows.mjs";
@@ -38,9 +30,9 @@ const MAX_BATCH_ITEMS = 100;
 const WORKIQ_ALIAS = "workiq";
 /** @type {any} */
 let selectedMailbox = null;
-/** @type {import("@microsoft/copilot-sdk/extension").JoinedSession} */
-let session;
 const pagination = createCursorCodec();
+
+/** @typedef {import("@microsoft/copilot-sdk/extension").JoinedSession["log"]} Log */
 
 function success(value) {
     return JSON.stringify(value, null, 2);
@@ -65,8 +57,7 @@ async function withSelectedMailbox(handler) {
         );
     }
     try {
-        const config = await loadConfig();
-        const account = config.accounts.find(
+        const account = (await listConnectedMailboxes()).find(
             (candidate) => candidate.alias === selectedMailbox.alias,
         );
         if (!account || account.id !== selectedMailbox.id) {
@@ -90,8 +81,7 @@ async function requireSelectedAccount() {
             "The WorkIQ mailbox is selected. Prepared personal-mail operations cannot run against it.",
         );
     }
-    const config = await loadConfig();
-    const account = config.accounts.find(
+    const account = (await listConnectedMailboxes()).find(
         (candidate) => candidate.alias === selectedMailbox.alias,
     );
     if (!account || account.id !== selectedMailbox.id) {
@@ -114,20 +104,19 @@ async function requireSelectedAccount() {
  * @returns {Promise<import("./email-workflows.mjs").ActiveMailbox>}
  */
 async function resolveMailboxByAlias(aliasValue) {
-    const alias = normalizeAlias(aliasValue ?? "");
+    const alias = (aliasValue ?? "").trim();
     if (!alias) {
         throw new Error("A mailbox alias is required.");
     }
-    if (alias === WORKIQ_ALIAS) {
+    if (alias.toLowerCase() === WORKIQ_ALIAS) {
         return {
             provider: "workiq",
             identity: { provider: "workiq", alias: WORKIQ_ALIAS },
         };
     }
-    const config = await loadConfig();
-    const account = config.accounts.find((candidate) => candidate.alias === alias);
+    const account = (await listConnectedMailboxes()).find((candidate) => candidate.alias === alias);
     if (!account) {
-        throw new Error(`Mailbox alias "${alias}" is not registered.`);
+        throw new Error(`Mailbox "${alias}" is not connected. Manage accounts in the Taylor OS canvas.`);
     }
     return {
         provider: "personal",
@@ -135,20 +124,19 @@ async function resolveMailboxByAlias(aliasValue) {
             provider: "personal",
             alias: account.alias,
             accountId: account.id,
-            address: account.address ?? null,
+            address: null,
         },
         account,
     };
 }
 
 async function listRegisteredMailboxes() {
-    const config = await loadConfig();
     return [
         { provider: "workiq", alias: WORKIQ_ALIAS, address: null },
-        ...config.accounts.map((account) => ({
+        ...(await listConnectedMailboxes()).map((account) => ({
             provider: "personal",
             alias: account.alias,
-            address: account.address ?? null,
+            address: null,
         })),
     ];
 }
@@ -178,7 +166,7 @@ async function resolveActiveMailbox(aliasValue = null) {
             provider: "personal",
             alias: account.alias,
             accountId: account.id,
-            address: account.address ?? null,
+            address: null,
         },
         account,
     };
@@ -349,36 +337,7 @@ async function executeOperation(operation) {
     throw new Error(`Unsupported operation: ${operation.action}`);
 }
 
-async function configureMailbox(clientId) {
-    if (!clientId) {
-        throw new Error("A Microsoft client ID is required.");
-    }
-    await configureClient(clientId);
-    return {
-        configured: true,
-        stateDirectory,
-    };
-}
-
-async function addMailbox(alias, onProgress = () => {}) {
-    if (!alias) {
-        throw new Error("A mailbox alias is required.");
-    }
-    if (normalizeAlias(alias) === WORKIQ_ALIAS) {
-        throw new Error(
-            `"${WORKIQ_ALIAS}" is reserved for the Microsoft 365 mailbox managed by WorkIQ.`,
-        );
-    }
-    const account = await authenticateMailbox(alias, onProgress);
-    return {
-        alias: account.alias,
-        address: account.address,
-        registered: true,
-    };
-}
-
 async function listMailboxes() {
-    const config = await loadConfig();
     return [
         {
             alias: WORKIQ_ALIAS,
@@ -386,9 +345,9 @@ async function listMailboxes() {
             description: "Microsoft 365 account managed by WorkIQ",
             selected: selectedMailbox?.provider === "workiq",
         },
-        ...config.accounts.map((account) => ({
+        ...(await listConnectedMailboxes()).map((account) => ({
             alias: account.alias,
-            address: account.address,
+            description: account.label,
             provider: "personal",
             selected:
                 selectedMailbox?.provider === "personal" &&
@@ -397,38 +356,38 @@ async function listMailboxes() {
     ];
 }
 
+/** @param {string} [aliasValue] */
 async function selectMailbox(aliasValue) {
-    const alias = normalizeAlias(aliasValue ?? "");
+    const alias = (aliasValue ?? "").trim();
     if (!alias) {
         throw new Error("A mailbox alias is required.");
     }
-    if (alias === WORKIQ_ALIAS) {
+    if (alias.toLowerCase() === WORKIQ_ALIAS) {
         selectedMailbox = {
             provider: "workiq",
             alias: WORKIQ_ALIAS,
         };
         return {
-            selected: true,
+            selected: /** @type {const} */ (true),
             provider: "workiq",
             alias: WORKIQ_ALIAS,
         };
     }
-    const config = await loadConfig();
-    const account = config.accounts.find((candidate) => candidate.alias === alias);
+    const account = (await listConnectedMailboxes()).find((candidate) => candidate.alias === alias);
     if (!account) {
-        throw new Error(`Mailbox alias "${alias}" is not registered.`);
+        throw new Error(`Mailbox "${alias}" is not connected. Manage accounts in the Taylor OS canvas.`);
     }
     selectedMailbox = {
         provider: "personal",
         alias: account.alias,
         id: account.id,
-        address: account.address,
+        label: account.label,
     };
     return {
         selected: true,
         provider: "personal",
         alias: account.alias,
-        address: account.address,
+        label: account.label,
     };
 }
 
@@ -438,51 +397,15 @@ function currentMailbox() {
               selected: true,
               provider: selectedMailbox.provider,
               alias: selectedMailbox.alias,
-              ...(selectedMailbox.address
-                  ? { address: selectedMailbox.address }
+              ...(selectedMailbox.label
+                  ? { label: selectedMailbox.label }
                   : {}),
           }
         : {
-              selected: false,
+              selected: /** @type {const} */ (false),
               guidance:
-                  "Ask the user to explicitly choose WorkIQ or a registered personal mailbox.",
+                  "Ask the user to explicitly choose WorkIQ or a connected Taylor OS mailbox.",
           };
-}
-
-async function removeMailbox(aliasValue) {
-    const alias = normalizeAlias(aliasValue ?? "");
-    if (!alias) {
-        throw new Error("A mailbox alias is required.");
-    }
-    if (alias === WORKIQ_ALIAS) {
-        throw new Error(`The built-in "${WORKIQ_ALIAS}" mailbox cannot be removed.`);
-    }
-    await withConfigLock(async () => {
-        const config = await loadConfig();
-        const removedAccount = config.accounts.find(
-            (candidate) => candidate.alias === alias,
-        );
-        if (!removedAccount) {
-            throw new Error(`Mailbox alias "${alias}" is not registered.`);
-        }
-        config.accounts = config.accounts.filter(
-            (candidate) => candidate.alias !== alias,
-        );
-        await saveConfig(config);
-        if (
-            !config.accounts.some((candidate) => candidate.id === removedAccount.id)
-        ) {
-            await removeToken(removedAccount.id);
-        }
-        await removeLegacyToken(alias);
-    });
-    if (selectedMailbox?.alias === alias) {
-        selectedMailbox = null;
-    }
-    return {
-        alias,
-        removed: true,
-    };
 }
 
 async function confirmOperation(operationId) {
@@ -506,32 +429,21 @@ async function confirmOperation(operationId) {
     }
 }
 
-async function handleMailboxCommand(context) {
+/** @param {import("@microsoft/copilot-sdk").CommandContext} context @param {Log} log */
+async function handleMailboxCommand(context, log) {
     const [subcommand = "help", ...argumentsList] = context.args.trim().split(/\s+/);
     try {
-        if (subcommand === "configure") {
-            await configureMailbox(argumentsList[0]);
-            await session.log(
-                `Microsoft application configured. State is stored under ${stateDirectory}.`,
-            );
-            return;
-        }
-        if (subcommand === "add") {
-            const account = await addMailbox(argumentsList[0], (message) =>
-                session.log(message),
-            );
-            await session.log(
-                `Mailbox "${account.alias}" registered for ${account.address}. Select it with /mailbox use ${account.alias}.`,
-            );
+        if (["configure", "add", "remove"].includes(subcommand)) {
+            await log("Connect, configure, and remove accounts in Taylor OS > Accounts.");
             return;
         }
         if (subcommand === "list") {
             const mailboxes = await listMailboxes();
-            await session.log(
+            await log(
                 mailboxes
                     .map(
                         (mailbox) =>
-                            `${mailbox.selected ? "* " : "  "}${mailbox.alias}: ${mailbox.address ?? mailbox.description}`,
+                            `${mailbox.selected ? "* " : "  "}${mailbox.alias}: ${mailbox.description}`,
                     )
                     .join("\n"),
             );
@@ -539,43 +451,37 @@ async function handleMailboxCommand(context) {
         }
         if (subcommand === "use") {
             const mailbox = await selectMailbox(argumentsList[0]);
-            await session.log(
+            await log(
                 mailbox.provider === "workiq"
                     ? `Selected mailbox "${WORKIQ_ALIAS}". Mail operations will use the Microsoft 365 account connected to WorkIQ.`
-                    : `Selected mailbox "${mailbox.alias}" (${mailbox.address}).`,
+                    : `Selected mailbox "${mailbox.label}".`,
             );
             return;
         }
         if (subcommand === "current") {
             const mailbox = currentMailbox();
-            await session.log(mailbox.selected ? success(mailbox) : mailbox.guidance);
+            await log(mailbox.guidance ?? success(mailbox));
             return;
         }
-        if (subcommand === "remove") {
-            const mailbox = await removeMailbox(argumentsList[0]);
-            await session.log(`Mailbox alias "${mailbox.alias}" removed.`);
-            return;
-        }
-        await session.log(
+        await log(
             [
                 "Mailbox commands:",
-                "/mailbox configure <client-id>",
-                "/mailbox add <alias>",
+                "Manage accounts in Taylor OS > Accounts.",
                 "/mailbox list",
                 `/mailbox use ${WORKIQ_ALIAS}`,
                 "/mailbox use <alias>",
                 "/mailbox current",
-                "/mailbox remove <alias>",
             ].join("\n"),
         );
     } catch (error) {
-        await session.log(error instanceof Error ? error.message : String(error), {
+        await log(error instanceof Error ? error.message : String(error), {
             level: "error",
         });
     }
 }
 
-async function handleMailCommand(context) {
+/** @param {import("@microsoft/copilot-sdk").CommandContext} context @param {Log} log */
+async function handleMailCommand(context, log) {
     const [subcommand = "help", operationId] = context.args.trim().split(/\s+/);
     try {
         if (subcommand === "confirm") {
@@ -585,7 +491,7 @@ async function handleMailCommand(context) {
             const logPayload = await confirmOperation(operationId);
             const logLevel =
                 logPayload.state === "completed" ? "info" : "warning";
-            await session.log(success(logPayload), { level: logLevel });
+            await log(success(logPayload), { level: logLevel });
             return;
         }
         if (subcommand === "cancel") {
@@ -593,7 +499,7 @@ async function handleMailCommand(context) {
                 throw new Error("Usage: /mail cancel <operation-id>");
             }
             const account = await requireSelectedAccount();
-            await session.log(
+            await log(
                 cancelOperation(operationId, account)
                     ? `Operation ${operationId} canceled.`
                     : `Operation ${operationId} does not exist or has expired.`,
@@ -605,10 +511,10 @@ async function handleMailCommand(context) {
                 throw new Error("Usage: /mail status <operation-id>");
             }
             const account = await requireSelectedAccount();
-            await session.log(success(getOperationStatus(operationId, account)));
+            await log(success(getOperationStatus(operationId, account)));
             return;
         }
-        await session.log(
+        await log(
             [
                 "/mail confirm <operation-id>",
                 "/mail cancel <operation-id>",
@@ -616,14 +522,14 @@ async function handleMailCommand(context) {
             ].join("\n"),
         );
     } catch (error) {
-        await session.log(error instanceof Error ? error.message : String(error), {
+        await log(error instanceof Error ? error.message : String(error), {
             level: "error",
         });
     }
 }
 
 /** @type {import("@microsoft/copilot-sdk").Tool<any>[]} */
-const tools = [
+export const mailTools = [
     {
         name: "mailbox_current",
         description:
@@ -636,50 +542,6 @@ const tools = [
         },
         handler: async () =>
             success(currentMailbox()),
-    },
-    {
-        name: "mailbox_configure",
-        description:
-            "Configure the Microsoft public-client application ID used for personal mailboxes. Only call when the user explicitly asks to configure personal mail.",
-        defer: "never",
-        parameters: {
-            type: "object",
-            properties: {
-                clientId: { type: "string" },
-            },
-            required: ["clientId"],
-            additionalProperties: false,
-        },
-        handler: async ({ clientId }) => {
-            try {
-                return success(await configureMailbox(clientId));
-            } catch (error) {
-                return failure(error);
-            }
-        },
-    },
-    {
-        name: "mailbox_add",
-        description:
-            "Register a personal Microsoft mailbox using device-code sign-in. Only call when the user explicitly asks to add an account.",
-        defer: "never",
-        parameters: {
-            type: "object",
-            properties: {
-                alias: { type: "string" },
-            },
-            required: ["alias"],
-            additionalProperties: false,
-        },
-        handler: async ({ alias }) => {
-            try {
-                return success(
-                    await addMailbox(alias, (message) => session.log(message)),
-                );
-            } catch (error) {
-                return failure(error);
-            }
-        },
     },
     {
         name: "mailbox_list",
@@ -702,7 +564,7 @@ const tools = [
     {
         name: "mailbox_select",
         description:
-            "Select WorkIQ or a registered personal mailbox. Only call after the user explicitly names the mailbox to use in the current session.",
+            "Select WorkIQ or a connected Taylor OS mailbox. Only call after the user explicitly names the mailbox to use in the current session.",
         defer: "never",
         parameters: {
             type: "object",
@@ -715,27 +577,6 @@ const tools = [
         handler: async ({ alias }) => {
             try {
                 return success(await selectMailbox(alias));
-            } catch (error) {
-                return failure(error);
-            }
-        },
-    },
-    {
-        name: "mailbox_remove",
-        description:
-            "Remove a registered personal mailbox alias and its unused credentials. Only call when the user explicitly asks to remove that alias.",
-        defer: "never",
-        parameters: {
-            type: "object",
-            properties: {
-                alias: { type: "string" },
-            },
-            required: ["alias"],
-            additionalProperties: false,
-        },
-        handler: async ({ alias }) => {
-            try {
-                return success(await removeMailbox(alias));
             } catch (error) {
                 return failure(error);
             }
@@ -1216,26 +1057,25 @@ const tools = [
     })),
 ];
 
-session = await joinSession({
-    tools: { definitions: tools },
-    interaction: {
-        commands: [
-            {
-                name: "mailbox",
-                description: "Configure, register, and select a personal mailbox.",
-                handler: handleMailboxCommand,
-            },
-            {
-                name: "mail",
-                description: "Confirm or cancel a prepared mail operation.",
-                handler: handleMailCommand,
-            },
-        ],
-    },
-    workflows: createEmailWorkflows({
-        resolveActiveMailbox,
-        resolveMailboxByAlias,
-        listRegisteredMailboxes,
-        manifestStore,
-    }),
+/** @param {Log} log @returns {import("@microsoft/copilot-sdk").CommandDefinition[]} */
+export function createMailCommands(log) {
+    return [
+        {
+            name: "mailbox",
+            description: "List or select a mailbox connected in Taylor OS, or select WorkIQ.",
+            handler: (context) => handleMailboxCommand(context, log),
+        },
+        {
+            name: "mail",
+            description: "Confirm or cancel a prepared mail operation.",
+            handler: (context) => handleMailCommand(context, log),
+        },
+    ];
+}
+
+export const mailWorkflows = createEmailWorkflows({
+    resolveActiveMailbox,
+    resolveMailboxByAlias,
+    listRegisteredMailboxes,
+    manifestStore,
 });

@@ -67,7 +67,7 @@
     </nav>
 
     <section id="accounts-area" role="tabpanel" aria-labelledby="area-accounts" hidden>
-        <p class="muted">Connect accounts here, then choose how to use them in each utility. Sign-in tokens are encrypted for your Windows user.</p>
+        <p class="muted">Connect Microsoft accounts for Calendar and Email. Reconnect an existing account if Microsoft asks you to grant Email access. Sign-in tokens are encrypted for your Windows user.</p>
         <ul id="account-list" class="accounts"></ul>
         <p id="accounts" class="muted"></p>
         <button id="connect" type="button" hidden>Connect Microsoft account</button>
@@ -88,7 +88,7 @@
         <button id="tab-import" role="tab" type="button" aria-selected="true" aria-controls="import">Import events</button>
         <button id="tab-clear" role="tab" type="button" aria-selected="false" aria-controls="clear" tabindex="-1">Clear calendar</button>
     </div>
-    <p id="no-accounts" class="muted" hidden>Connect an account first. <button id="go-accounts" type="button">Open Accounts</button></p>
+    <p id="no-accounts" class="muted" hidden>Connect a Microsoft account in Accounts to use Calendar.</p>
 
     <section id="import" role="tabpanel" aria-labelledby="tab-import">
         <p class="muted">Copy events from one calendar into another without changing the source.</p>
@@ -122,9 +122,11 @@
     </section>
     <section id="email" role="tabpanel" aria-labelledby="area-email" hidden>
         <div class="toolbar">
-            <label>Mailbox <select id="email-mailbox"></select></label>
+            <label>Mailbox <select id="email-mailbox" disabled><option value="">Loading mailboxes…</option></select></label>
             <button id="email-sync" type="button" disabled>Sync now</button>
-            <button id="email-sample" type="button">Try a sample</button>
+        </div>
+        <div id="email-setup" hidden>
+            <p class="muted">Connect a Microsoft account in Accounts to use Calendar and Email.</p>
         </div>
         <p id="email-sync-status" class="muted" role="status" aria-live="polite"></p>
         <p id="email-status" role="status" aria-live="polite"></p>
