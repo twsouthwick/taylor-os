@@ -47,6 +47,21 @@ function readClientIdSeed(path) {
     }
 }
 
+/** @param {boolean} [repair] */
+function agendaSchema(repair = false) {
+    const ifMissing = repair ? "IF NOT EXISTS " : "";
+    return `CREATE TABLE ${ifMissing}calendar_agenda (
+         account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+         started_at INTEGER NOT NULL,
+         content TEXT NOT NULL
+     );
+     CREATE TRIGGER ${ifMissing}clear_agenda_on_reconnect AFTER UPDATE OF connection_id ON accounts
+     WHEN OLD.connection_id <> NEW.connection_id
+     BEGIN
+         DELETE FROM calendar_agenda WHERE account_id = OLD.id;
+     END;`;
+}
+
 /** Each entry upgrades the schema by one version; append new migrations, never edit old ones. */
 const migrations = [
     `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -107,16 +122,9 @@ const migrations = [
      ALTER TABLE email_keep_observations_v2 RENAME TO email_keep_observations;`,
     `ALTER TABLE accounts ADD COLUMN connection_id TEXT NOT NULL DEFAULT '';
      UPDATE accounts SET connection_id = lower(hex(randomblob(16)));`,
-    `CREATE TABLE calendar_agenda (
-         account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-         started_at INTEGER NOT NULL,
-         content TEXT NOT NULL
-     );
-     CREATE TRIGGER clear_agenda_on_reconnect AFTER UPDATE OF connection_id ON accounts
-     WHEN OLD.connection_id <> NEW.connection_id
-     BEGIN
-         DELETE FROM calendar_agenda WHERE account_id = OLD.id;
-     END;`,
+    agendaSchema(),
+    // Some databases report version 6 without the agenda table or its reconnect trigger.
+    agendaSchema(true),
 ];
 
 /** @typedef {{id: string, label: string, clientId: string, authority: string}} StoredAccount */
