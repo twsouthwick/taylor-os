@@ -32,6 +32,8 @@ Schema changes are numbered migrations in `store.mjs` and are applied in order u
 
 The agenda displays the encrypted local cache. **Refresh** queues an Outlook refresh on **Dashboard**. Outlook is the source of truth: after all pages for an account load successfully, its saved snapshot is replaced so edits, moved or cancelled occurrences, and deletions appear without leaving old entries behind. Failed refreshes keep the last saved events and show their sync time and error. Removing or reconnecting an account clears that connection's snapshot. The agenda never writes to Outlook.
 
+If an older database reports `no such table: calendar_agenda`, opening it with the updated extension restores the missing schema without resetting saved accounts or Inbox data.
+
 ### Isolated development databases
 
 When the extension runs from a linked Git worktree, it automatically opens a database under `%LOCALAPPDATA%\TaylorOS\worktrees\` keyed by the worktree's path. Sessions in the same worktree reuse it, while different worktrees never migrate each other's database or the shared one. An isolated database can read the shared client ID without upgrading or modifying the shared database.
