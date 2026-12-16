@@ -212,10 +212,11 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
     const movedSlot = "2026-03-22T16:00:00";
     const slots = [preDst, postDst, cancelledSlot, movedSlot];
     const occurrences = new Map();
-    /** @type {{entered: () => void, release: Promise<void>} | null} */
+    /** @type {{entered: () => void, release: Promise<void>, method?: string} | null} */
     let hold = null;
     let failWrite = false;
     let instanceLookups = 0;
+    let omitDirectOriginal = false;
     /** @param {string} id @param {string} slot */
     function instance(id, slot) {
         return {
@@ -271,10 +272,17 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
             return Response.json({ value: [...sourceMasters.values()] });
         }
         if (url.pathname.startsWith("/v1.0/me/calendars/sourceCal/events/")) {
-            const master = sourceMasters.get(decodeURIComponent(url.pathname.split("/").at(-1) ?? ""));
-            if (master) return Response.json(url.searchParams.has("$expand") ? master : {
-                start: master.start, end: master.end,
-            });
+            const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+            const master = sourceMasters.get(id);
+            if (master) return Response.json(url.searchParams.has("$expand")
+                ? { ...master, exceptionOccurrences: master.exceptionOccurrences?.map(
+                    (/** @type {Record<string, any>} */ row) => ({ ...row, originalStart: undefined })) }
+                : { start: master.start, end: master.end });
+            if (id === `master-${movedSlot}`) {
+                assert.match(url.searchParams.get("$select") ?? "", /\boriginalStart\b/);
+                assert.match(options.headers.Prefer, /ImmutableId/);
+                return Response.json({ ...moved, originalStart: omitDirectOriginal ? null : moved.originalStart });
+            }
             assert.match(options.headers.Prefer, /Pacific Standard Time/);
             const day = sourceEvents.find((item) => item.id === "event1")?.start.dateTime.slice(0, 10);
             return Response.json({ start: { dateTime: `${day}T00:00:00`, timeZone: "PST" }, end: { dateTime: "2026-03-09T00:00:00", timeZone: "PST" } });
@@ -289,7 +297,7 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
                 .filter((item) => Date.parse(`${item.start.dateTime}Z`) < until && Date.parse(`${item.end.dateTime}Z`) > from)
                 .map(({ singleValueExtendedProperties, ...item }) => tags && singleValueExtendedProperties ? { ...item, singleValueExtendedProperties } : item) });
         }
-        if (hold && options.method && options.method !== "GET") {
+        if (hold && options.method && options.method !== "GET" && (!hold.method || hold.method === options.method)) {
             const blocked = hold;
             hold = null;
             blocked.entered();
@@ -331,14 +339,22 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
             const until = Date.parse(url.searchParams.get("endDateTime") ?? "");
             return Response.json({ value: [...occurrences.values()].filter((row) =>
                 row.seriesMasterId === id && Date.parse(`${row.start.dateTime}Z`) >= from && Date.parse(`${row.start.dateTime}Z`) < until)
-                .map((row) => options.headers.Prefer.includes("Pacific Standard Time")
-                    ? { ...row, start: { ...row.start, timeZone: "Pacific Standard Time" } } : row) });
+                .map((row) => ({
+                    ...row, originalStart: undefined,
+                    start: options.headers.Prefer.includes("Pacific Standard Time")
+                        ? { ...row.start, timeZone: "Pacific Standard Time" } : row.start,
+                })) });
         }
         const id = decodeURIComponent(url.pathname.slice("/v1.0/me/events/".length));
         const row = occurrences.get(id);
         if (row) {
             const master = destination.get(row.seriesMasterId);
             assert.ok(master);
+            if (!options.method) {
+                assert.match(url.searchParams.get("$select") ?? "", /\boriginalStart\b/);
+                assert.match(options.headers.Prefer, /ImmutableId/);
+                return Response.json(row);
+            }
             if (options.method === "DELETE") {
                 occurrences.delete(id);
                 master.cancelledOccurrences.push(`OID.${master.id}.${row.originalStart.slice(0, 10)}`);
@@ -460,10 +476,18 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
     const oldCopy = copyEvent(selectedOccurrence, sourceKey);
     destination.set("legacy", { ...oldCopy.body, id: "legacy", attendees: [] });
     destination.set("unowned", { ...selectedOccurrence, id: "unowned", type: "singleInstance", seriesMasterId: undefined });
+    omitDirectOriginal = true;
+    const unidentified = await local("preview", recurringSelection);
+    assert.equal(unidentified.status, 400);
+    assert.match((await unidentified.json()).error, /did not identify the original start/);
+    assert.equal(destination.has("legacy"), true);
+    omitDirectOriginal = false;
     const series = await call("preview", recurringSelection);
+    assert.equal(series.error, undefined);
     assert.deepEqual(series.events.map((/** @type {{action: string}} */ row) => row.action.split(" (")[0]), [
         "Add series", "Edit occurrence", "Cancel occurrence", "Replace earlier standalone copy",
     ]);
+    assert.match(series.events[1].action, /2026-03-22 16:00 UTC/);
     assert.deepEqual(series.events[0].recurrence, recurrence);
     assert.equal(series.overlaps, 1);
 
@@ -473,6 +497,9 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
     const apply = call("copy", { previewId: series.id });
     await entered.promise;
     try {
+        assert.deepEqual(await call("calendar-write-progress", { previewId: series.id }), { completed: 0 });
+        assert.deepEqual(await call("calendar-write-progress", { previewId: "stale" }), { completed: null });
+        assert.equal((await local("calendar-write-progress", { previewId: series.id }, "https://example.test")).status, 403);
         assert.equal((await local("stop-calendar-write", { previewId: series.id }, "https://example.test")).status, 403);
         assert.deepEqual(await call("stop-calendar-write", { previewId: "stale" }), { stopping: false });
         assert.deepEqual(await call("stop-calendar-write", { previewId: series.id }), { stopping: true });
@@ -483,6 +510,7 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
     assert.deepEqual(await apply, {
         added: 1, updated: 0, removed: 0, editedOccurrences: 0, cancelledOccurrences: 0, stopped: true, incompleteSeries: true,
     });
+    assert.deepEqual(await call("calendar-write-progress", { previewId: series.id }), { completed: null });
     assert.ok(destination.has("legacy"));
     const native = [...destination.values()].find((item) => item.type === "seriesMaster");
     assert.ok(native);
@@ -493,7 +521,17 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
     assert.equal(instanceLookups, 0);
     const resume = await call("preview", recurringSelection);
     assert.equal(resume.events.length, 3);
-    assert.deepEqual(await call("copy", { previewId: resume.id }), {
+    const cancellationEntered = Promise.withResolvers();
+    const cancellationRelease = Promise.withResolvers();
+    hold = { method: "DELETE", entered: () => cancellationEntered.resolve(undefined), release: cancellationRelease.promise };
+    const resuming = call("copy", { previewId: resume.id });
+    await Promise.race([cancellationEntered.promise, resuming.then((result) => assert.fail(JSON.stringify(result)))]);
+    try {
+        assert.deepEqual(await call("calendar-write-progress", { previewId: resume.id }), { completed: 1 });
+    } finally {
+        cancellationRelease.resolve(undefined);
+    }
+    assert.deepEqual(await resuming, {
         added: 0, updated: 0, removed: 1, editedOccurrences: 1, cancelledOccurrences: 1,
     });
     assert.equal(native.exceptionOccurrences[0].id, `${native.id}-${movedSlot}`);
@@ -576,6 +614,7 @@ test("calendar import and clear preserve ownership, reconcile series, and stop b
     const failed = await local("clear", { previewId: remaining.id });
     assert.equal(failed.status, 502);
     assert.match((await failed.json()).error, /confirmed 0 of 1 deletions/);
+    assert.deepEqual(await call("calendar-write-progress", { previewId: remaining.id }), { completed: null });
     const last = await call("preview-clear", clearRange);
     const lastEntered = Promise.withResolvers();
     const lastRelease = Promise.withResolvers();

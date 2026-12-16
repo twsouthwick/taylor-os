@@ -12,6 +12,8 @@ Open **Taylor OS** in Copilot. The top-level tabs group utilities by area:
 
 Calendar utilities use a UTC date range. Until is optional; leave it blank to cover one year from From. Every change is previewed first and runs only after you confirm.
 
+The progress bar runs without a total while calendars are queried. After confirmation, it counts completed changes against the reviewed total as Microsoft Graph confirms them. If an operation is stopped or fails, the result reports the changes confirmed so far.
+
 ## Accounts and storage
 
 On **Accounts**, use the client ID of a Microsoft Entra public-client app with device-code sign-in enabled and delegated `offline_access`, `User.Read`, and `Calendars.ReadWrite` permissions. If no ID is saved, Utilities automatically saves the first valid ID from `GRAPH_CLIENT_ID`, the shared database (for an isolated development database), or the personal-mail configuration, in that order. If none is available, enter it once on the Accounts tab. Choose **Change client ID** to override it for this database. A change applies to future sign-ins; existing accounts keep using the app they were connected with.
