@@ -15,6 +15,7 @@ namespace TayOs.Data;
 public sealed class TayOsDbContext : DbContext
 {
     internal const string PreparedOperationAccountForeignKey = "FK_prepared_mailbox_operations_mailbox_accounts";
+    internal const string AppUserIdentityIndex = "IX_app_users_Issuer_Subject";
 
     public TayOsDbContext(DbContextOptions<TayOsDbContext> options)
         : base(options)
@@ -24,6 +25,8 @@ public sealed class TayOsDbContext : DbContext
     public Guid? CurrentOwnerId { get; private set; }
 
     public DbSet<OwnerRecord> Owners => Set<OwnerRecord>();
+
+    public DbSet<AppUser> AppUsers => Set<AppUser>();
 
     public DbSet<MailboxAccount> MailboxAccounts => Set<MailboxAccount>();
 
@@ -94,6 +97,21 @@ public sealed class TayOsDbContext : DbContext
             entity.HasKey(owner => owner.Id);
             entity.HasQueryFilter(owner => CurrentOwnerId == owner.Id);
             entity.Property<uint>("xmin").IsRowVersion();
+        });
+
+        modelBuilder.Entity<AppUser>(entity =>
+        {
+            entity.ToTable("app_users");
+            entity.HasKey(user => user.OwnerId);
+            entity.HasQueryFilter(user => CurrentOwnerId == user.OwnerId);
+            entity.Property(user => user.Issuer).HasMaxLength(512).UseCollation("C");
+            entity.Property(user => user.Subject).HasMaxLength(255).UseCollation("C");
+            entity.Property(user => user.Email).HasMaxLength(320);
+            entity.HasIndex(user => new { user.Issuer, user.Subject }).IsUnique().HasDatabaseName(AppUserIdentityIndex);
+            entity.HasOne<OwnerRecord>()
+                .WithOne()
+                .HasForeignKey<AppUser>(user => user.OwnerId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

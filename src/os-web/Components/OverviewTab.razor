@@ -63,20 +63,12 @@
 
         WorkStatusRows = new[]
         {
-            new StatusRow("Queue backlog", Math.Clamp(WorkItems.Count(x => x.Status == WorkItemStatus.Queued) * 25, 0, 100), false),
-            new StatusRow("Inbox coverage", 82, true),
-            new StatusRow("Review throughput", 74, true)
+            new StatusRow("Queue backlog", Math.Clamp(WorkItems.Count(x => x.Status == WorkItemStatus.Queued) * 25, 0, 100), false)
         };
 
         Recommendations = WorkItems
             .SelectMany(item => item.Recommendations)
             .Select(item => item.Title)
-            .Concat(new[]
-            {
-                "Approve the design review queue.",
-                "Reply to the customer intake items.",
-                "Archive the resolved mail batch."
-            })
             .Take(3)
             .ToList();
     }

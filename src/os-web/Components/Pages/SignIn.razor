@@ -1,0 +1,17 @@
+@page "/sign-in"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@using TayOs.Services
+@inject OidcSignIn SignInSettings
+
+<PageTitle>Sign in</PageTitle>
+
+@if (SignInSettings.Enabled)
+{
+    <p>Sign in to access your Taylor OS dashboard.</p>
+    <a href="auth/sign-in" data-enhance-nav="false">Sign in</a>
+}
+else
+{
+    <p>Sign-in is unavailable because Taylor OS has no valid OIDC configuration.</p>
+}

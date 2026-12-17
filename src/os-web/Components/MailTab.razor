@@ -83,6 +83,8 @@
     private bool _submitting;
     private MailboxTools? _mailbox;
     private Guid? _ownerId;
+    // Changes whenever the selected mailbox changes, so a slow action can't report into a newer selection.
+    private int _selectionVersion;
 
     protected override async Task OnInitializedAsync()
     {
@@ -112,50 +114,64 @@
         StatusMessage = _mailbox is null ? "Choose a mailbox to continue." : _mailbox.MailboxStatus();
     }
 
-    private Task SelectMailboxAsync(string alias)
+    private async Task SelectMailboxAsync(string alias)
     {
-        if (_ownerId is not Guid ownerId)
-        {
-            return Task.CompletedTask;
-        }
+        var ownerId = await RequireCurrentOwnerAsync();
 
         // Mailbox selection is always explicit: the user must choose the provider before any
         // Graph-backed action runs, matching the JS extension's explicit-selection safety model.
         SelectionStore.Save(ownerId, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
         SelectedAlias = alias;
         _mailbox = MailboxFactory.Create(ownerId, alias);
+        _selectionVersion++;
         _jobMessage = null;
         RefreshMailboxStatus();
-        return Task.CompletedTask;
     }
 
     private async Task QueueAsync(JobKind kind, string title, Guid? previewId = null)
     {
-        if (_ownerId is not Guid ownerId || _mailbox is null || _submitting)
+        if (_mailbox is null || _submitting)
         {
             return;
         }
 
+        var ownerId = await RequireCurrentOwnerAsync();
+        var alias = SelectedAlias;
+        var version = _selectionVersion;
+        string message;
         _submitting = true;
         try
         {
             var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(
-                Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: SelectedAlias, PreviewJobId: previewId));
-            _jobMessage = $"{job.Title}: {job.StatusLabel}. See Workstreams for details.";
+                Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias, PreviewJobId: previewId));
+            message = $"{job.Title}: {job.StatusLabel}. See Workstreams for details.";
         }
         catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
         {
             Logger.LogWarning(exception, "Database unavailable while queueing dashboard job {Kind}.", kind);
-            _jobMessage = "Job submission could not be confirmed. Check Workstreams before trying again.";
+            message = "Job submission could not be confirmed. Check Workstreams before trying again.";
         }
         catch (InvalidOperationException exception)
         {
             Logger.LogWarning(exception, "Could not queue dashboard job {Kind}.", kind);
-            _jobMessage = "Could not queue the job. Check the selected mailbox or prepare a new preview.";
+            message = "Could not queue the job. Check the selected mailbox or prepare a new preview.";
         }
         finally
         {
             _submitting = false;
         }
+
+        // The job still runs for the mailbox it was queued for and appears in Workstreams; only the
+        // inline status is dropped when the user has since switched mailboxes.
+        if (version == _selectionVersion)
+        {
+            _jobMessage = message;
+        }
+    }
+
+    private async Task<Guid> RequireCurrentOwnerAsync()
+    {
+        var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+        return ownerId == _ownerId ? ownerId : throw new UnauthorizedAccessException("The circuit owner changed.");
     }
 }
