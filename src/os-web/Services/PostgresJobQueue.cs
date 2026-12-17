@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Services.News;
 
 namespace TayOs.Services;
 
@@ -46,7 +47,12 @@ internal sealed class PostgresJobQueue(
             key = $"confirm:{preview.Id:N}";
         }
 
-        if (alias is null && request.Kind != JobKind.AnalyzeDashboard)
+        if (request.Kind == JobKind.RefreshNews && alias is not null)
+        {
+            throw new InvalidOperationException("News refresh does not use a mailbox connection.");
+        }
+
+        if (alias is null && request.Kind is not (JobKind.AnalyzeDashboard or JobKind.RefreshNews))
         {
             throw new InvalidOperationException("Select a connection before queueing this job.");
         }
@@ -67,9 +73,25 @@ internal sealed class PostgresJobQueue(
             return existing;
         }
 
-        var job = NewJob(ownerId, request.Kind, alias, key, replaySafe,
-            JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description)),
-            await DatabaseTimeAsync(db, ct));
+        string payload;
+        if (request.Kind == JobKind.RefreshNews)
+        {
+            var refresh = await ExistingNewsRefresh(db, request.ScheduledNewsDueBeforeUtc, ct);
+            if (refresh is not null)
+            {
+                return refresh;
+            }
+
+            var ids = await db.NewsSubscriptions.Where(feed => !feed.IsPaused)
+                .OrderBy(feed => feed.Id).Select(feed => feed.Id).ToArrayAsync(ct);
+            payload = JsonSerializer.Serialize(new NewsRefreshPayload(ids));
+        }
+        else
+        {
+            payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description));
+        }
+
+        var job = NewJob(ownerId, request.Kind, alias, key, replaySafe, payload, await DatabaseTimeAsync(db, ct));
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -95,6 +117,11 @@ internal sealed class PostgresJobQueue(
         if (existing is not null)
         {
             return existing;
+        }
+
+        if (original.Kind == JobKind.RefreshNews && await ExistingNewsRefresh(db, null, ct) is { } refresh)
+        {
+            return refresh;
         }
 
         var job = NewJob(ownerId, original.Kind, original.ConnectionAlias, key, original.ReplaySafe,
@@ -252,11 +279,22 @@ internal sealed class PostgresJobQueue(
         var id = Guid.NewGuid();
         return new Job
         {
-            Id = id, ExecutionId = id, OwnerId = ownerId, Kind = kind, ConnectionAlias = alias, Lane = alias ?? "",
+            Id = id, ExecutionId = id, OwnerId = ownerId, Kind = kind, ConnectionAlias = alias,
+            Lane = kind == JobKind.RefreshNews ? ":news" : alias ?? "",
             IdempotencyKey = key, ReplaySafe = replaySafe, Payload = payload,
             CreatedAt = now, UpdatedAt = now, AvailableAt = now
         };
     }
+
+    internal static IQueryable<Job> CoalescingNewsJobs(IQueryable<Job> jobs, DateTimeOffset? dueBeforeUtc) =>
+        jobs.Where(job => job.Kind == JobKind.RefreshNews
+            && (job.Status == WorkItemStatus.Queued || job.Status == WorkItemStatus.Running
+                || (dueBeforeUtc != null && job.UpdatedAt > dueBeforeUtc)));
+
+    private static Task<Job?> ExistingNewsRefresh(TayOsDbContext db, DateTimeOffset? dueBeforeUtc, CancellationToken ct) =>
+        CoalescingNewsJobs(db.Jobs, dueBeforeUtc)
+            .OrderByDescending(job => job.Status == WorkItemStatus.Queued || job.Status == WorkItemStatus.Running)
+            .ThenByDescending(job => job.Sequence).FirstOrDefaultAsync(ct);
 
     private static Task LockCapacityAsync(TayOsDbContext db, CancellationToken ct) =>
         // Serialize capacity checks with renewals so an uncommitted renewal cannot hide an occupied slot.

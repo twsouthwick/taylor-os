@@ -47,6 +47,8 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<NewsSubscription> NewsSubscriptions => Set<NewsSubscription>();
 
+    internal DbSet<NewsEntry> NewsEntries => Set<NewsEntry>();
+
     public void SetOwner(Guid ownerId)
     {
         if (ownerId == Guid.Empty)
@@ -285,9 +287,28 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(feed => feed.Title).HasMaxLength(256);
             entity.Property(feed => feed.SiteUrl).HasMaxLength(2048);
             entity.Property(feed => feed.Group).HasMaxLength(256);
+            entity.Property(feed => feed.ValidatorUrl).HasMaxLength(2048);
+            entity.Property(feed => feed.DocumentHash).HasMaxLength(64);
+            entity.Property(feed => feed.RefreshError).HasMaxLength(256);
             entity.Property(feed => feed.Version).IsRowVersion();
             entity.HasIndex(feed => new { feed.OwnerId, feed.FeedUrl }).IsUnique();
             entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(feed => feed.OwnerId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<NewsEntry>(entity =>
+        {
+            entity.ToTable("news_entries");
+            entity.HasKey(entry => new { entry.OwnerId, entry.SubscriptionId, entry.Key });
+            entity.HasQueryFilter(entry => CurrentOwnerId == entry.OwnerId);
+            entity.Property(entry => entry.Key).HasMaxLength(64);
+            entity.Property(entry => entry.ContentHash).HasMaxLength(64);
+            entity.Property(entry => entry.FeedTitle).HasMaxLength(256);
+            entity.Property(entry => entry.Title).HasMaxLength(256);
+            entity.Property(entry => entry.Url).HasMaxLength(2048);
+            entity.Property(entry => entry.Excerpt).HasMaxLength(1024);
+            entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc }).IsDescending(false, true);
+            // Removing a subscription must not erase entries already saved in the digest.
+            entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(entry => entry.OwnerId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

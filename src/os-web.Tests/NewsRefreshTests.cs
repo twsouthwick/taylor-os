@@ -1,0 +1,339 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
+using Bunit;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Workstreams;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Integration")]
+public sealed class NewsRefreshTests
+{
+    [Fact]
+    public async Task ReplayAndConditionalRefreshKeepStableEntriesPerSubscription()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        var alpha = await SeedAsync(factory, owner, "alpha");
+        await SeedAsync(factory, owner, "beta");
+        var calls = 0;
+        using var fetcher = NewsFeedTests.FakeFetcher((req, _) =>
+        {
+            calls++;
+            var response = Rss("Original", "Excerpt");
+            if (calls > 2)
+            {
+                Assert.Equal("\"v1\"", Assert.Single(req.Headers.IfNoneMatch).Tag);
+                Assert.Equal(Modified, req.Headers.IfModifiedSince);
+                if (req.RequestUri!.Host == "alpha.example")
+                {
+                    response.Dispose();
+                    response = calls <= 4 ? new HttpResponseMessage(HttpStatusCode.NotModified) : Rss("Revised", "Changed");
+                }
+            }
+            return Task.FromResult(response);
+        });
+        await using var services = JobServices(factory, fetcher).BuildServiceProvider();
+        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        var queue = services.GetRequiredService<PostgresJobQueue>();
+        var work = await orchestrator.QueueAsync(owner, Request("initial"));
+        Assert.Equal(work.Id, (await orchestrator.QueueAsync(owner, Request("initial"))).Id);
+
+        var firstAttempt = Assert.IsType<Job>(await queue.ClaimAsync(default));
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
+            await handler.RunAsync(JsonSerializer.Deserialize<NewsRefreshPayload>(firstAttempt.Payload)!,
+                new JobExecution(firstAttempt, queue), default);
+        }
+
+        await using var db = new OwnerScopedDbContextFactory(factory).CreateDbContext(owner);
+        var original = await db.NewsEntries.AsNoTracking().ToListAsync();
+        Assert.Equal(2, original.Count);
+        Assert.Single(original.Select(entry => entry.Key).Distinct());
+        var originalAlpha = Assert.Single(original, entry => entry.SubscriptionId == alpha);
+
+        // Simulate process loss after saving both feeds but before finalizing the job.
+        await db.Jobs.Where(job => job.Id == firstAttempt.Id).ExecuteUpdateAsync(setters =>
+            setters.SetProperty(job => job.LeaseUntil, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(1)));
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            var replayed = await WaitAsync(orchestrator, owner, work.Id, item => item.IsTerminal);
+            Assert.Equal(WorkItemStatus.Completed, replayed.Status);
+            Assert.Equal(2, replayed.SuccessfulSteps);
+            Assert.Equal(2, calls);
+            Assert.Equal(2, await db.Jobs.Where(job => job.Id == firstAttempt.Id).Select(job => job.Attempts).SingleAsync());
+
+            var unchanged = await orchestrator.QueueAsync(owner, Request("unchanged"));
+            unchanged = await WaitAsync(orchestrator, owner, unchanged.Id, item => item.IsTerminal);
+            Assert.Equal("No new or updated news.", unchanged.Message);
+            Assert.Equal(4, calls); // Alpha returned 304; Beta sent the same bytes again.
+            Assert.Equal(originalAlpha.ContentHash, await db.NewsEntries.Where(entry => entry.SubscriptionId == alpha)
+                .Select(entry => entry.ContentHash).SingleAsync());
+
+            var changed = await orchestrator.QueueAsync(owner, Request("changed"));
+            changed = await WaitAsync(orchestrator, owner, changed.Id, item => item.IsTerminal);
+            Assert.Equal("1 new or updated news entry.", changed.Message);
+            Assert.Equal(2, await db.NewsEntries.CountAsync());
+            var updated = await db.NewsEntries.AsNoTracking().SingleAsync(entry => entry.SubscriptionId == alpha);
+            Assert.Equal((originalAlpha.Key, originalAlpha.FirstSeenAtUtc, "Revised", "Changed"),
+                (updated.Key, updated.FirstSeenAtUtc, updated.Title, updated.Excerpt));
+            Assert.NotEqual(originalAlpha.ContentHash, updated.ContentHash);
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+
+    [Fact]
+    public async Task SchedulerCoalescesActiveWorkAndRetriesOnlyFailingSourcesWithBackoff()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        var other = await CreateOwnerAsync(factory, "other");
+        var healthy = await SeedAsync(factory, owner, "healthy");
+        var flaky = await SeedAsync(factory, owner, "flaky");
+        await SeedAsync(factory, owner, "paused", paused: true);
+        await SeedAsync(factory, other, "other", paused: true);
+        var healthyCalls = 0;
+        var errorCalls = 0;
+        using var fetcher = NewsFeedTests.FakeFetcher((req, _) => Task.FromResult(req.RequestUri!.Host switch
+        {
+            "healthy.example" => Rss($"Healthy {++healthyCalls}", "Saved"),
+            "flaky.example" => ++errorCalls < 3 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : Rss("Recovered", "Saved"),
+            _ => throw new InvalidOperationException("Paused and other-owner feeds must not be fetched.")
+        }));
+        await using var services = JobServices(factory, fetcher, TimeSpan.FromMinutes(1)).BuildServiceProvider();
+        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        var clock = new TestClock();
+        var scheduler = new NewsRefreshScheduler(factory, orchestrator, Options.Create(new NewsRefreshOptions()), clock,
+            NullLogger<NewsRefreshScheduler>.Instance);
+        await Task.WhenAll(scheduler.EnqueueDueAsync(default), scheduler.EnqueueDueAsync(default));
+        var work = Assert.Single(await orchestrator.GetAllAsync(owner));
+        Assert.True(work.CanCancel);
+        Assert.True(work.ReplaySafe);
+        Assert.Empty(await orchestrator.GetAllAsync(other));
+        Assert.Equal(work.Id, (await orchestrator.QueueAsync(owner, Request("manual-while-queued"))).Id);
+
+        await using var db = new OwnerScopedDbContextFactory(factory).CreateDbContext(owner);
+        var first = await db.Jobs.AsNoTracking().SingleAsync();
+        using var payload = JsonDocument.Parse(first.Payload);
+        Assert.Equal("SubscriptionIds", Assert.Single(payload.RootElement.EnumerateObject()).Name);
+        Assert.Equal(new[] { healthy, flaky }.Order(), payload.RootElement.GetProperty("SubscriptionIds")
+            .EnumerateArray().Select(id => id.GetGuid()).Order());
+
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            for (var attempt = 1; attempt <= 2; attempt++)
+            {
+                var failed = await WaitAsync(orchestrator, owner, work.Id,
+                    item => item.Status == WorkItemStatus.Queued && item.Message.Contains("Waiting to retry")
+                        && Volatile.Read(ref errorCalls) == attempt);
+                Assert.Equal((1, 1, 90), (failed.SuccessfulSteps, failed.FailedSteps, failed.PercentComplete));
+                Assert.Equal("The feed server returned HTTP 503.", await db.NewsSubscriptions
+                    .Where(feed => feed.Id == flaky).Select(feed => feed.RefreshError).SingleAsync());
+                Assert.Equal("Healthy 1", await db.NewsEntries.Select(entry => entry.Title).SingleAsync());
+                var stored = await db.Jobs.AsNoTracking().SingleAsync();
+                var expected = TimeSpan.FromMinutes(attempt);
+                Assert.InRange(stored.AvailableAt - stored.UpdatedAt, expected - TimeSpan.FromSeconds(1), expected + TimeSpan.FromSeconds(1));
+
+                clock.Now += TimeSpan.FromHours(1);
+                await scheduler.EnqueueDueAsync(default);
+                Assert.Single(await orchestrator.GetAllAsync(owner));
+                await db.Jobs.ExecuteUpdateAsync(setters => setters.SetProperty(job => job.AvailableAt, DateTimeOffset.UtcNow));
+            }
+
+            var completed = await WaitAsync(orchestrator, owner, work.Id, item => item.IsTerminal);
+            Assert.Equal(WorkItemStatus.Completed, completed.Status);
+            Assert.Equal((2, 0), (completed.SuccessfulSteps, completed.FailedSteps));
+            Assert.Equal(1, healthyCalls);
+            Assert.Equal(3, errorCalls);
+            Assert.Null(await db.NewsSubscriptions.Where(feed => feed.Id == flaky).Select(feed => feed.RefreshError).SingleAsync());
+            Assert.Equal(2, await db.NewsEntries.CountAsync());
+            await using var otherDb = new OwnerScopedDbContextFactory(factory).CreateDbContext(other);
+            Assert.Empty(await otherDb.NewsEntries.ToListAsync());
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+
+    [Fact]
+    public async Task NewsKeepsSavedDigestDuringRefreshAndFailureAndWorkstreamsCanCancel()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        var subscriptionId = await SeedAsync(factory, owner, "publisher");
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var fetcher = NewsFeedTests.FakeFetcher(async (_, ct) =>
+        {
+            switch (Interlocked.Increment(ref calls))
+            {
+                case 1: return Rss("Saved headline", "Saved excerpt");
+                case 2:
+                    blocked.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    return Rss("Must not be saved", "Cancelled");
+                default: return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+        });
+        await using var services = JobServices(factory, fetcher).BuildServiceProvider();
+        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        var initial = await orchestrator.QueueAsync(owner, Request("initial"));
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            await WaitAsync(orchestrator, owner, initial.Id, item => item.Status == WorkItemStatus.Completed);
+            var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+            var savedAt = Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc;
+            Assert.NotNull(savedAt);
+            await using var context = new BunitContext();
+            context.Services.AddSingleton(orchestrator);
+            context.Services.AddSingleton(subscriptions);
+            context.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+
+            var pane = new PaneViewContext(await orchestrator.GetAllAsync(owner), null, default, default);
+            var news = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, pane));
+            news.WaitForAssertion(() => Assert.Contains("Saved headline", news.Markup));
+            var refresh = news.FindAll("button").Single(button => button.TextContent == "Refresh feeds");
+            refresh.Click();
+            await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var activeJobs = await orchestrator.GetAllAsync(owner);
+            var active = Assert.Single(activeJobs, item => item.Status == WorkItemStatus.Running);
+            var activePane = pane with
+            {
+                WorkItems = activeJobs,
+                Cancel = Microsoft.AspNetCore.Components.EventCallback.Factory.Create<WorkItemProgress>(
+                    this, async item => { await orchestrator.CancelAsync(owner, item.Id); })
+            };
+            news.Render(parameters => parameters.Add(p => p.Context, activePane));
+            Assert.Contains("Saved headline", news.Markup);
+            Assert.Contains("Refresh running", news.Markup);
+
+            var tasks = context.Render<TasksTab>(parameters => parameters.Add(p => p.Context, activePane));
+            tasks.FindAll("button").Single(button => button.TextContent == "Cancel").Click();
+            await WaitAsync(orchestrator, owner, active.Id, item => item.Status == WorkItemStatus.Cancelled);
+            var saved = Assert.Single(await subscriptions.ReadDigestAsync(owner, default));
+            Assert.Equal("Saved headline", saved.Title);
+
+            var failed = await orchestrator.QueueAsync(owner, Request("fails"));
+            await WaitAsync(orchestrator, owner, failed.Id, item => item.Status == WorkItemStatus.Failed);
+            var failedPane = pane with { WorkItems = await orchestrator.GetAllAsync(owner) };
+            news.Render(parameters => parameters.Add(p => p.Context, failedPane));
+            news.WaitForAssertion(() => Assert.Contains("Last refresh failed: The feed server returned HTTP 404.", news.Markup));
+            Assert.Contains("Saved headline", news.Markup);
+            Assert.DoesNotContain("No new or updated news", news.Markup);
+            Assert.Equal(savedAt, Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc);
+            Assert.True(await subscriptions.RemoveAsync(owner, subscriptionId));
+            Assert.Equal(saved.Key, Assert.Single(await subscriptions.ReadDigestAsync(owner, default)).Key);
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+
+    internal static void AddQueueServices(IServiceCollection services, IDbContextFactory<TayOsDbContext> factory)
+    {
+        services.AddLogging();
+        services.AddSingleton(factory);
+        services.AddSingleton<OwnerScopedDbContextFactory>();
+        services.AddSingleton(new ProtectedCache(new EphemeralDataProtectionProvider()));
+        services.AddSingleton<JobSignals>();
+        services.AddSingleton<PostgresJobQueue>();
+        services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
+        services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
+        services.AddOptions<JobRunnerOptions>();
+    }
+
+    private static IServiceCollection JobServices(IDbContextFactory<TayOsDbContext> factory, PublicHttpFetcher fetcher, TimeSpan? delay = null)
+    {
+        var services = new ServiceCollection();
+        AddQueueServices(services, factory);
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(fetcher);
+        services.AddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
+        services.AddSingleton<JobWorker>();
+        services.Configure<JobRunnerOptions>(options =>
+        {
+            options.PollInterval = TimeSpan.FromMilliseconds(20);
+            options.RetryDelay = delay ?? TimeSpan.FromMilliseconds(100);
+        });
+        return services;
+    }
+
+    private static Task<Guid> CreateOwnerAsync(IDbContextFactory<TayOsDbContext> factory, string name) =>
+        new AppUserStore(factory).ResolveAsync("https://login.example.test", name, null, default);
+
+    private static async Task<Guid> SeedAsync(IDbContextFactory<TayOsDbContext> factory, Guid owner, string name, bool paused = false)
+    {
+        await using var db = new OwnerScopedDbContextFactory(factory).CreateDbContext(owner);
+        var feed = new NewsSubscription { OwnerId = owner, Title = name, FeedUrl = $"https://{name}.example/feed?synthetic=only", IsPaused = paused };
+        db.NewsSubscriptions.Add(feed);
+        await db.SaveChangesAsync();
+        return feed.Id;
+    }
+
+    private static TabWorkRequest Request(string id) =>
+        new(id, "news", "Refresh news feeds", Kind: JobKind.RefreshNews);
+
+    private static async Task<WorkItemProgress> WaitAsync(IAgentOrchestratorService orchestrator, Guid owner, string id,
+        Func<WorkItemProgress, bool> predicate)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        WorkItemProgress? latest = null;
+        while (!timeout.IsCancellationRequested)
+        {
+            latest = await orchestrator.GetByIdAsync(owner, id);
+            if (latest is not null && predicate(latest))
+            {
+                return latest;
+            }
+            await Task.Delay(40);
+        }
+        throw new TimeoutException($"News job did not reach the expected state: {latest?.Status}: {latest?.Message}");
+    }
+
+    private static readonly DateTimeOffset Modified = new(2026, 12, 16, 8, 0, 0, TimeSpan.Zero);
+
+    private static HttpResponseMessage Rss(string title, string excerpt) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent($"""
+            <rss version="2.0"><channel><title>Synthetic</title><link>https://publisher.example/</link><description>Fixture</description>
+              <item><guid>same-id</guid><title>{title}</title><description>{excerpt}</description></item>
+            </channel></rss>
+            """) { Headers = { LastModified = Modified } },
+        Headers = { ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1\"") }
+    };
+
+    private sealed class TestClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}

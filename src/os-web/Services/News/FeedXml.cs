@@ -1,10 +1,17 @@
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 
 namespace TayOs.Services.News;
 
 internal sealed record FeedMetadata(string Title, string? SiteUrl);
+internal sealed record FeedItem(string Key, string Title, string? Url, string? Excerpt, DateTimeOffset? PublishedAtUtc)
+{
+    internal string ContentHash() => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this)));
+}
 internal sealed record OpmlEntry(string? Url, string? Group);
 
 internal static class FeedXml
@@ -13,25 +20,81 @@ internal static class FeedXml
     private const int MaxDepth = 32;
     private static readonly XNamespace Atom = "http://www.w3.org/2005/Atom";
 
-    internal static FeedMetadata ReadFeed(byte[] xml, Uri url, string? charset = null)
+    internal static FeedMetadata ReadFeed(byte[] xml, Uri url, string? charset = null) =>
+        ReadMetadata(ReadRoot(xml, charset), url);
+
+    internal static IReadOnlyCollection<FeedItem> ReadItems(byte[] xml, Uri url, string? charset)
     {
         var root = ReadRoot(xml, charset);
-        string title;
-        string? link;
-        Uri siteBase = url;
+        ReadMetadata(root, url);
+        var atom = root.Name == Atom + "feed";
+        var entries = atom ? root.Elements(Atom + "entry") : root.Element("channel")!.Elements("item");
+        var items = new Dictionary<string, FeedItem>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            var link = atom ? AtomLink(entry) : entry.Element("link");
+            var articleUrl = ResolveLink(url, link, atom ? (string?)link?.Attribute("href") : link?.Value);
+            var id = (atom ? entry.Element(Atom + "id") : entry.Element("guid"))?.Value.Trim();
+            var identity = !string.IsNullOrEmpty(id) ? $"id:{id}" : !atom && articleUrl is not null ? $"link:{articleUrl}" : null;
+            if (identity is null)
+            {
+                continue;
+            }
+
+            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+            var title = BoundedText(atom ? entry.Element(Atom + "title") : entry.Element("title"), 256) ?? "Untitled item";
+            var excerpt = BoundedText(atom ? entry.Element(Atom + "summary") ?? entry.Element(Atom + "content")
+                : entry.Element("description"), 1024);
+            var date = atom ? entry.Element(Atom + "published")?.Value ?? entry.Element(Atom + "updated")?.Value
+                : entry.Element("pubDate")?.Value;
+            var publishedAt = ReadDate(date, atom);
+            items.TryAdd(key, new FeedItem(key, title, articleUrl, excerpt, publishedAt));
+        }
+
+        return items.Values;
+    }
+
+    private static DateTimeOffset? ReadDate(string? date, bool atom)
+    {
+        if (date is null)
+        {
+            return null;
+        }
+
+        if (atom)
+        {
+            try
+            {
+                return XmlConvert.ToDateTimeOffset(date.Trim()).ToUniversalTime();
+            }
+            catch (FormatException)
+            {
+                return null; // Malformed optional item dates do not invalidate the feed.
+            }
+        }
+
+        return DateTimeOffset.TryParseExact(date.Trim(), ["r", "ddd, d MMM yyyy HH:mm:ss zzz", "d MMM yyyy HH:mm:ss zzz"],
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
+            ? parsed : null;
+    }
+
+    private static FeedMetadata ReadMetadata(XElement root, Uri url)
+    {
         if (root.Name == "rss" && (string?)root.Attribute("version") == "2.0"
             && root.Element("channel") is XElement channel)
         {
-            title = Required(channel.Element("title"), "The RSS channel is missing its title.");
-            link = Required(channel.Element("link"), "The RSS channel is missing its link.");
+            var title = Required(channel.Element("title"), "The RSS channel is missing its title.");
+            var link = Required(channel.Element("link"), "The RSS channel is missing its link.");
             if (channel.Element("description") is null)
             {
                 throw new FeedInputException("The RSS channel is missing its description.");
             }
+
+            return new FeedMetadata(Limit(title, 256), SafeSiteUrl(url, link));
         }
         else if (root.Name == Atom + "feed")
         {
-            title = Required(root.Element(Atom + "title"), "The Atom feed is missing its title.");
+            var title = Required(root.Element(Atom + "title"), "The Atom feed is missing its title.");
             Required(root.Element(Atom + "id"), "The Atom feed is missing its id.");
             var updated = Required(root.Element(Atom + "updated"), "The Atom feed is missing its updated time.");
             try
@@ -43,26 +106,33 @@ internal static class FeedXml
                 throw new FeedInputException("The Atom feed has an invalid updated time.");
             }
 
-            var alternate = root.Elements(Atom + "link").FirstOrDefault(element =>
-                (string?)element.Attribute("rel") is null or "alternate"
-                && element.Attribute("href") is not null);
-            link = (string?)alternate?.Attribute("href");
-            foreach (var element in alternate?.AncestorsAndSelf().Reverse() ?? [])
-            {
-                if ((string?)element.Attribute(XNamespace.Xml + "base") is { } value
-                    && Uri.TryCreate(siteBase, value, out var resolved))
-                {
-                    siteBase = resolved;
-                }
-            }
-        }
-        else
-        {
-            throw new FeedInputException("The response is not an RSS 2.0 or Atom feed.");
+            var alternate = AtomLink(root);
+            return new FeedMetadata(Limit(title, 256), ResolveLink(url, alternate, (string?)alternate?.Attribute("href")));
         }
 
-        return new FeedMetadata(Limit(title, 256), SafeSiteUrl(siteBase, link));
+        throw new FeedInputException("The response is not an RSS 2.0 or Atom feed.");
     }
+
+    private static XElement? AtomLink(XElement parent) =>
+        parent.Elements(Atom + "link").FirstOrDefault(element =>
+            (string?)element.Attribute("rel") is null or "alternate" && element.Attribute("href") is not null);
+
+    private static string? ResolveLink(Uri url, XElement? link, string? value)
+    {
+        foreach (var element in link?.AncestorsAndSelf().Reverse() ?? [])
+        {
+            if ((string?)element.Attribute(XNamespace.Xml + "base") is { } baseValue
+                && Uri.TryCreate(url, baseValue, out var resolved))
+            {
+                url = resolved;
+            }
+        }
+
+        return SafeSiteUrl(url, value);
+    }
+
+    private static string? BoundedText(XElement? element, int length) =>
+        element?.Value.Trim() is { Length: > 0 } text ? Limit(text, length) : null;
 
     private static string Required(XElement? element, string reason)
     {

@@ -25,6 +25,14 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
             .ThenBy(feed => feed.Id).ToListAsync(ct);
     }
 
+    internal async Task<List<NewsEntry>> ReadDigestAsync(Guid owner, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        return await db.NewsEntries.AsNoTracking().OrderByDescending(entry => entry.FirstSeenAtUtc)
+            .ThenByDescending(entry => entry.PublishedAtUtc != null).ThenByDescending(entry => entry.PublishedAtUtc)
+            .ThenBy(entry => entry.SubscriptionId).ThenBy(entry => entry.Key).Take(50).ToListAsync(ct);
+    }
+
     internal async Task<bool> AddAsync(Guid owner, string url, CancellationToken ct = default)
     {
         var uri = PublicHttpFetcher.ParseUrl(url);

@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217173121_AddNewsSubscriptions";
+    public override string LastMigrationId => "20261217174235_AddNewsRefresh";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -407,6 +407,55 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("message_embeddings");
             });
 
+        modelBuilder.Entity("TayOs.Data.NewsEntry", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("SubscriptionId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Key")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("ContentHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Excerpt")
+                    .HasMaxLength(1024)
+                    .HasColumnType("character varying(1024)");
+
+                b.Property<string>("FeedTitle")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset>("FirstSeenAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("PublishedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<string>("Url")
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)");
+
+                b.HasKey("OwnerId", "SubscriptionId", "Key");
+
+                b.HasIndex("OwnerId", "FirstSeenAtUtc")
+                    .IsDescending(false, true);
+
+                b.ToTable("news_entries");
+            });
+
         modelBuilder.Entity("TayOs.Data.NewsSubscription", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -414,6 +463,13 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<Guid>("Id")
                     .HasColumnType("uuid");
+
+                b.Property<string>("DocumentHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("ETag")
+                    .HasColumnType("text");
 
                 b.Property<string>("FeedUrl")
                     .IsRequired()
@@ -428,8 +484,27 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("IsPaused")
                     .HasColumnType("boolean");
 
+                b.Property<DateTimeOffset?>("LastModified")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("LastRefreshChangedEntries")
+                    .HasColumnType("integer");
+
+                b.Property<Guid?>("LastRefreshExecutionId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid?>("LastRefreshJobId")
+                    .HasColumnType("uuid");
+
                 b.Property<DateTimeOffset?>("LastSuccessfulRefreshAtUtc")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("RefreshError")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<bool>("RefreshErrorIsTransient")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("SiteUrl")
                     .HasMaxLength(2048)
@@ -439,6 +514,10 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
+
+                b.Property<string>("ValidatorUrl")
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)");
 
                 b.Property<uint>("Version")
                     .IsConcurrencyToken()
@@ -610,6 +689,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.InboxMessageRecord", null)
                     .WithOne()
                     .HasForeignKey("TayOs.Data.MessageEmbedding", "OwnerId", "MailboxAlias", "ProviderMessageId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.NewsEntry", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });
