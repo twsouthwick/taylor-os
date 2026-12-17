@@ -4,7 +4,7 @@
             <NotAuthorized Context="authenticationState">
                 @if (authenticationState.User.Identity?.IsAuthenticated == true)
                 {
-                    <main class="sign-in-card">
+                    <main class="sign-in-card sign-in-card--warning">
                         <h1>Access denied</h1>
                         <p>Your account does not have access to this page.</p>
                     </main>

@@ -133,6 +133,15 @@ theme-picker label {
     box-shadow: 0 2px 6px var(--shadow);
 }
 
+.sign-in-card--warning {
+    border-inline-start: 0.25rem solid var(--warning);
+    background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+}
+
+.sign-in-card--warning h1 {
+    color: var(--warning);
+}
+
 .button-primary {
     display: inline-flex;
     align-items: center;
