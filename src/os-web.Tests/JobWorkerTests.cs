@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,6 +9,7 @@ using Xunit;
 
 namespace TayOs.Tests;
 
+[Trait("Category", "Integration")]
 public sealed class JobWorkerTests
 {
     [Fact]
@@ -46,6 +48,42 @@ public sealed class JobWorkerTests
         await db.Database.ExecuteSqlAsync($"""SELECT 1 FROM jobs WHERE "Id" = {Guid.Parse(head.Id)} FOR UPDATE""");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         Assert.Equal(otherLane.Id, (await test.Queue.ClaimAsync(timeout.Token))?.Id.ToString());
+    }
+
+    [Fact]
+    public async Task SameAliasAcrossOwnersRunsInSeparateLanesButJobKindsShareAnOwnersLane()
+    {
+        await using var test = await JobTest.CreateAsync();
+        await using var parallel = test.CreateServices(options => options.MaxConcurrency = 3);
+        var queue = parallel.GetRequiredService<PostgresJobQueue>();
+        var head = await test.EnqueueAsync("Classify", "personal");
+        var next = await test.EnqueueAsync("Sync", "personal", JobKind.SyncInbox);
+        var otherOwner = await test.Orchestrator.QueueAsync(test.OtherOwnerId,
+            new TabWorkRequest("sync", "mail", "Sync", Kind: JobKind.SyncInbox, ConnectionAlias: "personal"));
+
+        var firstClaim = Assert.IsType<Job>(await queue.ClaimAsync(default));
+        Assert.Equal(head.Id, firstClaim.Id.ToString());
+        Assert.Equal(otherOwner.Id, (await queue.ClaimAsync(default))?.Id.ToString());
+        Assert.Null(await queue.ClaimAsync(default));
+
+        Assert.True(await queue.FinishAsync(firstClaim, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.Equal(next.Id, (await queue.ClaimAsync(default))?.Id.ToString());
+    }
+
+    [Fact]
+    public async Task QueuePersistsOnlyTheHandlerPayloadNotTheFullRequest()
+    {
+        await using var test = await JobTest.CreateAsync();
+        var item = await test.Orchestrator.QueueAsync(test.OwnerId,
+            new TabWorkRequest("preview", "mail", "Review inbox", "Synthetic description",
+                Detail: "UI-only detail", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: "personal"));
+
+        var job = await test.ReadJobAsync(item.Id);
+        using var document = JsonDocument.Parse(job.Payload);
+        Assert.Equal(new[] { "Description", "Source", "Title" },
+            document.RootElement.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(new DashboardJobPayload("mail", "Review inbox", "Synthetic description"),
+            document.RootElement.Deserialize<DashboardJobPayload>());
     }
 
     [Fact]

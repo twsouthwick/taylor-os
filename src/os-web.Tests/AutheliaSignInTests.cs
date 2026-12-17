@@ -23,6 +23,8 @@ using Xunit.Abstractions;
 
 namespace TayOs.Tests;
 
+[Trait("Category", "Integration")]
+[Trait("Requires", "Docker")]
 public sealed class AutheliaSignInTests(ITestOutputHelper output)
 {
     [LinuxFact]

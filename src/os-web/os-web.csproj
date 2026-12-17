@@ -14,6 +14,8 @@
     <!-- Pin OIDC's transitive cryptography dependency to the patched .NET 10 release (GHSA-jhxf-6qff-p2jg). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Microsoft.Graph" Version="6.12.0" />
+    <!-- Abstractions only: AIAgent and IEmbeddingGenerator seams. No provider SDK is referenced yet (#79). -->
+    <PackageReference Include="Microsoft.Agents.AI.Abstractions" Version="1.29.0" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />

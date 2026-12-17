@@ -19,6 +19,7 @@ namespace TayOs.Tests;
 public sealed class PersistenceMigrationTests
 {
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task FreshMigrationScopesReadsAndWritesToTheOwner()
     {
         await using var testDatabase = await PostgresTestDatabase.CreateAsync();
@@ -38,6 +39,7 @@ public sealed class PersistenceMigrationTests
             UpdatedAtUtc = DateTimeOffset.UtcNow
         });
         Assert.Equal("new-alias", selectionStore.Load(ownerA).SelectedAlias);
+        Assert.Equal("same-alias", selectionStore.Load(ownerB).SelectedAlias);
 
         var operationService = new MailboxOperationService(
             new MailboxAuthService(new ConfigurationBuilder().Build()),
@@ -138,6 +140,7 @@ public sealed class PersistenceMigrationTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task DurableJobsMigrationPreservesExistingOwnerAndConnection()
     {
         await using var testDatabase = await PostgresTestDatabase.CreateAsync();
@@ -159,6 +162,7 @@ public sealed class PersistenceMigrationTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task RemovingMailboxRevokesOnlyItsPreparedOperations()
     {
         await using var testDatabase = await PostgresTestDatabase.CreateAsync();
@@ -193,6 +197,7 @@ public sealed class PersistenceMigrationTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task KnownEnsureCreatedBaselineIsResetBeforeOwnerScopedMigration()
     {
         await using var testDatabase = await PostgresTestDatabase.CreateAsync();
@@ -214,6 +219,7 @@ public sealed class PersistenceMigrationTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task UnknownPartialEnsureCreatedSchemaIsLeftUntouched()
     {
         await using var testDatabase = await PostgresTestDatabase.CreateAsync();
@@ -235,6 +241,7 @@ public sealed class PersistenceMigrationTests
     }
 
     [Theory]
+    [Trait("Category", "Integration")]
     [InlineData("CREATE TABLE owners (marker text); INSERT INTO owners VALUES ('synthetic');",
         "EXISTS (SELECT 1 FROM owners WHERE marker = 'synthetic')")]
     [InlineData("CREATE TABLE data_protection_keys (marker text); INSERT INTO data_protection_keys VALUES ('synthetic');",
@@ -261,6 +268,7 @@ public sealed class PersistenceMigrationTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task ConcurrentBootstrapsWaitOnDatabaseLockBeforeResetAndMigrate()
     {
         await using var testDatabase = await PostgresTestDatabase.CreateAsync();
@@ -305,6 +313,7 @@ public sealed class PersistenceMigrationTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task DataProtectionPersistsOnlyWrappedKeysAndDecryptsAcrossInstances()
     {
         await using var testDatabase = await PostgresTestDatabase.CreateAsync();

@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
         ports:
@@ -88,6 +88,15 @@ jobs:
         if: steps.changes.outputs.dotnet == 'true'
         run: dotnet build taylor-os.slnx --no-restore --configuration Release -p:TreatWarningsAsErrors=true
 
+      - name: Check for pending EF model changes
+        if: steps.changes.outputs.dotnet == 'true'
+        env:
+          # The design-time factory needs a connection string, but this command does not connect.
+          TAYOS_DESIGN_CONNECTION_STRING: Host=127.0.0.1;Database=taylordb
+        run: |
+          dotnet tool restore
+          dotnet ef migrations has-pending-model-changes --project src/os-web --configuration Release --no-build
+
       - name: Discover test projects
         id: discover
         if: steps.changes.outputs.dotnet == 'true'
@@ -116,9 +125,13 @@ jobs:
         if: steps.discover.outputs.found == 'true'
         env:
           TEST_PROJECTS: ${{ steps.discover.outputs.projects }}
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           TAYOS_TEST_POSTGRES: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Username=postgres;Password=${{ github.run_id }}-${{ github.run_attempt }}
         shell: bash
         run: |
+          docker exec "$POSTGRES_CONTAINER" psql --username postgres --set ON_ERROR_STOP=1 \
+            --command 'CREATE EXTENSION vector;' \
+            --command "SELECT '[1,2,3]'::vector;"
           while IFS= read -r project; do
             [ -n "$project" ] || continue
             dotnet test "$project" --configuration Release \

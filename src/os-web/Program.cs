@@ -32,6 +32,9 @@ foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncInbox, JobKin
     builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(kind, replaySafe: true));
 }
 builder.Services.AddHostedService<JobWorker>();
+// Copilot and embeddings stay behind IAgentFactory and IEmbeddingGenerator; until a provider is
+// configured (#79) these fail closed instead of calling a real service.
+builder.Services.AddTayOsAiProviders();
 
 // App-wide backing database (selection, known accounts, prepared operations, and any future
 // domain data). The "taylordb" Postgres database is provisioned by TayOs.AppHost and its
