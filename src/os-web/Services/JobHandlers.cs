@@ -127,7 +127,6 @@ internal sealed class SyntheticDashboardJobHandler : IJobHandler<DashboardJobPay
         var steps = execution.Kind switch
         {
             JobKind.SyncInbox => new[] { "Loaded sample inbox messages" },
-            JobKind.SyncCalendar => new[] { "Loaded sample calendar events" },
             JobKind.ClassifyMessages => new[] { "Loaded sample inbox messages", "Saved sample suggestions" },
             JobKind.BuildCleanupPreview => new[] { "Prepared sample cleanup recommendations" },
             JobKind.ApplyCleanupPlan => new[] { "Simulated the confirmed cleanup plan; no mailbox changes were made" },

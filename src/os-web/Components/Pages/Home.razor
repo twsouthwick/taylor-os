@@ -25,7 +25,7 @@
 {
     <p role="status">@_actionMessage</p>
 }
-<DashboardShell Tabs="@_tabs" DefaultTabId="@(AccountsOutcome is null ? "overview" : "accounts")" WorkItems="@_workItems" />
+<DashboardShell Tabs="@_tabs" DefaultTabId="@(AccountsOutcome is null ? "today" : "accounts")" WorkItems="@_workItems" />
 
 @code {
     [CascadingParameter]
@@ -38,7 +38,8 @@
         _workItems,
         AccountsOutcome,
         EventCallback.Factory.Create<WorkItemProgress>(this, CancelAsync),
-        EventCallback.Factory.Create<WorkItemProgress>(this, RetryAsync)));
+        EventCallback.Factory.Create<WorkItemProgress>(this, RetryAsync),
+        EventCallback.Factory.Create(this, () => RefreshAsync(_lifetime.Token))));
 
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<WorkItemProgress> _workItems = [];

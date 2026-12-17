@@ -7,7 +7,8 @@ public sealed record PaneViewContext(
     IReadOnlyList<WorkItemProgress> WorkItems,
     string? AccountsOutcome,
     EventCallback<WorkItemProgress> Cancel,
-    EventCallback<WorkItemProgress> Retry);
+    EventCallback<WorkItemProgress> Retry,
+    EventCallback JobsChanged = default);
 
 public abstract class PaneComponent : ComponentBase
 {

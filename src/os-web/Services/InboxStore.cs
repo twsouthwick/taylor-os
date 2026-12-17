@@ -54,6 +54,8 @@ internal sealed record InboxGroupPage(InboxGroup Group, int Total, IReadOnlyList
     public bool HasMore => Messages.Count < Total;
 }
 
+internal sealed record InboxToday(IReadOnlyList<InboxMailboxView> Mailboxes, InboxGroupPage NeedsYou);
+
 internal sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, IReadOnlyList<InboxGroupPage> Groups, int NeedsYouTotal)
 {
     public static InboxOverview Empty { get; } = new([], [], 0);
@@ -97,12 +99,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     public async Task<InboxOverview> GetOverviewAsync(Guid ownerId, InboxQuery query, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var mailboxes = await db.ConnectedAccounts.AsNoTracking()
-            .OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName).ThenBy(a => a.ConnectionId)
-            .Select(a => new { a.ConnectionId, a.Provider, a.Mailbox.DisplayName })
-            .ToListAsync(ct);
-        var states = await db.InboxSyncStates.AsNoTracking().ToDictionaryAsync(s => s.MailboxAlias, ct);
-
+        var mailboxes = await ReadMailboxesAsync(db, ct);
         var filtered = db.InboxMessages.AsNoTracking();
         if (!string.IsNullOrEmpty(query.Mailbox))
         {
@@ -121,28 +118,51 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         List<InboxGroupPage> groups = [];
         foreach (var group in Enum.GetValues<InboxGroup>())
         {
-            var inGroup = InGroup(filtered, group);
-            var total = await inGroup.CountAsync(ct);
-            var storedPage = await Sort(inGroup, query.Sort).Take(query.LimitFor(group))
-                .Select(m => new InboxMessageView(m.MailboxAlias, m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc,
-                    m.IsRead, m.HandledAtUtc, m.Attention, m.Suggestion, m.ClassificationRationale))
-                .ToListAsync(ct);
-            var page = storedPage.Select(m => m.Rationale is null ? m : m with
-            {
-                // An unreadable explanation affects only this message; its suggestion is still shown.
-                Rationale = ProtectedCache.TryUnprotect(cache.ForMailbox(ownerId, m.MailboxAlias, "rationale", m.MessageId),
-                    m.Rationale, out var rationale) ? rationale : UnreadableRationale
-            }).ToList();
-            groups.Add(new InboxGroupPage(group, total, page));
+            groups.Add(await ReadGroupAsync(ownerId, filtered, group, query.Sort, query.LimitFor(group), ct));
         }
         var needsYou = await InGroup(db.InboxMessages, InboxGroup.NeedsYou).CountAsync(ct);
+        return new InboxOverview(mailboxes, groups, needsYou);
+    }
 
-        return new InboxOverview(mailboxes.Select(a =>
+    public async Task<InboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var mailboxes = await ReadMailboxesAsync(db, ct);
+        var needsYou = await ReadGroupAsync(ownerId, db.InboxMessages.AsNoTracking(), InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
+        return new InboxToday(mailboxes, needsYou);
+    }
+
+    private static async Task<IReadOnlyList<InboxMailboxView>> ReadMailboxesAsync(TayOsDbContext db, CancellationToken ct)
+    {
+        var mailboxes = await db.ConnectedAccounts.AsNoTracking()
+            .OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName).ThenBy(a => a.ConnectionId)
+            .Select(a => new { a.ConnectionId, a.Provider, a.Mailbox.DisplayName })
+            .ToListAsync(ct);
+        var states = await db.InboxSyncStates.AsNoTracking().ToDictionaryAsync(s => s.MailboxAlias, ct);
+        return mailboxes.Select(a =>
         {
             states.TryGetValue(a.ConnectionId, out var state);
             return new InboxMailboxView(a.ConnectionId, a.Provider, a.DisplayName ?? "Connected account",
                 state?.Status ?? InboxSyncStatus.NeverSynced, state?.LastSuccessAtUtc, state?.LastAttemptAtUtc, state?.LastError);
-        }).ToList(), groups, needsYou);
+        }).ToList();
+    }
+
+    private async Task<InboxGroupPage> ReadGroupAsync(Guid ownerId, IQueryable<InboxMessageRecord> messages, InboxGroup group,
+        InboxSort sort, int limit, CancellationToken ct)
+    {
+        var inGroup = InGroup(messages, group);
+        var total = await inGroup.CountAsync(ct);
+        var storedPage = await Sort(inGroup, sort).Take(limit)
+            .Select(m => new InboxMessageView(m.MailboxAlias, m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc,
+                m.IsRead, m.HandledAtUtc, m.Attention, m.Suggestion, m.ClassificationRationale))
+            .ToListAsync(ct);
+        var page = storedPage.Select(m => m.Rationale is null ? m : m with
+        {
+            // An unreadable explanation affects only this message; its suggestion is still shown.
+            Rationale = ProtectedCache.TryUnprotect(cache.ForMailbox(ownerId, m.MailboxAlias, "rationale", m.MessageId),
+                m.Rationale, out var rationale) ? rationale : UnreadableRationale
+        }).ToList();
+        return new InboxGroupPage(group, total, page);
     }
 
     // Mirrors InboxMessageView.Group so grouping, counting and paging happen in the database.

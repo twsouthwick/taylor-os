@@ -11,6 +11,13 @@ To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
 > Taylor OS is early. The dashboard keeps a read-only copy of connected Inboxes; Copilot
 > classification and cleanup are not live yet, and nothing changes your mailbox.
 
+Open **Today** for the next seven days in your device's time zone, mail that needs your attention,
+and active jobs. Refresh Outlook calendars or Outlook and Gmail Inboxes through Jobs. Each account
+shows its last successful refresh, and a failed refresh keeps that snapshot. Calendar checkboxes
+apply per Outlook account and update the agenda immediately. Conflicts and weekday 9 AM–5 PM free
+time use timed events from included calendars. **Mark handled** removes a message from Needs you
+in Taylor OS only. Today doesn't book or change events or write to your mailbox.
+
 ## What you need
 
 - A Linux server (or any machine) with [Docker Engine and Docker Compose](https://docs.docker.com/engine/install/).

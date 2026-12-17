@@ -167,7 +167,7 @@ confirmed. A preview from before a reconnect, including one that raced it, can't
 Remove deletes the local connection and associated state without updating mail or calendar
 objects or revoking the grant remotely. The Accounts tab links to the provider's consent
 settings if the user wants to revoke access there too. Connecting an account enables read-only
-Inbox sync (see [Inbox sync](#inbox-sync)); calendar jobs remain synthetic.
+Inbox sync (see [Inbox sync](#inbox-sync)). Outlook also enables read-only calendar sync in Today.
 
 ## Dashboard jobs
 
@@ -175,7 +175,9 @@ The dashboard uses the server-mapped `taylor-os-owner-id` claim to enqueue and o
 It does not seed jobs at sign-in. Mailbox jobs reference an owner-scoped connection alias;
 deleting that connection removes its jobs. Payloads contain only server-created job input,
 not delegated tokens, service instances, or circuit state. `SyncInbox` reads connected Inboxes
-read-only (see [Inbox sync](#inbox-sync)). Cleanup preview and confirmed cleanup are synthetic;
+read-only (see [Inbox sync](#inbox-sync)). `SyncCalendar` reads Outlook calendar views and atomically
+replaces an account's last successful snapshot; Gmail does not have a calendar job. Calendar inclusion
+preferences and Inbox handled markers are local, owner-scoped state. Cleanup preview and confirmed cleanup are synthetic;
 confirmation enqueues one dry run per completed preview and never writes to a provider. Classify
 and Summarize run Copilot job handlers (see [Copilot job handlers](#copilot-job-handlers)).
 

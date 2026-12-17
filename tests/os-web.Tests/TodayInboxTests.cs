@@ -1,0 +1,98 @@
+using System.Security.Claims;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using TayOs.Components;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Today;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Collection(AppHostCollection.Name)]
+public sealed class TodayInboxTests(PostgresFixture postgres)
+{
+    [PostgresFact]
+    public async Task TodayShowsOwnedNeedsYouAndJobsAndHandlesMailLocally()
+    {
+        await using var test = await InboxSyncTests.InboxTest.CreateAsync(postgres, startWorker: false);
+        var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
+        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
+        var (other, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob-gmail");
+        await test.SeedAsync(test.OwnerId, gmail, InboxSyncTests.Message("shared", "Gmail needs a reply"),
+            InboxSyncTests.Message("unclassified", "Unclassified mail"));
+        await test.SeedAsync(test.OwnerId, outlook, InboxSyncTests.Message("shared", "Outlook needs action"));
+        await test.SeedAsync(test.OtherOwnerId, other, InboxSyncTests.Message("shared", "Other owner's mail"));
+        await test.ClassifyAsync(test.OwnerId, gmail, ("shared", MailCategory.Reply, MailSuggestion.Keep));
+        await test.ClassifyAsync(test.OwnerId, outlook, ("shared", MailCategory.TakeAction, MailSuggestion.Keep));
+        await test.ClassifyAsync(test.OtherOwnerId, other, ("shared", MailCategory.Reply, MailSuggestion.Keep));
+        var savedToday = await test.Inbox.GetTodayAsync(test.OwnerId, default);
+        Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
+        Assert.True(await test.Inbox.RecordFailureAsync(test.OwnerId, gmail, InboxSyncStatus.Failed, "Inbox refresh failed.",
+            await test.FenceAsync(test.OwnerId, gmail), default));
+        await test.Orchestrator.QueueAsync(test.OtherOwnerId, new TabWorkRequest("bob-refresh", "mail", "Private job",
+            Kind: JobKind.SyncInbox, ConnectionAlias: other));
+
+        await using var ui = new BunitContext();
+        ui.Services.AddPaneViews();
+        ui.Services.AddSingleton(test.Inbox);
+        ui.Services.AddSingleton(new CalendarStore(new OwnerScopedDbContextFactory(test.Factory)));
+        ui.Services.AddSingleton(test.Orchestrator);
+        ui.Services.AddSingleton(TimeProvider.System);
+        ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
+        ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
+        ui.JSInterop.SetupModule("./today.js").Setup<string>("getTimeZone").SetResult("UTC");
+
+        var refreshCount = 0;
+        var paneContext = new PaneViewContext([], null, default, default,
+            EventCallback.Factory.Create(ui, () => { refreshCount++; }));
+        var paneViews = ui.Services.GetRequiredService<PaneViewManager>();
+        var tab = ui.Render<DashboardShell>(parameters => parameters
+            .Add(component => component.Tabs, paneViews.Compose(paneContext))
+            .Add(component => component.DefaultTabId, "today")
+            .Add(component => component.WorkItems, paneContext.WorkItems));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Contains("Gmail needs a reply", tab.Markup);
+            Assert.Contains("Outlook needs action", tab.Markup);
+            Assert.Contains("Last successful Inbox refresh:", tab.Markup);
+            Assert.Contains("Showing the last successful sync.", tab.Markup);
+        });
+        Assert.DoesNotContain("Unclassified mail", tab.Markup);
+        Assert.DoesNotContain("Other owner's mail", tab.Markup);
+        Assert.DoesNotContain("bob-gmail", tab.Markup);
+        Assert.DoesNotContain("Private job", tab.Markup);
+        Assert.Single(tab.FindAll("button"), button => button.TextContent.Trim() == "Refresh calendars");
+
+        var gmailAccount = Assert.Single(tab.FindAll("fieldset"), account => account.TextContent.Contains("alice-gmail", StringComparison.Ordinal));
+        await gmailAccount.QuerySelector("button")!.ClickAsync(new MouseEventArgs());
+        Assert.Equal(1, refreshCount);
+        var jobs = await test.Orchestrator.GetAllAsync(test.OwnerId);
+        var refresh = Assert.Single(jobs);
+        Assert.Equal((JobKind.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
+        paneContext = paneContext with { WorkItems = jobs };
+        tab.Render(parameters => parameters
+            .Add(component => component.Tabs, paneViews.Compose(paneContext))
+            .Add(component => component.WorkItems, paneContext.WorkItems));
+        tab.WaitForAssertion(() => Assert.Contains($"{refresh.Title} — Queued: {refresh.Message}", tab.FindAll("li").Select(li => li.TextContent)));
+
+        var gmailMessage = Assert.Single(tab.FindAll("li"), row => row.TextContent.Contains("Gmail needs a reply", StringComparison.Ordinal));
+        await gmailMessage.QuerySelector("button")!.ClickAsync(new MouseEventArgs());
+        Assert.DoesNotContain("Gmail needs a reply", tab.Markup);
+        Assert.Contains("Outlook needs action", tab.Markup);
+        var handled = Assert.Single((await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(Mailbox: gmail), default)).Messages,
+            message => message.MessageId == "shared");
+        Assert.NotNull(handled.HandledAtUtc);
+        Assert.False(handled.IsRead);
+        Assert.Single((await test.Inbox.GetTodayAsync(test.OtherOwnerId, default)).NeedsYou.Messages);
+        Assert.Empty(test.Provider.InboxReads);
+        Assert.Empty(test.Provider.AttemptedWrites);
+    }
+}

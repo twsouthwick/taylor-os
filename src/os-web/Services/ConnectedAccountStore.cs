@@ -199,11 +199,14 @@ internal sealed class ConnectedAccountStore(
     public async Task<MailboxGrant?> SaveRefreshedTokensAsync(Guid ownerId, MailboxGrant grant, DelegatedTokens tokens, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
         var ciphertext = TokenProtector(ownerId, grant.Provider, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
         var previous = grant.ProtectedTokens;
         var saved = await db.ConnectedAccounts
             .Where(a => a.ConnectionId == grant.ConnectionId && a.Revision == grant.Revision && a.ProtectedTokens == previous)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProtectedTokens, ciphertext), ct) == 1;
+        await transaction.CommitAsync(ct);
         return saved ? grant with { Tokens = tokens, ProtectedTokens = ciphertext } : null;
     }
 }

@@ -7,7 +7,7 @@ using TayOs.Services;
 
 namespace TayOs.Tests;
 
-internal sealed class FakeEmailProvider : IEmailProvider
+internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvider
 {
     private readonly Dictionary<EmailMailbox, Mailbox> _mailboxes = [];
     private readonly Dictionary<(Guid OwnerId, string Code), AuthCode> _codes = [];
@@ -35,6 +35,32 @@ internal sealed class FakeEmailProvider : IEmailProvider
         _codes.Add((mailbox.OwnerId, code), new AuthCode(mailbox, challenge, scope));
 
     public void SetFailure(EmailMailbox mailbox, EmailProviderFailure? failure) => _mailboxes[mailbox].Failure = failure;
+
+    public void SeedCalendars(EmailMailbox mailbox, params OutlookCalendar[] calendars) => _mailboxes[mailbox].Calendars = calendars;
+
+    public void SetCalendarFailure(EmailMailbox mailbox, EmailProviderFailure? failure) => _mailboxes[mailbox].CalendarFailure = failure;
+
+    public Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        GetMailbox(mailbox);
+        return Task.FromResult(grant with { AccessToken = "synthetic-refreshed-access", ExpiresAtUtc = grant.ExpiresAtUtc.AddHours(1) });
+    }
+
+    public Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
+        DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var data = GetMailbox(mailbox);
+        if (data.CalendarFailure is { } failure)
+        {
+            throw new EmailProviderException(failure);
+        }
+        return Task.FromResult(data.Calendars.Select(calendar => calendar with
+        {
+            Events = calendar.Events.Where(e => e.Start < until && e.End > from).ToArray()
+        }).ToArray());
+    }
 
     /// <summary>Adds or replaces Inbox messages and records the change for incremental reads.</summary>
     public void Deliver(EmailMailbox mailbox, params InboxMessage[] messages)
@@ -182,6 +208,8 @@ internal sealed class FakeEmailProvider : IEmailProvider
     private sealed record Mailbox(ProviderAccount Profile, List<EmailMessage> Messages)
     {
         public EmailProviderFailure? Failure { get; set; }
+        public OutlookCalendar[] Calendars { get; set; } = [];
+        public EmailProviderFailure? CalendarFailure { get; set; }
         public Dictionary<string, InboxMessage> Inbox { get; } = new(StringComparer.Ordinal);
         public List<(long Sequence, string Id)> Log { get; } = [];
         public long Sequence { get; set; }

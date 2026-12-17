@@ -118,6 +118,12 @@ internal sealed class PostgresJobQueue(
             throw new InvalidOperationException("The selected connection does not belong to this owner.");
         }
 
+        if (request.Kind == JobKind.SyncCalendar && !await db.ConnectedAccounts.AnyAsync(
+            a => a.ConnectionId == alias && a.Provider == ConnectedAccountSettings.Graph, ct))
+        {
+            throw new InvalidOperationException("Select an owned Outlook account to refresh its calendars.");
+        }
+
         var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct);
         if (existing is not null)
         {
