@@ -96,9 +96,9 @@ internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
             {
                 form = await context.Request.ReadFormAsync(context.RequestAborted);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException or IOException)
             {
-                // Same as Blazor's own disconnect handler: an unreadable form is a bad request.
+                // Form limits, malformed encodings and truncated multipart bodies are bad requests, as in Blazor's handler.
                 context.Response.StatusCode = StatusCodes.Status400BadRequest;
                 return;
             }
