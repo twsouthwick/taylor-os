@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
@@ -22,7 +21,8 @@ internal sealed record FeedValidators(string Url, string? ETag, DateTimeOffset? 
 internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
     FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false);
 
-internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpacing = null) : IDisposable
+internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpacing = null,
+    TimeProvider? spacingTimeProvider = null) : IDisposable
 {
     internal const string Crawler = "TaylorOS";
     internal const int MaxBytes = 1024 * 1024;
@@ -35,6 +35,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
     // Fixed stripes bound state even for an arbitrary number of origins. Collisions only slow requests.
     private readonly OriginSlot[] _origins = Enumerable.Range(0, 128).Select(_ => new OriginSlot()).ToArray();
     private readonly TimeSpan _spacing = minimumSpacing ?? TimeSpan.FromSeconds(1);
+    private readonly TimeProvider _spacingTimeProvider = spacingTimeProvider ?? TimeProvider.System;
 
     internal static SocketsHttpHandler CreateHandler() => new()
     {
@@ -149,7 +150,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
                 request.Headers.IfModifiedSince = validators.LastModified;
             }
 
-            await slot.WaitForTurnAsync(Max(_spacing, policy.Delay), ct);
+            await slot.WaitForTurnAsync(Max(_spacing, policy.Delay), _spacingTimeProvider, ct);
             if (_backoffs.TryGetValue(origin, out _))
             {
                 throw new FeedInputException("The publisher requested a pause before more requests.", transient: true);
@@ -283,7 +284,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
         private readonly object _gate = new();
         private long? _lastStart;
 
-        internal async Task WaitForTurnAsync(TimeSpan spacing, CancellationToken ct)
+        internal async Task WaitForTurnAsync(TimeSpan spacing, TimeProvider timeProvider, CancellationToken ct)
         {
             while (true)
             {
@@ -291,15 +292,15 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
                 TimeSpan wait;
                 lock (_gate)
                 {
-                    var now = Stopwatch.GetTimestamp();
-                    wait = _lastStart is long previous ? spacing - Stopwatch.GetElapsedTime(previous, now) : TimeSpan.Zero;
+                    var now = timeProvider.GetTimestamp();
+                    wait = _lastStart is long previous ? spacing - timeProvider.GetElapsedTime(previous, now) : TimeSpan.Zero;
                     if (wait <= TimeSpan.Zero)
                     {
                         _lastStart = now;
                         return;
                     }
                 }
-                await Task.Delay(wait > Timeout ? Timeout : wait, ct);
+                await Task.Delay(wait > Timeout ? Timeout : wait, timeProvider, ct);
             }
         }
 
