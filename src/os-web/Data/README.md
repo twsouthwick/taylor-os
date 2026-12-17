@@ -49,15 +49,19 @@ Manual and scheduled `RefreshNews` jobs snapshot only the owner's active subscri
 The scheduler checks every minute, queues at most once per owner per interval (15 minutes by
 default), and coalesces with queued, running, or backing-off refreshes. Set
 `NewsRefresh:ScheduleEnabled` to `false` for manual-only refresh or `NewsRefresh:Interval` to
-change the cadence. Temporary source failures use the job worker's bounded backoff; successful
+change the cadence. A request or retry that coalesces into an existing refresh is recorded in
+`job_request_aliases`, so replaying it returns that job instead of queueing another. Temporary
+source failures use the job worker's bounded backoff; successful
 feeds are not fetched again when an attempt resumes.
 
 Each successful feed transaction preserves unchanged entries. It uses ETag/Last-Modified only at
 the URL that supplied them, skips unchanged documents by hash, and upserts `news_entries` by RSS
-GUID or Atom ID within a subscription. RSS items without a GUID can use a valid article link as
-their identity; items without a stable identity are skipped. A failed source does not replace its
+GUID or Atom ID within a subscription. RSS items without a GUID can use a valid article link,
+including its fragment, as their identity; items without a stable identity are skipped. A failed source does not replace its
 saved entries, and the digest shows the most recently collected entries even after unsubscribe.
-Excerpts come from feeds only; refreshing does not fetch articles or invoke an AI summarizer.
+Excerpts come from feeds only and are stored as plain text: HTML in RSS descriptions and Atom
+`type="html"` content is stripped and decoded before the 1,024-character limit. Refreshing does
+not fetch articles or invoke an AI summarizer.
 
 ## Dashboard sign-in
 

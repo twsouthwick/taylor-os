@@ -73,13 +73,23 @@ internal sealed class PostgresJobQueue(
             return existing;
         }
 
+        if (await FindAliasedJobAsync(db, key, ct) is { } aliased)
+        {
+            if (aliased.Kind != request.Kind || aliased.ConnectionAlias != alias)
+            {
+                throw new InvalidOperationException("The request ID already belongs to a different job.");
+            }
+
+            return aliased;
+        }
+
         string payload;
         if (request.Kind == JobKind.RefreshNews)
         {
             var refresh = await ExistingNewsRefresh(db, request.ScheduledNewsDueBeforeUtc, ct);
             if (refresh is not null)
             {
-                return refresh;
+                return await AcknowledgeAsAsync(db, transaction, ownerId, key, refresh, ct);
             }
 
             var ids = await db.NewsSubscriptions.Where(feed => !feed.IsPaused)
@@ -113,7 +123,8 @@ internal sealed class PostgresJobQueue(
         }
 
         var key = $"retry:{id:N}";
-        var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct);
+        var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct)
+            ?? await FindAliasedJobAsync(db, key, ct);
         if (existing is not null)
         {
             return existing;
@@ -121,7 +132,7 @@ internal sealed class PostgresJobQueue(
 
         if (original.Kind == JobKind.RefreshNews && await ExistingNewsRefresh(db, null, ct) is { } refresh)
         {
-            return refresh;
+            return await AcknowledgeAsAsync(db, transaction, ownerId, key, refresh, ct);
         }
 
         var job = NewJob(ownerId, original.Kind, original.ConnectionAlias, key, original.ReplaySafe,
@@ -295,6 +306,19 @@ internal sealed class PostgresJobQueue(
         CoalescingNewsJobs(db.Jobs, dueBeforeUtc)
             .OrderByDescending(job => job.Status == WorkItemStatus.Queued || job.Status == WorkItemStatus.Running)
             .ThenByDescending(job => job.Sequence).FirstOrDefaultAsync(ct);
+
+    private static Task<Job?> FindAliasedJobAsync(TayOsDbContext db, string key, CancellationToken ct) =>
+        db.Jobs.SingleOrDefaultAsync(job => db.JobRequestAliases.Any(a => a.IdempotencyKey == key && a.JobId == job.Id), ct);
+
+    // Records that this request was acknowledged with an existing job, so replaying it returns the same job.
+    private static async Task<Job> AcknowledgeAsAsync(TayOsDbContext db,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, Guid ownerId, string key, Job job, CancellationToken ct)
+    {
+        db.JobRequestAliases.Add(new JobRequestAlias { OwnerId = ownerId, IdempotencyKey = key, JobId = job.Id });
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return job;
+    }
 
     private static Task LockCapacityAsync(TayOsDbContext db, CancellationToken ct) =>
         // Serialize capacity checks with renewals so an uncommitted renewal cannot hide an occupied slot.

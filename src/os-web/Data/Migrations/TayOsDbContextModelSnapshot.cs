@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217174634_AddNewsRefresh";
+    public override string LastMigrationId => "20261217180114_AddNewsRefresh";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -346,6 +346,25 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasFilter(" \"Status\" IN ('Queued', 'Running') ");
 
                 b.ToTable("jobs");
+            });
+
+        modelBuilder.Entity("TayOs.Data.JobRequestAlias", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("IdempotencyKey")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)");
+
+                b.Property<Guid>("JobId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("OwnerId", "IdempotencyKey");
+
+                b.HasIndex("JobId");
+
+                b.ToTable("job_request_aliases");
             });
 
         modelBuilder.Entity("TayOs.Data.MailboxAccount", b =>
@@ -699,6 +718,21 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("OwnerId", "ConnectionAlias")
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+        modelBuilder.Entity("TayOs.Data.JobRequestAlias", b =>
+            {
+                b.HasOne("TayOs.Data.Job", null)
+                    .WithMany()
+                    .HasForeignKey("JobId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Data.MailboxAccount", b =>

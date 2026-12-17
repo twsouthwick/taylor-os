@@ -41,6 +41,8 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<Job> Jobs => Set<Job>();
 
+    internal DbSet<JobRequestAlias> JobRequestAliases => Set<JobRequestAlias>();
+
     internal DbSet<InboxMessageRecord> InboxMessages => Set<InboxMessageRecord>();
 
     internal DbSet<InboxSyncState> InboxSyncStates => Set<InboxSyncState>();
@@ -239,6 +241,17 @@ public sealed class TayOsDbContext : DbContext
             entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(j => j.OwnerId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(j => new { j.OwnerId, Alias = j.ConnectionAlias })
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<JobRequestAlias>(entity =>
+        {
+            entity.ToTable("job_request_aliases");
+            entity.HasKey(a => new { a.OwnerId, a.IdempotencyKey });
+            entity.HasQueryFilter(a => CurrentOwnerId == a.OwnerId);
+            entity.Property(a => a.IdempotencyKey).HasMaxLength(128);
+            entity.HasIndex(a => a.JobId);
+            entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(a => a.OwnerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Job>().WithMany().HasForeignKey(a => a.JobId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

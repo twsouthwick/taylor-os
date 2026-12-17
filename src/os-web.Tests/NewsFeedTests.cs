@@ -55,6 +55,51 @@ public sealed class NewsFeedTests
     }
 
     [Fact]
+    public void HtmlExcerptsBecomePlainTextBeforeTruncation()
+    {
+        var longParagraph = string.Concat(Enumerable.Repeat("<p><strong>word</strong> </p>", 300));
+        var rss = $$"""
+            <rss version="2.0"><channel><title>T</title><link>https://p.example/</link><description>D</description>
+              <item><guid>1</guid><description><![CDATA[<p>Fish &amp; <b>chips</b></p><script>alert(1)</script>&lt;not a tag&gt;]]></description></item>
+              <item><guid>2</guid><description><![CDATA[{{longParagraph}}]]></description></item>
+            </channel></rss>
+            """;
+        const string atom = """
+            <feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><id>urn:f</id><updated>2026-12-17T09:00:00Z</updated>
+              <entry><id>urn:html</id><title>H</title><summary type="html">&lt;em&gt;Caf&amp;eacute;&lt;/em&gt; news</summary></entry>
+              <entry><id>urn:text</id><title>T</title><summary type="text">Literal &lt;b&gt; text</summary></entry>
+            </feed>
+            """;
+
+        var excerpts = FeedXml.ReadItems(Xml(rss), FeedUrl, null).Select(item => item.Excerpt).ToArray();
+        Assert.Equal("Fish & chips <not a tag>", excerpts[0]);
+        Assert.Equal(1024, excerpts[1]!.Length);
+        Assert.StartsWith("word word", excerpts[1]);
+        Assert.Equal(new[] { "Café news", "Literal <b> text" },
+            FeedXml.ReadItems(Xml(atom), FeedUrl, null).Select(item => item.Excerpt));
+    }
+
+    [Fact]
+    public void ArticleLinksKeepFragmentsSoGuidlessItemsOnOnePageStayDistinct()
+    {
+        const string rss = """
+            <rss version="2.0"><channel><title>T</title><link>https://p.example/#home</link><description>D</description>
+              <item><title>One</title><link>/page#one</link></item>
+              <item><title>Two</title><link>/page#two</link></item>
+              <item><guid>id</guid><title>Three</title><link>https://p.example/page#three</link></item>
+            </channel></rss>
+            """;
+
+        var items = FeedXml.ReadItems(Xml(rss), FeedUrl, null);
+        Assert.Equal(new[] { "https://feeds.example/page#one", "https://feeds.example/page#two", "https://p.example/page#three" },
+            items.Select(item => item.Url));
+        Assert.Equal(3, items.Select(item => item.Key).Distinct().Count());
+        // Site links and fetch URLs keep their fragment-free canonical form.
+        Assert.Equal("https://p.example/", FeedXml.ReadFeed(Xml(rss), FeedUrl).SiteUrl);
+        Assert.Equal("https://p.example/feed", PublicHttpFetcher.ParseUrl("https://p.example/feed#x").AbsoluteUri);
+    }
+
+    [Fact]
     public async Task ValidatorsAreOnlySentToTheirRepresentationUrl()
     {
         var origin = new Uri("https://origin.example/feed");

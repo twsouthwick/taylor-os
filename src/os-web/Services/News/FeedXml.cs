@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -14,10 +16,12 @@ internal sealed record FeedItem(string Key, string Title, string? Url, string? E
 }
 internal sealed record OpmlEntry(string? Url, string? Group);
 
-internal static class FeedXml
+internal static partial class FeedXml
 {
     internal const int MaxOpmlEntries = 100;
     private const int MaxDepth = 32;
+    // Bounds markup scanning; the plain-text excerpt is far shorter.
+    private const int MaxHtmlInput = 64 * 1024;
     private static readonly XNamespace Atom = "http://www.w3.org/2005/Atom";
 
     internal static FeedMetadata ReadFeed(byte[] xml, Uri url, string? charset = null) =>
@@ -33,7 +37,7 @@ internal static class FeedXml
         foreach (var entry in entries)
         {
             var link = atom ? AtomLink(entry) : entry.Element("link");
-            var articleUrl = ResolveLink(url, link, atom ? (string?)link?.Attribute("href") : link?.Value);
+            var articleUrl = ResolveLink(url, link, atom ? (string?)link?.Attribute("href") : link?.Value, keepFragment: true);
             var id = (atom ? entry.Element(Atom + "id") : entry.Element("guid"))?.Value.Trim();
             var identity = !string.IsNullOrEmpty(id) ? $"id:{id}" : !atom && articleUrl is not null ? $"link:{articleUrl}" : null;
             if (identity is null)
@@ -42,9 +46,10 @@ internal static class FeedXml
             }
 
             var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-            var title = BoundedText(atom ? entry.Element(Atom + "title") : entry.Element("title"), 256) ?? "Untitled item";
+            var title = BoundedText(atom ? entry.Element(Atom + "title") : entry.Element("title"), 256, html: false) ?? "Untitled item";
+            // RSS descriptions are entity-encoded HTML; Atom declares HTML with type="html".
             var excerpt = BoundedText(atom ? entry.Element(Atom + "summary") ?? entry.Element(Atom + "content")
-                : entry.Element("description"), 1024);
+                : entry.Element("description"), 1024, html: !atom);
             var date = atom ? entry.Element(Atom + "published")?.Value ?? entry.Element(Atom + "updated")?.Value
                 : entry.Element("pubDate")?.Value;
             var publishedAt = ReadDate(date, atom);
@@ -117,7 +122,7 @@ internal static class FeedXml
         parent.Elements(Atom + "link").FirstOrDefault(element =>
             (string?)element.Attribute("rel") is null or "alternate" && element.Attribute("href") is not null);
 
-    private static string? ResolveLink(Uri url, XElement? link, string? value)
+    private static string? ResolveLink(Uri url, XElement? link, string? value, bool keepFragment = false)
     {
         foreach (var element in link?.AncestorsAndSelf().Reverse() ?? [])
         {
@@ -128,11 +133,38 @@ internal static class FeedXml
             }
         }
 
-        return SafeSiteUrl(url, value);
+        return SafeSiteUrl(url, value, keepFragment);
     }
 
-    private static string? BoundedText(XElement? element, int length) =>
-        element?.Value.Trim() is { Length: > 0 } text ? Limit(text, length) : null;
+    private static string? BoundedText(XElement? element, int length, bool html)
+    {
+        if (element is null)
+        {
+            return null;
+        }
+
+        var text = html || string.Equals((string?)element.Attribute("type"), "html", StringComparison.OrdinalIgnoreCase)
+            ? HtmlToText(Limit(element.Value, MaxHtmlInput))
+            : Whitespace().Replace(element.Value, " ").Trim();
+        return text.Length == 0 ? null : Limit(text, length);
+    }
+
+    // Tags are removed before entities are decoded, so encoded markup such as "&lt;p&gt;" stays literal text.
+    internal static string HtmlToText(string html)
+    {
+        var text = HiddenHtml().Replace(html, " ");
+        text = HtmlTag().Replace(text, " ");
+        return Whitespace().Replace(WebUtility.HtmlDecode(text), " ").Trim();
+    }
+
+    [GeneratedRegex(@"<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>", RegexOptions.IgnoreCase | RegexOptions.Singleline, 1000)]
+    private static partial Regex HiddenHtml();
+
+    [GeneratedRegex(@"<[^>]*>", RegexOptions.None, 1000)]
+    private static partial Regex HtmlTag();
+
+    [GeneratedRegex(@"\s+", RegexOptions.None, 1000)]
+    private static partial Regex Whitespace();
 
     private static string Required(XElement? element, string reason)
     {
@@ -244,7 +276,7 @@ internal static class FeedXml
     internal static string Limit(string text, int length) =>
         text.Length <= length ? text : text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
 
-    private static string? SafeSiteUrl(Uri baseUrl, string? link)
+    private static string? SafeSiteUrl(Uri baseUrl, string? link, bool keepFragment = false)
     {
         if (string.IsNullOrWhiteSpace(link) || !Uri.TryCreate(baseUrl, link.Trim(), out var result))
         {
@@ -253,7 +285,10 @@ internal static class FeedXml
 
         try
         {
-            return PublicHttpFetcher.ParseUrl(result.AbsoluteUri).AbsoluteUri;
+            var safe = PublicHttpFetcher.ParseUrl(result.AbsoluteUri).AbsoluteUri;
+            // Article fragments distinguish items on one page; fetch URLs stay normalized without them.
+            var article = keepFragment ? safe + result.Fragment : safe;
+            return article.Length <= 2048 ? article : null;
         }
         catch (FeedInputException)
         {

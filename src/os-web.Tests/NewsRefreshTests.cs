@@ -258,6 +258,40 @@ public sealed class NewsRefreshTests
         }
     }
 
+    [Fact]
+    public async Task CoalescedRequestAndRetryReplaysReturnTheAcknowledgedJob()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        var other = await CreateOwnerAsync(factory, "other");
+        await SeedAsync(factory, owner, "alpha");
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("No fetches in this test."));
+        await using var services = JobServices(factory, fetcher).BuildServiceProvider();
+        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        await using var db = new OwnerScopedDbContextFactory(factory).CreateDbContext(owner);
+
+        Task Finish(string id, WorkItemStatus status) => db.Jobs.Where(job => job.Id == Guid.Parse(id))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(job => job.Status, status));
+
+        var failed = await orchestrator.QueueAsync(owner, Request("failed"));
+        await Finish(failed.Id, WorkItemStatus.Failed);
+        var active = await orchestrator.QueueAsync(owner, Request("a"));
+        Assert.Equal(active.Id, (await orchestrator.QueueAsync(owner, Request("b"))).Id);
+        Assert.Equal(active.Id, (await orchestrator.RetryAsync(owner, failed.Id))?.Id);
+        // Another owner's identical request key is independent.
+        Assert.NotEqual(active.Id, (await orchestrator.QueueAsync(other, Request("b"))).Id);
+
+        await Finish(active.Id, WorkItemStatus.Completed);
+        Assert.Equal(active.Id, (await orchestrator.QueueAsync(owner, Request("b"))).Id);
+        Assert.Equal(active.Id, (await orchestrator.RetryAsync(owner, failed.Id))?.Id);
+        Assert.Equal(2, await db.Jobs.CountAsync());
+
+        var fresh = await orchestrator.QueueAsync(owner, Request("c"));
+        Assert.NotEqual(active.Id, fresh.Id);
+        Assert.Equal(3, await db.Jobs.CountAsync());
+    }
+
     internal static void AddQueueServices(IServiceCollection services, IDbContextFactory<TayOsDbContext> factory)
     {
         services.AddLogging();

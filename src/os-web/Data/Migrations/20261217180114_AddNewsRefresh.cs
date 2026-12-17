@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261217174634_AddNewsRefresh : Migration
+public partial class _20261217180114_AddNewsRefresh : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -71,6 +71,31 @@ public partial class _20261217174634_AddNewsRefresh : Migration
             nullable: true);
 
         migrationBuilder.CreateTable(
+            name: "job_request_aliases",
+            columns: table => new
+            {
+                OwnerId = table.Column<Guid>(type: "uuid", nullable: false),
+                IdempotencyKey = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
+                JobId = table.Column<Guid>(type: "uuid", nullable: false)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("PK_job_request_aliases", x => new { x.OwnerId, x.IdempotencyKey });
+                table.ForeignKey(
+                    name: "FK_job_request_aliases_jobs_JobId",
+                    column: x => x.JobId,
+                    principalTable: "jobs",
+                    principalColumn: "Id",
+                    onDelete: ReferentialAction.Cascade);
+                table.ForeignKey(
+                    name: "FK_job_request_aliases_owners_OwnerId",
+                    column: x => x.OwnerId,
+                    principalTable: "owners",
+                    principalColumn: "Id",
+                    onDelete: ReferentialAction.Cascade);
+            });
+
+        migrationBuilder.CreateTable(
             name: "news_entries",
             columns: table => new
             {
@@ -97,6 +122,11 @@ public partial class _20261217174634_AddNewsRefresh : Migration
             });
 
         migrationBuilder.CreateIndex(
+            name: "IX_job_request_aliases_JobId",
+            table: "job_request_aliases",
+            column: "JobId");
+
+        migrationBuilder.CreateIndex(
             name: "IX_news_entries_OwnerId_FirstSeenAtUtc",
             table: "news_entries",
             columns: new[] { "OwnerId", "FirstSeenAtUtc" },
@@ -106,6 +136,9 @@ public partial class _20261217174634_AddNewsRefresh : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropTable(
+            name: "job_request_aliases");
+
         migrationBuilder.DropTable(
             name: "news_entries");
 

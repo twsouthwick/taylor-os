@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217174634_AddNewsRefresh")]
-partial class _20261217174634_AddNewsRefresh
+[Migration("20261217180114_AddNewsRefresh")]
+partial class _20261217180114_AddNewsRefresh
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -344,6 +344,25 @@ partial class _20261217174634_AddNewsRefresh
                     .HasFilter(" \"Status\" IN ('Queued', 'Running') ");
 
                 b.ToTable("jobs");
+            });
+
+        modelBuilder.Entity("TayOs.Data.JobRequestAlias", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("IdempotencyKey")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)");
+
+                b.Property<Guid>("JobId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("OwnerId", "IdempotencyKey");
+
+                b.HasIndex("JobId");
+
+                b.ToTable("job_request_aliases");
             });
 
         modelBuilder.Entity("TayOs.Data.MailboxAccount", b =>
@@ -697,6 +716,21 @@ partial class _20261217174634_AddNewsRefresh
                     .WithMany()
                     .HasForeignKey("OwnerId", "ConnectionAlias")
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+        modelBuilder.Entity("TayOs.Data.JobRequestAlias", b =>
+            {
+                b.HasOne("TayOs.Data.Job", null)
+                    .WithMany()
+                    .HasForeignKey("JobId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Data.MailboxAccount", b =>
