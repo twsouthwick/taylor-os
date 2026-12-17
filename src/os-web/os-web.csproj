@@ -40,4 +40,8 @@
     <InternalsVisibleTo Include="os-web.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+  </ItemGroup>
+
 </Project>
