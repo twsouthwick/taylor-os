@@ -411,8 +411,11 @@ public sealed class NewsFeedTests
     internal static PublicHttpFetcher FakeFetcher(Func<Uri, HttpResponseMessage> respond) =>
         FakeFetcher((request, _) => Task.FromResult(respond(request.RequestUri!)));
 
-    internal static PublicHttpFetcher FakeFetcher(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) =>
-        new(new HttpClient(new FakeHttpHandler(respond)));
+    internal static PublicHttpFetcher FakeFetcher(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond,
+        bool serveRobots = false, TimeSpan? minimumSpacing = null) =>
+        new(new HttpClient(new FakeHttpHandler((request, ct) => !serveRobots && request.RequestUri!.AbsolutePath == "/robots.txt"
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))
+            : respond(request, ct))), minimumSpacing ?? TimeSpan.Zero);
 
     private static HttpResponseMessage Ok(HttpContent content) => new(HttpStatusCode.OK) { Content = content };
 

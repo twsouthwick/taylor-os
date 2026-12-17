@@ -23,6 +23,90 @@ namespace TayOs.Tests;
 public sealed class NewsRefreshTests
 {
     [Fact]
+    public async Task ConditionalRefreshBackfillsArticlesAndRetainsFullTextOnlyForTheNewestOwnerEntries()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        var other = await CreateOwnerAsync(factory, "other");
+        var subscription = await SeedAsync(factory, owner, "reader");
+        var otherSubscription = await SeedAsync(factory, other, "other", paused: true);
+        var contexts = new OwnerScopedDbContextFactory(factory);
+        var now = DateTimeOffset.UtcNow;
+        const string articleText = "The coastal survey tracked changes in nesting grounds for a third year. Volunteers collected observations from every site in the program.";
+        const string articleLink = "https://article.example/story";
+        var feedUrl = "https://reader.example/feed?synthetic=only";
+
+        await using var db = contexts.CreateDbContext(owner);
+        var feed = await db.NewsSubscriptions.SingleAsync();
+        feed.ValidatorUrl = feedUrl;
+        feed.DocumentHash = "previous-feed";
+        feed.ETag = "\"v1\"";
+        db.NewsEntries.AddRange(Enumerable.Range(0, NewsRefreshJobHandler.RetainedArticlesPerOwner)
+            .Select(index => StoredEntry(owner, subscription, $"old-{index}", now.AddMinutes(-index - 1))));
+        db.NewsEntries.Add(new NewsEntry
+        {
+            OwnerId = owner, SubscriptionId = subscription, Key = "pending", ContentHash = "existing",
+            Title = "Pending article", FeedTitle = "Reader feed", FirstSeenAtUtc = now,
+            Url = articleLink, Excerpt = "Feed teaser"
+        });
+        await db.SaveChangesAsync();
+        await using var otherDb = contexts.CreateDbContext(other);
+        otherDb.NewsEntries.Add(StoredEntry(other, otherSubscription, "other", now.AddYears(-1)));
+        await otherDb.SaveChangesAsync();
+
+        var articleRequests = 0;
+        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        {
+            if (request.RequestUri!.AbsoluteUri == articleLink)
+            {
+                articleRequests++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"<article><h1>Publisher title</h1><p>{articleText}</p></article>",
+                        System.Text.Encoding.UTF8, "text/html")
+                });
+            }
+            Assert.Equal(feedUrl, request.RequestUri.AbsoluteUri);
+            Assert.Equal("\"v1\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
+        });
+        await using var services = JobServices(factory, fetcher).BuildServiceProvider();
+        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            var job = await orchestrator.QueueAsync(owner, Request("backfill"));
+            Assert.Equal(WorkItemStatus.Completed, (await WaitAsync(orchestrator, owner, job.Id, item => item.IsTerminal)).Status);
+            Assert.Equal(1, articleRequests);
+            var pending = await db.NewsEntries.AsNoTracking().SingleAsync(entry => entry.Key == "pending");
+            Assert.Equal(ArticleAvailability.FullArticle, pending.ArticleStatus);
+            Assert.Equal(articleText, pending.ReadArticle().SummaryInput(pending.Excerpt));
+            Assert.Equal("Publisher title", pending.ArticleTitle);
+            Assert.Equal(NewsRefreshJobHandler.RetainedArticlesPerOwner,
+                await db.NewsEntries.CountAsync(entry => entry.ArticleText != null));
+            Assert.Null(await db.NewsEntries.Where(entry => entry.Key == $"old-{NewsRefreshJobHandler.RetainedArticlesPerOwner - 1}")
+                .Select(entry => entry.ArticleText).SingleAsync());
+            Assert.Equal("Previously fetched text", await otherDb.NewsEntries.Select(entry => entry.ArticleText).SingleAsync());
+            var digest = await new NewsSubscriptions(contexts, fetcher).ReadDigestAsync(owner, default);
+            Assert.Equal("Full article", digest[0].StatusLabel);
+            Assert.Equal("Feed teaser", digest[0].Excerpt);
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+
+    private static NewsEntry StoredEntry(Guid owner, Guid subscription, string key, DateTimeOffset firstSeen) => new()
+    {
+        OwnerId = owner, SubscriptionId = subscription, Key = key, ContentHash = "existing",
+        Title = "Stored entry", FeedTitle = "Fixture", FirstSeenAtUtc = firstSeen,
+        ArticleStatus = ArticleAvailability.FullArticle, ArticleText = "Previously fetched text"
+    };
+
+    [Fact]
     public async Task ReplayAndConditionalRefreshKeepStableEntriesPerSubscription()
     {
         await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();

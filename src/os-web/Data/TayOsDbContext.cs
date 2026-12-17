@@ -331,7 +331,15 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(entry => entry.Title).HasMaxLength(256);
             entity.Property(entry => entry.Url).HasMaxLength(2048);
             entity.Property(entry => entry.Excerpt).HasMaxLength(1024);
+            entity.Property(entry => entry.ArticleReason).HasMaxLength(256);
+            entity.Property(entry => entry.ArticleText).HasMaxLength(32768);
+            entity.Property(entry => entry.ArticleTitle).HasMaxLength(256);
+            entity.Property(entry => entry.ArticleAuthor).HasMaxLength(256);
             entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc }).IsDescending(false, true);
+            entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc, entry.SubscriptionId, entry.Key })
+                .IsDescending(false, true, false, false).HasFilter("\"ArticleText\" IS NOT NULL");
+            entity.HasIndex(entry => new { entry.OwnerId, entry.SubscriptionId, entry.FirstSeenAtUtc, entry.Key })
+                .HasFilter("\"ArticleStatus\" IS NULL OR \"ArticleRetryAtUtc\" IS NOT NULL");
             // Removing a subscription must not erase entries already saved in the digest.
             entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(entry => entry.OwnerId).OnDelete(DeleteBehavior.Cascade);
         });
