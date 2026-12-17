@@ -1,0 +1,11 @@
+# Copy to users_database.yml and replace the example user.
+# Generate a password hash with:
+#   docker run --rm docker.io/authelia/authelia:4.39.15 authelia crypto hash generate argon2 --password 'your-password'
+# Paste the value after "Digest: " as `password`. Each user gets their own Taylor OS data.
+users:
+  taylor:
+    disabled: false
+    displayname: 'Taylor'
+    email: 'taylor@example.com'
+    password: '$argon2id$v=19$m=65536,t=3,p=4$REPLACE_WITH_GENERATED_HASH'
+    groups: []

@@ -1,0 +1,18 @@
+# syntax=docker/dockerfile:1
+# Builds the Taylor OS web dashboard (src/os-web). See README.md for running it with Docker and Authelia.
+
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+WORKDIR /src
+COPY global.json nuget.config Directory.Build.props Directory.Build.targets ./
+COPY src/os-web/os-web.csproj src/os-web/
+RUN dotnet restore src/os-web/os-web.csproj
+COPY src/os-web/ src/os-web/
+RUN dotnet publish src/os-web/os-web.csproj --no-restore -c Release -o /app -p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
+WORKDIR /app
+COPY --from=build /app .
+ENV ASPNETCORE_HTTP_PORTS=8080
+EXPOSE 8080
+USER $APP_UID
+ENTRYPOINT ["dotnet", "TayOs.dll"]

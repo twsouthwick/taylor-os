@@ -1,0 +1,7 @@
+{$TAYLOR_HOST} {
+	reverse_proxy taylor-os:8080
+}
+
+{$AUTH_HOST} {
+	reverse_proxy authelia:9091
+}
