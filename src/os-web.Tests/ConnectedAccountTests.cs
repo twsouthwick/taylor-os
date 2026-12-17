@@ -246,7 +246,8 @@ public sealed class ConnectedAccountTests
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.Alice.ToString()));
-        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Outcome, $"removed-{provider}"));
+        var paneContext = new PaneViewContext([], $"removed-{provider}", default, default);
+        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context, paneContext));
         tab.WaitForAssertion(() =>
         {
             Assert.NotNull(tab.Find($"form[action='{connect}']"));

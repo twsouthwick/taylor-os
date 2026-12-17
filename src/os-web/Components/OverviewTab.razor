@@ -1,4 +1,5 @@
 @using TayOs.Models
+@inherits PaneComponent
 
 <section class="tab-section">
     <div class="summary-grid">
@@ -46,7 +47,7 @@
 </section>
 
 @code {
-    [Parameter] public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = [];
+    private IReadOnlyList<WorkItemProgress> WorkItems => Context.WorkItems;
 
     private IReadOnlyList<SummaryCard> SummaryCards { get; set; } = Array.Empty<SummaryCard>();
     private IReadOnlyList<StatusRow> WorkStatusRows { get; set; } = Array.Empty<StatusRow>();

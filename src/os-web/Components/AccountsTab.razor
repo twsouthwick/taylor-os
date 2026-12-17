@@ -1,6 +1,7 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using TayOs.Data
 @using TayOs.Services
+@inherits PaneComponent
 @inject ConnectedAccountSettings Settings
 @inject ConnectedAccountStore Connections
 @inject ILogger<AccountsTab> Logger
@@ -73,7 +74,7 @@
 </section>
 
 @code {
-    [Parameter] public string? Outcome { get; set; }
+    private string? Outcome => Context.AccountsOutcome;
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
     private ConnectedAccountInfo[] _accounts = [];
