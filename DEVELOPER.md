@@ -8,7 +8,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 |---|---|
 | `src/os-web` | The Blazor Server dashboard (`TayOs.dll`). |
 | `src/os-web.Tests` | Integration tests for persistence, jobs and sign-in. See [its README](src/os-web.Tests/README.md). |
-| `src/TayOs.AppHost` | Aspire AppHost. Composes the web app and PostgreSQL for local development. |
+| `src/TayOs.AppHost` | Aspire AppHost. Composes the web app, PostgreSQL and the Redis cache for local development. |
 | `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`. |
 | `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
@@ -19,7 +19,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 - .NET 11 SDK. `global.json` selects `11.0.101` or a newer 11.0 feature band.
 - [Aspire CLI 17.0.2](https://aspire.dev/get-started/install-cli/) for building and running the AppHost
   and running the .NET tests. The CLI bundle supplies the Aspire dashboard and orchestrator.
-- A container runtime for Aspire's PostgreSQL and the Authelia sign-in test.
+- A container runtime for Aspire's PostgreSQL and Redis and the Authelia sign-in test.
 - Node.js, for the extension tests.
 
 ## Run locally
@@ -28,12 +28,14 @@ For installing and running Taylor OS, see [README.md](README.md).
 aspire start
 ```
 
-Aspire starts PostgreSQL, Authelia and the web app and prints the dashboard URL. Open the **HTTPS**
+Aspire starts PostgreSQL, Redis (`cache`), Authelia and the web app and prints the dashboard URL. Open the **HTTPS**
 `os-web` endpoint and sign in as `developer`. Aspire generates the password on first run and saves it
 in the AppHost's .NET user secrets. Find `Parameters:authelia-password` with
 `dotnet user-secrets list --project src/TayOs.AppHost` (this prints other AppHost secrets too).
 Override it with `dotnet user-secrets set "Parameters:authelia-password" "<your-password>" --project src/TayOs.AppHost`
 or the `Parameters__authelia-password` environment variable, then restart Aspire.
+The Redis container is used only by this AppHost; see
+[Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
 
 Both HTTPS endpoints use the ASP.NET Core development certificate. If the browser does not trust
 it, run `dotnet dev-certs https --trust` and restart the browser. Aspire allocates the Authelia
@@ -131,7 +133,7 @@ visibility in the package settings on GitHub.
 
 ### Self-hosting stack
 
-`deploy/compose.yaml` runs Caddy, Authelia 4.39, PostgreSQL 18 and the app. Notes for changing it:
+`deploy/compose.yaml` runs Caddy, Authelia 4.39, PostgreSQL 18, Redis 8 and the app. Notes for changing it:
 
 - Caddy has a network alias for `AUTH_HOST` so the app reaches Authelia's public HTTPS URL inside the
   Docker network, with a certificate it already trusts.
@@ -143,3 +145,6 @@ visibility in the package settings on GitHub.
   plain value into `.env` for the app and the hash into `secrets/`.
 - Pin image versions. Bump the Authelia version in `compose.yaml`, `init-secrets.sh`, the README and
   `src/TayOs.AppHost/Program.cs` together.
+- `init-secrets.sh` writes `secrets/redis-users.acl` from `REDIS_PASSWORD` on every run (only the
+  password's SHA-256 hash). StackExchange.Redis needs the `__Booksleeve_MasterChanged` channel; if
+  you tighten the ACL, keep HSET/HMGET/EXPIRE/UNLINK on `tayos:*` keys working.

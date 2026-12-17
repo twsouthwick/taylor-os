@@ -74,6 +74,8 @@ builder.Services.AddDbContextFactory<TayOsDbContext>(options =>
 builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
 builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddHostedService<DatabaseRetention>();
+// Shared owner-scoped cache (#99). Redis comes from the AppHost's "cache" reference; it is optional.
+var sharedCacheUsesRedis = builder.AddTayOsSharedCache();
 
 builder.Services.AddPaneViews();
 
@@ -81,6 +83,10 @@ var app = builder.Build();
 if (embeddingDiagnostic is not null)
 {
     app.Logger.LogWarning("{EmbeddingDiagnostic}", embeddingDiagnostic);
+}
+if (!sharedCacheUsesRedis)
+{
+    app.Logger.LogInformation("No \"cache\" connection is configured; the shared cache is in-process only.");
 }
 
 // Apply reviewed EF migrations before any service resolves application state.

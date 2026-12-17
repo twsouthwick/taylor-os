@@ -40,6 +40,18 @@ fi
 set_env POSTGRES_PASSWORD "$(random)"
 set_env TAYOS_OIDC_CLIENT_SECRET "$(random)"
 set_env DATA_PROTECTION_CERTIFICATE_PASSWORD "$(random)"
+set_env REDIS_PASSWORD "$(random)"
+
+# Redis ACL for the shared cache: the default user is disabled, and Taylor OS's "tayos" user may only
+# touch tayos:* keys, with no admin or dangerous commands (FLUSHALL, FLUSHDB, CONFIG, KEYS, ...).
+# The file holds only a SHA-256 hash of the password and is rewritten when the password changes.
+redis_hash=$(printf '%s' "$(env_value REDIS_PASSWORD)" | openssl dgst -sha256 -r | cut -d' ' -f1)
+printf '%s\n' \
+  'user default off' \
+  "user tayos on #$redis_hash ~tayos:* resetchannels &__Booksleeve_MasterChanged -@all +@read +@write +@keyspace +@connection +@pubsub -@admin -@dangerous" \
+  > secrets/redis-users.acl
+# Redis runs as a non-root user in its container.
+chmod 644 secrets/redis-users.acl
 
 # Authelia stores only a hash of the OIDC client secret; Taylor OS gets the plain value from .env.
 if [ ! -s secrets/oidc_client_secret_digest ]; then
