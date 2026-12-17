@@ -239,9 +239,17 @@ with an RSA private key. Set `DataProtection__CertificatePassword` from protecte
 the file requires a password. Keep the PFX outside PostgreSQL and out of source control, and give
 each web replica access to the same certificate. Retain the certificate for as long as its
 protected payloads must be readable. With a certificate, the PostgreSQL key ring stores only
-wrapped key material. Development without a configured certificate uses in-memory keys that
-are lost on restart; use a disposable database in that mode, or configure a managed certificate
-to retain readable tokens and cache payloads.
+wrapped key material. Development without a configured certificate uses ASP.NET Core's default
+per-user key ring (on Windows, DPAPI-protected files under `%LOCALAPPDATA%\ASP.NET\DataProtection-Keys`),
+so tokens and cache payloads survive web restarts on the same machine and user account. Those keys
+never go into PostgreSQL. Moving the database to another machine or user without a managed
+certificate makes its protected payloads unreadable.
+
+If a saved payload can't be decrypted (for example after the key ring was replaced), the dashboard
+degrades per item instead of failing: a job shows that its saved result can't be read, an Inbox
+suggestion shows "Explanation unavailable.", and an unreadable Inbox cursor or snippet causes a
+full refresh that replaces it only after the fenced write succeeds. Workers never resume a job
+whose checkpoint can't be read; that job fails instead.
 
 Inbox cursors, message snippets and classification rationales, and durable job results (including
 checkpoints and summaries) are encrypted before being written to PostgreSQL. Their Data
@@ -252,10 +260,13 @@ and backups for the entire database.
 
 **Upgrading an existing web database:** stop older replicas and take an encrypted database
 backup before deploying `ProtectDashboardCacheAndRetainHistory`. Start the new web process
-with its managed certificate configured. While holding the same bootstrap lock as migrations,
-startup encrypts pre-existing owned payloads in place without dropping saved preferences,
-suggestions, job history or Inbox cursors. Startup refuses to serve data if that backfill needs
-a certificate or cannot finish; restart after correcting the configuration. An EF-only schema
+with its Data Protection key ring configured. The migration marks existing payloads and records
+a pending backfill only when such payloads exist. While holding the same bootstrap lock as
+migrations, startup walks each table once in primary-key order and encrypts 256 rows per
+statement, without dropping saved preferences, suggestions, job history or Inbox cursors. It then
+deletes the pending marker, so later startups skip the backfill with a single lookup. An
+interrupted run resumes where it left off on the next start. Startup refuses to serve data until
+the backfill finishes. An EF-only schema
 update does not do the backfill. Restore the pre-upgrade backup to roll back; older binaries
 cannot read the protected format.
 

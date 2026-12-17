@@ -26,6 +26,8 @@ internal sealed class PostgresJobQueue(
 
     internal JobResult? ReadResult(Job job) => cache.ReadJobResult(job);
 
+    internal bool TryReadResult(Job job, out JobResult? result) => cache.TryReadJobResult(job, out result);
+
     public async Task<Job> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);

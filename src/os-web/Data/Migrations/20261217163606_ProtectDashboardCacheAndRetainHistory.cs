@@ -41,8 +41,15 @@ public partial class _20261217163606_ProtectDashboardCacheAndRetainHistory : Mig
             column: "CompletedAt",
             filter: " \"CompletedAt\" IS NOT NULL ");
 
-        // Startup seals these values under the managed key ring before it serves dashboard requests.
+        // Startup seals these values under the managed key ring before it serves dashboard requests, then deletes
+        // the marker. Databases without saved payloads never get one, so their startups do no backfill scans.
         migrationBuilder.Sql("""
+            CREATE TABLE pending_payload_backfills ("Name" character varying(64) PRIMARY KEY);
+            INSERT INTO pending_payload_backfills ("Name")
+            SELECT 'protect-dashboard-cache'
+            WHERE EXISTS (SELECT 1 FROM inbox_messages WHERE "Preview" IS NOT NULL OR "ClassificationRationale" IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM inbox_sync_states WHERE "Cursor" IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM jobs WHERE "Result" IS NOT NULL);
             UPDATE inbox_messages
             SET "Preview" = 'legacy:' || "Preview", "ClassificationRationale" = 'legacy:' || "ClassificationRationale"
             WHERE "Preview" IS NOT NULL OR "ClassificationRationale" IS NOT NULL;

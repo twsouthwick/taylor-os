@@ -167,8 +167,7 @@ internal sealed class EmbedMessagesJobHandler(
             }
             var generated = await GenerateAsync(pending.Select(m =>
             {
-                var preview = m.Preview is null ? "" : cache.ForMailbox(execution.OwnerId, alias, "preview", m.ProviderMessageId)
-                    .Unprotect(m.Preview);
+                var preview = InboxStore.ReadPreview(cache, execution.OwnerId, alias, m.ProviderMessageId, m.Preview);
                 return $"Sender: {InboxReaderHttp.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxReaderHttp.Clean(preview, 240)}";
             }), ct);
             if (generated.Count != pending.Length)

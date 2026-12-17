@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -366,10 +367,18 @@ public sealed class PersistenceMigrationTests
                 CreatedAt = time, UpdatedAt = time, AvailableAt = time, CompletedAt = time
             });
             await before.SaveChangesAsync();
+            // More than one keyset page, with IDs whose order differs between the database locale and collation "C".
+            await before.Database.ExecuteSqlAsync($"""
+                INSERT INTO inbox_messages ("OwnerId", "MailboxAlias", "ProviderMessageId", "Sender", "Subject", "Preview",
+                    "ReceivedAtUtc", "FirstSeenAtUtc", "UpdatedAtUtc", "IsRead", "ContentVersion")
+                SELECT {alice}, {alias}, CASE WHEN n % 2 = 0 THEN 'B-' ELSE 'a-' END || n, 'sender@example.test', 'Bulk',
+                    'bulk preview ' || n, {time}, {time}, {time}, false, 1
+                FROM generate_series(1, 300) AS n
+                """);
         }
 
         var missingKey = await Assert.ThrowsAsync<InvalidOperationException>(() => MigrateAsync(dbFactory));
-        Assert.Contains("DataProtection:CertificatePath", missingKey.Message);
+        Assert.Contains("Data Protection key ring", missingKey.Message);
 
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=Taylor OS synthetic test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -398,17 +407,21 @@ public sealed class PersistenceMigrationTests
             Assert.Contains(key.Descendants(), element => element.Name.LocalName == "encryptedSecret");
             Assert.DoesNotContain(key.Descendants(), element => element.Name.LocalName == "masterKey");
 
-            var storedMessage = await db.InboxMessages.SingleAsync();
+            var storedMessage = await db.InboxMessages.SingleAsync(m => m.ProviderMessageId == messageId);
             Assert.DoesNotContain(preview, storedMessage.Preview);
             Assert.DoesNotContain(rationale, storedMessage.ClassificationRationale);
             Assert.DoesNotContain(cursor, (await db.InboxSyncStates.SingleAsync()).Cursor);
             Assert.DoesNotContain(summary, (await db.Jobs.SingleAsync()).Result);
+            Assert.False(await db.InboxMessages.AnyAsync(m => m.Preview!.StartsWith("legacy:")));
+            Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM pending_payload_backfills").SingleAsync());
 
             var restartedFactory = testDatabase.CreateContextFactory();
             var restartedContexts = new OwnerScopedDbContextFactory(restartedFactory);
             using var second = CreateDataProtectionProvider(restartedFactory, configuration);
-            // Once sealed, a later bootstrap needs no backfill and must leave the ciphertext intact.
+            // A completed backfill is never rescanned, so this deliberately prefixed value is left as written.
+            await db.Database.ExecuteSqlAsync($"""UPDATE inbox_messages SET "Preview" = 'legacy:sentinel' WHERE "ProviderMessageId" = 'a-1'""");
             await MigrateAsync(restartedFactory);
+            Assert.Equal("legacy:sentinel", (await db.InboxMessages.AsNoTracking().SingleAsync(m => m.ProviderMessageId == "a-1")).Preview);
             var cache = second.GetRequiredService<ProtectedCache>();
             Assert.Throws<CryptographicException>(() => cache.ForMailbox(bob, alias, "preview", messageId).Unprotect(storedMessage.Preview!));
             Assert.Throws<CryptographicException>(() => cache.ForMailbox(alice, alias, "preview", "different-message").Unprotect(storedMessage.Preview!));
@@ -420,8 +433,13 @@ public sealed class PersistenceMigrationTests
 
             var inbox = new InboxStore(restartedContexts, TimeProvider.System, cache);
             Assert.Equal(cursor, await inbox.GetCursorAsync(signedInAgain, alias, default));
-            Assert.Equal(preview, Assert.Single(await inbox.ReadMessagesAsync(signedInAgain, alias, 10, default)).Body);
-            var saved = Assert.Single((await inbox.GetOverviewAsync(signedInAgain, default)).Messages);
+            var bodies = (await inbox.ReadMessagesAsync(signedInAgain, alias, 500, default)).ToDictionary(m => m.Id.Split(':', 3)[2], m => m.Body);
+            Assert.Equal(preview, bodies[messageId]);
+            Assert.Equal("bulk preview 299", bodies["a-299"]);
+            Assert.Equal("bulk preview 300", bodies["B-300"]);
+            Assert.Equal("", bodies["a-1"]);
+            Assert.Equal(299, bodies.Count(b => b.Value.StartsWith("bulk preview ", StringComparison.Ordinal)));
+            var saved = Assert.Single((await inbox.GetOverviewAsync(signedInAgain, default)).Messages, m => m.MessageId == messageId);
             Assert.Equal((MailCategory.Reply, MailSuggestion.Keep, rationale), (saved.Attention, saved.Suggestion, saved.Rationale));
             Assert.Empty((await inbox.GetOverviewAsync(bob, default)).Messages);
             Assert.Null(await inbox.GetCursorAsync(bob, alias, default));
@@ -506,6 +524,18 @@ public sealed class PersistenceMigrationTests
         var exception = Assert.Throws<InvalidOperationException>(() =>
             new ServiceCollection().AddPostgresDataProtection(configuration, isDevelopment: false));
         Assert.Contains("DataProtection:CertificatePath", exception.Message);
+    }
+
+    [Fact]
+    public void DevelopmentWithoutCertificateKeepsKeysAcrossRestartsOutsidePostgres()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddPostgresDataProtection(new ConfigurationBuilder().Build(), isDevelopment: true);
+        using var provider = services.BuildServiceProvider();
+        // Resolving the provider does not create or read keys, so this leaves the per-user key ring untouched.
+        Assert.IsNotType<EphemeralDataProtectionProvider>(provider.GetRequiredService<IDataProtectionProvider>());
+        Assert.Null(provider.GetService<IXmlRepository>());
     }
 
     private static ServiceProvider CreateDataProtectionProvider(

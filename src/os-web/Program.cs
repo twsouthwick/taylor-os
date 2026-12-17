@@ -91,9 +91,8 @@ using (var startupScope = app.Services.CreateScope())
     await using var appDb = await dbContextFactory.CreateDbContextAsync();
     var logger = startupScope.ServiceProvider.GetRequiredService<ILoggerFactory>()
         .CreateLogger("TayOs.Database");
-    var managedProtection = string.IsNullOrWhiteSpace(builder.Configuration["DataProtection:CertificatePath"])
-        ? null : startupScope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
-    await EnsureCreatedDatabaseUpgrader.MigrateAsync(appDb, logger, managedProtection: managedProtection);
+    await EnsureCreatedDatabaseUpgrader.MigrateAsync(appDb, logger,
+        managedProtection: startupScope.ServiceProvider.GetRequiredService<IDataProtectionProvider>());
 }
 
 // Configure the HTTP request pipeline.

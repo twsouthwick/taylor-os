@@ -373,6 +373,40 @@ public sealed class InboxSyncTests
     }
 
     [Fact]
+    public async Task UnreadableSavedPayloadsDegradePerMessageAndAFullRefreshReplacesThem()
+    {
+        await using var test = await InboxTest.CreateAsync();
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
+        test.Provider.Deliver(mailbox, Message("a", "First"), Message("b", "Second"));
+        await test.SyncAsync(test.OwnerId, alias);
+        await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.Reply, MailSuggestion.Keep), ("b", MailCategory.Reply, MailSuggestion.Keep));
+        await using var db = await test.Factory.CreateDbContextAsync();
+        // Simulates values the current key ring can no longer decrypt.
+        await db.Database.ExecuteSqlAsync($"""UPDATE inbox_messages SET "ClassificationRationale" = 'not-ciphertext' WHERE "ProviderMessageId" = 'a'""");
+
+        var messages = (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.ToDictionary(m => m.MessageId);
+        Assert.Equal((MailCategory.Reply, InboxStore.UnreadableRationale), (messages["a"].Attention, messages["a"].Rationale));
+        Assert.Equal("Reason.", messages["b"].Rationale);
+
+        await db.Database.ExecuteSqlAsync($"""UPDATE inbox_messages SET "Preview" = 'not-ciphertext' WHERE "ProviderMessageId" = 'b'""");
+        await db.Database.ExecuteSqlAsync($"""UPDATE inbox_sync_states SET "Cursor" = 'not-ciphertext'""");
+        Assert.Null(await test.Inbox.GetCursorAsync(test.OwnerId, alias, default));
+        Assert.Equal("", (await test.Inbox.ReadMessagesAsync(test.OwnerId, alias, 10, default)).Single(m => m.Id.EndsWith(":b", StringComparison.Ordinal)).Body);
+
+        var reads = test.Provider.InboxReads.Count;
+        Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
+        Assert.Null(test.Provider.InboxReads[reads].Cursor);
+        Assert.StartsWith("fake:", await test.Inbox.GetCursorAsync(test.OwnerId, alias, default), StringComparison.Ordinal);
+        var bodies = (await test.Inbox.ReadMessagesAsync(test.OwnerId, alias, 10, default)).ToDictionary(m => m.Id.Split(':', 3)[2], m => m.Body);
+        Assert.Equal("Preview of Second", bodies["b"]);
+        messages = (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.ToDictionary(m => m.MessageId);
+        // The unreadable preview couldn't prove "b" was unchanged, so it awaits a new classification; "a" keeps its own.
+        Assert.Null(messages["b"].Attention);
+        Assert.Equal(MailCategory.Reply, messages["a"].Attention);
+        Assert.Empty(test.Provider.AttemptedWrites);
+    }
+
+    [Fact]
     public async Task AnAccessTokenThatExpiresMidSyncIsRefreshedOnceBeforeRequiringReconnect()
     {
         await using var test = await InboxTest.CreateAsync();
