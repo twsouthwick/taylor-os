@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217180651_AddOutlookCalendarSnapshots")]
-partial class _20261217180651_AddOutlookCalendarSnapshots
+[Migration("20261217181017_AddNewsArticles")]
+partial class _20261217181017_AddNewsArticles
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -71,19 +71,10 @@ partial class _20261217180651_AddOutlookCalendarSnapshots
                     .HasColumnType("character varying(255)")
                     .UseCollation("C");
 
-                b.Property<string>("CalendarSnapshot")
-                    .HasColumnType("jsonb");
-
-                b.Property<DateTimeOffset?>("CalendarSyncedAt")
-                    .HasColumnType("timestamp with time zone");
-
                 b.Property<string>("ConnectionId")
                     .IsRequired()
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
-
-                b.Property<string>("ExcludedCalendarIds")
-                    .HasColumnType("jsonb");
 
                 b.Property<byte[]>("ProtectedTokens")
                     .IsRequired()
@@ -462,6 +453,31 @@ partial class _20261217180651_AddOutlookCalendarSnapshots
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
 
+                b.Property<string>("ArticleAuthor")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset?>("ArticlePublishedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ArticleReason")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset?>("ArticleRetryAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int?>("ArticleStatus")
+                    .HasColumnType("integer");
+
+                b.Property<string>("ArticleText")
+                    .HasMaxLength(32768)
+                    .HasColumnType("character varying(32768)");
+
+                b.Property<string>("ArticleTitle")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
                 b.Property<string>("ContentHash")
                     .IsRequired()
                     .HasMaxLength(64)
@@ -495,6 +511,13 @@ partial class _20261217180651_AddOutlookCalendarSnapshots
 
                 b.HasIndex("OwnerId", "FirstSeenAtUtc")
                     .IsDescending(false, true);
+
+                b.HasIndex("OwnerId", "FirstSeenAtUtc", "SubscriptionId", "Key")
+                    .IsDescending(false, true, false, false)
+                    .HasFilter("\"ArticleText\" IS NOT NULL");
+
+                b.HasIndex("OwnerId", "SubscriptionId", "FirstSeenAtUtc", "Key")
+                    .HasFilter("\"ArticleStatus\" IS NULL OR \"ArticleRetryAtUtc\" IS NOT NULL");
 
                 b.ToTable("news_entries");
             });

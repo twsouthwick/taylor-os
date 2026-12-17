@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217180651_AddOutlookCalendarSnapshots";
+    public override string LastMigrationId => "20261217182717_AddOutlookCalendarSnapshots";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -464,6 +464,31 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
 
+                b.Property<string>("ArticleAuthor")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset?>("ArticlePublishedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ArticleReason")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset?>("ArticleRetryAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int?>("ArticleStatus")
+                    .HasColumnType("integer");
+
+                b.Property<string>("ArticleText")
+                    .HasMaxLength(32768)
+                    .HasColumnType("character varying(32768)");
+
+                b.Property<string>("ArticleTitle")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
                 b.Property<string>("ContentHash")
                     .IsRequired()
                     .HasMaxLength(64)
@@ -497,6 +522,13 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("OwnerId", "FirstSeenAtUtc")
                     .IsDescending(false, true);
+
+                b.HasIndex("OwnerId", "FirstSeenAtUtc", "SubscriptionId", "Key")
+                    .IsDescending(false, true, false, false)
+                    .HasFilter("\"ArticleText\" IS NOT NULL");
+
+                b.HasIndex("OwnerId", "SubscriptionId", "FirstSeenAtUtc", "Key")
+                    .HasFilter("\"ArticleStatus\" IS NULL OR \"ArticleRetryAtUtc\" IS NOT NULL");
 
                 b.ToTable("news_entries");
             });

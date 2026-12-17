@@ -59,9 +59,25 @@ the URL that supplied them, skips unchanged documents by hash, and upserts `news
 GUID or Atom ID within a subscription. RSS items without a GUID can use a valid article link,
 including its fragment, as their identity; items without a stable identity are skipped. A failed source does not replace its
 saved entries, and the digest shows the most recently collected entries even after unsubscribe.
-Excerpts come from feeds only and are stored as plain text: HTML in RSS descriptions and Atom
-`type="html"` content is stripped and decoded before the 1,024-character limit. Refreshing does
-not fetch articles or invoke an AI summarizer.
+Excerpts come from feeds only and are stored as plain text, up to 1,024 characters. Refreshes
+check up to 12 unchecked or changed article links per feed at a time; later refreshes drain
+the backlog even on a 304 and can retry temporary failures after an hour. Only the entry
+link is fetched. The HTML parser does not execute scripts, load resources, or follow
+in-page links. It records the retrieval status and reason,
+including when a publisher gate or an incomplete page left only the feed excerpt.
+
+The shared outbound fetcher checks robots.txt for `TaylorOS` at every destination origin,
+including redirects. It uses four global concurrent operations per process, at least one
+second between requests per origin (or a longer publisher delay), honors publisher backoff,
+and uses a 10-second total deadline, three redirects per fetch, and 1 MiB per response.
+Public crawl rules and rate
+limits are process-wide rather than owner-scoped. Application errors don't include request
+URLs. No cookies or publisher credentials are sent.
+
+At most 100 readable articles, of up to 32,768 characters each, are retained per owner,
+keeping the newest digest entries first. The digest shows the status, reason and feed
+excerpt, not the stored full text. Future summarizers can use the source-neutral article contract to prefer retained
+full text over the excerpt; this refresh does not invoke an AI summarizer.
 
 ## Dashboard sign-in
 
