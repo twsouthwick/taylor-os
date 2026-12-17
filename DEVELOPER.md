@@ -89,8 +89,8 @@ npm run typecheck
 With any container runtime Aspire supports and a trusted developer certificate
 (`dotnet dev-certs https --trust`), the web tests start the AppHost's disposable PostgreSQL,
 Redis, and Authelia through Aspire automatically. No connection string or accounts are required.
-If Aspire reports no available container runtime, container-backed tests are skipped; use
-`--filter 'Category!=Integration'` to run only database-free tests. See
+Without a container runtime the integration tests fail; use `--filter 'Category!=Integration'`
+to run only database-free tests. See
 [the web test README](tests/os-web.Tests/README.md).
 
 Database schema and migration rules are in [src/os-web/Data/README.md](src/os-web/Data/README.md).

@@ -16,8 +16,6 @@ env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
-  # Integration tests fail, rather than skip, when Aspire reports no usable container runtime.
-  TAYOS_REQUIRE_CONTAINER_RUNTIME: true
 
 jobs:
   dotnet:

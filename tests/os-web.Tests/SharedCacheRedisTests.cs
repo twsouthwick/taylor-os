@@ -15,7 +15,7 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class SharedCacheRedisTests
 {
-    [ContainerRuntimeFact]
+    [Fact]
     public async Task TheAppHostCacheStoresPrefixedEncryptedEntries()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -23,8 +23,8 @@ public sealed class SharedCacheRedisTests
         var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(cancellation);
         Assert.Contains(appHost.Resources, resource => resource.Name == SharedCacheRegistration.ConnectionName);
         await using var app = await appHost.BuildAsync(cancellation);
-        await ContainerRuntime.StartAsync(app, cancellation);
-        await ContainerRuntime.WaitForHealthyAsync(app, cancellation, SharedCacheRegistration.ConnectionName);
+        await app.StartAsync(cancellation);
+        await app.ResourceNotifications.WaitForResourceHealthyAsync(SharedCacheRegistration.ConnectionName, cancellation);
 
         // Register the cache exactly as os-web does, with the connection string Aspire injects.
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Testing" });

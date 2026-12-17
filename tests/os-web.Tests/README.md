@@ -22,13 +22,9 @@ dotnet test tests/os-web.Tests/os-web.Tests.csproj
 ```
 
 The tests don't select or probe a runtime themselves. Each integration test starts the AppHost with
-Aspire.Hosting.Testing, and Aspire picks the runtime. A test is reported as skipped only when Aspire
-itself reports that no container runtime is available (its startup dependency check, or a
-`RuntimeUnhealthy` resource state); any other startup failure, unhealthy resource, or timeout
-fails the test. Set `TAYOS_REQUIRE_CONTAINER_RUNTIME=true`, as CI does, to fail instead of skip.
-Use `[ContainerRuntimeFact]` for other tests that start AppHost containers, and start and wait on
-the app with `ContainerRuntime.StartAsync` and `ContainerRuntime.WaitForHealthyAsync`. To select
-only the shared PostgreSQL integration tests, use `--filter 'Database=Postgres'`.
+Aspire.Hosting.Testing, and Aspire picks the runtime. Integration tests always run; if Aspire can't
+start their containers, they fail. To select only the shared PostgreSQL integration tests, use
+`--filter 'Database=Postgres'`.
 
 The shared xUnit collection starts only the `postgres` resource from `TayOs.AppHost` once
 with Aspire.Hosting.Testing. No connection string, external database, or accounts are
@@ -124,8 +120,8 @@ HTTPS setup: Authelia serves Aspire's developer certificate and the web clients 
 `WithDeveloperCertificateTrust`. The test replaces the default user with two synthetic users, and
 `--TaylorOsTestOidc:Enabled=true` adds a second web client to check wrong-issuer rejection.
 No external database, Graph credentials, public DNS, or custom certificates are needed. The test
-configures its own password and OAuth client secret, and its HTTP clients trust only the
-developer certificates Aspire reports. The normal CI test command runs this test too.
+configures its own password and OAuth client secret, and its HTTP clients rely on the same trusted
+developer certificate. The normal CI test command runs this test too.
 
 The test exercises the actual Authelia authorization-code flow, stable issuer/subject mapping,
 same-email owner isolation, rejection of wrong-issuer and wrong-audience tokens, and guessed

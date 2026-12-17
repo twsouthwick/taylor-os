@@ -28,7 +28,7 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class AutheliaSignInTests(ITestOutputHelper output)
 {
-    [ContainerRuntimeFact]
+    [Fact]
     public async Task AspireOidcSignInIsolatesUsersAndRejectsAnUntrustedTenant()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -51,11 +51,11 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         });
         Assert.Contains(builder.Resources, resource => resource.Name == "authelia");
         await using var app = await builder.BuildAsync(cancellation);
-        fixture.TrustAspireDeveloperCertificates(app.Services);
-        await ContainerRuntime.StartAsync(app, cancellation);
+        await app.StartAsync(cancellation);
         try
         {
-            await ContainerRuntime.WaitForHealthyAsync(app, cancellation, "os-web", "os-web-wrong-issuer");
+            await app.ResourceNotifications.WaitForResourceHealthyAsync("os-web", cancellation);
+            await app.ResourceNotifications.WaitForResourceHealthyAsync("os-web-wrong-issuer", cancellation);
         }
         catch (DistributedApplicationException)
         {
@@ -77,7 +77,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         var web = app.GetEndpoint("os-web", "https");
         var wrongIssuer = app.GetEndpoint("os-web-wrong-issuer", "https");
         var issuer = new UriBuilder(app.GetEndpoint("authelia", "https")) { Host = "127.0.0.1" }.Uri;
-        using var anonymous = fixture.CreateClient(new CookieContainer());
+        using var anonymous = AutheliaFixture.CreateClient(new CookieContainer());
         var discovery = await WaitForDiscoveryAsync(anonymous, issuer, cancellation);
         Assert.Equal(issuer.GetLeftPart(UriPartial.Authority), discovery.Issuer);
         using (var dashboard = await anonymous.GetAsync(web, cancellation))
@@ -92,7 +92,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         }
 
         var aliceCookies = new CookieContainer();
-        using var alice = fixture.CreateClient(aliceCookies);
+        using var alice = AutheliaFixture.CreateClient(aliceCookies);
         using var aliceCallback = await SignInAsync(alice, web, fixture, "alice", cancellation);
         Assert.Equal(HttpStatusCode.Redirect, aliceCallback.StatusCode);
         var cookie = Assert.Single(aliceCookies.GetCookies(web).Cast<Cookie>(), item => item.Name == "__Host-TaylorOs");
@@ -113,13 +113,13 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         });
         await db.SaveChangesAsync(cancellation);
 
-        using var repeat = fixture.CreateClient(new CookieContainer());
+        using var repeat = AutheliaFixture.CreateClient(new CookieContainer());
         using var repeatCallback = await SignInAsync(repeat, web, fixture, "alice", cancellation);
         Assert.Equal(HttpStatusCode.Redirect, repeatCallback.StatusCode);
         Assert.Equal(aliceUser.OwnerId, (await users.SingleAsync(cancellation)).OwnerId);
 
         var bobCookies = new CookieContainer();
-        using var bob = fixture.CreateClient(bobCookies);
+        using var bob = AutheliaFixture.CreateClient(bobCookies);
         using var bobCallback = await SignInAsync(bob, web, fixture, "bob", cancellation);
         Assert.Equal(HttpStatusCode.Redirect, bobCallback.StatusCode);
         var bobUser = await users.SingleAsync(user => user.OwnerId != aliceUser.OwnerId, cancellation);
@@ -132,7 +132,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
             Assert.Empty(await bobDb.MailboxAccounts.ToListAsync(cancellation));
         }
 
-        using var rejected = fixture.CreateClient(new CookieContainer());
+        using var rejected = AutheliaFixture.CreateClient(new CookieContainer());
         using var rejectedCallback = await SignInAsync(rejected, wrongIssuer, fixture, "alice", cancellation);
         Assert.Equal(HttpStatusCode.Forbidden, rejectedCallback.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await rejected.GetAsync(wrongIssuer, cancellation)).StatusCode);
@@ -156,7 +156,6 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         var sibling = new UriBuilder(web) { Port = web.Port == 1 ? 2 : 1, Path = "" }.Uri.GetLeftPart(UriPartial.Authority);
         var socket = new ClientWebSocket();
         socket.Options.Cookies = aliceCookies;
-        socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, errors) => fixture.ValidateCertificate(certificate, errors);
         socket.Options.SetRequestHeader("Origin", sibling);
         socket.Options.CollectHttpResponseDetails = true;
         using (socket)
@@ -277,7 +276,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         using var bobSocket = await OpenCircuitSocketAsync(fixture, protocol, web, bob, cancellation);
         Assert.False(await InvokeCircuitAsync<bool>(bobSocket, protocol, "ConnectCircuit", [circuitId], cancellation));
         Assert.False(await InvokeCircuitAsync<bool>(bobSocket, protocol, "ConnectCircuit", [Guid.NewGuid().ToString()], cancellation));
-        using var bobClient = fixture.CreateClient(bob);
+        using var bobClient = AutheliaFixture.CreateClient(bob);
         using var disconnect = await bobClient.PostAsync(new Uri(web, "/_blazor/disconnect"),
             new FormUrlEncodedContent([new("circuitId", circuitId)]), cancellation);
         Assert.Equal(HttpStatusCode.NotFound, disconnect.StatusCode);
@@ -350,7 +349,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         await WaitForCloseAsync(otherTab, cancellation);
 
         // Replaying the pre-sign-out cookie gets nothing: no dashboard, no hub, no reconnect.
-        using var replay = fixture.CreateClient(stolen);
+        using var replay = AutheliaFixture.CreateClient(stolen);
         using (var dashboard = await replay.GetAsync(web, cancellation))
         {
             Assert.Equal(HttpStatusCode.Redirect, dashboard.StatusCode);
@@ -412,7 +411,6 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
     {
         var socket = new ClientWebSocket();
         socket.Options.Cookies = cookies;
-        socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, errors) => fixture.ValidateCertificate(certificate, errors);
         if (origin is not null)
         {
             socket.Options.SetRequestHeader("Origin", origin);
