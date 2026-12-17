@@ -42,7 +42,73 @@ public sealed class NewsArticleTests
     }
 
     [Theory]
+    [InlineData("<form hidden><input type=password></form>")]
+    [InlineData("<div aria-hidden=true><div role=dialog>Sign in to read<input type=password></div></div>")]
+    [InlineData("<dialog>Sign in to read<form><input type=password></form></dialog>")]
+    [InlineData("<div style='display: none !important'><form><input type=password></form></div>")]
+    [InlineData("<aside><form>Sign in to comment<input type=password></form></aside>")]
+    [InlineData("<div role=dialog aria-modal=true>Sign in to save this story<form><input type=password></form></div>")]
+    [InlineData("<div role=dialog aria-modal=true>Sign in to read the comments<form><input type=password></form></div>")]
+    public async Task HiddenOrOptionalLoginUiDoesNotBlockAReadableArticle(string optionalLogin)
+    {
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"{optionalLogin}<article><p>{Body}</p></article>"));
+
+        var result = await ArticleReader.ReadAsync(fetcher, Url, Lead, default);
+
+        Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
+        Assert.Equal(Body, result.SummaryInput(Lead));
+    }
+
+    [Fact]
+    public async Task ExtractsTextWhenTheArticleBodyIsItselfAParagraph()
+    {
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"<p itemprop='articleBody'>{Body}</p>"));
+
+        var result = await ArticleReader.ReadAsync(fetcher, Url, Lead, default);
+
+        Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
+        Assert.Equal(Body, result.SummaryInput(Lead));
+    }
+
+    [Fact]
+    public async Task KeepsDirectContainerProseAndNestedBlocksInOrderWithoutDuplicates()
+    {
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"""
+            <div itemprop="articleBody"><p>{Lead}</p>
+            <div>The coast has <a href="/not-the-entry">changed</a> considerably.<p>Several more sites are open this season.</p>Counts will continue next year.</div>
+            <section>No impact on surrounding areas was reported.</section></div>
+            """));
+
+        var result = await ArticleReader.ReadAsync(fetcher, Url, "Coastal survey update", default);
+
+        Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
+        Assert.Equal($"{Lead}\n\nThe coast has changed considerably.\n\nSeveral more sites are open this season."
+            + "\n\nCounts will continue next year.\n\nNo impact on surrounding areas was reported.",
+            result.SummaryInput(null));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<!-- </div> -->")]
+    [InlineData("<script>const closingTag = '</div>';</script>")]
+    [InlineData("<span title='</div>'></span>")]
+    [InlineData("<template></div></template>")]
+    public async Task NestedClosingTagsAndMarkupTextDoNotCompleteATruncatedArticleBody(string fakeClose)
+    {
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(
+            $"<div itemprop='articleBody'><div><p>{Body}</p></div>{fakeClose}<p>Reporting from the coast"));
+
+        var result = await ArticleReader.ReadAsync(fetcher, Url, Lead, default);
+
+        Assert.Equal(ArticleAvailability.FeedExcerptOnly, result.Availability);
+        Assert.Contains("incomplete", result.Reason);
+        Assert.Equal(Lead, result.SummaryInput(Lead));
+    }
+
+    [Theory]
     [InlineData("<title>Sign in to read</title><form><input type=password></form>", true)]
+    [InlineData("<title>Sign in</title><form><input type=password></form>", true)]
+    [InlineData("<div role=dialog aria-modal=true>Sign in to read the full article</div>", true)]
     [InlineData("<title>Accept cookies</title><main><p>before you continue</p></main>", false)]
     [InlineData("<title>Just a moment</title><form id=challenge-form></form>", false)]
     [InlineData("<article><p>" + Body + " Continue reading...</p></article>", false)]

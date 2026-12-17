@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using AngleSharp.Dom;
+using AngleSharp.Html;
 using AngleSharp.Html.Parser;
+using AngleSharp.Text;
 
 namespace TayOs.Services.News;
 
@@ -9,7 +11,8 @@ internal static class ArticleReader
 {
     internal const int MaxTextLength = 32_768;
     private const string Noise =
-        "script,style,noscript,template,svg,iframe,nav,aside,footer,form,dialog,[role=dialog],[aria-hidden=true],[hidden]";
+        "script,style,noscript,template,svg,iframe,nav,aside,footer,form,dialog,[role=dialog],[aria-modal=true]";
+    private const string Hidden = "[hidden],[aria-hidden=true i],[inert],dialog:not([open]),template,[style]";
 
     internal static async Task<SourceArticle> ReadAsync(PublicHttpFetcher fetcher, string? url, string? excerpt,
         CancellationToken ct)
@@ -53,27 +56,37 @@ internal static class ArticleReader
         var parser = new HtmlParser(new HtmlParserOptions { IsScripting = false, IsKeepingSourceReferences = true });
         var html = Decode(response.Body, response.Charset);
         using var document = await parser.ParseDocumentAsync(html, ct);
-        var headings = $"{document.Title} {document.QuerySelector("h1")?.TextContent}".ToLowerInvariant();
+        foreach (var element in document.QuerySelectorAll(Hidden).Where(HidesContent).ToArray())
+        {
+            element.Remove();
+        }
+        var heading = document.QuerySelectorAll("h1").FirstOrDefault(element =>
+            !element.Ancestors().OfType<IElement>().Any(parent => parent.Matches("form,dialog,[role=dialog],[aria-modal=true],nav,aside")));
+        var headings = $"{document.Title} {heading?.TextContent}".ToLowerInvariant();
         if (response.FinalUrl.Segments.Any(segment => segment.Trim('/').ToLowerInvariant() is
                 "login" or "log-in" or "signin" or "sign-in" or "authenticate" or "oauth" or "sso")
-            || document.QuerySelector("input[type=password]") is not null
-            || ContainsAny(headings, "sign in to", "log in to", "login required", "subscribe to continue", "subscriber-only")
-            || document.QuerySelector("[itemprop=isAccessibleForFree][content=false], [data-paywall=true]") is not null)
+            || IsBlockingLoginPrompt(Clean(document.Title).ToLowerInvariant())
+            || IsBlockingLoginPrompt(Clean(heading?.TextContent).ToLowerInvariant())
+            || ContainsAny(headings, "subscriber-only")
+            || document.QuerySelector("[itemprop=isAccessibleForFree][content=false]") is not null
+            || document.QuerySelector("[data-paywall=true]") is not null)
         {
             return SignIn();
         }
 
-        var gate = string.Join(' ', document.QuerySelectorAll(
-                "dialog,[role=dialog],[aria-modal=true],#challenge-form,#cf-challenge-running,[data-testid=paywall]")
-            .Where(element => !element.HasAttribute("hidden") && element.GetAttribute("aria-hidden") != "true")
-            .Select(element => element.TextContent)).ToLowerInvariant();
-        if (ContainsAny(gate, "sign in", "log in", "subscribe to read"))
+        var gates = document.QuerySelectorAll(
+            "dialog,[role=dialog],[aria-modal=true],#challenge-form,#cf-challenge-running,[data-testid=paywall]");
+        if (gates.Any(element => IsBlockingLoginPrompt(Clean(element.TextContent).ToLowerInvariant())))
         {
             return SignIn();
         }
+        var loginPage = document.QuerySelector("input[type=password i]") is not null
+            && (IsLoginHeading(document.Title) || IsLoginHeading(heading?.TextContent));
+        var gate = string.Join(' ', gates.Select(element => element.TextContent)).ToLowerInvariant();
         if (ContainsAny($"{headings} {gate}", "accept cookies", "cookie consent", "before you continue", "just a moment",
                 "verify you are human", "checking your browser", "access denied", "enable javascript")
-            || document.QuerySelector("meta[http-equiv=refresh i],#challenge-form,#cf-challenge-running") is not null)
+            || document.QuerySelector("meta[http-equiv=refresh i]") is not null
+            || gates.Any(element => element.Matches("#challenge-form,#cf-challenge-running")))
         {
             return Fallback(hasExcerpt, "A cookie wall or interstitial prevented reading the article.");
         }
@@ -87,7 +100,7 @@ internal static class ArticleReader
             ?? document.QuerySelector("main,[role=main]");
         if (main is null)
         {
-            return Fallback(hasExcerpt, "No readable main article was found.");
+            return loginPage ? SignIn() : Fallback(hasExcerpt, "No readable main article was found.");
         }
 
         var title = Clean(Meta(document, "property", "og:title") ?? main.QuerySelector("h1")?.TextContent ?? document.Title);
@@ -98,14 +111,13 @@ internal static class ArticleReader
         var date = DateTimeOffset.TryParse(published, CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) ? parsed : (DateTimeOffset?)null;
 
-        var text = ReadBlocks(main);
-        if (text is null || !HasClosingTag(html, main))
+        var text = ReadBlocks(main, ct);
+        if (text is null || !HasClosingTag(html, main, ct))
         {
             return Fallback(hasExcerpt, "The article text appears incomplete or exceeds the storage limit.");
         }
         var tail = text.AsSpan(Math.Max(0, text.Length - 300)).ToString().ToLowerInvariant();
-        if (ContainsAny(tail, "sign in to read", "log in to read", "subscribe to read", "subscribe to continue",
-            "already a subscriber"))
+        if (IsBlockingLoginPrompt(tail))
         {
             return SignIn();
         }
@@ -117,6 +129,10 @@ internal static class ArticleReader
         }
         if (text.Length < 120 || Clean(excerpt).StartsWith(Clean(text), StringComparison.OrdinalIgnoreCase))
         {
+            if (loginPage)
+            {
+                return SignIn();
+            }
             return Fallback(hasExcerpt, "No complete readable article beyond the feed excerpt was found.");
         }
 
@@ -124,56 +140,135 @@ internal static class ArticleReader
             new ReadableArticle(Limit(title), text, author.Length == 0 ? null : Limit(author), date));
     }
 
-    private static string? ReadBlocks(IElement root)
+    private static bool HidesContent(IElement element) =>
+        element.Matches("[hidden],[aria-hidden=true i],[inert],dialog:not([open]),template")
+        || (element.GetAttribute("style") ?? "").Split(';').Any(declaration =>
+        {
+            var property = declaration.Split(':', 2, StringSplitOptions.TrimEntries);
+            return property.Length == 2 && (property[0].ToLowerInvariant(), property[1].Split('!')[0].Trim().ToLowerInvariant())
+                is ("display", "none") or ("visibility", "hidden" or "collapse");
+        });
+
+    private static bool IsLoginHeading(string? text) =>
+        Clean(text).ToLowerInvariant() is "log in" or "login" or "sign in" or "signin";
+
+    private static bool IsBlockingLoginPrompt(string text) => ContainsAny(text,
+        "sign in to continue", "log in to continue", "subscribe to continue", "login required", "sign in required",
+        "sign in to read this article", "log in to read this article", "subscribe to read this article",
+        "sign in to read the full article", "log in to read the full article", "subscribe to read the full article")
+        || text.Trim() is "sign in to read" or "log in to read" or "subscribe to read";
+
+    private static string? ReadBlocks(IElement root, CancellationToken ct)
     {
         var text = new StringBuilder();
-        var elements = new Stack<IElement>();
-        PushChildren(root);
-        while (elements.TryPop(out var element))
+        var block = new StringBuilder();
+        var hasProse = false;
+        var nodes = new Stack<(INode? Node, bool InLink)>();
+        nodes.Push((root, false));
+        while (nodes.TryPop(out var item))
         {
-            if (element.LocalName is "p" or "h2" or "h3" or "li" or "blockquote" or "pre")
+            ct.ThrowIfCancellationRequested();
+            var (node, inLink) = item;
+            if (node is IText part)
             {
-                var block = Clean(element.TextContent);
-                if (block.Length == 0)
-                {
-                    continue;
-                }
-                if (text.Length != 0)
-                {
-                    text.Append("\n\n");
-                }
-                if (text.Length + block.Length > MaxTextLength)
-                {
-                    return null;
-                }
-                text.Append(block);
+                block.Append(part.Data);
+                hasProse |= !inLink && !string.IsNullOrWhiteSpace(part.Data);
             }
-            else
+            else if (node is IElement element && element.LocalName != "h1")
             {
-                PushChildren(element);
+                if (element.LocalName is "article" or "main" or "div" or "section" or "p" or "h2" or "h3"
+                    or "h4" or "h5" or "h6" or "li" or "blockquote" or "pre" or "br" or "figcaption")
+                {
+                    if (!Flush())
+                    {
+                        return null;
+                    }
+                    nodes.Push((null, false));
+                }
+                for (var child = element.LastChild; child is not null; child = child.PreviousSibling)
+                {
+                    nodes.Push((child, inLink || element.LocalName == "a"));
+                }
+            }
+            else if (node is null && !Flush())
+            {
+                return null;
             }
         }
-        return text.ToString();
+        return Flush() ? text.ToString() : null;
 
-        void PushChildren(IElement parent)
+        bool Flush()
         {
-            for (var child = parent.LastElementChild; child is not null; child = child.PreviousElementSibling)
+            // Omit link-only blocks such as related-story links, but keep links embedded in prose.
+            var content = hasProse ? Clean(block.ToString()) : "";
+            hasProse = false;
+            block.Clear();
+            if (content.Length == 0)
             {
-                elements.Push(child);
+                return true;
             }
+            if (text.Length != 0)
+            {
+                text.Append("\n\n");
+            }
+            if (text.Length + content.Length > MaxTextLength)
+            {
+                return false;
+            }
+            text.Append(content);
+            return true;
         }
     }
 
-    private static bool HasClosingTag(string html, IElement element)
+    private static bool HasClosingTag(string html, IElement element, CancellationToken ct)
     {
-        var remaining = html.AsSpan(element.SourceReference?.Position.Index ?? 0);
-        var tag = $"</{element.LocalName}";
-        while (remaining.IndexOf(tag, StringComparison.OrdinalIgnoreCase) is var index and >= 0)
+        if (element.SourceReference?.Position.Index is not int start || start < 0 || start >= html.Length)
         {
-            remaining = remaining[(index + tag.Length)..];
-            if (remaining.TrimStart().StartsWith(">"))
+            return false;
+        }
+
+        using var source = new TextSource(html[start..]);
+        var tokenizer = new HtmlTokenizer(source, HtmlEntityProvider.ResolverExtended);
+        if (!tokenizer.Get().IsStartTag(element.LocalName))
+        {
+            return false;
+        }
+
+        // Count only actual tags after this opening tag; comments, raw text and inert templates cannot close it.
+        var depth = 1;
+        var templateDepth = 0;
+        while (tokenizer.Get() is { Type: not HtmlTokenType.EndOfFile } token)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (token.Type == HtmlTokenType.StartTag)
             {
-                return true;
+                if (token.Name == "template")
+                {
+                    templateDepth++;
+                }
+                else if (templateDepth == 0 && token.Name == element.LocalName)
+                {
+                    depth++;
+                }
+                tokenizer.State = token.Name switch
+                {
+                    "script" => HtmlParseMode.Script,
+                    "style" or "iframe" or "xmp" or "noembed" or "noframes" => HtmlParseMode.Rawtext,
+                    "textarea" or "title" => HtmlParseMode.RCData,
+                    "plaintext" => HtmlParseMode.Plaintext,
+                    _ => HtmlParseMode.PCData
+                };
+            }
+            else if (token.Type == HtmlTokenType.EndTag)
+            {
+                if (token.Name == "template" && templateDepth > 0)
+                {
+                    templateDepth--;
+                }
+                else if (templateDepth == 0 && token.Name == element.LocalName && --depth == 0)
+                {
+                    return true;
+                }
             }
         }
         return false;
