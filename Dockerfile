@@ -5,8 +5,10 @@ FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY global.json nuget.config Directory.Build.props Directory.Build.targets ./
 COPY src/os-web/os-web.csproj src/os-web/
+COPY src/TayOs.Core/TayOs.Core.csproj src/TayOs.Core/
 RUN dotnet restore src/os-web/os-web.csproj
 COPY src/os-web/ src/os-web/
+COPY src/TayOs.Core/ src/TayOs.Core/
 RUN dotnet publish src/os-web/os-web.csproj --no-restore -c Release -o /app -p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0
