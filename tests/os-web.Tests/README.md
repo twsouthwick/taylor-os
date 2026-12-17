@@ -73,13 +73,14 @@ Tests must not contact real providers or use real accounts.
   `CopilotAgentFactory`, whose default GitHub authorization provider is unconfigured, so it throws
   `GitHubAuthorizationRequiredException` before any runtime starts. Register fakes before calling
   either; earlier registrations take precedence.
-- **Graph and Google:** `ConnectedAccountTests` inject `FakeEmailProvider` through the same keyed
+- **Graph and Google:** `Unit/ConnectedAccountOAuthTests` and `ConnectedAccountFlowTests` inject `FakeEmailProvider` through the same keyed
   DI interface as the hosted providers. The fake seeds synthetic mailboxes and messages per owner
   and account, simulates connection failures, and records write attempts. `InboxSyncTests` use
   its deterministic Inbox change log (paging, cursor expiry and mid-sync failures) to drive real
-  `SyncInbox` jobs. OAuth tests use a
-  loopback web host and disposable PostgreSQL, with no mailbox access or provider credentials.
-  The fake is not registered by the web app or AppHost.
+  `SyncInbox` jobs. The OAuth unit tests use TestServer with a substitute store; the single hosted
+  connected-account flow uses loopback HTTP and disposable PostgreSQL from the Aspire fixture.
+  Connection and preview persistence, including the reconnect lock race, are covered in
+  `TayOs.Data.IntegrationTests`. The fake is not registered by the production web app or AppHost.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 - **Cache:** `SharedCacheTests` use `Fakes/InMemoryDistributedCache` as the Redis layer (HybridCache
   ignores `MemoryDistributedCache`), so no Redis is needed. `SharedCacheRedisTests` checks the
