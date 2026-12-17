@@ -255,6 +255,45 @@ evaluation API (`GHCP001`); the suppression is scoped to that one line in `Copil
 Exception mapping relies on the SDK's `session.error` categories and hasn't been validated
 against the live service yet; that happens with real test accounts in #56.
 
+## Shared cache
+
+`ISharedCache` (`Services/SharedCache.cs`) caches content Taylor OS can fetch again from its source
+([#99](https://github.com/twsouthwick/taylor-os/issues/99)). It wraps `HybridCache`; when the AppHost's
+`cache` reference supplies `ConnectionStrings:cache`, Aspire's Redis `IDistributedCache` is the
+second level with `RedisCacheOptions.InstanceName` set to `tayos:{environment}:` (the lowercased
+host environment name). Without that connection string the cache is in-process only. Features never
+write Redis or raw string keys directly.
+
+- **Features.** `CacheFeature` is a closed list (`mail-body`, `agenda`, `article`). Each has a format
+  version, a maximum time to live and the scopes it allows. Add a feature there, and bump its format
+  version when the cached shape changes so old entries become unreachable.
+- **Keys.** `tayos:{env}:v{format}:{feature}:{scope}:{ownerId}:{connectionId}:g{generation}:{sha256(identifier)}`.
+  Every key needs a `CacheScope`: `Public`, `Owner(ownerId)`, or `Connection`/`Credential(ownerId, id, generation)`.
+  `default(CacheScope)` is rejected. Identifiers (URLs, message IDs, addresses) are SHA-256 hashed;
+  connection and credential IDs must be 1-64 ASCII letters, digits, `-` or `_`.
+- **Generations.** `connection_cache_generations` holds a durable counter for each owner's connection.
+  Reconnecting, a rejected or revoked grant (Inbox sync ending in Reconnect) and disconnecting all
+  increment it, so earlier entries become unreachable without scanning Redis; their TTLs remove them.
+  The counter is kept apart from the connection, so a disconnect's bump survives the deletion. After a
+  disconnect, `ConnectedAccountStore.GetCacheScopeAsync` returns null and nothing can be cached for
+  the connection. Get the scope from that method; background jobs pass the owner ID from the job,
+  never a `ClaimsPrincipal`.
+- **Encryption.** Non-public values are JSON serialized and protected with
+  `CreateProtector("TaylorOS.Cache.v1", feature, ownerId.ToString("N"), connectionOrCredentialId)` from the
+  same key ring as connected-account tokens. A value that fails to decrypt (another owner, feature or
+  connection, tampering, or an old shape) is a miss: the entry is replaced from the source. Public
+  values (unauthenticated article pages only) are not encrypted.
+- **Lifetime and concurrency.** Every entry expires; a caller may shorten the feature's TTL but not
+  extend it. Concurrent requests for the same key in one process run the fetch once.
+- **Failure.** Redis errors are logged and treated as misses or skipped writes, then Redis is skipped
+  for 30 seconds. Features must stay correct with an empty cache.
+- **Never cache** credentials, cookies, authorization headers, `Set-Cookie` values or tokens, and
+  never use the cache instead of PostgreSQL for jobs, sync cursors, classifications, embeddings,
+  pending mailbox operations, tokens or Data Protection keys.
+
+The calendar agenda (#64) and full email bodies (#72) are the first planned uses; neither is wired yet.
+Hosting guidance (ACL, memory and eviction) is in the [README](../../../README.md#cache-redis).
+
 ## Data Protection keys
 
 Outside Development, startup requires `DataProtection:CertificatePath` (environment variable

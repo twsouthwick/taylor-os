@@ -77,6 +77,7 @@ internal sealed class ConnectedAccountStore(
         {
             account.Revision = Guid.NewGuid();
             account.ProtectedTokens = ciphertext;
+            await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
             account.Mailbox.DisplayName = profile.DisplayName;
 
             // Confirmation and retry share this owner lock with the job queue. Old previews
@@ -111,6 +112,8 @@ internal sealed class ConnectedAccountStore(
             return null;
         }
 
+        // The generation outlives the connection, so entries cached for it stay unreachable.
+        await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
         db.MailboxAccounts.Remove(account.Mailbox);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -120,6 +123,38 @@ internal sealed class ConnectedAccountStore(
 
     internal IDataProtector TokenProtector(Guid ownerId, string provider, string providerAccountId) =>
         protection.CreateProtector("TaylorOS.ConnectedAccountTokens.v1", ownerId.ToString("N"), provider, providerAccountId);
+
+    /// <summary>
+    /// The shared-cache scope for one owner's connection at its current generation, or null when the
+    /// connection no longer exists (disconnected), so nothing can be cached for it.
+    /// </summary>
+    public async Task<CacheScope?> GetCacheScopeAsync(Guid ownerId, string connectionId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        if (!await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == connectionId, ct))
+        {
+            return null;
+        }
+        var generation = await db.ConnectionCacheGenerations.Where(g => g.ConnectionId == connectionId)
+            .Select(g => (long?)g.Generation).SingleOrDefaultAsync(ct);
+        return CacheScope.Connection(ownerId, connectionId, generation ?? 0);
+    }
+
+    /// <summary>Makes the connection's cached entries unreachable, for example after its credentials were revoked.</summary>
+    public async Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await BumpCacheGenerationAsync(db, ownerId, connectionId, ct);
+    }
+
+    // An atomic upsert, so concurrent bumps never lose an increment. It joins the caller's transaction, if any.
+    private static Task<int> BumpCacheGenerationAsync(TayOsDbContext db, Guid ownerId, string connectionId, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"""
+            INSERT INTO connection_cache_generations ("OwnerId", "ConnectionId", "Generation")
+            VALUES ({ownerId}, {connectionId}, 1)
+            ON CONFLICT ("OwnerId", "ConnectionId")
+            DO UPDATE SET "Generation" = connection_cache_generations."Generation" + 1
+            """, ct);
 
     /// <summary>Reads the delegated grant for one owner's connection, or null when it is missing or unreadable.</summary>
     public async Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct)

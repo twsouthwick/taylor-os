@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217173706_AddOutlookCalendarSnapshots";
+    public override string LastMigrationId => "20261217174718_AddOutlookCalendarSnapshots";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -100,6 +100,23 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("connected_accounts");
+            });
+
+        modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ConnectionId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<long>("Generation")
+                    .HasColumnType("bigint");
+
+                b.HasKey("OwnerId", "ConnectionId");
+
+                b.ToTable("connection_cache_generations");
             });
 
         modelBuilder.Entity("TayOs.Data.DataProtectionKeyRecord", b =>
@@ -571,6 +588,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Mailbox");
+            });
+
+        modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>

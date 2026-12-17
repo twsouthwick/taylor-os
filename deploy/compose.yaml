@@ -55,6 +55,28 @@ services:
       timeout: 5s
       retries: 10
 
+  # Shared cache for content Taylor OS can fetch again (#99). Cache only: no persistence, every entry
+  # has a TTL, and least-recently-used entries are evicted at the memory limit. Taylor OS signs in as the
+  # "tayos" ACL user, limited to tayos:* keys without admin or dangerous commands; the default user is off.
+  redis:
+    image: docker.io/library/redis:8
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --aclfile
+      - /secrets/redis-users.acl
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-256mb}
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    mem_limit: ${REDIS_MEM_LIMIT:-384m}
+    volumes:
+      - ./secrets/redis-users.acl:/secrets/redis-users.acl:ro
+
   taylor-os:
     image: ${TAYLOR_OS_IMAGE:-ghcr.io/twsouthwick/taylor-os:latest}
     restart: unless-stopped
@@ -63,12 +85,16 @@ services:
         condition: service_healthy
       authelia:
         condition: service_started
+      # The cache is optional; Taylor OS fetches from the source again while it is unavailable.
+      redis:
+        condition: service_started
     environment:
       AllowedHosts: ${TAYLOR_HOST}
       # Trust X-Forwarded-Proto from Caddy so sign-in redirects use https. The app port is not
       # published, so only containers on this network can reach it.
       ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
       ConnectionStrings__taylordb: Host=postgres;Database=taylordb;Username=taylor;Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__cache: redis:6379,user=tayos,password=${REDIS_PASSWORD:?Run ./init-secrets.sh first},abortConnect=false
       DataProtection__CertificatePath: /secrets/dataprotection.pfx
       DataProtection__CertificatePassword: ${DATA_PROTECTION_CERTIFICATE_PASSWORD:?Run ./init-secrets.sh first}
       TAYOS_OIDC_AUTHORITY: https://${AUTH_HOST}

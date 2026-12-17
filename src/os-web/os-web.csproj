@@ -23,6 +23,9 @@
     <!-- Copilot-backed AIAgent (copilotClient.AsAIAgent). Pinned exactly; both are stable releases (#79). -->
     <PackageReference Include="Microsoft.Agents.AI.GitHub.Copilot" Version="[1.28.0]" />
     <PackageReference Include="GitHub.Copilot.SDK" Version="[1.0.34]" />
+    <!-- Shared owner-scoped cache (#99): HybridCache with Aspire's Redis distributed cache as L2. -->
+    <PackageReference Include="Aspire.StackExchange.Redis.DistributedCaching" Version="17.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="11.1.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
     <PackageReference Include="Pgvector.EntityFrameworkCore" Version="0.3.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />

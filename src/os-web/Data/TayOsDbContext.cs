@@ -33,6 +33,8 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<ConnectedAccount> ConnectedAccounts => Set<ConnectedAccount>();
 
+    internal DbSet<ConnectionCacheGeneration> ConnectionCacheGenerations => Set<ConnectionCacheGeneration>();
+
     public DbSet<PreparedMailboxOperationRecord> PreparedMailboxOperations => Set<PreparedMailboxOperationRecord>();
 
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
@@ -199,6 +201,16 @@ public sealed class TayOsDbContext : DbContext
             entity.HasOne(a => a.Mailbox).WithOne()
                 .HasForeignKey<ConnectedAccount>(a => new { a.OwnerId, a.ConnectionId })
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Deliberately not tied to the connection, so a disconnect's bump survives the connection's deletion.
+        modelBuilder.Entity<ConnectionCacheGeneration>(entity =>
+        {
+            entity.ToTable("connection_cache_generations");
+            entity.HasKey(g => new { g.OwnerId, g.ConnectionId });
+            entity.HasQueryFilter(g => CurrentOwnerId == g.OwnerId);
+            entity.Property(g => g.ConnectionId).HasMaxLength(64);
+            entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(g => g.OwnerId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

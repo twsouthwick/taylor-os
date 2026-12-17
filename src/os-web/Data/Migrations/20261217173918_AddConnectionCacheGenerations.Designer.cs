@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217173706_AddOutlookCalendarSnapshots")]
-partial class _20261217173706_AddOutlookCalendarSnapshots
+[Migration("20261217173918_AddConnectionCacheGenerations")]
+partial class _20261217173918_AddConnectionCacheGenerations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -71,19 +71,10 @@ partial class _20261217173706_AddOutlookCalendarSnapshots
                     .HasColumnType("character varying(255)")
                     .UseCollation("C");
 
-                b.Property<string>("CalendarSnapshot")
-                    .HasColumnType("jsonb");
-
-                b.Property<DateTimeOffset?>("CalendarSyncedAt")
-                    .HasColumnType("timestamp with time zone");
-
                 b.Property<string>("ConnectionId")
                     .IsRequired()
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
-
-                b.Property<string>("ExcludedCalendarIds")
-                    .HasColumnType("jsonb");
 
                 b.Property<byte[]>("ProtectedTokens")
                     .IsRequired()
@@ -98,6 +89,23 @@ partial class _20261217173706_AddOutlookCalendarSnapshots
                     .IsUnique();
 
                 b.ToTable("connected_accounts");
+            });
+
+        modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ConnectionId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<long>("Generation")
+                    .HasColumnType("bigint");
+
+                b.HasKey("OwnerId", "ConnectionId");
+
+                b.ToTable("connection_cache_generations");
             });
 
         modelBuilder.Entity("TayOs.Data.DataProtectionKeyRecord", b =>
@@ -569,6 +577,15 @@ partial class _20261217173706_AddOutlookCalendarSnapshots
                     .IsRequired();
 
                 b.Navigation("Mailbox");
+            });
+
+        modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
