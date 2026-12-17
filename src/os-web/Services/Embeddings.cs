@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -60,11 +61,11 @@ internal sealed record EmbeddingSettings(string Endpoint, string Model, string K
 
 internal static class EmbeddingRegistration
 {
-    public static void AddTayOsEmbeddings(this IServiceCollection services, IConfiguration configuration)
+    public static string? AddTayOsEmbeddings(this IServiceCollection services, IConfiguration configuration)
     {
-        if (EmbeddingSettings.Read(configuration, out _) is not { } settings)
+        if (EmbeddingSettings.Read(configuration, out var diagnostic) is not { } settings)
         {
-            return;
+            return diagnostic;
         }
         services.AddSingleton(settings);
         services.AddHttpClient<EndpointEmbeddingGenerator>(client =>
@@ -73,6 +74,9 @@ internal static class EmbeddingRegistration
             client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.TryAddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(sp => sp.GetRequiredService<EndpointEmbeddingGenerator>());
+        services.AddScoped<EmbedMessagesJobHandler>();
+        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, EmbedMessagesJobHandler>(JobKind.EmbedMessages, replaySafe: true));
+        return null;
     }
 }
 
@@ -90,10 +94,7 @@ internal sealed class EndpointEmbeddingGenerator(HttpClient http, EmbeddingSetti
             ? JsonContent.Create(new { model = settings.Model, input, dimensions })
             : JsonContent.Create(new { model = settings.Model, input });
         using var response = await http.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new HttpRequestException($"Embedding provider returned HTTP {(int)response.StatusCode}.");
-        }
+        response.EnsureSuccessStatusCode();
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
             cancellationToken: cancellationToken);
         var rows = document.RootElement.GetProperty("data").EnumerateArray().ToArray();
@@ -162,8 +163,8 @@ internal sealed class EmbedMessagesJobHandler(
             {
                 continue;
             }
-            var generated = await generator.GenerateAsync(pending.Select(m =>
-                $"Sender: {InboxReaderHttp.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxReaderHttp.Clean(m.Preview ?? "", 240)}"), cancellationToken: ct);
+            var generated = await GenerateAsync(pending.Select(m =>
+                $"Sender: {InboxReaderHttp.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxReaderHttp.Clean(m.Preview ?? "", 240)}"), ct);
             if (generated.Count != pending.Length)
             {
                 throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
@@ -209,6 +210,30 @@ internal sealed class EmbedMessagesJobHandler(
         }
         return new JobOutcome(new JobResult([new TabSummary($"{execution.Id}-embeddings", payload.Title,
             $"{count} messages indexed", null, payload.Source)], [], 1, 0), "Inbox semantic index updated.");
+    }
+
+    private async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> inputs, CancellationToken ct)
+    {
+        try
+        {
+            return await generator.GenerateAsync(inputs, cancellationToken: ct);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // HttpClient also throws cancellation on its own request timeout.
+            throw new TransientJobException("The embedding service timed out.", "embedding_timeout");
+        }
+        catch (HttpRequestException ex)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ex.StatusCode is null or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+                || (int)ex.StatusCode.Value is >= 500 and <= 599)
+            {
+                throw new TransientJobException("The embedding service is temporarily unavailable.", "embedding_unavailable");
+            }
+
+            throw new JobFailedException("embedding_request_rejected", "The embedding service rejected the request. Check the embedding configuration.");
+        }
     }
 
     private static string NormalizeSubject(string subject) =>

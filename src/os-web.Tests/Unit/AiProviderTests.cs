@@ -1,6 +1,9 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
+using TayOs.Data;
+using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
 using Xunit;
@@ -16,24 +19,11 @@ public sealed class AiProviderTests
     public void EmbeddingConfigurationIsOptInAndDiagnosesMissingFieldsWithoutSecrets()
     {
         var empty = new ConfigurationBuilder().AddInMemoryCollection().Build();
-        Assert.Null(EmbeddingSettings.Read(empty, out var off));
-        Assert.Null(off);
-        Assert.Null(new ServiceCollection().AddTayOsAiProviders().BuildServiceProvider()
-            .GetService<IEmbeddingGenerator<string, Embedding<float>>>());
-
         var partial = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["EMBEDDINGS_ENDPOINT"] = "https://example.test/embeddings",
             ["EMBEDDINGS_KEY"] = "private-test-value"
         }).Build();
-        Assert.Null(EmbeddingSettings.Read(partial, out var diagnostic));
-        Assert.Contains("EMBEDDINGS_MODEL", diagnostic);
-        Assert.DoesNotContain("private-test-value", diagnostic);
-        var disabled = new ServiceCollection();
-        disabled.AddTayOsEmbeddings(partial);
-        using var provider = disabled.BuildServiceProvider();
-        Assert.Null(provider.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
-
         var complete = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["EMBEDDINGS_ENDPOINT"] = "https://example.test/embeddings",
@@ -41,10 +31,45 @@ public sealed class AiProviderTests
             ["EMBEDDINGS_MODEL"] = "synthetic",
             ["EMBEDDINGS_DIMENSIONS"] = "8"
         }).Build();
-        var enabled = new ServiceCollection();
-        enabled.AddTayOsEmbeddings(complete);
-        using var configured = enabled.BuildServiceProvider();
+        var (off, offDiagnostic) = BuildValidatedServices(empty);
+        using (off)
+        {
+            Assert.Null(offDiagnostic);
+            AssertEmbeddingsDisabled(off);
+        }
+
+        var (disabled, diagnostic) = BuildValidatedServices(partial);
+        using (disabled)
+        {
+            Assert.Contains("EMBEDDINGS_MODEL", diagnostic);
+            Assert.DoesNotContain("private-test-value", diagnostic);
+            AssertEmbeddingsDisabled(disabled);
+        }
+
+        var (enabled, enabledDiagnostic) = BuildValidatedServices(complete);
+        using var configured = enabled;
+        using var scope = configured.CreateScope();
+        Assert.Null(enabledDiagnostic);
         Assert.NotNull(configured.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<EmbedMessagesJobHandler>());
+        Assert.Equal(JobKind.EmbedMessages, Assert.Single(configured.GetServices<JobHandlerRegistration>()).Kind);
+
+        static (ServiceProvider Provider, string? Diagnostic) BuildValidatedServices(IConfiguration configuration)
+        {
+            var services = new ServiceCollection();
+            services.AddDbContextFactory<TayOsDbContext>(options => options.UseNpgsql(o => o.UseVector()));
+            services.AddSingleton<OwnerScopedDbContextFactory>();
+            var diagnostic = services.AddTayOsEmbeddings(configuration);
+            return (services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }), diagnostic);
+        }
+
+        static void AssertEmbeddingsDisabled(ServiceProvider provider)
+        {
+            using var scope = provider.CreateScope();
+            Assert.Null(scope.ServiceProvider.GetService<EmbedMessagesJobHandler>());
+            Assert.Null(provider.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
+            Assert.DoesNotContain(provider.GetServices<JobHandlerRegistration>(), h => h.Kind == JobKind.EmbedMessages);
+        }
     }
 
     [Fact]

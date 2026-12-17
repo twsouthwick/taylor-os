@@ -15,7 +15,7 @@ internal sealed class SyncInboxJobHandler(
     ConnectedAccountSettings settings,
     InboxStore inbox,
     IAgentOrchestratorService orchestrator,
-    IServiceProvider embeddingServices,
+    IEnumerable<JobHandlerRegistration> jobHandlers,
     IServiceProvider services,
     IHttpClientFactory http,
     TimeProvider time,
@@ -81,7 +81,7 @@ internal sealed class SyncInboxJobHandler(
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
             }
 
-            if (embeddingServices.GetService<Microsoft.Extensions.AI.IEmbeddingGenerator<string, Microsoft.Extensions.AI.Embedding<float>>>() is not null)
+            if (jobHandlers.Any(handler => handler.Kind == JobKind.EmbedMessages))
             {
                 await orchestrator.QueueAsync(ownerId,
                     new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: JobKind.EmbedMessages,

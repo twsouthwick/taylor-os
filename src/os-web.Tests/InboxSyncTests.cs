@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.AI;
 using TayOs.Data;
@@ -92,6 +93,74 @@ public sealed class InboxSyncTests
         }
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, false, 2, WorkItemStatus.Completed)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, false, 2, WorkItemStatus.Completed)]
+    [InlineData(null, false, 2, WorkItemStatus.Completed)]
+    [InlineData(null, true, 2, WorkItemStatus.Completed)]
+    [InlineData(HttpStatusCode.Unauthorized, false, 1, WorkItemStatus.Failed)]
+    public async Task EmbeddingJobRetriesOnlyTransientProviderFailures(HttpStatusCode? responseStatus, bool timeout,
+        int expectedAttempts, WorkItemStatus expectedStatus)
+    {
+        using var endpoint = new FakeEmbeddingEndpoint(async ct =>
+        {
+            if (timeout)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
+            return responseStatus is { } status
+                ? new HttpResponseMessage(status) { ReasonPhrase = "Synthetic private provider detail" }
+                : throw new HttpRequestException("Synthetic private transport detail");
+        });
+        using var client = new HttpClient(endpoint) { Timeout = TimeSpan.FromSeconds(1) };
+        using var generator = new EndpointEmbeddingGenerator(client, InboxTest.SyntheticEmbeddingSettings);
+        await using var test = await InboxTest.CreateAsync(maxAttempts: 2, embeddingGenerator: generator);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "synthetic-gmail");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "Synthetic Inbox item"));
+
+        var result = await test.RunAsync(test.OwnerId, alias, JobKind.EmbedMessages);
+
+        Assert.Equal(expectedStatus, result.Status);
+        Assert.Equal(expectedAttempts, endpoint.Attempts);
+        await using var db = await test.Factory.CreateDbContextAsync();
+        db.SetOwner(test.OwnerId);
+        var job = await db.Jobs.SingleAsync();
+        Assert.Equal(expectedAttempts, job.Attempts);
+        Assert.Equal(expectedStatus == WorkItemStatus.Completed ? 1 : 0, await db.MessageEmbeddings.CountAsync());
+        if (expectedStatus == WorkItemStatus.Failed)
+        {
+            Assert.Equal("embedding_request_rejected", job.Error);
+            Assert.DoesNotContain("Synthetic private", job.Message);
+        }
+    }
+
+    [Fact]
+    public async Task CancellingAnEmbeddingJobDoesNotRetryTheProviderCall()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var endpoint = new FakeEmbeddingEndpoint(async ct =>
+        {
+            started.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            throw new InvalidOperationException("The test provider call should have been cancelled.");
+        });
+        using var client = new HttpClient(endpoint);
+        using var generator = new EndpointEmbeddingGenerator(client, InboxTest.SyntheticEmbeddingSettings);
+        await using var test = await InboxTest.CreateAsync(maxAttempts: 2, embeddingGenerator: generator);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "synthetic-gmail");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "Synthetic Inbox item"));
+        var job = await test.Orchestrator.QueueAsync(test.OwnerId, new TabWorkRequest("cancel-embedding", "mail", "Index Inbox",
+            Kind: JobKind.EmbedMessages, ConnectionAlias: alias));
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(await test.Orchestrator.CancelAsync(test.OwnerId, job.Id));
+        Assert.Equal(WorkItemStatus.Cancelled, (await test.WaitAsync(test.OwnerId, job.Id)).Status);
+        Assert.Equal(1, endpoint.Attempts);
+        await using var db = await test.Factory.CreateDbContextAsync();
+        db.SetOwner(test.OwnerId);
+        Assert.Empty(await db.MessageEmbeddings.ToListAsync());
+    }
+
     [Fact]
     public async Task SyncTakesASnapshotThenAppliesIncrementalChangesWithoutProviderWrites()
     {
@@ -101,6 +170,7 @@ public sealed class InboxSyncTests
         test.Provider.Deliver(mailbox, Message("a", "Invoice"), Message("b", "Lunch?"), Message("c", "Newsletter"));
 
         Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
+        Assert.DoesNotContain(await test.Orchestrator.GetAllAsync(test.OwnerId), j => j.Kind == JobKind.EmbedMessages);
         var first = await test.Inbox.GetOverviewAsync(test.OwnerId, default);
         Assert.Equal(["a", "b", "c"], first.Messages.Select(m => m.MessageId).Order());
         var status = Assert.Single(first.Mailboxes);
@@ -507,7 +577,8 @@ public sealed class InboxSyncTests
         internal const string GoogleClientId = "synthetic-client.apps.googleusercontent.com";
         public FakeEmailProvider Provider { get; } = new();
         public DeterministicEmbeddingGenerator Embeddings { get; } = new();
-        public bool EnableEmbeddings { get; private set; }
+        internal static readonly EmbeddingSettings SyntheticEmbeddingSettings =
+            new("https://unused.example.test/embeddings", "synthetic-v1", "synthetic", null);
         public FaultInterceptor Faults { get; } = new();
         public FakeTokenEndpoint TokenEndpoint { get; } = new();
         private IDbContextFactory<TayOsDbContext>? _factory;
@@ -517,16 +588,16 @@ public sealed class InboxSyncTests
         public IAgentOrchestratorService Orchestrator => Services.GetRequiredService<IAgentOrchestratorService>();
         private JobWorker? _worker;
 
-        public static async Task<InboxTest> CreateAsync(bool startWorker = true, int maxAttempts = 1, bool embeddings = false)
+        public static async Task<InboxTest> CreateAsync(bool startWorker = true, int maxAttempts = 1, bool embeddings = false,
+            IEmbeddingGenerator<string, Embedding<float>>? embeddingGenerator = null)
         {
-            var test = new InboxTest(await PostgresTestDatabase.CreateAppMigratedAsync())
-                { MaxAttempts = maxAttempts, EnableEmbeddings = embeddings };
+            var test = new InboxTest(await PostgresTestDatabase.CreateAppMigratedAsync()) { MaxAttempts = maxAttempts };
             try
             {
                 var users = new AppUserStore(test.Factory);
                 test.OwnerId = await users.ResolveAsync("https://login.example.test", "alice", null, default);
                 test.OtherOwnerId = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-                test.Services = test.BuildServices();
+                test.Services = test.BuildServices(embeddingGenerator ?? (embeddings ? test.Embeddings : null));
                 if (startWorker)
                 {
                     test._worker = test.Services.GetRequiredService<JobWorker>();
@@ -541,7 +612,7 @@ public sealed class InboxSyncTests
             }
         }
 
-        private ServiceProvider BuildServices()
+        private ServiceProvider BuildServices(IEmbeddingGenerator<string, Embedding<float>>? embeddingGenerator)
         {
             var services = new ServiceCollection();
             services.AddLogging();
@@ -576,14 +647,16 @@ public sealed class InboxSyncTests
             services.AddKeyedSingleton<IEmailProvider>("google", Provider);
             services.AddKeyedSingleton<IEmailProvider>("graph", Provider);
             services.AddScoped<SyncInboxJobHandler>();
-            if (EnableEmbeddings)
+            if (embeddingGenerator is not null)
             {
-                services.AddSingleton(new EmbeddingSettings("https://unused.example.test/embeddings", "synthetic-v1", "synthetic", null));
-                services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(Embeddings);
-                services.AddScoped<EmbedMessagesJobHandler>();
+                services.AddSingleton(embeddingGenerator);
+                services.AddTayOsEmbeddings(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["EMBEDDINGS_ENDPOINT"] = SyntheticEmbeddingSettings.Endpoint,
+                    ["EMBEDDINGS_MODEL"] = SyntheticEmbeddingSettings.Model,
+                    ["EMBEDDINGS_KEY"] = SyntheticEmbeddingSettings.Key
+                }).Build());
                 services.AddSingleton<MessageEmbeddingStore>();
-                services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, EmbedMessagesJobHandler>(
-                    JobKind.EmbedMessages, replaySafe: true));
             }
             services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
             services.AddSingleton<IAgentFactory>(_ => new FakeAgentFactory(Agent));
@@ -684,6 +757,20 @@ public sealed class InboxSyncTests
             }
             await database.DisposeAsync();
         }
+    }
+
+    private sealed class FakeEmbeddingEndpoint(Func<CancellationToken, Task<HttpResponseMessage>> firstResponse) : HttpMessageHandler
+    {
+        private int _attempts;
+        public int Attempts => Volatile.Read(ref _attempts);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Interlocked.Increment(ref _attempts) == 1
+                ? firstResponse(cancellationToken)
+                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"data":[{"index":0,"embedding":[1,0]}]}""")
+                });
     }
 
     /// <summary>Throws a transient PostgreSQL failure for the next matching commands, like a dropped connection.</summary>

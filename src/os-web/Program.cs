@@ -29,10 +29,8 @@ builder.Services.AddSingleton<PostgresJobQueue>();
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
-builder.Services.AddScoped<EmbedMessagesJobHandler>();
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
-builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, EmbedMessagesJobHandler>(JobKind.EmbedMessages, replaySafe: true));
 foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncCalendar,
     JobKind.BuildCleanupPreview, JobKind.ApplyCleanupPlan })
 {
@@ -62,7 +60,7 @@ builder.Services.AddSingleton<InboxSyncScheduler>();
 builder.Services.AddHostedService(services => services.GetRequiredService<InboxSyncScheduler>());
 // Embeddings stay behind IEmbeddingGenerator and fail closed until a provider is configured.
 builder.Services.AddTayOsAiProviders();
-builder.Services.AddTayOsEmbeddings(builder.Configuration);
+var embeddingDiagnostic = builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
 // App-wide backing database (selection, known accounts, prepared operations, and any future
 // domain data). The "taylordb" Postgres database is provisioned by TayOs.AppHost and its
@@ -79,7 +77,7 @@ builder.Services.AddSingleton<MailboxOperationService>();
 builder.Services.AddSingleton<MailboxToolsFactory>();
 
 var app = builder.Build();
-if (EmbeddingSettings.Read(builder.Configuration, out var embeddingDiagnostic) is null && embeddingDiagnostic is not null)
+if (embeddingDiagnostic is not null)
 {
     app.Logger.LogWarning("{EmbeddingDiagnostic}", embeddingDiagnostic);
 }
