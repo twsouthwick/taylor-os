@@ -37,7 +37,7 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 
 1. Add a Razor component under `src/os-web/Components` that uses `@inherits PaneComponent`. Read dashboard state and callbacks from the shared `Context` parameter, and inject the services the component needs.
 2. Add a descriptor that inherits `PaneView<YourComponent>` and implements `IPaneView`. Give it a unique, stable `Id`, a `Title`, and an `Icon`. The generic base renders the component with the shared context; no custom render fragment or `Home.razor` change is needed for a new pane.
-3. Register the descriptor with `builder.Services.AddPaneView<YourPaneView>()` in `src/os-web/Program.cs`. Registration order is tab order, and the helper registers the manager automatically.
+3. Add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/PaneViewExtensions.cs`. Registration order is tab order. `Program.cs` calls `builder.Services.AddPaneViews()` once, and the extension registers the manager automatically.
 
 If a pane owns dependencies, define `public static void RegisterServices(IServiceCollection services)` on its descriptor. Use `TryAddSingleton`, `TryAddScoped`, or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections that intentionally support distinct implementations. Leave app-wide services in `Program.cs` and runtime resources in the AppHost. See `MailPaneView` in `src/os-web/Components/PaneViews.cs` for an example.
 

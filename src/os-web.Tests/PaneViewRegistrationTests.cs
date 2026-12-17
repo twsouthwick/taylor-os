@@ -12,13 +12,12 @@ public sealed class PaneViewRegistrationTests
     {
         var services = new ServiceCollection();
 
-        services.AddPaneView<MailPaneView>();
-        services.AddPaneView<OverviewPaneView>();
-        services.AddPaneView<MailPaneView>();
+        services.AddPaneViews();
+        services.AddPaneViews();
 
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(PaneViewManager));
         Assert.Equal(
-            [typeof(MailPaneView), typeof(OverviewPaneView)],
+            [typeof(OverviewPaneView), typeof(MailPaneView), typeof(TasksPaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)

@@ -71,10 +71,7 @@ builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
 builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
 
 builder.Services.AddSingleton<MailboxOperationService>();
-builder.Services.AddPaneView<OverviewPaneView>();
-builder.Services.AddPaneView<MailPaneView>();
-builder.Services.AddPaneView<TasksPaneView>();
-builder.Services.AddPaneView<AccountsPaneView>();
+builder.Services.AddPaneViews();
 
 var app = builder.Build();
 
