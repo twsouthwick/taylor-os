@@ -12,6 +12,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Panes` | Shared Blazor pane composition and fakeable pane inputs. References Core only; the web host registers concrete panes and supplies production inputs. |
 | `src/TayOs.Panes.Overview` | The Overview pane (component, descriptor and scoped styles) as a Razor Class Library. A build check allows only Core and `TayOs.Panes` project references and no packages. |
 | `src/TayOs.Panes.Workstreams` | The Workstreams pane (component and descriptor) as a Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. The same build check as Overview applies. |
+| `src/TayOs.Panes.Accounts` | The Accounts pane (component, descriptor and scoped styles) as a Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. The pane build allows only Core, `TayOs.Panes`, and the ASP.NET Core shared framework. |
 | `src/TayOs.AppHost` | Aspire AppHost. Composes the web app, PostgreSQL and the Redis cache for local development. |
 | `tests/os-web.Tests` | Dashboard, job handler and sign-in tests. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
@@ -19,6 +20,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `tests/TayOs.Panes.Tests` | Database-free composition and rendering tests using synthetic pane descriptors and inputs. |
 | `tests/TayOs.Panes.Overview.Tests` | bUnit tests that render the Overview pane from synthetic work items. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Workstreams.Tests` | bUnit tests that render the Workstreams pane from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
+| `tests/TayOs.Panes.Accounts.Tests` | bUnit tests for connected and disconnected states, account actions, and antiforgery form fields using fake pane inputs. No Aspire, database or credentials. |
 | `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
@@ -32,7 +34,7 @@ The host registers panes in display order in `PaneViewExtensions`. `TayOs.Panes`
 the shared render context and pane input interfaces. The host adapts its stores and account settings to those
 interfaces and panes use Core's `IAgentOrchestratorService` to queue jobs. Keep owner IDs explicit in every operation.
 
-The shared library has no Razor assets. Pane libraries such as `TayOs.Panes.Overview` ship their scoped CSS as static
+The shared library has no Razor assets. Pane libraries such as `TayOs.Panes.Overview` and `TayOs.Panes.Accounts` ship their scoped CSS as static
 web assets, which the host's `TayOs.styles.css` bundle imports from `_content/`. The host still serves
 `TayOs.styles.css` (including the shell and remaining pane styles), the Today module at `./today.js`, and `theme.js` and `themes.css` at their existing URLs. The EF
 model check still uses `TayOs.Data` for both its project and startup project.

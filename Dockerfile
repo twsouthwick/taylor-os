@@ -10,6 +10,7 @@ COPY src/TayOs.Data/TayOs.Data.csproj src/TayOs.Data/
 COPY src/TayOs.Panes/TayOs.Panes.csproj src/TayOs.Panes/
 COPY src/TayOs.Panes.Overview/TayOs.Panes.Overview.csproj src/TayOs.Panes.Overview/
 COPY src/TayOs.Panes.Workstreams/TayOs.Panes.Workstreams.csproj src/TayOs.Panes.Workstreams/
+COPY src/TayOs.Panes.Accounts/TayOs.Panes.Accounts.csproj src/TayOs.Panes.Accounts/
 RUN dotnet restore src/os-web/os-web.csproj
 COPY src/os-web/ src/os-web/
 COPY src/TayOs.Core/ src/TayOs.Core/
@@ -17,6 +18,7 @@ COPY src/TayOs.Data/ src/TayOs.Data/
 COPY src/TayOs.Panes/ src/TayOs.Panes/
 COPY src/TayOs.Panes.Overview/ src/TayOs.Panes.Overview/
 COPY src/TayOs.Panes.Workstreams/ src/TayOs.Panes.Workstreams/
+COPY src/TayOs.Panes.Accounts/ src/TayOs.Panes.Accounts/
 RUN dotnet publish src/os-web/os-web.csproj --no-restore -c Release -o /app -p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0
