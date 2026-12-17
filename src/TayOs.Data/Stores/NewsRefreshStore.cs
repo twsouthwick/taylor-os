@@ -8,14 +8,17 @@ internal sealed record NewsRefreshOutcome(int Changed, string? Error, bool Error
 internal sealed record ArticleCandidate(string Key, string? Url, string? Excerpt);
 internal sealed record NewsRefreshState(string FeedUrl, string? ValidatorUrl, string? ETag, DateTimeOffset? LastModified,
     string? DocumentHash, Guid? LastRefreshExecutionId, Guid? LastRefreshJobId, int LastRefreshChangedEntries,
-    string? RefreshError, bool RefreshErrorIsTransient);
+    string? RefreshError, bool RefreshErrorIsTransient, Guid CredentialRevision = default,
+    bool FeedSignInRequired = false, NewsCredentialView? FeedAccess = null, NewsCredentialView? ArticleAccess = null);
+internal sealed record NewsRefreshAccess(Guid Revision, bool FeedSignInRequired, string? FeedOrigin,
+    string? ExpiredArticleOrigin);
 
 internal interface INewsRefreshStore
 {
     Task<NewsRefreshState?> ReadAsync(Guid owner, Guid id, CancellationToken ct);
     Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, FeedValidators? validators,
         string? documentHash, IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
-        string? error, bool errorIsTransient, CancellationToken ct);
+        string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null);
     Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid owner, Guid subscription,
         IReadOnlyCollection<FeedItem>? items, CancellationToken ct);
 }
@@ -31,12 +34,18 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
         return await db.NewsSubscriptions.Where(feed => feed.Id == id && !feed.IsPaused)
             .Select(feed => new NewsRefreshState(feed.FeedUrl, feed.ValidatorUrl, feed.ETag, feed.LastModified, feed.DocumentHash,
                 feed.LastRefreshExecutionId, feed.LastRefreshJobId, feed.LastRefreshChangedEntries, feed.RefreshError,
-                feed.RefreshErrorIsTransient)).SingleOrDefaultAsync(ct);
+                feed.RefreshErrorIsTransient, feed.CredentialRevision, feed.FeedSignInRequired,
+                Credential(db, id, NewsCredentialUse.Feed).FirstOrDefault(),
+                Credential(db, id, NewsCredentialUse.Article).FirstOrDefault())).SingleOrDefaultAsync(ct);
     }
+
+    private static IQueryable<NewsCredentialView> Credential(TayOsDbContext db, Guid id, NewsCredentialUse use) =>
+        db.NewsCredentials.Where(row => row.SubscriptionId == id && row.Use == use)
+            .Select(row => new NewsCredentialView(row.SubscriptionId, row.Use, row.Origin, row.Status, row.AllowRemoteArticleText));
 
     public async Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, FeedValidators? validators,
         string? documentHash, IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
-        string? error, bool errorIsTransient, CancellationToken ct)
+        string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null)
     {
         await using var db = await contexts.CreateDbContextAsync(lease.OwnerId, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -45,7 +54,8 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
         var rows = await db.NewsSubscriptions.FromSql($"""
             SELECT *, xmin FROM news_subscriptions WHERE "OwnerId" = {lease.OwnerId} AND "Id" = {id} FOR UPDATE
             """).ToListAsync(ct);
-        if (rows.SingleOrDefault() is not { IsPaused: false } feed)
+        if (rows.SingleOrDefault() is not { IsPaused: false, FeedSignInRequired: false } feed
+            || feed.CredentialRevision != (access?.Revision ?? Guid.Empty))
         {
             return null;
         }
@@ -59,7 +69,7 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
         if (error is null)
         {
             var now = time.GetUtcNow();
-            changed = await SaveEntriesAsync(db, feed, items ?? [], articles!, now, ct);
+            changed = await SaveEntriesAsync(db, feed, items ?? [], articles!, now, access?.FeedOrigin is not null, ct);
             feed.ValidatorUrl = validators!.Url;
             feed.ETag = validators.ETag;
             feed.LastModified = validators.LastModified;
@@ -67,12 +77,21 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
             feed.LastSuccessfulRefreshAtUtc = now;
         }
 
+        if (access is { FeedSignInRequired: true })
+        {
+            feed.FeedSignInRequired = true;
+            await NewsCredentialStore.ExpireAsync(db, id, NewsCredentialUse.Feed, access.FeedOrigin, ct);
+        }
         feed.RefreshError = error;
         feed.RefreshErrorIsTransient = errorIsTransient;
         feed.LastRefreshExecutionId = executionId;
         feed.LastRefreshJobId = lease.JobId;
         feed.LastRefreshChangedEntries = changed;
         await db.SaveChangesAsync(ct);
+        if (access?.ExpiredArticleOrigin is { } expiredOrigin)
+        {
+            await NewsCredentialStore.ExpireAsync(db, id, NewsCredentialUse.Article, expiredOrigin, ct);
+        }
         if (articles?.Values.Any(result => result.Article is not null) == true)
         {
             await TrimArticlesAsync(db, ct);
@@ -124,7 +143,7 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
 
     private static async Task<int> SaveEntriesAsync(TayOsDbContext db, NewsSubscription feed,
         IReadOnlyCollection<FeedItem> items, IReadOnlyDictionary<string, SourceArticle> articles,
-        DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, bool privateFeed, CancellationToken ct)
     {
         var keys = items.Select(item => item.Key).Union(articles.Keys).ToArray();
         var stored = await db.NewsEntries.Where(entry => entry.SubscriptionId == feed.Id && keys.Contains(entry.Key))
@@ -143,7 +162,7 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
                 db.NewsEntries.Add(entry);
                 stored.Add(item.Key, entry);
             }
-            else if (entry.ContentHash == hash)
+            else if (entry.ContentHash == hash && (!privateFeed || entry.FromPrivateFeed))
             {
                 continue;
             }
@@ -154,6 +173,7 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
                 SetArticle(entry, null);
             }
             entry.ContentHash = hash;
+            entry.FromPrivateFeed |= privateFeed;
             entry.Title = item.Title;
             entry.Url = item.Url;
             entry.Excerpt = item.Excerpt;
@@ -185,6 +205,7 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
         entry.ArticleAuthor = result?.Article?.Author;
         entry.ArticlePublishedAtUtc = result?.Article?.PublishedAtUtc;
         entry.ArticleRetryAtUtc = null;
+        entry.ArticleCredentialOrigin = result?.CredentialOrigin;
     }
 
 }

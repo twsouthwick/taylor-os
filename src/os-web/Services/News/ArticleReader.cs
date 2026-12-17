@@ -10,6 +10,7 @@ namespace TayOs.Services.News;
 internal interface IArticleReader
 {
     Task<SourceArticle> ReadAsync(string? url, string? excerpt, CancellationToken ct);
+    Task<SourceArticle> ReadAsync(string? url, string? excerpt, NewsRequestCredential credential, CancellationToken ct);
 }
 
 internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
@@ -19,7 +20,13 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
         "script,style,noscript,template,svg,iframe,nav,aside,footer,form,dialog,[role=dialog],[aria-modal=true]";
     private const string Hidden = "[hidden],[aria-hidden=true i],[inert],dialog:not([open]),template,[style]";
 
-    public async Task<SourceArticle> ReadAsync(string? url, string? excerpt, CancellationToken ct)
+    public Task<SourceArticle> ReadAsync(string? url, string? excerpt, CancellationToken ct) =>
+        ReadCoreAsync(url, excerpt, null, ct);
+
+    public async Task<SourceArticle> ReadAsync(string? url, string? excerpt, NewsRequestCredential credential, CancellationToken ct) =>
+        (await ReadCoreAsync(url, excerpt, credential, ct)) with { CredentialOrigin = credential.Origin };
+
+    private async Task<SourceArticle> ReadCoreAsync(string? url, string? excerpt, NewsRequestCredential? credential, CancellationToken ct)
     {
         var hasExcerpt = !string.IsNullOrWhiteSpace(excerpt);
         if (url is null)
@@ -29,10 +36,10 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
 
         try
         {
-            var response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(url), ct);
+            var response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(url), ct, credential: credential);
             return await ExtractAsync(response, excerpt, hasExcerpt, ct);
         }
-        catch (FeedInputException ex) when (ex.Status is 401 or 402)
+        catch (FeedInputException ex) when (ex.Status is 401 or 402 or 403)
         {
             return SignIn();
         }
@@ -67,12 +74,11 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
         var heading = document.QuerySelectorAll("h1").FirstOrDefault(element =>
             !element.Ancestors().OfType<IElement>().Any(parent => parent.Matches("form,dialog,[role=dialog],[aria-modal=true],nav,aside")));
         var headings = $"{document.Title} {heading?.TextContent}".ToLowerInvariant();
-        if (response.FinalUrl.Segments.Any(segment => segment.Trim('/').ToLowerInvariant() is
-                "login" or "log-in" or "signin" or "sign-in" or "authenticate" or "oauth" or "sso")
+        if (IsLoginUrl(response.FinalUrl)
             || IsBlockingLoginPrompt(Clean(document.Title).ToLowerInvariant())
             || IsBlockingLoginPrompt(Clean(heading?.TextContent).ToLowerInvariant())
-            || ContainsAny(headings, "subscriber-only")
-            || document.QuerySelector("[itemprop=isAccessibleForFree][content=false]") is not null
+            || (!response.Authenticated && (ContainsAny(headings, "subscriber-only")
+                || document.QuerySelector("[itemprop=isAccessibleForFree][content=false]") is not null))
             || document.QuerySelector("[data-paywall=true]") is not null)
         {
             return SignIn();
@@ -86,6 +92,10 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
         }
         var loginPage = document.QuerySelector("input[type=password i]") is not null
             && (IsLoginHeading(document.Title) || IsLoginHeading(heading?.TextContent));
+        if (loginPage)
+        {
+            return SignIn();
+        }
         var gate = string.Join(' ', gates.Select(element => element.TextContent)).ToLowerInvariant();
         if (ContainsAny($"{headings} {gate}", "accept cookies", "cookie consent", "before you continue", "just a moment",
                 "verify you are human", "checking your browser", "access denied", "enable javascript")
@@ -104,7 +114,7 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
             ?? document.QuerySelector("main,[role=main]");
         if (main is null)
         {
-            return loginPage ? SignIn() : Fallback(hasExcerpt, "No readable main article was found.");
+            return Fallback(hasExcerpt, "No readable main article was found.");
         }
 
         var title = Clean(Meta(document, "property", "og:title") ?? main.QuerySelector("h1")?.TextContent ?? document.Title);
@@ -278,7 +288,28 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
         return false;
     }
 
-    private static string Decode(byte[] body, string? charset)
+    internal static async Task<bool> IsFeedLoginAsync(FeedResponse response, CancellationToken ct)
+    {
+        if (IsLoginUrl(response.FinalUrl))
+        {
+            return true;
+        }
+        var html = Decode(response.Body, response.Charset);
+        if (response.MediaType is not ("text/html" or "application/xhtml+xml")
+            && !html.TrimStart().StartsWith("<html", StringComparison.OrdinalIgnoreCase)
+            && !html.TrimStart().StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        using var document = await new HtmlParser().ParseDocumentAsync(html, ct);
+        return document.QuerySelector("input[type=password i]") is not null || IsLoginHeading(document.Title)
+            || IsBlockingLoginPrompt(Clean(document.Title).ToLowerInvariant());
+    }
+
+    private static bool IsLoginUrl(Uri url) => url.Segments.Any(segment => segment.Trim('/').ToLowerInvariant() is
+        "login" or "log-in" or "signin" or "sign-in" or "authenticate" or "oauth" or "sso");
+
+    internal static string Decode(byte[] body, string? charset)
     {
         // A BOM overrides the HTTP charset; otherwise use the declared encoding, or UTF-8.
         var encoding = Encoding.UTF8;

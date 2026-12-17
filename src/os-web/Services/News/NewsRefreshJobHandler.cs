@@ -9,7 +9,9 @@ internal sealed class NewsRefreshJobHandler(
     INewsRefreshStore store,
     PublicHttpFetcher fetcher,
     IArticleReader articleReader,
-    ILogger<NewsRefreshJobHandler> logger) : IJobHandler<NewsRefreshPayload>
+    ILogger<NewsRefreshJobHandler> logger,
+    INewsFetchCredentials credentials,
+    NewsFetchCancellation cancellation) : IJobHandler<NewsRefreshPayload>
 {
     internal const int RetainedArticlesPerOwner = NewsRefreshStore.RetainedArticlesPerOwner;
 
@@ -67,8 +69,21 @@ internal sealed class NewsRefreshJobHandler(
 
     private async Task<NewsRefreshOutcome?> RefreshAsync(Guid id, JobExecution execution, CancellationToken ct)
     {
+        using var active = cancellation.Track(execution.OwnerId, id, ct);
+        try
+        {
+            return await RefreshCoreAsync(id, execution, active.Source.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && active.Source.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private async Task<NewsRefreshOutcome?> RefreshCoreAsync(Guid id, JobExecution execution, CancellationToken ct)
+    {
         var previous = await store.ReadAsync(execution.OwnerId, id, ct);
-        if (previous is null)
+        if (previous is null || previous.FeedSignInRequired)
         {
             return null;
         }
@@ -84,13 +99,30 @@ internal sealed class NewsRefreshJobHandler(
         string? documentHash = null;
         IReadOnlyCollection<FeedItem>? items = null;
         FeedInputException? error = null;
+        var feedSignInRequired = false;
+        var feedOrigin = previous.FeedAccess?.Origin;
         try
         {
             var validators = previous.ValidatorUrl is { } url && previous.DocumentHash is not null
                 ? new FeedValidators(url, previous.ETag, previous.LastModified) : null;
-            response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(previous.FeedUrl), ct, validators);
+            NewsRequestCredential? credential = null;
+            if (feedOrigin is not null)
+            {
+                var input = await credentials.ReadForFetchAsync(execution.OwnerId, id, previous.CredentialRevision,
+                    NewsCredentialUse.Feed, feedOrigin, ct);
+                if (input is null)
+                {
+                    throw new FeedInputException(NewsCredentialStore.SignInReason, status: 401);
+                }
+                credential = RequestCredential(execution.OwnerId, id, previous.CredentialRevision, NewsCredentialUse.Feed, feedOrigin, input);
+            }
+            response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(previous.FeedUrl), ct, validators, credential);
             if (!response.NotModified)
             {
+                if (await ArticleReader.IsFeedLoginAsync(response, ct))
+                {
+                    throw new FeedInputException(NewsCredentialStore.SignInReason, status: 401);
+                }
                 if (response.Partial)
                 {
                     throw new FeedInputException("The feed response was incomplete.");
@@ -102,20 +134,63 @@ internal sealed class NewsRefreshJobHandler(
                 }
             }
         }
+        catch (FeedInputException ex) when (ex.Status is 401 or 403)
+        {
+            feedSignInRequired = true;
+            error = new FeedInputException(NewsCredentialStore.SignInReason);
+        }
         catch (FeedInputException ex)
         {
             error = ex;
         }
 
-        var articles = error is null ? await ReadArticlesAsync(execution.OwnerId, id, items, ct) : null;
+        var (articles, expiredOrigin) = error is null
+            ? await ReadArticlesAsync(execution.OwnerId, id, items, previous, ct) : (null, null);
+        var access = previous.CredentialRevision != Guid.Empty || feedSignInRequired
+            ? new NewsRefreshAccess(previous.CredentialRevision, feedSignInRequired, feedOrigin, expiredOrigin) : null;
         return await store.SaveAsync(execution.Lease, execution.ExecutionId, id, response?.Validators,
-            documentHash, items, articles, error?.Message, error?.IsTransient ?? false, ct);
+            documentHash, items, articles, error?.Message, error?.IsTransient ?? false, ct, access);
     }
 
-    private async Task<ConcurrentDictionary<string, SourceArticle>> ReadArticlesAsync(Guid owner,
-        Guid subscription, IReadOnlyCollection<FeedItem>? items, CancellationToken ct)
+    private async Task<(IReadOnlyDictionary<string, SourceArticle> Articles, string? ExpiredOrigin)> ReadArticlesAsync(Guid owner,
+        Guid subscription, IReadOnlyCollection<FeedItem>? items, NewsRefreshState state, CancellationToken ct)
     {
         var candidates = await store.ReadCandidatesAsync(owner, subscription, items, ct);
+        if (state.ArticleAccess is { } access)
+        {
+            var results = new Dictionary<string, SourceArticle>();
+            var blocked = access.Status != NewsCredentialStatus.Connected;
+            string? expired = null;
+            foreach (var candidate in candidates)
+            {
+                if (!Uri.TryCreate(candidate.Url, UriKind.Absolute, out var uri)
+                    || uri.GetLeftPart(UriPartial.Authority) != access.Origin)
+                {
+                    results[candidate.Key] = await articleReader.ReadAsync(candidate.Url, candidate.Excerpt, ct);
+                    continue;
+                }
+
+                NewsCredentialInput? input = null;
+                if (!blocked)
+                {
+                    input = await credentials.ReadForFetchAsync(owner, subscription, state.CredentialRevision,
+                        NewsCredentialUse.Article, access.Origin, ct);
+                }
+                var article = input is null
+                    ? new SourceArticle(ArticleAvailability.SignInRequired,
+                        access.Status == NewsCredentialStatus.Revoked ? NewsCredentialStore.RevokedReason : NewsCredentialStore.SignInReason, null)
+                    : await articleReader.ReadAsync(candidate.Url, candidate.Excerpt,
+                        RequestCredential(owner, subscription, state.CredentialRevision, NewsCredentialUse.Article, access.Origin, input), ct);
+                if (!blocked && article.Availability == ArticleAvailability.SignInRequired)
+                {
+                    blocked = true;
+                    expired = access.Origin;
+                }
+                results[candidate.Key] = article with { CredentialOrigin = access.Origin };
+            }
+            return (results, expired);
+        }
+
         var articles = new ConcurrentDictionary<string, SourceArticle>();
         await Parallel.ForEachAsync(candidates, new ParallelOptions
         {
@@ -125,8 +200,12 @@ internal sealed class NewsRefreshJobHandler(
         {
             articles[candidate.Key] = await articleReader.ReadAsync(candidate.Url, candidate.Excerpt, token);
         });
-        return articles;
+        return (articles, null);
     }
+
+    private NewsRequestCredential RequestCredential(Guid owner, Guid subscription, Guid revision, NewsCredentialUse use,
+        string origin, NewsCredentialInput input) => new(origin, input,
+        ct => credentials.IsCurrentAsync(owner, subscription, revision, use, origin, ct));
 
     private static string HashDocument(FeedResponse response)
     {

@@ -16,6 +16,26 @@ public sealed class NewsArticleTests
     private const string Body = Lead + " The researchers compared this season's observations with a survey covering the five previous seasons.";
 
     [Fact]
+    public async Task AuthenticatedArticleCanBeReadButItsDefaultSummaryInputIsTheExcerpt()
+    {
+        const string origin = "https://article.example";
+        var credential = new NewsRequestCredential(origin, new(NewsCredentialScheme.Bearer, null, "synthetic-article-grant"));
+        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        {
+            Assert.Equal("synthetic-article-grant", request.Headers.Authorization?.Parameter);
+            return Task.FromResult(Html($"<meta itemprop='isAccessibleForFree' content='false'><article><p>{Body}</p></article>"));
+        });
+
+        var result = await new ArticleReader(fetcher).ReadAsync(origin + "/story", Lead, credential, default);
+
+        Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
+        Assert.Equal(origin, result.CredentialOrigin);
+        Assert.Equal(Body, result.Article?.Text);
+        Assert.Equal(Lead, result.SummaryInput(Lead));
+        Assert.DoesNotContain("synthetic-article-grant", result.ToString());
+    }
+
+    [Fact]
     public async Task ExtractsMainTextAndMetadataWithoutRequestingPageResources()
     {
         var requests = new List<string>();
