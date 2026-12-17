@@ -10,6 +10,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.AppHost` | Aspire AppHost. Composes the web app, PostgreSQL and the Redis cache for local development. |
 | `tests/os-web.Tests` | .NET unit and integration tests for the dashboard, persistence, jobs and sign-in. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
+| `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`. |
 | `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |

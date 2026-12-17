@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Shared dashboard contracts. Keep this project free of EF Core, ASP.NET Core/Blazor, provider SDKs
-       and host configuration; CoreDependencyBoundaryTests enforces this. -->
+       and host configuration; tests/TayOs.Core.Tests enforces this. -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -13,7 +13,6 @@
   <ItemGroup>
     <!-- TabWorkRequest.ScheduledNewsDueBeforeUtc is set only by the app's news scheduler. -->
     <InternalsVisibleTo Include="TayOs" />
-    <InternalsVisibleTo Include="os-web.Tests" />
   </ItemGroup>
 
 </Project>

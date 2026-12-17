@@ -12,5 +12,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/os-web.Tests/os-web.Tests.csproj" />
+    <Project Path="tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj" />
   </Folder>
 </Solution>
