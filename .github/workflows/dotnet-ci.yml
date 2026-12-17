@@ -16,6 +16,8 @@ env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+  # Integration tests fail, rather than skip, when Aspire reports no usable container runtime.
+  TAYOS_REQUIRE_CONTAINER_RUNTIME: true
 
 jobs:
   dotnet:
@@ -66,6 +68,13 @@ jobs:
         run: |
           dotnet tool install Aspire.Cli --version 17.0.2 --tool-path "$RUNNER_TEMP/aspire"
           echo "$RUNNER_TEMP/aspire" >> "$GITHUB_PATH"
+
+      - name: Trust the ASP.NET Core developer certificate
+        if: steps.changes.outputs.dotnet == 'true'
+        # Aspire serves AppHost HTTPS endpoints with the trusted developer certificate; OpenSSL finds it via SSL_CERT_DIR.
+        run: |
+          dotnet dev-certs https --trust
+          echo "SSL_CERT_DIR=/etc/ssl/certs:$HOME/.aspnet/dev-certs/trust" >> "$GITHUB_ENV"
 
       - uses: actions/cache@v6
         if: steps.changes.outputs.dotnet == 'true'

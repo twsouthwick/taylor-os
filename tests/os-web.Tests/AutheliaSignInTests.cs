@@ -28,7 +28,7 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class AutheliaSignInTests(ITestOutputHelper output)
 {
-    [LinuxFact]
+    [ContainerRuntimeFact]
     public async Task AspireOidcSignInIsolatesUsersAndRejectsAnUntrustedTenant()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -36,7 +36,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         using var fixture = new AutheliaFixture();
         var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(
             [
-                $"--TaylorOsTestOidc:FixtureDirectory={fixture.DirectoryPath}",
+                "--TaylorOsTestOidc:Enabled=true",
                 "--Authelia:Users:0:Username=alice",
                 "--Authelia:Users:0:DisplayName=Alice Fixture",
                 $"--Authelia:Users:0:Email={AutheliaFixture.SharedEmail}",
@@ -51,6 +51,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         });
         Assert.Contains(builder.Resources, resource => resource.Name == "authelia");
         await using var app = await builder.BuildAsync(cancellation);
+        fixture.TrustAspireDeveloperCertificates(app.Services);
         await ContainerRuntime.StartAsync(app, cancellation);
         try
         {
@@ -137,7 +138,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         Assert.Equal(HttpStatusCode.Redirect, (await rejected.GetAsync(wrongIssuer, cancellation)).StatusCode);
         Assert.Equal(2, await users.CountAsync(cancellation));
 
-        await AssertAudienceValidationAsync(anonymous, fixture, discovery, cancellation);
+        await AssertAudienceValidationAsync(fixture, discovery);
         var protocol = CreateBlazorProtocol(out var protocolServices);
         using (protocolServices)
         {
@@ -237,14 +238,13 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         }
     }
 
-    private static async Task AssertAudienceValidationAsync(HttpClient client, AutheliaFixture fixture,
-        OpenIdConnectConfiguration discovery, CancellationToken cancellation)
+    private static async Task AssertAudienceValidationAsync(AutheliaFixture fixture, OpenIdConnectConfiguration discovery)
     {
-        var jwks = new JsonWebKeySet(await client.GetStringAsync(discovery.JwksUri, cancellation));
-        var key = new RsaSecurityKey(fixture.SigningKey) { KeyId = Assert.Single(jwks.Keys).Kid };
+        // os-web must reject a correctly signed token issued for another client.
+        var key = new RsaSecurityKey(fixture.SigningKey) { KeyId = "test" };
         var options = new OpenIdConnectOptions();
         new OidcSignIn(discovery.Issuer, discovery.Issuer, AutheliaFixture.ClientId, fixture.ClientSecret).Configure(options);
-        options.TokenValidationParameters.IssuerSigningKeys = jwks.GetSigningKeys();
+        options.TokenValidationParameters.IssuerSigningKeys = [key];
         var tokens = new JsonWebTokenHandler();
         string IssueFor(string audience) => tokens.CreateToken(new SecurityTokenDescriptor
         {
@@ -489,21 +489,5 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
             "JS.RequestPause" => [],
             _ => throw new InvalidOperationException($"Unexpected circuit message: {methodName}")
         };
-    }
-}
-
-/// <summary>
-/// The Authelia fixture trusts its test CA through SSL_CERT_FILE, which only .NET on Linux honors; CI runs it on
-/// ubuntu-latest. Container runtime availability is checked by Aspire when the test runs.
-/// </summary>
-[Xunit.Sdk.XunitTestCaseDiscoverer(ContainerRuntimeFactDiscoverer.TypeName, "os-web.Tests")]
-public sealed class LinuxFactAttribute : ContainerRuntimeFactAttribute
-{
-    public LinuxFactAttribute()
-    {
-        if (!OperatingSystem.IsLinux())
-        {
-            Skip = "Requires Linux for the fixture's SSL_CERT_FILE trust; see tests/os-web.Tests/README.md.";
-        }
     }
 }

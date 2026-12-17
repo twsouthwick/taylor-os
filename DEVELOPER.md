@@ -51,8 +51,9 @@ The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
 
 [`AddTaylorOsWeb`](src/TayOs.AppHost/WebHostingExtensions.cs) wires the dashboard's dependencies,
-local sign-in, and optional service settings. It also selects the fixture-backed Authelia
-configuration for the sign-in integration test without adding test resources to normal runs.
+local sign-in, and optional service settings. With `TaylorOsTestOidc:Enabled`, it adds the
+synthetic users and second web client for the sign-in integration test without adding test
+resources to normal runs.
 
 Both HTTPS endpoints use the ASP.NET Core development certificate. If the browser does not trust
 it, run `dotnet dev-certs https --trust` and restart the browser. Aspire allocates the Authelia
@@ -85,10 +86,11 @@ npm test
 npm run typecheck
 ```
 
-With Docker running Linux containers, the web tests start the AppHost's disposable PostgreSQL
-automatically. No connection string or accounts are required. Without Docker, container-backed
-tests are skipped; use `--filter 'Category!=Integration'` to run only database-free tests.
-The Authelia and Redis integration tests additionally require Linux. See
+With any container runtime Aspire supports and a trusted developer certificate
+(`dotnet dev-certs https --trust`), the web tests start the AppHost's disposable PostgreSQL,
+Redis, and Authelia through Aspire automatically. No connection string or accounts are required.
+If Aspire reports no available container runtime, container-backed tests are skipped; use
+`--filter 'Category!=Integration'` to run only database-free tests. See
 [the web test README](tests/os-web.Tests/README.md).
 
 Database schema and migration rules are in [src/os-web/Data/README.md](src/os-web/Data/README.md).

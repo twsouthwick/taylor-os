@@ -44,9 +44,7 @@ public static class ContainerRuntime
 {
     public const string RequiredVariable = "TAYOS_REQUIRE_CONTAINER_RUNTIME";
 
-    private const string Advice =
-        "Start a container runtime supported by Aspire (https://aka.ms/aspire/containers); ASPIRE_CONTAINER_RUNTIME " +
-        "selects a non-default one.";
+    private const string Advice = "Start a container runtime supported by Aspire (https://aka.ms/aspire/containers).";
 
     internal static bool IsRequired =>
         Environment.GetEnvironmentVariable(RequiredVariable) is { } value &&

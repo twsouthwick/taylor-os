@@ -13,40 +13,35 @@ internal static class AutheliaHostingExtensions
     private const string ClientId = "taylor-os-local";
     private static readonly DevelopmentUser DefaultUser = new("developer", "Taylor OS Developer", "developer@example.test");
 
+    /// <param name="wrongIssuerWeb">
+    /// A second web client for the sign-in test that expects a different issuer. Its presence marks a disposable
+    /// test run, so the generated secrets are not persisted.
+    /// </param>
     public static IResourceBuilder<ContainerResource> AddAutheliaSignIn(
         this IDistributedApplicationBuilder builder,
         IResourceBuilder<DotnetProjectResource> web,
-        string? fixtureDirectory,
         IResourceBuilder<DotnetProjectResource>? wrongIssuerWeb)
     {
+        var persist = wrongIssuerWeb is null;
         var password = builder.AddParameter("authelia-password", new GenerateParameterDefault { MinLength = 32 },
-            secret: true, persist: fixtureDirectory is null);
+            secret: true, persist: persist);
         var clientSecret = builder.AddParameter("authelia-client-secret", new GenerateParameterDefault { MinLength = 32 },
-            secret: true, persist: fixtureDirectory is null);
+            secret: true, persist: persist);
         var users = builder.Configuration.GetSection("Authelia:Users").Get<DevelopmentUser[]>() ?? [DefaultUser];
         var authelia = AddAuthelia(builder, builder.Configuration.GetValue<int?>("Authelia:Port"))
             .WithContainerFiles("/config", async (_, cancellationToken) => CreateConfigurationFiles(
                 await password.Resource.GetValueAsync(cancellationToken),
                 await clientSecret.Resource.GetValueAsync(cancellationToken),
-                users, fixtureDirectory));
-
-        if (fixtureDirectory is null)
-        {
-            authelia.WithHttpHealthCheck("/api/health", endpointName: Https);
+                users))
+            .WithHttpHealthCheck("/api/health", endpointName: Https);
 #pragma warning disable ASPIRECERTIFICATES001
-            authelia.WithHttpsCertificateConfiguration(context =>
-            {
-                context.EnvironmentVariables["AUTHELIA_SERVER_TLS_CERTIFICATE"] = context.CertificatePath;
-                context.EnvironmentVariables["AUTHELIA_SERVER_TLS_KEY"] = context.KeyPath;
-                return Task.CompletedTask;
-            });
-#pragma warning restore ASPIRECERTIFICATES001
-        }
-        else
+        authelia.WithHttpsCertificateConfiguration(context =>
         {
-            authelia.WithEnvironment("AUTHELIA_SERVER_TLS_CERTIFICATE", "/config/server.pem")
-                .WithEnvironment("AUTHELIA_SERVER_TLS_KEY", "/config/server-key.pem");
-        }
+            context.EnvironmentVariables["AUTHELIA_SERVER_TLS_CERTIFICATE"] = context.CertificatePath;
+            context.EnvironmentVariables["AUTHELIA_SERVER_TLS_KEY"] = context.KeyPath;
+            return Task.CompletedTask;
+        });
+#pragma warning restore ASPIRECERTIFICATES001
 
         var issuer = GetLoopbackIssuer(authelia);
         ConfigureClient(web).WithEnvironment("TAYOS_OIDC_ISSUER", issuer);
@@ -66,22 +61,15 @@ internal static class AutheliaHostingExtensions
             }
         });
 
-        IResourceBuilder<DotnetProjectResource> ConfigureClient(IResourceBuilder<DotnetProjectResource> resource)
-        {
+        IResourceBuilder<DotnetProjectResource> ConfigureClient(IResourceBuilder<DotnetProjectResource> resource) =>
             resource.WithHttpsEndpoint()
                 .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
                 .WithEnvironment("TAYOS_OIDC_AUTHORITY", issuer)
                 .WithEnvironment("TAYOS_OIDC_CLIENT_ID", ClientId)
                 .WithEnvironment("TAYOS_OIDC_CLIENT_SECRET", clientSecret)
                 // The HTTPS probe requires host certificate trust, which may not be configured yet.
-                .WaitForStart(authelia);
-
-            return fixtureDirectory is null
-                ? resource.WithDeveloperCertificateTrust(true)
-                : resource.WithEnvironment("Kestrel__Certificates__Default__Path", Path.Combine(fixtureDirectory, "server.pfx"))
-                    .WithEnvironment("SSL_CERT_FILE", Path.Combine(fixtureDirectory, "root.pem"))
-                    .WithReference(authelia.GetEndpoint(Https));
-        }
+                .WaitForStart(authelia)
+                .WithDeveloperCertificateTrust(true);
     }
 
     private static IResourceBuilder<ContainerResource> AddAuthelia(IDistributedApplicationBuilder builder, int? port = null) =>
@@ -106,8 +94,7 @@ internal static class AutheliaHostingExtensions
         return $"{address}/signin-oidc";
     }
 
-    private static List<ContainerFile> CreateConfigurationFiles(
-        string? password, string? clientSecret, DevelopmentUser[] users, string? fixtureDirectory)
+    private static List<ContainerFile> CreateConfigurationFiles(string? password, string? clientSecret, DevelopmentUser[] users)
     {
         if (string.IsNullOrWhiteSpace(password))
         {
@@ -127,36 +114,20 @@ internal static class AutheliaHostingExtensions
                 email = user.Email
             })
         });
-        List<ContainerFile> files =
+        using var signingKey = RSA.Create(2048);
+        return
         [
             new() { Name = "configuration.yml", SourcePath = Path.Combine(AppContext.BaseDirectory, "Authelia", "development.yml") },
             TextFile("users.yml", usersFile),
             TextFile("client-digest", PasswordDigest(clientSecret)),
             TextFile("session-secret", NewSecret()),
             TextFile("storage-key", NewSecret()),
-            TextFile("oidc-hmac-secret", NewSecret())
+            TextFile("oidc-hmac-secret", NewSecret()),
+            TextFile("signing-key.pem", signingKey.ExportPkcs8PrivateKeyPem())
         ];
-        if (fixtureDirectory is null)
-        {
-            using var signingKey = RSA.Create(2048);
-            files.Add(TextFile("signing-key.pem", signingKey.ExportPkcs8PrivateKeyPem()));
-        }
-        else
-        {
-            files.AddRange([
-                FixtureFile(fixtureDirectory, "signing-key.pem"),
-                FixtureFile(fixtureDirectory, "server.pem"),
-                FixtureFile(fixtureDirectory, "server-key.pem")
-            ]);
-        }
-
-        return files;
     }
 
     private sealed record DevelopmentUser(string Username, string DisplayName, string Email);
-
-    private static ContainerFile FixtureFile(string directory, string name) =>
-        new() { Name = name, SourcePath = Path.Combine(directory, name), Mode = UnixFileMode.UserRead };
 
     private static ContainerFile TextFile(string name, string contents) =>
         new() { Name = name, Contents = contents, Mode = UnixFileMode.UserRead };
