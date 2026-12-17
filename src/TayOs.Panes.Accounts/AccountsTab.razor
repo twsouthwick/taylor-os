@@ -3,6 +3,7 @@
 @using TayOs.Services
 @inherits PaneComponent
 @inject IAccountsPaneSource Connections
+@inject ICopilotAuthorizationPaneSource CopilotAuthorization
 @inject IPaneFailures Failures
 @inject ILogger<AccountsTab> Logger
 
@@ -73,12 +74,60 @@
     }
 </section>
 
+<section class="tab-section" aria-labelledby="copilot-heading">
+    <h2 id="copilot-heading">GitHub Copilot</h2>
+    <p>Copilot runs under your own GitHub account through the Taylor OS GitHub App. Taylor OS never asks for a personal access token and never uses another person's or a shared GitHub account.</p>
+    <p class="copilot-disclosure">@CopilotDisclosure.MailData</p>
+    @if (_copilotUnavailable)
+    {
+        <p role="status">GitHub authorization status is temporarily unavailable.</p>
+    }
+    else if (_copilot is not { Configured: true } copilot)
+    {
+        <p>Copilot isn't configured for this Taylor OS server.</p>
+    }
+    else if (copilot.Login is not { } login)
+    {
+        <p>GitHub isn't connected, so Copilot jobs can't run.</p>
+        <form method="post" action="@CopilotAuthorization.ConnectAction">
+            <AntiforgeryToken />
+            <button type="submit">Connect GitHub</button>
+        </form>
+    }
+    else
+    {
+        <div class="detail-card">
+            <strong>@login</strong>
+            @if (copilot.ReconnectRequired)
+            {
+                <span class="sync-error" role="status">GitHub expired or rejected this authorization, or the account doesn't include Copilot. Reconnect GitHub to run Copilot jobs.</span>
+            }
+            else
+            {
+                <span>Connected to GitHub for Copilot.</span>
+            }
+            <div class="account-actions">
+                <form method="post" action="@CopilotAuthorization.ConnectAction">
+                    <AntiforgeryToken />
+                    <button type="submit">Reconnect GitHub</button>
+                </form>
+                <form method="post" action="@CopilotAuthorization.DisconnectAction">
+                    <AntiforgeryToken />
+                    <button type="submit">Disconnect GitHub</button>
+                </form>
+            </div>
+        </div>
+    }
+</section>
+
 @code {
     private string? Outcome => Context.AccountsOutcome;
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
     private PaneAccount[] _accounts = [];
     private bool _unavailable;
+    private PaneCopilotAuthorization? _copilot;
+    private bool _copilotUnavailable;
 
     private string? OutcomeMessage => Outcome switch
     {
@@ -89,6 +138,9 @@
         "connection-changed" => "The saved connection changed. Start again from Accounts.",
         "removed-graph" or "removed-google" => "Account removed from Taylor OS. No provider data was changed.",
         "failed" => "Taylor OS could not complete the connection. Return to the provider and grant all requested permissions, or try again.",
+        "github-connected" or "github-reconnected" => "GitHub connected. Copilot jobs now run under your GitHub account.",
+        "github-removed" => "GitHub disconnected from Taylor OS.",
+        "github-failed" => "Taylor OS could not complete the GitHub authorization. Approve the Taylor OS GitHub App, or try again.",
         _ => null
     };
 
@@ -103,6 +155,16 @@
         {
             Logger.LogWarning("Could not load connected accounts.");
             _unavailable = true;
+        }
+
+        try
+        {
+            _copilot = await CopilotAuthorization.GetAsync(ownerId, CancellationToken.None);
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception))
+        {
+            Logger.LogWarning("Could not load the GitHub authorization status.");
+            _copilotUnavailable = true;
         }
     }
 }

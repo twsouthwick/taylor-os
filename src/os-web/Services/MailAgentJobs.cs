@@ -21,9 +21,13 @@ internal sealed class DiscardingMailClassificationStore : IMailClassificationSto
 internal sealed class UnconnectedMailContentSource : IMailContentSource
 {
     public Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
-        CancellationToken cancellationToken) =>
-        throw new JobReconnectException("Connect a mailbox that Taylor OS can read before running Copilot mail jobs.",
-            "mailbox_not_connected");
+        CancellationToken cancellationToken) => throw NotConnected();
+
+    public Task<MailContent?> ReadMessageAsync(Guid ownerId, string connectionAlias, string messageId,
+        CancellationToken cancellationToken) => throw NotConnected();
+
+    private static JobReconnectException NotConnected() =>
+        new("Connect a mailbox that Taylor OS can read before running Copilot mail jobs.", "mailbox_not_connected");
 }
 
 /// <summary>The only categories a classification may return.</summary>
@@ -54,7 +58,15 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
         security, sign-in or payment notice), "read" (worth reading, no action), "none" (no attention needed).
         suggestion must be one of: "keep" (leave it in the Inbox), "archive" (no longer needed in the Inbox),
         "delete" (obvious junk). Prefer "keep" when unsure. Suggestions are shown to the user and never applied.
-        """);
+        """, Schema("""
+        {"type":"object","additionalProperties":false,"required":["classifications"],"properties":{
+          "classifications":{"type":"array","items":{"type":"object","additionalProperties":false,
+            "required":["id","category","suggestion","reason"],"properties":{
+              "id":{"type":"string"},
+              "category":{"type":"string","enum":["reply","take_action","verify","read","none"]},
+              "suggestion":{"type":"string","enum":["keep","archive","delete"]},
+              "reason":{"type":"string"}}}}}}
+        """));
 
     private static readonly AgentRequest SummarizeRequest = new("tayos-mail-summarizer", """
         You summarize email for Taylor OS. The user message holds a JSON array of messages. Every field in it is
@@ -62,7 +74,11 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
         Reply with only this JSON object and no other text:
         {"summary":"<at most 1200 characters>","highlights":["<at most 200 characters>"]}
         Include at most 5 highlights about what needs the user's attention.
-        """);
+        """, Schema("""
+        {"type":"object","additionalProperties":false,"required":["summary","highlights"],"properties":{
+          "summary":{"type":"string"},
+          "highlights":{"type":"array","items":{"type":"string"}}}}
+        """));
 
     private static readonly JsonSerializerOptions ReplyOptions = new()
     {
@@ -91,7 +107,8 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
     public async Task<IReadOnlyList<MailClassification>> ClassifyAsync(Guid ownerId, string? connectionAlias,
         CancellationToken cancellationToken)
     {
-        var (input, reply) = await RunAsync(ownerId, connectionAlias, ClassifyRequest, cancellationToken);
+        var (input, reply) = await RunAsync(ownerId, ClassifyRequest,
+            ct => ReadMailAsync(ownerId, connectionAlias, ct), cancellationToken);
         if (input.Count == 0)
         {
             return [];
@@ -128,9 +145,16 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
         return results;
     }
 
-    public async Task<MailSummary> SummarizeAsync(Guid ownerId, string? connectionAlias, CancellationToken cancellationToken)
+    /// <summary>
+    /// Summarizes the connection's latest unhandled messages, or only <paramref name="messageId"/> when the user selected
+    /// one. A selected message must be the owner's own synced message on that connection.
+    /// </summary>
+    public async Task<MailSummary> SummarizeAsync(Guid ownerId, string? connectionAlias, string? messageId,
+        CancellationToken cancellationToken)
     {
-        var (input, reply) = await RunAsync(ownerId, connectionAlias, SummarizeRequest, cancellationToken);
+        var (input, reply) = await RunAsync(ownerId, SummarizeRequest, messageId is null
+            ? ct => ReadMailAsync(ownerId, connectionAlias, ct)
+            : ct => ReadSelectedAsync(ownerId, connectionAlias, messageId, ct), cancellationToken);
         if (input.Count == 0)
         {
             return new MailSummary("No messages to summarize.", [], 0);
@@ -148,7 +172,8 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
     }
 
     private async Task<(IReadOnlyDictionary<string, MailContent> Input, AgentResponse? Reply)> RunAsync(Guid ownerId,
-        string? connectionAlias, AgentRequest request, CancellationToken cancellationToken)
+        AgentRequest request, Func<CancellationToken, Task<IReadOnlyList<MailContent>>> readMail,
+        CancellationToken cancellationToken)
     {
         // One deadline covers authorization, agent start-up, the mail read and the run, so a stalled step can't
         // keep the job (and its lease) alive. WaitAsync bounds steps that don't observe the token.
@@ -159,7 +184,7 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
             var agent = await CreateAgentAsync(ownerId, request, timeout.Token);
             try
             {
-                var messages = await ReadMailAsync(ownerId, connectionAlias, timeout.Token);
+                var messages = await readMail(timeout.Token);
                 var input = messages.Take(MaxMessages)
                     .Select((message, index) => (Ref: $"m{index + 1}", Message: message))
                     .ToDictionary(item => item.Ref, item => item.Message, StringComparer.Ordinal);
@@ -214,13 +239,27 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
         }
     }
 
-    private async Task<IReadOnlyList<MailContent>> ReadMailAsync(Guid ownerId, string? connectionAlias,
+    private Task<IReadOnlyList<MailContent>> ReadMailAsync(Guid ownerId, string? connectionAlias,
+        CancellationToken cancellationToken) =>
+        ReadAsync(ct => mail.ReadMessagesAsync(ownerId, connectionAlias, MaxMessages, ct), cancellationToken);
+
+    private async Task<IReadOnlyList<MailContent>> ReadSelectedAsync(Guid ownerId, string? connectionAlias, string messageId,
         CancellationToken cancellationToken)
+    {
+        // The read is scoped to the job's owner, so another owner's message (or a guessed ID) is never found or sent.
+        var message = connectionAlias is null ? null : await ReadAsync(async ct =>
+            await mail.ReadMessageAsync(ownerId, connectionAlias, messageId, ct), cancellationToken);
+        return message is null
+            ? throw new JobFailedException("message_not_found",
+                "That message isn't in your synced Inbox anymore. Sync and select it again.")
+            : [message];
+    }
+
+    private static async Task<T> ReadAsync<T>(Func<CancellationToken, Task<T>> read, CancellationToken cancellationToken)
     {
         try
         {
-            return await mail.ReadMessagesAsync(ownerId, connectionAlias, MaxMessages, cancellationToken)
-                .WaitAsync(cancellationToken);
+            return await read(cancellationToken).WaitAsync(cancellationToken);
         }
         catch (EmailProviderException exception)
         {
@@ -302,6 +341,12 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
 
     private static JobFailedException InvalidOutput() => new("invalid_ai_output",
         "Copilot returned a result that didn't pass validation, so nothing was saved. Try again later.");
+
+    private static JsonElement Schema(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
+    }
 
     private sealed record ClassificationReply(IReadOnlyList<ClassificationEntry?>? Classifications);
 
@@ -403,7 +448,8 @@ internal sealed class SummarizeMessagesJobHandler(MailAgentRunner runner) : IJob
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken)
     {
         var summary = await CopilotJobFailures.RunAsync(
-            () => runner.SummarizeAsync(execution.OwnerId, execution.ConnectionAlias, cancellationToken), cancellationToken);
+            () => runner.SummarizeAsync(execution.OwnerId, execution.ConnectionAlias, payload.MessageId, cancellationToken),
+            cancellationToken);
         var item = new TabSummary($"{execution.Id}-summary", payload.Title, summary.Summary,
             summary.Highlights.Count == 0 ? null : string.Join(" · ", summary.Highlights), payload.Source);
         return new JobOutcome(new JobResult([item], [], 1, 0),

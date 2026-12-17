@@ -121,7 +121,7 @@ internal sealed class ConnectedAccountSettings
         _ => Guid.TryParseExact(value, "D", out var id) && id != Guid.Empty ? id.ToString("D") : null
     };
 
-    private static string? GetOrigin(string? value) =>
+    internal static string? GetOrigin(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps && !string.IsNullOrEmpty(uri.Host)
         && (value == uri.GetLeftPart(UriPartial.Authority) || value == uri.GetLeftPart(UriPartial.Authority) + "/")

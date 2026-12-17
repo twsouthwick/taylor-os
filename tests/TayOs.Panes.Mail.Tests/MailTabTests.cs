@@ -35,11 +35,41 @@ public sealed class MailTabTests
         Assert.Contains("Synced 5 min ago", tab.Find(".inbox-mailbox").TextContent);
         Assert.Equal("1 need you", tab.Find("#inbox-heading + .pill").TextContent);
 
-        await tab.InvokeAsync(() => tab.Find($"[data-group={PaneInboxGroup.NeedsYou}] button").Click());
+        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.NeedsYou, "Mark handled").Click());
 
         Assert.Equal((OwnerId, "gmail-1", "a", true), Assert.Single(inbox.Handled));
         Assert.Equal(2, inbox.Queries.Count);
         Assert.Contains("Your mailbox was not changed", tab.Find("[role=status]").TextContent);
+    }
+
+    [Fact]
+    public async Task ASelectedMessageIsSummarizedThroughTheOrchestratorAndItsResultShownInline()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")])));
+        await using var context = CreateContext(inbox, orchestrator: orchestrator);
+        var tab = Render(context);
+
+        Assert.Contains(CopilotDisclosure.MailData, tab.Find(".copilot-disclosure").TextContent);
+        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.NeedsYou, "Summarize with Copilot").Click());
+
+        var (owner, request) = Assert.Single(orchestrator.Requests);
+        Assert.Equal(OwnerId, owner);
+        Assert.Equal((JobKind.SummarizeMessages, "gmail-1", "a"), (request.Kind, request.ConnectionAlias, request.MessageId));
+        Assert.Empty(inbox.Handled);
+
+        var completed = Job(request.Id, JobKind.SummarizeMessages, "gmail-1", WorkItemStatus.Completed) with
+        {
+            Summaries = [new TabSummary("summary", "Summary", "Asks for a signature by Friday.", "Sign the contract.")]
+        };
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(completed)));
+        var result = tab.Find(".message-summary").TextContent;
+        Assert.Contains("Asks for a signature by Friday.", result);
+        Assert.Contains("Sign the contract.", result);
+
+        var reconnect = completed with { Status = WorkItemStatus.Reconnect, Message = "Reconnect GitHub.", Summaries = [] };
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(reconnect)));
+        Assert.Contains("Open Accounts to reconnect.", tab.Find(".message-summary").TextContent);
     }
 
     [Fact]
@@ -194,6 +224,9 @@ public sealed class MailTabTests
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<MailTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+
+    private static AngleSharp.Dom.IElement GroupButton(IRenderedComponent<MailTab> tab, PaneInboxGroup group, string text) =>
+        tab.FindAll($"[data-group={group}] button").Single(button => button.TextContent.Trim() == text);
 
     private static PaneInboxMessage Message(string id, string subject, string status) =>
         new(Gmail.Alias, id, "sender@example.test", subject, Now.AddHours(-1), false, null, null, status);

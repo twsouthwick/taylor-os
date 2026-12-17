@@ -28,6 +28,7 @@ internal static class WebHostingExtensions
 
         web.WithReference(builder.AddMicrosoftClient("graph"))
             .WithReference(builder.AddGoogleClient("google"))
+            .WithReference(builder.AddGitHubAppClient("github-app"))
             .WithConnectedAccountOrigin();
 
         foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS" })

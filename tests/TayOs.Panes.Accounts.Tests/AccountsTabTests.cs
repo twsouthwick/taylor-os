@@ -97,10 +97,63 @@ public sealed class AccountsTabTests
         Assert.DoesNotContain("No accounts connected.", tab.Markup);
     }
 
-    private static BunitContext CreateContext(FakeAccounts source)
+    [Fact]
+    public async Task UnconfiguredCopilotOffersNoGitHubConnection()
+    {
+        await using var component = CreateContext(new FakeAccounts([], []), new FakeCopilot(new(false, null, false)));
+
+        var tab = Render(component);
+
+        Assert.Contains("Copilot isn't configured for this Taylor OS server.", tab.Markup);
+        Assert.Empty(tab.FindAll("form[action^='/fake/github']"));
+    }
+
+    [Fact]
+    public async Task DisconnectedOwnerCanConnectGitHubAndSeesWhatIsSent()
+    {
+        var copilot = new FakeCopilot(new(true, null, false));
+        await using var component = CreateContext(new FakeAccounts([], []), copilot);
+
+        var tab = Render(component);
+
+        Assert.Equal(OwnerId, Assert.Single(copilot.RequestedOwners));
+        AssertPost(tab, "/fake/github/connect", "Connect GitHub");
+        Assert.Empty(tab.FindAll("form[action='/fake/github/disconnect']"));
+        Assert.Contains(CopilotDisclosure.MailData, tab.Find(".copilot-disclosure").TextContent);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectedOwnerCanReconnectOrDisconnectGitHub(bool reconnectRequired)
+    {
+        await using var component = CreateContext(new FakeAccounts([], []), new FakeCopilot(new(true, "octo-test", reconnectRequired)));
+
+        var tab = Render(component);
+
+        var card = Assert.Single(tab.FindAll(".detail-card"));
+        Assert.Equal("octo-test", card.QuerySelector("strong")?.TextContent);
+        AssertPost(tab, "/fake/github/connect", "Reconnect GitHub");
+        AssertPost(tab, "/fake/github/disconnect", "Disconnect GitHub");
+        Assert.Equal(reconnectRequired, card.TextContent.Contains("Reconnect GitHub to run Copilot jobs."));
+    }
+
+    [Theory]
+    [InlineData("github-connected", "GitHub connected.")]
+    [InlineData("github-removed", "GitHub disconnected from Taylor OS.")]
+    [InlineData("github-failed", "could not complete the GitHub authorization")]
+    public async Task GitHubOutcomesAreReported(string outcome, string message)
+    {
+        await using var component = CreateContext(new FakeAccounts([], []));
+
+        Assert.Contains(message, Render(component, outcome).Find("[role=status]").TextContent);
+    }
+
+    private static BunitContext CreateContext(FakeAccounts source, FakeCopilot? copilot = null)
     {
         var component = new BunitContext();
         component.Services.AddSingleton<IAccountsPaneSource>(source);
+        component.Services.AddSingleton<ICopilotAuthorizationPaneSource>(copilot ?? new FakeCopilot(new(false, null, false)));
         component.Services.AddSingleton<IPaneFailures, FakeFailures>();
         component.Services.AddSingleton<AntiforgeryStateProvider, FakeAntiforgeryState>();
         component.Services.AddLogging();
@@ -130,6 +183,19 @@ public sealed class AccountsTabTests
         {
             RequestedOwners.Add(ownerId);
             return failure is not null ? Task.FromException<PaneAccount[]>(failure) : Task.FromResult(accounts);
+        }
+    }
+
+    private sealed class FakeCopilot(PaneCopilotAuthorization status) : ICopilotAuthorizationPaneSource
+    {
+        public string ConnectAction => "/fake/github/connect";
+        public string DisconnectAction => "/fake/github/disconnect";
+        public List<Guid> RequestedOwners { get; } = [];
+
+        public Task<PaneCopilotAuthorization> GetAsync(Guid ownerId, CancellationToken ct)
+        {
+            RequestedOwners.Add(ownerId);
+            return Task.FromResult(status);
         }
     }
 

@@ -140,12 +140,19 @@ Tests must not contact real providers or use real accounts.
   cancellation, start-up and run timeouts, sender minimization, failure mapping and cross-owner
   access without starting the Copilot runtime. `CopilotToolPolicyTests`, `CopilotSessionErrorsTests`
   and `CopilotAgentTests` cover the empty tool allowlist, the mapping of SDK session errors to
-  `CopilotFailure`, and fail-closed tool attempts against a wrapped `FakeAIAgent`.
+  `CopilotFailure`, and fail-closed tool attempts through a scripted turn runner.
+  `CopilotAgentFactoryTests` check the session options (no tools, deny-all hooks), the token
+  provider (only the owner's own token, only for `github.com`, cancelled instead of a fallback) and
+  the runtime environment allowlist without starting a runtime. `GitHubAuthorizationProviderTests`
+  drive `StoredGitHubAuthorizationProvider` with an in-memory store and a fake token client to cover
+  refresh, rejected and racing refreshes, outages and reconnect flags. `MailAgentRunnerTests` cover
+  summarizing a selected message and refusing another owner's message before anything is sent.
 - **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
   `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
 - `AddTayOsAiProviders()` registers the fail-closed Copilot agent factory; embeddings have
   no registration until all three endpoint/model/key settings are provided. `AddTayOsCopilotJobs()` registers the Copilot-backed
-  `CopilotAgentFactory`, whose default GitHub authorization provider is unconfigured, so it throws
+  `CopilotAgentFactory`, whose default GitHub authorization provider is unconfigured until a GitHub
+  App is configured, so it throws
   `GitHubAuthorizationRequiredException` before any runtime starts. Register fakes before calling
   either; earlier registrations take precedence.
 - **Graph and Google:** `ConnectedAccountTestHost` injects `FakeEmailProvider` through the same keyed

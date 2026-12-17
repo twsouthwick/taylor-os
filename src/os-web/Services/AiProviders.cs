@@ -1,10 +1,15 @@
+using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace TayOs.Services;
 
-public sealed record AgentRequest(string Name, string Instructions);
+/// <summary>
+/// One kind of Copilot work. <paramref name="ResponseSchema"/> is a strict JSON Schema for the reply; callers still
+/// validate every reply because the schema is a request to the model, not a guarantee.
+/// </summary>
+public sealed record AgentRequest(string Name, string Instructions, JsonElement? ResponseSchema = null);
 
 /// <summary>
 /// The single owner-scoped boundary for creating Copilot-backed agents (#79). Callers depend on

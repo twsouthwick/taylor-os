@@ -35,6 +35,8 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<ConnectionCacheGeneration> ConnectionCacheGenerations => Set<ConnectionCacheGeneration>();
 
+    internal DbSet<GitHubAuthorizationRecord> GitHubAuthorizations => Set<GitHubAuthorizationRecord>();
+
     public DbSet<PreparedMailboxOperationRecord> PreparedMailboxOperations => Set<PreparedMailboxOperationRecord>();
 
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
@@ -215,6 +217,17 @@ public sealed class TayOsDbContext : DbContext
             entity.HasQueryFilter(g => CurrentOwnerId == g.OwnerId);
             entity.Property(g => g.ConnectionId).HasMaxLength(64);
             entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(g => g.OwnerId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubAuthorizationRecord>(entity =>
+        {
+            entity.ToTable("github_authorizations");
+            entity.HasKey(a => a.OwnerId);
+            entity.HasQueryFilter(a => CurrentOwnerId == a.OwnerId);
+            entity.Property(a => a.Login).HasMaxLength(64).IsRequired();
+            entity.Property(a => a.ProtectedTokens).IsRequired();
+            entity.HasOne<OwnerRecord>().WithOne().HasForeignKey<GitHubAuthorizationRecord>(a => a.OwnerId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

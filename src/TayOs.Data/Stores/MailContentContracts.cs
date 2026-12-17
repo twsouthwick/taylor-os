@@ -10,6 +10,10 @@ public interface IMailContentSource
 {
     Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
         CancellationToken cancellationToken);
+
+    /// <summary>Reads one of the owner's synced messages, or null when the owner has no such message.</summary>
+    Task<MailContent?> ReadMessageAsync(Guid ownerId, string connectionAlias, string messageId,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>Saves validated classifications for the owner's own messages. Never writes to the provider.</summary>

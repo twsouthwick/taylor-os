@@ -19,6 +19,9 @@ builder.Services.AddRazorComponents()
 builder.Services.AddCascadingAuthenticationState();
 OidcSignIn.AddTaylorOsSignIn(builder);
 builder.AddConnectedAccounts();
+// Each owner's own GitHub App authorization for Copilot (#56). Registered before the Copilot jobs so it replaces
+// their fail-closed "connect GitHub" default when the GitHub App is configured.
+builder.AddGitHubAuthorization();
 builder.Services.AddSingleton(DashboardOrigins.FromEnvironment());
 builder.Services.AddSignalR(options => options.AddFilter<OwnerCircuitFilter>());
 builder.Services.AddOptions<JobRunnerOptions>()
@@ -48,9 +51,9 @@ foreach (var kind in new[] { JobKind.AnalyzeDashboard,
     builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(kind, replaySafe: true));
 }
 SyncCalendarJobHandler.Register(builder.Services);
-// Classify and summarize run through AIAgent backed by the Copilot SDK (#79). They fail closed with a
-// "connect GitHub" Reconnect state until per-user GitHub authorization exists (#56). They read the
-// owner's synced Inbox copy and save classifications back to it, never to the provider.
+// Classify and summarize run through AIAgent backed by the Copilot SDK under the owner's own GitHub authorization
+// (#79, #56). Without it they fail closed with a "connect GitHub" Reconnect state. They read the owner's synced
+// Inbox copy and save classifications back to it, never to the provider.
 builder.Services.TryAddSingleton<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
 builder.Services.TryAddSingleton<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
 builder.Services.AddTayOsCopilotJobs();
@@ -113,6 +116,7 @@ app.Use(OwnerCircuitFilter.AuthorizeDisconnectAsync);
 app.MapStaticAssets();
 OidcSignIn.MapTaylorOsSignIn(app);
 app.MapConnectedAccounts();
+app.MapGitHubAuthorization();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options =>
         options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)

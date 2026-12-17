@@ -7,9 +7,9 @@
     <RootNamespace>TayOs</RootNamespace>
     <AssemblyName>TayOs</AssemblyName>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
-    <!-- The Copilot SDK downloads its native runtime at build time. Taylor OS does not ship it until the
-         per-user GitHub authorization flow and native packaging are validated (#56); opt in with
-         -p:CopilotSkipCliDownload=false. Without the runtime, Copilot jobs fail closed. -->
+    <!-- The Copilot SDK downloads its native runtime at build time. It stays off by default so CI and
+         local builds never fetch or call Copilot; build or publish with -p:CopilotSkipCliDownload=false
+         (or set COPILOT_CLI_PATH) wherever real Copilot jobs should run. Without it, jobs fail closed. -->
     <CopilotSkipCliDownload Condition="'$(CopilotSkipCliDownload)' == ''">true</CopilotSkipCliDownload>
   </PropertyGroup>
 
@@ -20,9 +20,8 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- Microsoft Agent Framework: AIAgent and IEmbeddingGenerator seams. Job handlers depend only on these (#79). -->
     <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
-    <!-- Copilot-backed AIAgent (copilotClient.AsAIAgent). Pinned exactly; both are stable releases (#79). -->
-    <PackageReference Include="Microsoft.Agents.AI.GitHub.Copilot" Version="[1.28.0]" />
-    <PackageReference Include="GitHub.Copilot.SDK" Version="[1.0.34]" />
+    <!-- Copilot SDK v2, pinned exactly to a stable release (#56). Taylor OS adapts it to AIAgent itself. -->
+    <PackageReference Include="Microsoft.Copilot.SDK" Version="[2.0.15]" />
     <!-- Shared owner-scoped cache (#99): HybridCache with Aspire's Redis distributed cache as L2. -->
     <PackageReference Include="Aspire.StackExchange.Redis.DistributedCaching" Version="17.0.2" />
     <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="11.1.0" />
