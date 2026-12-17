@@ -1,7 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
+using TayOs.Services.News;
 
-namespace TayOs.Services.News;
+namespace TayOs.Components.Panes.News;
 
 internal enum ImportDisposition { New, Duplicate, Rejected }
 

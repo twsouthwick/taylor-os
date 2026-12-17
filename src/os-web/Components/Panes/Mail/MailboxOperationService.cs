@@ -3,15 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TayOs.Data;
 
-namespace TayOs.Services;
-
-public enum MailboxOperationType
-{
-    Review,
-    BatchMove,
-    BatchDelete,
-    FolderDelete
-}
+namespace TayOs.Components.Panes.Mail;
 
 public sealed record PreparedMailboxOperation(
     Guid OwnerId,

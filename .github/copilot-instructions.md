@@ -35,11 +35,11 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 
 ## Adding a dashboard pane
 
-1. Add a Razor component under `src/os-web/Components` that uses `@inherits PaneComponent`. Read dashboard state and callbacks from the shared `Context` parameter, and inject the services the component needs.
+1. Create a folder for the pane under `src/os-web/Components/Panes` and put its Razor component, descriptor, and any pane-only styles and services there. The component uses `@inherits PaneComponent` and reads dashboard state and callbacks from the shared `Context` parameter.
 2. Add a descriptor that inherits `PaneView<YourComponent>` and implements `IPaneView`. Give it a unique, stable `Id`, a `Title`, and an `Icon`. The generic base renders the component with the shared context; no custom render fragment or `Home.razor` change is needed for a new pane.
-3. Add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/PaneViewExtensions.cs`. Registration order is tab order. `Program.cs` calls `builder.Services.AddPaneViews()` once, and the extension registers the manager automatically.
+3. Add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/Panes/PaneViewExtensions.cs`. Registration order is tab order. `Program.cs` calls `builder.Services.AddPaneViews()` once, and the extension registers the manager automatically.
 
-If a pane owns dependencies, define `public static void RegisterServices(IServiceCollection services)` on its descriptor. Use `TryAddSingleton`, `TryAddScoped`, or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections that intentionally support distinct implementations. Leave app-wide services in `Program.cs` and runtime resources in the AppHost. See `MailPaneView` in `src/os-web/Components/PaneViews.cs` for an example.
+If a pane owns dependencies, define `public static void RegisterServices(IServiceCollection services)` on its descriptor. Use `TryAddSingleton`, `TryAddScoped`, or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections that intentionally support distinct implementations. Leave shared services, persistence models, and AppHost resources outside the pane folders. See `MailPaneView` in `src/os-web/Components/Panes/Mail/MailPaneView.cs` for an example.
 
 Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`. For changes to pane registration, run `dotnet test src/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
 

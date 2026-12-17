@@ -1,0 +1,18 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace TayOs.Components.Panes.Mail;
+
+internal sealed class MailPaneView : PaneView<MailTab>, IPaneView
+{
+    public override string Id => "mail";
+    public override string Title => "Mail";
+    public override string Icon => "✉";
+
+    public static void RegisterServices(IServiceCollection services)
+    {
+        services.TryAddSingleton<MailboxOperationService>();
+        services.TryAddSingleton<MailboxSelectionStore>();
+        services.TryAddSingleton<MailboxToolsFactory>();
+    }
+}

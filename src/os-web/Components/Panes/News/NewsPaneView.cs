@@ -1,7 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services.News;
 
-namespace TayOs.Components;
+namespace TayOs.Components.Panes.News;
 
 internal sealed class NewsPaneView : PaneView<NewsTab>, IPaneView
 {

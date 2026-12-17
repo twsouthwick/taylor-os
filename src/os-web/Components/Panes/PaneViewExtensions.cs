@@ -1,7 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.Mail;
+using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Overview;
+using TayOs.Components.Panes.Workstreams;
 
-namespace TayOs.Components;
+namespace TayOs.Components.Panes;
 
 internal static class PaneViewExtensions
 {

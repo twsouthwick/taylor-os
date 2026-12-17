@@ -4,6 +4,8 @@ using Bunit;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Services;
 using TayOs.Services.News;
@@ -76,9 +78,14 @@ public sealed class NewsSubscriptionTests
         var owner = await new AppUserStore(factory).ResolveAsync("https://login.example.test", "alice", null, default);
 
         await using var context = new BunitContext();
-        context.Services.AddSingleton(subscriptions);
+        context.Services.AddSingleton(new OwnerScopedDbContextFactory(factory));
+        context.Services.AddSingleton(fetcher);
+        context.Services.AddPaneViews();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
+        var panes = context.Services.GetRequiredService<PaneViewManager>();
+        var tab = context.Render<DashboardShell>(parameters => parameters
+            .Add(p => p.Tabs, panes.Compose(new PaneViewContext([], null, default, default)))
+            .Add(p => p.DefaultTabId, "news"));
         tab.WaitForAssertion(() => Assert.Contains("You don't follow any feeds yet", tab.Markup));
 
         var file = InputFileContent.CreateFromText(Opml, "reading.opml");

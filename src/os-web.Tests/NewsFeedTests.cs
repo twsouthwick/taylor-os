@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using TayOs.Components.Panes.News;
 using TayOs.Services.News;
 using Xunit;
 

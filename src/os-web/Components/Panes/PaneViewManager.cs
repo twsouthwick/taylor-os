@@ -1,4 +1,4 @@
-namespace TayOs.Components;
+namespace TayOs.Components.Panes;
 
 internal sealed class PaneViewManager(IEnumerable<IPaneView> panes)
 {

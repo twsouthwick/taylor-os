@@ -107,71 +107,6 @@
     gap: 1.4rem;
 }
 
-.dashboard-shell ::deep .summary-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 1rem;
-}
-
-.dashboard-shell ::deep .summary-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-    padding: 1.1rem 1rem;
-    border: 1px solid rgba(148, 163, 184, 0.22);
-    border-radius: 0.9rem;
-    background: rgba(15, 23, 42, 0.78);
-}
-
-.dashboard-shell ::deep .summary-card strong {
-    font-size: clamp(1.5rem, 2vw, 2rem);
-    color: #f8fbff;
-}
-
-.dashboard-shell ::deep .summary-card small,
-.dashboard-shell ::deep .summary-card .label {
-    color: #b9d2f1;
-}
-
-.dashboard-shell ::deep .summary-card.accent-green {
-    border-color: rgba(74, 222, 128, 0.35);
-    background: linear-gradient(135deg, rgba(20, 83, 45, 0.35), rgba(15, 23, 42, 0.9));
-}
-
-.dashboard-shell ::deep .summary-card.accent-blue {
-    border-color: rgba(96, 165, 250, 0.35);
-    background: linear-gradient(135deg, rgba(30, 64, 175, 0.35), rgba(15, 23, 42, 0.9));
-}
-
-.dashboard-shell ::deep .summary-card.accent-gold {
-    border-color: rgba(250, 204, 21, 0.35);
-    background: linear-gradient(135deg, rgba(120, 53, 15, 0.35), rgba(15, 23, 42, 0.9));
-}
-
-.dashboard-shell ::deep .panel-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 1rem;
-}
-
-.dashboard-shell ::deep .panel {
-    display: flex;
-    flex-direction: column;
-    gap: 0.9rem;
-    padding: 1rem 1.1rem;
-    border-radius: 0.9rem;
-    background: rgba(15, 23, 42, 0.7);
-    border: 1px solid rgba(148, 163, 184, 0.2);
-}
-
-.dashboard-shell ::deep .panel h3 {
-    margin: 0;
-    font-size: 1.05rem;
-    color: #eff6ff;
-}
-
-.dashboard-shell ::deep .status-list,
-.dashboard-shell ::deep .action-list,
 .dashboard-shell ::deep .detail-list {
     list-style: none;
     padding: 0;
@@ -181,8 +116,6 @@
     gap: 0.8rem;
 }
 
-.dashboard-shell ::deep .status-list li,
-.dashboard-shell ::deep .action-list li,
 .dashboard-shell ::deep .detail-list li {
     display: flex;
     justify-content: space-between;
@@ -192,27 +125,9 @@
     padding-bottom: 0.55rem;
 }
 
-.dashboard-shell ::deep .status-list li:last-child,
-.dashboard-shell ::deep .action-list li:last-child,
 .dashboard-shell ::deep .detail-list li:last-child {
     border-bottom: none;
     padding-bottom: 0;
-}
-
-.dashboard-shell ::deep .progress-bar {
-    display: flex;
-    width: 100%;
-    height: 0.6rem;
-    overflow: hidden;
-    border-radius: 999px;
-    background: rgba(148, 163, 184, 0.18);
-}
-
-.dashboard-shell ::deep .progress-bar span {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: linear-gradient(90deg, #38bdf8, #34d399);
 }
 
 .dashboard-shell ::deep .list-header {
