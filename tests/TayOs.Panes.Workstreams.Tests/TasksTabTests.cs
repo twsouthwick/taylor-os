@@ -8,6 +8,7 @@ using Xunit;
 
 namespace TayOs.Panes.Workstreams.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class TasksTabTests
 {
     [Fact]

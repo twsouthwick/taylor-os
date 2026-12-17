@@ -162,10 +162,6 @@
     color: var(--text-muted);
 }
 
-.dashboard-shell ::deep .detail-card .sync-error {
-    color: var(--danger);
-}
-
 @media (max-width: 48rem) {
     .dashboard-shell {
         grid-template-columns: minmax(0, 1fr);

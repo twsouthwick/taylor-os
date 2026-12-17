@@ -9,6 +9,7 @@ using Xunit;
 
 namespace TayOs.Panes.Accounts.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class AccountsTabTests
 {
     private static readonly Guid OwnerId = Guid.NewGuid();

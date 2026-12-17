@@ -1,0 +1,4 @@
+/* Outranks the shell's muted `.detail-card span` color. */
+.detail-card.inbox-mailbox span.sync-error {
+    color: var(--danger);
+}

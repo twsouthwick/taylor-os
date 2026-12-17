@@ -41,6 +41,7 @@
     <ProjectReference Include="..\TayOs.Panes.Overview\TayOs.Panes.Overview.csproj" />
     <ProjectReference Include="..\TayOs.Panes.Workstreams\TayOs.Panes.Workstreams.csproj" />
     <ProjectReference Include="..\TayOs.Panes.Accounts\TayOs.Panes.Accounts.csproj" />
+    <ProjectReference Include="..\TayOs.Panes.Mail\TayOs.Panes.Mail.csproj" />
   </ItemGroup>
 
 </Project>
