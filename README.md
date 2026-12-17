@@ -175,6 +175,8 @@ The compose file sets these for you. Change them only if you run Taylor OS diffe
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | Trusts the `X-Forwarded-Proto` header from the reverse proxy. Only enable it when Taylor OS can't be reached except through the proxy. |
 | `AllowedHosts` | Host names Taylor OS answers to. |
 
+Opening a protected page while signed out sends you directly to the Taylor OS sign-in page.
+
 Users are identified by the provider's issuer and subject, not their email address. Changing a
 user's email keeps their data. Changing `AUTH_HOST` (the issuer) or resetting Authelia's database in
 `authelia/db.sqlite3` gives everyone a new identity with empty data.
