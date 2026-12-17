@@ -8,6 +8,7 @@ using TayOs.Components;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -18,23 +19,18 @@ public sealed class MailTabTests
     [Trait("Category", "Integration")]
     public async Task QueueResultIsDroppedWhenTheMailboxChangedWhileItWasPending()
     {
-        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
-        await using (var db = dbFactory.CreateDbContext())
-        {
-            await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, NullLogger.Instance);
-        }
 
         var ownerId = await new AppUserStore(dbFactory).ResolveAsync("https://login.example.test", "alice", null, CancellationToken.None);
         var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
         var selections = new MailboxSelectionStore(scopedFactory);
         selections.Save(ownerId, new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow });
-        var auth = new MailboxAuthService(new Microsoft.Extensions.Configuration.ConfigurationManager());
         var orchestrator = new BlockingOrchestrator();
 
         await using var context = new BunitContext();
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(auth, new MailboxOperationService(auth, scopedFactory)));
+        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory)));
         context.Services.AddSingleton(selections);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));

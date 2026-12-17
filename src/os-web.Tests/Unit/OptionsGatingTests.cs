@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Configuration;
 using TayOs.Services;
 using Xunit;
 
@@ -7,21 +6,59 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class OptionsGatingTests
 {
-    [Theory]
-    [InlineData("", "", false)]
-    [InlineData("synthetic-client", "", false)]
-    [InlineData(" ", "synthetic-tenant", false)]
-    [InlineData("synthetic-client", "synthetic-tenant", true)]
-    public void GraphRequiresBothClientAndTenant(string clientId, string tenantId, bool enabled)
-    {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?>
-            {
-                ["Graph:ClientId"] = clientId,
-                ["Graph:TenantId"] = tenantId
-            }).Build();
+    private const string AccountsOrigin = "https://accounts.example.test";
 
-        Assert.Equal(enabled, new MailboxAuthService(configuration).IsGraphConfigured());
+    [Theory]
+    [InlineData(null, "common", null, "synthetic-secret", false)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", null, null, "synthetic-secret", false)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "common", null, null, false)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "organizations", "https://login.microsoftonline.com/consumers", "synthetic-secret", false)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "common", null, "synthetic-secret", true)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", null, "https://login.microsoftonline.com/consumers", "synthetic-secret", true)]
+    public void HostedGraphRequiresClientCredentialAndAllowedTenantOrAuthority(
+        string? clientId, string? tenantId, string? authority, string? secret, bool enabled)
+    {
+        var env = new Dictionary<string, string?>
+        {
+            ["GRAPH_CLIENT_ID"] = clientId,
+            ["GRAPH_TENANT_ID"] = tenantId,
+            ["GRAPH_AUTHORITY"] = authority,
+            ["GRAPH_CLIENT_SECRET"] = secret,
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin
+        };
+        var options = new ConnectedAccountSettings(env.GetValueOrDefault);
+        Assert.Equal(enabled, options.Find(ConnectedAccountSettings.Graph) is not null);
+        Assert.Null(options.Find(ConnectedAccountSettings.Google));
+    }
+
+    [Fact]
+    public void InvalidSettingsDisableOnlyThatProviderWithoutLoggingValues()
+    {
+        Assert.Empty(new ConnectedAccountSettings(_ => null).Diagnostics);
+        var env = new Dictionary<string, string?>
+        {
+            ["GRAPH_CLIENT_ID"] = "invalid-secret-value",
+            ["GRAPH_AUTHORITY"] = "https://unexpected.example/common",
+            ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
+            ["GOOGLE_CLIENT_SECRET"] = "synthetic-secret",
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin
+        };
+        var mixed = new ConnectedAccountSettings(env.GetValueOrDefault);
+
+        Assert.Equal("google", Assert.Single(mixed.Enabled).Provider);
+        var warning = Assert.Single(mixed.Diagnostics);
+        Assert.Contains("GRAPH_CLIENT_ID", warning);
+        Assert.Contains("GRAPH_CLIENT_SECRET", warning);
+        Assert.Contains("GRAPH_AUTHORITY", warning);
+        Assert.DoesNotContain("invalid-secret-value", warning);
+        Assert.DoesNotContain("unexpected.example", warning);
+
+        env.Remove("GRAPH_CLIENT_ID");
+        env.Remove("GRAPH_AUTHORITY");
+        env["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin + "/path";
+        var badOrigin = new ConnectedAccountSettings(env.GetValueOrDefault);
+        Assert.Empty(badOrigin.Enabled);
+        Assert.Contains("TAYOS_CONNECTED_ACCOUNTS_ORIGIN", Assert.Single(badOrigin.Diagnostics));
     }
 
     [Theory]

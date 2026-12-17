@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace TayOs.Services;
 
 /// <summary>
@@ -9,18 +11,16 @@ namespace TayOs.Services;
 /// </summary>
 public sealed class MailboxTools
 {
-    private readonly MailboxAuthService _authService;
     private readonly MailboxOperationService _operationService;
     private readonly Guid _ownerId;
 
-    public MailboxTools(MailboxAuthService authService, MailboxOperationService operationService, Guid ownerId, string mailboxAlias)
+    public MailboxTools(MailboxOperationService operationService, Guid ownerId, string mailboxAlias)
     {
         if (string.IsNullOrWhiteSpace(mailboxAlias))
         {
             throw new ArgumentException("A mailbox alias is required.", nameof(mailboxAlias));
         }
 
-        _authService = authService;
         _operationService = operationService;
         _ownerId = ownerId;
         MailboxAlias = mailboxAlias;
@@ -31,12 +31,12 @@ public sealed class MailboxTools
 
     public string MailboxStatus()
     {
-        return MailboxGraphLocalFunctions.GetMailboxStatus(_authService, MailboxAlias);
+        return $"Selected {MailboxAlias} for sample jobs. Manage hosted connections in Accounts.";
     }
 
     public Task<string> ListMessagesAsync(int top = 10, string folder = "Inbox", CancellationToken cancellationToken = default)
     {
-        return MailboxGraphLocalFunctions.ListMessagesAsync(_authService, _ownerId, MailboxAlias, top, folder, cancellationToken);
+        return Task.FromResult(LiveMailboxUnavailable(MailboxAlias));
     }
 
     public Task<string> SummarizeMessageAsync(string messageId, CancellationToken cancellationToken = default)
@@ -46,17 +46,17 @@ public sealed class MailboxTools
             return Task.FromResult("{\"message\":\"messageId is required\"}");
         }
 
-        return MailboxGraphLocalFunctions.SummarizeMessageAsync(_authService, _ownerId, MailboxAlias, messageId, cancellationToken);
+        return Task.FromResult(LiveMailboxUnavailable(MailboxAlias));
     }
 
     public Task<string> CreateFolderAsync(string displayName, string? parentFolderId = null, CancellationToken cancellationToken = default)
     {
-        return MailboxGraphLocalFunctions.CreateFolderAsync(_authService, _ownerId, MailboxAlias, displayName, parentFolderId, cancellationToken);
+        return Task.FromResult(LiveMailboxUnavailable(MailboxAlias));
     }
 
     public Task<string> RenameFolderAsync(string folderId, string newDisplayName, CancellationToken cancellationToken = default)
     {
-        return MailboxGraphLocalFunctions.RenameFolderAsync(_authService, _ownerId, MailboxAlias, folderId, newDisplayName, cancellationToken);
+        return Task.FromResult(LiveMailboxUnavailable(MailboxAlias));
     }
 
     public string PrepareReview(string folder = "Inbox", int messageCount = 10, string action = "review")
@@ -88,5 +88,12 @@ public sealed class MailboxTools
     {
         return _operationService.CancelOperation(_ownerId, operationId);
     }
+
+    internal static string LiveMailboxUnavailable(string alias, string? operationId = null) =>
+        JsonSerializer.Serialize(new
+        {
+            selectedMailbox = alias, operationId, status = "unavailable",
+            message = "Live mailbox operations are not enabled. The dashboard uses sample data only."
+        });
 }
 

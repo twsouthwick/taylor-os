@@ -13,6 +13,7 @@ using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -23,7 +24,7 @@ public sealed class OwnerSignInTests
     [Trait("Category", "Integration")]
     public async Task AppUserMigrationKeepsExistingOwnersUnclaimedAndMapsOnlyIssuerAndSubject()
     {
-        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var database = await PostgresTestDatabase.CreateEmptyAsync();
         var dbFactory = database.CreateContextFactory();
         await using (var db = dbFactory.CreateDbContext())
         {
@@ -69,12 +70,8 @@ public sealed class OwnerSignInTests
     [Trait("Category", "Integration")]
     public async Task MailboxOperationsAndJobsRejectGuessedIdsAcrossOwners()
     {
-        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
-        await using (var db = dbFactory.CreateDbContext())
-        {
-            await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, NullLogger.Instance);
-        }
 
         var users = new AppUserStore(dbFactory);
         const string issuer = "https://login.example.test";
@@ -87,7 +84,7 @@ public sealed class OwnerSignInTests
         selections.Save(ownerA, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
         Assert.Null(selections.Load(ownerB).SelectedAlias);
         selections.Save(ownerB, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
-        var operations = new MailboxOperationService(new MailboxAuthService(new Microsoft.Extensions.Configuration.ConfigurationManager()), scopedFactory);
+        var operations = new MailboxOperationService(scopedFactory);
         using var prepared = JsonDocument.Parse(operations.PrepareReview(ownerA, alias, "Inbox", 0));
         var operationId = prepared.RootElement.GetProperty("operationId").GetString()!;
         var unrelatedId = $"mail-{Guid.NewGuid():N}";

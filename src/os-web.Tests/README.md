@@ -18,7 +18,9 @@ dotnet test src/os-web.Tests/os-web.Tests.csproj
 ```
 
 Each test creates a uniquely named `tayos_test_*` database and drops only that database when
-finished. The suite rejects non-loopback hosts and uses synthetic rows to exercise fresh
+finished. Use `PostgresTestDatabase.CreateAppMigratedAsync()` when a test needs the current
+app schema. Use `CreateEmptyAsync()` when the test controls migrations or seeds a legacy
+schema. The suite rejects non-loopback hosts and uses synthetic rows to exercise fresh
 migrations, the legacy `EnsureCreated` upgrade, owner isolation, concurrency, and persisted
 Data Protection keys. Durable job tests use synthetic handlers to exercise scoped execution,
 competing claims, lane ordering, lease recovery, retry, cancellation, and partial outcomes.
@@ -55,8 +57,11 @@ Tests must not contact real providers or use real accounts.
   `CopilotAgentFactory`, whose default GitHub authorization provider is unconfigured, so it throws
   `GitHubAuthorizationRequiredException` before any runtime starts. Register fakes before calling
   either; earlier registrations take precedence.
-- **Graph and Google:** provider interfaces, deterministic OAuth fakes, and gating for the new
-  connection flows are tracked in [#63](https://github.com/twsouthwick/taylor-os/issues/63).
+- **Graph and Google:** `ConnectedAccountTests` inject `FakeEmailProvider` through the same keyed
+  DI interface as the hosted providers. The fake seeds synthetic mailboxes and messages per owner
+  and account, simulates connection failures, and records write attempts. OAuth tests use a
+  loopback web host and disposable PostgreSQL, with no mailbox access or provider credentials.
+  The fake is not registered by the web app or AppHost.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 
 ## Authelia sign-in

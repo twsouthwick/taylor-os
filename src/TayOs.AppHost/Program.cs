@@ -1,22 +1,52 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Dotnet;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
 var postgres = builder.AddPostgres("postgres");
 var taylorDb = postgres.AddDatabase("taylordb");
-var web = builder.AddDotnetProject("os-web", "../os-web/os-web.csproj")
-    .WithReference(taylorDb)
-    .WaitFor(taylorDb);
+var web = AddWebProject("os-web");
 
 if (builder.ExecutionContext.IsRunMode && builder.Configuration["TaylorOsTestOidc:FixtureDirectory"] is { } fixture)
 {
-    const string clientId = "taylor-os-test";
-    var secret = builder.AddParameter("test-oidc-client-secret", secret: true);
-    var issuerTest = builder.AddDotnetProject("os-web-wrong-issuer", "../os-web/os-web.csproj",
-            options => options.ExcludeLaunchProfile = true)
+    ConfigureAutheliaTestTopology(fixture);
+}
+else
+{
+    foreach (var name in new[] { "TAYOS_CONNECTED_ACCOUNTS_ORIGIN", "GRAPH_CLIENT_ID", "GRAPH_TENANT_ID",
+        "GRAPH_AUTHORITY", "GOOGLE_CLIENT_ID" })
+    {
+        if (Environment.GetEnvironmentVariable(name) is { } value)
+        {
+            web.WithEnvironment(name, value);
+        }
+    }
+
+    ForwardSecret("GRAPH_CLIENT_SECRET", "graph-client-secret");
+    ForwardSecret("GOOGLE_CLIENT_SECRET", "google-client-secret");
+
+    void ForwardSecret(string variable, string name)
+    {
+        if (Environment.GetEnvironmentVariable(variable) is { } value)
+        {
+            web.WithEnvironment(variable, builder.AddParameter(name, () => value, secret: true));
+        }
+    }
+}
+
+builder.Build().Run();
+
+IResourceBuilder<DotnetProjectResource> AddWebProject(string name, bool excludeLaunchProfile = false) =>
+    builder.AddDotnetProject(name, "../os-web/os-web.csproj", options => options.ExcludeLaunchProfile = excludeLaunchProfile)
         .WithReference(taylorDb)
         .WaitFor(taylorDb);
+
+void ConfigureAutheliaTestTopology(string fixture)
+{
+    const string clientId = "taylor-os-test";
+    var secret = builder.AddParameter("test-oidc-client-secret", secret: true);
+    var issuerTest = AddWebProject("os-web-wrong-issuer", excludeLaunchProfile: true);
     var authelia = builder.AddContainer("authelia", "authelia/authelia", "4.39.15")
         .WithHttpsEndpoint(targetPort: 9091)
         .WithBindMount(fixture, "/config", isReadOnly: true)
@@ -40,7 +70,7 @@ if (builder.ExecutionContext.IsRunMode && builder.Configuration["TaylorOsTestOid
         context.EnvironmentVariables["FIXTURE_WRONG_ISSUER_CALLBACK"] = $"{await wrongIssuerEndpoint.GetValueAsync(context.CancellationToken)}/signin-oidc";
     });
 
-    void ConfigureTestWeb(IResourceBuilder<Aspire.Hosting.Dotnet.DotnetProjectResource> resource, bool invalidIssuer)
+    void ConfigureTestWeb(IResourceBuilder<DotnetProjectResource> resource, bool invalidIssuer)
     {
         resource.WithHttpsEndpoint()
             .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
@@ -61,12 +91,3 @@ if (builder.ExecutionContext.IsRunMode && builder.Configuration["TaylorOsTestOid
         }
     }
 }
-else
-{
-    var graphClientId = builder.AddParameter("graph-client-id", secret: true);
-    var graphTenantId = builder.AddParameter("graph-tenant-id", secret: true);
-    web.WithEnvironment("GRAPH_CLIENT_ID", graphClientId)
-        .WithEnvironment("GRAPH_TENANT_ID", graphTenantId);
-}
-
-builder.Build().Run();

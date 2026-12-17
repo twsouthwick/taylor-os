@@ -6,12 +6,15 @@ using TayOs.Models;
 using TayOs.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+// The hosting diagnostics include raw query strings, including OAuth callback codes and state.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
 // Add services to the container.
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddCascadingAuthenticationState();
 OidcSignIn.AddTaylorOsSignIn(builder);
+ConnectedAccountOAuth.AddConnectedAccounts(builder);
 builder.Services.AddSingleton(DashboardOrigins.FromEnvironment());
 builder.Services.AddSignalR(options => options.AddFilter<OwnerCircuitFilter>());
 builder.Services.AddOptions<JobRunnerOptions>()
@@ -49,7 +52,6 @@ builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
 builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
 
 builder.Services.AddSingleton<MailboxSelectionStore>();
-builder.Services.AddSingleton<MailboxAuthService>();
 builder.Services.AddSingleton<MailboxOperationService>();
 builder.Services.AddSingleton<MailboxToolsFactory>();
 
@@ -81,6 +83,7 @@ app.UseAntiforgery();
 app.Use(OwnerCircuitFilter.AuthorizeDisconnectAsync);
 app.MapStaticAssets();
 OidcSignIn.MapTaylorOsSignIn(app);
+ConnectedAccountOAuth.MapConnectedAccounts(app);
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options =>
         options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)

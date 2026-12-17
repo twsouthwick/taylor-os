@@ -3,7 +3,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
@@ -12,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using TayOs.Data;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -22,7 +22,7 @@ public sealed class PersistenceMigrationTests
     [Trait("Category", "Integration")]
     public async Task FreshMigrationScopesReadsAndWritesToTheOwner()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory();
         await MigrateAsync(dbFactory);
 
@@ -41,9 +41,7 @@ public sealed class PersistenceMigrationTests
         Assert.Equal("new-alias", selectionStore.Load(ownerA).SelectedAlias);
         Assert.Equal("same-alias", selectionStore.Load(ownerB).SelectedAlias);
 
-        var operationService = new MailboxOperationService(
-            new MailboxAuthService(new ConfigurationBuilder().Build()),
-            scopedFactory);
+        var operationService = new MailboxOperationService(scopedFactory);
         Assert.Contains(
             "\"status\":\"canceled\"",
             operationService.CancelOperation(ownerA, "same-operation"),
@@ -143,14 +141,14 @@ public sealed class PersistenceMigrationTests
     [Trait("Category", "Integration")]
     public async Task DurableJobsMigrationPreservesExistingOwnerAndConnection()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory();
         await using var db = dbFactory.CreateDbContext();
         await db.GetService<IMigrator>().MigrateAsync("20261216150000_InitialOwnerScopedPersistence");
 
         var ownerId = Guid.NewGuid();
         var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
-        await AddOwnerAndStateAsync(scopedFactory, ownerId, "personal", "approved-preview", "synthetic");
+        await AddOwnerAndStateAsync(scopedFactory, ownerId, "personal", "approved-preview", "synthetic", initialSchema: true);
         await MigrateAsync(dbFactory);
 
         await using var owner = await scopedFactory.CreateDbContextAsync(ownerId);
@@ -165,9 +163,8 @@ public sealed class PersistenceMigrationTests
     [Trait("Category", "Integration")]
     public async Task RemovingMailboxRevokesOnlyItsPreparedOperations()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await using var testDatabase = await PostgresTestDatabase.CreateAppMigratedAsync();
         var dbFactory = testDatabase.CreateContextFactory();
-        await MigrateAsync(dbFactory);
 
         var ownerA = Guid.NewGuid();
         var ownerB = Guid.NewGuid();
@@ -177,9 +174,7 @@ public sealed class PersistenceMigrationTests
         await AddOwnerAndStateAsync(scopedFactory, ownerA, alias, operationId, "owner-a");
         await AddOwnerAndStateAsync(scopedFactory, ownerB, alias, operationId, "owner-b");
 
-        var operations = new MailboxOperationService(
-            new MailboxAuthService(new ConfigurationBuilder().Build()),
-            scopedFactory);
+        var operations = new MailboxOperationService(scopedFactory);
         Assert.Contains("\"status\":\"confirmed-dry-run\"",
             await operations.ConfirmReviewAsync(ownerA, operationId, alias, dryRun: true));
 
@@ -200,7 +195,7 @@ public sealed class PersistenceMigrationTests
     [Trait("Category", "Integration")]
     public async Task KnownEnsureCreatedBaselineIsResetBeforeOwnerScopedMigration()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
         await CreateLegacyEnsureCreatedSchemaAsync(testDatabase.ConnectionString);
 
         var dbFactory = testDatabase.CreateContextFactory();
@@ -222,7 +217,7 @@ public sealed class PersistenceMigrationTests
     [Trait("Category", "Integration")]
     public async Task UnknownPartialEnsureCreatedSchemaIsLeftUntouched()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
         await using (var connection = new NpgsqlConnection(testDatabase.ConnectionString))
         {
             await connection.OpenAsync();
@@ -249,7 +244,7 @@ public sealed class PersistenceMigrationTests
     [InlineData("CREATE TYPE owners AS ENUM ('synthetic');", "to_regtype('owners') IS NOT NULL")]
     public async Task MixedBaselineKeepsLegacyTablesAndData(string createExtraObject, string extraObjectStillExists)
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
         await CreateLegacyEnsureCreatedSchemaAsync(testDatabase.ConnectionString);
         await using var connection = new NpgsqlConnection(testDatabase.ConnectionString);
         await connection.OpenAsync();
@@ -271,7 +266,7 @@ public sealed class PersistenceMigrationTests
     [Trait("Category", "Integration")]
     public async Task ConcurrentBootstrapsWaitOnDatabaseLockBeforeResetAndMigrate()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
         await CreateLegacyEnsureCreatedSchemaAsync(testDatabase.ConnectionString);
         var dbFactory = testDatabase.CreateContextFactory();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -316,9 +311,8 @@ public sealed class PersistenceMigrationTests
     [Trait("Category", "Integration")]
     public async Task DataProtectionPersistsOnlyWrappedKeysAndDecryptsAcrossInstances()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await using var testDatabase = await PostgresTestDatabase.CreateAppMigratedAsync();
         var dbFactory = testDatabase.CreateContextFactory();
-        await MigrateAsync(dbFactory);
 
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=Taylor OS synthetic test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -392,7 +386,8 @@ public sealed class PersistenceMigrationTests
         Guid ownerId,
         string alias,
         string operationId,
-        string displayName)
+        string displayName,
+        bool initialSchema = false)
     {
         await using var db = await factory.CreateDbContextAsync(ownerId);
         db.Owners.Add(new OwnerRecord { Id = ownerId, CreatedAtUtc = DateTimeOffset.UtcNow });
@@ -405,6 +400,19 @@ public sealed class PersistenceMigrationTests
             CreatedAtUtc = DateTimeOffset.UtcNow,
             IsSelected = true
         });
+        if (initialSchema)
+        {
+            // The current model has columns that later migrations add, so seed the old table directly.
+            await db.SaveChangesAsync();
+            var now = DateTimeOffset.UtcNow;
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO prepared_mailbox_operations ("OwnerId", "OperationId", "Type", "MailboxAlias", "Folder",
+                    "MessageIds", "ExpiresAtUtc", "Summary", "Status", "CreatedAtUtc")
+                VALUES ({ownerId}, {operationId}, 'Review', {alias}, 'Inbox', '[]', {now.AddMinutes(5)}, {displayName}, 'Prepared', {now})
+                """);
+            return;
+        }
+
         db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord
         {
             OwnerId = ownerId,
@@ -478,90 +486,5 @@ public sealed class PersistenceMigrationTests
         }
 
         return names;
-    }
-}
-
-internal sealed class PostgresTestDatabase : IAsyncDisposable
-{
-    private readonly string _adminConnectionString;
-
-    private PostgresTestDatabase(string databaseName, string adminConnectionString, string connectionString)
-    {
-        DatabaseName = databaseName;
-        _adminConnectionString = adminConnectionString;
-        ConnectionString = connectionString;
-    }
-
-    public string DatabaseName { get; }
-
-    public string ConnectionString { get; }
-
-    public static async Task<PostgresTestDatabase> CreateAsync()
-    {
-        var configuredConnectionString = Environment.GetEnvironmentVariable("TAYOS_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(configuredConnectionString))
-        {
-            throw new InvalidOperationException(
-                "Set TAYOS_TEST_POSTGRES to a disposable local PostgreSQL connection before running persistence integration tests.");
-        }
-
-        var adminBuilder = new NpgsqlConnectionStringBuilder(configuredConnectionString)
-        {
-            Database = "postgres",
-            Pooling = false
-        };
-        if (!System.Net.IPAddress.TryParse(adminBuilder.Host, out var address) || !System.Net.IPAddress.IsLoopback(address))
-        {
-            if (!string.Equals(adminBuilder.Host, "localhost", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("Persistence integration tests only accept a loopback PostgreSQL host.");
-            }
-        }
-
-        var databaseName = $"tayos_test_{Guid.NewGuid():N}";
-        await using (var connection = new NpgsqlConnection(adminBuilder.ConnectionString))
-        {
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\"", connection);
-            await command.ExecuteNonQueryAsync();
-        }
-
-        var testBuilder = new NpgsqlConnectionStringBuilder(configuredConnectionString)
-        {
-            Database = databaseName,
-            Pooling = false
-        };
-        return new PostgresTestDatabase(databaseName, adminBuilder.ConnectionString, testBuilder.ConnectionString);
-    }
-
-    public IDbContextFactory<TayOsDbContext> CreateContextFactory(params IInterceptor[] interceptors)
-    {
-        var builder = new DbContextOptionsBuilder<TayOsDbContext>()
-            .UseNpgsql(ConnectionString);
-        if (interceptors.Length > 0)
-        {
-            builder.AddInterceptors(interceptors);
-        }
-        return new TestDbContextFactory(builder.Options);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await using var connection = new NpgsqlConnection(_adminConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{DatabaseName}\" WITH (FORCE)", connection);
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private sealed class TestDbContextFactory(DbContextOptions<TayOsDbContext> options)
-        : IDbContextFactory<TayOsDbContext>
-    {
-        public TayOsDbContext CreateDbContext() => new(options);
-
-        public Task<TayOsDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(CreateDbContext());
-        }
     }
 }
