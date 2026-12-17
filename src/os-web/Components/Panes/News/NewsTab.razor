@@ -1,0 +1,300 @@
+@using System.Data.Common
+@using Microsoft.EntityFrameworkCore
+@using Microsoft.EntityFrameworkCore.Storage
+@using TayOs.Data
+@using TayOs.Services
+@using TayOs.Services.News
+@inherits PaneComponent
+@implements IDisposable
+@inject NewsSubscriptions Subscriptions
+@inject ILogger<NewsTab> Logger
+
+<section class="tab-section" aria-labelledby="news-heading">
+    <h3 id="news-heading">News subscriptions</h3>
+    @if (_status is not null)
+    {
+        <p role="status">@_status</p>
+    }
+    @if (_error is not null)
+    {
+        <p role="alert">@_error</p>
+    }
+    @if (_owner is not null)
+    {
+        <form @onsubmit="AddAsync" @onsubmit:preventDefault>
+            <label>Feed URL <input type="url" @bind="_url" maxlength="2048" placeholder="https://example.com/feed.xml" required disabled="@_busy" /></label>
+            <button type="submit" disabled="@_busy">Add feed</button>
+        </form>
+
+        <p>
+            <label>Preview OPML import
+                <InputFile @key="_fileInputKey" OnChange="PreviewAsync" accept=".opml,.xml" disabled="@(_busy || _preview is not null)" />
+            </label>
+        </p>
+        <p>Up to 100 entries and 1 MiB. URLs with user information or query strings aren't imported.</p>
+
+        @if (_preview is not null)
+        {
+            var newCount = _preview.Rows.Count(row => row.Disposition == ImportDisposition.New);
+            <div class="detail-card">
+                <h4>OPML preview</h4>
+                <p>@newCount new, @_preview.Rows.Count(row => row.Disposition == ImportDisposition.Duplicate) duplicate,
+                    @_preview.Rows.Count(row => row.Disposition == ImportDisposition.Rejected) rejected. Nothing has been saved.</p>
+                <ul class="detail-list">
+                    @foreach (var row in _preview.Rows)
+                    {
+                        <li>
+                            <strong>Entry @row.Entry: @row.Disposition</strong> — @row.Reason
+                            @if (row.Url is not null)
+                            {
+                                @if (row.Feed is { } validated)
+                                {
+                                    <span>@validated.Metadata.Title</span>
+                                }
+                                <span class="feed-url">@row.Url</span>
+                            }
+                            @if (row.Group is not null)
+                            {
+                                <span>Group: @row.Group</span>
+                            }
+                        </li>
+                    }
+                </ul>
+                <div class="mailbox-actions">
+                    <button type="button" disabled="@(_busy || newCount == 0)" @onclick="ConfirmAsync">Confirm import</button>
+                    <button type="button" disabled="@_busy" @onclick="CancelPreview">Cancel import</button>
+                </div>
+            </div>
+        }
+
+        @if (_feeds is null)
+        {
+            @if (_busy)
+            {
+                <p>Loading subscriptions…</p>
+            }
+            else
+            {
+                <button type="button" @onclick="() => RunAsync(ReloadAsync)">Retry loading subscriptions</button>
+            }
+        }
+        else if (_feeds.Count == 0)
+        {
+            <p>You don't follow any feeds yet.</p>
+        }
+        else
+        {
+            <ul class="detail-list">
+                @foreach (var feed in _feeds)
+                {
+                    <li @key="feed.Id" class="detail-card">
+                        <strong>@feed.Title</strong>
+                        @if (feed.SiteUrl is not null)
+                        {
+                            <a href="@feed.SiteUrl" rel="noreferrer" target="_blank">Visit site</a>
+                        }
+                        <span>@(feed.IsPaused ? "Paused" : "Active") · Last successful refresh: @RefreshTime(feed)</span>
+                        @if (feed.Group is not null)
+                        {
+                            <span>Group: @feed.Group</span>
+                        }
+                        @if (_editing == feed.Id)
+                        {
+                            <form @onsubmit="SaveEditAsync" @onsubmit:preventDefault>
+                                <label>Name <input @bind="_title" maxlength="256" required disabled="@_busy" /></label>
+                                <label>Group <input @bind="_group" maxlength="256" disabled="@_busy" /></label>
+                                <label><input type="checkbox" @bind="_paused" disabled="@_busy" /> Paused</label>
+                                <button type="submit" disabled="@_busy">Save changes</button>
+                                <button type="button" disabled="@_busy" @onclick="() => _editing = null">Cancel edit</button>
+                            </form>
+                        }
+                        else if (_removing == feed.Id)
+                        {
+                            <div class="mailbox-actions">
+                                <span>Remove this feed from future digests?</span>
+                                <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(feed.Id)">Confirm removal</button>
+                                <button type="button" disabled="@_busy" @onclick="() => _removing = null">Cancel removal</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="mailbox-actions">
+                                <button type="button" disabled="@_busy" @onclick="() => Edit(feed)">Edit subscription</button>
+                                <button type="button" disabled="@_busy" @onclick="() => StartRemoval(feed.Id)">Remove feed</button>
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    }
+</section>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private List<NewsSubscription>? _feeds;
+    private Guid? _owner;
+    private Guid? _editing;
+    private Guid? _removing;
+    private NewsImportPreview? _preview;
+    private string? _error;
+    private string? _status;
+    private string _url = "";
+    private string _title = "";
+    private string? _group;
+    private bool _paused;
+    private uint _version;
+    private bool _busy;
+    private int _fileInputKey;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _owner = OwnerIdentity.GetOwnerId((await AuthenticationStateTask).User);
+        if (_owner is null)
+        {
+            _error = "Sign in to manage subscriptions.";
+            return;
+        }
+        await RunAsync(ReloadAsync);
+    }
+
+    private async Task ReloadAsync(Guid owner, CancellationToken ct) => _feeds = await Subscriptions.ListAsync(owner, ct);
+
+    private Task AddAsync() => RunAsync(async (owner, ct) =>
+    {
+        var added = await Subscriptions.AddAsync(owner, _url, ct);
+        _status = added ? "Feed added." : "You already follow this feed.";
+        _url = "";
+        await ReloadAsync(owner, ct);
+    });
+
+    private Task PreviewAsync(InputFileChangeEventArgs args) => RunAsync(async (owner, ct) =>
+    {
+        _status = "Checking feeds for the preview…";
+        try
+        {
+            if (args.File.Size > PublicHttpFetcher.MaxBytes)
+            {
+                throw new FeedInputException("The OPML file exceeds 1 MiB.");
+            }
+            await using var stream = args.File.OpenReadStream(PublicHttpFetcher.MaxBytes, ct);
+            _preview = await Subscriptions.PreviewAsync(owner, stream, ct);
+        }
+        finally
+        {
+            _fileInputKey++;
+            _status = null;
+        }
+    });
+
+    private Task ConfirmAsync() => _preview is { } preview ? RunAsync(async (owner, ct) =>
+    {
+        var saved = await Subscriptions.ConfirmAsync(owner, preview, ct);
+        _preview = null;
+        var skipped = preview.Rows.Count(row => row.Disposition == ImportDisposition.New) - saved;
+        _status = skipped == 0 ? $"Imported {saved} feeds." : $"Imported {saved} feeds; skipped {skipped} already followed.";
+        await ReloadAsync(owner, ct);
+    }) : Task.CompletedTask;
+
+    private void CancelPreview()
+    {
+        _preview = null;
+        _error = null;
+        _status = "Import canceled. No feeds were saved.";
+    }
+
+    private void Edit(NewsSubscription feed)
+    {
+        _removing = null;
+        _editing = feed.Id;
+        _title = feed.Title;
+        _group = feed.Group;
+        _paused = feed.IsPaused;
+        _version = feed.Version;
+    }
+
+    private void StartRemoval(Guid id)
+    {
+        _editing = null;
+        _removing = id;
+    }
+
+    private Task SaveEditAsync() => _editing is Guid id ? RunAsync(async (owner, ct) =>
+    {
+        var result = await Subscriptions.EditAsync(owner, id, _version, _title, _group, _paused, ct);
+        _editing = null;
+        _status = result switch
+        {
+            NewsEditResult.Updated => "Subscription updated.",
+            NewsEditResult.Conflict => "This feed changed in another tab, so your edit wasn't saved. The latest version is shown; edit it again.",
+            _ => "This feed is no longer in your subscriptions."
+        };
+        await ReloadAsync(owner, ct);
+    }) : Task.CompletedTask;
+
+    private Task RemoveAsync(Guid id) => RunAsync(async (owner, ct) =>
+    {
+        var removed = await Subscriptions.RemoveAsync(owner, id, ct);
+        _removing = null;
+        _status = removed ? "Feed removed." : "This feed is no longer in your subscriptions.";
+        await ReloadAsync(owner, ct);
+    });
+
+    private async Task RunAsync(Func<Guid, CancellationToken, Task> action)
+    {
+        if (_busy || _owner is not Guid owner)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _status = null;
+        var ct = _lifetime.Token;
+        try
+        {
+            await action(owner, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Switching panes discards an unfinished preview.
+        }
+        catch (FeedInputException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (IOException ex)
+        {
+            Logger.LogWarning(ex, "Unable to read an OPML upload");
+            _error = "Unable to read the OPML file. Choose it again to retry.";
+        }
+        catch (Exception ex) when (IsDataFailure(ex))
+        {
+            Logger.LogWarning(ex, "Unable to access news subscriptions");
+            _error = _status is null
+                ? "Unable to access subscriptions. Try again."
+                : "Unable to reload subscriptions. Reopen News to see the latest list.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // EF Core reports transient provider failures as InvalidOperationException (no retry strategy)
+    // or RetryLimitExceededException (retries exhausted), wrapping the DbException.
+    internal static bool IsDataFailure(Exception ex) =>
+        ex is DbException or DbUpdateException or TimeoutException or RetryLimitExceededException
+        || ex is InvalidOperationException { InnerException: DbException or TimeoutException };
+
+    private static string RefreshTime(NewsSubscription feed) =>
+        feed.LastSuccessfulRefreshAtUtc?.ToUniversalTime().ToString("u") ?? "Never";
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

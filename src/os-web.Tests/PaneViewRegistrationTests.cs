@@ -2,8 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Mail;
+using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Overview;
 using TayOs.Components.Panes.Workstreams;
+using TayOs.Services.News;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -23,7 +25,7 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(OverviewPaneView), typeof(MailPaneView), typeof(TasksPaneView), typeof(AccountsPaneView)],
+            [typeof(OverviewPaneView), typeof(MailPaneView), typeof(NewsPaneView), typeof(TasksPaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
@@ -31,5 +33,7 @@ public sealed class PaneViewRegistrationTests
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxOperationService));
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxSelectionStore));
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxToolsFactory));
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(PublicHttpFetcher));
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(NewsSubscriptions));
     }
 }
