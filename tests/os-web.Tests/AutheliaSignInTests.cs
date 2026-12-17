@@ -25,7 +25,6 @@ using Xunit.Abstractions;
 namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
-[Trait("Requires", "Docker")]
 [Collection(AppHostCollection.Name)]
 public sealed class AutheliaSignInTests(ITestOutputHelper output)
 {
@@ -55,8 +54,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         await app.StartAsync(cancellation);
         try
         {
-            await app.ResourceNotifications.WaitForResourceHealthyAsync("os-web", cancellation);
-            await app.ResourceNotifications.WaitForResourceHealthyAsync("os-web-wrong-issuer", cancellation);
+            await ContainerRuntime.WaitForHealthyAsync(app, cancellation, "os-web", "os-web-wrong-issuer");
         }
         catch (DistributedApplicationException)
         {
@@ -494,13 +492,18 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
     }
 }
 
-/// <summary>The Authelia fixture relies on Linux trust (SSL_CERT_FILE) and Linux Docker; CI runs it on ubuntu-latest.</summary>
-public sealed class LinuxFactAttribute : FactAttribute
+/// <summary>
+/// The Authelia fixture trusts its test CA through SSL_CERT_FILE, which only .NET on Linux honors; CI runs it on
+/// ubuntu-latest. Container runtime availability is checked by Aspire when the test runs.
+/// </summary>
+[Xunit.Sdk.XunitTestCaseDiscoverer(ContainerRuntimeFactDiscoverer.TypeName, "os-web.Tests")]
+public sealed class LinuxFactAttribute : ContainerRuntimeFactAttribute
 {
     public LinuxFactAttribute()
     {
-        Skip = OperatingSystem.IsLinux()
-            ? DockerAvailability.SkipReason
-            : "Requires Linux with Docker; see tests/os-web.Tests/README.md.";
+        if (!OperatingSystem.IsLinux())
+        {
+            Skip = "Requires Linux for the fixture's SSL_CERT_FILE trust; see tests/os-web.Tests/README.md.";
+        }
     }
 }

@@ -10,13 +10,12 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-/// <summary>Checks the AppHost's Redis wiring against the real container. Runs on Linux CI with Docker only.</summary>
+/// <summary>Checks the AppHost's Redis wiring against the real container started through Aspire.</summary>
 [Trait("Category", "Integration")]
-[Trait("Requires", "Docker")]
 [Collection(AppHostCollection.Name)]
 public sealed class SharedCacheRedisTests
 {
-    [LinuxFact]
+    [ContainerRuntimeFact]
     public async Task TheAppHostCacheStoresPrefixedEncryptedEntries()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -25,7 +24,7 @@ public sealed class SharedCacheRedisTests
         Assert.Contains(appHost.Resources, resource => resource.Name == SharedCacheRegistration.ConnectionName);
         await using var app = await appHost.BuildAsync(cancellation);
         await app.StartAsync(cancellation);
-        await app.ResourceNotifications.WaitForResourceHealthyAsync(SharedCacheRegistration.ConnectionName, cancellation);
+        await ContainerRuntime.WaitForHealthyAsync(app, cancellation, SharedCacheRegistration.ConnectionName);
 
         // Register the cache exactly as os-web does, with the connection string Aspire injects.
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Testing" });
