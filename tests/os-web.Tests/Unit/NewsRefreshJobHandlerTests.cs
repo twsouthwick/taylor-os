@@ -74,6 +74,31 @@ public sealed class NewsRefreshJobHandlerTests
     }
 
     [Fact]
+    public async Task SavesTheReaderOutcomeForTheOwnedCandidateWithoutFetchingArticleHtml()
+    {
+        var test = new Harness();
+        var candidate = new ArticleCandidate("sample", "https://article.example.test/story", "Feed excerpt");
+        var article = new SourceArticle(ArticleAvailability.FeedExcerptOnly, "Temporarily unavailable", null, Retryable: true);
+        test.Store.ReadCandidatesAsync(test.Job.OwnerId, test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), default)
+            .Returns(new[] { candidate });
+        test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>()).Returns(article);
+        test.Save().Returns(new NewsRefreshOutcome(1, null, false));
+        using var fetcher = NewsFeedTests.FakeFetcher(url =>
+        {
+            Assert.Equal(Feed.FeedUrl, url.AbsoluteUri);
+            return Rss();
+        });
+
+        await test.RunAsync(fetcher, test.FeedId);
+
+        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
+            Arg.Any<FeedValidators?>(), Arg.Any<string?>(), Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+            Arg.Is<IReadOnlyDictionary<string, SourceArticle>?>(articles => articles != null && articles.Count == 1
+                && articles.ContainsKey(candidate.Key) && articles[candidate.Key] == article),
+            Arg.Is<string?>(error => error == null), false, default);
+    }
+
+    [Fact]
     public async Task ReplayUsesCommittedSuccessAndRefetchesOnlyTheTransientFailure()
     {
         var test = new Harness();
@@ -139,6 +164,7 @@ public sealed class NewsRefreshJobHandlerTests
     private sealed class Harness
     {
         public INewsRefreshStore Store { get; } = Substitute.For<INewsRefreshStore>();
+        public IArticleReader Reader { get; } = Substitute.For<IArticleReader>();
         public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
         public Guid FeedId { get; } = Guid.NewGuid();
         public JobSnapshot Job { get; } = new()
@@ -161,6 +187,7 @@ public sealed class NewsRefreshJobHandlerTests
             Arg.Any<IReadOnlyDictionary<string, SourceArticle>?>(), Arg.Any<string?>(), Arg.Any<bool>(), default);
 
         public Task<JobOutcome> RunAsync(PublicHttpFetcher fetcher, params Guid[] feeds) =>
-            new NewsRefreshJobHandler(Store, fetcher, NullLogger<NewsRefreshJobHandler>.Instance).RunAsync(new(feeds), Execution, default);
+            new NewsRefreshJobHandler(Store, fetcher, Reader, NullLogger<NewsRefreshJobHandler>.Instance)
+                .RunAsync(new(feeds), Execution, default);
     }
 }

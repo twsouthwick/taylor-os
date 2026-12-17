@@ -8,6 +8,7 @@ namespace TayOs.Services.News;
 internal sealed class NewsRefreshJobHandler(
     INewsRefreshStore store,
     PublicHttpFetcher fetcher,
+    IArticleReader articleReader,
     ILogger<NewsRefreshJobHandler> logger) : IJobHandler<NewsRefreshPayload>
 {
     internal const int RetainedArticlesPerOwner = NewsRefreshStore.RetainedArticlesPerOwner;
@@ -122,7 +123,7 @@ internal sealed class NewsRefreshJobHandler(
             CancellationToken = ct
         }, async (candidate, token) =>
         {
-            articles[candidate.Key] = await ArticleReader.ReadAsync(fetcher, candidate.Url, candidate.Excerpt, token);
+            articles[candidate.Key] = await articleReader.ReadAsync(candidate.Url, candidate.Excerpt, token);
         });
         return articles;
     }

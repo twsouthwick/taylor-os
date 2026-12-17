@@ -186,14 +186,15 @@ public sealed class InboxReaderTests
         using var client = new HttpClient(transport);
         var now = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
 
-        var refreshed = await DelegatedTokenRefresher.RefreshAsync(client, registration, tokens, now, default);
+        var refresher = new DelegatedTokenRefresher();
+        var refreshed = await refresher.RefreshAsync(client, registration, tokens, now, default);
         Assert.Equal(("new-access", "old-refresh", now.AddHours(1)), (refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAtUtc));
 
         transport.Respond = _ => new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":"invalid_grant"}""") };
-        var rejected = await Assert.ThrowsAsync<EmailProviderException>(() => DelegatedTokenRefresher.RefreshAsync(client, registration, tokens, now, default));
+        var rejected = await Assert.ThrowsAsync<EmailProviderException>(() => refresher.RefreshAsync(client, registration, tokens, now, default));
         Assert.Equal(EmailProviderFailure.ReconnectRequired, rejected.Failure);
         var otherClient = await Assert.ThrowsAsync<EmailProviderException>(() =>
-            DelegatedTokenRefresher.RefreshAsync(client, registration, tokens with { ClientId = "previous" }, now, default));
+            refresher.RefreshAsync(client, registration, tokens with { ClientId = "previous" }, now, default));
         Assert.Equal(EmailProviderFailure.ReconnectRequired, otherClient.Failure);
     }
 

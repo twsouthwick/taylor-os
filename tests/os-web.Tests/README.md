@@ -115,6 +115,14 @@ dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startu
 
 Tests must not contact real providers or use real accounts.
 
+- **News extraction:** substitute `IArticleReader` in refresh-job tests to supply extraction
+  outcomes without article HTTP or HTML. `NewsArticleTests` exercise the real reader over a
+  fake HTTP transport. Runtime article and feed reads still share the same `PublicHttpFetcher`.
+- **Delegated OAuth refresh:** substitute `IDelegatedTokenRefresher` in Inbox and Calendar
+  consumer tests to drive grant failures independently of HTTP. Test the real refresher over a
+  fake transport. Runtime callers pass their existing no-redirect clients and clock timestamps;
+  token persistence and revision fencing stay with the jobs.
+
 - **Copilot:** app code creates agents only through the owner-scoped `IAgentFactory`, which
   returns a Microsoft Agent Framework `AIAgent` ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
   Tests use `Fakes/FakeAIAgent`, which returns scripted replies, `AgentResponse`s (for example a
