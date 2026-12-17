@@ -99,12 +99,12 @@ public sealed class MailTabTests(PostgresFixture postgres)
         Assert.Contains("Lunch photos", Group(InboxGroup.LeftAlone));
         Assert.Contains("Synced just now", tab.Find(".inbox-mailbox").TextContent);
 
-        await tab.Find("[data-group=NeedsYou] button").ClickAsync(new MouseEventArgs());
+        await tab.FindAll("[data-group=NeedsYou] button").Single(b => b.TextContent.Trim() == "Mark handled").ClickAsync(new MouseEventArgs());
         tab.WaitForAssertion(() => Assert.DoesNotContain("Contract to sign", Group(InboxGroup.NeedsYou)));
         Assert.Contains("Handled", Group(InboxGroup.LeftAlone));
         Assert.Contains("Your mailbox was not changed", tab.Find("[role=status]").TextContent);
 
-        var undo = tab.FindAll("[data-group=LeftAlone] li").Single(li => li.TextContent.Contains("Contract to sign")).QuerySelector("button")!;
+        var undo = tab.FindAll("[data-group=LeftAlone] li").Single(li => li.TextContent.Contains("Contract to sign")).QuerySelectorAll("button").Single(b => b.TextContent.Trim() == "Undo");
         Assert.Equal("Undo", undo.TextContent.Trim());
         await undo.ClickAsync(new MouseEventArgs());
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", Group(InboxGroup.NeedsYou)));
