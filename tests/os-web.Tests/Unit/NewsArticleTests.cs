@@ -234,7 +234,7 @@ public sealed class NewsArticleTests
             started.Writer.TryWrite(clock.GetUtcNow());
             await release.Task.WaitAsync(ct);
             return Html($"<article><p>{Body}</p></article>");
-        }, minimumSpacing: spacing, spacingTimeProvider: clock);
+        }, minimumSpacing: spacing, timeProvider: clock);
 
         var requests = new List<Task>();
         void Fetch(int index) =>

@@ -168,12 +168,24 @@ public sealed class CopilotJobHandlerTests
     [Fact]
     public async Task RunTimeoutIsATransientFailure()
     {
-        var test = new Harness(new FakeAIAgent(FakeAIAgent.WaitForCancellation), new FakeMailContentSource().Add(Owner, Invoice),
-            TimeSpan.FromMilliseconds(50));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var agent = new FakeAIAgent((CancellationToken ct) =>
+        {
+            started.TrySetResult();
+            return FakeAIAgent.WaitForCancellation(ct);
+        });
+        var deadline = TimeSpan.FromMinutes(1);
+        var test = new Harness(agent, new FakeMailContentSource().Add(Owner, Invoice), deadline);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var run = test.Summarize.RunAsync(Payload, Execution(Owner, JobKind.SummarizeMessages), guard.Token);
+        await started.Task.WaitAsync(guard.Token);
 
-        var failure = await Assert.ThrowsAsync<TransientJobException>(() =>
-            test.Summarize.RunAsync(Payload, Execution(Owner, JobKind.SummarizeMessages), default));
+        var tick = TimeSpan.FromTicks(1);
+        test.Time.Advance(deadline - tick);
+        Assert.False(run.IsCompleted);
 
+        test.Time.Advance(tick);
+        var failure = await Assert.ThrowsAsync<TransientJobException>(() => run);
         Assert.Equal("copilot_timeout", failure.ErrorCode);
     }
 
@@ -187,12 +199,14 @@ public sealed class CopilotJobHandlerTests
         Func<CancellationToken, Task> onCreate = stall == "observes-token"
             ? ct => Task.Delay(Timeout.InfiniteTimeSpan, ct)
             : _ => neverCompletes.Task;
-        var test = new Harness(new FakeAIAgent(), new FakeMailContentSource().Add(Owner, Invoice),
-            TimeSpan.FromMilliseconds(50), onCreate);
+        var deadline = TimeSpan.FromMinutes(1);
+        var test = new Harness(new FakeAIAgent(), new FakeMailContentSource().Add(Owner, Invoice), deadline, onCreate);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var run = test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), guard.Token);
+        Assert.Single(test.Agents.Requests);
 
-        var failure = await Assert.ThrowsAsync<TransientJobException>(() =>
-            test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), default)
-                .WaitAsync(TimeSpan.FromSeconds(10)));
+        test.Time.Advance(deadline);
+        var failure = await Assert.ThrowsAsync<TransientJobException>(() => run);
 
         Assert.Equal("copilot_timeout", failure.ErrorCode);
         Assert.Empty(test.Mail.Reads);
@@ -379,12 +393,13 @@ public sealed class CopilotJobHandlerTests
             Agents = new FakeAgentFactory(agent, onCreate);
             Mail = mail;
             var runner = new MailAgentRunner(Agents, mail,
-                Options.Create(new CopilotOptions { RunTimeout = runTimeout ?? TimeSpan.FromSeconds(30) }));
+                Options.Create(new CopilotOptions { RunTimeout = runTimeout ?? TimeSpan.FromSeconds(30) }), Time);
             Classify = new ClassifyMessagesJobHandler(runner, Saved);
             Summarize = new SummarizeMessagesJobHandler(runner);
         }
 
         public FakeAgentFactory Agents { get; }
+        public FakeTimeProvider Time { get; } = new();
         public RecordingClassificationStore Saved { get; } = new();
         public FakeMailContentSource Mail { get; }
         public ClassifyMessagesJobHandler Classify { get; }

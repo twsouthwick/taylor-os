@@ -17,7 +17,8 @@ internal static class PaneInputRegistration
         services.TryAddSingleton<IMailboxSelectionStore, MailboxSelectionStore>();
         services.TryAddSingleton<Mail.MailboxToolsFactory>();
         services.TryAddSingleton<NewsSubscriptionStore>();
-        services.TryAddSingleton(_ => new PublicHttpFetcher(new HttpClient(PublicHttpFetcher.CreateHandler())));
+        services.TryAddSingleton(sp => new PublicHttpFetcher(new HttpClient(PublicHttpFetcher.CreateHandler()),
+            sp.GetRequiredService<TimeProvider>()));
         services.TryAddScoped<News.INewsSubscriptionStore, News.NewsSubscriptions>();
         services.TryAddSingleton<IAccountsPaneSource, AccountsPaneSource>();
         services.TryAddSingleton<ICalendarPaneSource, CalendarPaneSource>();

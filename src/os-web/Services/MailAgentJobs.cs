@@ -33,7 +33,8 @@ public sealed record MailSummary(string Summary, IReadOnlyList<string> Highlight
 /// Runs Copilot mail work through <see cref="AIAgent"/> only: one short-lived session per job, minimized
 /// untrusted input, and strict validation of the structured reply. Any deviation fails closed.
 /// </summary>
-internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource mail, IOptions<CopilotOptions> options)
+internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource mail, IOptions<CopilotOptions> options,
+    TimeProvider timeProvider)
 {
     internal const int MaxMessages = 20;
     private const int MaxSenderLength = 100;
@@ -151,8 +152,8 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
     {
         // One deadline covers authorization, agent start-up, the mail read and the run, so a stalled step can't
         // keep the job (and its lease) alive. WaitAsync bounds steps that don't observe the token.
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(options.Value.RunTimeout);
+        using var deadline = new CancellationTokenSource(options.Value.RunTimeout, timeProvider);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         try
         {
             var agent = await CreateAgentAsync(ownerId, request, timeout.Token);
@@ -186,7 +187,7 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
                 }
             }
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
         {
             throw new CopilotServiceException(CopilotFailure.Timeout);
         }

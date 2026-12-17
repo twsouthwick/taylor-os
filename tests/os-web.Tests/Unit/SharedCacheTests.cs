@@ -6,6 +6,7 @@ using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
 using Xunit;
@@ -217,7 +218,7 @@ public sealed class SharedCacheTests
     }
 
     [Fact]
-    public async Task AnUnavailableDistributedCacheFailsOpenAndIsLogged()
+    public async Task AnUnavailableDistributedCacheFailsOpenUntilTheBypassExpires()
     {
         using var cache = new CacheHarness(failOpen: true);
         cache.Distributed.Unavailable = true;
@@ -227,17 +228,18 @@ public sealed class SharedCacheTests
         Assert.Equal("from source", await shared.GetOrCreateAsync(CacheFeature.MailBody, scope, "m1", _ => ValueTask.FromResult("from source")));
         Assert.Single(cache.Logs, l => l.Contains("distributed cache is unavailable"));
 
-        // During the bypass window the outage costs nothing and isn't logged again.
+        var tick = TimeSpan.FromTicks(1);
+        cache.Time.Advance(FailOpenDistributedCache.BypassWindow - tick);
+        cache.Distributed.Unavailable = false;
         var calls = cache.Distributed.Calls;
         Assert.Equal("still source", await shared.GetOrCreateAsync(CacheFeature.MailBody, scope, "m2", _ => ValueTask.FromResult("still source")));
         Assert.Equal(calls, cache.Distributed.Calls);
         Assert.Single(cache.Logs, l => l.Contains("distributed cache is unavailable"));
 
-        // An evicted entry (or a restarted Redis) is a plain miss.
-        cache.Distributed.Unavailable = false;
-        cache.Distributed.Entries.Clear();
-        Assert.Equal("again", await cache.Shared().GetOrCreateAsync(CacheFeature.MailBody, scope, "m1", _ => ValueTask.FromResult("again")));
-        await cache.Shared().RemoveAsync(CacheFeature.MailBody, scope, "m1");
+        cache.Time.Advance(tick);
+        Assert.Equal("cached again", await shared.GetOrCreateAsync(CacheFeature.MailBody, scope, "m3", _ => ValueTask.FromResult("cached again")));
+        Assert.Single(cache.Distributed.Entries);
+        await shared.RemoveAsync(CacheFeature.MailBody, scope, "m3");
         Assert.Empty(cache.Distributed.Entries);
     }
 
@@ -251,6 +253,7 @@ public sealed class SharedCacheTests
     {
         private readonly List<ServiceProvider> providers = [];
         public InMemoryDistributedCache Distributed { get; } = new();
+        public FakeTimeProvider Time { get; } = new();
         public IDataProtectionProvider Protection { get; } = new EphemeralDataProtectionProvider();
         public ConcurrentQueue<string> Logs { get; } = new();
         private ServiceProvider? current;
@@ -266,6 +269,7 @@ public sealed class SharedCacheTests
             services.AddSingleton<IDistributedCache>(Distributed);
             if (failOpen)
             {
+                services.AddSingleton<TimeProvider>(Time);
                 services.DecorateDistributedCacheFailOpen();
             }
             services.AddSingleton(Protection);
