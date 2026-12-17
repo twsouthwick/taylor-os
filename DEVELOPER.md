@@ -74,8 +74,27 @@ docker build -t taylor-os:local .
 
 To try it in the full stack, set `TAYLOR_OS_IMAGE=taylor-os:local` in `deploy/.env` and follow the
 README setup. For a machine without public DNS, add a test-only `{ local_certs }` global block to
-the Caddyfile and set `SSL_CERT_FILE` on the `taylor-os` service to Caddy's root certificate
-(`/data/caddy/pki/authorities/local/root.crt` in the `caddy-data` volume) so the app trusts Authelia.
+`deploy/Caddyfile`, and configure local DNS or hosts entries for both test hosts. Caddy keeps its
+local CA in the `caddy-data` volume, which is **not mounted into Taylor OS**. After Caddy starts and
+issues its certificates, copy the root certificate from the `deploy/` directory:
+
+```bash
+docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./secrets/caddy-root.crt
+```
+
+Create an untracked `deploy/compose.override.yaml` so Docker Compose mounts that certificate into
+the app and .NET trusts it:
+
+```yaml
+services:
+  taylor-os:
+    environment:
+      SSL_CERT_FILE: /certs/caddy-root.crt
+    volumes:
+      - ./secrets/caddy-root.crt:/certs/caddy-root.crt:ro
+```
+
+Then recreate Taylor OS with `docker compose up -d taylor-os`. The override file is ignored by git.
 
 The image is framework-dependent on `mcr.microsoft.com/dotnet/aspnet:11.0`, runs as the non-root
 `app` user and listens on HTTP port 8080. Keep `Dockerfile` restore inputs (`global.json`,

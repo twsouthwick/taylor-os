@@ -6,6 +6,7 @@ obj/
 /.tayos-test-db
 /deploy/.env
 /deploy/secrets/
+/deploy/compose.override.yaml
 /deploy/authelia/*
 !/deploy/authelia/configuration.yml
 !/deploy/authelia/users_database.example.yml
