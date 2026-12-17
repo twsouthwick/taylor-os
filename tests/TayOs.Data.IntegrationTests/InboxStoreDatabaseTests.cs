@@ -335,12 +335,18 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
             (await test.Queue.ListDueAsync(now.AddMinutes(-15), default)).OrderBy(d => d.Alias));
 
         await test.SeedAsync(test.OtherOwnerId, bobAlias, Message("a", "Synced"));
-        await test.Queue.EnqueueAsync(test.OwnerId, new TabWorkRequest("pending", "mail", "Sync", Kind: JobKind.SyncInbox,
+        var pending = await test.Queue.EnqueueAsync(test.OwnerId, new TabWorkRequest("pending", "mail", "Sync", Kind: JobKind.SyncInbox,
             ConnectionAlias: aliceAlias), replaySafe: true, default);
         Assert.Empty(await test.Queue.ListDueAsync(now.AddMinutes(-15), default));
         Assert.Equal([(test.OtherOwnerId, bobAlias)], await test.Queue.ListDueAsync(DateTimeOffset.UtcNow.AddMinutes(1), default));
 
-        // A connection that needs reconnecting is never scheduled.
+        // A connection that needs reconnecting is never scheduled. The pending job is claimed first (FIFO).
+        var claimed = Assert.IsType<JobSnapshot>(await test.Queue.ClaimAsync(default));
+        Assert.Equal(pending.Id, claimed.Id);
+        var aliceLease = new JobLease(test.OwnerId, claimed.Id, claimed.LeaseToken);
+        Assert.True(await test.Inbox.RecordFailureAsync(test.OwnerId, aliceAlias, InboxSyncStatus.Reconnect, "Reconnect.",
+            await test.FenceAsync(test.OwnerId, aliceAlias, aliceLease), default));
+        await test.Queue.FinishAsync(claimed, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default);
         Assert.True(await test.WithLeaseAsync(test.OtherOwnerId, bobAlias, (fence, _) =>
             test.Inbox.RecordFailureAsync(test.OtherOwnerId, bobAlias, InboxSyncStatus.Reconnect, "Reconnect.", fence, default)));
         Assert.Empty(await test.Queue.ListDueAsync(DateTimeOffset.UtcNow.AddMinutes(1), default));
