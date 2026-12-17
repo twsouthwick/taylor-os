@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
+using Pgvector;
 using TayOs.Data;
 
 #nullable disable
@@ -16,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217154333_AddOutlookCalendarSnapshots";
+    public override string LastMigrationId => "20261217164129_AddOutlookCalendarSnapshots";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -25,6 +26,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("ProductVersion", "11.0.1")
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
+        NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "vector");
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
         modelBuilder.Entity("TayOs.Data.AppUser", b =>
@@ -379,6 +381,40 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("mailbox_accounts");
             });
 
+        modelBuilder.Entity("TayOs.Data.MessageEmbedding", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("ProviderMessageId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<int>("ContentVersion")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Dimensions")
+                    .HasColumnType("integer");
+
+                b.Property<string>("Model")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<Vector>("Vector")
+                    .IsRequired()
+                    .HasColumnType("vector");
+
+                b.HasKey("OwnerId", "MailboxAlias", "ProviderMessageId");
+
+                b.ToTable("message_embeddings");
+            });
+
         modelBuilder.Entity("TayOs.Data.OwnerRecord", b =>
             {
                 b.Property<Guid>("Id")
@@ -524,6 +560,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageEmbedding", b =>
+            {
+                b.HasOne("TayOs.Data.InboxMessageRecord", null)
+                    .WithOne()
+                    .HasForeignKey("TayOs.Data.MessageEmbedding", "OwnerId", "MailboxAlias", "ProviderMessageId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

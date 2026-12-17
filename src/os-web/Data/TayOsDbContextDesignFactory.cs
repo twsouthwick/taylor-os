@@ -15,7 +15,7 @@ public sealed class TayOsDbContextDesignFactory : IDesignTimeDbContextFactory<Ta
         }
 
         var options = new DbContextOptionsBuilder<TayOsDbContext>()
-            .UseNpgsql(connectionString)
+            .UseNpgsql(connectionString, npgsql => npgsql.UseVector())
             .Options;
         return new TayOsDbContext(options);
     }

@@ -41,7 +41,7 @@ services:
       - ./secrets:/secrets:ro
 
   postgres:
-    image: docker.io/library/postgres:18-alpine
+    image: docker.io/pgvector/pgvector:pg18
     restart: unless-stopped
     environment:
       POSTGRES_DB: taylordb
@@ -75,6 +75,10 @@ services:
       TAYOS_OIDC_ISSUER: https://${AUTH_HOST}
       TAYOS_OIDC_CLIENT_ID: taylor-os
       TAYOS_OIDC_CLIENT_SECRET: ${TAYOS_OIDC_CLIENT_SECRET:?Run ./init-secrets.sh first}
+      EMBEDDINGS_ENDPOINT: ${EMBEDDINGS_ENDPOINT:-}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-}
+      EMBEDDINGS_KEY: ${EMBEDDINGS_KEY:-}
+      EMBEDDINGS_DIMENSIONS: ${EMBEDDINGS_DIMENSIONS:-}
     volumes:
       - ./secrets/dataprotection.pfx:/secrets/dataprotection.pfx:ro
 

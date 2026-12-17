@@ -46,6 +46,7 @@ builder.Services.AddSingleton<IMailClassificationStore>(services => services.Get
 builder.Services.AddTayOsCopilotJobs();
 builder.Services.AddHostedService<JobWorker>();
 builder.Services.AddSingleton<InboxStore>();
+builder.Services.AddSingleton<MessageEmbeddingStore>();
 builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
     {
         client.Timeout = TimeSpan.FromSeconds(30);
@@ -60,6 +61,7 @@ builder.Services.AddSingleton<InboxSyncScheduler>();
 builder.Services.AddHostedService(services => services.GetRequiredService<InboxSyncScheduler>());
 // Embeddings stay behind IEmbeddingGenerator and fail closed until a provider is configured.
 builder.Services.AddTayOsAiProviders();
+var embeddingDiagnostic = builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
 // App-wide backing database (selection, known accounts, prepared operations, and any future
 // domain data). The "taylordb" Postgres database is provisioned by TayOs.AppHost and its
@@ -67,7 +69,7 @@ builder.Services.AddTayOsAiProviders();
 // factory (rather than a scoped DbContext) is used because mailbox services are registered as
 // singletons.
 builder.Services.AddDbContextFactory<TayOsDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("taylordb")));
+    options.UseNpgsql(builder.Configuration.GetConnectionString("taylordb"), npgsql => npgsql.UseVector()));
 builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
 builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
 
@@ -76,6 +78,10 @@ builder.Services.AddSingleton<MailboxOperationService>();
 builder.Services.AddSingleton<MailboxToolsFactory>();
 
 var app = builder.Build();
+if (embeddingDiagnostic is not null)
+{
+    app.Logger.LogWarning("{EmbeddingDiagnostic}", embeddingDiagnostic);
+}
 
 // Apply reviewed EF migrations before any service resolves application state.
 using (var startupScope = app.Services.CreateScope())

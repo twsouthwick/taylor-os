@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Pgvector;
 
 namespace TayOs.Data;
 
@@ -42,6 +43,8 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<InboxSyncState> InboxSyncStates => Set<InboxSyncState>();
 
+    internal DbSet<MessageEmbedding> MessageEmbeddings => Set<MessageEmbedding>();
+
     public void SetOwner(Guid ownerId)
     {
         if (ownerId == Guid.Empty)
@@ -59,6 +62,7 @@ public sealed class TayOsDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.HasPostgresExtension("vector");
         ConfigureOwner(modelBuilder);
         ConfigureMailbox(modelBuilder);
         ConfigureJobs(modelBuilder);
@@ -251,6 +255,20 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(m => m.ClassificationRationale).HasMaxLength(300);
             entity.HasIndex(m => new { m.OwnerId, m.ReceivedAtUtc });
             entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(m => new { m.OwnerId, m.MailboxAlias })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MessageEmbedding>(entity =>
+        {
+            entity.ToTable("message_embeddings");
+            entity.HasKey(e => new { e.OwnerId, e.MailboxAlias, e.ProviderMessageId });
+            entity.HasQueryFilter(e => CurrentOwnerId == e.OwnerId);
+            entity.Property(e => e.MailboxAlias).HasMaxLength(64);
+            entity.Property(e => e.ProviderMessageId).HasMaxLength(512).UseCollation("C");
+            entity.Property(e => e.Model).HasMaxLength(256).IsRequired();
+            entity.Property(e => e.Vector).HasColumnType("vector");
+            entity.HasOne<InboxMessageRecord>().WithOne()
+                .HasForeignKey<MessageEmbedding>(e => new { e.OwnerId, e.MailboxAlias, e.ProviderMessageId })
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

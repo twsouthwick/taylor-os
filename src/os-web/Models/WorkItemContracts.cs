@@ -14,6 +14,7 @@ public enum JobKind
 {
     AnalyzeDashboard,
     SyncInbox,
+    EmbedMessages,
     SyncCalendar,
     ClassifyMessages,
     BuildCleanupPreview,
@@ -21,14 +22,8 @@ public enum JobKind
     SummarizeMessages
 }
 
-public enum DashboardWorkItemState
-{
-    Queued = WorkItemStatus.Queued,
-    Running = WorkItemStatus.Running,
-    Completed = WorkItemStatus.Completed,
-    Failed = WorkItemStatus.Failed
-}
-
+// TabSummary and RecommendationItem are serialized into the persisted Jobs.Result JSON, so their
+// shapes are stored-data contracts as well as dashboard contracts.
 public record TabSummary(
     string Id,
     string Title,
@@ -36,28 +31,12 @@ public record TabSummary(
     string? Description = null,
     string Source = "dashboard");
 
-public record SummaryItem(
-    string Id,
-    string Title,
-    string Value,
-    string? Description = null,
-    string Source = "dashboard")
-    : TabSummary(Id, Title, Value, Description, Source);
-
 public record RecommendationItem(
     string Id,
     string Title,
     string Description,
     int Priority = 0,
     string Source = "dashboard");
-
-public record DashboardRecommendation(
-    string Id,
-    string Title,
-    string Description,
-    int Priority = 0,
-    string Source = "dashboard")
-    : RecommendationItem(Id, Title, Description, Priority, Source);
 
 public sealed record TabWorkRequest(
     string Id,
@@ -69,6 +48,7 @@ public sealed record TabWorkRequest(
     string? ConnectionAlias = null,
     Guid? PreviewJobId = null);
 
+// A dashboard projection of a persisted Job; it is not stored itself.
 public sealed record WorkItemProgress(
     string Id,
     string Source,
