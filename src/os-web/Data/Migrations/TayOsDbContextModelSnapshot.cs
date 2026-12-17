@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217155454_AddMessageEmbeddings";
+    public override string LastMigrationId => "20261217163606_ProtectDashboardCacheAndRetainHistory";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -127,8 +127,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("character varying(32)");
 
                 b.Property<string>("ClassificationRationale")
-                    .HasMaxLength(300)
-                    .HasColumnType("character varying(300)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset?>("ClassifiedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -146,8 +145,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("boolean");
 
                 b.Property<string>("Preview")
-                    .HasMaxLength(1024)
-                    .HasColumnType("character varying(1024)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset>("ReceivedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -310,6 +308,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone");
 
                 b.HasKey("Id");
+
+                b.HasIndex("CompletedAt")
+                    .HasFilter(" \"CompletedAt\" IS NOT NULL ");
 
                 b.HasIndex("LeaseUntil")
                     .HasFilter(" \"Status\" = 'Running' ");
@@ -486,6 +487,8 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasColumnName("xmin");
 
                 b.HasKey("OwnerId", "OperationId");
+
+                b.HasIndex("ExpiresAtUtc");
 
                 b.HasIndex("OwnerId", "ExpiresAtUtc");
 

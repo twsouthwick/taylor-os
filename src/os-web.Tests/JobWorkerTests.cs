@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -436,6 +437,7 @@ public sealed class JobWorkerTests
     private sealed class JobTest(PostgresTestDatabase database) : IAsyncDisposable
     {
         private ServiceProvider _services = null!;
+        private readonly ProtectedCache _cache = new(new EphemeralDataProtectionProvider());
         public Guid OwnerId { get; } = Guid.NewGuid();
         public Guid OtherOwnerId { get; } = Guid.NewGuid();
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory();
@@ -477,6 +479,7 @@ public sealed class JobWorkerTests
             services.AddSingleton<OwnerScopedDbContextFactory>();
             services.AddSingleton<JobSignals>();
             services.AddSingleton<PostgresJobQueue>();
+            services.AddSingleton(_cache);
             services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
             services.AddSingleton<JobWorker>();
             foreach (var kind in Enum.GetValues<JobKind>())

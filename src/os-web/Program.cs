@@ -1,5 +1,6 @@
-using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 using TayOs.Components;
 using TayOs.Data;
 using TayOs.Models;
@@ -71,6 +72,7 @@ builder.Services.AddDbContextFactory<TayOsDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("taylordb"), npgsql => npgsql.UseVector()));
 builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
 builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddHostedService<DatabaseRetention>();
 
 builder.Services.AddSingleton<MailboxSelectionStore>();
 builder.Services.AddSingleton<MailboxOperationService>();
@@ -89,7 +91,9 @@ using (var startupScope = app.Services.CreateScope())
     await using var appDb = await dbContextFactory.CreateDbContextAsync();
     var logger = startupScope.ServiceProvider.GetRequiredService<ILoggerFactory>()
         .CreateLogger("TayOs.Database");
-    await EnsureCreatedDatabaseUpgrader.MigrateAsync(appDb, logger);
+    var managedProtection = string.IsNullOrWhiteSpace(builder.Configuration["DataProtection:CertificatePath"])
+        ? null : startupScope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+    await EnsureCreatedDatabaseUpgrader.MigrateAsync(appDb, logger, managedProtection: managedProtection);
 }
 
 // Configure the HTTP request pipeline.

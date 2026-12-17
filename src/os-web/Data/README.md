@@ -9,8 +9,9 @@ The migration bootstrap recognizes the exact legacy `EnsureCreated` table shape.
 schema without migration history, it discards the old global mailbox selections and prepared
 approvals before applying the owner-scoped schema. Partial or mixed baselines are rejected before
 any tables are dropped. Legacy records have no trustworthy owner and must not be adopted.
-Hosted connections never import old device-code or MSAL caches. Deleting a mailbox account
-removes its prepared approvals and jobs without affecting other owners.
+The web app never reads or migrates the canvas DPAPI/SQLite database. Reconnect in the web
+Accounts tab: hosted connections never import old device-code or MSAL caches. A mailbox choice
+explicitly saved in the web app is restored for that owner on the next sign-in.
 
 The Inbox embedding migration requires PostgreSQL with pgvector installed (the AppHost and
 self-hosted Compose use `pgvector/pgvector:pg18`). It creates the `vector` extension,
@@ -239,7 +240,39 @@ the file requires a password. Keep the PFX outside PostgreSQL and out of source 
 each web replica access to the same certificate. Retain the certificate for as long as its
 protected payloads must be readable. With a certificate, the PostgreSQL key ring stores only
 wrapped key material. Development without a configured certificate uses in-memory keys that
-are lost on restart; it never writes unencrypted keys to PostgreSQL.
+are lost on restart; use a disposable database in that mode, or configure a managed certificate
+to retain readable tokens and cache payloads.
 
-The persistence integration tests use only synthetic data and a disposable loopback PostgreSQL
-instance; see `src/os-web.Tests/README.md`.
+Inbox cursors, message snippets and classification rationales, and durable job results (including
+checkpoints and summaries) are encrypted before being written to PostgreSQL. Their Data
+Protection purposes are separate from OAuth credentials and bind ciphertext to its owner and
+mailbox/message or execution. Search and sort metadata (including sender and subject), typed
+suggestions, statuses and pgvector values stay queryable in PostgreSQL. Use encrypted storage
+and backups for the entire database.
+
+**Upgrading an existing web database:** stop older replicas and take an encrypted database
+backup before deploying `ProtectDashboardCacheAndRetainHistory`. Start the new web process
+with its managed certificate configured. While holding the same bootstrap lock as migrations,
+startup encrypts pre-existing owned payloads in place without dropping saved preferences,
+suggestions, job history or Inbox cursors. Startup refuses to serve data if that backfill needs
+a certificate or cannot finish; restart after correcting the configuration. An EF-only schema
+update does not do the backfill. Restore the pre-upgrade backup to roll back; older binaries
+cannot read the protected format.
+
+## Retention and deletion
+
+- Prepared mailbox approvals cannot be confirmed after five minutes. Startup and hourly
+  maintenance delete expired rows, including already consumed previews.
+- Jobs retain results and checkpoints for 30 days after completion, cancellation or terminal
+  failure, including when a job ends in Reconnect. Retention never deletes queued or running work.
+- Inbox data and suggestions remain while the local snapshot contains the message. An Inbox
+  removal event or a successful replacement snapshot deletes the corresponding messages and
+  their embeddings. A failed refresh leaves the last good snapshot intact.
+- Removing a web connection deletes its local credentials, Inbox and sync state, suggestions,
+  embeddings, approvals and jobs in PostgreSQL, without deleting another owner's data or changing
+  the provider mailbox. Deletion covers the live database; deployment-managed backups follow their
+  own retention policy.
+
+The [persistence integration tests](../../os-web.Tests/README.md) exercise fresh and legacy
+migrations, restart, cross-owner access, retention and deletion using synthetic data on
+disposable loopback PostgreSQL with pgvector.

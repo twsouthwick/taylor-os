@@ -13,6 +13,7 @@ public static class PostgresDataProtection
         bool isDevelopment)
     {
         var dataProtection = services.AddDataProtection();
+        services.AddSingleton<ProtectedCache>();
         var certificatePath = configuration["DataProtection:CertificatePath"];
         if (string.IsNullOrWhiteSpace(certificatePath))
         {

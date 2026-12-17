@@ -62,11 +62,11 @@ internal sealed class PostgresAgentOrchestrator(
         return job is null ? null : ToProgress(job);
     }
 
-    private static WorkItemProgress ToProgress(Job job)
+    private WorkItemProgress ToProgress(Job job)
     {
         var payload = JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)
             ?? throw new JsonException($"Job {job.Id} has no dashboard payload.");
-        var result = job.Result is null ? null : JsonSerializer.Deserialize<JobResult>(job.Result);
+        var result = queue.ReadResult(job);
         return new WorkItemProgress(job.Id.ToString(), payload.Source, payload.Title, job.Status, job.Progress, job.Message,
             job.UpdatedAt, result?.Summaries ?? [], result?.Recommendations ?? [], job.Kind, job.ConnectionAlias,
             job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0);
