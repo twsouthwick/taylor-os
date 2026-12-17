@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217031506_AddConnectedAccounts";
+    public override string LastMigrationId => "20261217032510_AddConnectedAccounts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -289,6 +289,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("OperationId")
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
+
+                b.Property<Guid?>("ConnectionRevision")
+                    .HasColumnType("uuid");
 
                 b.Property<DateTimeOffset>("CreatedAtUtc")
                     .HasColumnType("timestamp with time zone");

@@ -130,6 +130,8 @@ public sealed class MailboxOperationService
         }
 
         await using var db = await _dbContextFactory.CreateDbContextAsync(ownerId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, cancellationToken);
         var record = await db.PreparedMailboxOperations.SingleOrDefaultAsync(
             operation => operation.OperationId == operationId
                 && db.MailboxAccounts.Any(account => account.OwnerId == operation.OwnerId
@@ -144,7 +146,16 @@ public sealed class MailboxOperationService
         {
             record.Status = PreparedOperationStatus.Expired;
             await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return JsonSerializer.Serialize(new { operationId, status = "expired", message = "The prepared operation expired after 5 minutes. Prepare it again." });
+        }
+
+        if (record.ConnectionRevision != await CurrentRevision(db, record.MailboxAlias).SingleOrDefaultAsync(cancellationToken))
+        {
+            record.Status = PreparedOperationStatus.Expired;
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return JsonSerializer.Serialize(new { operationId, status = "stale-connection", message = "The account was reconnected after this operation was prepared. Prepare it again." });
         }
 
         var confirmingAlias = string.IsNullOrWhiteSpace(mailboxAlias) ? record.MailboxAlias : NormalizeAlias(mailboxAlias);
@@ -179,6 +190,7 @@ public sealed class MailboxOperationService
         // Acknowledging a review consumes it without writing anything to the provider.
         record.Status = PreparedOperationStatus.Executed;
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return JsonSerializer.Serialize(new { operationId, status = "confirmed", message = "Review acknowledged; no provider data was changed." });
     }
 
@@ -200,6 +212,7 @@ public sealed class MailboxOperationService
     {
         using var db = _dbContextFactory.CreateDbContext(operation.OwnerId);
         using var transaction = db.Database.BeginTransaction();
+        OwnerScopedDbContextFactory.LockOwner(db, operation.OwnerId);
         db.PreparedMailboxOperations
             .Where(record => record.ExpiresAtUtc < DateTimeOffset.UtcNow)
             .ExecuteDelete();
@@ -216,7 +229,8 @@ public sealed class MailboxOperationService
             ExpiresAtUtc = operation.ExpiresAtUtc,
             Summary = operation.Summary,
             Status = PreparedOperationStatus.Prepared,
-            CreatedAtUtc = DateTimeOffset.UtcNow
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+            ConnectionRevision = CurrentRevision(db, operation.MailboxAlias).SingleOrDefault()
         });
         try
         {
@@ -239,6 +253,9 @@ public sealed class MailboxOperationService
         transaction.Commit();
         return Preview(operation);
     }
+
+    private static IQueryable<Guid?> CurrentRevision(TayOsDbContext db, string alias) =>
+        db.ConnectedAccounts.Where(account => account.ConnectionId == alias).Select(account => (Guid?)account.Revision);
 
     private static string Preview(PreparedMailboxOperation operation)
     {

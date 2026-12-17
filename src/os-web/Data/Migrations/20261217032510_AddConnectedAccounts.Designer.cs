@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217031506_AddConnectedAccounts")]
-partial class _20261217031506_AddConnectedAccounts
+[Migration("20261217032510_AddConnectedAccounts")]
+partial class _20261217032510_AddConnectedAccounts
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -287,6 +287,9 @@ partial class _20261217031506_AddConnectedAccounts
                 b.Property<string>("OperationId")
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
+
+                b.Property<Guid?>("ConnectionRevision")
+                    .HasColumnType("uuid");
 
                 b.Property<DateTimeOffset>("CreatedAtUtc")
                     .HasColumnType("timestamp with time zone");

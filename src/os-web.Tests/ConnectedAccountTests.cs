@@ -33,6 +33,125 @@ public sealed class ConnectedAccountTests
 {
     private const string Origin = "https://accounts.example.test";
 
+    [Fact]
+    public async Task PreviewBoundToAnEarlierConnectionRevisionCannotBeConfirmed()
+    {
+        await using var test = await PreviewRace.CreateAsync();
+        var operations = new MailboxOperationService(test.Contexts);
+        var stale = PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1));
+        var current = PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1));
+
+        // Simulate a reconnect whose cleanup missed a preview; only the binding can reject it.
+        await using (var db = test.Contexts.CreateDbContext(test.Owner))
+        {
+            await db.ConnectedAccounts.ExecuteUpdateAsync(set => set.SetProperty(a => a.Revision, Guid.NewGuid()));
+            await db.PreparedMailboxOperations.Where(o => o.OperationId == current)
+                .ExecuteUpdateAsync(set => set.SetProperty(o => o.ConnectionRevision,
+                    db.ConnectedAccounts.Select(a => (Guid?)a.Revision).Single()));
+        }
+
+        Assert.Equal("stale-connection", await test.ConfirmAsync(operations, stale));
+        Assert.Equal("not-found", await test.ConfirmAsync(operations, stale));
+        Assert.Equal("confirmed", await test.ConfirmAsync(operations, current));
+    }
+
+    [Fact]
+    public async Task PreviewRacingReconnectCannotBeConfirmedAfterIt()
+    {
+        await using var test = await PreviewRace.CreateAsync();
+        var paused = new PauseInsertInterceptor();
+        var racing = new MailboxOperationService(new OwnerScopedDbContextFactory(test.Database.CreateContextFactory(paused)));
+        var prepare = Task.Run(() => PreparedId(racing.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1)));
+        await paused.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        var target = await test.Store.GetReconnectTargetAsync(test.Owner, "google", test.ConnectionId, default);
+        var reconnect = test.Store.SaveAsync(test.Owner, "google", target, test.Profile, test.Tokens, default);
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        Assert.False(reconnect.IsCompleted, "Reconnect must wait for the in-flight preview's owner lock.");
+
+        paused.Release.SetResult();
+        var operationId = await prepare.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal("reconnected", await reconnect.WaitAsync(TimeSpan.FromSeconds(30)));
+        var operations = new MailboxOperationService(test.Contexts);
+        Assert.NotEqual("confirmed", await test.ConfirmAsync(operations, operationId));
+        Assert.Equal("confirmed", await test.ConfirmAsync(operations,
+            PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1))));
+    }
+
+    private static string PreparedId(string preview)
+    {
+        using var json = JsonDocument.Parse(preview);
+        return json.RootElement.GetProperty("operationId").GetString()!;
+    }
+
+    private sealed class PreviewRace(PostgresTestDatabase database, OwnerScopedDbContextFactory contexts, ConnectedAccountStore store,
+        Guid owner, string connectionId) : IAsyncDisposable
+    {
+        public PostgresTestDatabase Database => database;
+        public OwnerScopedDbContextFactory Contexts => contexts;
+        public ConnectedAccountStore Store => store;
+        public Guid Owner => owner;
+        public string ConnectionId => connectionId;
+        public ProviderAccount Profile { get; } = new("synthetic-subject", "synthetic@example.test");
+        public DelegatedTokens Tokens { get; } = new("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), "client");
+
+        public static async Task<PreviewRace> CreateAsync()
+        {
+            var database = await PostgresTestDatabase.CreateAsync();
+            try
+            {
+                var factory = database.CreateContextFactory();
+                await using (var db = factory.CreateDbContext())
+                {
+                    await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, NullLogger.Instance);
+                }
+
+                var owner = await new AppUserStore(factory).ResolveAsync("https://login.example.test", "alice", null, default);
+                var contexts = new OwnerScopedDbContextFactory(factory);
+                var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), TimeProvider.System, new JobSignals());
+                var profile = new ProviderAccount("synthetic-subject", "synthetic@example.test");
+                var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), "client");
+                Assert.Equal("connected", await store.SaveAsync(owner, "google", null, profile, tokens, default));
+                var connection = Assert.Single(await store.ListAsync(owner, default));
+                return new PreviewRace(database, contexts, store, owner, connection.Id);
+            }
+            catch
+            {
+                await database.DisposeAsync();
+                throw;
+            }
+        }
+
+        public async Task<string> ConfirmAsync(MailboxOperationService operations, string operationId)
+        {
+            using var result = JsonDocument.Parse(await operations.ConfirmReviewAsync(owner, operationId, connectionId, dryRun: false));
+            return result.RootElement.GetProperty("status").GetString()!;
+        }
+
+        public ValueTask DisposeAsync() => database.DisposeAsync();
+    }
+
+    private sealed class PauseInsertInterceptor : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        private int _paused;
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> ReaderExecuting(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result)
+        {
+            if (command.CommandText.Contains("INSERT INTO prepared_mailbox_operations", StringComparison.Ordinal)
+                && Interlocked.Exchange(ref _paused, 1) == 0)
+            {
+                Reached.SetResult();
+                Release.Task.Wait(TimeSpan.FromSeconds(30));
+            }
+
+            return result;
+        }
+    }
+
     [Theory]
     [InlineData("graph")]
     [InlineData("google")]

@@ -93,6 +93,8 @@ subjects are app-specific, so changing the Entra registration may require removi
 the old connections. Access/refresh tokens are encrypted in PostgreSQL with the key ring described
 below; configure a managed certificate to keep them readable across restarts. A reconnect
 must choose the original account and invalidates outstanding previews for just that connection.
+Each preview records the connection revision and takes the owner lock when it is prepared and
+confirmed. A preview from before a reconnect, including one that raced it, can't be confirmed.
 Remove deletes the local connection and associated state without updating mail or calendar
 objects or revoking the grant remotely. The Accounts tab links to the provider's consent
 settings if the user wants to revoke access there too. No live inbox/calendar jobs are enabled

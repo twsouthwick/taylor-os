@@ -6,11 +6,17 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261217031506_AddConnectedAccounts : Migration
+public partial class _20261217032510_AddConnectedAccounts : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.AddColumn<Guid>(
+            name: "ConnectionRevision",
+            table: "prepared_mailbox_operations",
+            type: "uuid",
+            nullable: true);
+
         migrationBuilder.CreateTable(
             name: "connected_accounts",
             columns: table => new
@@ -45,5 +51,9 @@ public partial class _20261217031506_AddConnectedAccounts : Migration
     {
         migrationBuilder.DropTable(
             name: "connected_accounts");
+
+        migrationBuilder.DropColumn(
+            name: "ConnectionRevision",
+            table: "prepared_mailbox_operations");
     }
 }
