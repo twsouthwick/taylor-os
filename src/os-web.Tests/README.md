@@ -18,7 +18,9 @@ dotnet test src/os-web.Tests/os-web.Tests.csproj
 ```
 
 Each test creates a uniquely named `tayos_test_*` database and drops only that database when
-finished. The suite rejects non-loopback hosts and uses synthetic rows to exercise fresh
+finished. Use `PostgresTestDatabase.CreateAppMigratedAsync()` when a test needs the current
+app schema. Use `CreateEmptyAsync()` when the test controls migrations or seeds a legacy
+schema. The suite rejects non-loopback hosts and uses synthetic rows to exercise fresh
 migrations, the legacy `EnsureCreated` upgrade, owner isolation, concurrency, and persisted
 Data Protection keys. Durable job tests use synthetic handlers to exercise scoped execution,
 competing claims, lane ordering, lease recovery, retry, cancellation, and partial outcomes.
