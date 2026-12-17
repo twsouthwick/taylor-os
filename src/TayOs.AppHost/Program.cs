@@ -63,10 +63,25 @@ if (builder.ExecutionContext.IsRunMode && builder.Configuration["TaylorOsTestOid
 }
 else
 {
-    var graphClientId = builder.AddParameter("graph-client-id", secret: true);
-    var graphTenantId = builder.AddParameter("graph-tenant-id", secret: true);
-    web.WithEnvironment("GRAPH_CLIENT_ID", graphClientId)
-        .WithEnvironment("GRAPH_TENANT_ID", graphTenantId);
+    foreach (var name in new[] { "TAYOS_CONNECTED_ACCOUNTS_ORIGIN", "GRAPH_CLIENT_ID", "GRAPH_TENANT_ID",
+        "GRAPH_AUTHORITY", "GOOGLE_CLIENT_ID" })
+    {
+        if (Environment.GetEnvironmentVariable(name) is { } value)
+        {
+            web.WithEnvironment(name, value);
+        }
+    }
+
+    ForwardSecret("GRAPH_CLIENT_SECRET", "graph-client-secret");
+    ForwardSecret("GOOGLE_CLIENT_SECRET", "google-client-secret");
+
+    void ForwardSecret(string variable, string name)
+    {
+        if (Environment.GetEnvironmentVariable(variable) is { } value)
+        {
+            web.WithEnvironment(variable, builder.AddParameter(name, () => value, secret: true));
+        }
+    }
 }
 
 builder.Build().Run();

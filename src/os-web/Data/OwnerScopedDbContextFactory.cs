@@ -24,4 +24,19 @@ public sealed class OwnerScopedDbContextFactory
         db.SetOwner(ownerId);
         return db;
     }
+
+    internal static async Task LockOwnerAsync(TayOsDbContext db, Guid ownerId, CancellationToken ct)
+    {
+        if (db.CurrentOwnerId != ownerId || db.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("An owner-scoped transaction is required.");
+        }
+
+        var owners = await db.Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM owners WHERE "Id" = {ownerId} FOR UPDATE""")
+            .ToListAsync(ct);
+        if (owners.Count == 0)
+        {
+            throw new InvalidOperationException("The owner no longer exists.");
+        }
+    }
 }

@@ -28,12 +28,11 @@ public sealed class MailTabTests
         var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
         var selections = new MailboxSelectionStore(scopedFactory);
         selections.Save(ownerId, new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow });
-        var auth = new MailboxAuthService(new Microsoft.Extensions.Configuration.ConfigurationManager());
         var orchestrator = new BlockingOrchestrator();
 
         await using var context = new BunitContext();
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(auth, new MailboxOperationService(auth, scopedFactory)));
+        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory)));
         context.Services.AddSingleton(selections);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));

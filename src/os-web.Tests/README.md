@@ -14,6 +14,13 @@ Data Protection keys. Durable job tests use synthetic handlers to exercise scope
 competing claims, lane ordering, lease recovery, retry, cancellation, and partial outcomes.
 Never point it at production or a shared database.
 
+`ConnectedAccountTests` inject a deterministic `FakeEmailProvider` through the same provider
+interface and keyed DI registrations used by Graph and Gmail. It seeds synthetic mailboxes
+and messages per owner and account, simulates connection failures, and records write attempts.
+The tests exercise the OAuth round trip against a loopback web host and disposable PostgreSQL;
+they never contact providers or need registered clients, secrets, or real mailboxes. The fake
+lives only in the test assembly and is not registered by the web app or AppHost.
+
 The `.NET build and test` GitHub Actions job provides its own disposable PostgreSQL service.
 
 ## Authelia sign-in

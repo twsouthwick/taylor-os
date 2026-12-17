@@ -39,9 +39,7 @@ public sealed class PersistenceMigrationTests
         });
         Assert.Equal("new-alias", selectionStore.Load(ownerA).SelectedAlias);
 
-        var operationService = new MailboxOperationService(
-            new MailboxAuthService(new ConfigurationBuilder().Build()),
-            scopedFactory);
+        var operationService = new MailboxOperationService(scopedFactory);
         Assert.Contains(
             "\"status\":\"canceled\"",
             operationService.CancelOperation(ownerA, "same-operation"),
@@ -173,9 +171,7 @@ public sealed class PersistenceMigrationTests
         await AddOwnerAndStateAsync(scopedFactory, ownerA, alias, operationId, "owner-a");
         await AddOwnerAndStateAsync(scopedFactory, ownerB, alias, operationId, "owner-b");
 
-        var operations = new MailboxOperationService(
-            new MailboxAuthService(new ConfigurationBuilder().Build()),
-            scopedFactory);
+        var operations = new MailboxOperationService(scopedFactory);
         Assert.Contains("\"status\":\"confirmed-dry-run\"",
             await operations.ConfirmReviewAsync(ownerA, operationId, alias, dryRun: true));
 

@@ -30,6 +30,8 @@ public sealed class TayOsDbContext : DbContext
 
     public DbSet<MailboxAccount> MailboxAccounts => Set<MailboxAccount>();
 
+    internal DbSet<ConnectedAccount> ConnectedAccounts => Set<ConnectedAccount>();
+
     public DbSet<PreparedMailboxOperationRecord> PreparedMailboxOperations => Set<PreparedMailboxOperationRecord>();
 
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
@@ -168,6 +170,20 @@ public sealed class TayOsDbContext : DbContext
                 (left, right) => (left ?? new List<string>()).SequenceEqual(right ?? new List<string>()),
                 value => value.Aggregate(0, (hash, id) => HashCode.Combine(hash, id.GetHashCode())),
                 value => value.ToList()));
+        });
+
+        modelBuilder.Entity<ConnectedAccount>(entity =>
+        {
+            entity.ToTable("connected_accounts");
+            entity.HasKey(a => new { a.OwnerId, a.Provider, a.ProviderAccountId });
+            entity.HasQueryFilter(a => CurrentOwnerId == a.OwnerId);
+            entity.Property(a => a.Provider).HasMaxLength(32);
+            entity.Property(a => a.ProviderAccountId).HasMaxLength(255).UseCollation("C");
+            entity.Property(a => a.ConnectionId).HasMaxLength(64);
+            entity.Property(a => a.ProtectedTokens).IsRequired();
+            entity.HasOne(a => a.Mailbox).WithOne()
+                .HasForeignKey<ConnectedAccount>(a => new { a.OwnerId, a.ConnectionId })
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

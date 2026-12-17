@@ -9,8 +9,8 @@ The migration bootstrap recognizes the exact legacy `EnsureCreated` table shape.
 schema without migration history, it discards the old global mailbox selections and prepared
 approvals before applying the owner-scoped schema. Partial or mixed baselines are rejected before
 any tables are dropped. Legacy records have no trustworthy owner and must not be adopted.
-Existing MSAL cache entries are also not reused: new token-cache names include the owner ID.
-Deleting a mailbox account revokes its prepared approvals, without affecting other owners.
+Hosted connections never import old device-code or MSAL caches. Deleting a mailbox account
+removes its prepared approvals and jobs without affecting other owners.
 
 ## Dashboard sign-in
 
@@ -27,7 +27,7 @@ are not read for app sign-in:
 Serve Taylor OS over HTTPS and register `https://<dashboard-host>/signin-oidc` as the callback.
 Use a tenant-specific issuer, not a wildcard or a multi-tenant discovery placeholder. The app
 uses the authorization code flow with PKCE and a secure, HTTP-only session cookie and never
-stores provider tokens. If any OIDC setting is absent or invalid, the app starts with sign-in
+stores tokens from app sign-in. If any OIDC setting is absent or invalid, the app starts with sign-in
 and data surfaces disabled. The database and Data Protection prerequisites still apply.
 
 The `app_users` migration adds a unique `(issuer, subject)` identity mapped to a new owner on
@@ -40,6 +40,63 @@ own origin. If a reverse proxy changes the scheme, host, or port the app sees, s
 `TAYOS_DASHBOARD_ORIGINS` environment variable to a comma-separated list of the public HTTPS
 origins, such as `https://dashboard.example`. Requests from any other origin, including a
 `null` origin, are rejected with `403 Forbidden`.
+
+## Connected Outlook and Gmail accounts
+
+The **Accounts** tab uses separate confidential web OAuth registrations, independent of dashboard
+sign-in. Configure the web process via environment variables (not appsettings, client-side
+configuration, .NET user secrets, or the Accounts UI). Aspire forwards these optional environment
+variables from its process; neither registration is required to start. Partial or invalid
+configuration disables only that provider's Connect and Reconnect actions and logs the variable
+names to check, not their values. Existing connections can still be removed.
+
+| Variable | Value |
+|---|---|
+| `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Exact public HTTPS dashboard origin, including a non-default port if used; no subpath, query or fragment (e.g. `https://dashboard.example`) |
+| `GRAPH_CLIENT_ID` | Microsoft Entra application (client) ID |
+| `GRAPH_TENANT_ID` | Tenant GUID, `organizations`, `consumers`, or `common` |
+| `GRAPH_AUTHORITY` | Alternative to `GRAPH_TENANT_ID`: `https://login.microsoftonline.com/<tenant>` in the public Microsoft cloud. If both are set, they must agree. |
+| `GRAPH_CLIENT_SECRET` | Hosted Entra web application's confidential client secret **value** from the deployment secret manager |
+| `GOOGLE_CLIENT_ID` | Google OAuth **Web application** client ID |
+| `GOOGLE_CLIENT_SECRET` | Hosted Google web application's confidential client secret from the deployment secret manager |
+
+Register the following exact redirect URIs, replacing `https://dashboard.example` with the
+configured origin. The application rejects a different scheme, host, port or callback path.
+Direct HTTPS works; if TLS is terminated upstream, ensure a trusted hosting/proxy configuration
+restores the original HTTPS scheme and host in ASP.NET Core. Do not trust forwarded headers
+from arbitrary clients. Exclude callback query strings from proxy and ingress logs.
+
+| Registration | Redirect URI |
+|---|---|
+| Entra (**Web**, not SPA or public client) | `https://dashboard.example/auth/accounts/graph/callback` |
+| Google (**Authorized redirect URIs**) | `https://dashboard.example/auth/accounts/google/callback` |
+
+In Entra, match the authority to the registration's supported account types: a tenant GUID for
+that organization's tenant, `organizations` for work/school accounts across tenants,
+`consumers` for personal Microsoft accounts, or `common` for a registration allowing both work/school
+and personal accounts. Use delegated `Mail.Read` and `Calendars.Read` plus the OpenID profile
+and offline consent scopes, not application permissions. Your tenant's consent policy may
+require an administrator to approve the app.
+
+In Google Cloud, enable the Gmail API, configure the OAuth consent screen and declared scopes,
+and choose Internal (eligible Workspace organizations only) or External. For External apps in
+Testing, add test users; refresh tokens generally expire after seven days with Gmail scopes.
+For public production use, `gmail.readonly` is a **restricted** scope: complete Google's
+[restricted-scope verification](https://developers.google.com/workspace/gmail/api/auth/scopes),
+including a security assessment when storing or transmitting restricted data as required by
+Google. No Google Calendar or mailbox write scope is requested.
+
+Consent uses authorization code + S256 PKCE, protected short-lived state, a correlation cookie,
+and the same Taylor OS session on return. A stable subject from the provider's UserInfo API,
+not email or display name, identifies a connection within the owner and provider. Microsoft
+subjects are app-specific, so changing the Entra registration may require removing and adding
+the old connections. Access/refresh tokens are encrypted in PostgreSQL with the key ring described
+below; configure a managed certificate to keep them readable across restarts. A reconnect
+must choose the original account and invalidates outstanding previews for just that connection.
+Remove deletes the local connection and associated state without updating mail or calendar
+objects or revoking the grant remotely. The Accounts tab links to the provider's consent
+settings if the user wants to revoke access there too. No live inbox/calendar jobs are enabled
+by connecting an account.
 
 ## Dashboard jobs
 
