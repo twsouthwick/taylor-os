@@ -12,6 +12,15 @@ any tables are dropped. Legacy records have no trustworthy owner and must not be
 Hosted connections never import old device-code or MSAL caches. Deleting a mailbox account
 removes its prepared approvals and jobs without affecting other owners.
 
+The Inbox embedding migration requires PostgreSQL with pgvector installed (the AppHost and
+self-hosted Compose use `pgvector/pgvector:pg18`). It creates the `vector` extension,
+owner/connection/message-keyed rows that cascade with Inbox messages, and a partial HNSW
+cosine index for 1536-dimensional vectors. Other dimensions use exact search. A configured
+embedding model and its dimensions are stored with each row; changing either triggers
+regeneration on the next sync. Without `EMBEDDINGS_DIMENSIONS`, unchanged messages are also
+regenerated so a provider-side dimension change cannot leave stale vectors. See
+[embedding configuration](../../../DEVELOPER.md#run-locally).
+
 ## Dashboard sign-in
 
 Configure the web process with these environment variables; app settings files and user secrets

@@ -29,8 +29,10 @@ builder.Services.AddSingleton<PostgresJobQueue>();
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
+builder.Services.AddScoped<EmbedMessagesJobHandler>();
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
+builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, EmbedMessagesJobHandler>(JobKind.EmbedMessages, replaySafe: true));
 foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncCalendar,
     JobKind.BuildCleanupPreview, JobKind.ApplyCleanupPlan })
 {
@@ -45,6 +47,7 @@ builder.Services.AddSingleton<IMailClassificationStore>(services => services.Get
 builder.Services.AddTayOsCopilotJobs();
 builder.Services.AddHostedService<JobWorker>();
 builder.Services.AddSingleton<InboxStore>();
+builder.Services.AddSingleton<MessageEmbeddingStore>();
 builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
     {
         client.Timeout = TimeSpan.FromSeconds(30);
@@ -59,6 +62,7 @@ builder.Services.AddSingleton<InboxSyncScheduler>();
 builder.Services.AddHostedService(services => services.GetRequiredService<InboxSyncScheduler>());
 // Embeddings stay behind IEmbeddingGenerator and fail closed until a provider is configured.
 builder.Services.AddTayOsAiProviders();
+builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
 // App-wide backing database (selection, known accounts, prepared operations, and any future
 // domain data). The "taylordb" Postgres database is provisioned by TayOs.AppHost and its
@@ -66,7 +70,7 @@ builder.Services.AddTayOsAiProviders();
 // factory (rather than a scoped DbContext) is used because mailbox services are registered as
 // singletons.
 builder.Services.AddDbContextFactory<TayOsDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("taylordb")));
+    options.UseNpgsql(builder.Configuration.GetConnectionString("taylordb"), npgsql => npgsql.UseVector()));
 builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
 builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
 
@@ -75,6 +79,10 @@ builder.Services.AddSingleton<MailboxOperationService>();
 builder.Services.AddSingleton<MailboxToolsFactory>();
 
 var app = builder.Build();
+if (EmbeddingSettings.Read(builder.Configuration, out var embeddingDiagnostic) is null && embeddingDiagnostic is not null)
+{
+    app.Logger.LogWarning("{EmbeddingDiagnostic}", embeddingDiagnostic);
+}
 
 // Apply reviewed EF migrations before any service resolves application state.
 using (var startupScope = app.Services.CreateScope())

@@ -130,6 +130,9 @@ internal sealed class FakeMailContentSource : IMailContentSource
 /// </summary>
 internal sealed class DeterministicEmbeddingGenerator(int dimensions = 8) : IEmbeddingGenerator<string, Embedding<float>>
 {
+    public int Dimensions { get; set; } = dimensions;
+    public List<string> Inputs { get; } = [];
+
     public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> values,
         EmbeddingGenerationOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -137,9 +140,10 @@ internal sealed class DeterministicEmbeddingGenerator(int dimensions = 8) : IEmb
         var embeddings = new GeneratedEmbeddings<Embedding<float>>();
         foreach (var value in values)
         {
+            Inputs.Add(value);
             var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
-            var vector = new float[dimensions];
-            for (var i = 0; i < dimensions; i++)
+            var vector = new float[Dimensions];
+            for (var i = 0; i < Dimensions; i++)
             {
                 vector[i] = hash[i % hash.Length] / 255f - 0.5f;
             }

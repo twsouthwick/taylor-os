@@ -27,8 +27,8 @@ competing claims, lane ordering, lease recovery, retry, cancellation, and partia
 Never point it at production or a shared database.
 
 The `.NET build and test` GitHub Actions job provides a disposable PostgreSQL 18 service
-with pgvector and verifies that the extension can be loaded. The app migrations don't
-install pgvector because the .NET app doesn't use vector storage yet.
+with pgvector. The embedding migration installs the vector extension and creates an HNSW
+index; local PostgreSQL integration tests also need a pgvector-enabled server.
 
 The same job compares the EF model with its migration snapshot. To run the guard locally
 without a database or credentials:
@@ -54,8 +54,8 @@ Tests must not contact real providers or use real accounts.
   access without starting the Copilot runtime.
 - **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
   `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
-- `AddTayOsAiProviders()` registers fail-closed defaults that throw
-  `AiProviderNotConfiguredException`. `AddTayOsCopilotJobs()` registers the Copilot-backed
+- `AddTayOsAiProviders()` registers the fail-closed Copilot agent factory; embeddings have
+  no registration until all three endpoint/model/key settings are provided. `AddTayOsCopilotJobs()` registers the Copilot-backed
   `CopilotAgentFactory`, whose default GitHub authorization provider is unconfigured, so it throws
   `GitHubAuthorizationRequiredException` before any runtime starts. Register fakes before calling
   either; earlier registrations take precedence.

@@ -4,7 +4,7 @@ using Aspire.Hosting.Dotnet;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-var postgres = builder.AddPostgres("postgres");
+var postgres = builder.AddPostgres("postgres").WithImage("pgvector/pgvector", "pg18");
 var taylorDb = postgres.AddDatabase("taylordb");
 var web = AddWebProject("os-web");
 
@@ -25,6 +25,14 @@ else
 
     ForwardSecret("GRAPH_CLIENT_SECRET", "graph-client-secret");
     ForwardSecret("GOOGLE_CLIENT_SECRET", "google-client-secret");
+    foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS" })
+    {
+        if (Environment.GetEnvironmentVariable(name) is { } value)
+        {
+            web.WithEnvironment(name, value);
+        }
+    }
+    ForwardSecret("EMBEDDINGS_KEY", "embeddings-key");
 
     void ForwardSecret(string variable, string name)
     {

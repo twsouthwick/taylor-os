@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
 using Xunit;
@@ -12,14 +13,48 @@ public sealed class AiProviderTests
     private static readonly AgentRequest Request = new("classifier", "Classify synthetic mail.");
 
     [Fact]
+    public void EmbeddingConfigurationIsOptInAndDiagnosesMissingFieldsWithoutSecrets()
+    {
+        var empty = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        Assert.Null(EmbeddingSettings.Read(empty, out var off));
+        Assert.Null(off);
+        Assert.Null(new ServiceCollection().AddTayOsAiProviders().BuildServiceProvider()
+            .GetService<IEmbeddingGenerator<string, Embedding<float>>>());
+
+        var partial = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["EMBEDDINGS_ENDPOINT"] = "https://example.test/embeddings",
+            ["EMBEDDINGS_KEY"] = "private-test-value"
+        }).Build();
+        Assert.Null(EmbeddingSettings.Read(partial, out var diagnostic));
+        Assert.Contains("EMBEDDINGS_MODEL", diagnostic);
+        Assert.DoesNotContain("private-test-value", diagnostic);
+        var disabled = new ServiceCollection();
+        disabled.AddTayOsEmbeddings(partial);
+        using var provider = disabled.BuildServiceProvider();
+        Assert.Null(provider.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
+
+        var complete = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["EMBEDDINGS_ENDPOINT"] = "https://example.test/embeddings",
+            ["EMBEDDINGS_KEY"] = "private-test-value",
+            ["EMBEDDINGS_MODEL"] = "synthetic",
+            ["EMBEDDINGS_DIMENSIONS"] = "8"
+        }).Build();
+        var enabled = new ServiceCollection();
+        enabled.AddTayOsEmbeddings(complete);
+        using var configured = enabled.BuildServiceProvider();
+        Assert.NotNull(configured.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+    }
+
+    [Fact]
     public async Task DefaultsFailClosedWithoutAProvider()
     {
         using var services = new ServiceCollection().AddTayOsAiProviders().BuildServiceProvider();
 
         await Assert.ThrowsAsync<AiProviderNotConfiguredException>(async () =>
             await services.GetRequiredService<IAgentFactory>().CreateAsync(Guid.NewGuid(), Request, default));
-        await Assert.ThrowsAsync<AiProviderNotConfiguredException>(() =>
-            services.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().GenerateAsync(["synthetic"]));
+        Assert.Null(services.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
     }
 
     [Fact]

@@ -14,6 +14,7 @@ public enum JobKind
 {
     AnalyzeDashboard,
     SyncInbox,
+    EmbedMessages,
     SyncCalendar,
     ClassifyMessages,
     BuildCleanupPreview,
