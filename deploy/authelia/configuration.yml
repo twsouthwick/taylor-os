@@ -1,0 +1,64 @@
+# Authelia configuration for Taylor OS. Template expressions read deploy/.env (through the compose
+# environment) and deploy/secrets (X_AUTHELIA_CONFIG_FILTERS=template), so never write a pair of
+# braces in these comments. Reference: https://www.authelia.com/configuration/prologue/introduction/
+
+server:
+  address: 'tcp://0.0.0.0:9091/'
+
+log:
+  level: 'info'
+
+authentication_backend:
+  password_reset:
+    disable: true
+  file:
+    path: '/config/users_database.yml'
+
+access_control:
+  default_policy: 'two_factor'
+
+totp:
+  issuer: '{{ mustEnv "TAYLOR_HOST" }}'
+
+session:
+  cookies:
+    - domain: '{{ mustEnv "COOKIE_DOMAIN" }}'
+      authelia_url: 'https://{{ mustEnv "AUTH_HOST" }}'
+
+storage:
+  local:
+    path: '/config/db.sqlite3'
+
+# One-time codes for registering TOTP or security keys are written here. Replace with `smtp`
+# to email them instead: https://www.authelia.com/configuration/notifications/smtp/
+notifier:
+  filesystem:
+    filename: '/config/notification.txt'
+
+identity_providers:
+  oidc:
+    jwks:
+      - key_id: 'taylor-os'
+        algorithm: 'RS256'
+        use: 'sig'
+        key: {{ secret "/secrets/oidc_jwks.pem" | mindent 10 "|" | msquote }}
+    claims_policies:
+      taylor_os:
+        # Taylor OS reads the email shown in its header from the ID token.
+        id_token: ['email']
+    clients:
+      - client_id: 'taylor-os'
+        client_name: 'Taylor OS'
+        client_secret: '{{ secret "/secrets/oidc_client_secret_digest" }}'
+        public: false
+        authorization_policy: 'two_factor'
+        claims_policy: 'taylor_os'
+        consent_mode: 'implicit'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        redirect_uris:
+          - 'https://{{ mustEnv "TAYLOR_HOST" }}/signin-oidc'
+        scopes: ['openid', 'email', 'profile']
+        grant_types: ['authorization_code']
+        response_types: ['code']
+        token_endpoint_auth_method: 'client_secret_post'
