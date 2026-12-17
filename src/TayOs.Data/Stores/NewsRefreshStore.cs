@@ -10,7 +10,17 @@ internal sealed record NewsRefreshState(string FeedUrl, string? ValidatorUrl, st
     string? DocumentHash, Guid? LastRefreshExecutionId, Guid? LastRefreshJobId, int LastRefreshChangedEntries,
     string? RefreshError, bool RefreshErrorIsTransient);
 
-internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, TimeProvider time)
+internal interface INewsRefreshStore
+{
+    Task<NewsRefreshState?> ReadAsync(Guid owner, Guid id, CancellationToken ct);
+    Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, FeedValidators? validators,
+        string? documentHash, IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
+        string? error, bool errorIsTransient, CancellationToken ct);
+    Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid owner, Guid subscription,
+        IReadOnlyCollection<FeedItem>? items, CancellationToken ct);
+}
+
+internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, TimeProvider time) : INewsRefreshStore
 {
     internal const int RetainedArticlesPerOwner = 100;
     private const int ArticlesPerFeedRefresh = 12;

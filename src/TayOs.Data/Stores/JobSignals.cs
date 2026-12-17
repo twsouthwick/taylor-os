@@ -9,13 +9,13 @@ internal sealed class JobSignal
 
     public void Pulse() => _channel.Writer.TryWrite(true);
 
-    public async Task WaitAsync(TimeSpan pollInterval, CancellationToken cancellationToken)
+    public async Task WaitAsync(TimeSpan pollInterval, TimeProvider time, CancellationToken cancellationToken)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(pollInterval);
+        using var timeout = new CancellationTokenSource(pollInterval, time);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
-            await _channel.Reader.ReadAsync(timeout.Token);
+            await _channel.Reader.ReadAsync(wait.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

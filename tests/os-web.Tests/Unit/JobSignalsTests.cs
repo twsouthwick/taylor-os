@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
 using Xunit;
 
@@ -16,16 +17,19 @@ public sealed class JobSignalsTests
         using var other = signals.Subscribe(Guid.NewGuid());
         using var disposed = signals.Subscribe(owner);
         disposed.Dispose();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var time = new FakeTimeProvider();
+        using var cancellation = new CancellationTokenSource();
         var pollInterval = Timeout.InfiniteTimeSpan;
-        var firstWait = first.Signal.WaitAsync(pollInterval, timeout.Token);
-        var secondWait = second.Signal.WaitAsync(pollInterval, timeout.Token);
-        var otherWait = other.Signal.WaitAsync(pollInterval, timeout.Token);
-        var disposedWait = disposed.Signal.WaitAsync(pollInterval, timeout.Token);
+        var firstWait = first.Signal.WaitAsync(pollInterval, time, cancellation.Token);
+        var secondWait = second.Signal.WaitAsync(pollInterval, time, cancellation.Token);
+        var otherWait = other.Signal.WaitAsync(pollInterval, time, cancellation.Token);
+        var disposedWait = disposed.Signal.WaitAsync(pollInterval, time, cancellation.Token);
 
         signals.Publish(owner);
-        await Task.WhenAll(firstWait, secondWait);
-        await timeout.CancelAsync();
+        await Task.WhenAll(firstWait, secondWait).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(otherWait.IsCompleted);
+        Assert.False(disposedWait.IsCompleted);
+        await cancellation.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => otherWait);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => disposedWait);

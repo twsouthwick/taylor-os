@@ -3,13 +3,14 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed class SyncCalendarJobHandler(CalendarStore store, IConnectedAccountStore accounts,
+internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnectedAccountStore accounts,
     IOutlookCalendarProvider provider, TimeProvider clock, ILogger<SyncCalendarJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
     public static void Register(IServiceCollection services)
     {
         services.AddSingleton<CalendarStore>();
+        services.AddSingleton<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.AddHttpClient<IOutlookCalendarProvider, GraphCalendarProvider>(client => client.Timeout = TimeSpan.FromSeconds(30))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();

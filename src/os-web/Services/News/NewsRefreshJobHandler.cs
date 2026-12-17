@@ -6,7 +6,7 @@ using TayOs.Data;
 namespace TayOs.Services.News;
 
 internal sealed class NewsRefreshJobHandler(
-    NewsRefreshStore store,
+    INewsRefreshStore store,
     PublicHttpFetcher fetcher,
     ILogger<NewsRefreshJobHandler> logger) : IJobHandler<NewsRefreshPayload>
 {
