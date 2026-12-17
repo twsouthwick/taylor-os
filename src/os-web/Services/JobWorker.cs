@@ -10,15 +10,16 @@ internal sealed class JobWorker(
     IServiceScopeFactory scopes,
     IEnumerable<JobHandlerRegistration> handlers,
     IOptions<JobRunnerOptions> options,
+    TimeProvider time,
     ILogger<JobWorker> logger) : BackgroundService
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly IReadOnlyDictionary<JobKind, JobHandlerRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
+    private int _claimFailures;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var running = new List<Task>();
-        var claimFailures = 0;
         try
         {
             while (!stoppingToken.IsCancellationRequested)
@@ -32,34 +33,12 @@ internal sealed class JobWorker(
                     }
                 }
 
-                if (running.Count < _options.MaxConcurrency)
+                if (running.Count < _options.MaxConcurrency && await ClaimAndRunAsync(stoppingToken, running.Add))
                 {
-                    try
-                    {
-                        var job = await queue.ClaimAsync(stoppingToken);
-                        claimFailures = 0;
-                        if (job is not null)
-                        {
-                            if (job.Status == WorkItemStatus.Running)
-                            {
-                                running.Add(RunJobAsync(job, stoppingToken));
-                            }
-
-                            continue;
-                        }
-                    }
-                    catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
-                    {
-                        claimFailures++;
-                        var delay = ClaimBackoff(claimFailures);
-                        logger.LogWarning(exception, "Could not claim a job; retrying in {Delay}.", delay);
-                        // Wait out the backoff even if new work is signalled, so an outage is not polled in a hot loop.
-                        await Task.Delay(delay, stoppingToken);
-                        continue;
-                    }
+                    continue;
                 }
 
-                await signals.Worker.WaitAsync(_options.PollInterval, stoppingToken);
+                await signals.Worker.WaitAsync(_options.PollInterval, time, stoppingToken);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -69,6 +48,41 @@ internal sealed class JobWorker(
         {
             await Task.WhenAll(running);
         }
+    }
+
+    // The dispatcher may track the job while claiming in other lanes; a direct call awaits it.
+    // Returns false only when there was no work and the dispatcher should wait for a signal.
+    internal async Task<bool> ClaimAndRunAsync(CancellationToken stoppingToken, Action<Task>? trackExecution = null)
+    {
+        JobSnapshot? job;
+        try
+        {
+            job = await queue.ClaimAsync(stoppingToken);
+            _claimFailures = 0;
+        }
+        catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
+        {
+            var delay = ClaimBackoff(++_claimFailures);
+            logger.LogWarning(exception, "Could not claim a job; retrying in {Delay}.", delay);
+            // Wait out the backoff even if new work is signalled.
+            await Task.Delay(delay, time, stoppingToken);
+            return true;
+        }
+
+        if (job?.Status == WorkItemStatus.Running)
+        {
+            var execution = RunJobAsync(job, stoppingToken);
+            if (trackExecution is null)
+            {
+                await execution;
+            }
+            else
+            {
+                trackExecution(execution);
+            }
+        }
+
+        return job is not null;
     }
 
     private TimeSpan ClaimBackoff(int failures) =>
@@ -173,7 +187,7 @@ internal sealed class JobWorker(
     private async Task MaintainLeaseAsync(JobSnapshot job, CancellationTokenSource execution, CancellationToken ct)
     {
         using var timer = new PeriodicTimer(_options.LeaseDuration / 3 < _options.PollInterval
-            ? _options.LeaseDuration / 3 : _options.PollInterval);
+            ? _options.LeaseDuration / 3 : _options.PollInterval, time);
         try
         {
             while (await timer.WaitForNextTickAsync(ct))

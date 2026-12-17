@@ -33,7 +33,7 @@ builder.Services.TryAddSingleton<PostgresJobQueue>();
 builder.Services.TryAddSingleton<IJobQueue>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.TryAddSingleton<IInboxSyncScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.TryAddSingleton<INewsRefreshScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
-builder.Services.TryAddSingleton<NewsRefreshStore>();
+builder.Services.TryAddSingleton<INewsRefreshStore, NewsRefreshStore>();
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();

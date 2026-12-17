@@ -8,6 +8,7 @@
 @implements IAsyncDisposable
 @inject IAgentOrchestratorService Orchestrator
 @inject JobSignals JobSignals
+@inject TimeProvider Time
 @inject ILogger<Home> Logger
 @inject PaneViewManager PaneViews
 
@@ -71,7 +72,7 @@
             {
                 await RefreshAsync(cancellationToken);
                 StateHasChanged();
-                await subscription.Signal.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+                await subscription.Signal.WaitAsync(TimeSpan.FromSeconds(5), Time, cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
