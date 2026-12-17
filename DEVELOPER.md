@@ -7,8 +7,8 @@ For installing and running Taylor OS, see [README.md](README.md).
 | Path | What it is |
 |---|---|
 | `src/os-web` | The Blazor Server dashboard (`TayOs.dll`). |
-| `src/os-web.Tests` | Integration tests for persistence, jobs and sign-in. See [its README](src/os-web.Tests/README.md). |
 | `src/TayOs.AppHost` | Aspire AppHost. Composes the web app, PostgreSQL and the Redis cache for local development. |
+| `tests/os-web.Tests` | .NET unit and integration tests for the dashboard, persistence, jobs and sign-in. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
 | `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`. |
 | `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
@@ -63,14 +63,14 @@ Other dimensions are supported with exact nearest-neighbor search.
 ```bash
 dotnet build src/os-web/os-web.csproj --nologo
 dotnet build src/TayOs.AppHost/TayOs.AppHost.csproj --nologo
-dotnet test src/os-web.Tests/os-web.Tests.csproj
+dotnet test tests/os-web.Tests/os-web.Tests.csproj
 npm test
 npm run typecheck
 ```
 
 Most tests need a disposable PostgreSQL in `TAYOS_TEST_POSTGRES`. The Authelia sign-in test starts
 its own containers through Aspire and runs on Linux. See
-[src/os-web.Tests/README.md](src/os-web.Tests/README.md) for both.
+[tests/os-web.Tests/README.md](tests/os-web.Tests/README.md) for both.
 
 Database schema and migration rules are in [src/os-web/Data/README.md](src/os-web/Data/README.md).
 

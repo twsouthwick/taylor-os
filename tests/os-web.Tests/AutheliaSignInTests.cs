@@ -490,7 +490,7 @@ public sealed class LinuxFactAttribute : FactAttribute
     {
         if (!OperatingSystem.IsLinux())
         {
-            Skip = "Requires Linux with Docker; see src/os-web.Tests/README.md.";
+            Skip = "Requires Linux with Docker; see tests/os-web.Tests/README.md.";
         }
     }
 }
