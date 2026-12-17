@@ -22,7 +22,7 @@
 {
     <p role="status">@_actionMessage</p>
 }
-<DashboardShell Tabs="@_tabs" DefaultTabId="@(AccountsOutcome is null ? "overview" : "accounts")" WorkItems="@_workItems" />
+<DashboardShell Tabs="@_tabs" DefaultTabId="@(AccountsOutcome is null ? "today" : "accounts")" WorkItems="@_workItems" />
 
 @code {
     [CascadingParameter]
@@ -33,6 +33,13 @@
 
     private IReadOnlyList<DashboardTab> _tabs =>
     [
+        new()
+        {
+            Id = "today",
+            Title = "Today",
+            Icon = "◷",
+            Content = @<TodayTab WorkItems="_workItems" JobsChanged="() => RefreshAsync(_lifetime.Token)" />
+        },
         new()
         {
             Id = "overview",

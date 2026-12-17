@@ -1,0 +1,270 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.JSInterop
+@using TayOs.Data
+@using TayOs.Models
+@using TayOs.Services
+@implements IAsyncDisposable
+@inject CalendarStore CalendarStore
+@inject IAgentOrchestratorService Orchestrator
+@inject TimeProvider Clock
+@inject IJSRuntime JS
+@inject ILogger<TodayTab> Logger
+
+<section class="tab-section">
+    <h3>Today</h3>
+    @if (_calendarError is not null)
+    {
+        <p role="status">@_calendarError</p>
+    }
+    @if (_action is not null)
+    {
+        <p role="status">@_action</p>
+    }
+    @if (_accounts is not null)
+    {
+        <h4>Outlook calendars</h4>
+        @if (_accounts.Length == 0)
+        {
+            <p>Connect Outlook in Accounts to see your agenda.</p>
+        }
+        @foreach (var account in _accounts)
+        {
+            var job = LatestSync(account.Id);
+            <fieldset @key="account.Id">
+                <legend>@account.Name</legend>
+                <p>@(account.SyncedAt is { } synced ? $"Last successful refresh: {Format(synced, "g")}" : "Not yet synced.")</p>
+                @if (job is not null)
+                {
+                    <p>@job.StatusLabel: @job.Message</p>
+                }
+                <button type="button" disabled="@(_working || job is { IsTerminal: false })"
+                        @onclick="() => RefreshAsync(account)">Refresh calendars</button>
+                @foreach (var calendar in account.Snapshot?.Calendars ?? [])
+                {
+                    <label class="calendar-inclusion" @key="calendar.Id">
+                        <input type="checkbox" checked="@(!account.Excluded.Contains(calendar.Id))" disabled="@_working"
+                               @onchange="args => SetIncludedAsync(account.Id, calendar.Id, args.Value is true)" />
+                        Include @calendar.Name
+                    </label>
+                }
+            </fieldset>
+        }
+        @if (_accounts.Length > 0 && _zone is null)
+        {
+            <p>Waiting for your device's time zone.</p>
+        }
+        else if (_zone is not null && _accounts.Length > 0)
+        {
+            var agenda = CreateAgenda();
+            <h4>Seven-day agenda</h4>
+            <p>Time zone: @_zone.Id</p>
+            @for (var i = 0; i < agenda.Days.Length; i++)
+            {
+                var day = agenda.Days[i];
+                <h5>@(i == 0 ? "Today: " : i == 1 ? "Tomorrow: " : "")@day.Date.ToString("D")</h5>
+                @if (day.Events.Length == 0)
+                {
+                    <p>No saved events.</p>
+                }
+                else
+                {
+                    <ul>
+                        @foreach (var entry in day.Events)
+                        {
+                            <li>@EventTime(entry, day.Date) — @entry.Title @(entry.Response == "declined" ? "(declined)" : "")</li>
+                        }
+                    </ul>
+                }
+            }
+            <h4>Calendar conflicts</h4>
+            @if (agenda.Conflicts.Length == 0)
+            {
+                <p>No overlaps in saved events.</p>
+            }
+            else
+            {
+                <ul>
+                    @foreach (var conflict in agenda.Conflicts)
+                    {
+                        <li>@conflict.First.Title overlaps @conflict.Second.Title (@Format(conflict.Second.Start, "g")).</li>
+                    }
+                </ul>
+            }
+            <h4>Working-hours free time</h4>
+            @if (!agenda.HasCoverage)
+            {
+                <p>Free time requires a current seven-day snapshot and at least one included calendar.</p>
+            }
+            else if (!agenda.Days.Any(day => day.FreeTime.Length > 0))
+            {
+                <p>No free time during working hours.</p>
+            }
+            else
+            {
+                <p>Weekdays, 9:00 AM–5:00 PM. Based on saved timed events.</p>
+                <ul>
+                    @foreach (var day in agenda.Days.Where(day => day.FreeTime.Length > 0))
+                    {
+                        <li>@day.Date.ToString("ddd, MMM d"): @string.Join(", ", day.FreeTime.Select(slot => $"{Format(slot.Start, "t")}–{Format(slot.End, "t")}"))</li>
+                    }
+                </ul>
+            }
+        }
+    }
+</section>
+
+<section class="tab-section">
+    <h3>Active jobs</h3>
+    @if (WorkItems.All(item => item.IsTerminal))
+    {
+        <p>No active jobs.</p>
+    }
+    else
+    {
+        <ul>
+            @foreach (var item in WorkItems.Where(item => !item.IsTerminal))
+            {
+                <li @key="item.Id">@item.Title — @item.StatusLabel: @item.Message</li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+    [Parameter] public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = [];
+    [Parameter] public EventCallback JobsChanged { get; set; }
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private CalendarAccount[]? _accounts;
+    private TimeZoneInfo? _zone;
+    private string? _calendarError;
+    private string? _action;
+    private bool _working;
+    private int _loadVersion;
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", _lifetime.Token, "./today.js");
+            var id = await module.InvokeAsync<string>("getTimeZone", _lifetime.Token);
+            _zone = CalendarAgenda.FindZone(id) ?? TimeZoneInfo.Utc;
+            if (_zone.Id != id && _zone.Equals(TimeZoneInfo.Utc))
+            {
+                _action = "The device time zone was not recognized. Times are shown in UTC.";
+            }
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException ex)
+        {
+            Logger.LogWarning(ex, "Could not read the device time zone.");
+            _zone = TimeZoneInfo.Utc;
+            _action = "The device time zone was unavailable. Times are shown in UTC.";
+            StateHasChanged();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_loadVersion;
+        try
+        {
+            var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+            var accounts = await CalendarStore.ReadAsync(owner, _lifetime.Token);
+            if (version == _loadVersion)
+            {
+                _accounts = accounts;
+                _calendarError = null;
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
+        {
+            Logger.LogWarning(ex, "Could not load saved Outlook calendars.");
+            if (version == _loadVersion)
+            {
+                _calendarError = "Calendar data is temporarily unavailable. Previously loaded data, if any, is shown.";
+            }
+        }
+    }
+
+    private CalendarAgenda CreateAgenda() =>
+        CalendarAgenda.Create(_accounts!.Select(account => account.Included), Clock.GetUtcNow(), _zone!);
+
+    private string Format(DateTimeOffset instant, string format) =>
+        _zone is null ? $"{instant.UtcDateTime.ToString(format)} UTC" : TimeZoneInfo.ConvertTime(instant, _zone).ToString(format);
+
+    private string EventTime(CalendarEvent entry, DateOnly date)
+    {
+        if (entry.AllDayStart is not null) return "All day";
+        var start = TimeZoneInfo.ConvertTime(entry.Start, _zone!);
+        var end = TimeZoneInfo.ConvertTime(entry.End, _zone!);
+        return $"{(DateOnly.FromDateTime(start.DateTime) == date ? start.ToString("t") : start.ToString("g"))}–"
+            + (DateOnly.FromDateTime(end.DateTime) == date ? end.ToString("t") : end.ToString("g"));
+    }
+
+    private WorkItemProgress? LatestSync(string account) => WorkItems
+        .Where(item => item.Kind == JobKind.SyncCalendar && item.ConnectionAlias == account)
+        .OrderBy(item => item.IsTerminal).ThenByDescending(item => item.UpdatedAt).FirstOrDefault();
+
+    private Task RefreshAsync(CalendarAccount account) => RunAsync(async (owner, ct) =>
+    {
+        await Orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
+            $"Refresh Outlook calendars: {account.Name}", Kind: JobKind.SyncCalendar, ConnectionAlias: account.Id), ct);
+        await JobsChanged.InvokeAsync();
+        return "Calendar refresh queued.";
+    });
+
+    private Task SetIncludedAsync(string account, string calendar, bool included) => RunAsync(async (owner, ct) =>
+    {
+        var changed = await CalendarStore.SetIncludedAsync(owner, account, calendar, included, ct);
+        if (changed && _accounts?.SingleOrDefault(value => value.Id == account) is { } current)
+        {
+            // Ignore earlier in-flight reads that may still contain the previous setting.
+            _loadVersion++;
+            if (included) current.Excluded.Remove(calendar);
+            else current.Excluded.Add(calendar);
+        }
+        return changed ? "Calendar inclusion updated." : "This calendar is no longer available.";
+    });
+
+    private async Task RunAsync(Func<Guid, CancellationToken, Task<string>> action)
+    {
+        if (_working) return;
+        _working = true;
+        try
+        {
+            _action = await action(await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask), _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is InvalidOperationException || TransientDatabaseFailure.IsTransient(ex))
+        {
+            Logger.LogWarning(ex, "Could not confirm the Today calendar action.");
+            _action = "The calendar action could not be confirmed. Check the account or job status before trying again.";
+        }
+        finally
+        {
+            _working = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _lifetime.CancelAsync();
+        _lifetime.Dispose();
+    }
+}

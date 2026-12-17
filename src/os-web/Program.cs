@@ -28,12 +28,13 @@ builder.Services.AddSingleton<JobSignals>();
 builder.Services.AddSingleton<PostgresJobQueue>();
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
-foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncInbox, JobKind.SyncCalendar,
+foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncInbox,
     JobKind.BuildCleanupPreview, JobKind.ApplyCleanupPlan })
 {
     // These handlers use only samples. Confirmed cleanup performs no provider writes.
     builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(kind, replaySafe: true));
 }
+SyncCalendarJobHandler.Register(builder.Services);
 // Classify and summarize run through AIAgent backed by the Copilot SDK (#79). They fail closed with a
 // "connect GitHub" Reconnect state until per-user GitHub authorization exists (#56).
 builder.Services.AddTayOsCopilotJobs();

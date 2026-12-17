@@ -11,6 +11,11 @@ To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
 > Taylor OS is early. The dashboard's mail sync and cleanup jobs use sample data and don't change
 > your mailbox yet.
 
+Open **Today** to refresh connected Outlook calendars through Jobs and see the next seven days in
+your device's time zone. Calendar checkboxes apply per account and update the agenda immediately.
+Conflicts and weekday 9 AM–5 PM free time use timed events from included calendars; Today
+does not book or change events. A failed refresh leaves the last successful snapshot in place.
+
 ## What you need
 
 - A Linux server (or any machine) with [Docker Engine and Docker Compose](https://docs.docker.com/engine/install/).

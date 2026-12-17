@@ -1,0 +1,82 @@
+using System.Net;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class GraphCalendarProviderTests
+{
+    private const string ClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
+    private static readonly DateTimeOffset Start = new(2026, 3, 9, 0, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task ReadsCalendarViewAndPaginatesWithReadOnlyRequests()
+    {
+        var paths = new List<string>();
+        using var client = new HttpClient(new StubTransport(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("graph.microsoft.com", request.RequestUri!.Host);
+            Assert.Equal("synthetic-access", request.Headers.Authorization?.Parameter);
+            Assert.Equal("outlook.timezone=\"UTC\"", Assert.Single(request.Headers.GetValues("Prefer")));
+            paths.Add(request.RequestUri.PathAndQuery);
+            return paths.Count switch
+            {
+                1 => """{"value":[{"id":"cal","name":"Personal"}]}""",
+                2 => """{"value":[],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendars/cal/calendarView?$skiptoken=page2"}""",
+                3 => """
+                     {"value":[{"id":"all-day","iCalUId":"uid","subject":"Holiday","isAllDay":true,"isCancelled":false,"showAs":"free",
+                     "start":{"dateTime":"2026-03-08T08:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-03-09T07:00:00","timeZone":"UTC"},
+                     "originalStartTimeZone":"Pacific Standard Time","originalEndTimeZone":"Pacific Standard Time"}]}
+                     """,
+                _ => throw new InvalidOperationException("Unexpected provider request.")
+            };
+        }));
+        var calendar = Assert.Single(await ReadAsync(client));
+        Assert.Equal("Personal", calendar.Name);
+        Assert.StartsWith("/v1.0/me/calendars?", paths[0]);
+        Assert.StartsWith("/v1.0/me/calendars/cal/calendarView?startDateTime=", paths[1]);
+        Assert.Contains("&endDateTime=", paths[1]);
+        Assert.Equal("/v1.0/me/calendars/cal/calendarView?$skiptoken=page2", paths[2]);
+        var entry = Assert.Single(calendar.Events);
+        Assert.Equal(new DateOnly(2026, 3, 8), entry.AllDayStart);
+        Assert.Equal(new DateOnly(2026, 3, 9), entry.AllDayEnd);
+    }
+
+    [Theory]
+    [InlineData("https://outside.example/v1.0/me/calendars")]
+    [InlineData("https://graph.microsoft.com/v1.0/me/messages")]
+    public async Task RejectsContinuationsOutsideTheCalendarCollection(string nextLink)
+    {
+        var requests = 0;
+        using var client = new HttpClient(new StubTransport(_ =>
+        {
+            requests++;
+            return $$"""{"value":[],"@odata.nextLink":"{{nextLink}}"}""";
+        }));
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => ReadAsync(client));
+        Assert.Equal(1, requests);
+    }
+
+    private static Task<OutlookCalendar[]> ReadAsync(HttpClient client)
+    {
+        var settings = new ConnectedAccountSettings(key => key switch
+        {
+            "GRAPH_CLIENT_ID" => ClientId,
+            "GRAPH_CLIENT_SECRET" => "synthetic-secret",
+            "GRAPH_TENANT_ID" => "common",
+            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
+            _ => null
+        });
+        var provider = new GraphCalendarProvider(client, settings, TimeProvider.System);
+        return provider.ReadCalendarsAsync(new(Guid.NewGuid(), "synthetic-account"),
+            new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), default);
+    }
+
+    private sealed class StubTransport(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(respond(request)) });
+    }
+}

@@ -51,6 +51,12 @@ internal sealed class PostgresJobQueue(
             throw new InvalidOperationException("The selected connection does not belong to this owner.");
         }
 
+        if (request.Kind == JobKind.SyncCalendar && !await db.ConnectedAccounts.AnyAsync(
+            a => a.ConnectionId == alias && a.Provider == ConnectedAccountSettings.Graph, ct))
+        {
+            throw new InvalidOperationException("Select an owned Outlook account to refresh its calendars.");
+        }
+
         var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct);
         if (existing is not null)
         {
@@ -71,6 +77,14 @@ internal sealed class PostgresJobQueue(
         signals.Publish(ownerId, wakeWorker: true);
         return job;
     }
+
+    internal static async Task<bool> LockActiveLeaseAsync(TayOsDbContext db, Job job, CancellationToken ct) =>
+        (await db.Database.SqlQuery<Guid>($"""
+            SELECT "Id" AS "Value" FROM jobs
+            WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
+              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp() AND NOT "CancelRequested"
+            FOR UPDATE
+            """).ToListAsync(ct)).Count == 1;
 
     public async Task<Job?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct)
     {
