@@ -13,6 +13,7 @@ namespace TayOs.Services;
 
 internal static class ConnectedAccountOAuth
 {
+    internal const string RoutePrefix = "/auth/accounts";
     internal const string OwnerKey = "owner";
     internal const string SessionKey = "session";
     internal const string ConnectionKey = "connection";
@@ -85,7 +86,7 @@ internal static class ConnectedAccountOAuth
             app.Logger.LogWarning("{ConnectedAccountConfiguration}", diagnostic);
         }
 
-        var routes = app.MapGroup("/auth/accounts").RequireAuthorization(OwnerIdentity.Policy);
+        var routes = app.MapGroup(RoutePrefix).RequireAuthorization(OwnerIdentity.Policy);
         routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
             IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, store, settings, time));
         routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,

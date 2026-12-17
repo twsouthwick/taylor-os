@@ -6,8 +6,8 @@ public interface IPaneFailures
     bool IsSavedDataUnavailable(Exception exception);
 }
 
-public sealed record AccountProvider(string Id, string Label);
-public sealed record PaneAccount(string Id, string Provider, string DisplayName, string ProviderLabel);
+public sealed record AccountProvider(string Label, string ConnectAction);
+public sealed record PaneAccount(string DisplayName, string ProviderLabel, string? ReconnectAction, string RemoveAction);
 
 public interface IAccountsPaneSource
 {
