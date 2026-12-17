@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TayOs.Components.Panes.Workstreams</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
+  </ItemGroup>
+  <Target Name="CheckWorkstreamsPaneProjectReferences" BeforeTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <_AllowedPaneProject Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))" />
+      <_AllowedPaneProject Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Panes', 'TayOs.Panes.csproj'))" />
+      <_DisallowedPaneProject Include="@(ProjectReference->'%(FullPath)')" Exclude="@(_AllowedPaneProject)" />
+    </ItemGroup>
+    <Error Condition="'@(_DisallowedPaneProject)' != ''"
+           Text="TayOs.Panes.Workstreams may only reference the TayOs.Core and TayOs.Panes projects: @(_DisallowedPaneProject)" />
+    <Error Condition="'@(PackageReference)' != ''"
+           Text="TayOs.Panes.Workstreams must use only Core, TayOs.Panes and the ASP.NET Core shared framework." />
+  </Target>
+</Project>
