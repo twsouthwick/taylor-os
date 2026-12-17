@@ -19,6 +19,54 @@ public sealed class NewsRefreshJobHandlerTests
         null, null, 0, null, false);
 
     [Theory]
+    [InlineData("fixture&amp;grant", "https://publisher.example/", "", "", "")]
+    [InlineData("Synthetic", "https://publisher.example/?key=fixture&amp;grant", "", "", "")]
+    [InlineData("Synthetic", "https://publisher.example/", "fixture&amp;grant", "", "")]
+    [InlineData("Synthetic", "https://publisher.example/", "Example", "<link>https://external.example/?key=fixture&amp;grant</link>", "")]
+    [InlineData("Synthetic", "https://publisher.example/", "Example", "<link>https://external.example/?key=fixture%26grant</link>", "")]
+    [InlineData("Synthetic", "https://publisher.example/", "Example", "", "Read fixture&amp;amp;grant")]
+    public async Task EscapedFeedCredentialIsRejectedBeforeDigestOrArticleFetch(string channelTitle, string site,
+        string itemTitle, string itemLink, string excerpt)
+    {
+        const string origin = "https://news.example.test";
+        const string password = "fixture&grant";
+        var test = new Harness();
+        var revision = Guid.NewGuid();
+        test.Store.ReadAsync(test.Job.OwnerId, test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
+        {
+            CredentialRevision = revision,
+            FeedAccess = new(test.FeedId, NewsCredentialUse.Feed, origin, NewsCredentialStatus.Connected, false)
+        });
+        test.Credentials.ReadForFetchAsync(test.Job.OwnerId, test.FeedId, revision, NewsCredentialUse.Feed, origin,
+            Arg.Any<CancellationToken>()).Returns(new NewsCredentialInput(NewsCredentialScheme.Basic, "fixture", password));
+        test.Credentials.IsCurrentAsync(test.Job.OwnerId, test.FeedId, revision, NewsCredentialUse.Feed, origin,
+            Arg.Any<CancellationToken>()).Returns(true);
+        test.Save().Returns(new NewsRefreshOutcome(0, NewsRequestCredential.ReflectedResponse, false));
+        using var fetcher = NewsFeedTests.FakeFetcher(uri =>
+        {
+            Assert.Equal(Feed.FeedUrl, uri.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"""
+                    <rss version="2.0"><channel><title>{channelTitle}</title><link>{site}</link><description>Sample</description>
+                    <item><guid>sample</guid><title>{itemTitle}</title>{itemLink}<description>{excerpt}</description></item>
+                    </channel></rss>
+                    """)
+            };
+        });
+
+        var outcome = await test.RunAsync(fetcher, test.FeedId);
+
+        Assert.Equal(1, outcome.Result.FailedSteps);
+        Assert.DoesNotContain(password, outcome.ToString());
+        Assert.Empty(test.Reader.ReceivedCalls());
+        await test.Store.DidNotReceiveWithAnyArgs().ReadCandidatesAsync(default, default, null, default);
+        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
+            Arg.Any<FeedValidators?>(), Arg.Any<string?>(), null, null, NewsRequestCredential.ReflectedResponse, false,
+            Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, false, origin, null));
+    }
+
+    [Theory]
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.Forbidden)]
     [InlineData(HttpStatusCode.OK)]

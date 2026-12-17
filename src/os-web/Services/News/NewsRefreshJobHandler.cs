@@ -130,7 +130,7 @@ internal sealed class NewsRefreshJobHandler(
                 documentHash = HashDocument(response);
                 if (documentHash != previous.DocumentHash)
                 {
-                    items = FeedXml.ReadItems(response.Body, response.FinalUrl, response.Charset);
+                    items = FeedXml.ReadItems(response.Body, response.FinalUrl, response.Charset, credential);
                 }
             }
         }

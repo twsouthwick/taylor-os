@@ -42,7 +42,8 @@ public sealed class DataBoundaryTests
                 "20261217173918_AddConnectionCacheGenerations",
                 "20261217180114_AddNewsRefresh",
                 "20261217181017_AddNewsArticles",
-                "20261217182717_AddOutlookCalendarSnapshots"
+                "20261217182717_AddOutlookCalendarSnapshots",
+                "20261217232556_AddNewsCredentials"
             ],
             context.Database.GetMigrations());
     }

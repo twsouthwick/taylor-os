@@ -92,6 +92,38 @@ public sealed class PublicHttpFetcherTests
     }
 
     [Fact]
+    public async Task RedirectContainingAShortBasicPasswordIsNotFollowed()
+    {
+        const string password = "abc123";
+        var credential = new NewsRequestCredential("https://feeds.example", new(NewsCredentialScheme.Basic, "fixture", password));
+        using var fetcher = NewsFeedTests.FakeFetcher(url =>
+        {
+            Assert.Equal(FeedUrl, url);
+            return new HttpResponseMessage(HttpStatusCode.Redirect)
+            {
+                Headers = { Location = new Uri("https://external.example/?key=%61bc123") }
+            };
+        });
+
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default, credential: credential));
+
+        Assert.Equal("The publisher reflected credential data in a redirect.", error.Message);
+        Assert.DoesNotContain(password, error.ToString());
+    }
+
+    [Fact]
+    public async Task ShortBasicPasswordSubstringInRawBodyDoesNotRejectResponse()
+    {
+        var credential = new NewsRequestCredential("https://feeds.example", new(NewsCredentialScheme.Basic, "fixture", "abc123"));
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("<rss><title>Story about abc1234</title></rss>")
+        });
+
+        Assert.NotEmpty((await fetcher.FetchAsync(FeedUrl, default, credential: credential)).Body);
+    }
+
+    [Fact]
     public async Task NotModifiedKeepsSavedValidatorsTheServerOmits()
     {
         var modified = new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero);

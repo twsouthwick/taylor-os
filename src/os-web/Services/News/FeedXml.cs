@@ -22,17 +22,17 @@ internal static partial class FeedXml
     internal static FeedMetadata ReadFeed(byte[] xml, Uri url, string? charset = null) =>
         ReadMetadata(ReadRoot(xml, charset), url);
 
-    internal static IReadOnlyCollection<FeedItem> ReadItems(byte[] xml, Uri url, string? charset)
+    internal static IReadOnlyCollection<FeedItem> ReadItems(byte[] xml, Uri url, string? charset, NewsRequestCredential? credential = null)
     {
         var root = ReadRoot(xml, charset);
-        ReadMetadata(root, url);
+        ReadMetadata(root, url, credential);
         var atom = root.Name == Atom + "feed";
         var entries = atom ? root.Elements(Atom + "entry") : root.Element("channel")!.Elements("item");
         var items = new Dictionary<string, FeedItem>(StringComparer.Ordinal);
         foreach (var entry in entries)
         {
             var link = atom ? AtomLink(entry) : entry.Element("link");
-            var articleUrl = ResolveLink(url, link, atom ? (string?)link?.Attribute("href") : link?.Value, keepFragment: true);
+            var articleUrl = ResolveLink(url, link, atom ? (string?)link?.Attribute("href") : link?.Value, keepFragment: true, credential);
             var id = (atom ? entry.Element(Atom + "id") : entry.Element("guid"))?.Value.Trim();
             var identity = !string.IsNullOrEmpty(id) ? $"id:{id}" : !atom && articleUrl is not null ? $"link:{articleUrl}" : null;
             if (identity is null)
@@ -41,10 +41,10 @@ internal static partial class FeedXml
             }
 
             var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-            var title = BoundedText(atom ? entry.Element(Atom + "title") : entry.Element("title"), 256, html: false) ?? "Untitled item";
+            var title = BoundedText(atom ? entry.Element(Atom + "title") : entry.Element("title"), 256, html: false, credential) ?? "Untitled item";
             // RSS descriptions are entity-encoded HTML; Atom declares HTML with type="html".
             var excerpt = BoundedText(atom ? entry.Element(Atom + "summary") ?? entry.Element(Atom + "content")
-                : entry.Element("description"), 1024, html: !atom);
+                : entry.Element("description"), 1024, html: !atom, credential);
             var date = atom ? entry.Element(Atom + "published")?.Value ?? entry.Element(Atom + "updated")?.Value
                 : entry.Element("pubDate")?.Value;
             var publishedAt = ReadDate(date, atom);
@@ -78,23 +78,25 @@ internal static partial class FeedXml
             ? parsed : null;
     }
 
-    private static FeedMetadata ReadMetadata(XElement root, Uri url)
+    private static FeedMetadata ReadMetadata(XElement root, Uri url, NewsRequestCredential? credential = null)
     {
         if (root.Name == "rss" && (string?)root.Attribute("version") == "2.0"
             && root.Element("channel") is XElement channel)
         {
             var title = Required(channel.Element("title"), "The RSS channel is missing its title.");
             var link = Required(channel.Element("link"), "The RSS channel is missing its link.");
+            credential?.CheckParsedText(title);
             if (channel.Element("description") is null)
             {
                 throw new FeedInputException("The RSS channel is missing its description.");
             }
 
-            return new FeedMetadata(Limit(title, 256), SafeSiteUrl(url, link));
+            return new FeedMetadata(Limit(title, 256), SafeSiteUrl(url, link, credential: credential));
         }
         else if (root.Name == Atom + "feed")
         {
             var title = Required(root.Element(Atom + "title"), "The Atom feed is missing its title.");
+            credential?.CheckParsedText(title);
             Required(root.Element(Atom + "id"), "The Atom feed is missing its id.");
             var updated = Required(root.Element(Atom + "updated"), "The Atom feed is missing its updated time.");
             try
@@ -107,7 +109,7 @@ internal static partial class FeedXml
             }
 
             var alternate = AtomLink(root);
-            return new FeedMetadata(Limit(title, 256), ResolveLink(url, alternate, (string?)alternate?.Attribute("href")));
+            return new FeedMetadata(Limit(title, 256), ResolveLink(url, alternate, (string?)alternate?.Attribute("href"), credential: credential));
         }
 
         throw new FeedInputException("The response is not an RSS 2.0 or Atom feed.");
@@ -117,7 +119,8 @@ internal static partial class FeedXml
         parent.Elements(Atom + "link").FirstOrDefault(element =>
             (string?)element.Attribute("rel") is null or "alternate" && element.Attribute("href") is not null);
 
-    private static string? ResolveLink(Uri url, XElement? link, string? value, bool keepFragment = false)
+    private static string? ResolveLink(Uri url, XElement? link, string? value, bool keepFragment = false,
+        NewsRequestCredential? credential = null)
     {
         foreach (var element in link?.AncestorsAndSelf().Reverse() ?? [])
         {
@@ -128,10 +131,10 @@ internal static partial class FeedXml
             }
         }
 
-        return SafeSiteUrl(url, value, keepFragment);
+        return SafeSiteUrl(url, value, keepFragment, credential);
     }
 
-    private static string? BoundedText(XElement? element, int length, bool html)
+    private static string? BoundedText(XElement? element, int length, bool html, NewsRequestCredential? credential)
     {
         if (element is null)
         {
@@ -141,6 +144,7 @@ internal static partial class FeedXml
         var text = html || string.Equals((string?)element.Attribute("type"), "html", StringComparison.OrdinalIgnoreCase)
             ? HtmlToText(Limit(element.Value, MaxHtmlInput))
             : Whitespace().Replace(element.Value, " ").Trim();
+        credential?.CheckParsedText(text);
         return text.Length == 0 ? null : Limit(text, length);
     }
 
@@ -271,23 +275,27 @@ internal static partial class FeedXml
     internal static string Limit(string text, int length) =>
         text.Length <= length ? text : text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
 
-    private static string? SafeSiteUrl(Uri baseUrl, string? link, bool keepFragment = false)
+    private static string? SafeSiteUrl(Uri baseUrl, string? link, bool keepFragment = false,
+        NewsRequestCredential? credential = null)
     {
         if (string.IsNullOrWhiteSpace(link) || !Uri.TryCreate(baseUrl, link.Trim(), out var result))
         {
             return null;
         }
 
+        credential?.CheckParsedLink(result);
+        Uri safe;
         try
         {
-            var safe = PublicHttpFetcher.ParseUrl(result.AbsoluteUri).AbsoluteUri;
-            // Article fragments distinguish items on one page; fetch URLs stay normalized without them.
-            var article = keepFragment ? safe + result.Fragment : safe;
-            return article.Length <= 2048 ? article : null;
+            safe = PublicHttpFetcher.ParseUrl(result.AbsoluteUri);
         }
         catch (FeedInputException)
         {
             return null; // Unusable optional site metadata does not invalidate a feed.
         }
+        credential?.CheckParsedLink(safe);
+        // Article fragments distinguish items on one page; fetch URLs stay normalized without them.
+        var article = keepFragment ? safe.AbsoluteUri + result.Fragment : safe.AbsoluteUri;
+        return article.Length <= 2048 ? article : null;
     }
 }

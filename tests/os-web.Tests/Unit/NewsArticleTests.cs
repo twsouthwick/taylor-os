@@ -35,6 +35,26 @@ public sealed class NewsArticleTests
         Assert.DoesNotContain("synthetic-article-grant", result.ToString());
     }
 
+    [Theory]
+    [InlineData("<meta property='og:title' content='fixture&amp;grant'>", "")]
+    [InlineData("<meta name='author' content='fixture&amp;grant'>", "")]
+    [InlineData("", " The publisher returned fixture&amp;grant.")]
+    public async Task EscapedArticleCredentialIsNotReturnedInTextOrMetadata(string metadata, string paragraph)
+    {
+        const string origin = "https://article.example";
+        const string password = "fixture&grant";
+        var credential = new NewsRequestCredential(origin, new(NewsCredentialScheme.Basic, "fixture", password));
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"{metadata}<article><p>{Body}{paragraph}</p></article>"));
+
+        var result = await new ArticleReader(fetcher).ReadAsync(origin + "/story", Lead, credential, default);
+
+        Assert.Equal(ArticleAvailability.FeedExcerptOnly, result.Availability);
+        Assert.Equal(NewsRequestCredential.ReflectedResponse, result.Reason);
+        Assert.Null(result.Article);
+        Assert.Equal(Lead, result.SummaryInput(Lead));
+        Assert.DoesNotContain(password, result.ToString());
+    }
+
     [Fact]
     public async Task ExtractsMainTextAndMetadataWithoutRequestingPageResources()
     {

@@ -37,7 +37,7 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
         try
         {
             var response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(url), ct, credential: credential);
-            return await ExtractAsync(response, excerpt, hasExcerpt, ct);
+            return await ExtractAsync(response, excerpt, hasExcerpt, credential, ct);
         }
         catch (FeedInputException ex) when (ex.Status is 401 or 402 or 403)
         {
@@ -51,7 +51,7 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
     }
 
     private static async Task<SourceArticle> ExtractAsync(FeedResponse response, string? excerpt, bool hasExcerpt,
-        CancellationToken ct)
+        NewsRequestCredential? credential, CancellationToken ct)
     {
         if (response.Partial)
         {
@@ -122,6 +122,12 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
             ?? main.QuerySelector("[rel=author], [itemprop=author]")?.TextContent);
         var published = Meta(document, "property", "article:published_time")
             ?? main.QuerySelector("time[datetime]")?.GetAttribute("datetime");
+        credential?.CheckParsedText(title);
+        credential?.CheckParsedText(author);
+        if (published is not null)
+        {
+            credential?.CheckParsedText(published);
+        }
         var date = DateTimeOffset.TryParse(published, CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) ? parsed : (DateTimeOffset?)null;
 
@@ -130,6 +136,7 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
         {
             return Fallback(hasExcerpt, "The article text appears incomplete or exceeds the storage limit.");
         }
+        credential?.CheckParsedText(text);
         var tail = text.AsSpan(Math.Max(0, text.Length - 300)).ToString().ToLowerInvariant();
         if (IsBlockingLoginPrompt(tail))
         {

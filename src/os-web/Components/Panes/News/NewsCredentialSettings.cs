@@ -17,8 +17,7 @@ internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetc
         }
         Validate(input);
         var origin = uri.GetLeftPart(UriPartial.Authority);
-        if ((input.Secret.Length >= 8 && Uri.UnescapeDataString(uri.AbsoluteUri).Contains(input.Secret, StringComparison.Ordinal))
-            || uri.Segments.Any(segment => Uri.UnescapeDataString(segment.TrimEnd('/')) == input.Secret))
+        if (NewsRequestCredential.ContainsSecretInUrl(uri, input.Secret))
         {
             throw new FeedInputException("Enter the credential separately, not in the URL.");
         }

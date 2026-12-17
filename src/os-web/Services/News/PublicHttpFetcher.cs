@@ -14,6 +14,8 @@ internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body,
 
 internal sealed class NewsRequestCredential(string origin, NewsCredentialInput input, Func<CancellationToken, Task<bool>>? isCurrent = null)
 {
+    internal const string ReflectedResponse = "The publisher reflected credential data in the response.";
+
     private readonly string _parameter = input.Scheme == NewsCredentialScheme.Basic
         ? Convert.ToBase64String(Encoding.UTF8.GetBytes($"{input.Username}:{input.Secret}")) : input.Secret;
 
@@ -25,13 +27,42 @@ internal sealed class NewsRequestCredential(string origin, NewsCredentialInput i
         uri.Scheme == Uri.UriSchemeHttps && uri.GetLeftPart(UriPartial.Authority) == origin
             ? new AuthenticationHeaderValue(input.Scheme.ToString(), _parameter) : null;
 
-    internal bool IsReflected(string value) =>
+    private bool IsReflected(string value) =>
         value.Contains(_parameter, StringComparison.Ordinal)
         || (input.Secret.Length >= 8 && value.Contains(input.Secret, StringComparison.Ordinal));
 
-    internal bool IsInUrl(Uri uri) =>
-        IsReflected(Uri.UnescapeDataString(uri.AbsoluteUri))
-        || uri.Segments.Any(segment => Uri.UnescapeDataString(segment.TrimEnd('/')) == input.Secret);
+    internal bool IsInUrl(Uri uri)
+    {
+        var decoded = Uri.UnescapeDataString(uri.AbsoluteUri);
+        return decoded.Contains(input.Secret, StringComparison.Ordinal) || decoded.Contains(_parameter, StringComparison.Ordinal);
+    }
+
+    internal static bool ContainsSecretInUrl(Uri uri, string secret) =>
+        Uri.UnescapeDataString(uri.AbsoluteUri).Contains(secret, StringComparison.Ordinal);
+
+    internal void CheckParsedText(string text)
+    {
+        if (IsReflected(text) || text.Equals(input.Secret, StringComparison.Ordinal))
+        {
+            throw new FeedInputException(ReflectedResponse);
+        }
+    }
+
+    internal void CheckRawBody(string body)
+    {
+        if (IsReflected(body))
+        {
+            throw new FeedInputException(ReflectedResponse);
+        }
+    }
+
+    internal void CheckParsedLink(Uri link)
+    {
+        if (IsInUrl(link))
+        {
+            throw new FeedInputException(ReflectedResponse);
+        }
+    }
 }
 
 internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProvider, TimeSpan? minimumSpacing = null) : IDisposable
@@ -267,9 +298,9 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
                 throw new FeedInputException("The feed response could not be decompressed.");
             }
 
-            if (credential is not null && credential.IsReflected(ArticleReader.Decode(body, response.Content.Headers.ContentType?.CharSet)))
+            if (credential is not null)
             {
-                throw new FeedInputException("The publisher reflected credential data in the response.");
+                credential.CheckRawBody(ArticleReader.Decode(body, response.Content.Headers.ContentType?.CharSet));
             }
 
             return new FeedResponse(canonical, uri, body, response.Content.Headers.ContentType?.CharSet, responseValidators,
