@@ -45,6 +45,8 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<MessageEmbedding> MessageEmbeddings => Set<MessageEmbedding>();
 
+    internal DbSet<NewsSubscription> NewsSubscriptions => Set<NewsSubscription>();
+
     public void SetOwner(Guid ownerId)
     {
         if (ownerId == Guid.Empty)
@@ -67,6 +69,7 @@ public sealed class TayOsDbContext : DbContext
         ConfigureMailbox(modelBuilder);
         ConfigureJobs(modelBuilder);
         ConfigureInbox(modelBuilder);
+        ConfigureNews(modelBuilder);
         modelBuilder.Entity<DataProtectionKeyRecord>(entity =>
         {
             entity.ToTable("data_protection_keys");
@@ -270,6 +273,23 @@ public sealed class TayOsDbContext : DbContext
             entity.HasOne<InboxMessageRecord>().WithOne()
                 .HasForeignKey<MessageEmbedding>(e => new { e.OwnerId, e.MailboxAlias, e.ProviderMessageId })
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private void ConfigureNews(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<NewsSubscription>(entity =>
+        {
+            entity.ToTable("news_subscriptions");
+            entity.HasKey(feed => new { feed.OwnerId, feed.Id });
+            entity.HasQueryFilter(feed => CurrentOwnerId == feed.OwnerId);
+            entity.Property(feed => feed.FeedUrl).HasMaxLength(2048).UseCollation("C");
+            entity.Property(feed => feed.Title).HasMaxLength(256);
+            entity.Property(feed => feed.SiteUrl).HasMaxLength(2048);
+            entity.Property(feed => feed.Group).HasMaxLength(256);
+            entity.Property(feed => feed.Version).IsRowVersion();
+            entity.HasIndex(feed => new { feed.OwnerId, feed.FeedUrl }).IsUnique();
+            entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(feed => feed.OwnerId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

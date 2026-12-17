@@ -1,7 +1,7 @@
 # Taylor OS
 
-Taylor OS is a personal dashboard for mail and the work you hand off to agents. Each person signs
-in with their own account and sees only their own data.
+Taylor OS is a personal dashboard for mail, news subscriptions, and the work you hand off to
+agents. Each person signs in with their own account and sees only their own data.
 
 This guide covers self-hosting the web dashboard with Docker, using
 [Authelia](https://www.authelia.com/) for sign-in and [Caddy](https://caddyserver.com/) for HTTPS.
@@ -100,6 +100,10 @@ Restarting Taylor OS revokes its locally stored sign-in sessions, which signs ou
 
 Taylor OS applies database updates automatically when it starts. To pin a version, set
 `TAYLOR_OS_IMAGE` in `.env`, for example `ghcr.io/twsouthwick/taylor-os:1.2.0`.
+
+The dashboard tabs are **Overview**, **Mail**, **News**, **Workstreams**, and **Accounts**. In
+**News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. You can
+rename, group, pause, or remove subscriptions. Background refresh and digests are not available yet.
 
 ### Back up
 
