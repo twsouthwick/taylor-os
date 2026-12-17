@@ -143,15 +143,15 @@
                 Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: SelectedAlias, PreviewJobId: previewId));
             _jobMessage = $"{job.Title}: {job.StatusLabel}. See Workstreams for details.";
         }
+        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        {
+            Logger.LogWarning(exception, "Database unavailable while queueing dashboard job {Kind}.", kind);
+            _jobMessage = "Job submission could not be confirmed. Check Workstreams before trying again.";
+        }
         catch (InvalidOperationException exception)
         {
             Logger.LogWarning(exception, "Could not queue dashboard job {Kind}.", kind);
             _jobMessage = "Could not queue the job. Check the selected mailbox or prepare a new preview.";
-        }
-        catch (Npgsql.NpgsqlException exception) when (exception.IsTransient)
-        {
-            Logger.LogWarning(exception, "Database unavailable while queueing dashboard job {Kind}.", kind);
-            _jobMessage = "Job submission could not be confirmed. Check Workstreams before trying again.";
         }
         finally
         {

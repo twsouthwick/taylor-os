@@ -18,6 +18,7 @@ internal sealed class JobWorker(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var running = new List<Task>();
+        var claimFailures = 0;
         try
         {
             while (!stoppingToken.IsCancellationRequested)
@@ -35,7 +36,9 @@ internal sealed class JobWorker(
                 {
                     try
                     {
-                        if (await queue.ClaimAsync(stoppingToken) is Job job)
+                        var job = await queue.ClaimAsync(stoppingToken);
+                        claimFailures = 0;
+                        if (job is not null)
                         {
                             if (job.Status == WorkItemStatus.Running)
                             {
@@ -45,9 +48,14 @@ internal sealed class JobWorker(
                             continue;
                         }
                     }
-                    catch (Npgsql.NpgsqlException exception) when (exception.IsTransient && !stoppingToken.IsCancellationRequested)
+                    catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
                     {
-                        logger.LogWarning(exception, "Could not claim a job; the worker will poll again.");
+                        claimFailures++;
+                        var delay = ClaimBackoff(claimFailures);
+                        logger.LogWarning(exception, "Could not claim a job; retrying in {Delay}.", delay);
+                        // Wait out the backoff even if new work is signalled, so an outage is not polled in a hot loop.
+                        await Task.Delay(delay, stoppingToken);
+                        continue;
                     }
                 }
 
@@ -62,6 +70,12 @@ internal sealed class JobWorker(
             await Task.WhenAll(running);
         }
     }
+
+    private TimeSpan ClaimBackoff(int failures) =>
+        TimeSpan.FromMilliseconds(Math.Min(MaxClaimBackoff.TotalMilliseconds,
+            _options.PollInterval.TotalMilliseconds * Math.Pow(2, Math.Min(failures - 1, 10))));
+
+    private static readonly TimeSpan MaxClaimBackoff = TimeSpan.FromSeconds(30);
 
     private async Task RunJobAsync(Job job, CancellationToken stoppingToken)
     {

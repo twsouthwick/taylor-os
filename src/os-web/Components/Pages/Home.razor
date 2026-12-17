@@ -106,7 +106,7 @@
             _workItems = await Orchestrator.GetAllAsync(ownerId, cancellationToken);
             _jobError = null;
         }
-        catch (Npgsql.NpgsqlException exception) when (exception.IsTransient)
+        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
         {
             Logger.LogWarning(exception, "Could not load dashboard jobs.");
             _jobError = "Job status is temporarily unavailable.";
@@ -128,7 +128,7 @@
                 _actionMessage = await action(ownerId, _lifetime.Token);
                 await RefreshAsync(_lifetime.Token);
             }
-            catch (Npgsql.NpgsqlException exception) when (exception.IsTransient)
+            catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
             {
                 Logger.LogWarning(exception, "Could not confirm dashboard job action.");
                 _actionMessage = "The action could not be confirmed. Check the job status before trying again.";

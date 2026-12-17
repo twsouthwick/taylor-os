@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
@@ -524,12 +525,15 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         return new PostgresTestDatabase(databaseName, adminBuilder.ConnectionString, testBuilder.ConnectionString);
     }
 
-    public IDbContextFactory<TayOsDbContext> CreateContextFactory()
+    public IDbContextFactory<TayOsDbContext> CreateContextFactory(params IInterceptor[] interceptors)
     {
-        var options = new DbContextOptionsBuilder<TayOsDbContext>()
-            .UseNpgsql(ConnectionString)
-            .Options;
-        return new TestDbContextFactory(options);
+        var builder = new DbContextOptionsBuilder<TayOsDbContext>()
+            .UseNpgsql(ConnectionString);
+        if (interceptors.Length > 0)
+        {
+            builder.AddInterceptors(interceptors);
+        }
+        return new TestDbContextFactory(builder.Options);
     }
 
     public async ValueTask DisposeAsync()

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
 using TayOs.Models;
@@ -297,6 +298,55 @@ public sealed class JobWorkerTests
 
     private static readonly JobResult Partial = new([new("sample", "Read", "Read sample")], [], 1, 0);
 
+    [Fact]
+    public async Task WrappedTransientClaimFailureBacksOffAndWorkerLaterRunsTheJob()
+    {
+        await using var test = await JobTest.CreateAsync();
+        var outage = new ClaimOutageInterceptor(failures: 4);
+        var factory = test.CreateFactory(outage);
+        var item = await test.EnqueueAsync("after outage", "personal");
+        await using var services = test.CreateServices(run: (_, _, _, _) => Task.FromResult(new JobOutcome(Partial, "Done.")),
+            factory: factory);
+
+        // EF's Npgsql execution strategy wraps the provider failure, which a NpgsqlException catch would miss.
+        var wrapped = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => services.GetRequiredService<PostgresJobQueue>().ClaimAsync(default));
+        Assert.IsAssignableFrom<Npgsql.NpgsqlException>(wrapped.InnerException);
+        Assert.True(TransientDatabaseFailure.IsTransient(wrapped));
+
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            var completed = await test.WaitForAsync(item.Id, WorkItemStatus.Completed);
+            Assert.Equal(1, completed.SuccessfulSteps);
+            Assert.Equal(0, outage.Remaining);
+            Assert.False(worker.ExecuteTask!.IsCompleted);
+            Assert.Equal(1, (await test.ReadJobAsync(item.Id)).Attempts);
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+
+    private sealed class ClaimOutageInterceptor(int failures) : DbCommandInterceptor
+    {
+        private int _remaining = failures;
+        public int Remaining => Math.Max(0, Volatile.Read(ref _remaining));
+
+        public override ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData,
+            InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("SKIP LOCKED", StringComparison.Ordinal) && Interlocked.Decrement(ref _remaining) >= 0)
+            {
+                throw new Npgsql.NpgsqlException("Simulated connection loss.", new IOException("Connection reset."));
+            }
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
     private static Task ExpireAsync(TayOsDbContext db, Guid id) =>
         db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() WHERE "Id" = {id}""");
 
@@ -306,6 +356,8 @@ public sealed class JobWorkerTests
         public Guid OwnerId { get; } = Guid.NewGuid();
         public Guid OtherOwnerId { get; } = Guid.NewGuid();
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory();
+        public IDbContextFactory<TayOsDbContext> CreateFactory(params IInterceptor[] interceptors) =>
+            database.CreateContextFactory(interceptors);
         public PostgresJobQueue Queue => _services.GetRequiredService<PostgresJobQueue>();
         public IAgentOrchestratorService Orchestrator => _services.GetRequiredService<IAgentOrchestratorService>();
 
@@ -329,7 +381,8 @@ public sealed class JobWorkerTests
         }
 
         public ServiceProvider CreateServices(Action<JobRunnerOptions>? configure = null,
-            Func<Guid, DashboardJobPayload, JobExecution, CancellationToken, Task<JobOutcome>>? run = null)
+            Func<Guid, DashboardJobPayload, JobExecution, CancellationToken, Task<JobOutcome>>? run = null,
+            IDbContextFactory<TayOsDbContext>? factory = null)
         {
             var services = new ServiceCollection();
             services.AddLogging();
@@ -339,7 +392,7 @@ public sealed class JobWorkerTests
                 options.LeaseDuration = TimeSpan.FromSeconds(10);
                 configure?.Invoke(options);
             });
-            services.AddSingleton(Factory);
+            services.AddSingleton(factory ?? Factory);
             services.AddSingleton<OwnerScopedDbContextFactory>();
             services.AddSingleton<JobSignals>();
             services.AddSingleton<PostgresJobQueue>();
