@@ -5,7 +5,7 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 internal sealed class JobWorker(
-    PostgresJobQueue queue,
+    IJobQueue queue,
     JobSignals signals,
     IServiceScopeFactory scopes,
     IEnumerable<JobHandlerRegistration> handlers,

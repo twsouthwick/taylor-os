@@ -1,13 +1,10 @@
-@using System.Data.Common
-@using Microsoft.EntityFrameworkCore
-@using Microsoft.EntityFrameworkCore.Storage
 @using TayOs.Data
 @using TayOs.Models
 @using TayOs.Services
 @using TayOs.Services.News
 @inherits PaneComponent
 @implements IDisposable
-@inject NewsSubscriptions Subscriptions
+@inject INewsSubscriptionStore Subscriptions
 @inject IAgentOrchestratorService Orchestrator
 @inject ILogger<NewsTab> Logger
 
@@ -183,7 +180,7 @@
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
     private readonly CancellationTokenSource _lifetime = new();
-    private List<NewsSubscription>? _feeds;
+    private List<NewsSubscriptionView>? _feeds;
     private List<NewsDigestEntry>? _digest;
     private string? _refreshFingerprint;
     private Guid? _owner;
@@ -288,7 +285,7 @@
         _status = "Import canceled. No feeds were saved.";
     }
 
-    private void Edit(NewsSubscription feed)
+    private void Edit(NewsSubscriptionView feed)
     {
         _removing = null;
         _editing = feed.Id;
@@ -356,7 +353,7 @@
             Logger.LogWarning(ex, "Unable to read an OPML upload");
             _error = "Unable to read the OPML file. Choose it again to retry.";
         }
-        catch (Exception ex) when (IsDataFailure(ex))
+        catch (PersistenceAccessException ex)
         {
             Logger.LogWarning(ex, "Unable to access news subscriptions");
             _error = _status is null
@@ -369,13 +366,7 @@
         }
     }
 
-    // EF Core reports transient provider failures as InvalidOperationException (no retry strategy)
-    // or RetryLimitExceededException (retries exhausted), wrapping the DbException.
-    internal static bool IsDataFailure(Exception ex) =>
-        ex is DbException or DbUpdateException or TimeoutException or RetryLimitExceededException
-        || ex is InvalidOperationException { InnerException: DbException or TimeoutException };
-
-    private static string RefreshTime(NewsSubscription feed) =>
+    private static string RefreshTime(NewsSubscriptionView feed) =>
         feed.LastSuccessfulRefreshAtUtc?.ToUniversalTime().ToString("u") ?? "Never";
 
     public void Dispose()

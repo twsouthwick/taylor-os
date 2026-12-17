@@ -17,6 +17,9 @@ internal sealed record ImportRow(int Entry, string? Url, string? Group, ImportDi
 
 internal sealed record NewsImportPreview(Guid OwnerId, IReadOnlyList<ImportRow> Rows);
 
+internal sealed record NewsSubscriptionView(Guid Id, string FeedUrl, string Title, string? SiteUrl, string? Group,
+    bool IsPaused, DateTimeOffset? LastSuccessfulRefreshAtUtc, string? RefreshError, uint Version);
+
 internal sealed record NewsDigestEntry(Guid SubscriptionId, string Key, string Title, string FeedTitle, string? Url,
     string? Excerpt, ArticleAvailability? ArticleStatus, string? ArticleReason)
 {
@@ -30,26 +33,40 @@ internal sealed record NewsDigestEntry(Guid SubscriptionId, string Key, string T
     };
 }
 
-internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, PublicHttpFetcher fetcher)
+internal interface INewsSubscriptionStore
 {
-    internal async Task<List<NewsSubscription>> ListAsync(Guid owner, CancellationToken ct = default)
-    {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        return await db.NewsSubscriptions.AsNoTracking().OrderBy(feed => feed.Group).ThenBy(feed => feed.Title)
-            .ThenBy(feed => feed.Id).ToListAsync(ct);
-    }
+    Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default);
+    Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct);
+    Task<bool> AddAsync(Guid owner, string url, CancellationToken ct = default);
+    Task<NewsImportPreview> PreviewAsync(Guid owner, Stream opml, CancellationToken ct = default);
+    Task<int> ConfirmAsync(Guid owner, NewsImportPreview preview, CancellationToken ct = default);
+    Task<NewsEditResult> EditAsync(Guid owner, Guid id, uint version, string title, string? group,
+        bool paused, CancellationToken ct = default);
+    Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default);
+}
 
-    internal async Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        return await db.NewsEntries.AsNoTracking().OrderByDescending(entry => entry.FirstSeenAtUtc)
+internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, PublicHttpFetcher fetcher) : INewsSubscriptionStore
+{
+    public Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default) =>
+        WithDatabaseAsync(owner, ct, db => db.NewsSubscriptions.AsNoTracking().OrderBy(feed => feed.Group).ThenBy(feed => feed.Title)
+            .ThenBy(feed => feed.Id).Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl, feed.Title, feed.SiteUrl,
+                feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version)).ToListAsync(ct));
+
+    public Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct) =>
+        WithDatabaseAsync(owner, ct, db => db.NewsEntries.AsNoTracking().OrderByDescending(entry => entry.FirstSeenAtUtc)
             .ThenByDescending(entry => entry.PublishedAtUtc != null).ThenByDescending(entry => entry.PublishedAtUtc)
             .ThenBy(entry => entry.SubscriptionId).ThenBy(entry => entry.Key).Take(50)
             .Select(entry => new NewsDigestEntry(entry.SubscriptionId, entry.Key, entry.Title, entry.FeedTitle,
-                entry.Url, entry.Excerpt, entry.ArticleStatus, entry.ArticleReason)).ToListAsync(ct);
-    }
+                entry.Url, entry.Excerpt, entry.ArticleStatus, entry.ArticleReason)).ToListAsync(ct));
 
-    internal async Task<bool> AddAsync(Guid owner, string url, CancellationToken ct = default)
+    private Task<T> WithDatabaseAsync<T>(Guid owner, CancellationToken ct, Func<TayOsDbContext, Task<T>> operation) =>
+        PersistenceAccessException.TranslateAsync(async () =>
+    {
+        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        return await operation(db);
+    });
+
+    public async Task<bool> AddAsync(Guid owner, string url, CancellationToken ct = default)
     {
         var uri = PublicHttpFetcher.ParseUrl(url);
         if ((await ExistingAsync(owner, [uri.AbsoluteUri], ct)).Contains(uri.AbsoluteUri))
@@ -61,7 +78,7 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
         return await InsertAsync(owner, [(feed, null)], ct) == 1;
     }
 
-    internal async Task<NewsImportPreview> PreviewAsync(Guid owner, Stream opml, CancellationToken ct = default)
+    public async Task<NewsImportPreview> PreviewAsync(Guid owner, Stream opml, CancellationToken ct = default)
     {
         var document = await PublicHttpFetcher.ReadBoundedAsync(opml, "The OPML file exceeds 1 MiB.", ct);
         var rows = await PreviewRowsAsync(document, (urls, token) => ExistingAsync(owner, urls, token), ct);
@@ -155,7 +172,7 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
         return rows!;
     }
 
-    internal Task<int> ConfirmAsync(Guid owner, NewsImportPreview preview, CancellationToken ct = default)
+    public Task<int> ConfirmAsync(Guid owner, NewsImportPreview preview, CancellationToken ct = default)
     {
         if (preview.OwnerId != owner)
         {
@@ -166,7 +183,7 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
         return InsertAsync(owner, feeds, ct);
     }
 
-    internal async Task<NewsEditResult> EditAsync(Guid owner, Guid id, uint version, string title, string? group,
+    public async Task<NewsEditResult> EditAsync(Guid owner, Guid id, uint version, string title, string? group,
         bool paused, CancellationToken ct = default)
     {
         title = title.Trim();
@@ -176,35 +193,36 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
             throw new FeedInputException("Enter a name of 1–256 characters and a group of at most 256 characters.");
         }
 
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        var feed = await db.NewsSubscriptions.SingleOrDefaultAsync(item => item.Id == id, ct);
-        if (feed is null)
+        return await WithDatabaseAsync(owner, ct, async db =>
         {
-            return NewsEditResult.Missing;
-        }
+            var feed = await db.NewsSubscriptions.SingleOrDefaultAsync(item => item.Id == id, ct);
+            if (feed is null)
+            {
+                return NewsEditResult.Missing;
+            }
 
-        // Compare against the version the edit form started from, not the row just read.
-        db.Entry(feed).Property(item => item.Version).OriginalValue = version;
-        feed.Title = title;
-        feed.Group = string.IsNullOrEmpty(group) ? null : group;
-        feed.IsPaused = paused;
-        try
-        {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return NewsEditResult.Conflict;
-        }
-        return NewsEditResult.Updated;
+            // Compare against the version the edit form started from, not the row just read.
+            db.Entry(feed).Property(item => item.Version).OriginalValue = version;
+            feed.Title = title;
+            feed.Group = string.IsNullOrEmpty(group) ? null : group;
+            feed.IsPaused = paused;
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return NewsEditResult.Conflict;
+            }
+            return NewsEditResult.Updated;
+        });
     }
 
-    internal async Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default)
+    public Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default) => WithDatabaseAsync(owner, ct, async db =>
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
         // Digests are historical snapshots, not owned children of a subscription.
         return await db.NewsSubscriptions.Where(feed => feed.Id == id).ExecuteDeleteAsync(ct) == 1;
-    }
+    });
 
     private async Task<ValidatedFeed> ValidateAsync(Uri uri, CancellationToken ct)
     {
@@ -217,23 +235,15 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
             FeedXml.ReadFeed(response.Body, response.FinalUrl, response.Charset));
     }
 
-    private async Task<HashSet<string>> ExistingAsync(Guid owner, string[] urls, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        return await ExistingQuery(db, urls).ToHashSetAsync(StringComparer.Ordinal, ct);
-    }
+    private Task<HashSet<string>> ExistingAsync(Guid owner, string[] urls, CancellationToken ct) =>
+        WithDatabaseAsync(owner, ct, db => ExistingQuery(db, urls).ToHashSetAsync(StringComparer.Ordinal, ct));
 
     private static IQueryable<string> ExistingQuery(TayOsDbContext db, string[] urls) =>
         db.NewsSubscriptions.Where(feed => urls.Contains(feed.FeedUrl)).Select(feed => feed.FeedUrl);
 
-    private async Task<int> InsertAsync(Guid owner, (ValidatedFeed Feed, string? Group)[] candidates, CancellationToken ct)
+    private Task<int> InsertAsync(Guid owner, (ValidatedFeed Feed, string? Group)[] candidates, CancellationToken ct) =>
+        candidates.Length == 0 ? Task.FromResult(0) : WithDatabaseAsync(owner, ct, async db =>
     {
-        if (candidates.Length == 0)
-        {
-            return 0;
-        }
-
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
         var existing = await ExistingQuery(db, candidates.Select(candidate => candidate.Feed.Url).ToArray())
@@ -251,5 +261,5 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return newFeeds.Length;
-    }
+    });
 }

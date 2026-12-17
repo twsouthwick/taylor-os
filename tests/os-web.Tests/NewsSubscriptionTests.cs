@@ -173,8 +173,6 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
 
         tab.WaitForAssertion(() => Assert.Contains("Unable to access subscriptions. Try again.", tab.Find("[role=alert]").TextContent));
         Assert.Single(tab.FindAll("button"), button => button.TextContent == "Retry loading subscriptions");
-        Assert.True(NewsTab.IsDataFailure(new Microsoft.EntityFrameworkCore.Storage.RetryLimitExceededException("synthetic", new SyntheticDbException())));
-        Assert.False(NewsTab.IsDataFailure(new InvalidOperationException("Not a database failure.")));
     }
 
     private const string RssFixture = """

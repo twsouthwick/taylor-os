@@ -385,6 +385,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddSingleton(new ProtectedCache(new EphemeralDataProtectionProvider()));
         services.AddSingleton<JobSignals>();
         services.AddSingleton<PostgresJobQueue>();
+        services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
         services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
         services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
         services.AddOptions<JobRunnerOptions>();

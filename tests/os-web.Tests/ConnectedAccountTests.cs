@@ -244,7 +244,7 @@ public sealed class ConnectedAccountTests(PostgresFixture postgres)
         Assert.Equal("Bob sample", Assert.Single(await fake.ListMessagesAsync(bobsMailbox, default)).Subject);
 
         await using var component = new BunitContext();
-        component.Services.AddSingleton(test.Store);
+        component.Services.AddSingleton<IConnectedAccountStore>(test.Store);
         component.Services.AddSingleton(test.Settings);
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));

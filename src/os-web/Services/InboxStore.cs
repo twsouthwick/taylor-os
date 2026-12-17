@@ -75,12 +75,22 @@ internal sealed record InboxApplyResult(InboxWriteResult Result, int Added = 0, 
 internal sealed record InboxSyncBatch(
     IReadOnlyCollection<InboxMessage> Upserts, IReadOnlyCollection<string> Removed, bool IsFullSnapshot, string Cursor, bool CursorReset);
 
+internal interface IInboxStore
+{
+    Task<InboxOverview> GetOverviewAsync(Guid ownerId, InboxQuery query, CancellationToken ct);
+    Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct);
+    Task<string?> GetCursorAsync(Guid ownerId, string alias, CancellationToken ct);
+    Task<InboxApplyResult> ApplyAsync(Guid ownerId, string alias, InboxSyncBatch batch, InboxWriteFence fence, CancellationToken ct);
+    Task<bool> RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string error,
+        InboxWriteFence fence, CancellationToken ct, bool onlyIfCancelRequested = false);
+}
+
 /// <summary>
 /// The owner's local Inbox copy. It also feeds Copilot classification (<see cref="IMailContentSource"/>) and
 /// stores its results (<see cref="IMailClassificationStore"/>); neither reaches the provider.
 /// </summary>
 internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvider time, ProtectedCache cache)
-    : IMailContentSource, IMailClassificationStore
+    : IInboxStore, IMailContentSource, IMailClassificationStore
 {
     public Task<InboxOverview> GetOverviewAsync(Guid ownerId, CancellationToken ct) => GetOverviewAsync(ownerId, new InboxQuery(), ct);
 

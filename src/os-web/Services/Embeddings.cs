@@ -3,7 +3,6 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -129,10 +128,9 @@ internal sealed class EndpointEmbeddingGenerator(HttpClient http, EmbeddingSetti
 }
 
 internal sealed class EmbedMessagesJobHandler(
-    OwnerScopedDbContextFactory contexts,
+    IMessageEmbeddingStore store,
     IEmbeddingGenerator<string, Embedding<float>> generator,
-    EmbeddingSettings settings,
-    ProtectedCache cache) : IJobHandler<DashboardJobPayload>
+    EmbeddingSettings settings) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
@@ -142,76 +140,26 @@ internal sealed class EmbedMessagesJobHandler(
         string? after = null;
         while (true)
         {
-            await using var db = await contexts.CreateDbContextAsync(execution.OwnerId, ct);
-            var page = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias
-                    && (after == null || string.Compare(m.ProviderMessageId, after) > 0))
-                .OrderBy(m => m.ProviderMessageId).Take(32)
-                .Select(m => new { m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject, m.Preview })
-                .ToListAsync(ct);
-            if (page.Count == 0)
+            var page = await store.ReadPageAsync(execution.OwnerId, alias, after, settings.Model, settings.Dimensions, ct);
+            if (page is null)
             {
                 break;
             }
 
-            after = page[^1].ProviderMessageId;
-            var ids = page.Select(m => m.ProviderMessageId).ToArray();
-            var stored = await db.MessageEmbeddings.AsNoTracking()
-                .Where(e => e.MailboxAlias == alias && ids.Contains(e.ProviderMessageId))
-                .ToDictionaryAsync(e => e.ProviderMessageId, ct);
-            var pending = page.Where(m => !stored.TryGetValue(m.ProviderMessageId, out var old)
-                || old.ContentVersion != m.ContentVersion || old.Model != settings.Model
-                || settings.Dimensions is null || old.Dimensions != settings.Dimensions).ToArray();
-            if (pending.Length == 0)
+            after = page.LastMessageId;
+            if (page.Pending.Count == 0)
             {
                 continue;
             }
-            var generated = await GenerateAsync(pending.Select(m =>
-            {
-                var preview = InboxStore.ReadPreview(cache, execution.OwnerId, alias, m.ProviderMessageId, m.Preview);
-                return $"Sender: {InboxReaderHttp.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxReaderHttp.Clean(preview, 240)}";
-            }), ct);
-            if (generated.Count != pending.Length)
+            var generated = await GenerateAsync(page.Pending.Select(m =>
+                $"Sender: {InboxReaderHttp.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxReaderHttp.Clean(m.Preview, 240)}"), ct);
+            if (generated.Count != page.Pending.Count)
             {
                 throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
             }
 
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            await OwnerScopedDbContextFactory.LockOwnerAsync(db, execution.OwnerId, ct);
-            if (await execution.LockLeaseAsync(db, ct) != JobLeaseState.Held)
-            {
-                throw new OperationCanceledException("Embedding job lost its lease or was cancelled.");
-            }
-            for (var i = 0; i < pending.Length; i++)
-            {
-                var message = pending[i];
-                // Sync can update/delete mail while the embedding service runs. Never save a stale vector.
-                if (!await db.InboxMessages.AnyAsync(m => m.MailboxAlias == alias
-                    && m.ProviderMessageId == message.ProviderMessageId && m.ContentVersion == message.ContentVersion
-                    && m.Sender == message.Sender && m.Subject == message.Subject && m.Preview == message.Preview, ct))
-                {
-                    continue;
-                }
-                var values = generated[i].Vector.ToArray();
-                if (values.Length is < 1 or > 2000 || values.Any(v => !float.IsFinite(v))
-                    || (settings.Dimensions is int expected && values.Length != expected))
-                {
-                    throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
-                }
-                var record = await db.MessageEmbeddings.SingleOrDefaultAsync(e =>
-                    e.MailboxAlias == alias && e.ProviderMessageId == message.ProviderMessageId, ct);
-                if (record is null)
-                {
-                    record = new MessageEmbedding { OwnerId = execution.OwnerId, MailboxAlias = alias, ProviderMessageId = message.ProviderMessageId };
-                    db.MessageEmbeddings.Add(record);
-                }
-                record.Model = settings.Model;
-                record.Dimensions = values.Length;
-                record.ContentVersion = message.ContentVersion;
-                record.Vector = new Vector(values);
-                count++;
-            }
-            await db.SaveChangesAsync(ct);
-            await transaction.CommitAsync(ct);
+            count += await store.SavePageAsync(execution.Lease, alias, settings.Model, settings.Dimensions,
+                page.Pending, generated.Select(embedding => embedding.Vector).ToArray(), ct);
         }
         return new JobOutcome(new JobResult([new TabSummary($"{execution.Id}-embeddings", payload.Title,
             $"{count} messages indexed", null, payload.Source)], [], 1, 0), "Inbox semantic index updated.");
@@ -247,8 +195,90 @@ internal sealed class EmbedMessagesJobHandler(
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }
 
-internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts)
+internal sealed record EmbeddingMessage(string ProviderMessageId, int ContentVersion, string Sender, string Subject,
+    string? StoredPreview, string Preview);
+
+internal sealed record EmbeddingPage(string LastMessageId, IReadOnlyList<EmbeddingMessage> Pending);
+
+internal interface IMessageEmbeddingStore
 {
+    Task<EmbeddingPage?> ReadPageAsync(Guid ownerId, string alias, string? after, string model, int? dimensions, CancellationToken ct);
+    Task<int> SavePageAsync(JobLease lease, string alias, string model, int? dimensions,
+        IReadOnlyList<EmbeddingMessage> pending, IReadOnlyList<ReadOnlyMemory<float>> vectors, CancellationToken ct);
+}
+
+internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache) : IMessageEmbeddingStore
+{
+    public async Task<EmbeddingPage?> ReadPageAsync(Guid ownerId, string alias, string? after, string model, int? dimensions, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var page = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias
+                && (after == null || string.Compare(m.ProviderMessageId, after) > 0))
+            .OrderBy(m => m.ProviderMessageId).Take(32)
+            .Select(m => new { m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject, m.Preview })
+            .ToListAsync(ct);
+        if (page.Count == 0)
+        {
+            return null;
+        }
+
+        var ids = page.Select(m => m.ProviderMessageId).ToArray();
+        var stored = await db.MessageEmbeddings.AsNoTracking()
+            .Where(e => e.MailboxAlias == alias && ids.Contains(e.ProviderMessageId))
+            .ToDictionaryAsync(e => e.ProviderMessageId, ct);
+        var pending = page.Where(m => !stored.TryGetValue(m.ProviderMessageId, out var old)
+                || old.ContentVersion != m.ContentVersion || old.Model != model
+                || dimensions is null || old.Dimensions != dimensions)
+            .Select(m => new EmbeddingMessage(m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject, m.Preview,
+                InboxStore.ReadPreview(cache, ownerId, alias, m.ProviderMessageId, m.Preview))).ToArray();
+        return new EmbeddingPage(page[^1].ProviderMessageId, pending);
+    }
+
+    public async Task<int> SavePageAsync(JobLease lease, string alias, string model, int? dimensions,
+        IReadOnlyList<EmbeddingMessage> pending, IReadOnlyList<ReadOnlyMemory<float>> vectors, CancellationToken ct)
+    {
+        var count = 0;
+        await using var db = await contexts.CreateDbContextAsync(lease.OwnerId, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, lease.OwnerId, ct);
+        if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
+        {
+            throw new OperationCanceledException("Embedding job lost its lease or was cancelled.");
+        }
+        for (var i = 0; i < pending.Count; i++)
+        {
+            var message = pending[i];
+            // Sync can update/delete mail while the embedding service runs. Never save a stale vector.
+            if (!await db.InboxMessages.AnyAsync(m => m.MailboxAlias == alias
+                && m.ProviderMessageId == message.ProviderMessageId && m.ContentVersion == message.ContentVersion
+                && m.Sender == message.Sender && m.Subject == message.Subject && m.Preview == message.StoredPreview, ct))
+            {
+                continue;
+            }
+            var values = vectors[i].ToArray();
+            if (values.Length is < 1 or > 2000 || values.Any(v => !float.IsFinite(v))
+                || (dimensions is int expected && values.Length != expected))
+            {
+                throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
+            }
+            var record = await db.MessageEmbeddings.SingleOrDefaultAsync(e =>
+                e.MailboxAlias == alias && e.ProviderMessageId == message.ProviderMessageId, ct);
+            if (record is null)
+            {
+                record = new MessageEmbedding { OwnerId = lease.OwnerId, MailboxAlias = alias, ProviderMessageId = message.ProviderMessageId };
+                db.MessageEmbeddings.Add(record);
+            }
+            record.Model = model;
+            record.Dimensions = values.Length;
+            record.ContentVersion = message.ContentVersion;
+            record.Vector = new Vector(values);
+            count++;
+        }
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return count;
+    }
+
     public async Task<IReadOnlyList<string>> FindSimilarAsync(Guid ownerId, string alias, string messageId, int limit,
         CancellationToken ct)
     {

@@ -18,13 +18,14 @@ internal interface IJobHandler<TPayload>
     Task<JobOutcome> RunAsync(TPayload payload, JobExecution execution, CancellationToken cancellationToken);
 }
 
-internal sealed class JobExecution(Job job, PostgresJobQueue queue)
+internal sealed class JobExecution(Job job, IJobQueue queue)
 {
     public Guid Id => job.Id;
     public Guid ExecutionId => job.ExecutionId;
     public Guid OwnerId => job.OwnerId;
     public string? ConnectionAlias => job.ConnectionAlias;
     public JobKind Kind => job.Kind;
+    internal JobLease Lease => new(job.OwnerId, job.Id, job.LeaseToken);
     public int Checkpoint => job.Checkpoint;
     public int Progress => job.Progress;
     public JobResult? PartialResult { get; } = job.Result is null ? null : queue.ReadResult(job);
@@ -47,16 +48,22 @@ internal sealed class JobExecution(Job job, PostgresJobQueue queue)
         job.Progress = progress;
     }
 
+    internal Task<JobLeaseState> LockLeaseAsync(TayOsDbContext db, CancellationToken cancellationToken) =>
+        Lease.LockAsync(db, cancellationToken);
+}
+
+internal readonly record struct JobLease(Guid OwnerId, Guid JobId, Guid? Token)
+{
     /// <summary>
     /// Locks this attempt's job row inside the caller's transaction, so the caller's writes commit only
     /// while this attempt still holds its lease. A newer attempt can't claim the job until they commit.
     /// </summary>
-    internal async Task<JobLeaseState> LockLeaseAsync(TayOsDbContext db, CancellationToken cancellationToken)
+    internal async Task<JobLeaseState> LockAsync(TayOsDbContext db, CancellationToken cancellationToken)
     {
         var rows = await db.Database.SqlQuery<bool>($"""
             SELECT "CancelRequested" AS "Value" FROM jobs
-            WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
-              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
+            WHERE "OwnerId" = {OwnerId} AND "Id" = {JobId} AND "Status" = 'Running'
+              AND "LeaseToken" = {Token} AND "LeaseUntil" > clock_timestamp()
             FOR UPDATE
             """).ToListAsync(cancellationToken);
         return rows.Count == 0 ? JobLeaseState.Lost : rows[0] ? JobLeaseState.CancelRequested : JobLeaseState.Held;

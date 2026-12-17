@@ -438,7 +438,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             Assert.Empty((await inbox.GetOverviewAsync(bob, default)).Messages);
             Assert.Null(await inbox.GetCursorAsync(bob, alias, default));
             var queue = new PostgresJobQueue(restartedFactory, restartedContexts, Options.Create(new JobRunnerOptions()), new JobSignals(), cache);
-            var jobs = new PostgresAgentOrchestrator(queue, restartedContexts, []);
+            var jobs = new PostgresAgentOrchestrator(queue, []);
             Assert.Equal(summary, Assert.Single((await jobs.GetByIdAsync(signedInAgain, jobId.ToString()))!.Summaries).Value);
             Assert.Null(await jobs.GetByIdAsync(bob, jobId.ToString()));
 
