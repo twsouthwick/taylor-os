@@ -1,8 +1,6 @@
-using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 
 namespace TayOs.Services;
@@ -49,37 +47,6 @@ internal static class InboxReaderHttp
 
     public static string ErrorText(JsonDocument? body) => body?.RootElement.ValueKind == JsonValueKind.Object
         && body.RootElement.TryGetProperty("error", out var error) ? error.ToString() : string.Empty;
-
-    public static string Clean(string? value, int maxLength)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return string.Empty;
-        }
-
-        // Work by code point so a supplementary format character (such as a tag character) is filtered and a
-        // surrogate pair is never split: PostgreSQL rejects text that isn't valid UTF-8.
-        var builder = new StringBuilder(Math.Min(value.Length, maxLength));
-        Span<char> encoded = stackalloc char[2];
-        for (var index = 0; index < value.Length;)
-        {
-            if (Rune.DecodeFromUtf16(value.AsSpan(index), out var rune, out var consumed) != OperationStatus.Done)
-            {
-                rune = Rune.ReplacementChar;
-            }
-            index += Math.Max(consumed, 1);
-            if (Rune.IsControl(rune) || Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format)
-            {
-                rune = new Rune(' ');
-            }
-            if (builder.Length + rune.Utf16SequenceLength > maxLength)
-            {
-                break;
-            }
-            builder.Append(encoded[..rune.EncodeToUtf16(encoded)]);
-        }
-        return builder.ToString().Trim();
-    }
 }
 
 internal static class GraphInboxReader
@@ -147,11 +114,11 @@ internal static class GraphInboxReader
                         continue;
                     }
                     upserts.Add(new InboxMessage(id, Sender(item),
-                        InboxReaderHttp.Clean(OAuthEmailProvider.ReadString(item, "subject"), 512),
+                        InboxText.Clean(OAuthEmailProvider.ReadString(item, "subject"), 512),
                         DateTimeOffset.TryParse(OAuthEmailProvider.ReadString(item, "receivedDateTime"), CultureInfo.InvariantCulture,
                             DateTimeStyles.AssumeUniversal, out var received) ? received : DateTimeOffset.UnixEpoch,
                         item.TryGetProperty("isRead", out var read) && read.ValueKind == JsonValueKind.True,
-                        InboxReaderHttp.Clean(OAuthEmailProvider.ReadString(item, "bodyPreview"), 1024)));
+                        InboxText.Clean(OAuthEmailProvider.ReadString(item, "bodyPreview"), 1024)));
                 }
             }
 
@@ -174,11 +141,11 @@ internal static class GraphInboxReader
         {
             return string.Empty;
         }
-        var email = InboxReaderHttp.Clean(OAuthEmailProvider.ReadString(address, "address"), 254);
+        var email = InboxText.Clean(OAuthEmailProvider.ReadString(address, "address"), 254);
         // The stored sender is at most 256 characters, so the name gets whatever "name <email>" leaves.
-        var name = InboxReaderHttp.Clean(OAuthEmailProvider.ReadString(address, "name"), Math.Max(0, 256 - email.Length - 3));
+        var name = InboxText.Clean(OAuthEmailProvider.ReadString(address, "name"), Math.Max(0, 256 - email.Length - 3));
         return name.Length == 0 || name == email ? email : email.Length == 0
-            ? InboxReaderHttp.Clean(OAuthEmailProvider.ReadString(address, "name"), 256) : $"{name} <{email}>";
+            ? InboxText.Clean(OAuthEmailProvider.ReadString(address, "name"), 256) : $"{name} <{email}>";
     }
 }
 
@@ -325,9 +292,9 @@ internal static class GmailInboxReader
 
         var received = long.TryParse(OAuthEmailProvider.ReadString(root, "internalDate"), NumberStyles.None,
             CultureInfo.InvariantCulture, out var ms) ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : DateTimeOffset.UnixEpoch;
-        return new InboxMessage(id, InboxReaderHttp.Clean(from, 256), InboxReaderHttp.Clean(subject, 512), received,
+        return new InboxMessage(id, InboxText.Clean(from, 256), InboxText.Clean(subject, 512), received,
             !labels.Contains("UNREAD"),
-            InboxReaderHttp.Clean(WebUtility.HtmlDecode(OAuthEmailProvider.ReadString(root, "snippet")), 1024));
+            InboxText.Clean(WebUtility.HtmlDecode(OAuthEmailProvider.ReadString(root, "snippet")), 1024));
     }
 
     private static async Task<JsonDocument?> GetAsync(HttpClient client, InboxReadRequest request, string path, CancellationToken ct,

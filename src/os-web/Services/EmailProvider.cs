@@ -10,9 +10,6 @@ internal sealed record EmailMailbox(Guid OwnerId, string ProviderAccountId);
 internal sealed record EmailMessage(string Id, string Subject, string Folder, string From = "", string Body = "");
 
 /// <summary>One Inbox message as read from a provider. All text is untrusted provider data.</summary>
-internal sealed record InboxMessage(string Id, string Sender, string Subject, DateTimeOffset ReceivedAt, bool IsRead, string? Preview);
-
-/// <summary>A read-only Inbox read. Pass <see cref="Cursor"/> null to start a full snapshot.</summary>
 internal sealed record InboxReadRequest(EmailMailbox Mailbox, string Provider, string AccessToken, string? Cursor);
 
 /// <summary>

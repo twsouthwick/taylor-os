@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Data;
 
 namespace TayOs.Components.Panes.Mail;
 

@@ -44,7 +44,7 @@ internal sealed class PostgresAgentOrchestrator(
         return job is null ? null : ToProgress(job);
     }
 
-    private WorkItemProgress ToProgress(Job job)
+    private WorkItemProgress ToProgress(JobSnapshot job)
     {
         var (source, title) = job.Kind == JobKind.RefreshNews
             ? (News.NewsRefreshJobHandler.Source, News.NewsRefreshJobHandler.Title)

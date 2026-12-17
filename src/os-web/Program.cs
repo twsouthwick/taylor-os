@@ -1,6 +1,4 @@
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components;
 using TayOs.Components.Panes;
@@ -34,6 +32,8 @@ builder.Services.AddSingleton<JobSignals>();
 builder.Services.TryAddSingleton<PostgresJobQueue>();
 builder.Services.TryAddSingleton<IJobQueue>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.TryAddSingleton<IInboxSyncScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
+builder.Services.TryAddSingleton<INewsRefreshScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
+builder.Services.TryAddSingleton<NewsRefreshStore>();
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
@@ -72,15 +72,8 @@ builder.Services.AddHostedService(services => services.GetRequiredService<InboxS
 builder.Services.AddTayOsAiProviders();
 var embeddingDiagnostic = builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
-// App-wide backing database (selection, known accounts, prepared operations, and any future
-// domain data). The "taylordb" Postgres database is provisioned by TayOs.AppHost and its
-// connection string is injected via Aspire's WithReference(...) - never hardcoded here. A
-// factory (rather than a scoped DbContext) is used because mailbox services are registered as
-// singletons.
-builder.Services.AddDbContextFactory<TayOsDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("taylordb"), npgsql => npgsql.UseVector()));
-builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
-builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddSingleton<DatabaseRetentionStore>();
 builder.Services.AddHostedService<DatabaseRetention>();
 // Shared owner-scoped cache (#99). Redis comes from the AppHost's "cache" reference; it is optional.
 var sharedCacheUsesRedis = builder.AddTayOsSharedCache();
@@ -99,15 +92,7 @@ if (!sharedCacheUsesRedis)
 }
 
 // Apply reviewed EF migrations before any service resolves application state.
-using (var startupScope = app.Services.CreateScope())
-{
-    var dbContextFactory = startupScope.ServiceProvider.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
-    await using var appDb = await dbContextFactory.CreateDbContextAsync();
-    var logger = startupScope.ServiceProvider.GetRequiredService<ILoggerFactory>()
-        .CreateLogger("TayOs.Database");
-    await EnsureCreatedDatabaseUpgrader.MigrateAsync(appDb, logger,
-        managedProtection: startupScope.ServiceProvider.GetRequiredService<IDataProtectionProvider>());
-}
+await app.Services.MigrateTaylorOsPostgresAsync();
 
 // Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())

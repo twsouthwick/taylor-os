@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
@@ -12,7 +11,7 @@ internal sealed class NewsRefreshOptions
 }
 
 internal sealed class NewsRefreshScheduler(
-    IDbContextFactory<TayOsDbContext> contexts,
+    INewsRefreshScheduleStore schedules,
     IAgentOrchestratorService orchestrator,
     IOptions<NewsRefreshOptions> options,
     TimeProvider time,
@@ -60,15 +59,7 @@ internal sealed class NewsRefreshScheduler(
     {
         var now = time.GetUtcNow();
         var dueBefore = now - options.Value.Interval;
-        List<Guid> due;
-        await using (var db = await contexts.CreateDbContextAsync(ct))
-        {
-            // Only owner IDs cross scopes; the queue rechecks eligibility under the owner's lock.
-            var coalescing = PostgresJobQueue.CoalescingNewsJobs(db.Jobs.IgnoreQueryFilters(), dueBefore);
-            due = await db.NewsSubscriptions.IgnoreQueryFilters().Where(feed => !feed.IsPaused)
-                .Select(feed => feed.OwnerId).Distinct()
-                .Where(owner => !coalescing.Any(job => job.OwnerId == owner)).ToListAsync(ct);
-        }
+        var due = await schedules.ListDueOwnersAsync(dueBefore, ct);
 
         var slot = now.UtcTicks / options.Value.Interval.Ticks;
         foreach (var owner in due)

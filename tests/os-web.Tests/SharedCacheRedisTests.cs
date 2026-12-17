@@ -20,7 +20,7 @@ public sealed class SharedCacheRedisTests
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         var cancellation = timeout.Token;
-        var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(cancellation);
+        var appHost = await TestAppHost.CreateBuilderAsync([], cancellation);
         Assert.Contains(appHost.Resources, resource => resource.Name == SharedCacheRegistration.ConnectionName);
         await using var app = await appHost.BuildAsync(cancellation);
         await app.StartAsync(cancellation);

@@ -99,7 +99,7 @@ jobs:
           TAYOS_DESIGN_CONNECTION_STRING: Host=127.0.0.1;Database=taylordb
         run: |
           dotnet tool restore
-          dotnet ef migrations has-pending-model-changes --project src/os-web --configuration Release --no-build
+          dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data --configuration Release --no-build
 
       - name: Discover test projects
         id: discover
@@ -142,24 +142,34 @@ jobs:
 
       - name: Test PostgreSQL via AppHost
         if: (success() || failure()) && steps.discover.outputs.found == 'true'
+        env:
+          TEST_PROJECTS: ${{ steps.discover.outputs.projects }}
         shell: bash
         run: |
-          results="$RUNNER_TEMP/TestResults/tests/os-web.Tests"
+          results="$RUNNER_TEMP/TestResults/Postgres"
           status=0
-          dotnet test tests/os-web.Tests/os-web.Tests.csproj --configuration Release --no-build \
-            --filter 'Database=Postgres' \
-            --logger 'trx;LogFileName=postgres.trx' \
-            --results-directory "$results" \
-            --collect "XPlat Code Coverage" || status=$?
-          python3 - "$results/postgres.trx" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          while IFS= read -r project; do
+            [ -n "$project" ] || continue
+            dotnet test "$project" --configuration Release --no-build \
+              --filter 'Database=Postgres' \
+              --logger 'trx;LogFileName=postgres.trx' \
+              --results-directory "$results/$project" \
+              --collect "XPlat Code Coverage" || status=$?
+          done <<< "$TEST_PROJECTS"
+          python3 - "$results" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import sys
           import xml.etree.ElementTree as ET
+          from pathlib import Path
 
-          counters = ET.parse(sys.argv[1]).find("./{*}ResultSummary/{*}Counters").attrib
-          total, executed, passed = (int(counters[key]) for key in ("total", "executed", "passed"))
+          total = executed = passed = 0
+          for result in Path(sys.argv[1]).rglob("postgres.trx"):
+              counters = ET.parse(result).find("./{*}ResultSummary/{*}Counters").attrib
+              total += int(counters["total"])
+              executed += int(counters["executed"])
+              passed += int(counters["passed"])
           skipped = total - executed
           print(f"PostgreSQL: {executed} executed, {passed} passed, {skipped} skipped ({total} discovered).")
-          sys.exit(executed == 0 or skipped != 0)
+          sys.exit(executed < 70 or skipped != 0 or passed != executed)
           PY
           exit "$status"
 

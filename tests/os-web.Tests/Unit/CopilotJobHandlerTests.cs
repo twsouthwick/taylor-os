@@ -357,7 +357,7 @@ public sealed class CopilotJobHandlerTests
     }
 
     private static JobExecution Execution(Guid ownerId, JobKind kind) =>
-        new(new Job { Id = Guid.NewGuid(), OwnerId = ownerId, Kind = kind, ConnectionAlias = "personal" }, queue: null!);
+        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = ownerId, Kind = kind, ConnectionAlias = "personal" }, queue: null!);
 
     private sealed class RecordingClassificationStore : IMailClassificationStore
     {

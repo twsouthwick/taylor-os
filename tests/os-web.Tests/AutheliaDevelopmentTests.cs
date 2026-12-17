@@ -1,10 +1,10 @@
 using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
-using Aspire.Hosting.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -44,7 +44,7 @@ public sealed class AutheliaDevelopmentTests
                 "--Parameters:google-client-secret=synthetic-google-secret"]);
         }
 
-        var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(
+        var builder = await TestAppHost.CreateBuilderAsync(
             clientArgs.ToArray(), timeout.Token);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {

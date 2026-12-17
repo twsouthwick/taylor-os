@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
@@ -31,7 +30,7 @@ internal sealed class SyncInboxJobHandler(
         var ownerId = execution.OwnerId;
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Inbox sync requires a connection.");
         // Until the grant is read, failures are bound only to the lease; afterwards also to the grant revision.
-        var fence = new InboxWriteFence(null, execution.LockLeaseAsync);
+        var fence = new InboxWriteFence(null, execution.Lease);
         try
         {
             var grant = await accounts.GetGrantAsync(ownerId, alias, ct)
@@ -61,7 +60,7 @@ internal sealed class SyncInboxJobHandler(
             {
                 applied = await inbox.ApplyAsync(ownerId, alias, batch, fence, ct);
             }
-            catch (DbUpdateException ex) when (!TransientDatabaseFailure.IsTransient(ex))
+            catch (Exception ex) when (PersistenceAccessException.IsNonTransientWriteFailure(ex))
             {
                 // The transaction rolled back, so the last good snapshot stays. Show the failure instead of a silently stale Inbox.
                 logger.LogWarning("Inbox sync job {JobId} could not save the mailbox changes: {ExceptionType}.", execution.Id, ex.GetType().Name);

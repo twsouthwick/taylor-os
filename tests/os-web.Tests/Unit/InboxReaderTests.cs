@@ -86,9 +86,9 @@ public sealed class InboxReaderTests
     public void CleaningFiltersFormatCharactersByCompleteCodePoint()
     {
         // Tag characters (U+E0001, U+E0061) are supplementary-plane format characters; ZWJ is a BMP one.
-        Assert.Equal("Tag ged  text", InboxReaderHttp.Clean("\U000E0001Tag\U000E0061ged\u200D\u200Btext", 100));
-        Assert.Equal("Hi \U0001F600", InboxReaderHttp.Clean("Hi \U0001F600", 100));
-        Assert.Equal("ab", InboxReaderHttp.Clean("ab\U0001F600", 3));
+        Assert.Equal("Tag ged  text", InboxText.Clean("\U000E0001Tag\U000E0061ged\u200D\u200Btext", 100));
+        Assert.Equal("Hi \U0001F600", InboxText.Clean("Hi \U0001F600", 100));
+        Assert.Equal("ab", InboxText.Clean("ab\U0001F600", 3));
     }
 
     [Fact]

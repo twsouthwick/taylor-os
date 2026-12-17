@@ -13,6 +13,7 @@
   <ItemGroup>
     <!-- TabWorkRequest.ScheduledNewsDueBeforeUtc is set only by the app's news scheduler. -->
     <InternalsVisibleTo Include="TayOs" />
+    <InternalsVisibleTo Include="TayOs.Data" />
   </ItemGroup>
 
 </Project>

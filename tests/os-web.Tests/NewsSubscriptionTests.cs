@@ -35,7 +35,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
-        var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory)), fetcher);
         var owners = new AppUserStore(factory, TimeProvider.System);
         var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
@@ -77,7 +77,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
-        var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory)), fetcher);
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
 
         await using var context = new BunitContext();
@@ -114,7 +114,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
-        var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory)), fetcher);
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
         Assert.True(await subscriptions.AddAsync(owner, Feed));
 
@@ -141,7 +141,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
             ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri(Feed) } }
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RssFixture) });
         var factory = database.CreateContextFactory();
-        var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory)), fetcher);
         var owners = new AppUserStore(factory, TimeProvider.System);
         var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);

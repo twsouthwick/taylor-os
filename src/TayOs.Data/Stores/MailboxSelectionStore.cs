@@ -1,7 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using TayOs.Data;
-
-namespace TayOs.Components.Panes.Mail;
+namespace TayOs.Data;
 
 /// <summary>
 /// Persists the (non-secret) mailbox selection to Postgres via EF Core so the user's explicit

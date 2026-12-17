@@ -29,4 +29,12 @@ internal sealed class Job
     public DateTimeOffset? LeaseUntil { get; set; }
     public Guid? LeaseToken { get; set; }
     public bool CancelRequested { get; set; }
+
+    internal JobSnapshot ToSnapshot() => new()
+    {
+        Id = Id, ExecutionId = ExecutionId, OwnerId = OwnerId, ConnectionAlias = ConnectionAlias,
+        Kind = Kind, Payload = Payload, Status = Status, Attempts = Attempts, ReplaySafe = ReplaySafe,
+        Progress = Progress, Checkpoint = Checkpoint, Message = Message, Result = Result, Error = Error,
+        UpdatedAt = UpdatedAt, LeaseToken = LeaseToken, CancelRequested = CancelRequested
+    };
 }

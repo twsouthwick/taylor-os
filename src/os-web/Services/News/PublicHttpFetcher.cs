@@ -12,12 +12,6 @@ internal sealed class FeedInputException(string message, bool transient = false,
     public int? Status { get; } = status;
 }
 
-internal sealed record FeedValidators(string Url, string? ETag, DateTimeOffset? LastModified);
-
-/// <summary>
-/// <paramref name="CanonicalUrl"/> follows only an unbroken chain of permanent (301/308) redirects
-/// from the requested URL; <paramref name="FinalUrl"/> is where the body was actually served.
-/// </summary>
 internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
     FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false);
 

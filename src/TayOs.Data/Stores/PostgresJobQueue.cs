@@ -18,18 +18,18 @@ internal sealed class JobRunnerOptions
 
 internal interface IJobQueue
 {
-    Task<Job> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct);
-    Task<IReadOnlyList<Job>> ListAsync(Guid ownerId, CancellationToken ct);
-    Task<Job?> GetAsync(Guid ownerId, Guid id, CancellationToken ct);
-    Task<Job?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct);
+    Task<JobSnapshot> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct);
+    Task<IReadOnlyList<JobSnapshot>> ListAsync(Guid ownerId, CancellationToken ct);
+    Task<JobSnapshot?> GetAsync(Guid ownerId, Guid id, CancellationToken ct);
+    Task<JobSnapshot?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct);
     Task<bool> CancelAsync(Guid ownerId, Guid id, CancellationToken ct);
-    Task<Job?> ClaimAsync(CancellationToken ct);
-    Task<bool> RenewAsync(Job job, CancellationToken ct);
-    Task<bool> CheckpointAsync(Job job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
-    Task<bool> FinishAsync(Job job, WorkItemStatus status, string message, string? error,
+    Task<JobSnapshot?> ClaimAsync(CancellationToken ct);
+    Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct);
+    Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
+    Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error,
         JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false);
-    JobResult? ReadResult(Job job);
-    bool TryReadResult(Job job, out JobResult? result);
+    JobResult? ReadResult(JobSnapshot job);
+    bool TryReadResult(JobSnapshot job, out JobResult? result);
 }
 
 internal interface IInboxSyncScheduleStore
@@ -37,20 +37,25 @@ internal interface IInboxSyncScheduleStore
     Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct);
 }
 
+internal interface INewsRefreshScheduleStore
+{
+    Task<List<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct);
+}
+
 internal sealed class PostgresJobQueue(
     IDbContextFactory<TayOsDbContext> contexts,
     OwnerScopedDbContextFactory ownerContexts,
     IOptions<JobRunnerOptions> options,
     JobSignals signals,
-    ProtectedCache cache) : IJobQueue, IInboxSyncScheduleStore
+    ProtectedCache cache) : IJobQueue, IInboxSyncScheduleStore, INewsRefreshScheduleStore
 {
     private readonly JobRunnerOptions _options = options.Value;
 
-    public JobResult? ReadResult(Job job) => cache.ReadJobResult(job);
+    public JobResult? ReadResult(JobSnapshot job) => cache.ReadJobResult(job);
 
-    public bool TryReadResult(Job job, out JobResult? result) => cache.TryReadJobResult(job, out result);
+    public bool TryReadResult(JobSnapshot job, out JobResult? result) => cache.TryReadJobResult(job, out result);
 
-    public async Task<IReadOnlyList<Job>> ListAsync(Guid ownerId, CancellationToken ct)
+    public async Task<IReadOnlyList<JobSnapshot>> ListAsync(Guid ownerId, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         var jobs = db.Jobs.AsNoTracking();
@@ -58,13 +63,14 @@ internal sealed class PostgresJobQueue(
             .OrderBy(j => j.Sequence).ToListAsync(ct);
         var recent = await jobs.Where(j => j.Status != WorkItemStatus.Queued && j.Status != WorkItemStatus.Running)
             .OrderByDescending(j => j.UpdatedAt).Take(50).ToListAsync(ct);
-        return active.Where(j => recent.All(terminal => terminal.Id != j.Id)).Concat(recent).ToList();
+        return active.Where(j => recent.All(terminal => terminal.Id != j.Id)).Concat(recent)
+            .Select(j => j.ToSnapshot()).ToList();
     }
 
-    public async Task<Job?> GetAsync(Guid ownerId, Guid id, CancellationToken ct)
+    public async Task<JobSnapshot?> GetAsync(Guid ownerId, Guid id, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
-        return await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id, ct);
+        return (await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id, ct))?.ToSnapshot();
     }
 
     public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct)
@@ -80,10 +86,20 @@ internal sealed class PostgresJobQueue(
         return due.Select(a => (a.OwnerId, a.ConnectionId)).ToList();
     }
 
-    public Task<Job> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct) =>
-        request.Kind == JobKind.RefreshNews
+    public async Task<List<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        // Only owner IDs cross scopes; the queue rechecks eligibility under the owner's lock.
+        var coalescing = CoalescingNewsJobs(db.Jobs.IgnoreQueryFilters(), dueBefore);
+        return await db.NewsSubscriptions.IgnoreQueryFilters().Where(feed => !feed.IsPaused)
+            .Select(feed => feed.OwnerId).Distinct()
+            .Where(owner => !coalescing.Any(job => job.OwnerId == owner)).ToListAsync(ct);
+    }
+
+    public async Task<JobSnapshot> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct) =>
+        (await (request.Kind == JobKind.RefreshNews
             ? PersistenceAccessException.TranslateAsync(() => EnqueueCoreAsync(ownerId, request, replaySafe, ct))
-            : EnqueueCoreAsync(ownerId, request, replaySafe, ct);
+            : EnqueueCoreAsync(ownerId, request, replaySafe, ct))).ToSnapshot();
 
     private async Task<Job> EnqueueCoreAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct)
     {
@@ -119,7 +135,7 @@ internal sealed class PostgresJobQueue(
         }
 
         if (request.Kind == JobKind.SyncCalendar && !await db.ConnectedAccounts.AnyAsync(
-            a => a.ConnectionId == alias && a.Provider == ConnectedAccountSettings.Graph, ct))
+            a => a.ConnectionId == alias && a.Provider == ConnectedAccountProviders.Graph, ct))
         {
             throw new InvalidOperationException("Select an owned Outlook account to refresh its calendars.");
         }
@@ -171,7 +187,7 @@ internal sealed class PostgresJobQueue(
         return job;
     }
 
-    public async Task<Job?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct)
+    public async Task<JobSnapshot?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -189,12 +205,12 @@ internal sealed class PostgresJobQueue(
             ?? await FindAliasedJobAsync(db, key, ct);
         if (existing is not null)
         {
-            return existing;
+            return existing.ToSnapshot();
         }
 
         if (original.Kind == JobKind.RefreshNews && await ExistingNewsRefresh(db, null, ct) is { } refresh)
         {
-            return await AcknowledgeAsAsync(db, transaction, ownerId, key, refresh, ct);
+            return (await AcknowledgeAsAsync(db, transaction, ownerId, key, refresh, ct)).ToSnapshot();
         }
 
         var job = NewJob(ownerId, original.Kind, original.ConnectionAlias, key, original.ReplaySafe,
@@ -207,7 +223,7 @@ internal sealed class PostgresJobQueue(
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         signals.Publish(ownerId, wakeWorker: true);
-        return job;
+        return job.ToSnapshot();
     }
 
     public async Task<bool> CancelAsync(Guid ownerId, Guid id, CancellationToken ct)
@@ -230,7 +246,7 @@ internal sealed class PostgresJobQueue(
         return updated != 0;
     }
 
-    public async Task<Job?> ClaimAsync(CancellationToken ct)
+    public async Task<JobSnapshot?> ClaimAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -285,10 +301,10 @@ internal sealed class PostgresJobQueue(
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         signals.Publish(job.OwnerId);
-        return job;
+        return job.ToSnapshot();
     }
 
-    public async Task<bool> RenewAsync(Job job, CancellationToken ct)
+    public async Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -302,7 +318,7 @@ internal sealed class PostgresJobQueue(
         return updated != 0;
     }
 
-    public async Task<bool> CheckpointAsync(Job job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct)
+    public async Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
         var updated = await db.Database.ExecuteSqlAsync($"""
@@ -320,7 +336,7 @@ internal sealed class PostgresJobQueue(
         return updated != 0;
     }
 
-    public async Task<bool> FinishAsync(Job job, WorkItemStatus status, string message, string? error,
+    public async Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error,
         JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);

@@ -201,7 +201,7 @@ internal sealed class ConnectedAccountOAuthHandler(
         {
             return Reject($"provider reported {ex.Failure}");
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) || ex is Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
+        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) || PersistenceAccessException.IsWriteConflict(ex))
         {
             return Reject("account store temporarily unavailable");
         }

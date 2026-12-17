@@ -1,63 +1,9 @@
 using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
-using TayOs.Data;
 using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed record CalendarAccount(string Id, string Name, CalendarSnapshot? Snapshot,
-    HashSet<string> Excluded, DateTimeOffset? SyncedAt)
-{
-    public CalendarSnapshot? Included => Snapshot is null ? null : Snapshot with
-    {
-        Calendars = Snapshot.Calendars.Where(c => !Excluded.Contains(c.Id)).ToArray()
-    };
-}
-
-internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts)
-{
-    public async Task<CalendarAccount[]> ReadAsync(Guid ownerId, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var accounts = await Outlook(db).AsNoTracking().OrderBy(a => a.Mailbox.DisplayName).ThenBy(a => a.ConnectionId)
-            .Select(a => new { a.ConnectionId, a.Mailbox.DisplayName, a.CalendarSnapshot, a.ExcludedCalendarIds, a.CalendarSyncedAt })
-            .ToArrayAsync(ct);
-        return accounts.Select(a => new CalendarAccount(a.ConnectionId, a.DisplayName!,
-            ParseSnapshot(a.CalendarSnapshot), ParseExcluded(a.ExcludedCalendarIds), a.CalendarSyncedAt)).ToArray();
-    }
-
-    public async Task<bool> SetIncludedAsync(Guid ownerId, string alias, string calendarId, bool included, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
-        var account = await Outlook(db).SingleOrDefaultAsync(a => a.ConnectionId == alias, ct);
-        if (account is null || ParseSnapshot(account.CalendarSnapshot)?.Calendars.Any(c => c.Id == calendarId) != true)
-        {
-            return false;
-        }
-        var excluded = ParseExcluded(account.ExcludedCalendarIds);
-        if (included ? excluded.Remove(calendarId) : excluded.Add(calendarId))
-        {
-            account.ExcludedCalendarIds = JsonSerializer.Serialize(excluded);
-            await db.SaveChangesAsync(ct);
-        }
-        await transaction.CommitAsync(ct);
-        return true;
-    }
-
-    internal static IQueryable<ConnectedAccount> Outlook(TayOsDbContext db) =>
-        db.ConnectedAccounts.Where(a => a.Provider == ConnectedAccountSettings.Graph);
-
-    private static CalendarSnapshot? ParseSnapshot(string? json) =>
-        json is null ? null : JsonSerializer.Deserialize<CalendarSnapshot>(json)
-            ?? throw new JsonException("The stored calendar snapshot is invalid.");
-
-    private static HashSet<string> ParseExcluded(string? json) => json is null ? [] :
-        JsonSerializer.Deserialize<HashSet<string>>(json) ?? throw new JsonException("The stored calendar selection is invalid.");
-}
-
-internal sealed class SyncCalendarJobHandler(OwnerScopedDbContextFactory contexts, ConnectedAccountStore accounts,
+internal sealed class SyncCalendarJobHandler(CalendarStore store, IConnectedAccountStore accounts,
     IOutlookCalendarProvider provider, TimeProvider clock, ILogger<SyncCalendarJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
@@ -104,28 +50,14 @@ internal sealed class SyncCalendarJobHandler(OwnerScopedDbContextFactory context
                 calendars = await provider.ReadCalendarsAsync(mailbox, grant, from, until, ct);
             }
 
-            var snapshot = JsonSerializer.Serialize(new CalendarSnapshot(from, until, calendars));
-            await SaveAsync(execution, account, current =>
-            {
-                current.CalendarSnapshot = snapshot;
-                current.CalendarSyncedAt = clock.GetUtcNow();
-            }, ct);
+            var snapshot = new CalendarSnapshot(from, until, calendars);
+            EnsureSaved(await store.SaveSnapshotAsync(execution.Lease, account, snapshot, ct), ct);
             return new(new([], [], 1, 0), "Outlook calendars refreshed.");
 
             async Task<DelegatedTokens> RefreshGrantAsync()
             {
                 var refreshed = await provider.RefreshGrantAsync(mailbox, grant, ct);
-                var protector = accounts.TokenProtector(execution.OwnerId, account.Provider, account.ProviderAccountId);
-                var ciphertext = protector.Protect(JsonSerializer.SerializeToUtf8Bytes(refreshed));
-                await SaveAsync(execution, account, current =>
-                {
-                    if (!current.ProtectedTokens.AsSpan().SequenceEqual(account.ProtectedTokens))
-                    {
-                        throw new TransientJobException("The Outlook grant was refreshed by another job. Calendar refresh will retry.",
-                            "calendar_grant_changed");
-                    }
-                    current.ProtectedTokens = ciphertext;
-                }, ct);
+                EnsureSaved(await store.SaveRefreshedGrantAsync(execution.Lease, account, refreshed, ct), ct);
                 return refreshed;
             }
         }
@@ -145,23 +77,22 @@ internal sealed class SyncCalendarJobHandler(OwnerScopedDbContextFactory context
         }
     }
 
-    private async Task SaveAsync(JobExecution execution, MailboxGrant original, Action<ConnectedAccount> change, CancellationToken ct)
+    private static void EnsureSaved(CalendarWriteResult result, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(execution.OwnerId, ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, execution.OwnerId, ct);
-        if (await execution.LockLeaseAsync(db, ct) != JobLeaseState.Held)
+        switch (result)
         {
-            throw new OperationCanceledException("The calendar refresh was cancelled or its lease was lost.", ct);
+            case CalendarWriteResult.Saved:
+                return;
+            case CalendarWriteResult.LeaseLost:
+                throw new OperationCanceledException("The calendar refresh was cancelled or its lease was lost.", ct);
+            case CalendarWriteResult.ConnectionChanged:
+                throw ConnectionChanged();
+            case CalendarWriteResult.GrantChanged:
+                throw new TransientJobException("The Outlook grant was refreshed by another job. Calendar refresh will retry.",
+                    "calendar_grant_changed");
+            default:
+                throw new ArgumentOutOfRangeException(nameof(result));
         }
-        var current = await CalendarStore.Outlook(db).SingleOrDefaultAsync(a => a.ConnectionId == original.ConnectionId, ct);
-        if (current is null || current.Revision != original.Revision)
-        {
-            throw ConnectionChanged();
-        }
-        change(current);
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
     }
 
     private static JobFailedException ConnectionChanged() =>

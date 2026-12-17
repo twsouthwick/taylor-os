@@ -4,10 +4,10 @@ using Xunit.Sdk;
 
 namespace TayOs.Tests.Infrastructure;
 
-[TraitDiscoverer(PostgresTraitDiscoverer.TypeName, "os-web.Tests")]
+[TraitDiscoverer(PostgresTraitDiscoverer.TypeName, "TayOs.Testing.AppHost")]
 public sealed class PostgresFactAttribute : FactAttribute, ITraitAttribute;
 
-[TraitDiscoverer(PostgresTraitDiscoverer.TypeName, "os-web.Tests")]
+[TraitDiscoverer(PostgresTraitDiscoverer.TypeName, "TayOs.Testing.AppHost")]
 public sealed class PostgresTheoryAttribute : TheoryAttribute, ITraitAttribute;
 
 public sealed class PostgresTraitDiscoverer : ITraitDiscoverer
