@@ -80,6 +80,27 @@ public sealed class InboxReaderTests
     }
 
     [Fact]
+    public void CleaningFiltersFormatCharactersByCompleteCodePoint()
+    {
+        // Tag characters (U+E0001, U+E0061) are supplementary-plane format characters; ZWJ is a BMP one.
+        Assert.Equal("Tag ged  text", InboxReaderHttp.Clean("\U000E0001Tag\U000E0061ged\u200D\u200Btext", 100));
+        Assert.Equal("Hi \U0001F600", InboxReaderHttp.Clean("Hi \U0001F600", 100));
+        Assert.Equal("ab", InboxReaderHttp.Clean("ab\U0001F600", 3));
+    }
+
+    [Fact]
+    public async Task AProviderThatStallsItsResponseBodyIsBoundedByTheClientTimeout()
+    {
+        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+        using var client = new HttpClient(transport) { Timeout = TimeSpan.FromMilliseconds(200) };
+
+        var read = GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", null), default);
+
+        // A timeout surfaces as a cancellation the sync handler treats as transient; it must not wait forever.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
     public async Task GraphReaderRejectsForeignOrExpiredCursors()
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.Gone) { Content = new StringContent("{}") });
@@ -192,5 +213,28 @@ public sealed class InboxReaderTests
             Requests.Add(request);
             return Task.FromResult(Respond(request));
         }
+    }
+
+    private sealed class StallingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 }

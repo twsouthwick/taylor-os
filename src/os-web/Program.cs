@@ -45,7 +45,11 @@ builder.Services.AddSingleton<IMailClassificationStore>(services => services.Get
 builder.Services.AddTayOsCopilotJobs();
 builder.Services.AddHostedService<JobWorker>();
 builder.Services.AddSingleton<InboxStore>();
-builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30))
+builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(30);
+        client.MaxResponseContentBufferSize = SyncInboxJobHandler.MaxResponseBytes;
+    })
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 builder.Services.AddOptions<InboxSyncOptions>()
     .BindConfiguration("InboxSync")

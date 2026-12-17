@@ -135,14 +135,20 @@ partial outcomes; a manual safe retry appends a new job at the end of the lane.
 (`Mail.Read`) or Gmail history (`gmail.readonly`) and store a local copy in `inbox_messages`,
 with the cursor and freshness in `inbox_sync_states`. Both tables are keyed and filtered by
 owner and cascade with the connection. The adapters only send GET requests to the mail APIs;
-the only other call is the OAuth refresh-token grant when the access token is about to expire.
+the only other call is the OAuth refresh-token grant, used before the access token expires and
+at most once per sync when the provider rejects a token mid-read (a second rejection shows
+Reconnect). Each response body is buffered within the 30-second client timeout and a 16 MB limit.
 Taylor OS never moves, flags, labels, or marks mail.
 
 All pages of a refresh are read first and applied in one transaction with the new cursor, so a
 failed or cancelled refresh, including one whose changes can't be saved, keeps the last good
 snapshot and cursor and records only the
-failure. Sender, subject and preview text are trimmed to the stored limits without splitting
-characters. If the provider rejects a saved cursor, or a backlog is too large to apply at once, the
+failure. A temporary database failure is retried by the job queue. An owner's cancellation is
+recorded as **Cancelled**. Every write takes the owner lock that reconnect uses and this attempt's
+job lease, and checks the grant revision it read with: a sync whose lease was lost, or whose grant
+was replaced by a reconnect, can't change messages, the cursor or the status. Sender, subject,
+preview and rationale text are trimmed to the stored limits by code point, with control and format
+characters (including supplementary ones such as tag characters) replaced. If the provider rejects a saved cursor, or a backlog is too large to apply at once, the
 job takes one new snapshot (Outlook covers the last 30 days; Gmail keeps the 500 most recent Inbox
 messages) that replaces the old one only if it completes. Provider
 throttling and outages retry with the job backoff; a rejected grant shows Reconnect and pauses
@@ -153,7 +159,9 @@ least one minute) it queues one idempotent job for each connection that has no a
 no attempt within the interval. Set `InboxSync:ScheduleEnabled` to `false` to sync only on demand.
 
 The Mail tab groups saved messages into **Needs you**, **Suggested cleanup**, and **Left alone**
-with search, mailbox, unread and sort controls. **Mark handled** and **Undo** change only Taylor
+with search, mailbox, unread and sort controls. Filters and sorting run in the database before
+each group is limited to 50 messages, and **Show more** pages through older ones. A failed load
+is retried on the next dashboard poll. **Mark handled** and **Undo** change only Taylor
 OS state. Message text is untrusted provider data and is rendered as text.
 
 **Classify with Copilot** queues `ClassifyMessages` for a synced mailbox. The

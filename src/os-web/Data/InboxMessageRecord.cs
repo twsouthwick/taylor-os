@@ -28,7 +28,7 @@ internal sealed class InboxMessageRecord
     public DateTimeOffset? ClassifiedAtUtc { get; set; }
 }
 
-internal enum InboxSyncStatus { NeverSynced, Succeeded, Failed, Reconnect }
+internal enum InboxSyncStatus { NeverSynced, Succeeded, Failed, Reconnect, Cancelled }
 
 /// <summary>Per-mailbox sync cursor and freshness. A failed refresh never clears the last good snapshot.</summary>
 internal sealed class InboxSyncState

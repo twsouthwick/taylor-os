@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -21,7 +22,8 @@ internal static class InboxReaderHttp
             request.Headers.TryAddWithoutValidation("Prefer", value);
         }
 
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        // Buffer the whole body inside SendAsync, so the client's timeout and buffer limit also bound a stalled or huge body.
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
         OAuthEmailProvider.ThrowIfUnavailable(response);
         if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.MovedPermanently or HttpStatusCode.TemporaryRedirect)
         {
@@ -55,22 +57,26 @@ internal static class InboxReaderHttp
             return string.Empty;
         }
 
+        // Work by code point so a supplementary format character (such as a tag character) is filtered and a
+        // surrogate pair is never split: PostgreSQL rejects text that isn't valid UTF-8.
         var builder = new StringBuilder(Math.Min(value.Length, maxLength));
-        for (var i = 0; i < value.Length && builder.Length < maxLength; i++)
+        Span<char> encoded = stackalloc char[2];
+        for (var index = 0; index < value.Length;)
         {
-            var c = value[i];
-            if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            if (Rune.DecodeFromUtf16(value.AsSpan(index), out var rune, out var consumed) != OperationStatus.Done)
             {
-                // Never split a pair: PostgreSQL rejects text that isn't valid UTF-8.
-                if (builder.Length + 2 > maxLength)
-                {
-                    break;
-                }
-                builder.Append(c).Append(value[++i]);
-                continue;
+                rune = Rune.ReplacementChar;
             }
-            builder.Append(char.IsSurrogate(c) ? '\uFFFD'
-                : char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format ? ' ' : c);
+            index += Math.Max(consumed, 1);
+            if (Rune.IsControl(rune) || Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format)
+            {
+                rune = new Rune(' ');
+            }
+            if (builder.Length + rune.Utf16SequenceLength > maxLength)
+            {
+                break;
+            }
+            builder.Append(encoded[..rune.EncodeToUtf16(encoded)]);
         }
         return builder.ToString().Trim();
     }

@@ -136,7 +136,7 @@ internal sealed class ConnectedAccountStore(
             var tokens = JsonSerializer.Deserialize<DelegatedTokens>(
                 TokenProtector(ownerId, account.Provider, account.ProviderAccountId).Unprotect(account.ProtectedTokens));
             return tokens is null ? null
-                : new MailboxGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, tokens, account.ProtectedTokens);
+                : new MailboxGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens, account.ProtectedTokens);
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {
@@ -146,21 +146,23 @@ internal sealed class ConnectedAccountStore(
 
     /// <summary>
     /// Saves refreshed tokens only if the grant is unchanged, so a concurrent reconnect wins. The revision
-    /// is kept so an in-progress reconnect is not invalidated by a background refresh.
+    /// is kept so an in-progress reconnect is not invalidated by a background refresh. Returns the grant
+    /// to use for the next refresh, or null when the connection changed and the newer grant was kept.
     /// </summary>
-    public async Task<bool> SaveRefreshedTokensAsync(Guid ownerId, MailboxGrant grant, DelegatedTokens tokens, CancellationToken ct)
+    public async Task<MailboxGrant?> SaveRefreshedTokensAsync(Guid ownerId, MailboxGrant grant, DelegatedTokens tokens, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         var ciphertext = TokenProtector(ownerId, grant.Provider, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
         var previous = grant.ProtectedTokens;
-        return await db.ConnectedAccounts
-            .Where(a => a.ConnectionId == grant.ConnectionId && a.ProtectedTokens == previous)
+        var saved = await db.ConnectedAccounts
+            .Where(a => a.ConnectionId == grant.ConnectionId && a.Revision == grant.Revision && a.ProtectedTokens == previous)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProtectedTokens, ciphertext), ct) == 1;
+        return saved ? grant with { Tokens = tokens, ProtectedTokens = ciphertext } : null;
     }
 }
 
 internal sealed record MailboxGrant(
-    string ConnectionId, string Provider, string ProviderAccountId, DelegatedTokens Tokens, byte[] ProtectedTokens)
+    string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens)
 {
     public override string ToString() => $"{nameof(MailboxGrant)} {{ {Provider} }}";
 }

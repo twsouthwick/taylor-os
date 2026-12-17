@@ -70,12 +70,10 @@ public sealed class MailTabTests
     {
         await using var test = await InboxSyncTests.InboxTest.CreateAsync(startWorker: false);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
-        await test.Inbox.ApplyAsync(test.OwnerId, alias, new InboxSyncBatch(
-        [
+        await test.SeedAsync(test.OwnerId, alias,
             InboxSyncTests.Message("a", "Contract to sign"),
             InboxSyncTests.Message("b", "Weekly newsletter", isRead: true),
-            InboxSyncTests.Message("c", "Lunch photos")
-        ], [], true, "cursor", false), default);
+            InboxSyncTests.Message("c", "Lunch photos"));
         await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.TakeAction, MailSuggestion.Keep),
             ("b", MailCategory.None, MailSuggestion.Archive));
 
@@ -108,12 +106,41 @@ public sealed class MailTabTests
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", Group(InboxGroup.NeedsYou)));
 
         await tab.Find("input[type=search]").InputAsync(new ChangeEventArgs { Value = "lunch" });
-        Assert.Single(tab.FindAll(".inbox-message"));
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".inbox-message")));
         await tab.Find("input[type=search]").InputAsync(new ChangeEventArgs { Value = "" });
         await tab.Find("input[type=checkbox]").ChangeAsync(new ChangeEventArgs { Value = true });
-        Assert.Equal(2, tab.FindAll(".inbox-message").Count);
+        tab.WaitForAssertion(() => Assert.Equal(2, tab.FindAll(".inbox-message").Count));
         Assert.Empty(test.Provider.AttemptedWrites);
         Assert.Empty(test.Provider.InboxReads);
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task AFailedInboxReadIsRetriedOnTheNextPollEvenIfNoJobChanged()
+    {
+        await using var test = await InboxSyncTests.InboxTest.CreateAsync(startWorker: false);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        await test.SeedAsync(test.OwnerId, alias, InboxSyncTests.Message("a", "Contract to sign"));
+
+        var scoped = test.Services.GetRequiredService<OwnerScopedDbContextFactory>();
+        await using var context = new BunitContext();
+        context.Services.AddSingleton(test.Orchestrator);
+        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped)));
+        context.Services.AddSingleton(new MailboxSelectionStore(scoped));
+        context.Services.AddSingleton(test.Inbox);
+        context.Services.AddSingleton(TimeProvider.System);
+        context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
+        test.Faults.Arm(sql => sql.Contains("inbox_sync_states", StringComparison.Ordinal));
+        IReadOnlyList<WorkItemProgress> unchanged = [];
+        var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.WorkItems, unchanged));
+        tab.WaitForAssertion(() => Assert.Contains("temporarily unavailable", tab.Markup));
+
+        // The dashboard polls again with the same (empty) job list after the database recovers.
+        tab.Render(parameters => parameters.Add(p => p.WorkItems, unchanged));
+        tab.WaitForAssertion(() => Assert.Contains("Contract to sign", tab.Markup));
+        Assert.DoesNotContain("could not be refreshed", tab.Markup);
+        Assert.NotEmpty(tab.FindAll(".inbox-mailbox button"));
     }
 
     private sealed class BlockingOrchestrator : IAgentOrchestratorService

@@ -18,6 +18,12 @@ internal sealed class FakeEmailProvider : IEmailProvider
     public List<(EmailMailbox Mailbox, string? Cursor, string AccessToken)> InboxReads { get; } = [];
     public int InboxPageSize { get; set; } = 50;
 
+    /// <summary>Access tokens the fake rejects as expired, like a provider's 401.</summary>
+    public HashSet<string> RejectedAccessTokens { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Runs before each Inbox read so a test can act while a sync is in progress.</summary>
+    public Func<InboxReadRequest, CancellationToken, Task>? BeforeInboxRead { get; set; }
+
     public EmailMailbox Seed(Guid owner, string subject, string displayName, params EmailMessage[] messages)
     {
         var mailbox = new EmailMailbox(owner, subject);
@@ -94,10 +100,18 @@ internal sealed class FakeEmailProvider : IEmailProvider
         return Task.FromResult<IReadOnlyList<EmailMessage>>(GetMailbox(mailbox).Messages.ToArray());
     }
 
-    public Task<InboxChanges> ReadInboxChangesAsync(HttpClient client, InboxReadRequest request, CancellationToken ct)
+    public async Task<InboxChanges> ReadInboxChangesAsync(HttpClient client, InboxReadRequest request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         InboxReads.Add((request.Mailbox, request.Cursor, request.AccessToken));
+        if (BeforeInboxRead is { } before)
+        {
+            await before(request, ct);
+        }
+        if (RejectedAccessTokens.Contains(request.AccessToken))
+        {
+            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+        }
         var state = GetMailbox(request.Mailbox);
         if (state.PendingFailure is { } pending)
         {
@@ -137,7 +151,7 @@ internal sealed class FakeEmailProvider : IEmailProvider
         var next = more
             ? $"page:{state.Epoch}:{since}:{offset + page.Count}:{(full ? "full" : "delta")}"
             : $"fake:{state.Epoch}:{state.Sequence}";
-        return Task.FromResult(new InboxChanges(upserts, removed, next, more, full));
+        return new InboxChanges(upserts, removed, next, more, full);
     }
 
     public Task MoveMessageAsync(EmailMailbox mailbox, string messageId, string destinationFolder, CancellationToken ct)

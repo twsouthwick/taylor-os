@@ -34,7 +34,41 @@ internal sealed record InboxMessageView(
         };
 }
 
-internal sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, IReadOnlyList<InboxMessageView> Messages);
+internal enum InboxSort { Newest, Oldest, Sender, Subject }
+
+/// <summary>
+/// Mail tab filters. They run in the database before each group is limited, so every saved message stays
+/// reachable; raise a group's limit to page through older items.
+/// </summary>
+internal sealed record InboxQuery(
+    string? Mailbox = null, string? Search = null, bool UnreadOnly = false, InboxSort Sort = InboxSort.Newest,
+    IReadOnlyDictionary<InboxGroup, int>? Limits = null)
+{
+    public const int PageSize = 50;
+    public int LimitFor(InboxGroup group) => Math.Clamp(Limits?.GetValueOrDefault(group, PageSize) ?? PageSize, 1, 10_000);
+}
+
+internal sealed record InboxGroupPage(InboxGroup Group, int Total, IReadOnlyList<InboxMessageView> Messages)
+{
+    public bool HasMore => Messages.Count < Total;
+}
+
+internal sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, IReadOnlyList<InboxGroupPage> Groups, int NeedsYouTotal)
+{
+    public static InboxOverview Empty { get; } = new([], [], 0);
+    public IReadOnlyList<InboxMessageView> Messages => Groups.SelectMany(g => g.Messages).ToList();
+    public InboxGroupPage Group(InboxGroup group) => Groups.FirstOrDefault(g => g.Group == group) ?? new(group, 0, []);
+}
+
+/// <summary>
+/// Binds Inbox writes to the grant and job attempt that produced them. A write commits only while the
+/// connection still has <see cref="GrantRevision"/> (when set) and the attempt still holds its lease.
+/// </summary>
+internal sealed record InboxWriteFence(Guid? GrantRevision, Func<TayOsDbContext, CancellationToken, Task<JobLeaseState>> LockLeaseAsync);
+
+internal enum InboxWriteResult { Saved, ConnectionChanged, CancelRequested, LeaseLost }
+
+internal sealed record InboxApplyResult(InboxWriteResult Result, int Added = 0, int Updated = 0, int Removed = 0);
 
 /// <summary>Changes read from the provider in one sync, applied atomically.</summary>
 internal sealed record InboxSyncBatch(
@@ -46,9 +80,9 @@ internal sealed record InboxSyncBatch(
 /// </summary>
 internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvider time) : IMailContentSource, IMailClassificationStore
 {
-    internal const int OverviewLimit = 1000;
+    public Task<InboxOverview> GetOverviewAsync(Guid ownerId, CancellationToken ct) => GetOverviewAsync(ownerId, new InboxQuery(), ct);
 
-    public async Task<InboxOverview> GetOverviewAsync(Guid ownerId, CancellationToken ct)
+    public async Task<InboxOverview> GetOverviewAsync(Guid ownerId, InboxQuery query, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         var mailboxes = await db.ConnectedAccounts.AsNoTracking()
@@ -56,18 +90,65 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             .Select(a => new { a.ConnectionId, a.Provider, a.Mailbox.DisplayName })
             .ToListAsync(ct);
         var states = await db.InboxSyncStates.AsNoTracking().ToDictionaryAsync(s => s.MailboxAlias, ct);
-        var messages = await db.InboxMessages.AsNoTracking()
-            .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Take(OverviewLimit)
-            .Select(m => new InboxMessageView(m.MailboxAlias, m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc,
-                m.IsRead, m.HandledAtUtc, m.Attention, m.Suggestion, m.ClassificationRationale))
-            .ToListAsync(ct);
+
+        var filtered = db.InboxMessages.AsNoTracking();
+        if (!string.IsNullOrEmpty(query.Mailbox))
+        {
+            filtered = filtered.Where(m => m.MailboxAlias == query.Mailbox);
+        }
+        if (query.UnreadOnly)
+        {
+            filtered = filtered.Where(m => !m.IsRead);
+        }
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var pattern = "%" + EscapeLike(query.Search.Trim()) + "%";
+            filtered = filtered.Where(m => EF.Functions.ILike(m.Sender, pattern, "\\") || EF.Functions.ILike(m.Subject, pattern, "\\"));
+        }
+
+        List<InboxGroupPage> groups = [];
+        foreach (var group in Enum.GetValues<InboxGroup>())
+        {
+            var inGroup = InGroup(filtered, group);
+            var total = await inGroup.CountAsync(ct);
+            var page = await Sort(inGroup, query.Sort).Take(query.LimitFor(group))
+                .Select(m => new InboxMessageView(m.MailboxAlias, m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc,
+                    m.IsRead, m.HandledAtUtc, m.Attention, m.Suggestion, m.ClassificationRationale))
+                .ToListAsync(ct);
+            groups.Add(new InboxGroupPage(group, total, page));
+        }
+        var needsYou = await InGroup(db.InboxMessages, InboxGroup.NeedsYou).CountAsync(ct);
+
         return new InboxOverview(mailboxes.Select(a =>
         {
             states.TryGetValue(a.ConnectionId, out var state);
             return new InboxMailboxView(a.ConnectionId, a.Provider, a.DisplayName ?? "Connected account",
                 state?.Status ?? InboxSyncStatus.NeverSynced, state?.LastSuccessAtUtc, state?.LastAttemptAtUtc, state?.LastError);
-        }).ToList(), messages);
+        }).ToList(), groups, needsYou);
     }
+
+    // Mirrors InboxMessageView.Group so grouping, counting and paging happen in the database.
+    private static IQueryable<InboxMessageRecord> InGroup(IQueryable<InboxMessageRecord> messages, InboxGroup group) => group switch
+    {
+        InboxGroup.NeedsYou => messages.Where(m => m.HandledAtUtc == null && m.Attention != null && m.Attention != MailCategory.None),
+        InboxGroup.SuggestedCleanup => messages.Where(m => m.HandledAtUtc == null
+            && (m.Attention == null || m.Attention == MailCategory.None)
+            && (m.Suggestion == MailSuggestion.Archive || m.Suggestion == MailSuggestion.Delete)),
+        _ => messages.Where(m => m.HandledAtUtc != null
+            || ((m.Attention == null || m.Attention == MailCategory.None)
+                && (m.Suggestion == null || (m.Suggestion != MailSuggestion.Archive && m.Suggestion != MailSuggestion.Delete))))
+    };
+
+    private static IQueryable<InboxMessageRecord> Sort(IQueryable<InboxMessageRecord> messages, InboxSort sort) => (sort switch
+    {
+        InboxSort.Oldest => messages.OrderBy(m => m.ReceivedAtUtc),
+        InboxSort.Sender => messages.OrderBy(m => m.Sender).ThenByDescending(m => m.ReceivedAtUtc),
+        InboxSort.Subject => messages.OrderBy(m => m.Subject).ThenByDescending(m => m.ReceivedAtUtc),
+        _ => messages.OrderByDescending(m => m.ReceivedAtUtc)
+    }).ThenBy(m => m.MailboxAlias).ThenBy(m => m.ProviderMessageId);
+
+    private static string EscapeLike(string value) =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal);
 
     public async Task<string?> GetCursorAsync(Guid ownerId, string alias, CancellationToken ct)
     {
@@ -75,11 +156,20 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         return await db.InboxSyncStates.Where(s => s.MailboxAlias == alias).Select(s => s.Cursor).SingleOrDefaultAsync(ct);
     }
 
-    /// <summary>Applies one complete sync in a single transaction, so a failed read never leaves a partial snapshot.</summary>
-    public async Task<(int Added, int Updated, int Removed)> ApplyAsync(Guid ownerId, string alias, InboxSyncBatch batch, CancellationToken ct)
+    /// <summary>
+    /// Applies one complete sync in a single transaction, so a failed read never leaves a partial snapshot.
+    /// Nothing is written unless <paramref name="fence"/> still holds.
+    /// </summary>
+    public async Task<InboxApplyResult> ApplyAsync(Guid ownerId, string alias, InboxSyncBatch batch, InboxWriteFence fence, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var fenced = await CheckFenceAsync(db, ownerId, alias, fence, ct);
+        if (fenced != InboxWriteResult.Saved)
+        {
+            return new InboxApplyResult(fenced);
+        }
+
         var now = time.GetUtcNow();
         var state = await GetOrAddStateAsync(db, ownerId, alias, ct);
         var existing = await db.InboxMessages.Where(m => m.MailboxAlias == alias)
@@ -141,16 +231,24 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return (added, updated, removed);
+        return new InboxApplyResult(InboxWriteResult.Saved, added, updated, removed);
     }
 
-    /// <summary>Records a failed refresh. Messages and the cursor stay as they were.</summary>
-    public async Task RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string error, CancellationToken ct)
+    /// <summary>
+    /// Records a failed or cancelled refresh. Messages and the cursor stay as they were. A failure from a
+    /// superseded grant or an attempt that lost its lease is discarded, so it can't hide a newer state.
+    /// With <paramref name="onlyIfCancelRequested"/>, it records only when the owner cancelled this attempt.
+    /// </summary>
+    public async Task<bool> RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string error,
+        InboxWriteFence fence, CancellationToken ct, bool onlyIfCancelRequested = false)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        if (!await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct))
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var fenced = await CheckFenceAsync(db, ownerId, alias, fence, ct);
+        if (fenced is InboxWriteResult.ConnectionChanged or InboxWriteResult.LeaseLost
+            || (onlyIfCancelRequested && fenced != InboxWriteResult.CancelRequested))
         {
-            return;
+            return false;
         }
 
         var state = await GetOrAddStateAsync(db, ownerId, alias, ct);
@@ -158,6 +256,30 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         state.LastAttemptAtUtc = time.GetUtcNow();
         state.LastError = error.Length > 256 ? error[..256] : error;
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    // Takes the owner lock that reconnect also takes, then this attempt's job lease, so neither can change
+    // until the write commits.
+    private static async Task<InboxWriteResult> CheckFenceAsync(TayOsDbContext db, Guid ownerId, string alias, InboxWriteFence fence,
+        CancellationToken ct)
+    {
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        var current = fence.GrantRevision is { } revision
+            ? await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == alias && a.Revision == revision, ct)
+            : await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct);
+        if (!current)
+        {
+            return InboxWriteResult.ConnectionChanged;
+        }
+
+        return await fence.LockLeaseAsync(db, ct) switch
+        {
+            JobLeaseState.Held => InboxWriteResult.Saved,
+            JobLeaseState.CancelRequested => InboxWriteResult.CancelRequested,
+            _ => InboxWriteResult.LeaseLost
+        };
     }
 
     /// <summary>Marks or unmarks a message as handled. This is Taylor OS state only and never reaches the provider.</summary>
@@ -203,12 +325,14 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             }
 
             var (alias, id) = (parts[0], parts[2]);
+            // The model's text may end in half a surrogate pair, which PostgreSQL rejects.
+            var rationale = InboxReaderHttp.Clean(classification.Reason, 300);
             await db.InboxMessages
                 .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == id && m.ContentVersion == version)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(m => m.Attention, classification.Category)
                     .SetProperty(m => m.Suggestion, classification.Suggestion)
-                    .SetProperty(m => m.ClassificationRationale, classification.Reason.Length > 300 ? classification.Reason[..300] : classification.Reason)
+                    .SetProperty(m => m.ClassificationRationale, rationale)
                     .SetProperty(m => m.ClassifiedAtUtc, now), cancellationToken);
         }
     }

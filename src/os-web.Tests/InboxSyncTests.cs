@@ -1,5 +1,9 @@
+using System.Data.Common;
+using System.Net;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
 using TayOs.Models;
@@ -194,6 +198,214 @@ public sealed class InboxSyncTests
     }
 
     [Fact]
+    public async Task AnAccessTokenThatExpiresMidSyncIsRefreshedOnceBeforeRequiringReconnect()
+    {
+        await using var test = await InboxTest.CreateAsync();
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        test.Provider.InboxPageSize = 1;
+        test.Provider.Deliver(mailbox, Message("a", "First"), Message("b", "Second"), Message("c", "Third"));
+        // The token was valid when the sync started and expires after the first page.
+        test.Provider.BeforeInboxRead = (_, _) =>
+        {
+            test.Provider.RejectedAccessTokens.Add("synthetic-access");
+            return Task.CompletedTask;
+        };
+
+        Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
+        Assert.Equal(["synthetic-refresh"], test.TokenEndpoint.RefreshTokens);
+        Assert.Equal(["synthetic-access", "refreshed-1", "refreshed-1", "refreshed-1"], test.Provider.InboxReads.Select(r => r.AccessToken));
+        Assert.Equal(["a", "b", "c"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId).Order());
+        var grant = await test.Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(test.OwnerId, alias, default);
+        Assert.Equal("refreshed-1", grant!.Tokens.AccessToken);
+
+        // A token that is still rejected after one refresh means the grant itself is no longer valid.
+        test.Provider.BeforeInboxRead = null;
+        test.Provider.SetFailure(mailbox, EmailProviderFailure.ReconnectRequired);
+        Assert.Equal(WorkItemStatus.Reconnect, (await test.SyncAsync(test.OwnerId, alias)).Status);
+        Assert.Equal(2, test.TokenEndpoint.RefreshTokens.Count);
+        Assert.Equal(InboxSyncStatus.Reconnect, (await test.ReadStateAsync(test.OwnerId, alias)).Status);
+        Assert.Empty(test.Provider.AttemptedWrites);
+    }
+
+    [Fact]
+    public async Task ASyncWithASupersededGrantCannotOverwriteAReconnect()
+    {
+        await using var test = await InboxTest.CreateAsync();
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        test.Provider.Deliver(mailbox, Message("a", "First"));
+        await test.SyncAsync(test.OwnerId, alias);
+        var store = test.Services.GetRequiredService<ConnectedAccountStore>();
+
+        async Task ReconnectAsync()
+        {
+            var revision = (await store.GetGrantAsync(test.OwnerId, alias, default))!.Revision;
+            Assert.Equal("reconnected", await store.SaveAsync(test.OwnerId, "google", new ReconnectTarget(alias, revision),
+                new ProviderAccount("alice-gmail", "alice-gmail@example.test"),
+                new DelegatedTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), InboxTest.GoogleClientId), default));
+        }
+
+        // The old grant's sync is rejected after the user reconnected; its Reconnect is discarded.
+        test.Provider.BeforeInboxRead = async (_, _) =>
+        {
+            test.Provider.BeforeInboxRead = null;
+            await ReconnectAsync();
+            test.Provider.SetFailure(mailbox, EmailProviderFailure.ReconnectRequired);
+        };
+        Assert.Equal(WorkItemStatus.Reconnect, (await test.SyncAsync(test.OwnerId, alias)).Status);
+        Assert.Equal(InboxSyncStatus.Succeeded, (await test.ReadStateAsync(test.OwnerId, alias)).Status);
+        test.Provider.SetFailure(mailbox, null);
+
+        // Changes read with the old grant are not applied either; the next attempt reads with the new grant.
+        test.Provider.Deliver(mailbox, Message("b", "Second"));
+        test.Provider.BeforeInboxRead = async (_, _) =>
+        {
+            test.Provider.BeforeInboxRead = null;
+            await ReconnectAsync();
+        };
+        Assert.Equal(WorkItemStatus.Failed, (await test.SyncAsync(test.OwnerId, alias)).Status);
+        Assert.Equal(["a"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId));
+        Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
+        Assert.Equal(["a", "b"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId).Order());
+        Assert.Equal("new-access", test.Provider.InboxReads[^1].AccessToken);
+    }
+
+    [Fact]
+    public async Task ATransientDatabaseFailureWhileSavingIsRetriedByTheJobQueue()
+    {
+        await using var test = await InboxTest.CreateAsync(maxAttempts: 2);
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        test.Provider.Deliver(mailbox, Message("a", "First"));
+        test.Faults.Arm(sql => sql.Contains("INSERT INTO inbox_messages", StringComparison.Ordinal));
+
+        Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
+        Assert.Equal(2, test.Provider.InboxReads.Count);
+        Assert.Equal(["a"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId));
+        Assert.Equal(InboxSyncStatus.Succeeded, (await test.ReadStateAsync(test.OwnerId, alias)).Status);
+    }
+
+    [Fact]
+    public async Task CancellingASyncIsRecordedWithoutChangingTheSavedInbox()
+    {
+        await using var test = await InboxTest.CreateAsync();
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        test.Provider.Deliver(mailbox, Message("a", "First"));
+        await test.SyncAsync(test.OwnerId, alias);
+        var good = await test.ReadStateAsync(test.OwnerId, alias);
+
+        test.Provider.Deliver(mailbox, Message("b", "Second"));
+        var queued = await test.Orchestrator.QueueAsync(test.OwnerId, new TabWorkRequest("cancel-me", "mail", "Sync",
+            Kind: JobKind.SyncInbox, ConnectionAlias: alias));
+        test.Provider.BeforeInboxRead = async (_, ct) =>
+        {
+            Assert.True(await test.Orchestrator.CancelAsync(test.OwnerId, queued.Id, default));
+            await Task.Delay(Timeout.Infinite, ct);
+        };
+
+        Assert.Equal(WorkItemStatus.Cancelled, (await test.WaitAsync(test.OwnerId, queued.Id)).Status);
+        var cancelled = await test.ReadStateAsync(test.OwnerId, alias);
+        Assert.Equal((InboxSyncStatus.Cancelled, good.Cursor, good.LastSuccessAtUtc), (cancelled.Status, cancelled.Cursor, cancelled.LastSuccessAtUtc));
+        Assert.True(cancelled.LastAttemptAtUtc > good.LastAttemptAtUtc);
+        Assert.Contains("cancelled", cancelled.LastError, StringComparison.Ordinal);
+        Assert.Equal(["a"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId));
+    }
+
+    [Fact]
+    public async Task InboxWritesRequireTheCurrentGrantAndAHeldLease()
+    {
+        await using var test = await InboxTest.CreateAsync(startWorker: false);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        var batch = new InboxSyncBatch([Message("a", "First")], [], true, "cursor", false);
+
+        Assert.Equal(InboxWriteResult.LeaseLost,
+            (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, await test.FenceAsync(test.OwnerId, alias, JobLeaseState.Lost), default)).Result);
+        Assert.Equal(InboxWriteResult.CancelRequested,
+            (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, await test.FenceAsync(test.OwnerId, alias, JobLeaseState.CancelRequested), default)).Result);
+        var stale = (await test.FenceAsync(test.OwnerId, alias)) with { GrantRevision = Guid.NewGuid() };
+        Assert.Equal(InboxWriteResult.ConnectionChanged, (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, stale, default)).Result);
+        Assert.False(await test.Inbox.RecordFailureAsync(test.OwnerId, alias, InboxSyncStatus.Reconnect, "x", stale, default));
+        Assert.False(await test.Inbox.RecordFailureAsync(test.OwnerId, alias, InboxSyncStatus.Failed, "x",
+            await test.FenceAsync(test.OwnerId, alias, JobLeaseState.Lost), default));
+        Assert.False(await test.Inbox.RecordFailureAsync(test.OwnerId, alias, InboxSyncStatus.Cancelled, "x",
+            await test.FenceAsync(test.OwnerId, alias), default, onlyIfCancelRequested: true));
+        Assert.Empty((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages);
+        await using (var db = test.Factory.CreateDbContext())
+        {
+            Assert.False(await db.InboxSyncStates.IgnoreQueryFilters().AnyAsync());
+        }
+
+        // The job lease check: held, then cancel requested, then lost once the lease expires.
+        var queued = await test.Orchestrator.QueueAsync(test.OwnerId, new TabWorkRequest("lease", "mail", "Sync",
+            Kind: JobKind.SyncInbox, ConnectionAlias: alias));
+        var queue = test.Services.GetRequiredService<PostgresJobQueue>();
+        var execution = new JobExecution((await queue.ClaimAsync(default))!, queue);
+        async Task<JobLeaseState> LeaseAsync()
+        {
+            await using var db = test.Factory.CreateDbContext();
+            return await execution.LockLeaseAsync(db, default);
+        }
+        Assert.Equal(JobLeaseState.Held, await LeaseAsync());
+        await test.Orchestrator.CancelAsync(test.OwnerId, queued.Id);
+        Assert.Equal(JobLeaseState.CancelRequested, await LeaseAsync());
+        await using (var db = test.Factory.CreateDbContext())
+        {
+            await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() - interval '1 second' WHERE "Id" = {execution.Id}""");
+        }
+        Assert.Equal(JobLeaseState.Lost, await LeaseAsync());
+    }
+
+    [Fact]
+    public async Task OverviewFiltersAndSortsBeforeLimitingAndPagesThroughOlderMessages()
+    {
+        await using var test = await InboxTest.CreateAsync(startWorker: false);
+        var (gmail, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        var (outlook, _) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
+        InboxMessage At(string id, string subject, int minutes, bool isRead = false) =>
+            Message(id, subject, isRead) with { ReceivedAt = Received.AddMinutes(minutes) };
+        await test.SeedAsync(test.OwnerId, gmail, At("old", "Old invoice", 1), At("n1", "Newer 1", 10), At("n2", "Newer 2", 11),
+            At("n3", "Newer 3", 12, isRead: true), At("pct", "100% off_today", 13));
+        await test.SeedAsync(test.OwnerId, outlook, At("o1", "Outlook note", 0));
+        await test.ClassifyAsync(test.OwnerId, gmail, ("old", MailCategory.Reply, MailSuggestion.Keep));
+
+        var page = await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(Limits: new Dictionary<InboxGroup, int> { [InboxGroup.LeftAlone] = 2 }), default);
+        var leftAlone = page.Group(InboxGroup.LeftAlone);
+        Assert.Equal((5, true), (leftAlone.Total, leftAlone.HasMore));
+        Assert.Equal(["pct", "n3"], leftAlone.Messages.Select(m => m.MessageId));
+        // The oldest message still reaches Needs you, and the other mailbox isn't crowded out by newer mail.
+        Assert.Equal(["old"], page.Group(InboxGroup.NeedsYou).Messages.Select(m => m.MessageId));
+        Assert.Equal(1, page.NeedsYouTotal);
+        Assert.Equal(["o1"], (await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(Mailbox: outlook,
+            Limits: new Dictionary<InboxGroup, int> { [InboxGroup.LeftAlone] = 1 }), default)).Messages.Select(m => m.MessageId));
+
+        var next = await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(Limits: new Dictionary<InboxGroup, int> { [InboxGroup.LeftAlone] = 4 }), default);
+        Assert.Equal(["pct", "n3", "n2", "n1"], next.Group(InboxGroup.LeftAlone).Messages.Select(m => m.MessageId));
+        Assert.Equal(["o1", "old"], (await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(Sort: InboxSort.Oldest,
+            Limits: new Dictionary<InboxGroup, int> { [InboxGroup.LeftAlone] = 1 }), default)).Messages.Select(m => m.MessageId).Order());
+
+        // Search runs in the database and treats % and _ literally.
+        Assert.Equal(["pct"], (await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(Search: "0% OFF_"), default)).Messages.Select(m => m.MessageId));
+        Assert.Empty((await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(Search: "1_0"), default)).Messages);
+        Assert.DoesNotContain("n3", (await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(UnreadOnly: true), default)).Messages.Select(m => m.MessageId));
+    }
+
+    [Fact]
+    public async Task ARationaleCutThroughAnEmojiIsStillSaved()
+    {
+        await using var test = await InboxTest.CreateAsync(startWorker: false);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
+        var read = Assert.Single(await test.Inbox.ReadMessagesAsync(test.OwnerId, alias, 10, default));
+
+        await test.Inbox.SaveAsync(test.OwnerId, alias,
+            [new MailClassification(read.Id, read.Subject, MailCategory.Reply, new string('a', 299) + "\U0001F600", MailSuggestion.Keep)], default);
+        var saved = Assert.Single((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages);
+        Assert.Equal((MailCategory.Reply, new string('a', 299)), (saved.Attention, saved.Rationale));
+
+        await test.Inbox.SaveAsync(test.OwnerId, alias,
+            [new MailClassification(read.Id, read.Subject, MailCategory.Verify, "Check this\uD83D", MailSuggestion.Keep)], default);
+        Assert.Equal("Check this\uFFFD", Assert.Single((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages).Rationale);
+    }
+
+    [Fact]
     public async Task SchedulerOnlyEnqueuesDueSyncJobs()
     {
         await using var test = await InboxTest.CreateAsync(startWorker: false);
@@ -219,15 +431,20 @@ public sealed class InboxSyncTests
         public ServiceProvider Services { get; private set; } = null!;
         public Guid OwnerId { get; private set; }
         public Guid OtherOwnerId { get; private set; }
+        internal const string GoogleClientId = "synthetic-client.apps.googleusercontent.com";
         public FakeEmailProvider Provider { get; } = new();
-        public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory();
+        public FaultInterceptor Faults { get; } = new();
+        public FakeTokenEndpoint TokenEndpoint { get; } = new();
+        private IDbContextFactory<TayOsDbContext>? _factory;
+        public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
+        public int MaxAttempts { get; private set; } = 1;
         public InboxStore Inbox => Services.GetRequiredService<InboxStore>();
         public IAgentOrchestratorService Orchestrator => Services.GetRequiredService<IAgentOrchestratorService>();
         private JobWorker? _worker;
 
-        public static async Task<InboxTest> CreateAsync(bool startWorker = true)
+        public static async Task<InboxTest> CreateAsync(bool startWorker = true, int maxAttempts = 1)
         {
-            var test = new InboxTest(await PostgresTestDatabase.CreateAppMigratedAsync());
+            var test = new InboxTest(await PostgresTestDatabase.CreateAppMigratedAsync()) { MaxAttempts = maxAttempts };
             try
             {
                 var users = new AppUserStore(test.Factory);
@@ -256,7 +473,8 @@ public sealed class InboxSyncTests
             {
                 options.PollInterval = TimeSpan.FromMilliseconds(50);
                 options.LeaseDuration = TimeSpan.FromSeconds(10);
-                options.MaxAttempts = 1;
+                options.MaxAttempts = MaxAttempts;
+                options.RetryDelay = TimeSpan.FromMilliseconds(20);
             });
             services.Configure<InboxSyncOptions>(_ => { });
             services.AddSingleton(Factory);
@@ -267,11 +485,18 @@ public sealed class InboxSyncTests
             services.AddSingleton<JobWorker>();
             services.AddSingleton(TimeProvider.System);
             services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
-            services.AddSingleton(new ConnectedAccountSettings(_ => null));
+            // A synthetic Gmail registration so token refresh can run; its token endpoint is the fake below.
+            services.AddSingleton(new ConnectedAccountSettings(key => key switch
+            {
+                "GOOGLE_CLIENT_ID" => GoogleClientId,
+                "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
+                "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://tayos.example.test",
+                _ => null
+            }));
             services.AddSingleton<ConnectedAccountStore>();
             services.AddSingleton<InboxStore>();
             services.AddSingleton<InboxSyncScheduler>();
-            services.AddHttpClient();
+            services.AddHttpClient(SyncInboxJobHandler.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => TokenEndpoint);
             services.AddKeyedSingleton<IEmailProvider>("google", Provider);
             services.AddKeyedSingleton<IEmailProvider>("graph", Provider);
             services.AddScoped<SyncInboxJobHandler>();
@@ -290,12 +515,21 @@ public sealed class InboxSyncTests
         {
             var store = Services.GetRequiredService<ConnectedAccountStore>();
             Assert.Equal("connected", await store.SaveAsync(ownerId, provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
-                new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), "synthetic-client"), default));
+                new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default));
             var account = (await store.ListAsync(ownerId, default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
             return (account.Id, Provider.Seed(ownerId, subject, $"{subject}@example.test"));
         }
 
         public FakeAIAgent Agent { get; set; } = new();
+
+        /// <summary>A fence for writes outside a job: the current grant and a lease in <paramref name="lease"/>.</summary>
+        public async Task<InboxWriteFence> FenceAsync(Guid ownerId, string alias, JobLeaseState lease = JobLeaseState.Held) =>
+            new((await Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(ownerId, alias, default))!.Revision,
+                (_, _) => Task.FromResult(lease));
+
+        public async Task SeedAsync(Guid ownerId, string alias, params InboxMessage[] messages) =>
+            Assert.Equal(InboxWriteResult.Saved, (await Inbox.ApplyAsync(ownerId, alias,
+                new InboxSyncBatch(messages, [], true, "cursor", false), await FenceAsync(ownerId, alias), default)).Result);
 
         public Task<WorkItemProgress> SyncAsync(Guid ownerId, string alias) => RunAsync(ownerId, alias, JobKind.SyncInbox);
 
@@ -313,10 +547,15 @@ public sealed class InboxSyncTests
         {
             var queued = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", kind.ToString(),
                 Kind: kind, ConnectionAlias: alias));
+            return await WaitAsync(ownerId, queued.Id);
+        }
+
+        public async Task<WorkItemProgress> WaitAsync(Guid ownerId, string id)
+        {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             while (true)
             {
-                var item = await Orchestrator.GetByIdAsync(ownerId, queued.Id, timeout.Token);
+                var item = await Orchestrator.GetByIdAsync(ownerId, id, timeout.Token);
                 if (item is { IsTerminal: true })
                 {
                     return item;
@@ -343,6 +582,61 @@ public sealed class InboxSyncTests
                 await Services.DisposeAsync();
             }
             await database.DisposeAsync();
+        }
+    }
+
+    /// <summary>Throws a transient PostgreSQL failure for the next matching commands, like a dropped connection.</summary>
+    internal sealed class FaultInterceptor : DbCommandInterceptor
+    {
+        private Func<string, bool>? _match;
+        private int _remaining;
+
+        public void Arm(Func<string, bool> match, int times = 1) => (_match, _remaining) = (match, times);
+
+        private void ThrowIfArmed(DbCommand command)
+        {
+            if (_match is { } match && _remaining > 0 && match(command.CommandText) && Interlocked.Decrement(ref _remaining) >= 0)
+            {
+                throw new NpgsqlException("Simulated transient failure.", new TimeoutException());
+            }
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            ThrowIfArmed(command);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            ThrowIfArmed(command);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    /// <summary>The OAuth token endpoint for refresh grants. Any other request fails: tests never use the network.</summary>
+    internal sealed class FakeTokenEndpoint : HttpMessageHandler
+    {
+        public List<string> RefreshTokens { get; } = [];
+        public bool Reject { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method != HttpMethod.Post || request.RequestUri?.AbsoluteUri != "https://oauth2.googleapis.com/token")
+            {
+                throw new InvalidOperationException("Tests never reach the network.");
+            }
+            var form = System.Web.HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Assert.Equal("refresh_token", form["grant_type"]);
+            RefreshTokens.Add(form["refresh_token"]!);
+            return Reject
+                ? new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":"invalid_grant"}""") }
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($$"""{"access_token":"refreshed-{{RefreshTokens.Count}}","token_type":"Bearer","expires_in":3600}""")
+                };
         }
     }
 }
