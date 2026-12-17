@@ -1,6 +1,7 @@
 @using TayOs.Models
 @using TayOs.Services
 @using Microsoft.AspNetCore.Components.Authorization
+@inherits PaneComponent
 @inject IAgentOrchestratorService Orchestrator
 @inject MailboxToolsFactory MailboxFactory
 @inject MailboxSelectionStore SelectionStore
@@ -181,7 +182,7 @@
 </section>
 
 @code {
-    [Parameter] public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = [];
+    private IReadOnlyList<WorkItemProgress> WorkItems => Context.WorkItems;
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
