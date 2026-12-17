@@ -11,12 +11,14 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core, not the dashboard or AppHost. |
 | `src/TayOs.Panes` | Shared Blazor pane composition and fakeable pane inputs. References Core only; the web host registers concrete panes and supplies production inputs. |
 | `src/TayOs.Panes.Overview` | The Overview pane (component, descriptor and scoped styles) as a Razor Class Library. A build check allows only Core and `TayOs.Panes` project references and no packages. |
+| `src/TayOs.Panes.Workstreams` | The Workstreams pane (component and descriptor) as a Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. The same build check as Overview applies. |
 | `src/TayOs.AppHost` | Aspire AppHost. Composes the web app, PostgreSQL and the Redis cache for local development. |
 | `tests/os-web.Tests` | Dashboard, job handler and sign-in tests. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Panes.Tests` | Database-free composition and rendering tests using synthetic pane descriptors and inputs. |
 | `tests/TayOs.Panes.Overview.Tests` | bUnit tests that render the Overview pane from synthetic work items. No Aspire, database or credentials. |
+| `tests/TayOs.Panes.Workstreams.Tests` | bUnit tests that render the Workstreams pane from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
 | `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |

@@ -39,6 +39,7 @@
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
     <ProjectReference Include="..\TayOs.Panes.Overview\TayOs.Panes.Overview.csproj" />
+    <ProjectReference Include="..\TayOs.Panes.Workstreams\TayOs.Panes.Workstreams.csproj" />
   </ItemGroup>
 
 </Project>
