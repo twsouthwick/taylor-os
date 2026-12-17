@@ -121,8 +121,8 @@ dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~A
 Aspire starts its own disposable PostgreSQL and pinned Authelia container for this test.
 The AppHost uses the same `AddAutheliaSignIn` registration as local development, including its
 HTTPS setup: Authelia serves Aspire's developer certificate and the web clients trust it through
-`WithDeveloperCertificateTrust`. `--TaylorOsTestOidc:Enabled=true` replaces the default user with
-two synthetic users and adds a second web client to check wrong-issuer rejection.
+`WithDeveloperCertificateTrust`. The test replaces the default user with two synthetic users, and
+`--TaylorOsTestOidc:Enabled=true` adds a second web client to check wrong-issuer rejection.
 No external database, Graph credentials, public DNS, or custom certificates are needed. The test
 configures its own password and OAuth client secret, and its HTTP clients trust only the
 developer certificates Aspire reports. The normal CI test command runs this test too.

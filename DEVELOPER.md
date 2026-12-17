@@ -52,7 +52,7 @@ The Redis container is used only by this AppHost; see
 
 [`AddTaylorOsWeb`](src/TayOs.AppHost/WebHostingExtensions.cs) wires the dashboard's dependencies,
 local sign-in, and optional service settings. With `TaylorOsTestOidc:Enabled`, it adds the
-synthetic users and second web client for the sign-in integration test without adding test
+second web client the sign-in integration test uses for wrong-issuer checks, without adding test
 resources to normal runs.
 
 Both HTTPS endpoints use the ASP.NET Core development certificate. If the browser does not trust
