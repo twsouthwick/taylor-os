@@ -2,8 +2,11 @@
     <Found Context="routeData">
         <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
             <NotAuthorized>
-                <p>Sign in to access your dashboard.</p>
-                <a href="sign-in" data-enhance-nav="false">Sign in</a>
+                <main class="sign-in-card">
+                    <h1>Sign in</h1>
+                    <p>Sign in to access your dashboard.</p>
+                    <a class="button-primary" href="sign-in" data-enhance-nav="false">Continue to sign in</a>
+                </main>
             </NotAuthorized>
         </AuthorizeRouteView>
         <FocusOnNavigate RouteData="routeData" Selector="h1" />

@@ -3,6 +3,7 @@
 @if (Tabs.Count == 0)
 {
     <div class="dashboard-shell empty">
+        <h1>Dashboard</h1>
         <p>No dashboard tabs are configured.</p>
     </div>
 }
@@ -11,11 +12,11 @@ else
     <div class="dashboard-shell">
         <header class="dashboard-header">
             <div>
-                <p class="eyebrow">Operations center</p>
-                <h2>Dashboard</h2>
+                <p class="eyebrow">Personal workspace</p>
+                <h1>Dashboard</h1>
             </div>
             <div class="header-status">
-                <span class="status-dot"></span>
+                <span class="status-dot" aria-hidden="true"></span>
                 @StatusText
             </div>
         </header>
@@ -25,8 +26,9 @@ else
             {
                 <button type="button"
                         class="@GetTabClass(tab.Id)"
+                        aria-current="@(tab.Id == SelectedTabId ? "true" : null)"
                         @onclick="() => SelectTab(tab.Id)">
-                    <span class="tab-icon">@tab.Icon</span>
+                    <span class="tab-icon" aria-hidden="true">@tab.Icon</span>
                     @tab.Title
                 </button>
             }

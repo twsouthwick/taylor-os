@@ -1,47 +1,41 @@
 .summary-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
     gap: 1rem;
 }
 
 .summary-card {
     display: flex;
     flex-direction: column;
-    gap: 0.55rem;
-    padding: 1.1rem 1rem;
-    border: 1px solid rgba(148, 163, 184, 0.22);
-    border-radius: 0.9rem;
-    background: rgba(15, 23, 42, 0.78);
+    gap: 0.25rem;
+    padding: 1rem;
+    border: 1px solid var(--line);
+    border-block-start: 3px solid var(--metric-accent, var(--accent));
+    border-radius: var(--radius-small);
+    background: var(--surface-muted);
 }
 
 .summary-card strong {
-    font-size: clamp(1.5rem, 2vw, 2rem);
-    color: #f8fbff;
+    font-size: clamp(1.65rem, 3vw, 2.25rem);
+    font-variant-numeric: tabular-nums;
 }
 
 .summary-card small,
 .summary-card .label {
-    color: #b9d2f1;
+    color: var(--text-muted);
 }
 
-.summary-card.accent-green {
-    border-color: rgba(74, 222, 128, 0.35);
-    background: linear-gradient(135deg, rgba(20, 83, 45, 0.35), rgba(15, 23, 42, 0.9));
+.summary-card.queued {
+    --metric-accent: var(--warning);
 }
 
-.summary-card.accent-blue {
-    border-color: rgba(96, 165, 250, 0.35);
-    background: linear-gradient(135deg, rgba(30, 64, 175, 0.35), rgba(15, 23, 42, 0.9));
-}
-
-.summary-card.accent-gold {
-    border-color: rgba(250, 204, 21, 0.35);
-    background: linear-gradient(135deg, rgba(120, 53, 15, 0.35), rgba(15, 23, 42, 0.9));
+.summary-card.completed {
+    --metric-accent: var(--success);
 }
 
 .panel-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     gap: 1rem;
 }
 
@@ -50,15 +44,8 @@
     flex-direction: column;
     gap: 0.9rem;
     padding: 1rem 1.1rem;
-    border-radius: 0.9rem;
-    background: rgba(15, 23, 42, 0.7);
-    border: 1px solid rgba(148, 163, 184, 0.2);
-}
-
-.panel h3 {
-    margin: 0;
-    font-size: 1.05rem;
-    color: #eff6ff;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--line);
 }
 
 .status-list,
@@ -76,8 +63,7 @@
     display: flex;
     justify-content: space-between;
     gap: 1rem;
-    color: #dfeaf7;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+    border-bottom: 1px solid var(--line);
     padding-bottom: 0.55rem;
 }
 
@@ -93,12 +79,12 @@
     height: 0.6rem;
     overflow: hidden;
     border-radius: 999px;
-    background: rgba(148, 163, 184, 0.18);
+    background: var(--surface-muted);
 }
 
 .progress-bar span {
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: linear-gradient(90deg, #38bdf8, #34d399);
+    background: var(--accent);
 }

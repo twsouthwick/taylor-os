@@ -18,6 +18,10 @@ apply per Outlook account and update the agenda immediately. Conflicts and weekd
 time use timed events from included calendars. **Mark handled** removes a message from Needs you
 in Taylor OS only. Today doesn't book or change events or write to your mailbox.
 
+Use **Theme** in the header to choose **System** (follows your device), **Paper** (light blue and
+white), **Midnight** (dark navy), or **Sage** (warm white and soft green). Taylor OS remembers the
+choice in your browser.
+
 ## What you need
 
 - A Linux server (or any machine) with [Docker Engine and Docker Compose](https://docs.docker.com/engine/install/).

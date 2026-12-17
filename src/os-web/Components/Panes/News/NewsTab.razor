@@ -9,7 +9,7 @@
 @inject ILogger<NewsTab> Logger
 
 <section class="tab-section" aria-labelledby="news-heading">
-    <h3 id="news-heading">News subscriptions</h3>
+    <h2 id="news-heading">News subscriptions</h2>
     @if (_status is not null)
     {
         <p role="status">@_status</p>
@@ -21,7 +21,7 @@
     @if (_owner is not null)
     {
         <div class="detail-card">
-            <h4>News digest</h4>
+            <h3>News digest</h3>
             <button type="button" disabled="@(_busy || ActiveRefresh is not null || _feeds?.Any(feed => !feed.IsPaused) != true)"
                     @onclick="RefreshAsync">Refresh feeds</button>
             @if (ActiveRefresh is { } active)
@@ -79,7 +79,7 @@
         {
             var newCount = _preview.Rows.Count(row => row.Disposition == ImportDisposition.New);
             <div class="detail-card">
-                <h4>OPML preview</h4>
+                <h3>OPML preview</h3>
                 <p>@newCount new, @_preview.Rows.Count(row => row.Disposition == ImportDisposition.Duplicate) duplicate,
                     @_preview.Rows.Count(row => row.Disposition == ImportDisposition.Rejected) rejected. Nothing has been saved.</p>
                 <ul class="detail-list">
