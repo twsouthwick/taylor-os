@@ -72,9 +72,12 @@ jobs:
       - name: Trust the ASP.NET Core developer certificate
         if: steps.changes.outputs.dotnet == 'true'
         # Aspire serves AppHost HTTPS endpoints with the trusted developer certificate; OpenSSL finds it via SSL_CERT_DIR.
+        # Exit code 4 means only some clients (such as browsers) were configured; the Authelia test fails if
+        # Aspire finds no trusted certificate.
         run: |
-          dotnet dev-certs https --trust
-          echo "SSL_CERT_DIR=/etc/ssl/certs:$HOME/.aspnet/dev-certs/trust" >> "$GITHUB_ENV"
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
+          echo "SSL_CERT_DIR=$SSL_CERT_DIR" >> "$GITHUB_ENV"
+          dotnet dev-certs https --trust || [ $? -eq 4 ]
 
       - uses: actions/cache@v6
         if: steps.changes.outputs.dotnet == 'true'
