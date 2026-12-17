@@ -39,13 +39,20 @@ dotnet ef migrations has-pending-model-changes --project src/os-web
 
 ## Provider isolation
 
-Tests must not contact real providers or use real accounts. Graph and Google provider
-interfaces, deterministic OAuth fakes, and gating for the new connection flows are tracked
-in [#63](https://github.com/twsouthwick/taylor-os/issues/63). Job tests use local synthetic
-`IJobHandler<TPayload>` implementations; the .NET app has no Copilot or embedding
-client to fake today. When adding Copilot, use a deterministic fake Microsoft Agent
-Framework `AIAgent` as specified in [#79](https://github.com/twsouthwick/taylor-os/issues/79).
-When adding an embedding client, keep it behind an interface with a deterministic fake.
+Tests must not contact real providers or use real accounts.
+
+- **Copilot:** app code creates agents only through the owner-scoped `IAgentFactory`, which
+  returns a Microsoft Agent Framework `AIAgent` ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
+  Tests use `Fakes/FakeAIAgent`, which returns scripted replies or exceptions, records its
+  input, and honors cancellation.
+- **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
+  `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
+- `AddTayOsAiProviders()` registers fail-closed defaults that throw
+  `AiProviderNotConfiguredException`. No Copilot or embedding provider SDK is referenced. Register
+  fakes, or a real provider later, before calling it; earlier registrations take precedence.
+- **Graph and Google:** provider interfaces, deterministic OAuth fakes, and gating for the new
+  connection flows are tracked in [#63](https://github.com/twsouthwick/taylor-os/issues/63).
+- Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 
 ## Authelia sign-in
 
