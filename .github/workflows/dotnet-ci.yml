@@ -169,7 +169,7 @@ jobs:
               passed += int(counters["passed"])
           skipped = total - executed
           print(f"PostgreSQL: {executed} executed, {passed} passed, {skipped} skipped ({total} discovered).")
-          sys.exit(executed < 70 or skipped != 0 or passed != executed)
+          sys.exit(executed < 60 or skipped != 0 or passed != executed)
           PY
           exit "$status"
 

@@ -42,7 +42,7 @@ Never point it at production or a shared database.
 Local runs and the `.NET build and test` GitHub Actions job use the AppHost's pgvector-enabled
 PostgreSQL image. The embedding migration installs the vector extension and creates an HNSW
 index. CI reports PostgreSQL counts across all test projects and fails if any of these tests
-are skipped or fewer than 70 execute.
+are skipped or fewer than 60 execute.
 
 The same job compares the EF model with its migration snapshot. To run the guard locally
 without a database or credentials:
@@ -75,9 +75,14 @@ Tests must not contact real providers or use real accounts.
   either; earlier registrations take precedence.
 - **Graph and Google:** `ConnectedAccountTests` inject `FakeEmailProvider` through the same keyed
   DI interface as the hosted providers. The fake seeds synthetic mailboxes and messages per owner
-  and account, simulates connection failures, and records write attempts. `InboxSyncTests` use
-  its deterministic Inbox change log (paging, cursor expiry and mid-sync failures) to drive real
-  `SyncInbox` jobs. OAuth tests use a
+  and account, simulates connection failures, and records write attempts. `SyncInboxJobHandlerTests`
+  call the handler directly with its deterministic Inbox change log (paging, cursor expiry and
+  mid-sync failures), NSubstitute doubles of `IInboxStore` and `IConnectedAccountStore`,
+  `Fakes/FakeTokenEndpoint` and a `FakeTimeProvider`. `EmbedMessagesJobHandlerTests` drive the real
+  `EndpointEmbeddingGenerator` against `Fakes/FakeEmbeddingEndpoint`. The Inbox and embedding
+  stores' owner isolation, paging, write fences and rollback run against PostgreSQL in
+  `TayOs.Data.IntegrationTests`; dashboard tests seed saved Inbox state with
+  `Infrastructure/InboxDatabaseTest`. OAuth tests use a
   loopback web host and disposable PostgreSQL, with no mailbox access or provider credentials.
   The fake is not registered by the web app or AppHost.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.

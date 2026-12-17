@@ -1,0 +1,86 @@
+using Microsoft.Extensions.Options;
+using TayOs.Services;
+using TayOs.Tests.Fakes;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class MailAgentRunnerTests
+{
+    private static readonly Guid Owner = Guid.NewGuid();
+
+    [Fact]
+    public async Task AtMostTheMessageLimitIsSentAndEveryIdIsAnswered()
+    {
+        var mail = new FakeMailContentSource().Add(Owner, Enumerable.Range(1, MailAgentRunner.MaxMessages + 5)
+            .Select(i => new MailContent($"personal:0:{i}", $"s{i}@example.test", $"Subject {i}", "Body")).ToArray());
+        var reply = "{\"classifications\":[" + string.Join(",", Enumerable.Range(1, MailAgentRunner.MaxMessages)
+            .Select(i => $$"""{"id":"m{{i}}","category":"read"}""")) + "]}";
+        var agent = new FakeAIAgent(reply);
+
+        var results = await Runner(agent, mail).ClassifyAsync(Owner, "personal", default);
+
+        Assert.Equal(MailAgentRunner.MaxMessages, results.Count);
+        Assert.Equal((Owner, "personal", MailAgentRunner.MaxMessages), Assert.Single(mail.Reads));
+        var prompt = Assert.Single(Assert.Single(agent.Runs)).Text;
+        Assert.Contains($"\"id\":\"m{MailAgentRunner.MaxMessages}\"", prompt);
+        Assert.DoesNotContain($"\"id\":\"m{MailAgentRunner.MaxMessages + 1}\"", prompt);
+        Assert.DoesNotContain("personal:0:", prompt);
+    }
+
+    [Fact]
+    public async Task ReasonsAndSubjectsAreCleanedAndTruncatedAndASuggestionDefaultsToKeep()
+    {
+        var mail = new FakeMailContentSource().Add(Owner,
+            new MailContent("personal:0:a", "a@example.test", "  \n ", "Body"),
+            new MailContent("personal:0:b", "b@example.test", new string('s', 300), "Body"));
+        var agent = new FakeAIAgent($$"""
+            {"classifications":[{"id":"m1","category":"reply","reason":"Line one\n\n\tline two"},
+            {"id":"m2","category":"read","suggestion":"archive","reason":"{{new string('r', 500)}}"}]}
+            """);
+
+        var results = await Runner(agent, mail).ClassifyAsync(Owner, "personal", default);
+
+        Assert.Equal(("(no subject)", "Line one line two", MailSuggestion.Keep), (results[0].Subject, results[0].Reason, results[0].Suggestion));
+        Assert.Equal((new string('s', 200), new string('r', 200), MailSuggestion.Archive),
+            (results[1].Subject, results[1].Reason, results[1].Suggestion));
+    }
+
+    [Fact]
+    public async Task SummaryTextAndHighlightsAreTruncated()
+    {
+        var mail = new FakeMailContentSource().Add(Owner, new MailContent("a", "a@example.test", "Subject", "Body"));
+        var agent = new FakeAIAgent($$"""{"summary":"{{new string('s', 2000)}}","highlights":["{{new string('h', 500)}}"]}""");
+
+        var summary = await Runner(agent, mail).SummarizeAsync(Owner, "personal", default);
+
+        Assert.Equal((1200, 200, 1), (summary.Summary.Length, Assert.Single(summary.Highlights).Length, summary.MessageCount));
+    }
+
+    [Fact]
+    public async Task TheAgentIsDisposedAfterEachRun()
+    {
+        var agent = new DisposableAgent("""{"summary":"Fine.","highlights":[]}""");
+        var mail = new FakeMailContentSource().Add(Owner, new MailContent("a", "a@example.test", "Subject", "Body"));
+
+        await new MailAgentRunner(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()))
+            .SummarizeAsync(Owner, "personal", default);
+
+        Assert.True(agent.Disposed);
+    }
+
+    private static MailAgentRunner Runner(FakeAIAgent agent, FakeMailContentSource mail) =>
+        new(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()));
+
+    private sealed class DisposableAgent(string reply) : Microsoft.Agents.AI.DelegatingAIAgent(new FakeAIAgent(reply)), IAsyncDisposable
+    {
+        public bool Disposed { get; private set; }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
+    }
+}
