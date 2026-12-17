@@ -16,13 +16,13 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-public sealed class MailTabTests
+[Collection(AppHostCollection.Name)]
+public sealed class MailTabTests(PostgresFixture postgres)
 {
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task QueueResultIsDroppedWhenTheMailboxChangedWhileItWasPending()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
 
         var ownerId = await new AppUserStore(dbFactory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, CancellationToken.None);
@@ -67,11 +67,10 @@ public sealed class MailTabTests
         tab.WaitForAssertion(() => Assert.Contains("Sync and classify mail: Queued", tab.Find("[role=status]").TextContent));
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task InboxGroupsFiltersAndMarkHandledChangeOnlyTaylorOsState()
     {
-        await using var test = await InboxSyncTests.InboxTest.CreateAsync(startWorker: false);
+        await using var test = await InboxSyncTests.InboxTest.CreateAsync(postgres, startWorker: false);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias,
             InboxSyncTests.Message("a", "Contract to sign"),
@@ -117,11 +116,10 @@ public sealed class MailTabTests
         Assert.Empty(test.Provider.InboxReads);
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task AFailedInboxReadIsRetriedOnTheNextPollEvenIfNoJobChanged()
     {
-        await using var test = await InboxSyncTests.InboxTest.CreateAsync(startWorker: false);
+        await using var test = await InboxSyncTests.InboxTest.CreateAsync(postgres, startWorker: false);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias, InboxSyncTests.Message("a", "Contract to sign"));
 

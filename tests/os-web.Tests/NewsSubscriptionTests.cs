@@ -2,7 +2,10 @@ using System.Net;
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.News;
@@ -14,7 +17,8 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-public sealed class NewsSubscriptionTests
+[Collection(AppHostCollection.Name)]
+public sealed class NewsSubscriptionTests(PostgresFixture postgres)
 {
     private const string Feed = "https://feeds.example/feed.xml";
     private const string Opml = """
@@ -25,11 +29,10 @@ public sealed class NewsSubscriptionTests
         </outline></body></opml>
         """;
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task SubscriptionWritesAndDuplicateChecksAreOwnerScoped()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
         var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
@@ -68,11 +71,10 @@ public sealed class NewsSubscriptionTests
         Assert.Single(await subscriptions.ListAsync(bob));
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task NewsTabShowsPreviewAndOnlyPersistsOnConfirmation()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
         var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
@@ -106,11 +108,10 @@ public sealed class NewsSubscriptionTests
         Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync(owner)).Group);
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task StaleEditFromAnotherTabIsRejectedWithoutOverwritingTheNewerChange()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
         var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
@@ -132,11 +133,10 @@ public sealed class NewsSubscriptionTests
         Assert.True(Assert.Single(await subscriptions.ListAsync(owner)).IsPaused);
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task AddingAUrlThatPermanentlyRedirectsToAFollowedFeedIsADuplicate()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = NewsFeedTests.FakeFetcher(url => url.Host == "old.example"
             ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri(Feed) } }
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RssFixture) });
@@ -160,7 +160,11 @@ public sealed class NewsSubscriptionTests
     public async Task WrappedTransientDatabaseFailureShowsARetryableError()
     {
         await using var context = new BunitContext();
-        NewsRefreshTests.AddQueueServices(context.Services, new FailingDbContextFactory());
+        var factory = Substitute.For<IDbContextFactory<TayOsDbContext>>();
+        // EF surfaces this shape when a transient provider failure has no retry strategy.
+        factory.CreateDbContextAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException(
+            "An exception has been raised that is likely due to a transient failure.", new SyntheticDbException()));
+        NewsRefreshTests.AddQueueServices(context.Services, factory);
         context.Services.AddSingleton(CreateFetcher());
         context.Services.AddPaneViews();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
@@ -183,11 +187,4 @@ public sealed class NewsSubscriptionTests
     });
 
     private sealed class SyntheticDbException() : System.Data.Common.DbException("Synthetic transient failure.");
-
-    // EF Core surfaces a transient provider failure without a retry strategy as this wrapped exception.
-    private sealed class FailingDbContextFactory : Microsoft.EntityFrameworkCore.IDbContextFactory<TayOsDbContext>
-    {
-        public TayOsDbContext CreateDbContext() => throw new InvalidOperationException(
-            "An exception has been raised that is likely due to a transient failure.", new SyntheticDbException());
-    }
 }

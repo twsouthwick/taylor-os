@@ -20,13 +20,13 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-[Trait("Category", "Integration")]
-public sealed class NewsRefreshTests
+[Collection(AppHostCollection.Name)]
+public sealed class NewsRefreshTests(PostgresFixture postgres)
 {
-    [Fact]
+    [PostgresFact]
     public async Task ConditionalRefreshBackfillsArticlesAndRetainsFullTextOnlyForTheNewestOwnerEntries()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var other = await CreateOwnerAsync(factory, "other");
@@ -107,10 +107,10 @@ public sealed class NewsRefreshTests
         ArticleStatus = ArticleAvailability.FullArticle, ArticleText = "Previously fetched text"
     };
 
-    [Fact]
+    [PostgresFact]
     public async Task ReplayAndConditionalRefreshKeepStableEntriesPerSubscription()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var alpha = await SeedAsync(factory, owner, "alpha");
@@ -187,10 +187,10 @@ public sealed class NewsRefreshTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task SchedulerCoalescesActiveWorkAndRetriesOnlyFailingSourcesWithBackoff()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var other = await CreateOwnerAsync(factory, "other");
@@ -264,10 +264,10 @@ public sealed class NewsRefreshTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task NewsKeepsSavedDigestDuringRefreshAndFailureAndWorkstreamsCanCancel()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var subscriptionId = await SeedAsync(factory, owner, "publisher");
@@ -343,10 +343,10 @@ public sealed class NewsRefreshTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task CoalescedRequestAndRetryReplaysReturnTheAcknowledgedJob()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var other = await CreateOwnerAsync(factory, "other");

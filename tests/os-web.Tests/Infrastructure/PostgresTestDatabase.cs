@@ -22,16 +22,9 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
 
     public string ConnectionString { get; }
 
-    public static async Task<PostgresTestDatabase> CreateEmptyAsync()
+    internal static async Task<PostgresTestDatabase> CreateEmptyAsync(string connectionString)
     {
-        var configuredConnectionString = Environment.GetEnvironmentVariable("TAYOS_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(configuredConnectionString))
-        {
-            throw new InvalidOperationException(
-                "Set TAYOS_TEST_POSTGRES to a disposable local PostgreSQL connection before running persistence integration tests.");
-        }
-
-        var adminBuilder = new NpgsqlConnectionStringBuilder(configuredConnectionString)
+        var adminBuilder = new NpgsqlConnectionStringBuilder(connectionString)
         {
             Database = "postgres",
             Pooling = false
@@ -52,7 +45,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
             await command.ExecuteNonQueryAsync();
         }
 
-        var testBuilder = new NpgsqlConnectionStringBuilder(configuredConnectionString)
+        var testBuilder = new NpgsqlConnectionStringBuilder(connectionString)
         {
             Database = databaseName,
             Pooling = false
@@ -60,9 +53,9 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         return new PostgresTestDatabase(databaseName, adminBuilder.ConnectionString, testBuilder.ConnectionString);
     }
 
-    public static async Task<PostgresTestDatabase> CreateAppMigratedAsync()
+    internal static async Task<PostgresTestDatabase> CreateAppMigratedAsync(string connectionString)
     {
-        var database = await CreateEmptyAsync();
+        var database = await CreateEmptyAsync(connectionString);
         try
         {
             await using var db = database.CreateContextFactory().CreateDbContext();
