@@ -76,7 +76,8 @@ public sealed class CalendarSyncTests
             ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
             ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
             ui.JSInterop.SetupModule("./today.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
-            var tab = ui.Render<TodayTab>();
+            var tab = ui.Render<TodayTab>(parameters =>
+                parameters.Add(component => component.Context, new PaneViewContext([], null, default, default)));
             tab.WaitForAssertion(() => Assert.Contains("Time zone: America/Los_Angeles", tab.Markup));
             Assert.Contains("First", tab.Markup);
             Assert.Contains("Second account", tab.Markup);

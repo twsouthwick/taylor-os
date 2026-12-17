@@ -43,7 +43,8 @@ public sealed class TodayInboxTests
         ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         ui.JSInterop.SetupModule("./today.js").Setup<string>("getTimeZone").SetResult("UTC");
 
-        var tab = ui.Render<TodayTab>();
+        var paneContext = new PaneViewContext([], null, default, default);
+        var tab = ui.Render<TodayTab>(parameters => parameters.Add(component => component.Context, paneContext));
         tab.WaitForAssertion(() =>
         {
             Assert.Contains("Gmail needs a reply", tab.Markup);
@@ -62,7 +63,8 @@ public sealed class TodayInboxTests
         var jobs = await test.Orchestrator.GetAllAsync(test.OwnerId);
         var refresh = Assert.Single(jobs);
         Assert.Equal((JobKind.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
-        tab.Render(parameters => parameters.Add(component => component.WorkItems, jobs));
+        paneContext = paneContext with { WorkItems = jobs };
+        tab.Render(parameters => parameters.Add(component => component.Context, paneContext));
         tab.WaitForAssertion(() => Assert.Contains($"{refresh.Title} — Queued: {refresh.Message}", tab.FindAll("li").Select(li => li.TextContent)));
 
         var gmailMessage = Assert.Single(tab.FindAll("li"), row => row.TextContent.Contains("Gmail needs a reply", StringComparison.Ordinal));

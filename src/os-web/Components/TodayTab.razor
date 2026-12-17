@@ -3,6 +3,7 @@
 @using TayOs.Data
 @using TayOs.Models
 @using TayOs.Services
+@inherits PaneComponent
 @implements IAsyncDisposable
 @inject CalendarStore CalendarStore
 @inject InboxStore Inbox
@@ -175,14 +176,14 @@
 
 <section class="tab-section">
     <h3>Active jobs</h3>
-    @if (WorkItems.All(item => item.IsTerminal))
+    @if (Context.WorkItems.All(item => item.IsTerminal))
     {
         <p>No active jobs.</p>
     }
     else
     {
         <ul>
-            @foreach (var item in WorkItems.Where(item => !item.IsTerminal))
+            @foreach (var item in Context.WorkItems.Where(item => !item.IsTerminal))
             {
                 <li @key="item.Id">@item.Title — @item.StatusLabel: @item.Message</li>
             }
@@ -192,8 +193,6 @@
 
 @code {
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
-    [Parameter] public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = [];
-    [Parameter] public EventCallback JobsChanged { get; set; }
 
     private readonly CancellationTokenSource _lifetime = new();
     private CalendarAccount[]? _accounts;
@@ -306,7 +305,7 @@
             + (DateOnly.FromDateTime(end.DateTime) == date ? end.ToString("t") : end.ToString("g"));
     }
 
-    private WorkItemProgress? LatestSync(JobKind kind, string account) => WorkItems
+    private WorkItemProgress? LatestSync(JobKind kind, string account) => Context.WorkItems
         .Where(item => item.Kind == kind && item.ConnectionAlias == account)
         .OrderBy(item => item.IsTerminal).ThenByDescending(item => item.UpdatedAt).FirstOrDefault();
 
@@ -314,7 +313,7 @@
     {
         var job = await Orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
             title, Kind: kind, ConnectionAlias: account), ct);
-        await JobsChanged.InvokeAsync();
+        await Context.JobsChanged.InvokeAsync();
         return $"{job.Title}: {job.StatusLabel}.";
     });
 

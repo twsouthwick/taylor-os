@@ -1,5 +1,6 @@
 ﻿@page "/"
 @attribute [Authorize(Policy = OwnerIdentity.Policy)]
+@using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Components.Authorization
 @using TayOs.Models
 @using TayOs.Services
@@ -7,6 +8,7 @@
 @inject IAgentOrchestratorService Orchestrator
 @inject JobSignals JobSignals
 @inject ILogger<Home> Logger
+@inject PaneViewManager PaneViews
 
 <PageTitle>Dashboard</PageTitle>
 
@@ -31,44 +33,12 @@
     [SupplyParameterFromQuery(Name = "accounts")]
     private string? AccountsOutcome { get; set; }
 
-    private IReadOnlyList<DashboardTab> _tabs =>
-    [
-        new()
-        {
-            Id = "today",
-            Title = "Today",
-            Icon = "◷",
-            Content = @<TodayTab WorkItems="_workItems" JobsChanged="() => RefreshAsync(_lifetime.Token)" />
-        },
-        new()
-        {
-            Id = "overview",
-            Title = "Overview",
-            Icon = "◈",
-            Content = @<OverviewTab WorkItems="_workItems" />
-        },
-        new()
-        {
-            Id = "mail",
-            Title = "Mail",
-            Icon = "✉",
-            Content = @<MailTab WorkItems="_workItems" />
-        },
-        new()
-        {
-            Id = "workstreams",
-            Title = "Workstreams",
-            Icon = "✓",
-            Content = @<TasksTab WorkItems="_workItems" Cancel="CancelAsync" Retry="RetryAsync" />
-        },
-        new()
-        {
-            Id = "accounts",
-            Title = "Accounts",
-            Icon = "◉",
-            Content = @<AccountsTab Outcome="@AccountsOutcome" />
-        }
-    ];
+    private IReadOnlyList<DashboardTab> _tabs => PaneViews.Compose(new PaneViewContext(
+        _workItems,
+        AccountsOutcome,
+        EventCallback.Factory.Create<WorkItemProgress>(this, CancelAsync),
+        EventCallback.Factory.Create<WorkItemProgress>(this, RetryAsync),
+        EventCallback.Factory.Create(this, () => RefreshAsync(_lifetime.Token))));
 
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<WorkItemProgress> _workItems = [];
