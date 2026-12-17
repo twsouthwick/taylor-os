@@ -9,15 +9,13 @@ namespace TayOs.Services;
 /// </summary>
 public sealed class MailboxToolsFactory
 {
-    private readonly MailboxAuthService _authService;
     private readonly MailboxOperationService _operationService;
 
-    public MailboxToolsFactory(MailboxAuthService authService, MailboxOperationService operationService)
+    public MailboxToolsFactory(MailboxOperationService operationService)
     {
-        _authService = authService;
         _operationService = operationService;
     }
 
     public MailboxTools Create(Guid ownerId, string mailboxAlias) =>
-        new(_authService, _operationService, ownerId, mailboxAlias);
+        new(_operationService, ownerId, mailboxAlias);
 }

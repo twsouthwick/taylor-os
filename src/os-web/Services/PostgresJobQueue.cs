@@ -27,7 +27,8 @@ internal sealed class PostgresJobQueue(
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await LockOwnerAsync(db, ownerId, ct);
+        // Assign queue sequence numbers in commit order for each owner.
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
 
         var alias = request.ConnectionAlias;
         var key = $"request:{request.Id}";
@@ -75,7 +76,7 @@ internal sealed class PostgresJobQueue(
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await LockOwnerAsync(db, ownerId, ct);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
 
         var original = await db.Jobs.SingleOrDefaultAsync(j => j.Id == id && j.ReplaySafe
             && (j.Status == WorkItemStatus.Failed || j.Status == WorkItemStatus.Reconnect), ct);
@@ -254,17 +255,6 @@ internal sealed class PostgresJobQueue(
     private static Task LockCapacityAsync(TayOsDbContext db, CancellationToken ct) =>
         // Serialize capacity checks with renewals so an uncommitted renewal cannot hide an occupied slot.
         db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended('taylor-os:web-job-capacity', 0))", ct);
-
-    private static async Task LockOwnerAsync(TayOsDbContext db, Guid ownerId, CancellationToken ct)
-    {
-        // Assign queue sequence numbers in commit order for each owner, including concurrent enqueues.
-        var owners = await db.Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM owners WHERE "Id" = {ownerId} FOR UPDATE""")
-            .ToListAsync(ct);
-        if (owners.Count == 0)
-        {
-            throw new InvalidOperationException("Jobs require an existing owner.");
-        }
-    }
 
     private static async Task<DateTimeOffset> DatabaseTimeAsync(TayOsDbContext db, CancellationToken ct) =>
         (await db.Database.SqlQuery<DateTimeOffset>($"""SELECT clock_timestamp() AS "Value" """).ToListAsync(ct)).Single();
