@@ -54,30 +54,14 @@ internal sealed class UnconfiguredAgentFactory : IAgentFactory
         throw new AiProviderNotConfiguredException("Copilot");
 }
 
-internal sealed class UnconfiguredEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
-{
-    public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> values,
-        EmbeddingGenerationOptions? options = null, CancellationToken cancellationToken = default) =>
-        throw new AiProviderNotConfiguredException("Embeddings");
-
-    public object? GetService(Type serviceType, object? serviceKey = null) =>
-        serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
-
-    public void Dispose()
-    {
-    }
-}
-
 public static class AiProviderServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers fail-closed defaults for the Copilot agent factory and the embedding generator.
-    /// Real providers (and test fakes) registered earlier take precedence.
+    /// Registers the fail-closed Copilot agent factory. Embeddings have no default registration.
     /// </summary>
     public static IServiceCollection AddTayOsAiProviders(this IServiceCollection services)
     {
         services.TryAddSingleton<IAgentFactory, UnconfiguredAgentFactory>();
-        services.TryAddSingleton<IEmbeddingGenerator<string, Embedding<float>>, UnconfiguredEmbeddingGenerator>();
         return services;
     }
 }

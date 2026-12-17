@@ -14,6 +14,8 @@ internal sealed class SyncInboxJobHandler(
     ConnectedAccountStore accounts,
     ConnectedAccountSettings settings,
     InboxStore inbox,
+    IAgentOrchestratorService orchestrator,
+    IEnumerable<JobHandlerRegistration> jobHandlers,
     IServiceProvider services,
     IHttpClientFactory http,
     TimeProvider time,
@@ -77,6 +79,13 @@ internal sealed class SyncInboxJobHandler(
                     throw new OperationCanceledException("The Inbox sync was cancelled.");
                 case InboxWriteResult.LeaseLost:
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
+            }
+
+            if (jobHandlers.Any(handler => handler.Kind == JobKind.EmbedMessages))
+            {
+                await orchestrator.QueueAsync(ownerId,
+                    new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: JobKind.EmbedMessages,
+                        ConnectionAlias: alias), ct);
             }
 
             var detail = $"{applied.Added} new, {applied.Updated} updated, {applied.Removed} removed" + (batch.CursorReset ? " after a full refresh" : "");

@@ -37,6 +37,18 @@ in `deploy/`.
 Keep runtime dependencies in the AppHost (`AddProject`, `AddContainer`, `WithReference`) instead of
 hardcoding URLs or connection strings in the app.
 
+The Inbox semantic index is off by default. To enable it, supply `EMBEDDINGS_ENDPOINT`
+(the complete HTTPS OpenAI-compatible embeddings API URL, or loopback HTTP for local
+development), `EMBEDDINGS_MODEL`, and `EMBEDDINGS_KEY` to the AppHost. It forwards the key
+as an Aspire secret parameter. `EMBEDDINGS_DIMENSIONS` is optional (1–2000); set it when
+known so unchanged messages aren't regenerated on every sync. A partial or invalid setup
+logs the missing setting names or invalid setting, never the key. Sync jobs enqueue
+owner-scoped embedding jobs only when configured. Provider timeouts, transport failures,
+and temporary HTTP errors use the durable job retry policy; cancelling a job does not retry it.
+The PostgreSQL image must include pgvector;
+the migration creates its extension and an HNSW index for 1536-dimensional embeddings.
+Other dimensions are supported with exact nearest-neighbor search.
+
 ## Build and test
 
 ```bash
