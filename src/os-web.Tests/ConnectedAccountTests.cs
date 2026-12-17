@@ -24,6 +24,7 @@ using TayOs.Components;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -97,15 +98,10 @@ public sealed class ConnectedAccountTests
 
         public static async Task<PreviewRace> CreateAsync()
         {
-            var database = await PostgresTestDatabase.CreateAsync();
+            var database = await PostgresTestDatabase.CreateAppMigratedAsync();
             try
             {
                 var factory = database.CreateContextFactory();
-                await using (var db = factory.CreateDbContext())
-                {
-                    await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, NullLogger.Instance);
-                }
-
                 var owner = await new AppUserStore(factory).ResolveAsync("https://login.example.test", "alice", null, default);
                 var contexts = new OwnerScopedDbContextFactory(factory);
                 var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), TimeProvider.System, new JobSignals());
@@ -309,7 +305,6 @@ public sealed class ConnectedAccountTests
 
         public static async Task<TestHost> StartAsync(string provider)
         {
-            var database = await PostgresTestDatabase.CreateAsync();
             var settings = provider == "graph"
                 ? ConnectedAccountTests.Settings(("TAYOS_CONNECTED_ACCOUNTS_ORIGIN", Origin), ("GRAPH_CLIENT_ID", "5fbae74a-af4a-4a65-a481-941aaf461bf8"),
                     ("GRAPH_AUTHORITY", "https://login.microsoftonline.com/common"), ("GRAPH_CLIENT_SECRET", "synthetic"))
@@ -317,6 +312,7 @@ public sealed class ConnectedAccountTests
                     ("GOOGLE_CLIENT_SECRET", "synthetic"));
 
             var registration = Assert.Single(settings.Enabled);
+            var database = await PostgresTestDatabase.CreateAppMigratedAsync();
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Services.AddOptions<CircuitOptions>();
@@ -339,8 +335,6 @@ public sealed class ConnectedAccountTests
             var test = new TestHost(database, app, registration);
             try
             {
-                await using var db = test.Factory.CreateDbContext();
-                await db.Database.MigrateAsync();
                 foreach (var owner in new[] { test.Alice, test.Bob })
                 {
                     await using var scoped = test.Contexts.CreateDbContext(owner);

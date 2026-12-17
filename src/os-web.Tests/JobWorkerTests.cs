@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -412,11 +413,9 @@ public sealed class JobWorkerTests
 
         public static async Task<JobTest> CreateAsync()
         {
-            var test = new JobTest(await PostgresTestDatabase.CreateAsync());
+            var test = new JobTest(await PostgresTestDatabase.CreateAppMigratedAsync());
             try
             {
-                await using var db = test.Factory.CreateDbContext();
-                await db.Database.MigrateAsync();
                 await test.SeedAsync(test.OwnerId);
                 await test.SeedAsync(test.OtherOwnerId);
                 test._services = test.CreateServices();

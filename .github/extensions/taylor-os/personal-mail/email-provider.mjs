@@ -6,10 +6,8 @@
 // credentials out of extension code, so its provider work runs through
 // workflow-owned agents that use the WorkIQ tools (see email-workflows.mjs).
 
-import { graphBatchWithRetry, graphRequest } from "./graph.mjs";
+import { graphBatchWithRetry, graphRequest, OUTLOOK_MESSAGE_SELECT } from "./graph.mjs";
 
-const MESSAGE_SELECT =
-    "id,conversationId,subject,from,receivedDateTime,isRead,importance,bodyPreview,parentFolderId,hasAttachments";
 const GRAPH_BATCH_SIZE = 20;
 
 /**
@@ -99,7 +97,7 @@ export async function fetchOldest(
     afterTimestamp = null,
 ) {
     const query = new URLSearchParams({
-        $select: MESSAGE_SELECT,
+        $select: OUTLOOK_MESSAGE_SELECT,
         $orderby: "receivedDateTime asc",
         $top: String(pageSize),
     });
@@ -291,7 +289,7 @@ export async function messageInFolder(account, folderId, messageId) {
  */
 export async function findExactInFolder(account, folderId, expected) {
     const query = new URLSearchParams({
-        $select: MESSAGE_SELECT,
+        $select: OUTLOOK_MESSAGE_SELECT,
         $filter: `receivedDateTime eq ${expected.receivedDateTime}`,
         $top: "50",
     });
