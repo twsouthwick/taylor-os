@@ -1,4 +1,4 @@
-namespace TayOs.Components.Panes.Mail;
+namespace TayOs.Data;
 
 public sealed class MailboxSelectionState
 {

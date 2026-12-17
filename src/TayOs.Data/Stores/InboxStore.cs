@@ -67,7 +67,7 @@ internal sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, 
 /// Binds Inbox writes to the grant and job attempt that produced them. A write commits only while the
 /// connection still has <see cref="GrantRevision"/> (when set) and the attempt still holds its lease.
 /// </summary>
-internal sealed record InboxWriteFence(Guid? GrantRevision, Func<TayOsDbContext, CancellationToken, Task<JobLeaseState>> LockLeaseAsync);
+internal sealed record InboxWriteFence(Guid? GrantRevision, JobLease Lease);
 
 internal enum InboxWriteResult { Saved, ConnectionChanged, CancelRequested, LeaseLost }
 
@@ -321,6 +321,11 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     private static async Task<InboxWriteResult> CheckFenceAsync(TayOsDbContext db, Guid ownerId, string alias, InboxWriteFence fence,
         CancellationToken ct)
     {
+        if (fence.Lease.OwnerId != ownerId)
+        {
+            return InboxWriteResult.LeaseLost;
+        }
+
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
         var current = fence.GrantRevision is { } revision
             ? await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == alias && a.Revision == revision, ct)
@@ -330,7 +335,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             return InboxWriteResult.ConnectionChanged;
         }
 
-        return await fence.LockLeaseAsync(db, ct) switch
+        return await fence.Lease.LockAsync(db, ct) switch
         {
             JobLeaseState.Held => InboxWriteResult.Saved,
             JobLeaseState.CancelRequested => InboxWriteResult.CancelRequested,
@@ -392,7 +397,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             var (alias, id) = (parts[0], parts[2]);
             // The model's text may end in half a surrogate pair, which PostgreSQL rejects.
             var rationale = cache.ForMailbox(ownerId, alias, "rationale", id)
-                .Protect(InboxReaderHttp.Clean(classification.Reason, 300));
+                .Protect(InboxText.Clean(classification.Reason, 300));
             await db.InboxMessages
                 .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == id && m.ContentVersion == version)
                 .ExecuteUpdateAsync(s => s

@@ -10,7 +10,6 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="Aspire.Hosting.Testing" Version="17.0.2" />
     <PackageReference Include="bunit" Version="2.15.2" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
@@ -24,7 +23,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\os-web\os-web.csproj" />
-    <ProjectReference Include="..\..\src\TayOs.AppHost\TayOs.AppHost.csproj" />
+    <ProjectReference Include="..\TayOs.Testing.AppHost\TayOs.Testing.AppHost.csproj" />
+    <Compile Include="..\TayOs.Testing.AppHost\AppHostCollection.cs" Link="Infrastructure\AppHostCollection.cs" />
   </ItemGroup>
 
 </Project>

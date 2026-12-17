@@ -1,3 +1,5 @@
+using TayOs.Data;
+
 namespace TayOs.Components.Panes.Mail;
 
 /// <summary>

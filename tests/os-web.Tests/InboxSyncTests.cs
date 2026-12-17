@@ -543,41 +543,31 @@ public sealed class InboxSyncTests(PostgresFixture postgres)
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         var batch = new InboxSyncBatch([Message("a", "First")], [], true, "cursor", false);
 
-        Assert.Equal(InboxWriteResult.LeaseLost,
-            (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, await test.FenceAsync(test.OwnerId, alias, JobLeaseState.Lost), default)).Result);
-        Assert.Equal(InboxWriteResult.CancelRequested,
-            (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, await test.FenceAsync(test.OwnerId, alias, JobLeaseState.CancelRequested), default)).Result);
-        var stale = (await test.FenceAsync(test.OwnerId, alias)) with { GrantRevision = Guid.NewGuid() };
-        Assert.Equal(InboxWriteResult.ConnectionChanged, (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, stale, default)).Result);
-        Assert.False(await test.Inbox.RecordFailureAsync(test.OwnerId, alias, InboxSyncStatus.Reconnect, "x", stale, default));
-        Assert.False(await test.Inbox.RecordFailureAsync(test.OwnerId, alias, InboxSyncStatus.Failed, "x",
-            await test.FenceAsync(test.OwnerId, alias, JobLeaseState.Lost), default));
-        Assert.False(await test.Inbox.RecordFailureAsync(test.OwnerId, alias, InboxSyncStatus.Cancelled, "x",
-            await test.FenceAsync(test.OwnerId, alias), default, onlyIfCancelRequested: true));
-        Assert.Empty((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages);
-        await using (var db = test.Factory.CreateDbContext())
-        {
-            Assert.False(await db.InboxSyncStates.IgnoreQueryFilters().AnyAsync());
-        }
-
-        // The job lease check: held, then cancel requested, then lost once the lease expires.
         var queued = await test.Orchestrator.QueueAsync(test.OwnerId, new TabWorkRequest("lease", "mail", "Sync",
             Kind: JobKind.SyncInbox, ConnectionAlias: alias));
         var queue = test.Services.GetRequiredService<PostgresJobQueue>();
         var execution = new JobExecution((await queue.ClaimAsync(default))!, queue);
-        async Task<JobLeaseState> LeaseAsync()
-        {
-            await using var db = test.Factory.CreateDbContext();
-            return await execution.LockLeaseAsync(db, default);
-        }
-        Assert.Equal(JobLeaseState.Held, await LeaseAsync());
+        var fence = await test.ReadFenceAsync(test.OwnerId, alias, execution.Lease);
+        var stale = fence with { GrantRevision = Guid.NewGuid() };
+        var lost = fence with { Lease = execution.Lease with { Token = Guid.NewGuid() } };
+        Assert.Equal(InboxWriteResult.ConnectionChanged, (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, stale, default)).Result);
+        Assert.Equal(InboxWriteResult.LeaseLost, (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, lost, default)).Result);
+        Assert.False(await test.Inbox.RecordFailureAsync(test.OwnerId, alias, InboxSyncStatus.Reconnect, "x", stale, default));
+        Assert.False(await test.Inbox.RecordFailureAsync(test.OwnerId, alias, InboxSyncStatus.Failed, "x", lost, default));
+        Assert.False(await test.Inbox.RecordFailureAsync(test.OwnerId, alias, InboxSyncStatus.Cancelled, "x", fence,
+            default, onlyIfCancelRequested: true));
+
         await test.Orchestrator.CancelAsync(test.OwnerId, queued.Id);
-        Assert.Equal(JobLeaseState.CancelRequested, await LeaseAsync());
+        Assert.Equal(InboxWriteResult.CancelRequested,
+            (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, fence, default)).Result);
+        Assert.Empty((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages);
         await using (var db = test.Factory.CreateDbContext())
         {
+            Assert.False(await db.InboxSyncStates.IgnoreQueryFilters().AnyAsync());
             await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() - interval '1 second' WHERE "Id" = {execution.Id}""");
         }
-        Assert.Equal(JobLeaseState.Lost, await LeaseAsync());
+        Assert.Equal(InboxWriteResult.LeaseLost,
+            (await test.Inbox.ApplyAsync(test.OwnerId, alias, batch, fence, default)).Result);
     }
 
     [PostgresFact]
@@ -770,14 +760,40 @@ public sealed class InboxSyncTests(PostgresFixture postgres)
 
         public FakeAIAgent Agent { get; set; } = new();
 
-        /// <summary>A fence for writes outside a job: the current grant and a lease in <paramref name="lease"/>.</summary>
-        public async Task<InboxWriteFence> FenceAsync(Guid ownerId, string alias, JobLeaseState lease = JobLeaseState.Held) =>
-            new((await Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(ownerId, alias, default))!.Revision,
-                (_, _) => Task.FromResult(lease));
+        public async Task<InboxWriteFence> ReadFenceAsync(Guid ownerId, string alias, JobLease lease) =>
+            new((await Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(ownerId, alias, default))!.Revision, lease);
 
-        public async Task SeedAsync(Guid ownerId, string alias, params InboxMessage[] messages) =>
-            Assert.Equal(InboxWriteResult.Saved, (await Inbox.ApplyAsync(ownerId, alias,
-                new InboxSyncBatch(messages, [], true, "cursor", false), await FenceAsync(ownerId, alias), default)).Result);
+        public async Task<T> WithSyntheticLeaseAsync<T>(Guid ownerId, string alias, Func<InboxWriteFence, Task<T>> write)
+        {
+            var id = Guid.NewGuid();
+            var token = Guid.NewGuid();
+            var now = DateTimeOffset.UtcNow;
+            await using var db = Factory.CreateDbContext();
+            db.SetOwner(ownerId);
+            db.Jobs.Add(new Job
+            {
+                OwnerId = ownerId, Id = id, ExecutionId = id, Kind = JobKind.SyncInbox, ConnectionAlias = alias,
+                Lane = $"fixture:{id:N}", IdempotencyKey = $"fixture:{id:N}", Payload = "{}",
+                CreatedAt = now, UpdatedAt = now, AvailableAt = now, Status = WorkItemStatus.Running,
+                LeaseToken = token, LeaseUntil = now.AddMinutes(2)
+            });
+            await db.SaveChangesAsync();
+            try
+            {
+                return await write(await ReadFenceAsync(ownerId, alias, new JobLease(ownerId, id, token)));
+            }
+            finally
+            {
+                await db.Jobs.Where(job => job.Id == id).ExecuteDeleteAsync();
+            }
+        }
+
+        public async Task SeedAsync(Guid ownerId, string alias, params InboxMessage[] messages)
+        {
+            var batch = new InboxSyncBatch(messages, [], true, "cursor", false);
+            var result = await WithSyntheticLeaseAsync(ownerId, alias, fence => Inbox.ApplyAsync(ownerId, alias, batch, fence, default));
+            Assert.Equal(InboxWriteResult.Saved, result.Result);
+        }
 
         public Task<WorkItemProgress> SyncAsync(Guid ownerId, string alias) => RunAsync(ownerId, alias, JobKind.SyncInbox);
 

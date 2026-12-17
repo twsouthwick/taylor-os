@@ -44,10 +44,10 @@ public sealed class ProtectedCacheTests
         var ciphertext = cache.SealJobResult(owner, execution, JsonSerializer.Serialize(result));
 
         Assert.DoesNotContain("Synthetic job output", ciphertext);
-        var restored = Assert.IsType<JobResult>(cache.ReadJobResult(new Job { OwnerId = owner, ExecutionId = execution, Result = ciphertext }));
+        var restored = Assert.IsType<JobResult>(cache.ReadJobResult(new JobSnapshot { OwnerId = owner, ExecutionId = execution, Result = ciphertext }));
         Assert.Equal("Synthetic job output", Assert.Single(restored.Summaries).Value);
-        Assert.False(cache.TryReadJobResult(new Job { OwnerId = Guid.NewGuid(), ExecutionId = execution, Result = ciphertext }, out _));
+        Assert.False(cache.TryReadJobResult(new JobSnapshot { OwnerId = Guid.NewGuid(), ExecutionId = execution, Result = ciphertext }, out _));
         Assert.ThrowsAny<CryptographicException>(() =>
-            cache.ReadJobResult(new Job { OwnerId = owner, ExecutionId = Guid.NewGuid(), Result = ciphertext }));
+            cache.ReadJobResult(new JobSnapshot { OwnerId = owner, ExecutionId = Guid.NewGuid(), Result = ciphertext }));
     }
 }

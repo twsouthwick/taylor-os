@@ -10,6 +10,7 @@ on:
       - Directory.Build.*
       - src/os-web/**
       - src/TayOs.Core/**
+      - src/TayOs.Data/**
       - .github/workflows/container.yml
   push:
     branches: [main]

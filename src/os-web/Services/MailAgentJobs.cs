@@ -11,25 +11,6 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 /// <summary>Mail text read for one owner. Every field is untrusted provider data.</summary>
-public sealed record MailContent(string Id, string From, string Subject, string Body);
-
-/// <summary>
-/// Reads the owner's own messages for Copilot jobs. Implementations must scope every read to
-/// <paramref name="ownerId"/> and must not write to the provider.
-/// </summary>
-public interface IMailContentSource
-{
-    Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
-        CancellationToken cancellationToken);
-}
-
-/// <summary>Saves validated classifications for the owner's own messages. Never writes to the provider.</summary>
-public interface IMailClassificationStore
-{
-    Task SaveAsync(Guid ownerId, string? connectionAlias, IReadOnlyList<MailClassification> classifications,
-        CancellationToken cancellationToken);
-}
-
 internal sealed class DiscardingMailClassificationStore : IMailClassificationStore
 {
     public Task SaveAsync(Guid ownerId, string? connectionAlias, IReadOnlyList<MailClassification> classifications,
@@ -46,26 +27,6 @@ internal sealed class UnconnectedMailContentSource : IMailContentSource
 }
 
 /// <summary>The only categories a classification may return.</summary>
-public enum MailCategory
-{
-    Reply,
-    TakeAction,
-    Verify,
-    Read,
-    None
-}
-
-/// <summary>The only cleanup suggestions a classification may return. Suggestions are never applied automatically.</summary>
-public enum MailSuggestion
-{
-    Keep,
-    Archive,
-    Delete
-}
-
-public sealed record MailClassification(string MessageId, string Subject, MailCategory Category, string Reason,
-    MailSuggestion Suggestion = MailSuggestion.Keep);
-
 public sealed record MailSummary(string Summary, IReadOnlyList<string> Highlights, int MessageCount);
 
 /// <summary>

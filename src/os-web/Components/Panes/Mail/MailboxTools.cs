@@ -1,4 +1,5 @@
 using System.Text.Json;
+using TayOs.Data;
 
 namespace TayOs.Components.Panes.Mail;
 
@@ -36,7 +37,7 @@ public sealed class MailboxTools
 
     public Task<string> ListMessagesAsync(int top = 10, string folder = "Inbox", CancellationToken cancellationToken = default)
     {
-        return Task.FromResult(LiveMailboxUnavailable(MailboxAlias));
+        return Task.FromResult(MailboxOperationResponses.LiveMailboxUnavailable(MailboxAlias));
     }
 
     public Task<string> SummarizeMessageAsync(string messageId, CancellationToken cancellationToken = default)
@@ -46,17 +47,17 @@ public sealed class MailboxTools
             return Task.FromResult("{\"message\":\"messageId is required\"}");
         }
 
-        return Task.FromResult(LiveMailboxUnavailable(MailboxAlias));
+        return Task.FromResult(MailboxOperationResponses.LiveMailboxUnavailable(MailboxAlias));
     }
 
     public Task<string> CreateFolderAsync(string displayName, string? parentFolderId = null, CancellationToken cancellationToken = default)
     {
-        return Task.FromResult(LiveMailboxUnavailable(MailboxAlias));
+        return Task.FromResult(MailboxOperationResponses.LiveMailboxUnavailable(MailboxAlias));
     }
 
     public Task<string> RenameFolderAsync(string folderId, string newDisplayName, CancellationToken cancellationToken = default)
     {
-        return Task.FromResult(LiveMailboxUnavailable(MailboxAlias));
+        return Task.FromResult(MailboxOperationResponses.LiveMailboxUnavailable(MailboxAlias));
     }
 
     public string PrepareReview(string folder = "Inbox", int messageCount = 10, string action = "review")
@@ -88,12 +89,5 @@ public sealed class MailboxTools
     {
         return _operationService.CancelOperation(_ownerId, operationId);
     }
-
-    internal static string LiveMailboxUnavailable(string alias, string? operationId = null) =>
-        JsonSerializer.Serialize(new
-        {
-            selectedMailbox = alias, operationId, status = "unavailable",
-            message = "Live mailbox operations are not enabled. The dashboard uses sample data only."
-        });
 }
 

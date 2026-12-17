@@ -1,9 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
-using TayOs.Data;
-
-namespace TayOs.Components.Panes.Mail;
+namespace TayOs.Data;
 
 public sealed record PreparedMailboxOperation(
     Guid OwnerId,
@@ -189,7 +187,7 @@ public sealed class MailboxOperationService : IMailboxOperationStore
 
         if (record.Type != MailboxOperationType.Review)
         {
-            return MailboxTools.LiveMailboxUnavailable(record.MailboxAlias, operationId);
+            return MailboxOperationResponses.LiveMailboxUnavailable(record.MailboxAlias, operationId);
         }
 
         // Acknowledging a review consumes it without writing anything to the provider.

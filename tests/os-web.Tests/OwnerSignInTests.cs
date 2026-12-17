@@ -114,7 +114,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         Assert.Equal("Alice's job", Assert.Single(await jobs.GetAllAsync(ownerA)).Title);
         Assert.Equal("Bob's job", Assert.Single(await jobs.GetAllAsync(ownerB)).Title);
 
-        var claim = Assert.IsType<Job>(await queue.ClaimAsync(default));
+        var claim = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
         Assert.Equal(alicesJob.Id, claim.Id.ToString());
         Assert.True(await queue.FinishAsync(claim, WorkItemStatus.Failed, "Synthetic failure.", null, null, TimeSpan.Zero, default));
         Assert.Null(await jobs.RetryAsync(ownerB, alicesJob.Id));

@@ -35,15 +35,16 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await test.ClassifyAsync(test.OtherOwnerId, other, ("shared", MailCategory.Reply, MailSuggestion.Keep));
         var savedToday = await test.Inbox.GetTodayAsync(test.OwnerId, default);
         Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
-        Assert.True(await test.Inbox.RecordFailureAsync(test.OwnerId, gmail, InboxSyncStatus.Failed, "Inbox refresh failed.",
-            await test.FenceAsync(test.OwnerId, gmail), default));
+        Assert.True(await test.WithSyntheticLeaseAsync(test.OwnerId, gmail, fence =>
+            test.Inbox.RecordFailureAsync(test.OwnerId, gmail, InboxSyncStatus.Failed, "Inbox refresh failed.", fence, default)));
         await test.Orchestrator.QueueAsync(test.OtherOwnerId, new TabWorkRequest("bob-refresh", "mail", "Private job",
             Kind: JobKind.SyncInbox, ConnectionAlias: other));
 
         await using var ui = new BunitContext();
         ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
-        ui.Services.AddSingleton(new CalendarStore(new OwnerScopedDbContextFactory(test.Factory)));
+        ui.Services.AddSingleton(new CalendarStore(new OwnerScopedDbContextFactory(test.Factory),
+            new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), TimeProvider.System));
         ui.Services.AddSingleton(test.Orchestrator);
         ui.Services.AddSingleton(TimeProvider.System);
         ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);

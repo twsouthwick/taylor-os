@@ -1,15 +1,8 @@
 using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 using TayOs.Models;
 
 namespace TayOs.Services;
-
-internal sealed record JobResult(
-    IReadOnlyList<TabSummary> Summaries,
-    IReadOnlyList<RecommendationItem> Recommendations,
-    int SuccessfulSteps,
-    int FailedSteps);
 
 internal sealed record JobOutcome(JobResult Result, string Message);
 
@@ -18,7 +11,7 @@ internal interface IJobHandler<TPayload>
     Task<JobOutcome> RunAsync(TPayload payload, JobExecution execution, CancellationToken cancellationToken);
 }
 
-internal sealed class JobExecution(Job job, IJobQueue queue)
+internal sealed class JobExecution(JobSnapshot job, IJobQueue queue)
 {
     public Guid Id => job.Id;
     public Guid ExecutionId => job.ExecutionId;
@@ -26,14 +19,14 @@ internal sealed class JobExecution(Job job, IJobQueue queue)
     public string? ConnectionAlias => job.ConnectionAlias;
     public JobKind Kind => job.Kind;
     internal JobLease Lease => new(job.OwnerId, job.Id, job.LeaseToken);
-    public int Checkpoint => job.Checkpoint;
-    public int Progress => job.Progress;
+    public int Checkpoint { get; private set; } = job.Checkpoint;
+    public int Progress { get; private set; } = job.Progress;
     public JobResult? PartialResult { get; } = job.Result is null ? null : queue.ReadResult(job);
 
     public async Task ReportAsync(int checkpoint, int progress, string message, JobResult partialResult, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (checkpoint <= job.Checkpoint || progress < job.Progress || progress >= 100)
+        if (checkpoint <= Checkpoint || progress < Progress || progress >= 100)
         {
             throw new ArgumentOutOfRangeException(nameof(checkpoint),
                 "The checkpoint must advance and progress cannot decrease or reach 100.");
@@ -44,33 +37,10 @@ internal sealed class JobExecution(Job job, IJobQueue queue)
             throw new OperationCanceledException("The job was cancelled or its lease was lost.", cancellationToken);
         }
 
-        job.Checkpoint = checkpoint;
-        job.Progress = progress;
-    }
-
-    internal Task<JobLeaseState> LockLeaseAsync(TayOsDbContext db, CancellationToken cancellationToken) =>
-        Lease.LockAsync(db, cancellationToken);
-}
-
-internal readonly record struct JobLease(Guid OwnerId, Guid JobId, Guid? Token)
-{
-    /// <summary>
-    /// Locks this attempt's job row inside the caller's transaction, so the caller's writes commit only
-    /// while this attempt still holds its lease. A newer attempt can't claim the job until they commit.
-    /// </summary>
-    internal async Task<JobLeaseState> LockAsync(TayOsDbContext db, CancellationToken cancellationToken)
-    {
-        var rows = await db.Database.SqlQuery<bool>($"""
-            SELECT "CancelRequested" AS "Value" FROM jobs
-            WHERE "OwnerId" = {OwnerId} AND "Id" = {JobId} AND "Status" = 'Running'
-              AND "LeaseToken" = {Token} AND "LeaseUntil" > clock_timestamp()
-            FOR UPDATE
-            """).ToListAsync(cancellationToken);
-        return rows.Count == 0 ? JobLeaseState.Lost : rows[0] ? JobLeaseState.CancelRequested : JobLeaseState.Held;
+        Checkpoint = checkpoint;
+        Progress = progress;
     }
 }
-
-internal enum JobLeaseState { Lost, Held, CancelRequested }
 
 internal sealed record JobHandlerRegistration(
     JobKind Kind,
@@ -95,9 +65,6 @@ internal sealed record JobHandlerRegistration(
             return services.GetRequiredService<THandler>().RunAsync(payload, execution, ct);
         });
 }
-
-// Only these server-created values are persisted. Do not put delegated credentials in job payloads.
-internal sealed record DashboardJobPayload(string Source, string Title, string? Description);
 
 /// <summary>
 /// A handler failure the worker maps to a durable Jobs state. <see cref="UserMessage"/> is shown to the

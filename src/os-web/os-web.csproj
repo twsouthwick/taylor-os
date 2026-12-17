@@ -27,13 +27,6 @@
     <!-- Shared owner-scoped cache (#99): HybridCache with Aspire's Redis distributed cache as L2. -->
     <PackageReference Include="Aspire.StackExchange.Redis.DistributedCaching" Version="17.0.2" />
     <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="11.1.0" />
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
-    <PackageReference Include="Pgvector.EntityFrameworkCore" Version="0.3.0" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1">
-      <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>
@@ -43,6 +36,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
   </ItemGroup>
 
 </Project>

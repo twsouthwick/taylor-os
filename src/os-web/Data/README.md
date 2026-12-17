@@ -1,6 +1,7 @@
 # Web database migrations
 
-The web app applies EF Core migrations at startup under a PostgreSQL advisory lock that also
+The web app applies EF Core migrations from `src/TayOs.Data/Persistence/Migrations` at
+startup under a PostgreSQL advisory lock that also
 covers baseline inspection and reset, serializing concurrent startups. Runtime database
 configuration comes from Aspire's `taylordb` reference; migration tooling uses
 `TAYOS_DESIGN_CONNECTION_STRING` only to construct the design-time provider.

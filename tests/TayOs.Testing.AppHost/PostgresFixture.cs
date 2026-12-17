@@ -6,13 +6,6 @@ using Xunit;
 
 namespace TayOs.Tests.Infrastructure;
 
-// Keep AppHost integration tests from building the same web project concurrently.
-[CollectionDefinition(Name, DisableParallelization = true)]
-public sealed class AppHostCollection : ICollectionFixture<PostgresFixture>
-{
-    public const string Name = "AppHost integration";
-}
-
 public sealed class PostgresFixture : IAsyncLifetime
 {
     private readonly Lazy<Task<(DistributedApplication App, string ConnectionString)>> _postgres = new(StartAsync);
@@ -56,7 +49,7 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     internal static async Task<DistributedApplication> BuildAppAsync(CancellationToken ct)
     {
-        var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(ct);
+        var builder = await TestAppHost.CreateBuilderAsync([], ct);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Parameters:postgres-password"] = Guid.NewGuid().ToString("N")

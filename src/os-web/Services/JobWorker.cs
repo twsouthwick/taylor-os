@@ -80,7 +80,7 @@ internal sealed class JobWorker(
     private static string WithPrefix(string? userMessage, string fallback, string suffix) =>
         userMessage is null ? fallback : $"{userMessage} {suffix}";
 
-    private async Task RunJobAsync(Job job, CancellationToken stoppingToken)
+    private async Task RunJobAsync(JobSnapshot job, CancellationToken stoppingToken)
     {
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         using var monitor = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -170,7 +170,7 @@ internal sealed class JobWorker(
         }
     }
 
-    private async Task MaintainLeaseAsync(Job job, CancellationTokenSource execution, CancellationToken ct)
+    private async Task MaintainLeaseAsync(JobSnapshot job, CancellationTokenSource execution, CancellationToken ct)
     {
         using var timer = new PeriodicTimer(_options.LeaseDuration / 3 < _options.PollInterval
             ? _options.LeaseDuration / 3 : _options.PollInterval);

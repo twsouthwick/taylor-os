@@ -17,7 +17,7 @@ internal sealed record ConnectedAccountRegistration(
 
 internal sealed class ConnectedAccountSettings
 {
-    internal const string Graph = "graph";
+    internal const string Graph = ConnectedAccountProviders.Graph;
     internal const string Google = "google";
     private const string EntraHost = "https://login.microsoftonline.com";
     private const string OriginKey = "TAYOS_CONNECTED_ACCOUNTS_ORIGIN";

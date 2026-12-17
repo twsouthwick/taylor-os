@@ -35,7 +35,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(contexts);
-        services.AddSingleton(connections);
+        services.AddSingleton<IConnectedAccountStore>(connections);
+        services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(clock);
         SyncCalendarJobHandler.Register(services);
         services.AddSingleton<IOutlookCalendarProvider>(fake);
@@ -132,7 +133,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
 
         async Task RunNextAsync()
         {
-            var job = Assert.IsType<Job>(await queue.ClaimAsync(default));
+            var job = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
             await using var scope = provider.CreateAsyncScope();
             var handler = Assert.Single(scope.ServiceProvider.GetServices<JobHandlerRegistration>());
             var outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new JobExecution(job, queue), default);

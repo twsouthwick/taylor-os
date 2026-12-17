@@ -12,7 +12,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
-using TayOs.Components.Panes.Mail;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -88,7 +87,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         Assert.Contains("\"status\":\"expired\"",
             await operationService.ConfirmReviewAsync(ownerA, "expired-operation", "same-alias", dryRun: false));
-        await new DatabaseRetention(dbFactory, TimeProvider.System, NullLogger<DatabaseRetention>.Instance).PruneAsync(default);
+        await new DatabaseRetentionStore(dbFactory, TimeProvider.System).PruneAsync(default);
         await using (var ownerContext = await scopedFactory.CreateDbContextAsync(ownerA))
         {
             Assert.DoesNotContain(await ownerContext.PreparedMailboxOperations.ToListAsync(),
@@ -438,9 +437,9 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             Assert.Empty((await inbox.GetOverviewAsync(bob, default)).Messages);
             Assert.Null(await inbox.GetCursorAsync(bob, alias, default));
             var queue = new PostgresJobQueue(restartedFactory, restartedContexts, Options.Create(new JobRunnerOptions()), new JobSignals(), cache);
-            var jobs = new PostgresAgentOrchestrator(queue, []);
-            Assert.Equal(summary, Assert.Single((await jobs.GetByIdAsync(signedInAgain, jobId.ToString()))!.Summaries).Value);
-            Assert.Null(await jobs.GetByIdAsync(bob, jobId.ToString()));
+            var job = Assert.IsType<JobSnapshot>(await queue.GetAsync(signedInAgain, jobId, default));
+            Assert.Equal(summary, Assert.Single(queue.ReadResult(job)!.Summaries).Value);
+            Assert.Null(await queue.GetAsync(bob, jobId, default));
 
             var operations = new MailboxOperationService(restartedContexts, TimeProvider.System);
             Assert.Contains("\"status\":\"not-found\"", await operations.ConfirmReviewAsync(bob, operation, alias, false));
@@ -523,7 +522,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             await db.SaveChangesAsync();
         }
 
-        var retention = new DatabaseRetention(factory, new FakeTimeProvider(now), NullLogger<DatabaseRetention>.Instance);
+        var retention = new DatabaseRetentionStore(factory, new FakeTimeProvider(now));
         await retention.PruneAsync(default);
         await retention.PruneAsync(default);
         foreach (var owner in owners)

@@ -8,9 +8,13 @@ For installing and running Taylor OS, see [README.md](README.md).
 |---|---|
 | `src/os-web` | The Blazor Server dashboard (`TayOs.dll`). |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
+| `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core, not the dashboard or AppHost. |
 | `src/TayOs.AppHost` | Aspire AppHost. Composes the web app, PostgreSQL and the Redis cache for local development. |
-| `tests/os-web.Tests` | .NET unit and integration tests for the dashboard, persistence, jobs and sign-in. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
+| `tests/os-web.Tests` | Dashboard, job handler and sign-in tests. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
+| `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
+| `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
+| `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`. |
 | `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
@@ -79,9 +83,9 @@ Other dimensions are supported with exact nearest-neighbor search.
 ## Build and test
 
 ```bash
-dotnet build src/os-web/os-web.csproj --nologo
-dotnet build src/TayOs.AppHost/TayOs.AppHost.csproj --nologo
-dotnet test tests/os-web.Tests/os-web.Tests.csproj
+dotnet build taylor-os.slnx --nologo
+dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
+dotnet test taylor-os.slnx
 npm test
 npm run typecheck
 ```
@@ -90,10 +94,11 @@ With any container runtime Aspire supports and a trusted developer certificate
 (`dotnet dev-certs https --trust`), the web tests start the AppHost's disposable PostgreSQL,
 Redis, and Authelia through Aspire automatically. No connection string or accounts are required.
 Without a container runtime the integration tests fail; use `--filter 'Category!=Integration'`
-to run only database-free tests. See
+to select the non-integration tests, or run the standalone Core and Data unit projects without Aspire. See
 [the web test README](tests/os-web.Tests/README.md).
 
-Database schema and migration rules are in [src/os-web/Data/README.md](src/os-web/Data/README.md).
+The EF model and migrations live in `src/TayOs.Data/Persistence`. See the
+[database guide](src/os-web/Data/README.md) for schema, upgrade and protection rules.
 
 ## Sign-in and ownership
 

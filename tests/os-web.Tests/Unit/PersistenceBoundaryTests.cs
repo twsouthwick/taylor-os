@@ -16,6 +16,7 @@ using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.News;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -90,7 +91,8 @@ public sealed class PersistenceBoundaryTests
             typeof(JobWorker), typeof(JobExecution), typeof(PostgresAgentOrchestrator), typeof(SyncInboxJobHandler),
             typeof(InboxSyncScheduler), typeof(EmbedMessagesJobHandler), typeof(MailAgentRunner),
             typeof(ClassifyMessagesJobHandler), typeof(SummarizeMessagesJobHandler),
-            typeof(MailTab), typeof(NewsTab), typeof(AccountsTab), typeof(MailboxToolsFactory), typeof(MailboxTools)
+            typeof(MailTab), typeof(NewsTab), typeof(AccountsTab), typeof(MailboxToolsFactory), typeof(MailboxTools),
+            typeof(SyncCalendarJobHandler), typeof(NewsRefreshJobHandler), typeof(NewsRefreshScheduler)
         ];
         Type[] forbidden =
         [

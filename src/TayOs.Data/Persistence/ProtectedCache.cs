@@ -16,7 +16,7 @@ internal sealed class ProtectedCache(IDataProtectionProvider protection)
     public string SealJobResult(Guid ownerId, Guid executionId, string json) =>
         JsonSerializer.Serialize(ForExecution(ownerId, executionId).Protect(json));
 
-    public JobResult? ReadJobResult(Job job)
+    public JobResult? ReadJobResult(JobSnapshot job)
     {
         if (job.Result is null)
         {
@@ -29,7 +29,7 @@ internal sealed class ProtectedCache(IDataProtectionProvider protection)
     }
 
     /// <summary>For display only. Resumable work must use <see cref="ReadJobResult"/> so it never runs without its saved state.</summary>
-    public bool TryReadJobResult(Job job, out JobResult? result)
+    public bool TryReadJobResult(JobSnapshot job, out JobResult? result)
     {
         try
         {

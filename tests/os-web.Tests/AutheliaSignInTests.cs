@@ -34,7 +34,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         var cancellation = timeout.Token;
         using var fixture = new AutheliaFixture();
-        var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(
+        var builder = await TestAppHost.CreateBuilderAsync(
             [
                 "--TaylorOsTestOidc:Enabled=true",
                 "--Authelia:Users:0:Username=alice",

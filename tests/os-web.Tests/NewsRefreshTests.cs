@@ -90,7 +90,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.Null(await db.NewsEntries.Where(entry => entry.Key == $"old-{NewsRefreshJobHandler.RetainedArticlesPerOwner - 1}")
                 .Select(entry => entry.ArticleText).SingleAsync());
             Assert.Equal("Previously fetched text", await otherDb.NewsEntries.Select(entry => entry.ArticleText).SingleAsync());
-            var digest = await new NewsSubscriptions(contexts, fetcher).ReadDigestAsync(owner, default);
+            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts), fetcher).ReadDigestAsync(owner, default);
             Assert.Equal("Full article", digest[0].StatusLabel);
             Assert.Equal("Feed teaser", digest[0].Excerpt);
         }
@@ -138,7 +138,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var work = await orchestrator.QueueAsync(owner, Request("initial"));
         Assert.Equal(work.Id, (await orchestrator.QueueAsync(owner, Request("initial"))).Id);
 
-        var firstAttempt = Assert.IsType<Job>(await queue.ClaimAsync(default));
+        var firstAttempt = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
         await using (var scope = services.CreateAsyncScope())
         {
             var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
@@ -209,7 +209,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         await using var services = JobServices(factory, fetcher, TimeSpan.FromMinutes(1)).BuildServiceProvider();
         var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var scheduler = new NewsRefreshScheduler(factory, orchestrator, Options.Create(new NewsRefreshOptions()), clock,
+        var scheduler = new NewsRefreshScheduler(services.GetRequiredService<PostgresJobQueue>(), orchestrator, Options.Create(new NewsRefreshOptions()), clock,
             NullLogger<NewsRefreshScheduler>.Instance);
         await Task.WhenAll(scheduler.EnqueueDueAsync(default), scheduler.EnqueueDueAsync(default));
         var work = Assert.Single(await orchestrator.GetAllAsync(owner));
@@ -293,7 +293,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         try
         {
             await WaitAsync(orchestrator, owner, initial.Id, item => item.Status == WorkItemStatus.Completed);
-            var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory)), fetcher);
             var savedAt = Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc;
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
@@ -396,6 +396,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var services = new ServiceCollection();
         AddQueueServices(services, factory);
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<NewsRefreshStore>();
         services.AddSingleton(fetcher);
         services.AddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
         services.AddSingleton<JobWorker>();

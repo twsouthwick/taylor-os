@@ -9,9 +9,13 @@
     <Project Path="src/os-web/os-web.csproj" />
     <Project Path="src/TayOs.AppHost/TayOs.AppHost.csproj" />
     <Project Path="src/TayOs.Core/TayOs.Core.csproj" />
+    <Project Path="src/TayOs.Data/TayOs.Data.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/os-web.Tests/os-web.Tests.csproj" />
     <Project Path="tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj" />
+    <Project Path="tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj" />
+    <Project Path="tests/TayOs.Data.IntegrationTests/TayOs.Data.IntegrationTests.csproj" />
+    <Project Path="tests/TayOs.Testing.AppHost/TayOs.Testing.AppHost.csproj" />
   </Folder>
 </Solution>

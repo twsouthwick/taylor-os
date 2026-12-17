@@ -1,8 +1,9 @@
 # Web tests
 
-Keep unit and integration tests in `os-web.Tests` so they can share fixtures and test-only
-access to internal app types without a second project. Mark tests that need PostgreSQL or
-Aspire as `Category=Integration`; new database-free unit tests belong under `Unit/`.
+Keep dashboard, provider, scheduler and job-handler tests in `os-web.Tests`. Put database-free
+persistence tests in `TayOs.Data.Tests` and PostgreSQL cases that exercise only persistence in
+`TayOs.Data.IntegrationTests`. Mark tests that need PostgreSQL or Aspire as `Category=Integration`;
+new database-free web unit tests belong under `Unit/`.
 
 The test project references the AppHost, so install the matching
 [Aspire CLI](../../DEVELOPER.md#prerequisites) before building it or running tests.
@@ -18,7 +19,7 @@ WSL containers) and trust the ASP.NET Core developer certificate with
 `dotnet dev-certs https --trust`, then run:
 
 ```powershell
-dotnet test tests/os-web.Tests/os-web.Tests.csproj
+dotnet test taylor-os.slnx
 ```
 
 The tests don't select or probe a runtime themselves. Each integration test starts the AppHost with
@@ -26,8 +27,8 @@ Aspire.Hosting.Testing, and Aspire picks the runtime. Integration tests always r
 start their containers, they fail. To select only the shared PostgreSQL integration tests, use
 `--filter 'Database=Postgres'`.
 
-The shared xUnit collection starts only the `postgres` resource from `TayOs.AppHost` once
-with Aspire.Hosting.Testing. No connection string, external database, or accounts are
+The shared xUnit collection in `TayOs.Testing.AppHost` starts only the `postgres` resource
+from `TayOs.AppHost` once per test assembly with Aspire.Hosting.Testing. No connection string, external database, or accounts are
 required. Each test creates a uniquely named `tayos_test_*` database and drops only that
 database when finished. Add `[PostgresFact]` or `[PostgresTheory]` and inject `PostgresFixture`
 in the `AppHostCollection` collection. Use `CreateAppMigratedAsync()` when a test needs the
@@ -40,7 +41,8 @@ Never point it at production or a shared database.
 
 Local runs and the `.NET build and test` GitHub Actions job use the AppHost's pgvector-enabled
 PostgreSQL image. The embedding migration installs the vector extension and creates an HNSW
-index. CI reports PostgreSQL counts separately and fails if any of these tests are skipped.
+index. CI reports PostgreSQL counts across all test projects and fails if any of these tests
+are skipped or fewer than 70 execute.
 
 The same job compares the EF model with its migration snapshot. To run the guard locally
 without a database or credentials:
@@ -48,7 +50,7 @@ without a database or credentials:
 ```powershell
 dotnet tool restore
 $env:TAYOS_DESIGN_CONNECTION_STRING = 'Host=127.0.0.1;Database=taylordb'
-dotnet ef migrations has-pending-model-changes --project src/os-web
+dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data
 ```
 
 ## Provider isolation

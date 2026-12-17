@@ -7,6 +7,7 @@ using TayOs.Components.Panes.Overview;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Services.News;
+using TayOs.Data;
 using Xunit;
 
 namespace TayOs.Tests;

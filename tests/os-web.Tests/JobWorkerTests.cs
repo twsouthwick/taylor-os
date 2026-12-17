@@ -15,80 +15,6 @@ namespace TayOs.Tests;
 public sealed class JobWorkerTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task CompetingClaimsRespectGlobalCapacityAndLaneOrder()
-    {
-        await using var test = await JobTest.CreateAsync(postgres);
-        var first = await test.EnqueueAsync("first", "personal");
-        var second = await test.EnqueueAsync("second", "personal");
-        var otherLane = await test.EnqueueAsync("calendar", "workiq");
-
-        var claims = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => test.Queue.ClaimAsync(default)));
-        var claim = Assert.Single(claims.OfType<Job>());
-        Assert.Equal(first.Id, claim.Id.ToString());
-        Assert.Equal(1, claim.Attempts);
-
-        await using var parallel = test.CreateServices(options => options.MaxConcurrency = 2);
-        var queue = parallel.GetRequiredService<PostgresJobQueue>();
-        var secondClaim = Assert.IsType<Job>(await queue.ClaimAsync(default));
-        Assert.Equal(otherLane.Id, secondClaim.Id.ToString());
-        Assert.Null(await queue.ClaimAsync(default));
-
-        Assert.True(await queue.FinishAsync(claim, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
-        Assert.Equal(second.Id, (await queue.ClaimAsync(default))?.Id.ToString());
-    }
-
-    [PostgresFact]
-    public async Task LockedLaneHeadIsSkippedWithoutOvertakingIt()
-    {
-        await using var test = await JobTest.CreateAsync(postgres);
-        var head = await test.EnqueueAsync("head", "personal");
-        await test.EnqueueAsync("behind head", "personal");
-        var otherLane = await test.EnqueueAsync("different lane", "workiq");
-
-        await using var db = test.Factory.CreateDbContext();
-        await using var transaction = await db.Database.BeginTransactionAsync();
-        await db.Database.ExecuteSqlAsync($"""SELECT 1 FROM jobs WHERE "Id" = {Guid.Parse(head.Id)} FOR UPDATE""");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        Assert.Equal(otherLane.Id, (await test.Queue.ClaimAsync(timeout.Token))?.Id.ToString());
-    }
-
-    [PostgresFact]
-    public async Task SameAliasAcrossOwnersRunsInSeparateLanesButJobKindsShareAnOwnersLane()
-    {
-        await using var test = await JobTest.CreateAsync(postgres);
-        await using var parallel = test.CreateServices(options => options.MaxConcurrency = 3);
-        var queue = parallel.GetRequiredService<PostgresJobQueue>();
-        var head = await test.EnqueueAsync("Classify", "personal");
-        var next = await test.EnqueueAsync("Sync", "personal", JobKind.SyncInbox);
-        var otherOwner = await test.Orchestrator.QueueAsync(test.OtherOwnerId,
-            new TabWorkRequest("sync", "mail", "Sync", Kind: JobKind.SyncInbox, ConnectionAlias: "personal"));
-
-        var firstClaim = Assert.IsType<Job>(await queue.ClaimAsync(default));
-        Assert.Equal(head.Id, firstClaim.Id.ToString());
-        Assert.Equal(otherOwner.Id, (await queue.ClaimAsync(default))?.Id.ToString());
-        Assert.Null(await queue.ClaimAsync(default));
-
-        Assert.True(await queue.FinishAsync(firstClaim, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
-        Assert.Equal(next.Id, (await queue.ClaimAsync(default))?.Id.ToString());
-    }
-
-    [PostgresFact]
-    public async Task QueuePersistsOnlyTheHandlerPayloadNotTheFullRequest()
-    {
-        await using var test = await JobTest.CreateAsync(postgres);
-        var item = await test.Orchestrator.QueueAsync(test.OwnerId,
-            new TabWorkRequest("preview", "mail", "Review inbox", "Synthetic description",
-                Detail: "UI-only detail", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: "personal"));
-
-        var job = await test.ReadJobAsync(item.Id);
-        using var document = JsonDocument.Parse(job.Payload);
-        Assert.Equal(new[] { "Description", "Source", "Title" },
-            document.RootElement.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
-        Assert.Equal(new DashboardJobPayload("mail", "Review inbox", "Synthetic description"),
-            document.RootElement.Deserialize<DashboardJobPayload>());
-    }
-
-    [PostgresFact]
     public async Task RestartResumesCheckpointInNewScopeAndFencesTheOldLease()
     {
         await using var test = await JobTest.CreateAsync(postgres);
@@ -137,9 +63,9 @@ public sealed class JobWorkerTests(PostgresFixture postgres)
             Assert.NotEqual(firstScope, recovery.Scope);
             Assert.Equal(1, recovery.Checkpoint);
             Assert.Equal("Read sample", Assert.Single(recovery.Result!.Summaries).Value);
-            Assert.False(await test.Queue.RenewAsync(abandoned, default));
-            Assert.False(await test.Queue.CheckpointAsync(abandoned, 2, 80, "Stale progress", Partial, default));
-            Assert.False(await test.Queue.FinishAsync(abandoned, WorkItemStatus.Failed, "Stale result", null, null, TimeSpan.Zero, default));
+            Assert.False(await test.Queue.RenewAsync(abandoned.ToSnapshot(), default));
+            Assert.False(await test.Queue.CheckpointAsync(abandoned.ToSnapshot(), 2, 80, "Stale progress", Partial, default));
+            Assert.False(await test.Queue.FinishAsync(abandoned.ToSnapshot(), WorkItemStatus.Failed, "Stale result", null, null, TimeSpan.Zero, default));
             allowCompletion.SetResult();
             var completed = await test.WaitForAsync(item.Id, WorkItemStatus.Completed);
             Assert.Equal(2, completed.SuccessfulSteps);
@@ -254,45 +180,12 @@ public sealed class JobWorkerTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task ExpiredUnsafeJobRequiresReconciliationAndIsNotReplayed()
-    {
-        await using var test = await JobTest.CreateAsync(postgres);
-        var original = await test.Queue.EnqueueAsync(test.OwnerId, new TabWorkRequest("unsafe", "mail", "Unsafe synthetic job"),
-            replaySafe: false, default);
-        Assert.Equal(original.Id, (await test.Queue.ClaimAsync(default))?.Id);
-        await using var db = test.Factory.CreateDbContext();
-        await ExpireAsync(db, original.Id);
-        var recovered = Assert.IsType<Job>(await test.Queue.ClaimAsync(default));
-        Assert.Equal(WorkItemStatus.Failed, recovered.Status);
-        Assert.Equal(1, recovered.Attempts);
-        Assert.Contains("Reconcile", recovered.Message);
-        Assert.Null(await test.Orchestrator.RetryAsync(test.OwnerId, original.Id.ToString()));
-    }
-
-    [PostgresFact]
-    public async Task RecoveryHonorsCancellationPersistedBeforeTheWorkerStopped()
-    {
-        await using var test = await JobTest.CreateAsync(postgres);
-        var item = await test.EnqueueAsync("cancel before recovery", "personal");
-        var claimed = Assert.IsType<Job>(await test.Queue.ClaimAsync(default));
-        Assert.True(await test.Queue.CheckpointAsync(claimed, 1, 50, "Saved partial progress.", Partial, default));
-        Assert.True(await test.Orchestrator.CancelAsync(test.OwnerId, item.Id));
-
-        await using var db = test.Factory.CreateDbContext();
-        await ExpireAsync(db, claimed.Id);
-        var recovered = Assert.IsType<Job>(await test.Queue.ClaimAsync(default));
-        Assert.Equal(WorkItemStatus.Cancelled, recovered.Status);
-        Assert.Equal(1, recovered.Attempts);
-        Assert.Equal(1, (await test.WaitForAsync(item.Id, WorkItemStatus.Cancelled)).SuccessfulSteps);
-    }
-
-    [PostgresFact]
     public async Task UnreadableSavedResultIsListedButNeverResumed()
     {
         await using var test = await JobTest.CreateAsync(postgres);
         var corrupt = await test.EnqueueAsync("corrupt", "personal");
         var healthy = await test.EnqueueAsync("healthy", "workiq");
-        var claimed = Assert.IsType<Job>(await test.Queue.ClaimAsync(default));
+        var claimed = Assert.IsType<JobSnapshot>(await test.Queue.ClaimAsync(default));
         Assert.Equal(corrupt.Id, claimed.Id.ToString());
         Assert.True(await test.Queue.CheckpointAsync(claimed, 1, 50, "Saved partial progress.", Partial, default));
         await using var db = test.Factory.CreateDbContext();
