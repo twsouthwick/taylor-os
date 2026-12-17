@@ -18,5 +18,6 @@ public sealed class MailboxToolsFactory
         _operationService = operationService;
     }
 
-    public MailboxTools Create(string mailboxAlias) => new(_authService, _operationService, mailboxAlias);
+    public MailboxTools Create(Guid ownerId, string mailboxAlias) =>
+        new(_authService, _operationService, ownerId, mailboxAlias);
 }

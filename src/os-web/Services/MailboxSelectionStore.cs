@@ -11,16 +11,19 @@ namespace TayOs.Services;
 /// </summary>
 public sealed class MailboxSelectionStore
 {
-    private readonly IDbContextFactory<TayOsDbContext> _dbContextFactory;
+    private readonly OwnerScopedDbContextFactory _dbContextFactory;
 
-    public MailboxSelectionStore(IDbContextFactory<TayOsDbContext> dbContextFactory)
+    public MailboxSelectionStore(OwnerScopedDbContextFactory dbContextFactory)
     {
         _dbContextFactory = dbContextFactory;
     }
 
-    public MailboxSelectionState Load()
+    public MailboxSelectionState Load(Guid ownerId)
     {
-        using var db = _dbContextFactory.CreateDbContext();
+        using var db = _dbContextFactory.CreateDbContext(ownerId);
+        db.PreparedMailboxOperations
+            .Where(operation => operation.ExpiresAtUtc < DateTimeOffset.UtcNow)
+            .ExecuteDelete();
         var account = db.MailboxAccounts.SingleOrDefault(a => a.IsSelected);
         if (account is null)
         {
@@ -35,12 +38,14 @@ public sealed class MailboxSelectionStore
         };
     }
 
-    public void Save(MailboxSelectionState state)
+    public void Save(Guid ownerId, MailboxSelectionState state)
     {
-        using var db = _dbContextFactory.CreateDbContext();
+        using var db = _dbContextFactory.CreateDbContext(ownerId);
+        using var transaction = db.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
 
         // Clear any previously selected account first so the partial unique index on
-        // IsSelected never sees two rows selected at once.
+        // IsSelected never sees two rows selected at once. The owner scope and transaction
+        // prevent another owner's selection from being changed.
         foreach (var previouslySelected in db.MailboxAccounts.Where(a => a.IsSelected))
         {
             previouslySelected.IsSelected = false;
@@ -48,11 +53,12 @@ public sealed class MailboxSelectionStore
 
         if (!string.IsNullOrWhiteSpace(state.SelectedAlias))
         {
-            var account = db.MailboxAccounts.Find(state.SelectedAlias);
+            var account = db.MailboxAccounts.SingleOrDefault(a => a.Alias == state.SelectedAlias);
             if (account is null)
             {
                 account = new MailboxAccount
                 {
+                    OwnerId = ownerId,
                     Alias = state.SelectedAlias,
                     CreatedAtUtc = state.UpdatedAtUtc
                 };
@@ -65,5 +71,6 @@ public sealed class MailboxSelectionStore
         }
 
         db.SaveChanges();
+        transaction.Commit();
     }
 }

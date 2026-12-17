@@ -14,34 +14,106 @@ namespace TayOs.Data;
 /// </summary>
 public sealed class TayOsDbContext : DbContext
 {
+    internal const string PreparedOperationAccountForeignKey = "FK_prepared_mailbox_operations_mailbox_accounts";
+
     public TayOsDbContext(DbContextOptions<TayOsDbContext> options)
         : base(options)
     {
     }
 
+    public Guid? CurrentOwnerId { get; private set; }
+
+    public DbSet<OwnerRecord> Owners => Set<OwnerRecord>();
+
     public DbSet<MailboxAccount> MailboxAccounts => Set<MailboxAccount>();
 
     public DbSet<PreparedMailboxOperationRecord> PreparedMailboxOperations => Set<PreparedMailboxOperationRecord>();
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
+
+    public void SetOwner(Guid ownerId)
     {
-        ConfigureMailbox(modelBuilder);
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("An owner ID is required.", nameof(ownerId));
+        }
+
+        if (CurrentOwnerId is Guid currentOwnerId && currentOwnerId != ownerId)
+        {
+            throw new InvalidOperationException("A database context cannot be reused for a different owner.");
+        }
+
+        CurrentOwnerId = ownerId;
     }
 
-    private static void ConfigureMailbox(ModelBuilder modelBuilder)
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        ConfigureOwner(modelBuilder);
+        ConfigureMailbox(modelBuilder);
+        modelBuilder.Entity<DataProtectionKeyRecord>(entity =>
+        {
+            entity.ToTable("data_protection_keys");
+            entity.HasKey(key => key.FriendlyName);
+            entity.Property(key => key.FriendlyName).HasMaxLength(256);
+            entity.Property(key => key.Xml).IsRequired();
+        });
+    }
+
+    public override int SaveChanges()
+    {
+        ValidateOwnerScope();
+        return base.SaveChanges();
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        ValidateOwnerScope();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        ValidateOwnerScope();
+        return base.SaveChangesAsync(cancellationToken);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        ValidateOwnerScope();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void ConfigureOwner(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<OwnerRecord>(entity =>
+        {
+            entity.ToTable("owners");
+            entity.HasKey(owner => owner.Id);
+            entity.HasQueryFilter(owner => CurrentOwnerId == owner.Id);
+            entity.Property<uint>("xmin").IsRowVersion();
+        });
+    }
+
+    private void ConfigureMailbox(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<MailboxAccount>(entity =>
         {
             entity.ToTable("mailbox_accounts");
-            entity.HasKey(a => a.Alias);
+            entity.HasKey(a => new { a.OwnerId, a.Alias });
+            entity.HasQueryFilter(a => CurrentOwnerId == a.OwnerId);
             entity.Property(a => a.Alias).HasMaxLength(64);
             entity.Property(a => a.Provider).HasMaxLength(32).IsRequired();
             entity.Property(a => a.DisplayName).HasMaxLength(256);
+            entity.Property<uint>("xmin").IsRowVersion();
+            entity.HasOne<OwnerRecord>()
+                .WithMany()
+                .HasForeignKey(a => a.OwnerId)
+                .OnDelete(DeleteBehavior.Cascade);
 
             // Selection lives on the account row itself rather than a separate singleton
-            // "current selection" table - a partial unique index enforces that at most one
-            // account is ever selected at a time.
-            entity.HasIndex(a => a.IsSelected)
+            // "current selection" table - a partial unique index enforces at most one
+            // selection for each owner.
+            entity.HasIndex(a => new { a.OwnerId, a.IsSelected })
                 .IsUnique()
                 .HasFilter("\"IsSelected\" = true");
         });
@@ -49,14 +121,21 @@ public sealed class TayOsDbContext : DbContext
         modelBuilder.Entity<PreparedMailboxOperationRecord>(entity =>
         {
             entity.ToTable("prepared_mailbox_operations");
-            entity.HasKey(o => o.OperationId);
+            entity.HasKey(o => new { o.OwnerId, o.OperationId });
+            entity.HasQueryFilter(o => CurrentOwnerId == o.OwnerId);
             entity.Property(o => o.OperationId).HasMaxLength(64);
             entity.Property(o => o.Type).HasConversion<string>().HasMaxLength(32).IsRequired();
             entity.Property(o => o.MailboxAlias).HasMaxLength(64).IsRequired();
             entity.Property(o => o.Folder).HasMaxLength(256).IsRequired();
             entity.Property(o => o.Summary).HasMaxLength(1024).IsRequired();
             entity.Property(o => o.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
-            entity.HasIndex(o => o.ExpiresAtUtc);
+            entity.Property<uint>("xmin").IsRowVersion();
+            entity.HasIndex(o => new { o.OwnerId, o.ExpiresAtUtc });
+            entity.HasOne<MailboxAccount>()
+                .WithMany()
+                .HasForeignKey(o => new { o.OwnerId, o.MailboxAlias })
+                .HasConstraintName(PreparedOperationAccountForeignKey)
+                .OnDelete(DeleteBehavior.Cascade);
 
             // Message IDs are an opaque, order-preserving list with no relational value of their
             // own, so they are stored as a single JSON column rather than a child table.
@@ -69,5 +148,44 @@ public sealed class TayOsDbContext : DbContext
                 value => value.Aggregate(0, (hash, id) => HashCode.Combine(hash, id.GetHashCode())),
                 value => value.ToList()));
         });
+    }
+
+    private void ValidateOwnerScope()
+    {
+        foreach (var entry in ChangeTracker.Entries())
+        {
+            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted)
+                || entry.Entity is DataProtectionKeyRecord)
+            {
+                continue;
+            }
+
+            if (CurrentOwnerId is not Guid ownerId)
+            {
+                throw new InvalidOperationException("An owner-scoped database context is required to save application data.");
+            }
+
+            if (entry.Entity is OwnerRecord owner)
+            {
+                var ownerOriginalId = entry.State == EntityState.Added
+                    ? owner.Id
+                    : (Guid)entry.Property(nameof(OwnerRecord.Id)).OriginalValue!;
+                if (ownerOriginalId != ownerId || owner.Id != ownerId)
+                {
+                    throw new InvalidOperationException("An owner can only be changed within its own database scope.");
+                }
+
+                continue;
+            }
+
+            var originalOwnerId = entry.State == EntityState.Added
+                ? ownerId
+                : (Guid)entry.Property(nameof(MailboxAccount.OwnerId)).OriginalValue!;
+            var currentOwnerId = (Guid)entry.Property(nameof(MailboxAccount.OwnerId)).CurrentValue!;
+            if (originalOwnerId != ownerId || currentOwnerId != ownerId)
+            {
+                throw new InvalidOperationException("Application data can only be changed within its owner scope.");
+            }
+        }
     }
 }

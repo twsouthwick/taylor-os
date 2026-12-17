@@ -8,6 +8,8 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
+builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddAuthorization();
 builder.Services.AddSingleton<ICopilotTaskRunner, DemoCopilotTaskRunner>();
 builder.Services.AddSingleton<IAgentOrchestratorService, InMemoryAgentOrchestratorService>();
 
@@ -18,6 +20,8 @@ builder.Services.AddSingleton<IAgentOrchestratorService, InMemoryAgentOrchestrat
 // singletons.
 builder.Services.AddDbContextFactory<TayOsDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("taylordb")));
+builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
+builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
 
 builder.Services.AddSingleton<MailboxSelectionStore>();
 builder.Services.AddSingleton<MailboxAuthService>();
@@ -26,12 +30,14 @@ builder.Services.AddSingleton<MailboxToolsFactory>();
 
 var app = builder.Build();
 
-// Ensure the app database schema exists before any service resolves it.
+// Apply reviewed EF migrations before any service resolves application state.
 using (var startupScope = app.Services.CreateScope())
 {
     var dbContextFactory = startupScope.ServiceProvider.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
-    using var appDb = dbContextFactory.CreateDbContext();
-    appDb.Database.EnsureCreated();
+    await using var appDb = await dbContextFactory.CreateDbContextAsync();
+    var logger = startupScope.ServiceProvider.GetRequiredService<ILoggerFactory>()
+        .CreateLogger("TayOs.Database");
+    await EnsureCreatedDatabaseUpgrader.MigrateAsync(appDb, logger);
 }
 
 // Configure the HTTP request pipeline.

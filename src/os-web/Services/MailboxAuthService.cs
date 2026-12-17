@@ -11,6 +11,7 @@ namespace TayOs.Services;
 /// is handled by Azure.Identity's persistent MSAL token cache (encrypted by the OS credential
 /// store, e.g. DPAPI on Windows) instead of any custom token storage/refresh code, matching the
 /// requirement to rely on the official Microsoft SDKs rather than a hand-rolled auth layer.
+/// Client and token-cache identities are partitioned by owner as well as mailbox alias.
 /// </summary>
 public sealed class MailboxAuthService
 {
@@ -27,8 +28,18 @@ public sealed class MailboxAuthService
         return !string.IsNullOrWhiteSpace(GetClientId()) && !string.IsNullOrWhiteSpace(GetTenantId());
     }
 
-    public GraphServiceClient? CreateGraphClient(string alias, out string errorResult)
+    public GraphServiceClient? CreateGraphClient(Guid ownerId, string alias, out string errorResult)
     {
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("An owner ID is required.", nameof(ownerId));
+        }
+
+        if (string.IsNullOrWhiteSpace(alias))
+        {
+            throw new ArgumentException("A mailbox alias is required.", nameof(alias));
+        }
+
         var clientId = GetClientId();
         var tenantId = GetTenantId();
 
@@ -43,7 +54,9 @@ public sealed class MailboxAuthService
         }
 
         errorResult = string.Empty;
-        return _clients.GetOrAdd(alias, key =>
+        var ownerAlias = alias.Trim().ToLowerInvariant();
+        var cacheKey = $"{ownerId:N}:{ownerAlias}";
+        return _clients.GetOrAdd(cacheKey, _ =>
         {
             var credential = new DeviceCodeCredential(new DeviceCodeCredentialOptions
             {
@@ -51,10 +64,11 @@ public sealed class MailboxAuthService
                 TenantId = tenantId,
                 // Persist the MSAL token cache (access + refresh tokens) to disk, encrypted by
                 // the OS credential store, so sign-in survives app restarts without any custom
-                // token persistence code. Each mailbox alias gets its own isolated cache.
+                // token persistence code. Owner and mailbox alias both partition the cache so
+                // one owner's cached credentials can never be reused by another owner.
                 TokenCachePersistenceOptions = new TokenCachePersistenceOptions
                 {
-                    Name = $"TayOs.PersonalMail.{key}"
+                    Name = $"TayOs.PersonalMail.{ownerId:N}.{ownerAlias}"
                 },
                 DeviceCodeCallback = (deviceCodeInfo, cancellationToken) =>
                 {

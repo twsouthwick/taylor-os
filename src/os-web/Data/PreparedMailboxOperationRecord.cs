@@ -3,13 +3,15 @@ using TayOs.Services;
 namespace TayOs.Data;
 
 /// <summary>
-/// Durable copy of a <see cref="PreparedMailboxOperation"/>. Prepared operations used to live only
+/// Owner-scoped durable copy of a <see cref="PreparedMailboxOperation"/>. Prepared operations used to live only
 /// in an in-process <c>ConcurrentDictionary</c>, so they could not survive an app restart and
 /// left no audit trail; persisting them makes the prepare/confirm/cancel safety model durable
 /// without changing its single-use, expiring semantics.
 /// </summary>
 public sealed class PreparedMailboxOperationRecord
 {
+    public Guid OwnerId { get; set; }
+
     public string OperationId { get; set; } = default!;
 
     public MailboxOperationType Type { get; set; }

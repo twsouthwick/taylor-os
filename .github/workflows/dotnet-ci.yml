@@ -22,8 +22,20 @@ jobs:
     # This job always reports so it can be a required check; extension-only changes skip the .NET steps.
     name: .NET build and test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -104,6 +116,7 @@ jobs:
         if: steps.discover.outputs.found == 'true'
         env:
           TEST_PROJECTS: ${{ steps.discover.outputs.projects }}
+          TAYOS_TEST_POSTGRES: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Username=postgres;Password=${{ github.run_id }}-${{ github.run_attempt }}
         shell: bash
         run: |
           while IFS= read -r project; do
