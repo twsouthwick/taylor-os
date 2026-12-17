@@ -7,15 +7,19 @@ using AngleSharp.Text;
 
 namespace TayOs.Services.News;
 
-internal static class ArticleReader
+internal interface IArticleReader
+{
+    Task<SourceArticle> ReadAsync(string? url, string? excerpt, CancellationToken ct);
+}
+
+internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
 {
     internal const int MaxTextLength = 32_768;
     private const string Noise =
         "script,style,noscript,template,svg,iframe,nav,aside,footer,form,dialog,[role=dialog],[aria-modal=true]";
     private const string Hidden = "[hidden],[aria-hidden=true i],[inert],dialog:not([open]),template,[style]";
 
-    internal static async Task<SourceArticle> ReadAsync(PublicHttpFetcher fetcher, string? url, string? excerpt,
-        CancellationToken ct)
+    public async Task<SourceArticle> ReadAsync(string? url, string? excerpt, CancellationToken ct)
     {
         var hasExcerpt = !string.IsNullOrWhiteSpace(excerpt);
         if (url is null)

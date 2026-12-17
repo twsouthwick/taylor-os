@@ -2,9 +2,15 @@ using System.Text.Json;
 
 namespace TayOs.Services;
 
-internal static class DelegatedTokenRefresher
+internal interface IDelegatedTokenRefresher
 {
-    public static async Task<DelegatedTokens> RefreshAsync(HttpClient client, ConnectedAccountRegistration registration,
+    Task<DelegatedTokens> RefreshAsync(HttpClient client, ConnectedAccountRegistration registration,
+        DelegatedTokens tokens, DateTimeOffset now, CancellationToken ct);
+}
+
+internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
+{
+    public async Task<DelegatedTokens> RefreshAsync(HttpClient client, ConnectedAccountRegistration registration,
         DelegatedTokens tokens, DateTimeOffset now, CancellationToken ct)
     {
         if (!string.Equals(tokens.ClientId, registration.ClientId, StringComparison.Ordinal))

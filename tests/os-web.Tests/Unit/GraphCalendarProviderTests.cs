@@ -1,4 +1,7 @@
 using System.Net;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using TayOs.Services;
 using Xunit;
 
@@ -61,20 +64,40 @@ public sealed class GraphCalendarProviderTests
         Assert.Equal(1, requests);
     }
 
+    [Fact]
+    public async Task RefreshPassesTheConfiguredGrantAndClockToTheRefresherAndPropagatesFailure()
+    {
+        using var client = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
+        using var cancellation = new CancellationTokenSource();
+        var refresher = Substitute.For<IDelegatedTokenRefresher>();
+        var provider = new GraphCalendarProvider(client, Settings(), refresher, new FakeTimeProvider(Start));
+        var grant = new DelegatedTokens("synthetic-access", "synthetic-refresh", Start, ClientId);
+        var error = new EmailProviderException(EmailProviderFailure.Transient);
+        refresher.RefreshAsync(client, Arg.Is<ConnectedAccountRegistration>(registration => registration.ClientId == ClientId),
+            grant, Start, cancellation.Token).ThrowsAsync(error);
+
+        var failure = await Assert.ThrowsAsync<EmailProviderException>(() =>
+            provider.RefreshGrantAsync(new(Guid.NewGuid(), "synthetic-account"), grant, cancellation.Token));
+
+        Assert.Same(error, failure);
+    }
+
     private static Task<OutlookCalendar[]> ReadAsync(HttpClient client)
     {
-        var settings = new ConnectedAccountSettings(key => key switch
-        {
-            "GRAPH_CLIENT_ID" => ClientId,
-            "GRAPH_CLIENT_SECRET" => "synthetic-secret",
-            "GRAPH_TENANT_ID" => "common",
-            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
-            _ => null
-        });
-        var provider = new GraphCalendarProvider(client, settings, TimeProvider.System);
+        var provider = new GraphCalendarProvider(client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
+            new FakeTimeProvider(Start));
         return provider.ReadCalendarsAsync(new(Guid.NewGuid(), "synthetic-account"),
             new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), default);
     }
+
+    private static ConnectedAccountSettings Settings() => new(key => key switch
+    {
+        "GRAPH_CLIENT_ID" => ClientId,
+        "GRAPH_CLIENT_SECRET" => "synthetic-secret",
+        "GRAPH_TENANT_ID" => "common",
+        "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
+        _ => null
+    });
 
     private sealed class StubTransport(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
     {

@@ -32,7 +32,7 @@ public sealed class NewsArticleTests
                 """);
         });
 
-        var result = await ArticleReader.ReadAsync(fetcher, Url, Lead, default);
+        var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
 
         Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
         var article = Assert.IsType<ReadableArticle>(result.Article);
@@ -54,7 +54,7 @@ public sealed class NewsArticleTests
     {
         using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"{optionalLogin}<article><p>{Body}</p></article>"));
 
-        var result = await ArticleReader.ReadAsync(fetcher, Url, Lead, default);
+        var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
 
         Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
         Assert.Equal(Body, result.SummaryInput(Lead));
@@ -65,7 +65,7 @@ public sealed class NewsArticleTests
     {
         using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"<p itemprop='articleBody'>{Body}</p>"));
 
-        var result = await ArticleReader.ReadAsync(fetcher, Url, Lead, default);
+        var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
 
         Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
         Assert.Equal(Body, result.SummaryInput(Lead));
@@ -80,7 +80,7 @@ public sealed class NewsArticleTests
             <section>No impact on surrounding areas was reported.</section></div>
             """));
 
-        var result = await ArticleReader.ReadAsync(fetcher, Url, "Coastal survey update", default);
+        var result = await new ArticleReader(fetcher).ReadAsync(Url, "Coastal survey update", default);
 
         Assert.Equal(ArticleAvailability.FullArticle, result.Availability);
         Assert.Equal($"{Lead}\n\nThe coast has changed considerably.\n\nSeveral more sites are open this season."
@@ -99,7 +99,7 @@ public sealed class NewsArticleTests
         using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(
             $"<div itemprop='articleBody'><div><p>{Body}</p></div>{fakeClose}<p>Reporting from the coast"));
 
-        var result = await ArticleReader.ReadAsync(fetcher, Url, Lead, default);
+        var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
 
         Assert.Equal(ArticleAvailability.FeedExcerptOnly, result.Availability);
         Assert.Contains("incomplete", result.Reason);
@@ -119,7 +119,7 @@ public sealed class NewsArticleTests
     public async Task WallsAndTruncatedArticlesNeverSupplySummaryText(string html, bool signIn)
     {
         using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(html));
-        var result = await ArticleReader.ReadAsync(fetcher, Url, Lead, default);
+        var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
         Assert.Equal(signIn ? ArticleAvailability.SignInRequired : ArticleAvailability.FeedExcerptOnly, result.Availability);
         Assert.Null(result.Article);
         Assert.Equal(Lead, result.SummaryInput(Lead));
@@ -133,9 +133,10 @@ public sealed class NewsArticleTests
             ? Html($"<article><p>{Body}</p></article>", HttpStatusCode.PartialContent)
             : Html($"<article><p>{new string('x', ArticleReader.MaxTextLength + 1)}</p></article>"));
 
+        var reader = new ArticleReader(fetcher);
         foreach (var path in new[] { "/partial", "/long" })
         {
-            var result = await ArticleReader.ReadAsync(fetcher, $"https://article.example{path}", null, default);
+            var result = await reader.ReadAsync($"https://article.example{path}", null, default);
             Assert.Equal(ArticleAvailability.Unavailable, result.Availability);
             Assert.Null(result.Article);
         }
@@ -211,10 +212,11 @@ public sealed class NewsArticleTests
                 : Html($"<article><p>{Body}</p></article>");
         });
 
-        Assert.True((await ArticleReader.ReadAsync(fetcher, Url, Lead, default)).Retryable);
-        Assert.Contains("requested a pause", (await ArticleReader.ReadAsync(fetcher, Url, Lead, default)).Reason);
+        var reader = new ArticleReader(fetcher);
+        Assert.True((await reader.ReadAsync(Url, Lead, default)).Retryable);
+        Assert.Contains("requested a pause", (await reader.ReadAsync(Url, Lead, default)).Reason);
         Assert.Equal(ArticleAvailability.FullArticle,
-            (await ArticleReader.ReadAsync(fetcher, "https://other.example/story", Lead, default)).Availability);
+            (await reader.ReadAsync("https://other.example/story", Lead, default)).Availability);
         Assert.Equal(["article.example", "other.example"], requests);
     }
 

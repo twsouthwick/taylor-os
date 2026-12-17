@@ -17,6 +17,7 @@ internal sealed class SyncInboxJobHandler(
     IEnumerable<JobHandlerRegistration> jobHandlers,
     IServiceProvider services,
     IHttpClientFactory http,
+    IDelegatedTokenRefresher tokenRefresher,
     TimeProvider time,
     ILogger<SyncInboxJobHandler> logger) : IJobHandler<DashboardJobPayload>
 {
@@ -39,7 +40,7 @@ internal sealed class SyncInboxJobHandler(
             var provider = services.GetKeyedService<IEmailProvider>(grant.Provider)
                 ?? throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
             var client = http.CreateClient(HttpClientName);
-            var tokens = new AccessTokens(accounts, settings, time, logger, ownerId, grant, client);
+            var tokens = new AccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
             var mailbox = new EmailMailbox(ownerId, grant.ProviderAccountId);
 
             var cursor = await inbox.GetCursorAsync(ownerId, alias, ct);
@@ -205,8 +206,8 @@ internal sealed class SyncInboxJobHandler(
     }
 
     /// <summary>The access token for one sync. It is refreshed before it expires and at most once after a rejection.</summary>
-    private sealed class AccessTokens(IConnectedAccountStore accounts, ConnectedAccountSettings settings, TimeProvider time, ILogger logger,
-        Guid ownerId, MailboxGrant grant, HttpClient client)
+    private sealed class AccessTokens(IConnectedAccountStore accounts, ConnectedAccountSettings settings,
+        IDelegatedTokenRefresher tokenRefresher, TimeProvider time, ILogger logger, Guid ownerId, MailboxGrant grant, HttpClient client)
     {
         private bool _retried;
 
@@ -224,7 +225,7 @@ internal sealed class SyncInboxJobHandler(
         private async Task<string> RenewAsync(CancellationToken ct)
         {
             var registration = settings.Find(grant.Provider) ?? throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
-            var refreshed = await DelegatedTokenRefresher.RefreshAsync(client, registration, grant.Tokens, time.GetUtcNow(), ct);
+            var refreshed = await tokenRefresher.RefreshAsync(client, registration, grant.Tokens, time.GetUtcNow(), ct);
             var saved = await accounts.SaveRefreshedTokensAsync(ownerId, grant, refreshed, ct);
             if (saved is null)
             {
