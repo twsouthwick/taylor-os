@@ -20,7 +20,7 @@ internal static class ConnectedAccountOAuth
     internal const string OutcomeKey = "outcome";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
 
-    public static void AddConnectedAccounts(WebApplicationBuilder builder) =>
+    public static void AddConnectedAccounts(this WebApplicationBuilder builder) =>
         AddConnectedAccounts(builder.Services, new ConnectedAccountSettings(Environment.GetEnvironmentVariable));
 
     internal static void AddConnectedAccounts(IServiceCollection services, ConnectedAccountSettings settings)
@@ -76,7 +76,7 @@ internal static class ConnectedAccountOAuth
         }
     }
 
-    public static void MapConnectedAccounts(WebApplication app)
+    public static void MapConnectedAccounts(this WebApplication app)
     {
         var settings = app.Services.GetRequiredService<ConnectedAccountSettings>();
         foreach (var diagnostic in settings.Diagnostics)
