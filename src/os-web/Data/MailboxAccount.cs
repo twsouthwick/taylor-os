@@ -1,14 +1,16 @@
 namespace TayOs.Data;
 
 /// <summary>
-/// A mailbox alias the app knows about (e.g. because the user selected or previously used it).
+/// A mailbox alias the owner knows about (e.g. because they selected or previously used it).
 /// This table never stores credentials or tokens - those remain in the OS-protected MSAL token
 /// cache (see <see cref="TayOs.Services.MailboxAuthService"/>) - only the non-secret identity of
 /// the account.
 /// </summary>
 public sealed class MailboxAccount
 {
-    /// <summary>The mailbox alias; primary key.</summary>
+    public Guid OwnerId { get; set; }
+
+    /// <summary>The mailbox alias; unique within its owner.</summary>
     public string Alias { get; set; } = default!;
 
     public string Provider { get; set; } = "personal";

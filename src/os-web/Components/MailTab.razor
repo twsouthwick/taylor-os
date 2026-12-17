@@ -1,5 +1,6 @@
 @using TayOs.Models
 @using TayOs.Services
+@using Microsoft.AspNetCore.Components.Authorization
 @inject IAgentOrchestratorService Orchestrator
 @inject MailboxToolsFactory MailboxFactory
 @inject MailboxSelectionStore SelectionStore
@@ -13,8 +14,8 @@
     <div class="detail-card">
         <p>@StatusMessage</p>
         <div class="mailbox-actions">
-            <button @onclick='() => SelectMailboxAsync("workiq")' disabled="@(SelectedAlias == "workiq")">Use WorkIQ</button>
-            <button @onclick='() => SelectMailboxAsync("personal")' disabled="@(SelectedAlias == "personal")">Use personal</button>
+            <button @onclick='() => SelectMailboxAsync("workiq")' disabled="@(_ownerId is null || SelectedAlias == "workiq")">Use WorkIQ</button>
+            <button @onclick='() => SelectMailboxAsync("personal")' disabled="@(_ownerId is null || SelectedAlias == "personal")">Use personal</button>
         </div>
     </div>
 </section>
@@ -43,30 +44,45 @@
         }
     </ul>
 
-    <button @onclick="PrepareReviewAsync">Prepare cleanup review</button>
+    <button @onclick="PrepareReviewAsync" disabled="@(_ownerId is null || _mailbox is null)">Prepare cleanup review</button>
     @if (!string.IsNullOrWhiteSpace(PreparedOperationSummary))
     {
         <p class="detail-card">@PreparedOperationSummary</p>
-        <button @onclick="ConfirmReviewAsync" disabled="@(_lastOperationId is null)">Confirm review (dry run)</button>
+        <button @onclick="ConfirmReviewAsync" disabled="@(_lastOperationId is null || _ownerId is null)">Confirm review (dry run)</button>
     }
 </section>
 
 @code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
     private IReadOnlyList<RecommendationItem> Recommendations { get; set; } = Array.Empty<RecommendationItem>();
-    private string SelectedAlias { get; set; } = "workiq";
+    private string SelectedAlias { get; set; } = "Not selected";
     private string StatusMessage { get; set; } = string.Empty;
     private string PreparedOperationSummary { get; set; } = string.Empty;
     private string? _lastOperationId;
     private MailboxTools _mailbox = default!;
+    private Guid? _ownerId;
 
     protected override async Task OnInitializedAsync()
     {
+        var authenticationState = await AuthenticationStateTask;
+        _ownerId = OwnerIdentity.GetOwnerId(authenticationState.User);
+        if (_ownerId is not Guid ownerId)
+        {
+            StatusMessage = "Sign in with an owner identity to load saved mailbox state.";
+            return;
+        }
+
         // Restore whichever mailbox the user previously selected (persisted across restarts)
         // instead of defaulting silently; this still requires an explicit selection to have
         // happened at least once.
-        var selection = SelectionStore.Load();
-        SelectedAlias = string.IsNullOrWhiteSpace(selection.SelectedAlias) ? "workiq" : selection.SelectedAlias;
-        _mailbox = MailboxFactory.Create(SelectedAlias);
+        var selection = SelectionStore.Load(ownerId);
+        SelectedAlias = string.IsNullOrWhiteSpace(selection.SelectedAlias) ? "Not selected" : selection.SelectedAlias;
+        if (!string.IsNullOrWhiteSpace(selection.SelectedAlias))
+        {
+            _mailbox = MailboxFactory.Create(ownerId, selection.SelectedAlias);
+        }
 
         var workItems = await Orchestrator.GetAllAsync();
         Recommendations = workItems
@@ -90,22 +106,32 @@
 
     private void RefreshMailboxStatus()
     {
-        StatusMessage = _mailbox.MailboxStatus();
+        StatusMessage = _mailbox is null ? "Choose a mailbox to continue." : _mailbox.MailboxStatus();
     }
 
     private Task SelectMailboxAsync(string alias)
     {
+        if (_ownerId is not Guid ownerId)
+        {
+            return Task.CompletedTask;
+        }
+
         // Mailbox selection is always explicit: the user must choose the provider before any
         // Graph-backed action runs, matching the JS extension's explicit-selection safety model.
-        SelectionStore.Save(new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
+        SelectionStore.Save(ownerId, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
         SelectedAlias = alias;
-        _mailbox = MailboxFactory.Create(alias);
+        _mailbox = MailboxFactory.Create(ownerId, alias);
         RefreshMailboxStatus();
         return Task.CompletedTask;
     }
 
     private Task PrepareReviewAsync()
     {
+        if (_ownerId is null || _mailbox is null)
+        {
+            return Task.CompletedTask;
+        }
+
         // Destructive/bulk operations are only ever prepared here; execution requires a
         // separate explicit user confirmation via ConfirmReview with the returned operation ID.
         var preview = _mailbox.PrepareReview();
@@ -116,7 +142,7 @@
 
     private async Task ConfirmReviewAsync()
     {
-        if (_lastOperationId is null)
+        if (_lastOperationId is null || _mailbox is null)
         {
             return;
         }
