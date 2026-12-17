@@ -1,0 +1,311 @@
+using System.Buffers;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.WebSockets;
+using System.Text.Json;
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Testing;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Protocol;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+using TayOs.Data;
+using TayOs.Services;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace TayOs.Tests;
+
+public sealed class AutheliaSignInTests(ITestOutputHelper output)
+{
+    [Fact]
+    public async Task AspireOidcSignInIsolatesUsersAndRejectsAnUntrustedTenant()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        var cancellation = timeout.Token;
+        using var fixture = new AutheliaFixture();
+        var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(
+            [$"--TaylorOsTestOidc:FixtureDirectory={fixture.DirectoryPath}"], cancellation);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Parameters:test-oidc-client-secret"] = fixture.ClientSecret
+        });
+        Assert.Contains(builder.Resources, resource => resource.Name == "authelia");
+        await using var app = await builder.BuildAsync(cancellation);
+        await app.StartAsync(cancellation);
+        try
+        {
+            await app.ResourceNotifications.WaitForResourceHealthyAsync("os-web", cancellation);
+            await app.ResourceNotifications.WaitForResourceHealthyAsync("os-web-wrong-issuer", cancellation);
+        }
+        catch (DistributedApplicationException)
+        {
+            var logs = app.Services.GetRequiredService<ResourceLoggerService>();
+            foreach (var resource in new[] { "authelia", "postgres", "os-web", "os-web-wrong-issuer" })
+            {
+                await foreach (var batch in logs.GetAllAsync(resource))
+                {
+                    foreach (var line in batch.TakeLast(25))
+                    {
+                        output.WriteLine($"{resource}: {line.Content}");
+                    }
+                }
+            }
+
+            throw;
+        }
+
+        var web = app.GetEndpoint("os-web", "https");
+        var wrongIssuer = app.GetEndpoint("os-web-wrong-issuer", "https");
+        var issuer = new UriBuilder(app.GetEndpoint("authelia", "https")) { Host = "127.0.0.1" }.Uri;
+        using var anonymous = fixture.CreateClient(new CookieContainer());
+        var discovery = await WaitForDiscoveryAsync(anonymous, issuer, cancellation);
+        Assert.Equal(issuer.GetLeftPart(UriPartial.Authority), discovery.Issuer);
+        using (var dashboard = await anonymous.GetAsync(web, cancellation))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, dashboard.StatusCode);
+            Assert.Equal("/sign-in", new Uri(web, dashboard.Headers.Location!).AbsolutePath);
+        }
+
+        using (var negotiate = await anonymous.PostAsync(new Uri(web, "/_blazor/negotiate?negotiateVersion=1"), null, cancellation))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, negotiate.StatusCode);
+        }
+
+        var aliceCookies = new CookieContainer();
+        using var alice = fixture.CreateClient(aliceCookies);
+        using var aliceCallback = await SignInAsync(alice, web, fixture, "alice", cancellation);
+        Assert.Equal(HttpStatusCode.Redirect, aliceCallback.StatusCode);
+        var cookie = Assert.Single(aliceCookies.GetCookies(web).Cast<Cookie>(), item => item.Name == "__Host-TaylorOs");
+        Assert.True(cookie.Secure && cookie.HttpOnly);
+        Assert.Equal(HttpStatusCode.OK, (await alice.GetAsync(web, cancellation)).StatusCode);
+
+        var options = new DbContextOptionsBuilder<TayOsDbContext>()
+            .UseNpgsql(await app.GetConnectionStringAsync("taylordb", cancellation)).Options;
+        await using var db = new TayOsDbContext(options);
+        var users = db.AppUsers.IgnoreQueryFilters().AsNoTracking();
+        var aliceUser = await users.SingleAsync(cancellation);
+        Assert.Equal(discovery.Issuer, aliceUser.Issuer);
+        Assert.Equal(AutheliaFixture.SharedEmail, aliceUser.Email);
+        db.SetOwner(aliceUser.OwnerId);
+        db.MailboxAccounts.Add(new MailboxAccount
+        {
+            OwnerId = aliceUser.OwnerId, Alias = "alice-private", Provider = "test", IsSelected = true, CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync(cancellation);
+
+        using var repeat = fixture.CreateClient(new CookieContainer());
+        using var repeatCallback = await SignInAsync(repeat, web, fixture, "alice", cancellation);
+        Assert.Equal(HttpStatusCode.Redirect, repeatCallback.StatusCode);
+        Assert.Equal(aliceUser.OwnerId, (await users.SingleAsync(cancellation)).OwnerId);
+
+        var bobCookies = new CookieContainer();
+        using var bob = fixture.CreateClient(bobCookies);
+        using var bobCallback = await SignInAsync(bob, web, fixture, "bob", cancellation);
+        Assert.Equal(HttpStatusCode.Redirect, bobCallback.StatusCode);
+        var bobUser = await users.SingleAsync(user => user.OwnerId != aliceUser.OwnerId, cancellation);
+        Assert.Equal(aliceUser.Issuer, bobUser.Issuer);
+        Assert.Equal(aliceUser.Email, bobUser.Email);
+        Assert.NotEqual(aliceUser.Subject, bobUser.Subject);
+        await using (var bobDb = new TayOsDbContext(options))
+        {
+            bobDb.SetOwner(bobUser.OwnerId);
+            Assert.Empty(await bobDb.MailboxAccounts.ToListAsync(cancellation));
+        }
+
+        using var rejected = fixture.CreateClient(new CookieContainer());
+        using var rejectedCallback = await SignInAsync(rejected, wrongIssuer, fixture, "alice", cancellation);
+        Assert.Equal(HttpStatusCode.Forbidden, rejectedCallback.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await rejected.GetAsync(wrongIssuer, cancellation)).StatusCode);
+        Assert.Equal(2, await users.CountAsync(cancellation));
+
+        await AssertAudienceValidationAsync(anonymous, fixture, discovery, cancellation);
+        await AssertCircuitOwnershipAsync(fixture, web, aliceCookies, bobCookies, cancellation);
+    }
+
+    private static async Task<HttpResponseMessage> SignInAsync(
+        HttpClient client, Uri web, AutheliaFixture fixture, string username, CancellationToken cancellation)
+    {
+        using var challenge = await client.GetAsync(new Uri(web, "/auth/sign-in"), cancellation);
+        var authorize = Redirect(challenge, web);
+        using var request = await client.GetAsync(authorize, cancellation);
+        var login = Redirect(request, authorize);
+        var query = QueryHelpers.ParseQuery(login.Query);
+        using var loginResponse = await client.PostAsJsonAsync(new Uri(login, "/api/firstfactor"), new
+        {
+            username,
+            password = fixture.Password,
+            flow = query["flow"].ToString(),
+            flowID = query["flow_id"].ToString(),
+            targetURL = authorize.AbsoluteUri,
+            requestMethod = "GET"
+        }, cancellation);
+        Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
+        using var loginBody = JsonDocument.Parse(await loginResponse.Content.ReadAsStringAsync(cancellation));
+        Assert.Equal("OK", loginBody.RootElement.GetProperty("status").GetString());
+        var continuation = new Uri(login, loginBody.RootElement.GetProperty("data").GetProperty("redirect").GetString()!);
+        using var authorized = await client.GetAsync(continuation, cancellation);
+        var callback = Redirect(authorized, authorize);
+        Assert.Equal(new Uri(web, "/signin-oidc").GetLeftPart(UriPartial.Path), callback.GetLeftPart(UriPartial.Path));
+        Assert.True(QueryHelpers.ParseQuery(callback.Query).ContainsKey("code"));
+        return await client.GetAsync(callback, cancellation);
+    }
+
+    private static Uri Redirect(HttpResponseMessage response, Uri origin)
+    {
+        Assert.Contains(response.StatusCode, new[] { HttpStatusCode.Redirect, HttpStatusCode.SeeOther });
+        return new Uri(origin, response.Headers.Location!);
+    }
+
+    private static async Task<OpenIdConnectConfiguration> WaitForDiscoveryAsync(HttpClient client, Uri issuer, CancellationToken cancellation)
+    {
+        using var ready = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        ready.CancelAfter(TimeSpan.FromSeconds(30));
+        while (true)
+        {
+            try
+            {
+                using var response = await client.GetAsync(new Uri(issuer, "/.well-known/openid-configuration"), ready.Token);
+                if (response.IsSuccessStatusCode)
+                {
+                    return OpenIdConnectConfiguration.Create(await response.Content.ReadAsStringAsync(ready.Token));
+                }
+            }
+            catch (HttpRequestException ex) when (ex.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded)
+            {
+                // Aspire has allocated the port but Authelia may still be starting.
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(250), ready.Token);
+        }
+    }
+
+    private static async Task AssertAudienceValidationAsync(HttpClient client, AutheliaFixture fixture,
+        OpenIdConnectConfiguration discovery, CancellationToken cancellation)
+    {
+        var jwks = new JsonWebKeySet(await client.GetStringAsync(discovery.JwksUri, cancellation));
+        var key = new RsaSecurityKey(fixture.SigningKey) { KeyId = Assert.Single(jwks.Keys).Kid };
+        var options = new OpenIdConnectOptions();
+        new OidcSignIn(discovery.Issuer, discovery.Issuer, AutheliaFixture.ClientId, fixture.ClientSecret).Configure(options);
+        options.TokenValidationParameters.IssuerSigningKeys = jwks.GetSigningKeys();
+        var tokens = new JsonWebTokenHandler();
+        string IssueFor(string audience) => tokens.CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = discovery.Issuer,
+            Audience = audience,
+            SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.RsaSha256)
+        });
+        Assert.True((await tokens.ValidateTokenAsync(IssueFor(AutheliaFixture.ClientId), options.TokenValidationParameters)).IsValid);
+        var rejected = await tokens.ValidateTokenAsync(IssueFor("a-different-client"), options.TokenValidationParameters);
+        Assert.False(rejected.IsValid);
+        Assert.IsType<SecurityTokenInvalidAudienceException>(rejected.Exception);
+    }
+
+    private static async Task AssertCircuitOwnershipAsync(AutheliaFixture fixture, Uri web, CookieContainer alice, CookieContainer bob,
+        CancellationToken cancellation)
+    {
+        var services = new ServiceCollection();
+        services.AddRazorComponents().AddInteractiveServerComponents();
+        using var provider = services.BuildServiceProvider();
+        var protocol = Assert.Single(provider.GetServices<IHubProtocol>(), p => p.Name == "blazorpack");
+        using var aliceSocket = await OpenCircuitSocketAsync(fixture, protocol, web, alice, cancellation);
+        var circuitId = await InvokeCircuitAsync<string>(aliceSocket, protocol, "StartCircuit",
+            [web.AbsoluteUri, web.AbsoluteUri, "[]", ""], cancellation);
+        Assert.False(string.IsNullOrWhiteSpace(circuitId));
+
+        using var bobSocket = await OpenCircuitSocketAsync(fixture, protocol, web, bob, cancellation);
+        Assert.False(await InvokeCircuitAsync<bool>(bobSocket, protocol, "ConnectCircuit", [circuitId], cancellation));
+        Assert.False(await InvokeCircuitAsync<bool>(bobSocket, protocol, "ConnectCircuit", [Guid.NewGuid().ToString()], cancellation));
+        using var bobClient = fixture.CreateClient(bob);
+        using var disconnect = await bobClient.PostAsync(new Uri(web, "/_blazor/disconnect"),
+            new FormUrlEncodedContent([new("circuitId", circuitId)]), cancellation);
+        Assert.Equal(HttpStatusCode.NotFound, disconnect.StatusCode);
+
+        using var aliceReconnect = await OpenCircuitSocketAsync(fixture, protocol, web, alice, cancellation);
+        Assert.True(await InvokeCircuitAsync<bool>(aliceReconnect, protocol, "ConnectCircuit", [circuitId], cancellation));
+    }
+
+    private static async Task<ClientWebSocket> OpenCircuitSocketAsync(
+        AutheliaFixture fixture, IHubProtocol protocol, Uri web, CookieContainer cookies, CancellationToken cancellation)
+    {
+        var socket = new ClientWebSocket();
+        socket.Options.Cookies = cookies;
+        socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, errors) => fixture.ValidateCertificate(certificate, errors);
+        await socket.ConnectAsync(new UriBuilder(web) { Scheme = "wss", Path = "/_blazor" }.Uri, cancellation);
+        var handshake = new ArrayBufferWriter<byte>();
+        HandshakeProtocol.WriteRequestMessage(new(protocol.Name, protocol.Version), handshake);
+        await socket.SendAsync(handshake.WrittenMemory,
+            WebSocketMessageType.Text, true, cancellation);
+        var frame = new ReadOnlySequence<byte>(await ReceiveMessageAsync(socket, cancellation));
+        Assert.True(HandshakeProtocol.TryParseResponseMessage(ref frame, out var response));
+        Assert.Null(response!.Error);
+        return socket;
+    }
+
+    private static async Task<T> InvokeCircuitAsync<T>(ClientWebSocket socket, IHubProtocol protocol, string method,
+        object?[] arguments, CancellationToken cancellation)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var binder = new CircuitResultBinder(typeof(T));
+        await socket.SendAsync(protocol.GetMessageBytes(new InvocationMessage(id, method, arguments)),
+            WebSocketMessageType.Binary, true, cancellation);
+        while (true)
+        {
+            var frame = new ReadOnlySequence<byte>(await ReceiveMessageAsync(socket, cancellation));
+            while (protocol.TryParseMessage(ref frame, binder, out var message))
+            {
+                if (message is InvocationBindingFailureMessage failure)
+                    failure.BindingFailure.Throw();
+                if (message is InvocationMessage { Target: "JS.Error" } error)
+                    throw new InvalidOperationException($"Circuit reported an error while invoking {method}: {error.Arguments[0]}");
+                if (message is CloseMessage close)
+                    throw new InvalidOperationException($"Circuit closed while invoking {method}: {close.Error}");
+                if (message is CompletionMessage completion && completion.InvocationId == id)
+                {
+                    Assert.Null(completion.Error);
+                    return Assert.IsType<T>(completion.Result);
+                }
+            }
+        }
+    }
+
+    private static async Task<byte[]> ReceiveMessageAsync(ClientWebSocket socket, CancellationToken cancellation)
+    {
+        var buffer = new byte[4096];
+        using var stream = new MemoryStream();
+        while (true)
+        {
+            var received = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellation);
+            if (received.MessageType == WebSocketMessageType.Close)
+            {
+                throw new InvalidOperationException($"The circuit socket closed: {received.CloseStatusDescription}");
+            }
+
+            stream.Write(buffer, 0, received.Count);
+            if (received.EndOfMessage)
+            {
+                return stream.ToArray();
+            }
+        }
+    }
+
+    private sealed class CircuitResultBinder(Type returnType) : IInvocationBinder
+    {
+        public Type GetReturnType(string invocationId) => returnType;
+        public Type GetStreamItemType(string streamId) => throw new NotSupportedException();
+        public IReadOnlyList<Type> GetParameterTypes(string methodName) => methodName switch
+        {
+            "JS.Error" => [typeof(string)],
+            "JS.BeginInvokeJS" => [typeof(long), typeof(string), typeof(string), typeof(int), typeof(long), typeof(int)],
+            "JS.RenderBatch" => [typeof(long), typeof(byte[])],
+            _ => throw new InvalidOperationException($"Unexpected circuit message: {methodName}")
+        };
+    }
+}

@@ -12,6 +12,29 @@ any tables are dropped. Legacy records have no trustworthy owner and must not be
 Existing MSAL cache entries are also not reused: new token-cache names include the owner ID.
 Deleting a mailbox account revokes its prepared approvals, without affecting other owners.
 
+## Dashboard sign-in
+
+Configure the web process with these environment variables; app settings files and user secrets
+are not read for app sign-in:
+
+| Variable | Value |
+|---|---|
+| `TAYOS_OIDC_AUTHORITY` | HTTPS base URL for the provider's OpenID Connect discovery |
+| `TAYOS_OIDC_ISSUER` | Exact `issuer` from discovery for the allowed tenant, including any path or trailing slash |
+| `TAYOS_OIDC_CLIENT_ID` | Confidential web application's client ID and expected ID-token audience |
+| `TAYOS_OIDC_CLIENT_SECRET` | Client credential injected by the deployment's secret manager |
+
+Serve Taylor OS over HTTPS and register `https://<dashboard-host>/signin-oidc` as the callback.
+Use a tenant-specific issuer, not a wildcard or a multi-tenant discovery placeholder. The app
+uses the authorization code flow with PKCE and a secure, HTTP-only session cookie and never
+stores provider tokens. If any OIDC setting is absent or invalid, the app starts with sign-in
+and data surfaces disabled. The database and Data Protection prerequisites still apply.
+
+The `app_users` migration adds a unique `(issuer, subject)` identity mapped to a new owner on
+first sign-in. It does not attach existing rows to new users. Email, when present in the ID token,
+is display metadata only. Browser reconnects require the same signed-in owner and a circuit
+known to that server; if the server no longer recognizes the circuit, reload the dashboard.
+
 ## Data Protection keys
 
 Outside Development, startup requires `DataProtection:CertificatePath` (environment variable

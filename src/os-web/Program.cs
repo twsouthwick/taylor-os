@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.SignalR;
 using TayOs.Components;
 using TayOs.Data;
 using TayOs.Services;
@@ -9,7 +10,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddCascadingAuthenticationState();
-builder.Services.AddAuthorization();
+OidcSignIn.AddTaylorOsSignIn(builder);
+builder.Services.AddMemoryCache();
+builder.Services.AddSignalR(options => options.AddFilter<OwnerCircuitFilter>());
 builder.Services.AddSingleton<ICopilotTaskRunner, DemoCopilotTaskRunner>();
 builder.Services.AddSingleton<IAgentOrchestratorService, InMemoryAgentOrchestratorService>();
 
@@ -45,9 +48,19 @@ if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
 }
-app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+app.UseWhen(context => HttpMethods.IsGet(context.Request.Method)
+    && !context.Request.Path.StartsWithSegments("/_blazor")
+    && !context.Request.Path.StartsWithSegments("/auth"),
+    branch => branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true));
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseAntiforgery();
+app.Use(OwnerCircuitFilter.AuthorizeDisconnectAsync);
 app.MapStaticAssets();
+OidcSignIn.MapTaylorOsSignIn(app);
 app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode();
+    .AddInteractiveServerRenderMode(options =>
+        options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)
+    .RequireAuthorization(OwnerIdentity.Policy);
 
 app.Run();

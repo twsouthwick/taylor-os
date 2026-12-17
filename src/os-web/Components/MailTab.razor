@@ -66,13 +66,8 @@
 
     protected override async Task OnInitializedAsync()
     {
-        var authenticationState = await AuthenticationStateTask;
-        _ownerId = OwnerIdentity.GetOwnerId(authenticationState.User);
-        if (_ownerId is not Guid ownerId)
-        {
-            StatusMessage = "Sign in with an owner identity to load saved mailbox state.";
-            return;
-        }
+        var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+        _ownerId = ownerId;
 
         // Restore whichever mailbox the user previously selected (persisted across restarts)
         // instead of defaulting silently; this still requires an explicit selection to have
@@ -84,22 +79,12 @@
             _mailbox = MailboxFactory.Create(ownerId, selection.SelectedAlias);
         }
 
-        var workItems = await Orchestrator.GetAllAsync();
+        var workItems = await Orchestrator.GetAllAsync(ownerId);
         Recommendations = workItems
             .SelectMany(item => item.Recommendations)
             .Where(item => item.Source == "mail" || item.Source == "overview")
             .Take(3)
             .ToList();
-
-        if (Recommendations.Count == 0)
-        {
-            Recommendations = new[]
-            {
-                new RecommendationItem("ops-digest", "Ops digest", "Inbox · 9 minutes ago", 1, "mail"),
-                new RecommendationItem("customer-follow-up", "Customer follow-up", "Support · 24 minutes ago", 2, "mail"),
-                new RecommendationItem("security-notice", "Security notice", "Admin · 1 hour ago", 3, "mail")
-            };
-        }
 
         RefreshMailboxStatus();
     }
@@ -109,27 +94,26 @@
         StatusMessage = _mailbox is null ? "Choose a mailbox to continue." : _mailbox.MailboxStatus();
     }
 
-    private Task SelectMailboxAsync(string alias)
+    private async Task SelectMailboxAsync(string alias)
     {
-        if (_ownerId is not Guid ownerId)
-        {
-            return Task.CompletedTask;
-        }
+        var ownerId = await RequireCurrentOwnerAsync();
 
         // Mailbox selection is always explicit: the user must choose the provider before any
         // Graph-backed action runs, matching the JS extension's explicit-selection safety model.
         SelectionStore.Save(ownerId, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
         SelectedAlias = alias;
         _mailbox = MailboxFactory.Create(ownerId, alias);
+        _lastOperationId = null;
+        PreparedOperationSummary = string.Empty;
         RefreshMailboxStatus();
-        return Task.CompletedTask;
     }
 
-    private Task PrepareReviewAsync()
+    private async Task PrepareReviewAsync()
     {
-        if (_ownerId is null || _mailbox is null)
+        await RequireCurrentOwnerAsync();
+        if (_mailbox is null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         // Destructive/bulk operations are only ever prepared here; execution requires a
@@ -137,17 +121,23 @@
         var preview = _mailbox.PrepareReview();
         PreparedOperationSummary = preview;
         _lastOperationId = ExtractOperationId(preview);
-        return Task.CompletedTask;
     }
 
     private async Task ConfirmReviewAsync()
     {
+        await RequireCurrentOwnerAsync();
         if (_lastOperationId is null || _mailbox is null)
         {
             return;
         }
 
         PreparedOperationSummary = await _mailbox.ConfirmReviewAsync(_lastOperationId);
+    }
+
+    private async Task<Guid> RequireCurrentOwnerAsync()
+    {
+        var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+        return ownerId == _ownerId ? ownerId : throw new UnauthorizedAccessException("The circuit owner changed.");
     }
 
     private static string? ExtractOperationId(string previewJson)

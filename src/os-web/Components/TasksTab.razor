@@ -23,10 +23,13 @@
 </section>
 
 @code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
     private IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = Array.Empty<WorkItemProgress>();
 
     protected override async Task OnInitializedAsync()
     {
-        WorkItems = await Orchestrator.GetAllAsync();
+        WorkItems = await Orchestrator.GetAllAsync(await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask));
     }
 }

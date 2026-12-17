@@ -15,9 +15,9 @@ public sealed record AgentTaskResult(
 
 public interface IAgentOrchestratorService
 {
-    Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default);
-    Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default);
+    Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default);
+    Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default);
 }
 
 public interface IOrchestratorService : IAgentOrchestratorService
@@ -69,92 +69,17 @@ public class CopilotService : DemoCopilotTaskRunner
 public class InMemoryAgentOrchestratorService : IAgentOrchestratorService
 {
     private readonly ICopilotTaskRunner _taskRunner;
-    private readonly Dictionary<string, WorkItemProgress> _items = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<Guid, Dictionary<string, WorkItemProgress>> _items = new();
     private readonly object _gate = new();
 
     public InMemoryAgentOrchestratorService(ICopilotTaskRunner taskRunner)
     {
         _taskRunner = taskRunner;
-
-        SeedDemoState();
     }
 
-    private void SeedDemoState()
+    public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
     {
-        lock (_gate)
-        {
-            _items["workspace-dashboard-shell"] = new WorkItemProgress(
-                "workspace-dashboard-shell",
-                "overview",
-                "Workspace dashboard shell",
-                WorkItemStatus.Completed,
-                100,
-                "Review complete.",
-                DateTimeOffset.UtcNow.AddMinutes(-12),
-                new[]
-                {
-                    new TabSummary("workspace-overview", "Workspace overview", "12 tasks ready", "Stable summary state.", "overview")
-                },
-                new[]
-                {
-                    new RecommendationItem("workspace-reco", "Approve the design review queue.", "Ready for human approval.", 1, "overview")
-                });
-
-            _items["mail-triage"] = new WorkItemProgress(
-                "mail-triage",
-                "mail",
-                "Mail triage workflow",
-                WorkItemStatus.Running,
-                62,
-                "Reviewing the active inbox queue.",
-                DateTimeOffset.UtcNow.AddMinutes(-6),
-                new[]
-                {
-                    new TabSummary("mail-summary", "Mail queue", "9 items queued", "Follow-up items are being reviewed.", "mail")
-                },
-                new[]
-                {
-                    new RecommendationItem("mail-reco-1", "Reply to customer intake items.", "Two customers need a reply.", 2, "mail")
-                });
-
-            _items["task-sync"] = new WorkItemProgress(
-                "task-sync",
-                "workstreams",
-                "Task synchronization",
-                WorkItemStatus.Queued,
-                18,
-                "Waiting for the next update cycle.",
-                DateTimeOffset.UtcNow.AddMinutes(-2),
-                new[]
-                {
-                    new TabSummary("task-summary", "Task velocity", "3 workstreams in flight", "Synced with the dashboard data source.", "workstreams")
-                },
-                new[]
-                {
-                    new RecommendationItem("task-reco-1", "Archive resolved mail batch.", "The completed batch is ready to archive.", 1, "workstreams")
-                });
-
-            _items["security-review"] = new WorkItemProgress(
-                "security-review",
-                "overview",
-                "Security review",
-                WorkItemStatus.Failed,
-                100,
-                "Manual intervention is required before it can complete.",
-                DateTimeOffset.UtcNow.AddMinutes(-15),
-                new[]
-                {
-                    new TabSummary("security-summary", "Security state", "Failed review", "A manual approval is required.", "overview")
-                },
-                new[]
-                {
-                    new RecommendationItem("security-reco", "Escalate the blocked approval.", "This work item needs a human review decision.", 3, "overview")
-                });
-        }
-    }
-
-    public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
-    {
+        RequireOwner(ownerId);
         var item = new WorkItemProgress(
             request.Id,
             request.Source,
@@ -166,9 +91,17 @@ public class InMemoryAgentOrchestratorService : IAgentOrchestratorService
             Array.Empty<TabSummary>(),
             Array.Empty<RecommendationItem>());
 
+        Dictionary<string, WorkItemProgress> ownedItems;
         lock (_gate)
         {
-            _items[request.Id] = item;
+            if (!_items.TryGetValue(ownerId, out var existingItems))
+            {
+                existingItems = new(StringComparer.OrdinalIgnoreCase);
+                _items.Add(ownerId, existingItems);
+            }
+
+            ownedItems = existingItems;
+            ownedItems[request.Id] = item;
         }
 
         _ = Task.Run(async () =>
@@ -185,7 +118,7 @@ public class InMemoryAgentOrchestratorService : IAgentOrchestratorService
 
             lock (_gate)
             {
-                _items[request.Id] = running;
+                ownedItems[request.Id] = running;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -203,30 +136,38 @@ public class InMemoryAgentOrchestratorService : IAgentOrchestratorService
 
             lock (_gate)
             {
-                _items[request.Id] = completed;
+                ownedItems[request.Id] = completed;
             }
         }, cancellationToken);
 
         return Task.FromResult(item);
     }
 
-    public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default)
     {
+        RequireOwner(ownerId);
         lock (_gate)
         {
-            var items = _items.Values
-                .OrderByDescending(x => x.UpdatedAt)
-                .ToList();
-
-            return Task.FromResult<IReadOnlyList<WorkItemProgress>>(items);
+            return Task.FromResult<IReadOnlyList<WorkItemProgress>>(_items.TryGetValue(ownerId, out var items)
+                ? items.Values.OrderByDescending(x => x.UpdatedAt).ToList()
+                : []);
         }
     }
 
-    public Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default)
+    public Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default)
     {
+        RequireOwner(ownerId);
         lock (_gate)
         {
-            return Task.FromResult(_items.TryGetValue(workItemId, out var item) ? item : null);
+            return Task.FromResult(_items.TryGetValue(ownerId, out var items) && items.TryGetValue(workItemId, out var item) ? item : null);
+        }
+    }
+
+    private static void RequireOwner(Guid ownerId)
+    {
+        if (ownerId == Guid.Empty)
+        {
+            throw new UnauthorizedAccessException("A signed-in Taylor OS owner is required.");
         }
     }
 }

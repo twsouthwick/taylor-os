@@ -131,7 +131,7 @@ public sealed class PersistenceMigrationTests
 
         await MigrateAsync(dbFactory);
         await using var migratedContext = dbFactory.CreateDbContext();
-        Assert.Single(await migratedContext.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(migratedContext.Database.GetMigrations(), await migratedContext.Database.GetAppliedMigrationsAsync());
     }
 
     [Fact]
@@ -180,7 +180,7 @@ public sealed class PersistenceMigrationTests
         await using var ownerContext = dbFactory.CreateDbContext();
         Assert.Empty(await ownerContext.MailboxAccounts.IgnoreQueryFilters().ToListAsync());
         Assert.Empty(await ownerContext.PreparedMailboxOperations.IgnoreQueryFilters().ToListAsync());
-        Assert.Single(await ownerContext.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ownerContext.Database.GetMigrations(), await ownerContext.Database.GetAppliedMigrationsAsync());
 
         var tableNames = await ReadTableNamesAsync(testDatabase.ConnectionString);
         Assert.Contains("owners", tableNames);
@@ -274,7 +274,7 @@ public sealed class PersistenceMigrationTests
         }
 
         await using var db = dbFactory.CreateDbContext();
-        Assert.Single(await db.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(db.Database.GetMigrations(), await db.Database.GetAppliedMigrationsAsync());
         Assert.Empty(await db.MailboxAccounts.IgnoreQueryFilters().ToListAsync());
         Assert.Empty(await db.PreparedMailboxOperations.IgnoreQueryFilters().ToListAsync());
     }
