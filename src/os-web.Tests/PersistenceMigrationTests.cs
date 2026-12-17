@@ -3,6 +3,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -131,7 +133,28 @@ public sealed class PersistenceMigrationTests
 
         await MigrateAsync(dbFactory);
         await using var migratedContext = dbFactory.CreateDbContext();
-        Assert.Single(await migratedContext.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await migratedContext.Database.GetPendingMigrationsAsync());
+    }
+
+    [Fact]
+    public async Task DurableJobsMigrationPreservesExistingOwnerAndConnection()
+    {
+        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        var dbFactory = testDatabase.CreateContextFactory();
+        await using var db = dbFactory.CreateDbContext();
+        await db.GetService<IMigrator>().MigrateAsync("20261216150000_InitialOwnerScopedPersistence");
+
+        var ownerId = Guid.NewGuid();
+        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        await AddOwnerAndStateAsync(scopedFactory, ownerId, "personal", "approved-preview", "synthetic");
+        await MigrateAsync(dbFactory);
+
+        await using var owner = await scopedFactory.CreateDbContextAsync(ownerId);
+        Assert.Single(await owner.Owners.ToListAsync());
+        Assert.Equal("personal", (await owner.MailboxAccounts.SingleAsync()).Alias);
+        Assert.Equal("approved-preview", (await owner.PreparedMailboxOperations.SingleAsync()).OperationId);
+        Assert.Empty(await owner.Jobs.ToListAsync());
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     }
 
     [Fact]
@@ -180,11 +203,12 @@ public sealed class PersistenceMigrationTests
         await using var ownerContext = dbFactory.CreateDbContext();
         Assert.Empty(await ownerContext.MailboxAccounts.IgnoreQueryFilters().ToListAsync());
         Assert.Empty(await ownerContext.PreparedMailboxOperations.IgnoreQueryFilters().ToListAsync());
-        Assert.Single(await ownerContext.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await ownerContext.Database.GetPendingMigrationsAsync());
 
         var tableNames = await ReadTableNamesAsync(testDatabase.ConnectionString);
         Assert.Contains("owners", tableNames);
         Assert.Contains("data_protection_keys", tableNames);
+        Assert.Contains("jobs", tableNames);
         Assert.DoesNotContain("legacy_mailbox_accounts", tableNames);
     }
 
@@ -274,7 +298,7 @@ public sealed class PersistenceMigrationTests
         }
 
         await using var db = dbFactory.CreateDbContext();
-        Assert.Single(await db.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         Assert.Empty(await db.MailboxAccounts.IgnoreQueryFilters().ToListAsync());
         Assert.Empty(await db.PreparedMailboxOperations.IgnoreQueryFilters().ToListAsync());
     }
