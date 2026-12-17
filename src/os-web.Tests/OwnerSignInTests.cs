@@ -87,7 +87,7 @@ public sealed class OwnerSignInTests
         selections.Save(ownerA, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
         Assert.Null(selections.Load(ownerB).SelectedAlias);
         selections.Save(ownerB, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
-        var operations = new MailboxOperationService(new MailboxAuthService(new Microsoft.Extensions.Configuration.ConfigurationManager()), scopedFactory);
+        var operations = new MailboxOperationService(scopedFactory);
         using var prepared = JsonDocument.Parse(operations.PrepareReview(ownerA, alias, "Inbox", 0));
         var operationId = prepared.RootElement.GetProperty("operationId").GetString()!;
         var unrelatedId = $"mail-{Guid.NewGuid():N}";

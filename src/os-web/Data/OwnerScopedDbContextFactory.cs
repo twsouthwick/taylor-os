@@ -24,4 +24,31 @@ public sealed class OwnerScopedDbContextFactory
         db.SetOwner(ownerId);
         return db;
     }
+
+    internal static async Task LockOwnerAsync(TayOsDbContext db, Guid ownerId, CancellationToken ct)
+    {
+        if ((await OwnerLockQuery(db, ownerId).ToListAsync(ct)).Count == 0)
+        {
+            throw new InvalidOperationException("The owner no longer exists.");
+        }
+    }
+
+    internal static void LockOwner(TayOsDbContext db, Guid ownerId)
+    {
+        if (OwnerLockQuery(db, ownerId).ToList().Count == 0)
+        {
+            throw new InvalidOperationException("The owner no longer exists.");
+        }
+    }
+
+    // Serializes an owner's job enqueues, connection changes, and prepared-operation previews.
+    private static IQueryable<Guid> OwnerLockQuery(TayOsDbContext db, Guid ownerId)
+    {
+        if (db.CurrentOwnerId != ownerId || db.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("An owner-scoped transaction is required.");
+        }
+
+        return db.Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM owners WHERE "Id" = {ownerId} FOR UPDATE""");
+    }
 }

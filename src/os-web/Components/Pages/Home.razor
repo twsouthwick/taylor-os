@@ -22,11 +22,14 @@
 {
     <p role="status">@_actionMessage</p>
 }
-<DashboardShell Tabs="@_tabs" DefaultTabId="overview" WorkItems="@_workItems" />
+<DashboardShell Tabs="@_tabs" DefaultTabId="@(AccountsOutcome is null ? "overview" : "accounts")" WorkItems="@_workItems" />
 
 @code {
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "accounts")]
+    private string? AccountsOutcome { get; set; }
 
     private IReadOnlyList<DashboardTab> _tabs =>
     [
@@ -50,6 +53,13 @@
             Title = "Workstreams",
             Icon = "✓",
             Content = @<TasksTab WorkItems="_workItems" Cancel="CancelAsync" Retry="RetryAsync" />
+        },
+        new()
+        {
+            Id = "accounts",
+            Title = "Accounts",
+            Icon = "◉",
+            Content = @<AccountsTab Outcome="@AccountsOutcome" />
         }
     ];
 

@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217022853_AddAppUsers";
+    public override string LastMigrationId => "20261217032510_AddConnectedAccounts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -55,6 +55,40 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("IX_app_users_Issuer_Subject");
 
                 b.ToTable("app_users");
+            });
+
+        modelBuilder.Entity("TayOs.Data.ConnectedAccount", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Provider")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("ProviderAccountId")
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)")
+                    .UseCollation("C");
+
+                b.Property<string>("ConnectionId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<byte[]>("ProtectedTokens")
+                    .IsRequired()
+                    .HasColumnType("bytea");
+
+                b.Property<Guid>("Revision")
+                    .HasColumnType("uuid");
+
+                b.HasKey("OwnerId", "Provider", "ProviderAccountId");
+
+                b.HasIndex("OwnerId", "ConnectionId")
+                    .IsUnique();
+
+                b.ToTable("connected_accounts");
             });
 
         modelBuilder.Entity("TayOs.Data.DataProtectionKeyRecord", b =>
@@ -256,6 +290,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
 
+                b.Property<Guid?>("ConnectionRevision")
+                    .HasColumnType("uuid");
+
                 b.Property<DateTimeOffset>("CreatedAtUtc")
                     .HasColumnType("timestamp with time zone");
 
@@ -319,6 +356,17 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("TayOs.Data.AppUser", "OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.ConnectedAccount", b =>
+            {
+                b.HasOne("TayOs.Data.MailboxAccount", "Mailbox")
+                    .WithOne()
+                    .HasForeignKey("TayOs.Data.ConnectedAccount", "OwnerId", "ConnectionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Mailbox");
             });
 
         modelBuilder.Entity("TayOs.Data.Job", b =>

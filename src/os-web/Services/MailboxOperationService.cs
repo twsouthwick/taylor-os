@@ -27,22 +27,18 @@ public sealed record PreparedMailboxOperation(
 
 /// <summary>
 /// Stores prepared mailbox operations bound to a mailbox + expiry, mirroring the JS extension's
-/// prepare/confirm/cancel safety model: nothing destructive ever runs until a caller explicitly
-/// confirms the exact operation ID with dryRun = false, and confirmations are rejected once the
-/// operation expires or if they target a different mailbox than the one it was prepared for.
-/// Prepared operations are persisted to Postgres (rather than kept only in an in-process
-/// dictionary) so the safety window and its audit trail survive an app restart.
+/// prepare/confirm/cancel safety model: confirmations are rejected once a preview expires or
+/// if they target a different mailbox. The hosted app only acknowledges reviews and dry runs;
+/// it does not execute live writes. Postgres keeps the safety window across app restarts.
 /// </summary>
 public sealed class MailboxOperationService
 {
     private static readonly TimeSpan OperationLifetime = TimeSpan.FromMinutes(5);
 
-    private readonly MailboxAuthService _authService;
     private readonly OwnerScopedDbContextFactory _dbContextFactory;
 
-    public MailboxOperationService(MailboxAuthService authService, OwnerScopedDbContextFactory dbContextFactory)
+    public MailboxOperationService(OwnerScopedDbContextFactory dbContextFactory)
     {
-        _authService = authService;
         _dbContextFactory = dbContextFactory;
     }
 
@@ -134,6 +130,8 @@ public sealed class MailboxOperationService
         }
 
         await using var db = await _dbContextFactory.CreateDbContextAsync(ownerId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, cancellationToken);
         var record = await db.PreparedMailboxOperations.SingleOrDefaultAsync(
             operation => operation.OperationId == operationId
                 && db.MailboxAccounts.Any(account => account.OwnerId == operation.OwnerId
@@ -148,7 +146,16 @@ public sealed class MailboxOperationService
         {
             record.Status = PreparedOperationStatus.Expired;
             await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return JsonSerializer.Serialize(new { operationId, status = "expired", message = "The prepared operation expired after 5 minutes. Prepare it again." });
+        }
+
+        if (record.ConnectionRevision != await CurrentRevision(db, record.MailboxAlias).SingleOrDefaultAsync(cancellationToken))
+        {
+            record.Status = PreparedOperationStatus.Expired;
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return JsonSerializer.Serialize(new { operationId, status = "stale-connection", message = "The account was reconnected after this operation was prepared. Prepare it again." });
         }
 
         var confirmingAlias = string.IsNullOrWhiteSpace(mailboxAlias) ? record.MailboxAlias : NormalizeAlias(mailboxAlias);
@@ -175,31 +182,16 @@ public sealed class MailboxOperationService
             });
         }
 
-        // Executing consumes the prepared operation: it is single-use, matching the JS
-        // extension's behavior where an executed (or canceled) operation cannot be replayed.
+        if (record.Type != MailboxOperationType.Review)
+        {
+            return MailboxTools.LiveMailboxUnavailable(record.MailboxAlias, operationId);
+        }
+
+        // Acknowledging a review consumes it without writing anything to the provider.
         record.Status = PreparedOperationStatus.Executed;
         await db.SaveChangesAsync(cancellationToken);
-
-        var operation = new PreparedMailboxOperation(
-            record.OwnerId,
-            record.OperationId,
-            record.Type,
-            record.MailboxAlias,
-            record.Folder,
-            record.MessageIds,
-            record.DestinationFolderId,
-            record.TargetFolderId,
-            record.ExpiresAtUtc,
-            record.Summary);
-
-        return operation.Type switch
-        {
-            MailboxOperationType.Review => JsonSerializer.Serialize(new { operationId, status = "confirmed", message = "Review acknowledged; no Graph write was required for a review-only operation." }),
-            MailboxOperationType.BatchMove => await ExecuteBatchMoveAsync(operation, cancellationToken),
-            MailboxOperationType.BatchDelete => await ExecuteBatchDeleteAsync(operation, cancellationToken),
-            MailboxOperationType.FolderDelete => await ExecuteFolderDeleteAsync(operation, cancellationToken),
-            _ => JsonSerializer.Serialize(new { operationId, status = "unsupported" })
-        };
+        await transaction.CommitAsync(cancellationToken);
+        return JsonSerializer.Serialize(new { operationId, status = "confirmed", message = "Review acknowledged; no provider data was changed." });
     }
 
     public string CancelOperation(Guid ownerId, string operationId)
@@ -216,112 +208,11 @@ public sealed class MailboxOperationService
         return JsonSerializer.Serialize(new { operationId, status = "canceled" });
     }
 
-    private async Task<string> ExecuteBatchMoveAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
-    {
-        var graphClient = _authService.CreateGraphClient(operation.OwnerId, operation.MailboxAlias, out var errorResult);
-        if (graphClient is null)
-        {
-            return errorResult;
-        }
-
-        var results = new List<object>();
-        foreach (var messageId in operation.MessageIds)
-        {
-            try
-            {
-                var moved = await graphClient.Me.Messages[messageId].Move.PostAsync(
-                    new Microsoft.Graph.Me.Messages.Item.Move.MovePostRequestBody { DestinationId = operation.DestinationFolderId },
-                    cancellationToken: cancellationToken);
-                results.Add(new { messageId, status = "moved", newId = moved?.Id });
-            }
-            catch (Exception ex)
-            {
-                // Graph did not return a definitive success; report the item as failed rather
-                // than assuming success or silently retrying an ambiguous write.
-                results.Add(new { messageId, status = "failed", error = ex.Message });
-            }
-        }
-
-        return JsonSerializer.Serialize(new
-        {
-            operationId = operation.OperationId,
-            mailboxAlias = operation.MailboxAlias,
-            status = "executed",
-            action = "move",
-            results
-        });
-    }
-
-    private async Task<string> ExecuteBatchDeleteAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
-    {
-        var graphClient = _authService.CreateGraphClient(operation.OwnerId, operation.MailboxAlias, out var errorResult);
-        if (graphClient is null)
-        {
-            return errorResult;
-        }
-
-        var results = new List<object>();
-        foreach (var messageId in operation.MessageIds)
-        {
-            try
-            {
-                await graphClient.Me.Messages[messageId].DeleteAsync(cancellationToken: cancellationToken);
-                results.Add(new { messageId, status = "deleted" });
-            }
-            catch (Exception ex)
-            {
-                results.Add(new { messageId, status = "failed", error = ex.Message });
-            }
-        }
-
-        return JsonSerializer.Serialize(new
-        {
-            operationId = operation.OperationId,
-            mailboxAlias = operation.MailboxAlias,
-            status = "executed",
-            action = "delete",
-            results
-        });
-    }
-
-    private async Task<string> ExecuteFolderDeleteAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
-    {
-        var graphClient = _authService.CreateGraphClient(operation.OwnerId, operation.MailboxAlias, out var errorResult);
-        if (graphClient is null)
-        {
-            return errorResult;
-        }
-
-        try
-        {
-            await graphClient.Me.MailFolders[operation.TargetFolderId].DeleteAsync(cancellationToken: cancellationToken);
-            return JsonSerializer.Serialize(new
-            {
-                operationId = operation.OperationId,
-                mailboxAlias = operation.MailboxAlias,
-                status = "executed",
-                action = "delete-folder",
-                folderId = operation.TargetFolderId
-            });
-        }
-        catch (Exception ex)
-        {
-            return JsonSerializer.Serialize(new
-            {
-                operationId = operation.OperationId,
-                mailboxAlias = operation.MailboxAlias,
-                status = "failed",
-                action = "delete-folder",
-                folderId = operation.TargetFolderId,
-                error = ex.Message
-            });
-        }
-    }
-
     private string StoreAndPreview(PreparedMailboxOperation operation)
     {
         using var db = _dbContextFactory.CreateDbContext(operation.OwnerId);
         using var transaction = db.Database.BeginTransaction();
+        OwnerScopedDbContextFactory.LockOwner(db, operation.OwnerId);
         db.PreparedMailboxOperations
             .Where(record => record.ExpiresAtUtc < DateTimeOffset.UtcNow)
             .ExecuteDelete();
@@ -338,7 +229,8 @@ public sealed class MailboxOperationService
             ExpiresAtUtc = operation.ExpiresAtUtc,
             Summary = operation.Summary,
             Status = PreparedOperationStatus.Prepared,
-            CreatedAtUtc = DateTimeOffset.UtcNow
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+            ConnectionRevision = CurrentRevision(db, operation.MailboxAlias).SingleOrDefault()
         });
         try
         {
@@ -361,6 +253,9 @@ public sealed class MailboxOperationService
         transaction.Commit();
         return Preview(operation);
     }
+
+    private static IQueryable<Guid?> CurrentRevision(TayOsDbContext db, string alias) =>
+        db.ConnectedAccounts.Where(account => account.ConnectionId == alias).Select(account => (Guid?)account.Revision);
 
     private static string Preview(PreparedMailboxOperation operation)
     {

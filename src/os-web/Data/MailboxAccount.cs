@@ -1,10 +1,8 @@
 namespace TayOs.Data;
 
 /// <summary>
-/// A mailbox alias the owner knows about (e.g. because they selected or previously used it).
-/// This table never stores credentials or tokens - those remain in the OS-protected MSAL token
-/// cache (see <see cref="TayOs.Services.MailboxAuthService"/>) - only the non-secret identity of
-/// the account.
+/// A local mailbox reference. Hosted connections use a generated opaque ID as the alias;
+/// provider identity and encrypted tokens live separately in the connected account.
 /// </summary>
 public sealed class MailboxAccount
 {

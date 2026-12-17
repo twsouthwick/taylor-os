@@ -1,0 +1,107 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using TayOs.Data
+@using TayOs.Services
+@inject ConnectedAccountSettings Settings
+@inject ConnectedAccountStore Connections
+@inject ILogger<AccountsTab> Logger
+
+<section class="tab-section">
+    <h3>Connected accounts</h3>
+    <p>Connect an Outlook or Gmail account separately from your Taylor OS sign-in. Inbox and calendar jobs still use sample data.</p>
+
+    @if (OutcomeMessage is { } message)
+    {
+        <p role="status">@message
+            @if (Outcome == "removed-graph")
+            {
+                <span>To revoke consent as well, remove Taylor OS from <a href="https://account.live.com/consent/Manage">Microsoft account permissions</a> (personal) or <a href="https://myapplications.microsoft.com/">My Apps</a> (work or school). For administrator-granted consent, contact your administrator.</span>
+            }
+            else if (Outcome == "removed-google")
+            {
+                <span>To revoke consent as well, remove Taylor OS from <a href="https://myaccount.google.com/connections">your Google Account connections</a>.</span>
+            }
+        </p>
+    }
+
+    @if (_unavailable)
+    {
+        <p role="status">Connected accounts are temporarily unavailable.</p>
+    }
+    else if (_accounts.Length == 0)
+    {
+        <p>No accounts connected.</p>
+    }
+    else
+    {
+        <ul class="detail-list">
+            @foreach (var account in _accounts)
+            {
+                <li class="detail-card">
+                    <strong>@account.DisplayName</strong>
+                    <span>@ConnectedAccountSettings.Label(account.Provider)</span>
+                    <div class="mailbox-actions">
+                        @if (Settings.Find(account.Provider) is not null)
+                        {
+                            <form method="post" action="@($"/auth/accounts/{account.Provider}/reconnect/{account.Id}")">
+                                <AntiforgeryToken />
+                                <button type="submit">Reconnect</button>
+                            </form>
+                        }
+                        <form method="post" action="@($"/auth/accounts/remove/{account.Id}")">
+                            <AntiforgeryToken />
+                            <button type="submit">Remove</button>
+                        </form>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+
+    <div class="mailbox-actions">
+        @foreach (var registration in Settings.Enabled)
+        {
+            <form method="post" action="@($"/auth/accounts/{registration.Provider}/connect")">
+                <AntiforgeryToken />
+                <button type="submit">Connect @registration.Label</button>
+            </form>
+        }
+    </div>
+    @if (Settings.Enabled.Count == 0)
+    {
+        <p>No providers are configured for new connections.</p>
+    }
+</section>
+
+@code {
+    [Parameter] public string? Outcome { get; set; }
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private ConnectedAccountInfo[] _accounts = [];
+    private bool _unavailable;
+
+    private string? OutcomeMessage => Outcome switch
+    {
+        "connected" => "Account connected.",
+        "reconnected" => "Account reconnected. Prepare a new preview before confirming any changes.",
+        "already-connected" => "This account is already connected. Use Reconnect to renew its access.",
+        "account-mismatch" => "Reconnect was canceled. Choose the original Outlook or Gmail account.",
+        "connection-changed" => "The saved connection changed. Start again from Accounts.",
+        "removed-graph" or "removed-google" => "Account removed from Taylor OS. No provider data was changed.",
+        "failed" => "Taylor OS could not complete the connection. Return to the provider and grant all requested permissions, or try again.",
+        _ => null
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+        try
+        {
+            _accounts = await Connections.ListAsync(ownerId, CancellationToken.None);
+        }
+        catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception))
+        {
+            Logger.LogWarning("Could not load connected accounts.");
+            _unavailable = true;
+        }
+    }
+}

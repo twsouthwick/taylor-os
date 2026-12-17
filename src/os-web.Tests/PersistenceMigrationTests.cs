@@ -41,9 +41,7 @@ public sealed class PersistenceMigrationTests
         Assert.Equal("new-alias", selectionStore.Load(ownerA).SelectedAlias);
         Assert.Equal("same-alias", selectionStore.Load(ownerB).SelectedAlias);
 
-        var operationService = new MailboxOperationService(
-            new MailboxAuthService(new ConfigurationBuilder().Build()),
-            scopedFactory);
+        var operationService = new MailboxOperationService(scopedFactory);
         Assert.Contains(
             "\"status\":\"canceled\"",
             operationService.CancelOperation(ownerA, "same-operation"),
@@ -150,7 +148,7 @@ public sealed class PersistenceMigrationTests
 
         var ownerId = Guid.NewGuid();
         var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
-        await AddOwnerAndStateAsync(scopedFactory, ownerId, "personal", "approved-preview", "synthetic");
+        await AddOwnerAndStateAsync(scopedFactory, ownerId, "personal", "approved-preview", "synthetic", initialSchema: true);
         await MigrateAsync(dbFactory);
 
         await using var owner = await scopedFactory.CreateDbContextAsync(ownerId);
@@ -177,9 +175,7 @@ public sealed class PersistenceMigrationTests
         await AddOwnerAndStateAsync(scopedFactory, ownerA, alias, operationId, "owner-a");
         await AddOwnerAndStateAsync(scopedFactory, ownerB, alias, operationId, "owner-b");
 
-        var operations = new MailboxOperationService(
-            new MailboxAuthService(new ConfigurationBuilder().Build()),
-            scopedFactory);
+        var operations = new MailboxOperationService(scopedFactory);
         Assert.Contains("\"status\":\"confirmed-dry-run\"",
             await operations.ConfirmReviewAsync(ownerA, operationId, alias, dryRun: true));
 
@@ -392,7 +388,8 @@ public sealed class PersistenceMigrationTests
         Guid ownerId,
         string alias,
         string operationId,
-        string displayName)
+        string displayName,
+        bool initialSchema = false)
     {
         await using var db = await factory.CreateDbContextAsync(ownerId);
         db.Owners.Add(new OwnerRecord { Id = ownerId, CreatedAtUtc = DateTimeOffset.UtcNow });
@@ -405,6 +402,19 @@ public sealed class PersistenceMigrationTests
             CreatedAtUtc = DateTimeOffset.UtcNow,
             IsSelected = true
         });
+        if (initialSchema)
+        {
+            // The current model has columns that later migrations add, so seed the old table directly.
+            await db.SaveChangesAsync();
+            var now = DateTimeOffset.UtcNow;
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO prepared_mailbox_operations ("OwnerId", "OperationId", "Type", "MailboxAlias", "Folder",
+                    "MessageIds", "ExpiresAtUtc", "Summary", "Status", "CreatedAtUtc")
+                VALUES ({ownerId}, {operationId}, 'Review', {alias}, 'Inbox', '[]', {now.AddMinutes(5)}, {displayName}, 'Prepared', {now})
+                """);
+            return;
+        }
+
         db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord
         {
             OwnerId = ownerId,
