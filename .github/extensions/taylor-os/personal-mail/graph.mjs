@@ -3,6 +3,9 @@ import { getAccessToken } from "../accounts.mjs";
 const GRAPH_ROOT = "https://graph.microsoft.com/v1.0";
 const MAX_ATTEMPTS = 3;
 
+export const OUTLOOK_MESSAGE_SELECT =
+    "id,conversationId,subject,from,receivedDateTime,isRead,importance,bodyPreview,parentFolderId,hasAttachments";
+
 /** @typedef {import("./email-provider.mjs").PersonalAccount} PersonalAccount */
 /** @typedef {{emailAddress?: {address?: string|null, name?: string|null}|null}} GraphRecipient */
 /**

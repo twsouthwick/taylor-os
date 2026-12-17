@@ -6,7 +6,7 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 - `src/os-web` is the main application. It is a Razor Components app (`Program.cs` wires up interactive server rendering and the app-level service registrations).
 - `src/TayOs.AppHost` is the composition root for local runtime wiring. Register dependencies here with Aspire patterns such as `builder.AddProject(...)`, `builder.AddContainer(...)`, `AddRedis(...)`, etc., rather than hard-coding local service URLs or connection strings in app code.
 - The reusable dashboard shell lives in `src/os-web/Components/DashboardShell.razor`, and tab registration occurs in `src/os-web/Components/Pages/Home.razor`. New workstreams should be added as `DashboardTab` entries rather than as separate standalone pages.
-- Shared orchestration contracts live in `src/os-web/Models/WorkItemContracts.cs` and `src/os-web/Services/AgentOrchestratorService.cs`: `TabWorkRequest`, `WorkItemProgress`, `ICopilotTaskRunner`, `IAgentOrchestratorService`, and `InMemoryAgentOrchestratorService` define the lifecycle and UI state for queued/running/completed/failed work items.
+- Dashboard tabs submit `TabWorkRequest` and display `WorkItemProgress` (`src/os-web/Models/WorkItemContracts.cs`) through `IAgentOrchestratorService`. Its `PostgresAgentOrchestrator` implementation uses `PostgresJobQueue` for durable, owner-scoped job operations; `JobWorker` executes queued jobs and records their progress and outcomes.
 - `.github/extensions/taylor-os` is the Node-based Copilot extension that registers the Taylor OS canvas, mailbox tools, and workflows. It is distinct from the web app.
 
 ## Aspire rules
