@@ -207,6 +207,11 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     /// </summary>
     public async Task<InboxApplyResult> ApplyAsync(Guid ownerId, string alias, InboxSyncBatch batch, InboxWriteFence fence, CancellationToken ct)
     {
+        if (!IsOwnedBy(fence, ownerId))
+        {
+            return new InboxApplyResult(InboxWriteResult.LeaseLost);
+        }
+
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await CheckFenceAsync(db, ownerId, alias, fence, ct);
@@ -226,39 +231,14 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             var snippet = cache.ForMailbox(ownerId, alias, "preview", message.Id);
             if (existing.TryGetValue(message.Id, out var record))
             {
-                string? previousPreview = null;
-                // An unreadable saved preview can't prove the content is unchanged, so it is replaced and reclassified.
-                var previewChanged = record.Preview is null
-                    ? message.Preview is not null
-                    : !ProtectedCache.TryUnprotect(snippet, record.Preview, out previousPreview) || previousPreview != message.Preview;
-                if (record.Sender != message.Sender || record.Subject != message.Subject || previewChanged)
-                {
-                    // A classification describes specific content; changed content must be classified again.
-                    record.ContentVersion++;
-                    record.Attention = null;
-                    record.Suggestion = null;
-                    record.ClassificationRationale = null;
-                    record.ClassifiedAtUtc = null;
-                    updated++;
-                }
-                else if (record.IsRead != message.IsRead || record.ReceivedAtUtc != message.ReceivedAt)
+                if (Merge(record, message, snippet, now))
                 {
                     updated++;
                 }
-                if (previewChanged)
-                {
-                    record.Preview = message.Preview is null ? null : snippet.Protect(message.Preview);
-                }
-                Copy(message, record, now);
             }
             else
             {
-                var created = new InboxMessageRecord
-                {
-                    OwnerId = ownerId, MailboxAlias = alias, ProviderMessageId = message.Id, FirstSeenAtUtc = now,
-                    Preview = message.Preview is null ? null : snippet.Protect(message.Preview)
-                };
-                Copy(message, created, now);
+                var created = Create(ownerId, alias, message, snippet, now);
                 db.InboxMessages.Add(created);
                 existing.Add(message.Id, created);
                 added++;
@@ -298,11 +278,15 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     public async Task<bool> RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string error,
         InboxWriteFence fence, CancellationToken ct, bool onlyIfCancelRequested = false)
     {
+        if (!IsOwnedBy(fence, ownerId))
+        {
+            return false;
+        }
+
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await CheckFenceAsync(db, ownerId, alias, fence, ct);
-        if (fenced is InboxWriteResult.ConnectionChanged or InboxWriteResult.LeaseLost
-            || (onlyIfCancelRequested && fenced != InboxWriteResult.CancelRequested))
+        if (!CanRecordFailure(fenced, onlyIfCancelRequested))
         {
             return false;
         }
@@ -321,27 +305,29 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     private static async Task<InboxWriteResult> CheckFenceAsync(TayOsDbContext db, Guid ownerId, string alias, InboxWriteFence fence,
         CancellationToken ct)
     {
-        if (fence.Lease.OwnerId != ownerId)
-        {
-            return InboxWriteResult.LeaseLost;
-        }
-
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
         var current = fence.GrantRevision is { } revision
             ? await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == alias && a.Revision == revision, ct)
             : await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct);
-        if (!current)
-        {
-            return InboxWriteResult.ConnectionChanged;
-        }
+        return FenceResult(current, current ? await fence.Lease.LockAsync(db, ct) : JobLeaseState.Lost);
+    }
 
-        return await fence.Lease.LockAsync(db, ct) switch
+    /// <summary>A fence binds one owner's job lease; it never authorizes a write for another owner.</summary>
+    internal static bool IsOwnedBy(InboxWriteFence fence, Guid ownerId) => fence.Lease.OwnerId == ownerId;
+
+    /// <summary>A superseded grant takes precedence over the lease state: its reads must not be applied.</summary>
+    internal static InboxWriteResult FenceResult(bool grantIsCurrent, JobLeaseState lease) =>
+        !grantIsCurrent ? InboxWriteResult.ConnectionChanged
+        : lease switch
         {
             JobLeaseState.Held => InboxWriteResult.Saved,
             JobLeaseState.CancelRequested => InboxWriteResult.CancelRequested,
             _ => InboxWriteResult.LeaseLost
         };
-    }
+
+    internal static bool CanRecordFailure(InboxWriteResult fenced, bool onlyIfCancelRequested) =>
+        fenced is not (InboxWriteResult.ConnectionChanged or InboxWriteResult.LeaseLost)
+        && (!onlyIfCancelRequested || fenced == InboxWriteResult.CancelRequested);
 
     /// <summary>Marks or unmarks a message as handled. This is Taylor OS state only and never reaches the provider.</summary>
     public async Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct)
@@ -366,8 +352,30 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             .Take(maxMessages)
             .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
             .ToListAsync(cancellationToken);
-        return messages.Select(m => new MailContent($"{m.MailboxAlias}:{m.ContentVersion}:{m.ProviderMessageId}",
+        return messages.Select(m => new MailContent(ContentId(m.MailboxAlias, m.ContentVersion, m.ProviderMessageId),
             m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))).ToList();
+    }
+
+    /// <summary>Binds a classification to the mailbox, message and content version that were read.</summary>
+    internal static string ContentId(string alias, int contentVersion, string messageId) => $"{alias}:{contentVersion}:{messageId}";
+
+    /// <summary>
+    /// Parses a <see cref="ContentId"/>. A malformed ID, or one for a mailbox other than <paramref name="connectionAlias"/>
+    /// (when set), is rejected so a classification can't reach other content.
+    /// </summary>
+    internal static bool TryParseContentId(string value, string? connectionAlias, out string alias, out int contentVersion, out string messageId)
+    {
+        var parts = value.Split(':', 3);
+        (alias, contentVersion, messageId) = ("", 0, "");
+        if (parts.Length != 3 || !int.TryParse(parts[1], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out contentVersion)
+            || (connectionAlias is not null && parts[0] != connectionAlias))
+        {
+            contentVersion = 0;
+            return false;
+        }
+        (alias, messageId) = (parts[0], parts[2]);
+        return true;
     }
 
     /// <summary>Unreadable previews read as empty; the next full Inbox refresh replaces them and bumps the content version.</summary>
@@ -377,6 +385,10 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             : "";
 
     internal const string UnreadableRationale = "Explanation unavailable.";
+    internal const int MaxRationaleLength = 300;
+
+    // The model's text may end in half a surrogate pair, which PostgreSQL rejects.
+    internal static string CleanRationale(string reason) => InboxText.Clean(reason, MaxRationaleLength);
 
     public async Task SaveAsync(Guid ownerId, string? connectionAlias, IReadOnlyList<MailClassification> classifications,
         CancellationToken cancellationToken)
@@ -386,18 +398,12 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         foreach (var classification in classifications)
         {
-            var parts = classification.MessageId.Split(':', 3);
-            if (parts.Length != 3 || !int.TryParse(parts[1], System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture, out var version)
-                || (connectionAlias is not null && parts[0] != connectionAlias))
+            if (!TryParseContentId(classification.MessageId, connectionAlias, out var alias, out var version, out var id))
             {
                 continue;
             }
 
-            var (alias, id) = (parts[0], parts[2]);
-            // The model's text may end in half a surrogate pair, which PostgreSQL rejects.
-            var rationale = cache.ForMailbox(ownerId, alias, "rationale", id)
-                .Protect(InboxText.Clean(classification.Reason, 300));
+            var rationale = cache.ForMailbox(ownerId, alias, "rationale", id).Protect(CleanRationale(classification.Reason));
             await db.InboxMessages
                 .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == id && m.ContentVersion == version)
                 .ExecuteUpdateAsync(s => s
@@ -407,6 +413,49 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                     .SetProperty(m => m.ClassifiedAtUtc, now), cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Applies a provider copy to a saved message and returns whether it counts as an update. Changed sender, subject or
+    /// preview bumps the content version and clears the classification, which described the old content. An unreadable
+    /// saved preview can't prove the content is unchanged, so it is replaced and reclassified.
+    /// </summary>
+    internal static bool Merge(InboxMessageRecord record, InboxMessage message, IDataProtector preview, DateTimeOffset now)
+    {
+        string? previousPreview = null;
+        var previewChanged = record.Preview is null
+            ? message.Preview is not null
+            : !ProtectedCache.TryUnprotect(preview, record.Preview, out previousPreview) || previousPreview != message.Preview;
+        var updated = true;
+        if (record.Sender != message.Sender || record.Subject != message.Subject || previewChanged)
+        {
+            record.ContentVersion++;
+            record.Attention = null;
+            record.Suggestion = null;
+            record.ClassificationRationale = null;
+            record.ClassifiedAtUtc = null;
+        }
+        else
+        {
+            updated = record.IsRead != message.IsRead || record.ReceivedAtUtc != message.ReceivedAt;
+        }
+        if (previewChanged)
+        {
+            record.Preview = message.Preview is null ? null : preview.Protect(message.Preview);
+        }
+        Copy(message, record, now);
+        return updated;
+    }
+
+    internal static InboxMessageRecord Create(Guid ownerId, string alias, InboxMessage message, IDataProtector preview, DateTimeOffset now)
+    {
+        var created = new InboxMessageRecord
+        {
+            OwnerId = ownerId, MailboxAlias = alias, ProviderMessageId = message.Id, FirstSeenAtUtc = now,
+            Preview = message.Preview is null ? null : preview.Protect(message.Preview)
+        };
+        Copy(message, created, now);
+        return created;
     }
 
     private static void Copy(InboxMessage message, InboxMessageRecord record, DateTimeOffset now)
