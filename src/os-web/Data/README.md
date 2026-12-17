@@ -139,8 +139,10 @@ the only other call is the OAuth refresh-token grant when the access token is ab
 Taylor OS never moves, flags, labels, or marks mail.
 
 All pages of a refresh are read first and applied in one transaction with the new cursor, so a
-failed or cancelled refresh keeps the last good snapshot and cursor and records only the
-failure. If the provider rejects a saved cursor, or a backlog is too large to apply at once, the
+failed or cancelled refresh, including one whose changes can't be saved, keeps the last good
+snapshot and cursor and records only the
+failure. Sender, subject and preview text are trimmed to the stored limits without splitting
+characters. If the provider rejects a saved cursor, or a backlog is too large to apply at once, the
 job takes one new snapshot (Outlook covers the last 30 days; Gmail keeps the 500 most recent Inbox
 messages) that replaces the old one only if it completes. Provider
 throttling and outages retry with the job backoff; a rejected grant shows Reconnect and pauses

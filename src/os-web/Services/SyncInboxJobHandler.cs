@@ -50,7 +50,18 @@ internal sealed class SyncInboxJobHandler(
                 batch = await ReadAsync(provider, client, new InboxReadRequest(mailbox, grant.Provider, token, null), true, ct);
             }
 
-            var (added, updated, removed) = await inbox.ApplyAsync(ownerId, alias, batch, ct);
+            int added, updated, removed;
+            try
+            {
+                (added, updated, removed) = await inbox.ApplyAsync(ownerId, alias, batch, ct);
+            }
+            catch (DbUpdateException ex) when (!TransientDatabaseFailure.IsTransient(ex))
+            {
+                // The transaction rolled back, so the last good snapshot stays. Show the failure instead of a silently stale Inbox.
+                logger.LogWarning("Inbox sync job {JobId} could not save the mailbox changes: {ExceptionType}.", execution.Id, ex.GetType().Name);
+                await RecordFailureAsync(ownerId, alias, InboxSyncStatus.Failed, "Taylor OS could not save the latest Inbox changes. Sync will retry.");
+                throw;
+            }
             var detail = $"{added} new, {updated} updated, {removed} removed" + (batch.CursorReset ? " after a full refresh" : "");
             return new JobOutcome(new JobResult([new TabSummary($"{execution.Id}-inbox", payload.Title, detail, null, payload.Source)], [], 1, 0),
                 "Inbox synced. No mailbox changes were made.");

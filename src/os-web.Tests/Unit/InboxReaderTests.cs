@@ -55,6 +55,31 @@ public sealed class InboxReaderTests
     }
 
     [Fact]
+    public async Task GraphReaderKeepsUntrustedTextWithinStoredLimitsAndValidUtf16()
+    {
+        var transport = new Transport(_ => Json(new Dictionary<string, object>
+        {
+            ["value"] = new object[]
+            {
+                new
+                {
+                    id = "m1", subject = new string('a', 511) + "\U0001F600", isRead = false, receivedDateTime = "2026-12-01T09:00:00Z",
+                    bodyPreview = "\uD800 lone", from = new { emailAddress = new { name = new string('n', 300), address = "ann@example.test" } }
+                }
+            },
+            ["@odata.deltaLink"] = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=done"
+        }));
+        using var client = new HttpClient(transport);
+
+        var message = Assert.Single((await GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", null), default)).Upserts);
+
+        Assert.Equal(256, message.Sender.Length);
+        Assert.EndsWith(" <ann@example.test>", message.Sender, StringComparison.Ordinal);
+        Assert.Equal(new string('a', 511), message.Subject);
+        Assert.Equal("\uFFFD lone", message.Preview);
+    }
+
+    [Fact]
     public async Task GraphReaderRejectsForeignOrExpiredCursors()
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.Gone) { Content = new StringContent("{}") });

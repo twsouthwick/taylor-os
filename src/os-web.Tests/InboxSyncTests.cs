@@ -105,6 +105,25 @@ public sealed class InboxSyncTests
     }
 
     [Fact]
+    public async Task ChangesThatCannotBeSavedAreReportedAndKeepTheLastGoodSnapshot()
+    {
+        await using var test = await InboxTest.CreateAsync();
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        test.Provider.Deliver(mailbox, Message("a", "First"));
+        await test.SyncAsync(test.OwnerId, alias);
+        var good = await test.ReadStateAsync(test.OwnerId, alias);
+
+        test.Provider.Deliver(mailbox, Message("b", "Second"), Message("c", "Third") with { Sender = new string('x', 300) });
+        Assert.Equal(WorkItemStatus.Failed, (await test.SyncAsync(test.OwnerId, alias)).Status);
+
+        Assert.Equal(["a"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId));
+        var failed = await test.ReadStateAsync(test.OwnerId, alias);
+        Assert.Equal((InboxSyncStatus.Failed, good.Cursor, good.LastSuccessAtUtc), (failed.Status, failed.Cursor, failed.LastSuccessAtUtc));
+        Assert.Contains("could not save", failed.LastError, StringComparison.Ordinal);
+        Assert.Empty(test.Provider.AttemptedWrites);
+    }
+
+    [Fact]
     public async Task OwnersNeverSeeEachOthersMessagesCursorsOrClassifications()
     {
         await using var test = await InboxTest.CreateAsync();

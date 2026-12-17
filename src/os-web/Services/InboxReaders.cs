@@ -56,13 +56,21 @@ internal static class InboxReaderHttp
         }
 
         var builder = new StringBuilder(Math.Min(value.Length, maxLength));
-        foreach (var c in value)
+        for (var i = 0; i < value.Length && builder.Length < maxLength; i++)
         {
-            if (builder.Length == maxLength)
+            var c = value[i];
+            if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
             {
-                break;
+                // Never split a pair: PostgreSQL rejects text that isn't valid UTF-8.
+                if (builder.Length + 2 > maxLength)
+                {
+                    break;
+                }
+                builder.Append(c).Append(value[++i]);
+                continue;
             }
-            builder.Append(char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format ? ' ' : c);
+            builder.Append(char.IsSurrogate(c) ? '\uFFFD'
+                : char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format ? ' ' : c);
         }
         return builder.ToString().Trim();
     }
@@ -160,9 +168,11 @@ internal static class GraphInboxReader
         {
             return string.Empty;
         }
-        var name = InboxReaderHttp.Clean(OAuthEmailProvider.ReadString(address, "name"), 200);
         var email = InboxReaderHttp.Clean(OAuthEmailProvider.ReadString(address, "address"), 254);
-        return name.Length == 0 || name == email ? email : email.Length == 0 ? name : $"{name} <{email}>";
+        // The stored sender is at most 256 characters, so the name gets whatever "name <email>" leaves.
+        var name = InboxReaderHttp.Clean(OAuthEmailProvider.ReadString(address, "name"), Math.Max(0, 256 - email.Length - 3));
+        return name.Length == 0 || name == email ? email : email.Length == 0
+            ? InboxReaderHttp.Clean(OAuthEmailProvider.ReadString(address, "name"), 256) : $"{name} <{email}>";
     }
 }
 
