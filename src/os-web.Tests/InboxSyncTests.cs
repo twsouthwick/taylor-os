@@ -244,15 +244,27 @@ public sealed class InboxSyncTests
         Assert.Equal(good.LastSuccessAtUtc, failed.LastSuccessAtUtc);
         Assert.NotNull(failed.LastError);
 
+        var accounts = test.Services.GetRequiredService<ConnectedAccountStore>();
+        Assert.Equal(0, (await accounts.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
         test.Provider.SetFailure(mailbox, EmailProviderFailure.ReconnectRequired);
         Assert.Equal(WorkItemStatus.Reconnect, (await test.SyncAsync(test.OwnerId, alias)).Status);
         Assert.Equal(InboxSyncStatus.Reconnect, (await test.ReadStateAsync(test.OwnerId, alias)).Status);
         Assert.Single((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages);
+        // A rejected grant makes the connection's cached content unreachable.
+        Assert.Equal(1, (await accounts.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
+        Assert.Null(await accounts.GetCacheScopeAsync(Guid.NewGuid(), alias, default));
 
         test.Provider.SetFailure(mailbox, null);
         Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
         Assert.Equal(["b", "c"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId).Order());
         Assert.Empty(test.Provider.AttemptedWrites);
+
+        // Disconnecting bumps the generation too, and the bump outlives the deleted connection.
+        Assert.Equal("google", await accounts.RemoveAsync(test.OwnerId, alias, default));
+        Assert.Null(await accounts.GetCacheScopeAsync(test.OwnerId, alias, default));
+        await using var db = await test.Factory.CreateDbContextAsync();
+        db.SetOwner(test.OwnerId);
+        Assert.Equal(2, (await db.ConnectionCacheGenerations.SingleAsync(g => g.ConnectionId == alias)).Generation);
     }
 
     [Fact]
@@ -476,6 +488,13 @@ public sealed class InboxSyncTests
         Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
         Assert.Equal(["a", "b"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId).Order());
         Assert.Equal("new-access", test.Provider.InboxReads[^1].AccessToken);
+        // Each reconnect (and the rejected old grant) bumped the connection's cache generation.
+        Assert.Equal(3, (await store.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
+
+        // A reconnect racing revocations never loses an increment, so no earlier generation is reused.
+        var racing = Enumerable.Range(0, 20).Select(_ => store.BumpCacheGenerationAsync(test.OwnerId, alias, default)).Append(ReconnectAsync());
+        await Task.WhenAll(racing);
+        Assert.Equal(24, (await store.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
     }
 
     [Fact]

@@ -6,6 +6,8 @@ var builder = DistributedApplication.CreateBuilder(args);
 
 var postgres = builder.AddPostgres("postgres").WithImage("pgvector/pgvector", "pg18");
 var taylorDb = postgres.AddDatabase("taylordb");
+// Dedicated to this AppHost. Re-fetchable content only; durable state stays in Postgres (#99).
+var cache = builder.AddRedis("cache");
 var web = AddWebProject("os-web");
 
 if (builder.ExecutionContext.IsRunMode && builder.Configuration["TaylorOsTestOidc:FixtureDirectory"] is { } fixture)
@@ -48,7 +50,8 @@ builder.Build().Run();
 IResourceBuilder<DotnetProjectResource> AddWebProject(string name, bool excludeLaunchProfile = false) =>
     builder.AddDotnetProject(name, "../os-web/os-web.csproj", options => options.ExcludeLaunchProfile = excludeLaunchProfile)
         .WithReference(taylorDb)
-        .WaitFor(taylorDb);
+        .WaitFor(taylorDb)
+        .WithReference(cache);
 
 void ConfigureAutheliaTestTopology(string fixture)
 {
