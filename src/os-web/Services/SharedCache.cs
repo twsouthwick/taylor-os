@@ -207,10 +207,14 @@ internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProv
 /// so features fetch from the source again and stay correct. After a failure the layer is bypassed for a short
 /// window, so an outage doesn't add a connection timeout to every request or log every call.
 /// </summary>
-internal sealed partial class FailOpenDistributedCache(IDistributedCache inner, ILogger<FailOpenDistributedCache> logger) : IDistributedCache
+internal sealed partial class FailOpenDistributedCache(IDistributedCache inner, ILogger<FailOpenDistributedCache> logger,
+    TimeProvider timeProvider) : IDistributedCache
 {
     internal static readonly TimeSpan BypassWindow = TimeSpan.FromSeconds(30);
-    private long bypassUntil;
+
+    private sealed record BypassState(long StartedAt);
+    private BypassState? _bypass;
+
     public byte[]? Get(string key) => Try(() => inner.Get(key), null);
 
     public async Task<byte[]?> GetAsync(string key, CancellationToken token = default) =>
@@ -266,11 +270,12 @@ internal sealed partial class FailOpenDistributedCache(IDistributedCache inner, 
         }
     }
 
-    private bool Bypassed => Environment.TickCount64 < Interlocked.Read(ref bypassUntil);
+    private bool Bypassed => Volatile.Read(ref _bypass) is { } bypass
+        && timeProvider.GetElapsedTime(bypass.StartedAt) < BypassWindow;
 
     private void Fail(Exception ex)
     {
-        Interlocked.Exchange(ref bypassUntil, Environment.TickCount64 + (long)BypassWindow.TotalMilliseconds);
+        Volatile.Write(ref _bypass, new BypassState(timeProvider.GetTimestamp()));
         LogUnavailable(logger, ex.GetType().Name, (int)BypassWindow.TotalSeconds);
     }
 
@@ -313,6 +318,7 @@ internal static class SharedCacheRegistration
             descriptor.ImplementationInstance as IDistributedCache
                 ?? descriptor.ImplementationFactory?.Invoke(sp) as IDistributedCache
                 ?? (IDistributedCache)ActivatorUtilities.CreateInstance(sp, descriptor.ImplementationType!),
-            sp.GetRequiredService<ILogger<FailOpenDistributedCache>>()));
+            sp.GetRequiredService<ILogger<FailOpenDistributedCache>>(),
+            sp.GetRequiredService<TimeProvider>()));
     }
 }

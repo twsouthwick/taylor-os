@@ -64,14 +64,14 @@ public sealed class MailAgentRunnerTests
         var agent = new DisposableAgent("""{"summary":"Fine.","highlights":[]}""");
         var mail = new FakeMailContentSource().Add(Owner, new MailContent("a", "a@example.test", "Subject", "Body"));
 
-        await new MailAgentRunner(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()))
+        await new MailAgentRunner(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()), TimeProvider.System)
             .SummarizeAsync(Owner, "personal", default);
 
         Assert.True(agent.Disposed);
     }
 
     private static MailAgentRunner Runner(FakeAIAgent agent, FakeMailContentSource mail) =>
-        new(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()));
+        new(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()), TimeProvider.System);
 
     private sealed class DisposableAgent(string reply) : Microsoft.Agents.AI.DelegatingAIAgent(new FakeAIAgent(reply)), IAsyncDisposable
     {

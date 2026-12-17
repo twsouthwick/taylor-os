@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes.News;
 using TayOs.Services.News;
 using Xunit;
@@ -279,7 +280,7 @@ public sealed class NewsFeedTests
 
         using var sockets = PublicHttpFetcher.CreateHandler();
         sockets.ConnectCallback = (context, ct) => PublicHttpFetcher.ConnectAsync(context.DnsEndPoint, Resolve, Dial, ct);
-        using var fetcher = new PublicHttpFetcher(new HttpClient(sockets));
+        using var fetcher = new PublicHttpFetcher(new HttpClient(sockets), TimeProvider.System);
         var exception = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default));
         Assert.Contains("Destination blocked", exception.Message);
         Assert.Equal(2, queries);
@@ -331,10 +332,21 @@ public sealed class NewsFeedTests
     [Fact]
     public async Task DeadlineAlsoAppliesWhileReadingTheResponseBody()
     {
-        using var fetcher = FakeFetcher(_ => Ok(new StreamContent(new StalledStream())));
-        var exception = await Assert.ThrowsAsync<FeedInputException>(() =>
-            fetcher.FetchAsync(FeedUrl, default).WaitAsync(TimeSpan.FromSeconds(25)));
-        Assert.Contains("timed out", exception.Message);
+        var time = new FakeTimeProvider();
+        using var body = new StalledStream();
+        using var fetcher = FakeFetcher(_ => Ok(new StreamContent(body)), time);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var fetch = fetcher.FetchAsync(FeedUrl, guard.Token);
+        await body.Started.Task.WaitAsync(guard.Token);
+
+        var tick = TimeSpan.FromTicks(1);
+        time.Advance(PublicHttpFetcher.Timeout - tick);
+        Assert.False(fetch.IsCompleted);
+
+        time.Advance(tick);
+        var exception = await Assert.ThrowsAsync<FeedInputException>(() => fetch);
+        Assert.Equal("The feed request timed out.", exception.Message);
+        Assert.True(exception.IsTransient);
     }
 
     [Fact]
@@ -409,14 +421,14 @@ public sealed class NewsFeedTests
 
     private static byte[] Xml(string value) => Encoding.UTF8.GetBytes(value);
 
-    internal static PublicHttpFetcher FakeFetcher(Func<Uri, HttpResponseMessage> respond) =>
-        FakeFetcher((request, _) => Task.FromResult(respond(request.RequestUri!)));
+    internal static PublicHttpFetcher FakeFetcher(Func<Uri, HttpResponseMessage> respond, TimeProvider? timeProvider = null) =>
+        FakeFetcher((request, _) => Task.FromResult(respond(request.RequestUri!)), timeProvider: timeProvider);
 
     internal static PublicHttpFetcher FakeFetcher(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond,
-        bool serveRobots = false, TimeSpan? minimumSpacing = null, TimeProvider? spacingTimeProvider = null) =>
+        bool serveRobots = false, TimeSpan? minimumSpacing = null, TimeProvider? timeProvider = null) =>
         new(new HttpClient(new FakeHttpHandler((request, ct) => !serveRobots && request.RequestUri!.AbsolutePath == "/robots.txt"
             ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))
-            : respond(request, ct))), minimumSpacing ?? TimeSpan.Zero, spacingTimeProvider);
+            : respond(request, ct))), timeProvider ?? TimeProvider.System, minimumSpacing ?? TimeSpan.Zero);
 
     private static HttpResponseMessage Ok(HttpContent content) => new(HttpStatusCode.OK) { Content = content };
 
@@ -451,10 +463,12 @@ public sealed class NewsFeedTests
 
     private sealed class StalledStream : MemoryStream
     {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override bool CanSeek => false;
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            Started.TrySetResult();
             await Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
             return 0;
         }

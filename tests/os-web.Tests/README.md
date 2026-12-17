@@ -173,17 +173,13 @@ timeProvider)` or a `CancellationTokenSource` created with the provider instead 
   queue decisions made inside SQL.
 - **Framework-owned timeout configuration:** settings such as `HttpClient.Timeout`, OAuth and
   cookie lifetimes are passed to the framework, which applies them on its own clock.
-- **Integration-test startup timeouts:** `CancellationTokenSource` timeouts that bound Aspire
-  AppHost and container startup in integration tests.
-
-[#141](https://github.com/twsouthwick/taylor-os/issues/141) converts the remaining application uses
-of the system clock: `PublicHttpFetcher`'s `Retry-After` backoff and request deadline,
-`MailAgentRunner`'s run deadline, and `SharedCache`'s bypass window. Until then, their tests cover
-the current behavior.
+- **AppHost and integration-test startup timeouts:** framework and test-harness timeouts that
+  bound Aspire AppHost and container startup.
 
 In tests, pass a `FakeTimeProvider` (from `Microsoft.Extensions.TimeProvider.Testing`) and call
 `Advance` or `SetUtcNow` to cross expiry, retry and timer boundaries exactly, for example the
-five-minute prepared-operation window, session lifetimes, or `DatabaseRetention`'s hourly run.
+five-minute prepared-operation window, news crawler deadlines and cache expiry, the Copilot
+mail run deadline, or the shared-cache fail-open bypass window.
 Pass `TimeProvider.System` only when the test doesn't depend on time. Don't write hand-rolled
 `TimeProvider` subclasses.
 

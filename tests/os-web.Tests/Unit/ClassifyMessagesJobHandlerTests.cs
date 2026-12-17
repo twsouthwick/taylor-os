@@ -64,7 +64,7 @@ public sealed class ClassifyMessagesJobHandlerTests
     }
 
     private ClassifyMessagesJobHandler Handler(FakeAIAgent agent, FakeMailContentSource mail) =>
-        new(new MailAgentRunner(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions())), _store);
+        new(new MailAgentRunner(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()), TimeProvider.System), _store);
 
     private static JobExecution Execution() =>
         new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.ClassifyMessages, ConnectionAlias = "personal" }, queue: null!);

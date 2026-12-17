@@ -40,7 +40,7 @@ public sealed class SummarizeMessagesJobHandlerTests
     }
 
     private static SummarizeMessagesJobHandler Handler(FakeAIAgent agent, FakeMailContentSource mail) =>
-        new(new MailAgentRunner(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions())));
+        new(new MailAgentRunner(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()), TimeProvider.System));
 
     private static JobExecution Execution() =>
         new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.SummarizeMessages, ConnectionAlias = "personal" }, queue: null!);

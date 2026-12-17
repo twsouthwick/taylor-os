@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Services.News;
 using Xunit;
 
@@ -88,6 +90,61 @@ public sealed class PublicHttpFetcherTests
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("A cancelled fetch must not send."));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fetcher.FetchAsync(FeedUrl, cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, false)]
+    public async Task RetryAfterBlocksTheOriginUntilItsDateOrDeltaExpires(HttpStatusCode status, bool absolute)
+    {
+        var time = new FakeTimeProvider();
+        var pause = TimeSpan.FromMinutes(2);
+        var retryAfter = absolute ? new RetryConditionHeaderValue(time.GetUtcNow() + pause) : new(pause);
+        var calls = 0;
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => ++calls == 1
+            ? new HttpResponseMessage(status) { Headers = { RetryAfter = retryAfter } }
+            : new HttpResponseMessage(HttpStatusCode.OK), time);
+
+        var initial = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default));
+        Assert.Equal((int)status, initial.Status);
+        Assert.True(initial.IsTransient);
+
+        var tick = TimeSpan.FromTicks(1);
+        time.Advance(pause - tick);
+        var blocked = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default));
+        Assert.Contains("requested a pause", blocked.Message);
+        Assert.True(blocked.IsTransient);
+        Assert.Equal(1, calls);
+
+        time.Advance(tick);
+        await fetcher.FetchAsync(FeedUrl, default);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task ThePublisherPolicyIsRefetchedWhenRobotsExpires()
+    {
+        var time = new FakeTimeProvider();
+        var robots = 0;
+        using var fetcher = NewsFeedTests.FakeFetcher((request, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(request.RequestUri!.AbsolutePath != "/robots.txt" ? "<rss/>"
+                    : ++robots == 1 ? "User-agent: *\nDisallow: /" : "User-agent: *\nAllow: /")
+            }), serveRobots: true, timeProvider: time);
+
+        var first = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default));
+        Assert.Contains("robots.txt disallows", first.Message);
+
+        var tick = TimeSpan.FromTicks(1);
+        time.Advance(TimeSpan.FromHours(1) - tick);
+        var cached = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default));
+        Assert.Equal(first.Message, cached.Message);
+        Assert.Equal(1, robots);
+
+        time.Advance(tick);
+        Assert.Equal("<rss/>"u8.ToArray(), (await fetcher.FetchAsync(FeedUrl, default)).Body);
+        Assert.Equal(2, robots);
     }
 
     [Fact]

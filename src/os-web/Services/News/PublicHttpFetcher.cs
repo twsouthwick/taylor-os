@@ -3,14 +3,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Internal;
 
 namespace TayOs.Services.News;
 
 internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
     FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false);
 
-internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpacing = null,
-    TimeProvider? spacingTimeProvider = null) : IDisposable
+internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProvider, TimeSpan? minimumSpacing = null) : IDisposable
 {
     internal const string Crawler = "TaylorOS";
     internal const int MaxBytes = 1024 * 1024;
@@ -18,12 +18,11 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
     internal const int MaxConcurrent = 4;
     private const int MaxRedirects = 3;
     private readonly SemaphoreSlim _requests = new(MaxConcurrent);
-    private readonly MemoryCache _robots = new(new MemoryCacheOptions { SizeLimit = 128 });
-    private readonly MemoryCache _backoffs = new(new MemoryCacheOptions { SizeLimit = 512 });
+    private readonly MemoryCache _robots = new(new MemoryCacheOptions { SizeLimit = 128, Clock = new CacheClock(timeProvider) });
+    private readonly MemoryCache _backoffs = new(new MemoryCacheOptions { SizeLimit = 512, Clock = new CacheClock(timeProvider) });
     // Fixed stripes bound state even for an arbitrary number of origins. Collisions only slow requests.
     private readonly OriginSlot[] _origins = Enumerable.Range(0, 128).Select(_ => new OriginSlot()).ToArray();
     private readonly TimeSpan _spacing = minimumSpacing ?? TimeSpan.FromSeconds(1);
-    private readonly TimeProvider _spacingTimeProvider = spacingTimeProvider ?? TimeProvider.System;
 
     internal static SocketsHttpHandler CreateHandler() => new()
     {
@@ -78,14 +77,14 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
 
     internal async Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct, FeedValidators? validators = null)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(Timeout);
+        using var deadline = new CancellationTokenSource(Timeout, timeProvider);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var entered = false;
         try
         {
-            await _requests.WaitAsync(deadline.Token);
+            await _requests.WaitAsync(request.Token);
             entered = true;
-            return await FetchCoreAsync(ParseUrl(uri.AbsoluteUri), validators, robots: false, deadline.Token);
+            return await FetchCoreAsync(ParseUrl(uri.AbsoluteUri), validators, robots: false, request.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -138,7 +137,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
                 request.Headers.IfModifiedSince = validators.LastModified;
             }
 
-            await slot.WaitForTurnAsync(Max(_spacing, policy.Delay), _spacingTimeProvider, ct);
+            await slot.WaitForTurnAsync(Max(_spacing, policy.Delay), timeProvider, ct);
             if (_backoffs.TryGetValue(origin, out _))
             {
                 throw new FeedInputException("The publisher requested a pause before more requests.", transient: true);
@@ -146,7 +145,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if ((int)response.StatusCode is 429 or 503 && response.Headers.RetryAfter is { } retry)
             {
-                var now = DateTimeOffset.UtcNow;
+                var now = timeProvider.GetUtcNow();
                 var delay = retry.Delta ?? retry.Date - now ?? TimeSpan.Zero;
                 if (delay > TimeSpan.Zero)
                 {
@@ -265,6 +264,11 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
     }
 
     private static TimeSpan Max(TimeSpan left, TimeSpan right) => left > right ? left : right;
+
+    private sealed class CacheClock(TimeProvider timeProvider) : ISystemClock
+    {
+        public DateTimeOffset UtcNow => timeProvider.GetUtcNow();
+    }
 
     private sealed class OriginSlot : IDisposable
     {
