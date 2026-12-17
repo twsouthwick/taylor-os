@@ -15,6 +15,8 @@ internal sealed class FakeEmailProvider : IEmailProvider
 
     public int ExchangeAttempts { get; private set; }
     public List<(EmailMailbox Mailbox, string MessageId, string Destination)> AttemptedWrites { get; } = [];
+    public List<(EmailMailbox Mailbox, string? Cursor, string AccessToken)> InboxReads { get; } = [];
+    public int InboxPageSize { get; set; } = 50;
 
     public EmailMailbox Seed(Guid owner, string subject, string displayName, params EmailMessage[] messages)
     {
@@ -27,6 +29,31 @@ internal sealed class FakeEmailProvider : IEmailProvider
         _codes.Add((mailbox.OwnerId, code), new AuthCode(mailbox, challenge, scope));
 
     public void SetFailure(EmailMailbox mailbox, EmailProviderFailure? failure) => _mailboxes[mailbox].Failure = failure;
+
+    /// <summary>Adds or replaces Inbox messages and records the change for incremental reads.</summary>
+    public void Deliver(EmailMailbox mailbox, params InboxMessage[] messages)
+    {
+        var state = _mailboxes[mailbox];
+        foreach (var message in messages)
+        {
+            state.Inbox[message.Id] = message;
+            state.Log.Add((++state.Sequence, message.Id));
+        }
+    }
+
+    public void RemoveFromInbox(EmailMailbox mailbox, string id)
+    {
+        var state = _mailboxes[mailbox];
+        state.Inbox.Remove(id);
+        state.Log.Add((++state.Sequence, id));
+    }
+
+    /// <summary>Makes every saved cursor for the mailbox invalid, like an expired delta or history ID.</summary>
+    public void ExpireCursors(EmailMailbox mailbox) => _mailboxes[mailbox].Epoch++;
+
+    /// <summary>Lets <paramref name="pages"/> more Inbox reads succeed, then fails once with <paramref name="failure"/>.</summary>
+    public void FailInboxReadAfter(EmailMailbox mailbox, int pages, EmailProviderFailure failure) =>
+        _mailboxes[mailbox].PendingFailure = (pages, failure);
 
     public Task<OAuthTokenResponse> ExchangeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
         OAuthCodeExchangeContext exchange, CancellationToken ct)
@@ -67,6 +94,52 @@ internal sealed class FakeEmailProvider : IEmailProvider
         return Task.FromResult<IReadOnlyList<EmailMessage>>(GetMailbox(mailbox).Messages.ToArray());
     }
 
+    public Task<InboxChanges> ReadInboxChangesAsync(HttpClient client, InboxReadRequest request, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        InboxReads.Add((request.Mailbox, request.Cursor, request.AccessToken));
+        var state = GetMailbox(request.Mailbox);
+        if (state.PendingFailure is { } pending)
+        {
+            state.PendingFailure = pending.Pages == 0 ? null : (pending.Pages - 1, pending.Failure);
+            if (pending.Pages == 0)
+            {
+                throw new EmailProviderException(pending.Failure);
+            }
+        }
+
+        // Cursors: null (snapshot), "fake:{epoch}:{seq}" (incremental) or "page:{epoch}:{seq}:{offset}:{full}".
+        long since = 0;
+        var offset = 0;
+        var full = request.Cursor is null;
+        if (request.Cursor is { } cursor)
+        {
+            var parts = cursor.Split(':');
+            if (parts.Length < 3 || int.Parse(parts[1]) != state.Epoch)
+            {
+                throw new EmailProviderException(EmailProviderFailure.CursorExpired);
+            }
+            since = long.Parse(parts[2]);
+            if (parts[0] == "page")
+            {
+                offset = int.Parse(parts[3]);
+                full = parts[4] == "full";
+            }
+        }
+
+        var entries = full
+            ? state.Inbox.Keys.Order(StringComparer.Ordinal).ToList()
+            : state.Log.Where(e => e.Sequence > since).Select(e => e.Id).Distinct().Order(StringComparer.Ordinal).ToList();
+        var page = entries.Skip(offset).Take(InboxPageSize).ToList();
+        var upserts = page.Where(state.Inbox.ContainsKey).Select(id => state.Inbox[id]).ToList();
+        var removed = page.Where(id => !state.Inbox.ContainsKey(id)).ToList();
+        var more = offset + page.Count < entries.Count;
+        var next = more
+            ? $"page:{state.Epoch}:{since}:{offset + page.Count}:{(full ? "full" : "delta")}"
+            : $"fake:{state.Epoch}:{state.Sequence}";
+        return Task.FromResult(new InboxChanges(upserts, removed, next, more, full));
+    }
+
     public Task MoveMessageAsync(EmailMailbox mailbox, string messageId, string destinationFolder, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -95,5 +168,10 @@ internal sealed class FakeEmailProvider : IEmailProvider
     private sealed record Mailbox(ProviderAccount Profile, List<EmailMessage> Messages)
     {
         public EmailProviderFailure? Failure { get; set; }
+        public Dictionary<string, InboxMessage> Inbox { get; } = new(StringComparer.Ordinal);
+        public List<(long Sequence, string Id)> Log { get; } = [];
+        public long Sequence { get; set; }
+        public int Epoch { get; set; }
+        public (int Pages, EmailProviderFailure Failure)? PendingFailure { get; set; }
     }
 }

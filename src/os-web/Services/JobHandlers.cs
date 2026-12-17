@@ -52,11 +52,16 @@ internal sealed record JobHandlerRegistration(
     Func<IServiceProvider, string, JobExecution, CancellationToken, Task<JobOutcome>> RunAsync)
 {
     public static JobHandlerRegistration For<TPayload>(JobKind kind, bool replaySafe = false) where TPayload : notnull =>
+        For<TPayload, IJobHandler<TPayload>>(kind, replaySafe);
+
+    /// <summary>Routes a kind to a specific handler type when kinds share a payload type.</summary>
+    public static JobHandlerRegistration For<TPayload, THandler>(JobKind kind, bool replaySafe = false)
+        where TPayload : notnull where THandler : IJobHandler<TPayload> =>
         new(kind, replaySafe, (services, json, execution, ct) =>
         {
             var payload = JsonSerializer.Deserialize<TPayload>(json)
                 ?? throw new JsonException($"Missing payload for {kind}.");
-            return services.GetRequiredService<IJobHandler<TPayload>>().RunAsync(payload, execution, ct);
+            return services.GetRequiredService<THandler>().RunAsync(payload, execution, ct);
         });
 }
 

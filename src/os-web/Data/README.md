@@ -97,18 +97,18 @@ Each preview records the connection revision and takes the owner lock when it is
 confirmed. A preview from before a reconnect, including one that raced it, can't be confirmed.
 Remove deletes the local connection and associated state without updating mail or calendar
 objects or revoking the grant remotely. The Accounts tab links to the provider's consent
-settings if the user wants to revoke access there too. No live inbox/calendar jobs are enabled
-by connecting an account.
+settings if the user wants to revoke access there too. Connecting an account enables read-only
+Inbox sync (see [Inbox sync](#inbox-sync)); calendar jobs remain synthetic.
 
 ## Dashboard jobs
 
 The dashboard uses the server-mapped `taylor-os-owner-id` claim to enqueue and observe jobs.
 It does not seed jobs at sign-in. Mailbox jobs reference an owner-scoped connection alias;
 deleting that connection removes its jobs. Payloads contain only server-created job input,
-not delegated tokens, service instances, or circuit state. The dashboard's Sync and classify,
-cleanup preview, and confirmed cleanup are synthetic; confirmation enqueues one dry run per
-completed preview and never writes to a provider. No recurring scheduler or real provider
-handler is registered.
+not delegated tokens, service instances, or circuit state. SyncInbox is the only real provider
+handler (read-only, below). The dashboard's sample classification, cleanup preview, and
+confirmed cleanup are synthetic; confirmation enqueues one dry run per completed preview and
+never writes to a provider.
 
 `JobRunner:MaxConcurrency` defaults to 1. Set it consistently across replicas; PostgreSQL
 enforces the cap across active leases and only lets the oldest unfinished job in each owner
@@ -128,6 +128,38 @@ reads and operations proven idempotent or safely checkpointed; otherwise expiry 
 ambiguous write requires reconciliation or a new preview. Authentication failures show
 Reconnect rather than retrying automatically. Cancellation and failure retain saved
 partial outcomes; a manual safe retry appends a new job at the end of the lane.
+
+## Inbox sync
+
+`SyncInbox` jobs read one owner's connected Inbox with Microsoft Graph message delta
+(`Mail.Read`) or Gmail history (`gmail.readonly`) and store a local copy in `inbox_messages`,
+with the cursor and freshness in `inbox_sync_states`. Both tables are keyed and filtered by
+owner and cascade with the connection. The adapters only send GET requests to the mail APIs;
+the only other call is the OAuth refresh-token grant when the access token is about to expire.
+Taylor OS never moves, flags, labels, or marks mail.
+
+All pages of a refresh are read first and applied in one transaction with the new cursor, so a
+failed or cancelled refresh keeps the last good snapshot and cursor and records only the
+failure. If the provider rejects a saved cursor, the job takes one new snapshot (Gmail keeps
+the 500 most recent Inbox messages) that replaces the old one only if it completes. Provider
+throttling and outages retry with the job backoff; a rejected grant shows Reconnect and pauses
+scheduled sync until the account is reconnected.
+
+`InboxSyncScheduler` only enqueues jobs: every `InboxSync:Interval` (default 15 minutes, at
+least one minute) it queues one idempotent job for each connection that has no active sync and
+no attempt within the interval. Set `InboxSync:ScheduleEnabled` to `false` to sync only on demand.
+
+The Mail tab groups saved messages into **Needs you**, **Suggested cleanup**, and **Left alone**
+with search, mailbox, unread and sort controls. **Mark handled** and **Undo** change only Taylor
+OS state. Message text is untrusted provider data and is rendered as text.
+
+`ClassifyMessages` output is limited to the attention values `None`, `Reply`, `TakeAction`,
+`Verify`, `Read` and the suggestions `Keep`, `Archive`, `Delete`
+(`MessageClassificationContract`). The model sees numbered refs and display text, never provider
+IDs, and output with unknown refs or values is rejected. A classification is saved only if the
+message content has not changed since it was read. The Copilot-backed handler is wired through
+`IAgentFactory` ([#79](https://github.com/twsouthwick/taylor-os/issues/79)); until then the
+dashboard's classification job stays synthetic.
 
 ## Data Protection keys
 

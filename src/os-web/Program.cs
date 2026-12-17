@@ -28,13 +28,25 @@ builder.Services.AddSingleton<JobSignals>();
 builder.Services.AddSingleton<PostgresJobQueue>();
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
-foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncInbox, JobKind.SyncCalendar,
+builder.Services.AddScoped<SyncInboxJobHandler>();
+// SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
+builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
+foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncCalendar,
     JobKind.ClassifyMessages, JobKind.BuildCleanupPreview, JobKind.ApplyCleanupPlan })
 {
     // These handlers use only samples. Confirmed cleanup performs no provider writes.
     builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(kind, replaySafe: true));
 }
 builder.Services.AddHostedService<JobWorker>();
+builder.Services.AddSingleton<InboxStore>();
+builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddOptions<InboxSyncOptions>()
+    .BindConfiguration("InboxSync")
+    .Validate(options => options.Interval >= TimeSpan.FromMinutes(1), "Inbox sync requires an interval of at least one minute.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<InboxSyncScheduler>();
+builder.Services.AddHostedService(services => services.GetRequiredService<InboxSyncScheduler>());
 // Copilot and embeddings stay behind IAgentFactory and IEmbeddingGenerator; until a provider is
 // configured (#79) these fail closed instead of calling a real service.
 builder.Services.AddTayOsAiProviders();
