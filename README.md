@@ -8,8 +8,8 @@ This guide covers self-hosting the web dashboard with Docker, using
 To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
 
 > [!NOTE]
-> Taylor OS is early. The dashboard's mail sync and cleanup jobs use sample data and don't change
-> your mailbox yet.
+> Taylor OS is early. The dashboard keeps a read-only copy of connected Inboxes; Copilot
+> classification and cleanup are not live yet, and nothing changes your mailbox.
 
 ## What you need
 

@@ -9,7 +9,21 @@ internal sealed record EmailMailbox(Guid OwnerId, string ProviderAccountId);
 // From and Body are untrusted provider text, read only by owner-scoped jobs such as Copilot mail work (#79).
 internal sealed record EmailMessage(string Id, string Subject, string Folder, string From = "", string Body = "");
 
-internal enum EmailProviderFailure { ReconnectRequired, Throttled, Transient }
+/// <summary>One Inbox message as read from a provider. All text is untrusted provider data.</summary>
+internal sealed record InboxMessage(string Id, string Sender, string Subject, DateTimeOffset ReceivedAt, bool IsRead, string? Preview);
+
+/// <summary>A read-only Inbox read. Pass <see cref="Cursor"/> null to start a full snapshot.</summary>
+internal sealed record InboxReadRequest(EmailMailbox Mailbox, string Provider, string AccessToken, string? Cursor);
+
+/// <summary>
+/// One page of Inbox changes. <see cref="IsFullSnapshot"/> pages list every current message, so
+/// messages missing from the whole snapshot were removed. Continue with <see cref="NextCursor"/>
+/// while <see cref="HasMore"/> is true; only the cursor of the final page is a resumable cursor.
+/// </summary>
+internal sealed record InboxChanges(
+    IReadOnlyList<InboxMessage> Upserts, IReadOnlyList<string> Removed, string NextCursor, bool HasMore, bool IsFullSnapshot);
+
+internal enum EmailProviderFailure { ReconnectRequired, Throttled, Transient, CursorExpired }
 
 internal sealed class EmailProviderException(EmailProviderFailure failure) : Exception(failure.ToString())
 {
@@ -21,6 +35,10 @@ internal interface IEmailProvider
     Task<OAuthTokenResponse> ExchangeAsync(Guid ownerId, HttpClient client, OAuthOptions options, OAuthCodeExchangeContext exchange, CancellationToken ct);
     Task<ProviderAccount?> GetAccountAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct);
     Task<IReadOnlyList<EmailMessage>> ListMessagesAsync(EmailMailbox mailbox, CancellationToken ct);
+
+    /// <summary>Reads Inbox changes. Implementations must only issue provider reads.</summary>
+    Task<InboxChanges> ReadInboxChangesAsync(HttpClient client, InboxReadRequest request, CancellationToken ct);
+
     Task MoveMessageAsync(EmailMailbox mailbox, string messageId, string destinationFolder, CancellationToken ct);
 }
 
@@ -98,10 +116,18 @@ internal sealed class OAuthEmailProvider : IEmailProvider
     public Task<IReadOnlyList<EmailMessage>> ListMessagesAsync(EmailMailbox mailbox, CancellationToken ct) =>
         throw new NotSupportedException("Live mailbox reads are not enabled.");
 
+    public Task<InboxChanges> ReadInboxChangesAsync(HttpClient client, InboxReadRequest request, CancellationToken ct) =>
+        request.Provider switch
+        {
+            ConnectedAccountSettings.Graph => GraphInboxReader.ReadAsync(client, request, ct),
+            ConnectedAccountSettings.Google => GmailInboxReader.ReadAsync(client, request, ct),
+            _ => throw new NotSupportedException("Inbox sync is not available for this provider.")
+        };
+
     public Task MoveMessageAsync(EmailMailbox mailbox, string messageId, string destinationFolder, CancellationToken ct) =>
         throw new NotSupportedException("Live mailbox writes are not enabled.");
 
-    private static void ThrowIfUnavailable(HttpResponseMessage response)
+    internal static void ThrowIfUnavailable(HttpResponseMessage response)
     {
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {

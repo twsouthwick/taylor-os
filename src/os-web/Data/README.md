@@ -97,18 +97,18 @@ Each preview records the connection revision and takes the owner lock when it is
 confirmed. A preview from before a reconnect, including one that raced it, can't be confirmed.
 Remove deletes the local connection and associated state without updating mail or calendar
 objects or revoking the grant remotely. The Accounts tab links to the provider's consent
-settings if the user wants to revoke access there too. No live inbox/calendar jobs are enabled
-by connecting an account.
+settings if the user wants to revoke access there too. Connecting an account enables read-only
+Inbox sync (see [Inbox sync](#inbox-sync)); calendar jobs remain synthetic.
 
 ## Dashboard jobs
 
 The dashboard uses the server-mapped `taylor-os-owner-id` claim to enqueue and observe jobs.
 It does not seed jobs at sign-in. Mailbox jobs reference an owner-scoped connection alias;
 deleting that connection removes its jobs. Payloads contain only server-created job input,
-not delegated tokens, service instances, or circuit state. Cleanup preview and confirmed
-cleanup are synthetic; confirmation enqueues one dry run per completed preview and never
-writes to a provider. Sync and classify and Summarize run Copilot job handlers (see
-[Copilot job handlers](#copilot-job-handlers)). No recurring scheduler is registered.
+not delegated tokens, service instances, or circuit state. `SyncInbox` reads connected Inboxes
+read-only (see [Inbox sync](#inbox-sync)). Cleanup preview and confirmed cleanup are synthetic;
+confirmation enqueues one dry run per completed preview and never writes to a provider. Classify
+and Summarize run Copilot job handlers (see [Copilot job handlers](#copilot-job-handlers)).
 
 `JobRunner:MaxConcurrency` defaults to 1. Set it consistently across replicas; PostgreSQL
 enforces the cap across active leases and only lets the oldest unfinished job in each owner
@@ -128,6 +128,47 @@ reads and operations proven idempotent or safely checkpointed; otherwise expiry 
 ambiguous write requires reconciliation or a new preview. Authentication failures show
 Reconnect rather than retrying automatically. Cancellation and failure retain saved
 partial outcomes; a manual safe retry appends a new job at the end of the lane.
+
+## Inbox sync
+
+`SyncInbox` jobs read one owner's connected Inbox with Microsoft Graph message delta
+(`Mail.Read`) or Gmail history (`gmail.readonly`) and store a local copy in `inbox_messages`,
+with the cursor and freshness in `inbox_sync_states`. Both tables are keyed and filtered by
+owner and cascade with the connection. The adapters only send GET requests to the mail APIs;
+the only other call is the OAuth refresh-token grant, used before the access token expires and
+at most once per sync when the provider rejects a token mid-read (a second rejection shows
+Reconnect). Each response body is buffered within the 30-second client timeout and a 16 MB limit.
+Taylor OS never moves, flags, labels, or marks mail.
+
+All pages of a refresh are read first and applied in one transaction with the new cursor, so a
+failed or cancelled refresh, including one whose changes can't be saved, keeps the last good
+snapshot and cursor and records only the
+failure. A temporary database failure is retried by the job queue. An owner's cancellation is
+recorded as **Cancelled**. Every write takes the owner lock that reconnect uses and this attempt's
+job lease, and checks the grant revision it read with: a sync whose lease was lost, or whose grant
+was replaced by a reconnect, can't change messages, the cursor or the status. Sender, subject,
+preview and rationale text are trimmed to the stored limits by code point, with control and format
+characters (including supplementary ones such as tag characters) replaced. If the provider rejects a saved cursor, or a backlog is too large to apply at once, the
+job takes one new snapshot (Outlook covers the last 30 days; Gmail keeps the 500 most recent Inbox
+messages) that replaces the old one only if it completes. Provider
+throttling and outages retry with the job backoff; a rejected grant shows Reconnect and pauses
+scheduled sync until the account is reconnected.
+
+`InboxSyncScheduler` only enqueues jobs: every `InboxSync:Interval` (default 15 minutes, at
+least one minute) it queues one idempotent job for each connection that has no active sync and
+no attempt within the interval. Set `InboxSync:ScheduleEnabled` to `false` to sync only on demand.
+
+The Mail tab groups saved messages into **Needs you**, **Suggested cleanup**, and **Left alone**
+with search, mailbox, unread and sort controls. Filters and sorting run in the database before
+each group is limited to 50 messages, and **Show more** pages through older ones. A failed load
+is retried on the next dashboard poll. **Mark handled** and **Undo** change only Taylor
+OS state. Message text is untrusted provider data and is rendered as text.
+
+**Classify with Copilot** queues `ClassifyMessages` for a synced mailbox. The
+[Copilot handler](#copilot-job-handlers) reads up to 20 unhandled messages from the local copy
+(unclassified first) through `InboxStore` and saves each category, cleanup suggestion and
+reason back to it. Each message ID it reads binds the mailbox and content version, so a result
+for content that changed meanwhile is dropped. Classification never reaches the provider.
 
 ## Copilot job handlers
 
@@ -152,14 +193,16 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   `UnconfiguredGitHubAuthorizationProvider` throws before the Copilot runtime starts, so these jobs
   end in **Reconnect** with "Connect GitHub with a Copilot-enabled account". There's no fallback
   to dummy output, a service token, or ambient GitHub credentials.
-- **Mail input.** `IMailContentSource` reads the owner's messages. Until a delegated mailbox
-  reader is wired in, the default `UnconnectedMailContentSource` ends jobs in Reconnect. Mail text
+- **Mail input.** `IMailContentSource` reads the owner's messages. The web app uses the synced
+  Inbox copy (`InboxStore`); without that registration the default `UnconnectedMailContentSource`
+  ends jobs in Reconnect. Mail text
   is untrusted: handlers send at most 20 messages with per-job ids (`m1`, `m2`, ...), the host of
   the parsed sender address (empty when it doesn't parse; display names and comments are never
   sent), and subject and body trimmed to 200 and 1,000 characters. Mail provider failures map to
   Reconnect (`mailbox_reconnect`) or an automatic retry (`mailbox_throttled`, `mailbox_unavailable`).
 - **Validation.** Replies must be one JSON object. Classification must return exactly one
-  defined category (`reply`, `take_action`, `verify`, `read`, `none`) per sent id. Unknown
+  defined category (`reply`, `take_action`, `verify`, `read`, `none`) per sent id, and any
+  cleanup suggestion must be `keep`, `archive` or `delete` (a missing one means `keep`). Unknown
   properties, ids or categories, missing or duplicate entries, an empty summary, more than five
   highlights, or any tool call fail closed with `invalid_ai_output` or `ai_tool_blocked`, and
   nothing is saved. Over-long text fields are trimmed.

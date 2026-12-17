@@ -28,16 +28,35 @@ builder.Services.AddSingleton<JobSignals>();
 builder.Services.AddSingleton<PostgresJobQueue>();
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
-foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncInbox, JobKind.SyncCalendar,
+builder.Services.AddScoped<SyncInboxJobHandler>();
+// SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
+builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
+foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncCalendar,
     JobKind.BuildCleanupPreview, JobKind.ApplyCleanupPlan })
 {
     // These handlers use only samples. Confirmed cleanup performs no provider writes.
     builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(kind, replaySafe: true));
 }
 // Classify and summarize run through AIAgent backed by the Copilot SDK (#79). They fail closed with a
-// "connect GitHub" Reconnect state until per-user GitHub authorization exists (#56).
+// "connect GitHub" Reconnect state until per-user GitHub authorization exists (#56). They read the
+// owner's synced Inbox copy and save classifications back to it, never to the provider.
+builder.Services.AddSingleton<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
+builder.Services.AddSingleton<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
 builder.Services.AddTayOsCopilotJobs();
 builder.Services.AddHostedService<JobWorker>();
+builder.Services.AddSingleton<InboxStore>();
+builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(30);
+        client.MaxResponseContentBufferSize = SyncInboxJobHandler.MaxResponseBytes;
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+builder.Services.AddOptions<InboxSyncOptions>()
+    .BindConfiguration("InboxSync")
+    .Validate(options => options.Interval >= TimeSpan.FromMinutes(1), "Inbox sync requires an interval of at least one minute.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<InboxSyncScheduler>();
+builder.Services.AddHostedService(services => services.GetRequiredService<InboxSyncScheduler>());
 // Embeddings stay behind IEmbeddingGenerator and fail closed until a provider is configured.
 builder.Services.AddTayOsAiProviders();
 
