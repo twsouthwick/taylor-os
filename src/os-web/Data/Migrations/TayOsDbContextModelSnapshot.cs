@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217155454_AddMessageEmbeddings";
+    public override string LastMigrationId => "20261217171147_AddConnectionCacheGeneration";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -72,6 +72,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(255)
                     .HasColumnType("character varying(255)")
                     .UseCollation("C");
+
+                b.Property<long>("CacheGeneration")
+                    .HasColumnType("bigint");
 
                 b.Property<string>("ConnectionId")
                     .IsRequired()

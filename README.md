@@ -20,8 +20,8 @@ To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
 - Ports 80 and 443 reachable from the internet, so Caddy can get certificates from
   Let's Encrypt.
 
-The stack runs four containers: Caddy (HTTPS), Authelia (sign-in), PostgreSQL (data) and Taylor OS.
-Only Caddy is exposed.
+The stack runs five containers: Caddy (HTTPS), Authelia (sign-in), PostgreSQL (data), Redis (cache)
+and Taylor OS. Only Caddy is exposed.
 
 ## Set up
 
@@ -106,6 +106,35 @@ Back up these together:
 `secrets/dataprotection.pfx` encrypts Taylor OS's sign-in and stored keys. If you lose it, everyone
 is signed out and previously protected data can't be read.
 
+Redis needs no backup. It holds only cached copies that Taylor OS fetches again when they're gone.
+
+### Cache (Redis)
+
+Taylor OS keeps short-lived copies of content it can fetch again (such as calendar agendas and email
+bodies) in Redis, so it doesn't refetch them on every view. Jobs, sync state, classifications,
+embeddings, pending mailbox operations, tokens and keys always stay in PostgreSQL. Credentials,
+cookies and authorization headers are never cached.
+
+- **Provisioning.** The compose file runs a dedicated `redis` container on the internal Docker
+  network, with no published port, no persistence (`--save ""`, `--appendonly no`) and no data volume.
+  Don't share it with other applications. Taylor OS works without it: if Redis is down or drops an
+  entry, Taylor OS fetches from the source again and logs a warning (then skips Redis for 30 seconds).
+- **Access control.** `init-secrets.sh` generates `REDIS_PASSWORD` in `.env` and
+  `secrets/redis-users.acl`. The default user is disabled. Taylor OS signs in as `tayos`, which can
+  only use keys under `tayos:*` and can't run admin or dangerous commands (`FLUSHALL`, `FLUSHDB`,
+  `CONFIG`, `KEYS` and others). Don't rely on Redis database numbers for separation.
+- **Sizing and memory limit.** `REDIS_MAXMEMORY` (default `256mb`) caps the cache, and
+  `REDIS_MEM_LIMIT` (default `384m`) caps the container with headroom for Redis itself. 256 MB holds
+  thousands of email bodies and agendas, which is plenty for a household. Raise both together, and
+  keep `REDIS_MEM_LIMIT` at least 1.5 times `REDIS_MAXMEMORY`.
+- **Eviction.** `allkeys-lru`: when the cache is full, Redis drops the least recently used entries.
+  Every entry also has a time to live (at most 15 minutes for email bodies, an hour for agendas and
+  six hours for public web pages).
+- **Encryption.** Private content is encrypted with Taylor OS's Data Protection keys before it reaches
+  Redis, so a Redis dump alone is unreadable. Someone with both the key ring and
+  `secrets/dataprotection.pfx`, or control of the running app, can still read it. If Redis runs on
+  another machine or network, enable TLS (`ssl=true` in the connection string) and keep the ACL user.
+
 ## Configuration
 
 The compose file sets these for you. Change them only if you run Taylor OS differently.
@@ -113,6 +142,7 @@ The compose file sets these for you. Change them only if you run Taylor OS diffe
 | Setting | What it does |
 |---|---|
 | `ConnectionStrings__taylordb` | PostgreSQL connection string. |
+| `ConnectionStrings__cache` | Optional Redis connection string for the [cache](#cache-redis). Without it, Taylor OS caches in memory only. |
 | `TAYOS_OIDC_AUTHORITY` | Sign-in provider URL. Must use `https`. |
 | `TAYOS_OIDC_ISSUER` | Issuer the provider puts in its tokens. Usually the same as the authority. |
 | `TAYOS_OIDC_CLIENT_ID`, `TAYOS_OIDC_CLIENT_SECRET` | Taylor OS's client registration with the provider. |

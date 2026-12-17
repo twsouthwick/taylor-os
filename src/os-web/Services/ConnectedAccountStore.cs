@@ -77,6 +77,7 @@ internal sealed class ConnectedAccountStore(
         {
             account.Revision = Guid.NewGuid();
             account.ProtectedTokens = ciphertext;
+            account.CacheGeneration++;
             account.Mailbox.DisplayName = profile.DisplayName;
 
             // Confirmation and retry share this owner lock with the job queue. Old previews
@@ -120,6 +121,26 @@ internal sealed class ConnectedAccountStore(
 
     internal IDataProtector TokenProtector(Guid ownerId, string provider, string providerAccountId) =>
         protection.CreateProtector("TaylorOS.ConnectedAccountTokens.v1", ownerId.ToString("N"), provider, providerAccountId);
+
+    /// <summary>
+    /// The shared-cache scope for one owner's connection at its current generation, or null when the
+    /// connection no longer exists (disconnected), so nothing can be cached for it.
+    /// </summary>
+    public async Task<CacheScope?> GetCacheScopeAsync(Guid ownerId, string connectionId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var generation = await db.ConnectedAccounts.Where(a => a.ConnectionId == connectionId)
+            .Select(a => (long?)a.CacheGeneration).SingleOrDefaultAsync(ct);
+        return generation is { } value ? CacheScope.Connection(ownerId, connectionId, value) : null;
+    }
+
+    /// <summary>Makes the connection's cached entries unreachable, for example after its credentials were revoked.</summary>
+    public async Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await db.ConnectedAccounts.Where(a => a.ConnectionId == connectionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.CacheGeneration, a => a.CacheGeneration + 1), ct);
+    }
 
     /// <summary>Reads the delegated grant for one owner's connection, or null when it is missing or unreadable.</summary>
     public async Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct)

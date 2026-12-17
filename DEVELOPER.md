@@ -8,7 +8,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 |---|---|
 | `src/os-web` | The Blazor Server dashboard (`TayOs.dll`). |
 | `src/os-web.Tests` | Integration tests for persistence, jobs and sign-in. See [its README](src/os-web.Tests/README.md). |
-| `src/TayOs.AppHost` | Aspire AppHost. Composes the web app and PostgreSQL for local development. |
+| `src/TayOs.AppHost` | Aspire AppHost. Composes the web app, PostgreSQL and the Redis cache for local development. |
 | `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`. |
 | `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
@@ -17,7 +17,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 ## Prerequisites
 
 - .NET 11 SDK. `global.json` selects `11.0.101` or a newer 11.0 feature band.
-- A container runtime for Aspire's PostgreSQL and the Authelia sign-in test.
+- A container runtime for Aspire's PostgreSQL and Redis and the Authelia sign-in test.
 - Node.js, for the extension tests.
 
 ## Run locally
@@ -26,9 +26,10 @@ For installing and running Taylor OS, see [README.md](README.md).
 dotnet run --project src/TayOs.AppHost
 ```
 
-Aspire starts PostgreSQL and the web app and opens its dashboard. It prompts for the
+Aspire starts PostgreSQL, a Redis cache (`cache`) and the web app and opens its dashboard. It prompts for the
 `graph-client-id` and `graph-tenant-id` parameters, which are reserved for Microsoft Graph mailbox
-access.
+access. The Redis container is used only by this AppHost; see
+[Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
 
 The AppHost doesn't configure a sign-in provider, so the dashboard shows the sign-in notice and
 data surfaces stay closed. To exercise sign-in, run the Authelia test below or the container stack
@@ -124,7 +125,7 @@ visibility in the package settings on GitHub.
 
 ### Self-hosting stack
 
-`deploy/compose.yaml` runs Caddy, Authelia 4.39, PostgreSQL 18 and the app. Notes for changing it:
+`deploy/compose.yaml` runs Caddy, Authelia 4.39, PostgreSQL 18, Redis 8 and the app. Notes for changing it:
 
 - Caddy has a network alias for `AUTH_HOST` so the app reaches Authelia's public HTTPS URL inside the
   Docker network, with a certificate it already trusts.
@@ -136,3 +137,6 @@ visibility in the package settings on GitHub.
   plain value into `.env` for the app and the hash into `secrets/`.
 - Pin image versions. Bump the Authelia version in `compose.yaml`, `init-secrets.sh`, the README and
   `src/TayOs.AppHost/Program.cs` together.
+- `init-secrets.sh` writes `secrets/redis-users.acl` from `REDIS_PASSWORD` on every run (only the
+  password's SHA-256 hash). StackExchange.Redis needs the `__Booksleeve_MasterChanged` channel; if
+  you tighten the ACL, keep HSET/HMGET/EXPIRE/UNLINK on `tayos:*` keys working.

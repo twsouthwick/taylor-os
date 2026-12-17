@@ -240,10 +240,15 @@ public sealed class InboxSyncTests
         Assert.Equal(good.LastSuccessAtUtc, failed.LastSuccessAtUtc);
         Assert.NotNull(failed.LastError);
 
+        var accounts = test.Services.GetRequiredService<ConnectedAccountStore>();
+        Assert.Equal(0, (await accounts.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
         test.Provider.SetFailure(mailbox, EmailProviderFailure.ReconnectRequired);
         Assert.Equal(WorkItemStatus.Reconnect, (await test.SyncAsync(test.OwnerId, alias)).Status);
         Assert.Equal(InboxSyncStatus.Reconnect, (await test.ReadStateAsync(test.OwnerId, alias)).Status);
         Assert.Single((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages);
+        // A rejected grant makes the connection's cached content unreachable.
+        Assert.Equal(1, (await accounts.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
+        Assert.Null(await accounts.GetCacheScopeAsync(Guid.NewGuid(), alias, default));
 
         test.Provider.SetFailure(mailbox, null);
         Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
@@ -410,6 +415,8 @@ public sealed class InboxSyncTests
         Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
         Assert.Equal(["a", "b"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId).Order());
         Assert.Equal("new-access", test.Provider.InboxReads[^1].AccessToken);
+        // Each reconnect (and the rejected old grant) bumped the connection's cache generation.
+        Assert.Equal(3, (await store.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
     }
 
     [Fact]

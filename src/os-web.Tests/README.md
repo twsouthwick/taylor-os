@@ -67,6 +67,10 @@ Tests must not contact real providers or use real accounts.
   loopback web host and disposable PostgreSQL, with no mailbox access or provider credentials.
   The fake is not registered by the web app or AppHost.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
+- **Cache:** `SharedCacheTests` use `Fakes/InMemoryDistributedCache` as the Redis layer (HybridCache
+  ignores `MemoryDistributedCache`), so no Redis is needed. `SharedCacheRedisTests` checks the
+  AppHost's Redis wiring against the real container; like the Authelia test it runs only on Linux
+  with Docker.
 
 ## Authelia sign-in
 
