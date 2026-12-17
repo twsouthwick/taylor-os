@@ -12,6 +12,7 @@ on:
       - src/TayOs.Core/**
       - src/TayOs.Data/**
       - src/TayOs.Panes/**
+      - src/TayOs.Panes.Overview/**
       - .github/workflows/container.yml
   push:
     branches: [main]
