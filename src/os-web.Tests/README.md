@@ -54,7 +54,9 @@ Tests must not contact real providers or use real accounts.
   fakes, or a real provider later, before calling it; earlier registrations take precedence.
 - **Graph and Google:** `ConnectedAccountTests` inject `FakeEmailProvider` through the same keyed
   DI interface as the hosted providers. The fake seeds synthetic mailboxes and messages per owner
-  and account, simulates connection failures, and records write attempts. OAuth tests use a
+  and account, simulates connection failures, and records write attempts. `InboxSyncTests` use
+  its deterministic Inbox change log (paging, cursor expiry and mid-sync failures) to drive real
+  `SyncInbox` jobs. OAuth tests use a
   loopback web host and disposable PostgreSQL, with no mailbox access or provider credentials.
   The fake is not registered by the web app or AppHost.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
