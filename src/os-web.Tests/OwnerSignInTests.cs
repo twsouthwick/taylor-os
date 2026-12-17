@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using TayOs.Components.Panes.Mail;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;

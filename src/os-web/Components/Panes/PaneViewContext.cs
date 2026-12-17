@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Components;
 using TayOs.Models;
 
-namespace TayOs.Components;
+namespace TayOs.Components.Panes;
 
 public sealed record PaneViewContext(
     IReadOnlyList<WorkItemProgress> WorkItems,

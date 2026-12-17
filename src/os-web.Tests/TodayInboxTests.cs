@@ -1,10 +1,13 @@
 using System.Security.Claims;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TayOs.Components;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -37,6 +40,7 @@ public sealed class TodayInboxTests
             Kind: JobKind.SyncInbox, ConnectionAlias: other));
 
         await using var ui = new BunitContext();
+        ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
         ui.Services.AddSingleton(new CalendarStore(new OwnerScopedDbContextFactory(test.Factory)));
         ui.Services.AddSingleton(test.Orchestrator);
@@ -45,8 +49,14 @@ public sealed class TodayInboxTests
         ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         ui.JSInterop.SetupModule("./today.js").Setup<string>("getTimeZone").SetResult("UTC");
 
-        var paneContext = new PaneViewContext([], null, default, default);
-        var tab = ui.Render<TodayTab>(parameters => parameters.Add(component => component.Context, paneContext));
+        var refreshCount = 0;
+        var paneContext = new PaneViewContext([], null, default, default,
+            EventCallback.Factory.Create(ui, () => { refreshCount++; }));
+        var paneViews = ui.Services.GetRequiredService<PaneViewManager>();
+        var tab = ui.Render<DashboardShell>(parameters => parameters
+            .Add(component => component.Tabs, paneViews.Compose(paneContext))
+            .Add(component => component.DefaultTabId, "today")
+            .Add(component => component.WorkItems, paneContext.WorkItems));
         tab.WaitForAssertion(() =>
         {
             Assert.Contains("Gmail needs a reply", tab.Markup);
@@ -62,11 +72,14 @@ public sealed class TodayInboxTests
 
         var gmailAccount = Assert.Single(tab.FindAll("fieldset"), account => account.TextContent.Contains("alice-gmail", StringComparison.Ordinal));
         await gmailAccount.QuerySelector("button")!.ClickAsync(new MouseEventArgs());
+        Assert.Equal(1, refreshCount);
         var jobs = await test.Orchestrator.GetAllAsync(test.OwnerId);
         var refresh = Assert.Single(jobs);
         Assert.Equal((JobKind.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
         paneContext = paneContext with { WorkItems = jobs };
-        tab.Render(parameters => parameters.Add(component => component.Context, paneContext));
+        tab.Render(parameters => parameters
+            .Add(component => component.Tabs, paneViews.Compose(paneContext))
+            .Add(component => component.WorkItems, paneContext.WorkItems));
         tab.WaitForAssertion(() => Assert.Contains($"{refresh.Title} — Queued: {refresh.Message}", tab.FindAll("li").Select(li => li.TextContent)));
 
         var gmailMessage = Assert.Single(tab.FindAll("li"), row => row.TextContent.Contains("Gmail needs a reply", StringComparison.Ordinal));

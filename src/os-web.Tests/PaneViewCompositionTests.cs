@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components;
+using TayOs.Components.Panes;
 using TayOs.Models;
 using Xunit;
 
