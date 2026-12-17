@@ -13,14 +13,18 @@ Run the database-free tests without credentials or a local database:
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Category!=Integration'
 ```
 
-For the full suite, start Docker in Linux-container mode and run:
+For the full suite, start any container runtime Aspire supports (for example Docker, Podman, or
+WSL containers) and trust the ASP.NET Core developer certificate with
+`dotnet dev-certs https --trust`, then run:
 
 ```powershell
 dotnet test tests/os-web.Tests/os-web.Tests.csproj
 ```
 
-When Docker isn't available, container-backed tests are reported as skipped. To select only
-the shared PostgreSQL integration tests, use `--filter 'Database=Postgres'`.
+The tests don't select or probe a runtime themselves. Each integration test starts the AppHost with
+Aspire.Hosting.Testing, and Aspire picks the runtime. Integration tests always run; if Aspire can't
+start their containers, they fail. To select only the shared PostgreSQL integration tests, use
+`--filter 'Database=Postgres'`.
 
 The shared xUnit collection starts only the `postgres` resource from `TayOs.AppHost` once
 with Aspire.Hosting.Testing. No connection string, external database, or accounts are
@@ -77,8 +81,7 @@ Tests must not contact real providers or use real accounts.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 - **Cache:** `SharedCacheTests` use `Fakes/InMemoryDistributedCache` as the Redis layer (HybridCache
   ignores `MemoryDistributedCache`), so no Redis is needed. `SharedCacheRedisTests` checks the
-  AppHost's Redis wiring against the real container; like the Authelia test it runs only on Linux
-  with Docker.
+  AppHost's Redis wiring against the real container that Aspire starts.
 
 ## Time and test doubles
 
@@ -104,21 +107,21 @@ substitutes configured inline.
 
 ## Authelia sign-in
 
-Run on Linux (or inside WSL with Docker available there) with the .NET SDK selected by
-`global.json`:
+Run it like the rest of the suite, on any OS with an Aspire-supported container runtime and a
+trusted developer certificate:
 
-```bash
+```powershell
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~AutheliaSignInTests
 ```
 
 Aspire starts its own disposable PostgreSQL and pinned Authelia container for this test.
-The AppHost uses the same `AddAutheliaSignIn` registration as local development. The test
-replaces the default user with two synthetic users and adds a second web client to check
-wrong-issuer rejection.
-No external database, Graph credentials, public DNS, or machine-wide certificate trust
-changes are needed. The test creates a short-lived CA and signing key in a temporary
-directory and configures its own password and OAuth client secret. The web processes and
-test clients trust the fixture CA for the test. The normal CI test command runs this test too.
+The AppHost uses the same `AddAutheliaSignIn` registration as local development, including its
+HTTPS setup: Authelia serves Aspire's developer certificate and the web clients trust it through
+`WithDeveloperCertificateTrust`. The test replaces the default user with two synthetic users, and
+`--TaylorOsTestOidc:Enabled=true` adds a second web client to check wrong-issuer rejection.
+No external database, Graph credentials, public DNS, or custom certificates are needed. The test
+configures its own password and OAuth client secret, and its HTTP clients rely on the same trusted
+developer certificate. The normal CI test command runs this test too.
 
 The test exercises the actual Authelia authorization-code flow, stable issuer/subject mapping,
 same-email owner isolation, rejection of wrong-issuer and wrong-audience tokens, and guessed

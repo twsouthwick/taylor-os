@@ -10,13 +10,12 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-/// <summary>Checks the AppHost's Redis wiring against the real container. Runs on Linux CI with Docker only.</summary>
+/// <summary>Checks the AppHost's Redis wiring against the real container started through Aspire.</summary>
 [Trait("Category", "Integration")]
-[Trait("Requires", "Docker")]
 [Collection(AppHostCollection.Name)]
 public sealed class SharedCacheRedisTests
 {
-    [LinuxFact]
+    [Fact]
     public async Task TheAppHostCacheStoresPrefixedEncryptedEntries()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));

@@ -67,6 +67,16 @@ jobs:
           dotnet tool install Aspire.Cli --version 17.0.2 --tool-path "$RUNNER_TEMP/aspire"
           echo "$RUNNER_TEMP/aspire" >> "$GITHUB_PATH"
 
+      - name: Trust the ASP.NET Core developer certificate
+        if: steps.changes.outputs.dotnet == 'true'
+        # Aspire serves AppHost HTTPS endpoints with the trusted developer certificate; OpenSSL finds it via SSL_CERT_DIR.
+        # Exit code 4 means only some clients (such as browsers) were configured; the Authelia test fails if
+        # Aspire finds no trusted certificate.
+        run: |
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
+          echo "SSL_CERT_DIR=$SSL_CERT_DIR" >> "$GITHUB_ENV"
+          dotnet dev-certs https --trust || [ $? -eq 4 ]
+
       - uses: actions/cache@v6
         if: steps.changes.outputs.dotnet == 'true'
         with:

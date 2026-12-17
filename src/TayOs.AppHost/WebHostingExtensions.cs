@@ -1,6 +1,7 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Dotnet;
+using Microsoft.Extensions.Configuration;
 
 namespace TayOs.AppHost;
 
@@ -12,15 +13,15 @@ internal static class WebHostingExtensions
         IResourceBuilder<RedisResource> cache)
     {
         var isRunMode = builder.ExecutionContext.IsRunMode;
-        var fixtureDirectory = isRunMode ? builder.Configuration["TaylorOsTestOidc:FixtureDirectory"] : null;
-        var web = AddWebProject("os-web", excludeLaunchProfile: isRunMode && fixtureDirectory is null);
+        var isSignInTest = isRunMode && builder.Configuration.GetValue<bool>("TaylorOsTestOidc:Enabled");
+        var web = AddWebProject("os-web", excludeLaunchProfile: isRunMode && !isSignInTest);
         if (isRunMode)
         {
-            var wrongIssuerWeb = fixtureDirectory is null ? null : AddWebProject("os-web-wrong-issuer", excludeLaunchProfile: true);
-            builder.AddAutheliaSignIn(web, fixtureDirectory, wrongIssuerWeb);
+            var wrongIssuerWeb = isSignInTest ? AddWebProject("os-web-wrong-issuer", excludeLaunchProfile: true) : null;
+            builder.AddAutheliaSignIn(web, wrongIssuerWeb);
         }
 
-        if (fixtureDirectory is not null)
+        if (isSignInTest)
         {
             return;
         }
