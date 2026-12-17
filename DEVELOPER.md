@@ -28,13 +28,20 @@ For installing and running Taylor OS, see [README.md](README.md).
 aspire start
 ```
 
-Aspire starts PostgreSQL, a Redis cache (`cache`) and the web app and prints the dashboard URL. Use
-`aspire stop` to stop them. The Redis container is used only by this AppHost; see
+Aspire starts PostgreSQL, Redis (`cache`), Authelia and the web app and prints the dashboard URL. Open the **HTTPS**
+`os-web` endpoint and sign in as `developer`. Aspire generates the password on first run and saves it
+in the AppHost's .NET user secrets. Find `Parameters:authelia-password` with
+`dotnet user-secrets list --project src/TayOs.AppHost` (this prints other AppHost secrets too).
+Override it with `dotnet user-secrets set "Parameters:authelia-password" "<your-password>" --project src/TayOs.AppHost`
+or the `Parameters__authelia-password` environment variable, then restart Aspire.
+The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
 
-The AppHost doesn't configure a sign-in provider, so the dashboard shows the sign-in notice and
-data surfaces stay closed. To exercise sign-in, run the Authelia test below or the container stack
-in `deploy/`.
+Both HTTPS endpoints use the ASP.NET Core development certificate. If the browser does not trust
+it, run `dotnet dev-certs https --trust` and restart the browser. Aspire allocates the Authelia
+port by default; set `Authelia__Port` to an available port if you need a stable issuer across
+runs. This local one-factor account is not part of the production stack. Use `aspire stop` to
+stop the local app.
 
 Keep runtime dependencies in the AppHost (`AddDotnetProject`, `AddContainer`, `WithReference`) instead of
 hardcoding URLs or connection strings in the app.

@@ -79,7 +79,7 @@ public sealed class NewsSubscriptionTests
         var owner = await new AppUserStore(factory).ResolveAsync("https://login.example.test", "alice", null, default);
 
         await using var context = new BunitContext();
-        context.Services.AddSingleton(new OwnerScopedDbContextFactory(factory));
+        NewsRefreshTests.AddQueueServices(context.Services, factory);
         context.Services.AddSingleton(fetcher);
         context.Services.AddPaneViews();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
@@ -160,7 +160,7 @@ public sealed class NewsSubscriptionTests
     public async Task WrappedTransientDatabaseFailureShowsARetryableError()
     {
         await using var context = new BunitContext();
-        context.Services.AddSingleton(new OwnerScopedDbContextFactory(new FailingDbContextFactory()));
+        NewsRefreshTests.AddQueueServices(context.Services, new FailingDbContextFactory());
         context.Services.AddSingleton(CreateFetcher());
         context.Services.AddPaneViews();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));

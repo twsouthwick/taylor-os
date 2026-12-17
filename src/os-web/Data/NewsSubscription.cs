@@ -10,5 +10,14 @@ internal sealed class NewsSubscription
     public string? Group { get; set; }
     public bool IsPaused { get; set; }
     public DateTimeOffset? LastSuccessfulRefreshAtUtc { get; set; }
+    public string? RefreshError { get; set; }
+    public bool RefreshErrorIsTransient { get; set; }
+    public string? ValidatorUrl { get; set; }
+    public string? ETag { get; set; }
+    public DateTimeOffset? LastModified { get; set; }
+    public string? DocumentHash { get; set; }
+    public Guid? LastRefreshExecutionId { get; set; }
+    public Guid? LastRefreshJobId { get; set; }
+    public int LastRefreshChangedEntries { get; set; }
     public uint Version { get; set; }
 }
