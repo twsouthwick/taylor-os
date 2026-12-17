@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261217232643_AddGitHubAuthorizations : Migration
+public partial class _20261217235105_AddGitHubAuthorizations : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

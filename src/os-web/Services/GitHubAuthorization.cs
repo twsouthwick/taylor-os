@@ -185,54 +185,60 @@ internal sealed class StoredGitHubAuthorizationProvider(IGitHubAuthorizationStor
         await gate.WaitAsync(cancellationToken);
         try
         {
-            for (var attempt = 0; attempt < MaxAttempts; attempt++)
-            {
-                var grant = await ReadAsync(ownerId, cancellationToken);
-                if (Current(grant) is { } fresh)
-                {
-                    return fresh;
-                }
-
-                if (grant.Tokens.RefreshTokenExpiresAtUtc <= time.GetUtcNow())
-                {
-                    await store.MarkReconnectRequiredAsync(ownerId, grant.Revision, CancellationToken.None);
-                    throw new GitHubAuthorizationRequiredException();
-                }
-
-                var result = await tokens.RefreshAsync(app, grant.Tokens.RefreshToken, cancellationToken);
-                switch (result.Status)
-                {
-                    case GitHubRefreshStatus.Refreshed:
-                        if (await store.SaveRefreshedTokensAsync(ownerId, grant, result.Tokens!, CancellationToken.None) is { } saved)
-                        {
-                            return ToAuthorization(saved.Tokens);
-                        }
-
-                        continue;
-                    case GitHubRefreshStatus.Rejected:
-                        if (await store.GetGrantAsync(ownerId, cancellationToken) is { } latest
-                            && !latest.ProtectedTokens.AsSpan().SequenceEqual(grant.ProtectedTokens))
-                        {
-                            continue;
-                        }
-
-                        logger.LogWarning("GitHub rejected a refresh for an owner's Copilot authorization; the owner must reconnect.");
-                        await store.MarkReconnectRequiredAsync(ownerId, grant.Revision, CancellationToken.None);
-                        throw new GitHubAuthorizationRequiredException();
-                    default:
-                        // Keep using a token that still outlives a session; otherwise retry the job later.
-                        return grant.Tokens.AccessTokenExpiresAtUtc - time.GetUtcNow() >= CopilotAgentFactory.MinimumTokenLifetime
-                            ? ToAuthorization(grant.Tokens)
-                            : throw new CopilotServiceException(CopilotFailure.Unavailable);
-                }
-            }
-
-            throw new CopilotServiceException(CopilotFailure.Unavailable);
+            // The process-local gate avoids a database lock per waiting job; the store lock covers other replicas.
+            return await store.WithRefreshLockAsync(ownerId, ct => RefreshAsync(ownerId, ct), cancellationToken);
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    private async Task<GitHubAuthorization> RefreshAsync(Guid ownerId, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            var grant = await ReadAsync(ownerId, cancellationToken);
+            if (Current(grant) is { } fresh)
+            {
+                return fresh;
+            }
+
+            if (grant.Tokens.RefreshTokenExpiresAtUtc <= time.GetUtcNow())
+            {
+                await store.MarkReconnectRequiredAsync(ownerId, grant.Revision, CancellationToken.None);
+                throw new GitHubAuthorizationRequiredException();
+            }
+
+            var result = await tokens.RefreshAsync(app, grant.Tokens.RefreshToken, cancellationToken);
+            switch (result.Status)
+            {
+                case GitHubRefreshStatus.Refreshed:
+                    if (await store.SaveRefreshedTokensAsync(ownerId, grant, result.Tokens!, CancellationToken.None) is { } saved)
+                    {
+                        return ToAuthorization(saved.Tokens);
+                    }
+
+                    continue;
+                case GitHubRefreshStatus.Rejected:
+                    if (await store.GetGrantAsync(ownerId, cancellationToken) is { } latest
+                        && !latest.ProtectedTokens.AsSpan().SequenceEqual(grant.ProtectedTokens))
+                    {
+                        continue;
+                    }
+
+                    logger.LogWarning("GitHub rejected a refresh for an owner's Copilot authorization; the owner must reconnect.");
+                    await store.MarkReconnectRequiredAsync(ownerId, grant.Revision, CancellationToken.None);
+                    throw new GitHubAuthorizationRequiredException();
+                default:
+                    // Keep using a token that still outlives a session; otherwise retry the job later.
+                    return grant.Tokens.AccessTokenExpiresAtUtc - time.GetUtcNow() >= CopilotAgentFactory.MinimumTokenLifetime
+                        ? ToAuthorization(grant.Tokens)
+                        : throw new CopilotServiceException(CopilotFailure.Unavailable);
+            }
+        }
+
+        throw new CopilotServiceException(CopilotFailure.Unavailable);
     }
 
     public async ValueTask RejectAsync(Guid ownerId, GitHubAuthorization authorization, CancellationToken cancellationToken)
@@ -247,10 +253,20 @@ internal sealed class StoredGitHubAuthorizationProvider(IGitHubAuthorizationStor
     private async Task<GitHubGrant> ReadAsync(Guid ownerId, CancellationToken cancellationToken)
     {
         var grant = await store.GetGrantAsync(ownerId, cancellationToken);
-        // A grant issued to a different GitHub App registration can't be refreshed with this one.
-        return grant is null || grant.ReconnectRequired || !string.Equals(grant.Tokens.ClientId, app.ClientId, StringComparison.Ordinal)
-            ? throw new GitHubAuthorizationRequiredException()
-            : grant;
+        if (grant is null || grant.ReconnectRequired)
+        {
+            throw new GitHubAuthorizationRequiredException();
+        }
+
+        // A grant issued to a different GitHub App registration can't be refreshed with this one; record that so
+        // Accounts asks the owner to reconnect instead of still showing it as connected.
+        if (!string.Equals(grant.Tokens.ClientId, app.ClientId, StringComparison.Ordinal))
+        {
+            await store.MarkReconnectRequiredAsync(ownerId, grant.Revision, CancellationToken.None);
+            throw new GitHubAuthorizationRequiredException();
+        }
+
+        return grant;
     }
 
     private GitHubAuthorization? Current(GitHubGrant grant) =>

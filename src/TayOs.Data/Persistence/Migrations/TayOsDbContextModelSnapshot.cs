@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217232643_AddGitHubAuthorizations";
+    public override string LastMigrationId => "20261217235105_AddGitHubAuthorizations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -483,6 +483,37 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("message_embeddings");
             });
 
+        modelBuilder.Entity("TayOs.Data.NewsCredential", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("SubscriptionId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("Use")
+                    .HasColumnType("integer");
+
+                b.Property<bool>("AllowRemoteArticleText")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("Origin")
+                    .IsRequired()
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)")
+                    .UseCollation("C");
+
+                b.Property<byte[]>("ProtectedCredential")
+                    .HasColumnType("bytea");
+
+                b.Property<int>("Status")
+                    .HasColumnType("integer");
+
+                b.HasKey("OwnerId", "SubscriptionId", "Use");
+
+                b.ToTable("news_credentials");
+            });
+
         modelBuilder.Entity("TayOs.Data.NewsEntry", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -498,6 +529,11 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("ArticleAuthor")
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
+
+                b.Property<string>("ArticleCredentialOrigin")
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)")
+                    .UseCollation("C");
 
                 b.Property<DateTimeOffset?>("ArticlePublishedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -537,6 +573,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("FirstSeenAtUtc")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<bool>("FromPrivateFeed")
+                    .HasColumnType("boolean");
+
                 b.Property<DateTimeOffset?>("PublishedAtUtc")
                     .HasColumnType("timestamp with time zone");
 
@@ -572,12 +611,18 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("Id")
                     .HasColumnType("uuid");
 
+                b.Property<Guid>("CredentialRevision")
+                    .HasColumnType("uuid");
+
                 b.Property<string>("DocumentHash")
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
 
                 b.Property<string>("ETag")
                     .HasColumnType("text");
+
+                b.Property<bool>("FeedSignInRequired")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("FeedUrl")
                     .IsRequired()
@@ -830,6 +875,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.InboxMessageRecord", null)
                     .WithOne()
                     .HasForeignKey("TayOs.Data.MessageEmbedding", "OwnerId", "MailboxAlias", "ProviderMessageId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.NewsCredential", b =>
+            {
+                b.HasOne("TayOs.Data.NewsSubscription", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "SubscriptionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

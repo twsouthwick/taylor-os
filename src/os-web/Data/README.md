@@ -275,9 +275,10 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   OS GitHub App ([#56](https://github.com/twsouthwick/taylor-os/issues/56)); there's no PAT
   field, shared token or demo fallback. The session's `GitHub.TokenProvider` asks
   `StoredGitHubAuthorizationProvider` for the job owner's token, for `github.com` only, every time
-  the runtime needs one. Tokens with less than two hours left are refreshed first (serialized per
-  owner because GitHub refresh tokens are single-use; a refresh that loses a race uses the newer
-  saved grant). A refused refresh, an expired refresh token, a grant from another GitHub App
+  the runtime needs one. Tokens with less than two hours left are refreshed first. GitHub refresh
+  tokens are single-use, so each owner's read, exchange and save run under a PostgreSQL advisory
+  lock shared by all replicas, and every save rotates the grant revision so a rejection of the
+  replaced token can't flag the new one. A refused refresh, an expired refresh token, a grant from another GitHub App
   registration or a Copilot entitlement error flags the grant **Reconnect required**; if GitHub is
   unreachable, a token with at least 65 minutes left is still used, otherwise the job retries.
   Without a usable grant, the session is cancelled and the job ends in **Reconnect** with

@@ -12,6 +12,117 @@ public sealed class PublicHttpFetcherTests
 {
     private static readonly Uri FeedUrl = new("https://feeds.example/feed.xml");
 
+    [Theory]
+    [InlineData(NewsCredentialScheme.Basic, "Basic", "Zml4dHVyZTpzeW50aGV0aWMtcHJpdmF0ZS1ncmFudA==")]
+    [InlineData(NewsCredentialScheme.Bearer, "Bearer", "synthetic-private-grant")]
+    public async Task CredentialStaysOnTheOriginalHttpsOriginAndNeverReattaches(NewsCredentialScheme scheme,
+        string schemeName, string parameter)
+    {
+        var credential = new NewsRequestCredential("https://feeds.example",
+            new(scheme, "fixture", "synthetic-private-grant"));
+        var contentRequests = new List<string>();
+        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        {
+            var url = request.RequestUri!;
+            if (url.AbsolutePath == "/robots.txt")
+            {
+                Assert.Null(request.Headers.Authorization);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }
+
+            contentRequests.Add(url.AbsoluteUri);
+            Assert.DoesNotContain("synthetic-private-grant", url.AbsoluteUri);
+            if (url.AbsolutePath is "/feed.xml" or "/same")
+            {
+                Assert.Equal(new AuthenticationHeaderValue(schemeName, parameter), request.Headers.Authorization);
+            }
+            else
+            {
+                Assert.Null(request.Headers.Authorization);
+            }
+            var next = url.AbsolutePath switch
+            {
+                "/feed.xml" => "/same",
+                "/same" => "https://feeds.example:8443/other",
+                "/other" => "https://feeds.example/final",
+                _ => null
+            };
+            return Task.FromResult(next is not null
+                ? new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = new Uri(next, UriKind.RelativeOrAbsolute) } }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<rss/>") });
+        }, serveRobots: true);
+
+        var response = await fetcher.FetchAsync(FeedUrl, default, credential: credential);
+
+        Assert.Equal(4, contentRequests.Count);
+        Assert.Equal("https://feeds.example/final", response.FinalUrl.AbsoluteUri);
+    }
+
+    [Theory]
+    [InlineData("http://feeds.example/insecure")]
+    [InlineData("https://external.example/synthetic-private-grant")]
+    public async Task InsecureAndCredentialReflectingRedirectsAreNotSent(string destination)
+    {
+        const string token = "synthetic-private-grant";
+        var credential = new NewsRequestCredential("https://feeds.example", new(NewsCredentialScheme.Bearer, null, token));
+        using var fetcher = NewsFeedTests.FakeFetcher(url =>
+        {
+            Assert.Equal(FeedUrl, url);
+            return new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = new Uri(destination) } };
+        });
+
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default, credential: credential));
+
+        Assert.DoesNotContain(token, error.ToString());
+        Assert.DoesNotContain(destination, error.ToString());
+    }
+
+    [Fact]
+    public async Task CredentialBearingRequestUrlIsRejectedBeforeAnyNetworkCall()
+    {
+        const string token = "synthetic-private-grant";
+        var credential = new NewsRequestCredential("https://feeds.example", new(NewsCredentialScheme.Bearer, null, token));
+        using var fetcher = NewsFeedTests.FakeFetcher((_, _) =>
+            throw new InvalidOperationException("No request may be sent."), serveRobots: true);
+
+        var error = await Assert.ThrowsAsync<FeedInputException>(() =>
+            fetcher.FetchAsync(new Uri(FeedUrl, "?auth=" + token), default, credential: credential));
+
+        Assert.DoesNotContain(token, error.ToString());
+    }
+
+    [Fact]
+    public async Task RedirectContainingAShortBasicPasswordIsNotFollowed()
+    {
+        const string password = "abc123";
+        var credential = new NewsRequestCredential("https://feeds.example", new(NewsCredentialScheme.Basic, "fixture", password));
+        using var fetcher = NewsFeedTests.FakeFetcher(url =>
+        {
+            Assert.Equal(FeedUrl, url);
+            return new HttpResponseMessage(HttpStatusCode.Redirect)
+            {
+                Headers = { Location = new Uri("https://external.example/?key=%61bc123") }
+            };
+        });
+
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default, credential: credential));
+
+        Assert.Equal("The publisher reflected credential data in a redirect.", error.Message);
+        Assert.DoesNotContain(password, error.ToString());
+    }
+
+    [Fact]
+    public async Task ShortBasicPasswordSubstringInRawBodyDoesNotRejectResponse()
+    {
+        var credential = new NewsRequestCredential("https://feeds.example", new(NewsCredentialScheme.Basic, "fixture", "abc123"));
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("<rss><title>Story about abc1234</title></rss>")
+        });
+
+        Assert.NotEmpty((await fetcher.FetchAsync(FeedUrl, default, credential: credential)).Body);
+    }
+
     [Fact]
     public async Task NotModifiedKeepsSavedValidatorsTheServerOmits()
     {

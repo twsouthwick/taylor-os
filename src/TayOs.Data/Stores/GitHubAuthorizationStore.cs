@@ -31,6 +31,7 @@ internal interface IGitHubAuthorizationStore
     Task<GitHubGrant?> GetGrantAsync(Guid ownerId, CancellationToken ct);
     Task<string> SaveAsync(Guid ownerId, GitHubAccount account, GitHubUserTokens tokens, CancellationToken ct);
     Task<GitHubGrant?> SaveRefreshedTokensAsync(Guid ownerId, GitHubGrant grant, GitHubUserTokens tokens, CancellationToken ct);
+    Task<T> WithRefreshLockAsync<T>(Guid ownerId, Func<CancellationToken, Task<T>> refresh, CancellationToken ct);
     Task MarkReconnectRequiredAsync(Guid ownerId, Guid revision, CancellationToken ct);
     Task<bool> RemoveAsync(Guid ownerId, CancellationToken ct);
 }
@@ -98,7 +99,8 @@ internal sealed class GitHubAuthorizationStore(
     }
 
     /// <summary>
-    /// Saves rotated tokens only if the grant is unchanged, so a concurrent reconnect or refresh wins. Returns the
+    /// Saves rotated tokens only if the grant is unchanged, so a concurrent reconnect or refresh wins. The revision
+    /// rotates with the tokens, so a rejection recorded against the old tokens can't flag the new ones. Returns the
     /// grant to use next, or null when another writer changed it first.
     /// </summary>
     public async Task<GitHubGrant?> SaveRefreshedTokensAsync(Guid ownerId, GitHubGrant grant, GitHubUserTokens tokens, CancellationToken ct)
@@ -106,10 +108,27 @@ internal sealed class GitHubAuthorizationStore(
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         var ciphertext = Protect(protection, ownerId, grant.Account.Id, tokens);
         var previous = grant.ProtectedTokens;
+        var revision = Guid.NewGuid();
         var saved = await db.GitHubAuthorizations
             .Where(a => a.Revision == grant.Revision && a.GitHubUserId == grant.Account.Id && a.ProtectedTokens == previous)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProtectedTokens, ciphertext), ct) == 1;
-        return saved ? grant with { Tokens = tokens, ProtectedTokens = ciphertext } : null;
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProtectedTokens, ciphertext).SetProperty(a => a.Revision, revision), ct) == 1;
+        return saved ? grant with { Revision = revision, Tokens = tokens, ProtectedTokens = ciphertext } : null;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="refresh"/> while holding an owner-scoped PostgreSQL lock, so only one replica at a time
+    /// reads, exchanges and saves the owner's single-use refresh token. The lock isn't the owner row lock, so other
+    /// owner writes aren't blocked by the call to GitHub.
+    /// </summary>
+    public async Task<T> WithRefreshLockAsync<T>(Guid ownerId, Func<CancellationToken, Task<T>> refresh, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var key = $"taylor-os:github-refresh:{ownerId:N}";
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
+        var result = await refresh(ct);
+        await transaction.CommitAsync(ct);
+        return result;
     }
 
     /// <summary>Records that this grant was rejected, so the owner is asked to reconnect. A newer grant is kept as is.</summary>

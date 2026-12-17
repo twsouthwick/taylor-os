@@ -2,13 +2,68 @@ using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Text;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Internal;
 
 namespace TayOs.Services.News;
 
 internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
-    FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false);
+    FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false,
+    bool Authenticated = false);
+
+internal sealed class NewsRequestCredential(string origin, NewsCredentialInput input, Func<CancellationToken, Task<bool>>? isCurrent = null)
+{
+    internal const string ReflectedResponse = "The publisher reflected credential data in the response.";
+
+    private readonly string _parameter = input.Scheme == NewsCredentialScheme.Basic
+        ? Convert.ToBase64String(Encoding.UTF8.GetBytes($"{input.Username}:{input.Secret}")) : input.Secret;
+
+    internal string Origin => origin;
+
+    internal Task<bool> IsCurrentAsync(CancellationToken ct) => isCurrent?.Invoke(ct) ?? Task.FromResult(true);
+
+    internal AuthenticationHeaderValue? For(Uri uri) =>
+        uri.Scheme == Uri.UriSchemeHttps && uri.GetLeftPart(UriPartial.Authority) == origin
+            ? new AuthenticationHeaderValue(input.Scheme.ToString(), _parameter) : null;
+
+    private bool IsReflected(string value) =>
+        value.Contains(_parameter, StringComparison.Ordinal)
+        || (input.Secret.Length >= 8 && value.Contains(input.Secret, StringComparison.Ordinal));
+
+    internal bool IsInUrl(Uri uri)
+    {
+        var decoded = Uri.UnescapeDataString(uri.AbsoluteUri);
+        return decoded.Contains(input.Secret, StringComparison.Ordinal) || decoded.Contains(_parameter, StringComparison.Ordinal);
+    }
+
+    internal static bool ContainsSecretInUrl(Uri uri, string secret) =>
+        Uri.UnescapeDataString(uri.AbsoluteUri).Contains(secret, StringComparison.Ordinal);
+
+    internal void CheckParsedText(string text)
+    {
+        if (IsReflected(text) || text.Equals(input.Secret, StringComparison.Ordinal))
+        {
+            throw new FeedInputException(ReflectedResponse);
+        }
+    }
+
+    internal void CheckRawBody(string body)
+    {
+        if (IsReflected(body))
+        {
+            throw new FeedInputException(ReflectedResponse);
+        }
+    }
+
+    internal void CheckParsedLink(Uri link)
+    {
+        if (IsInUrl(link))
+        {
+            throw new FeedInputException(ReflectedResponse);
+        }
+    }
+}
 
 internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProvider, TimeSpan? minimumSpacing = null) : IDisposable
 {
@@ -75,7 +130,8 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
         return normalized;
     }
 
-    internal async Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct, FeedValidators? validators = null)
+    internal async Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct, FeedValidators? validators = null,
+        NewsRequestCredential? credential = null)
     {
         using var deadline = new CancellationTokenSource(Timeout, timeProvider);
         using var request = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
@@ -84,7 +140,16 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
         {
             await _requests.WaitAsync(request.Token);
             entered = true;
-            return await FetchCoreAsync(ParseUrl(uri.AbsoluteUri), validators, robots: false, request.Token);
+            uri = ParseUrl(uri.AbsoluteUri);
+            if (credential is not null && credential.For(uri) is null)
+            {
+                throw new FeedInputException("The requested URL does not match the saved HTTPS origin.");
+            }
+            if (credential?.IsInUrl(uri) == true)
+            {
+                throw new FeedInputException("Credential data cannot appear in the request URL.");
+            }
+            return await FetchCoreAsync(uri, credential is null ? validators : null, robots: false, request.Token, credential);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -111,10 +176,12 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
         }
     }
 
-    private async Task<FeedResponse> FetchCoreAsync(Uri uri, FeedValidators? validators, bool robots, CancellationToken ct)
+    private async Task<FeedResponse> FetchCoreAsync(Uri uri, FeedValidators? validators, bool robots, CancellationToken ct,
+        NewsRequestCredential? credential = null)
     {
         var canonical = uri;
         var permanent = true;
+        var authorization = credential;
         for (var redirects = 0; ; redirects++)
         {
             var origin = uri.GetLeftPart(UriPartial.Authority);
@@ -127,6 +194,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
 
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd($"{Crawler}/1.0");
+            request.Headers.Authorization = authorization?.For(uri);
             // Validators describe only the URL that served the representation, not a redirect hop.
             if (validators is not null && string.Equals(uri.AbsoluteUri, validators.Url, StringComparison.Ordinal))
             {
@@ -142,6 +210,11 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             {
                 throw new FeedInputException("The publisher requested a pause before more requests.", transient: true);
             }
+            if (credential is not null && !await credential.IsCurrentAsync(ct))
+            {
+                throw new FeedInputException("The saved access changed before fetching could finish.");
+            }
+            ct.ThrowIfCancellationRequested();
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if ((int)response.StatusCode is 429 or 503 && response.Headers.RetryAfter is { } retry)
             {
@@ -166,7 +239,20 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
                     throw new FeedInputException("The feed returned an invalid redirect.");
                 }
 
+                if (credential?.IsInUrl(target) == true)
+                {
+                    throw new FeedInputException("The publisher reflected credential data in a redirect.");
+                }
+
                 uri = ParseUrl(target.AbsoluteUri);
+                if (credential is not null && uri.Scheme != Uri.UriSchemeHttps)
+                {
+                    throw new FeedInputException("Authenticated fetching cannot redirect to HTTP.");
+                }
+                if (authorization?.For(uri) is null)
+                {
+                    authorization = null; // Never reattach on a later hop, even if it returns to the original origin.
+                }
                 permanent &= status is 301 or 308;
                 if (permanent)
                 {
@@ -176,7 +262,8 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             }
 
             var responseValidators = new FeedValidators(uri.AbsoluteUri,
-                response.Headers.ETag?.ToString(), response.Content.Headers.LastModified);
+                credential is null ? response.Headers.ETag?.ToString() : null,
+                credential is null ? response.Content.Headers.LastModified : null);
             if (response.StatusCode == HttpStatusCode.NotModified
                 && (request.Headers.IfNoneMatch.Count != 0 || request.Headers.IfModifiedSince is not null))
             {
@@ -211,9 +298,15 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
                 throw new FeedInputException("The feed response could not be decompressed.");
             }
 
+            if (credential is not null)
+            {
+                credential.CheckRawBody(ArticleReader.Decode(body, response.Content.Headers.ContentType?.CharSet));
+            }
+
             return new FeedResponse(canonical, uri, body, response.Content.Headers.ContentType?.CharSet, responseValidators,
                 MediaType: response.Content.Headers.ContentType?.MediaType,
-                Partial: response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null);
+                Partial: response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null,
+                Authenticated: request.Headers.Authorization is not null);
         }
     }
 

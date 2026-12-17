@@ -5,17 +5,44 @@ namespace TayOs.Services.News;
 
 internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts)
 {
+    internal sealed record ModelArticleInput(string Key, string Text, string Label);
+
     public Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default) =>
         WithDatabaseAsync(owner, ct, db => db.NewsSubscriptions.AsNoTracking().OrderBy(feed => feed.Group).ThenBy(feed => feed.Title)
             .ThenBy(feed => feed.Id).Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl, feed.Title, feed.SiteUrl,
-                feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version)).ToListAsync(ct));
+                feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version,
+                feed.FeedSignInRequired)).ToListAsync(ct));
 
     public Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct) =>
         WithDatabaseAsync(owner, ct, db => db.NewsEntries.AsNoTracking().OrderByDescending(entry => entry.FirstSeenAtUtc)
             .ThenByDescending(entry => entry.PublishedAtUtc != null).ThenByDescending(entry => entry.PublishedAtUtc)
             .ThenBy(entry => entry.SubscriptionId).ThenBy(entry => entry.Key).Take(50)
             .Select(entry => new NewsDigestEntry(entry.SubscriptionId, entry.Key, entry.Title, entry.FeedTitle,
-                entry.Url, entry.Excerpt, entry.ArticleStatus, entry.ArticleReason)).ToListAsync(ct));
+                entry.Url, entry.Excerpt, entry.ArticleStatus, entry.ArticleReason,
+                entry.ArticleCredentialOrigin, entry.FromPrivateFeed)).ToListAsync(ct));
+
+    // Call at model dispatch, not at queue time: consent is not carried in the job payload.
+    internal Task<ModelArticleInput?> ReadModelInputAsync(Guid owner, Guid subscription, string key, CancellationToken ct) =>
+        WithDatabaseAsync(owner, ct, async db =>
+        {
+            var source = await db.NewsEntries
+                .Where(entry => entry.SubscriptionId == subscription && entry.Key == key && !entry.FromPrivateFeed)
+                .Select(entry => new
+                {
+                    entry.Excerpt,
+                    Text = entry.ArticleCredentialOrigin == null
+                        || db.NewsCredentials.Any(row => row.SubscriptionId == subscription
+                            && row.Use == NewsCredentialUse.Article && row.Origin == entry.ArticleCredentialOrigin
+                            && row.Status == NewsCredentialStatus.Connected && row.AllowRemoteArticleText)
+                        ? entry.ArticleText : null
+                }).SingleOrDefaultAsync(ct);
+            return source switch
+            {
+                { Text: { } text } => new ModelArticleInput(key, text, "Full article"),
+                { Excerpt: { } excerpt } => new ModelArticleInput(key, excerpt, "Feed excerpt only"),
+                _ => null
+            };
+        });
 
     private Task<T> WithDatabaseAsync<T>(Guid owner, CancellationToken ct, Func<TayOsDbContext, Task<T>> operation) =>
         PersistenceAccessException.TranslateAsync(async () =>

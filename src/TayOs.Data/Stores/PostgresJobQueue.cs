@@ -93,7 +93,7 @@ internal sealed class PostgresJobQueue(
         await using var db = await contexts.CreateDbContextAsync(ct);
         // Only owner IDs cross scopes; the queue rechecks eligibility under the owner's lock.
         var coalescing = CoalescingNewsJobs(db.Jobs.IgnoreQueryFilters(), dueBefore);
-        return await db.NewsSubscriptions.IgnoreQueryFilters().Where(feed => !feed.IsPaused)
+        return await db.NewsSubscriptions.IgnoreQueryFilters().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
             .Select(feed => feed.OwnerId).Distinct()
             .Where(owner => !coalescing.Any(job => job.OwnerId == owner)).ToListAsync(ct);
     }
@@ -179,7 +179,7 @@ internal sealed class PostgresJobQueue(
                 return await AcknowledgeAsAsync(db, transaction, ownerId, key, refresh, ct);
             }
 
-            var ids = await db.NewsSubscriptions.Where(feed => !feed.IsPaused)
+            var ids = await db.NewsSubscriptions.Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
                 .OrderBy(feed => feed.Id).Select(feed => feed.Id).ToArrayAsync(ct);
             payload = JsonSerializer.Serialize(new NewsRefreshPayload(ids));
         }

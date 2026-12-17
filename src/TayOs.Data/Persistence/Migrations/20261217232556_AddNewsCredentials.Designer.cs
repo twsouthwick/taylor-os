@@ -6,15 +6,14 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using Pgvector;
-using TayOs.Data;
 
 #nullable disable
 
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217232643_AddGitHubAuthorizations")]
-partial class _20261217232643_AddGitHubAuthorizations
+[Migration("20261217232556_AddNewsCredentials")]
+partial class _20261217232556_AddNewsCredentials
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -130,37 +129,6 @@ partial class _20261217232643_AddGitHubAuthorizations
                 b.HasKey("FriendlyName");
 
                 b.ToTable("data_protection_keys");
-            });
-
-        modelBuilder.Entity("TayOs.Data.GitHubAuthorizationRecord", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<DateTimeOffset>("ConnectedAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<long>("GitHubUserId")
-                    .HasColumnType("bigint");
-
-                b.Property<string>("Login")
-                    .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<byte[]>("ProtectedTokens")
-                    .IsRequired()
-                    .HasColumnType("bytea");
-
-                b.Property<DateTimeOffset?>("ReconnectRequiredAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<Guid>("Revision")
-                    .HasColumnType("uuid");
-
-                b.HasKey("OwnerId");
-
-                b.ToTable("github_authorizations");
             });
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
@@ -481,6 +449,37 @@ partial class _20261217232643_AddGitHubAuthorizations
                 b.ToTable("message_embeddings");
             });
 
+        modelBuilder.Entity("TayOs.Data.NewsCredential", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("SubscriptionId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("Use")
+                    .HasColumnType("integer");
+
+                b.Property<bool>("AllowRemoteArticleText")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("Origin")
+                    .IsRequired()
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)")
+                    .UseCollation("C");
+
+                b.Property<byte[]>("ProtectedCredential")
+                    .HasColumnType("bytea");
+
+                b.Property<int>("Status")
+                    .HasColumnType("integer");
+
+                b.HasKey("OwnerId", "SubscriptionId", "Use");
+
+                b.ToTable("news_credentials");
+            });
+
         modelBuilder.Entity("TayOs.Data.NewsEntry", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -496,6 +495,11 @@ partial class _20261217232643_AddGitHubAuthorizations
                 b.Property<string>("ArticleAuthor")
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
+
+                b.Property<string>("ArticleCredentialOrigin")
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)")
+                    .UseCollation("C");
 
                 b.Property<DateTimeOffset?>("ArticlePublishedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -535,6 +539,9 @@ partial class _20261217232643_AddGitHubAuthorizations
                 b.Property<DateTimeOffset>("FirstSeenAtUtc")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<bool>("FromPrivateFeed")
+                    .HasColumnType("boolean");
+
                 b.Property<DateTimeOffset?>("PublishedAtUtc")
                     .HasColumnType("timestamp with time zone");
 
@@ -570,12 +577,18 @@ partial class _20261217232643_AddGitHubAuthorizations
                 b.Property<Guid>("Id")
                     .HasColumnType("uuid");
 
+                b.Property<Guid>("CredentialRevision")
+                    .HasColumnType("uuid");
+
                 b.Property<string>("DocumentHash")
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
 
                 b.Property<string>("ETag")
                     .HasColumnType("text");
+
+                b.Property<bool>("FeedSignInRequired")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("FeedUrl")
                     .IsRequired()
@@ -758,15 +771,6 @@ partial class _20261217232643_AddGitHubAuthorizations
                     .IsRequired();
             });
 
-        modelBuilder.Entity("TayOs.Data.GitHubAuthorizationRecord", b =>
-            {
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithOne()
-                    .HasForeignKey("TayOs.Data.GitHubAuthorizationRecord", "OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
             {
                 b.HasOne("TayOs.Data.MailboxAccount", null)
@@ -828,6 +832,15 @@ partial class _20261217232643_AddGitHubAuthorizations
                 b.HasOne("TayOs.Data.InboxMessageRecord", null)
                     .WithOne()
                     .HasForeignKey("TayOs.Data.MessageEmbedding", "OwnerId", "MailboxAlias", "ProviderMessageId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.NewsCredential", b =>
+            {
+                b.HasOne("TayOs.Data.NewsSubscription", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "SubscriptionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

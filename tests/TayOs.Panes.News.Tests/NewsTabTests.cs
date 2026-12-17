@@ -205,10 +205,40 @@ public sealed class NewsTabTests
         Assert.Empty(tab.FindAll("button"));
     }
 
-    private static BunitContext CreateContext(FakeSubscriptions store, FakeOrchestrator? orchestrator = null, bool owner = true)
+    [Fact]
+    public async Task CredentialInputIsNotRenderedAndRemoteArticleTextRequiresOptIn()
+    {
+        const string token = "synthetic-fixture-token";
+        var entry = new NewsDigestEntry(Daily.Id, "a", "Protected story", Daily.Title, "https://publisher.example/story",
+            "Public excerpt", ArticleAvailability.FullArticle, "Retrieved.", "https://publisher.example");
+        var settings = new FakeCredentials();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], [entry]), credentials: settings);
+        var tab = Render(context);
+        Assert.Contains("Feed excerpt only for AI summaries.", Text(tab));
+
+        await tab.InvokeAsync(() => Button(tab, "Add article credentials").Click());
+        await tab.InvokeAsync(() => tab.Find(".news-credential-form input[type=url]").Change("https://publisher.example"));
+        await tab.InvokeAsync(() => tab.Find(".news-credential-form select").Change("Bearer"));
+        await tab.InvokeAsync(() => tab.Find(".news-credential-form input[type=password]").Change(token));
+        Assert.DoesNotContain(token, tab.Markup);
+        await tab.InvokeAsync(() => tab.Find(".news-credential-form").Submit());
+
+        Assert.DoesNotContain(token, tab.Markup);
+        Assert.Contains("GitHub Copilot's remote model", Text(tab));
+        Assert.False(Assert.Single(settings.Access).AllowRemoteArticleText);
+        await tab.InvokeAsync(() => Button(tab, "Allow full article text for AI summaries").Click());
+        Assert.True(Assert.Single(settings.Access).AllowRemoteArticleText);
+        Assert.DoesNotContain("Feed excerpt only for AI summaries.", Text(tab));
+        await tab.InvokeAsync(() => Button(tab, "Use excerpts only").Click());
+        Assert.Contains("Feed excerpt only for AI summaries.", Text(tab));
+    }
+
+    private static BunitContext CreateContext(FakeSubscriptions store, FakeOrchestrator? orchestrator = null,
+        bool owner = true, FakeCredentials? credentials = null)
     {
         var context = new BunitContext();
         context.Services.AddSingleton<INewsSubscriptionStore>(store);
+        context.Services.AddSingleton<INewsCredentialSettings>(credentials ?? new FakeCredentials());
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
         context.Services.AddLogging();
@@ -230,6 +260,33 @@ public sealed class NewsTabTests
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<NewsTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+
+    private sealed class FakeCredentials : INewsCredentialSettings
+    {
+        public List<NewsCredentialView> Access { get; } = [];
+        public Task<List<NewsCredentialView>> ListAsync(Guid owner, CancellationToken ct) => Task.FromResult(Access.ToList());
+
+        public Task<bool> SaveAsync(Guid owner, Guid? subscription, NewsCredentialUse use, string target,
+            NewsCredentialInput input, CancellationToken ct)
+        {
+            Assert.Equal(OwnerId, owner);
+            Assert.Equal(NewsCredentialScheme.Bearer, input.Scheme);
+            Assert.Equal("synthetic-fixture-token", input.Secret);
+            Access.Add(new(subscription!.Value, use, target, NewsCredentialStatus.Connected, false));
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> RevokeAsync(Guid owner, Guid subscription, NewsCredentialUse use, CancellationToken ct) =>
+            Task.FromResult(false);
+
+        public Task<bool> SetConsentAsync(Guid owner, Guid subscription, string origin, bool allow, CancellationToken ct)
+        {
+            var access = Assert.Single(Access);
+            Assert.Equal((OwnerId, access.SubscriptionId, access.Origin), (owner, subscription, origin));
+            Access[0] = access with { AllowRemoteArticleText = allow };
+            return Task.FromResult(true);
+        }
+    }
 
     private sealed class FakeSubscriptions(List<NewsSubscriptionView> feeds, List<NewsDigestEntry> digest) : INewsSubscriptionStore
     {

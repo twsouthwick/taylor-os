@@ -54,6 +54,7 @@ public sealed class TayOsDbContext : DbContext
     internal DbSet<NewsSubscription> NewsSubscriptions => Set<NewsSubscription>();
 
     internal DbSet<NewsEntry> NewsEntries => Set<NewsEntry>();
+    internal DbSet<NewsCredential> NewsCredentials => Set<NewsCredential>();
 
     public void SetOwner(Guid ownerId)
     {
@@ -350,6 +351,7 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(entry => entry.ArticleText).HasMaxLength(32768);
             entity.Property(entry => entry.ArticleTitle).HasMaxLength(256);
             entity.Property(entry => entry.ArticleAuthor).HasMaxLength(256);
+            entity.Property(entry => entry.ArticleCredentialOrigin).HasMaxLength(2048).UseCollation("C");
             entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc }).IsDescending(false, true);
             entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc, entry.SubscriptionId, entry.Key })
                 .IsDescending(false, true, false, false).HasFilter("\"ArticleText\" IS NOT NULL");
@@ -357,6 +359,17 @@ public sealed class TayOsDbContext : DbContext
                 .HasFilter("\"ArticleStatus\" IS NULL OR \"ArticleRetryAtUtc\" IS NOT NULL");
             // Removing a subscription must not erase entries already saved in the digest.
             entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(entry => entry.OwnerId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<NewsCredential>(entity =>
+        {
+            entity.ToTable("news_credentials");
+            entity.HasKey(credential => new { credential.OwnerId, credential.SubscriptionId, credential.Use });
+            entity.HasQueryFilter(credential => CurrentOwnerId == credential.OwnerId);
+            entity.Property(credential => credential.Origin).HasMaxLength(2048).UseCollation("C");
+            entity.HasOne<NewsSubscription>().WithMany()
+                .HasForeignKey(credential => new { credential.OwnerId, credential.SubscriptionId })
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

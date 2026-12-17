@@ -9,6 +9,8 @@ internal sealed class NewsSubscription
     public string? SiteUrl { get; set; }
     public string? Group { get; set; }
     public bool IsPaused { get; set; }
+    public bool FeedSignInRequired { get; set; }
+    public Guid CredentialRevision { get; set; }
     public DateTimeOffset? LastSuccessfulRefreshAtUtc { get; set; }
     public string? RefreshError { get; set; }
     public bool RefreshErrorIsTransient { get; set; }

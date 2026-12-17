@@ -37,6 +37,11 @@ public sealed class GitHubAuthorizationStoreDatabaseTests(PostgresFixture postgr
         var rotated = tokens with { AccessToken = "synthetic-access-2", RefreshToken = "synthetic-refresh-2" };
         var refreshed = Assert.IsType<GitHubGrant>(await store.SaveRefreshedTokensAsync(alice, grant, rotated, default));
         Assert.Equal(rotated, (await store.GetGrantAsync(alice, default))!.Tokens);
+        Assert.NotEqual(grant.Revision, refreshed.Revision);
+
+        // A rejection of the tokens it replaced can't flag the refreshed grant.
+        await store.MarkReconnectRequiredAsync(alice, grant.Revision, default);
+        Assert.False((await store.GetStatusAsync(alice, default))!.ReconnectRequired);
 
         // A stale refresh (the old ciphertext) loses to the one that already rotated the tokens.
         Assert.Null(await store.SaveRefreshedTokensAsync(alice, grant, tokens with { AccessToken = "late" }, default));
@@ -55,5 +60,38 @@ public sealed class GitHubAuthorizationStoreDatabaseTests(PostgresFixture postgr
 
         Assert.True(await store.RemoveAsync(alice, default));
         Assert.Null(await store.GetGrantAsync(alice, default));
+    }
+
+    [PostgresFact]
+    public async Task RefreshLocksSerializeOneOwnerAcrossConnections()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+        var factory = database.CreateContextFactory();
+        var alice = await new AppUserStore(factory, clock).ResolveAsync("https://login.example.test", "alice", null, default);
+        // Two store instances stand in for two web replicas sharing the database.
+        GitHubAuthorizationStore Replica() =>
+            new(new OwnerScopedDbContextFactory(factory), new EphemeralDataProtectionProvider(), clock);
+        var firstHolds = new TaskCompletionSource();
+        var releaseFirst = new TaskCompletionSource();
+        var secondEntered = false;
+
+        var first = Replica().WithRefreshLockAsync(alice, async _ =>
+        {
+            firstHolds.SetResult();
+            await releaseFirst.Task;
+            return Volatile.Read(ref secondEntered);
+        }, default);
+        await firstHolds.Task;
+        var second = Replica().WithRefreshLockAsync(alice, _ =>
+        {
+            Volatile.Write(ref secondEntered, true);
+            return Task.FromResult(true);
+        }, default);
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        releaseFirst.SetResult();
+
+        Assert.False(await first);
+        Assert.True(await second);
     }
 }

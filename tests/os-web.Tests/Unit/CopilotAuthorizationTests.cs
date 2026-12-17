@@ -18,7 +18,7 @@ public sealed class CopilotAgentFactoryTests
     private static readonly DateTimeOffset Now = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public void SessionsAllowNoToolsAndDenyEveryAttempt()
+    public async Task SessionsAllowNoToolsAndDenyEveryAttempt()
     {
         var state = new CopilotSessionErrors();
         var options = Factory(new FakeAuthorization()).CreateSessionOptions(Owner, Request, state, default);
@@ -36,7 +36,7 @@ public sealed class CopilotAgentFactoryTests
         Assert.Equal("Synthetic instructions.", options.SystemMessage!.Content);
         Assert.False(state.ToolAttempted);
 
-        var hook = options.Hooks.Handlers!.OnPreToolUse!(new PreToolUseHookInput { ToolName = "shell" }, null!).Result;
+        var hook = await options.Hooks.Handlers!.OnPreToolUse!(new PreToolUseHookInput { ToolName = "shell" }, null!);
 
         Assert.Equal("deny", hook!.PermissionDecision);
         Assert.True(state.ToolAttempted);
@@ -239,10 +239,51 @@ public sealed class GitHubAuthorizationProviderTests
         foreach (var grant in grants)
         {
             var client = new FakeTokenClient();
+            var store = new FakeStore(grant);
             await Assert.ThrowsAsync<GitHubAuthorizationRequiredException>(
-                () => Provider(new FakeStore(grant), client).GetAsync(Owner, default).AsTask());
+                () => Provider(store, client).GetAsync(Owner, default).AsTask());
             Assert.Empty(client.Refreshes);
+            // Every unusable grant shows as reconnect-required on Accounts, including one from another registration.
+            Assert.True(store.Current is null || store.Current.ReconnectRequired);
         }
+    }
+
+    [Fact]
+    public async Task ReplicasNeverExchangeTheSameRefreshTokenConcurrently()
+    {
+        var store = new FakeStore(Grant(Tokens("access-1", Now.AddMinutes(90))));
+        var exchanges = 0;
+        var client = new FakeTokenClient(new GitHubRefreshResult(GitHubRefreshStatus.Refreshed, Tokens("access-2", Now.AddHours(8))),
+            new GitHubRefreshResult(GitHubRefreshStatus.Rejected))
+        {
+            OnRefresh = () => Assert.Equal(1, Interlocked.Increment(ref exchanges))
+        };
+        client.AfterRefresh = () => Interlocked.Decrement(ref exchanges);
+        // Two provider instances stand in for two web replicas; only the store lock is shared.
+        var first = Provider(store, client);
+        var second = Provider(store, client);
+        store.Holding = async () => await Task.Yield();
+
+        var results = await Task.WhenAll(first.GetAsync(Owner, default).AsTask(), second.GetAsync(Owner, default).AsTask());
+
+        Assert.All(results, result => Assert.Equal("access-2", result.AccessToken));
+        Assert.Single(client.Refreshes);
+        Assert.False(store.Current!.ReconnectRequired);
+    }
+
+    [Fact]
+    public async Task ARejectionOfTheOldTokenDoesNotFlagARefreshedGrant()
+    {
+        var store = new FakeStore(Grant(Tokens("access-1", Now.AddMinutes(90))));
+        var provider = Provider(store, new FakeTokenClient(
+            new GitHubRefreshResult(GitHubRefreshStatus.Refreshed, Tokens("access-2", Now.AddHours(8)))));
+        var stale = store.Current!;
+
+        await provider.GetAsync(Owner, default);
+        await store.MarkReconnectRequiredAsync(Owner, stale.Revision, default);
+
+        Assert.NotEqual(stale.Revision, store.Current!.Revision);
+        Assert.False(store.Current.ReconnectRequired);
     }
 
     [Fact]
@@ -317,19 +358,46 @@ public sealed class GitHubAuthorizationProviderTests
         private int _next;
         public List<string> Refreshes { get; } = [];
         public Action? OnRefresh { get; init; }
+        public Action? AfterRefresh { get; set; }
 
-        public Task<GitHubRefreshResult> RefreshAsync(GitHubAppRegistration app, string refreshToken, CancellationToken ct)
+        public async Task<GitHubRefreshResult> RefreshAsync(GitHubAppRegistration app, string refreshToken, CancellationToken ct)
         {
-            Refreshes.Add(refreshToken);
+            lock (Refreshes)
+            {
+                Refreshes.Add(refreshToken);
+            }
             OnRefresh?.Invoke();
-            return Task.FromResult(results[_next++]);
+            await Task.Yield();
+            AfterRefresh?.Invoke();
+            return results[Interlocked.Increment(ref _next) - 1];
         }
     }
 
     /// <summary>An in-memory single-owner store with the real store's revision compare-and-swap.</summary>
     private sealed class FakeStore(GitHubGrant? grant) : IGitHubAuthorizationStore
     {
+        private readonly SemaphoreSlim _refreshLock = new(1, 1);
         public GitHubGrant? Current { get; set; } = grant;
+        public Func<Task>? Holding { get; set; }
+
+        /// <summary>Like the PostgreSQL advisory lock, serializes refreshes across provider instances.</summary>
+        public async Task<T> WithRefreshLockAsync<T>(Guid ownerId, Func<CancellationToken, Task<T>> refresh, CancellationToken ct)
+        {
+            await _refreshLock.WaitAsync(ct);
+            try
+            {
+                if (Holding is { } holding)
+                {
+                    await holding();
+                }
+
+                return await refresh(ct);
+            }
+            finally
+            {
+                _refreshLock.Release();
+            }
+        }
 
         public Task<GitHubGrant?> GetGrantAsync(Guid ownerId, CancellationToken ct) =>
             Task.FromResult(ownerId == Owner ? Current : null);
@@ -341,7 +409,10 @@ public sealed class GitHubAuthorizationProviderTests
                 return Task.FromResult<GitHubGrant?>(null);
             }
 
-            Current = Current with { Tokens = tokens, ProtectedTokens = System.Text.Encoding.UTF8.GetBytes(tokens.AccessToken) };
+            Current = Current with
+            {
+                Revision = Guid.NewGuid(), Tokens = tokens, ProtectedTokens = System.Text.Encoding.UTF8.GetBytes(tokens.AccessToken)
+            };
             return Task.FromResult<GitHubGrant?>(Current);
         }
 
