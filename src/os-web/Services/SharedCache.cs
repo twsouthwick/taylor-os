@@ -151,7 +151,8 @@ public interface ISharedCache
 {
     /// <summary>
     /// Returns the cached value or runs <paramref name="factory"/> once for concurrent callers of the same key.
-    /// An unreadable, tampered or missing entry, or an unavailable cache, falls back to the factory.
+    /// An unreadable, tampered or missing entry, or an unavailable cache, falls back to the factory. If the
+    /// shared factory throws, every concurrent caller gets that exception; none of them refetch.
     /// </summary>
     ValueTask<T> GetOrCreateAsync<T>(CacheFeature feature, CacheScope scope, string identifier,
         Func<CancellationToken, ValueTask<T>> factory, TimeSpan? timeToLive = null, CancellationToken ct = default);
@@ -181,18 +182,10 @@ internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProv
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
+            // A failed shared fetch propagates to every waiting caller; refetching would multiply a throttled
+            // or rejected request. Redis failures never reach here: FailOpenDistributedCache absorbs them.
             var fetch = new Fetch<T>(factory, protector);
-            byte[] payload;
-            try
-            {
-                payload = await cache.GetOrCreateAsync(key, fetch, static (f, token) => f.RunAsync(token), options, cancellationToken: ct);
-            }
-            catch (Exception ex) when (!fetch.Ran && ex is not OperationCanceledException)
-            {
-                // The factory never ran, so this is a cache failure, not a source failure. Fetch directly.
-                LogCacheUnavailable(logger, policy.Name, ex.GetType().Name);
-                return await factory(ct);
-            }
+            var payload = await cache.GetOrCreateAsync(key, fetch, static (f, token) => f.RunAsync(token), options, cancellationToken: ct);
 
             if (fetch.Produced)
             {
@@ -243,13 +236,11 @@ internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProv
 
     private sealed class Fetch<T>(Func<CancellationToken, ValueTask<T>> factory, IDataProtector? protector)
     {
-        public bool Ran { get; private set; }
         public bool Produced { get; private set; }
         public T? Value { get; private set; }
 
         public async ValueTask<byte[]> RunAsync(CancellationToken ct)
         {
-            Ran = true;
             Value = await factory(ct);
             Produced = true;
             var json = JsonSerializer.SerializeToUtf8Bytes(Value);

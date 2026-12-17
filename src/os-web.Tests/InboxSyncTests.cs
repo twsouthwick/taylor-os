@@ -490,6 +490,11 @@ public sealed class InboxSyncTests
         Assert.Equal("new-access", test.Provider.InboxReads[^1].AccessToken);
         // Each reconnect (and the rejected old grant) bumped the connection's cache generation.
         Assert.Equal(3, (await store.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
+
+        // A reconnect racing revocations never loses an increment, so no earlier generation is reused.
+        var racing = Enumerable.Range(0, 20).Select(_ => store.BumpCacheGenerationAsync(test.OwnerId, alias, default)).Append(ReconnectAsync());
+        await Task.WhenAll(racing);
+        Assert.Equal(24, (await store.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
     }
 
     [Fact]

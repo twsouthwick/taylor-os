@@ -161,6 +161,34 @@ public sealed class SharedCacheTests
     }
 
     [Fact]
+    public async Task AFailedSharedFetchReachesEveryCallerWithoutRefetching()
+    {
+        using var cache = new CacheHarness();
+        var shared = cache.Shared();
+        var release = new TaskCompletionSource();
+        var calls = 0;
+        async ValueTask<string> Fetch(CancellationToken ct)
+        {
+            Interlocked.Increment(ref calls);
+            await release.Task.WaitAsync(ct);
+            throw new HttpRequestException("Throttled", null, System.Net.HttpStatusCode.TooManyRequests);
+        }
+
+        var scope = CacheScope.Connection(Alice, "conn1", 0);
+        var fetches = Enumerable.Range(0, 10)
+            .Select(_ => shared.GetOrCreateAsync(CacheFeature.Agenda, scope, "week", Fetch).AsTask()).ToArray();
+        await Task.Delay(100);
+        release.SetResult();
+
+        foreach (var fetch in fetches)
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(() => fetch);
+        }
+        Assert.Equal(1, calls);
+        Assert.Empty(cache.Distributed.Entries);
+    }
+
+    [Fact]
     public async Task EveryEntryHasATimeToLiveCappedByItsFeature()
     {
         using var cache = new CacheHarness();
