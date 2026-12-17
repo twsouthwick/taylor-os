@@ -157,6 +157,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public async Task WrappedTransientDatabaseFailureShowsARetryableError()
     {
         await using var context = new BunitContext();

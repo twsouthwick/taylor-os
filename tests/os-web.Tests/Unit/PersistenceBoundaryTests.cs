@@ -21,6 +21,7 @@ using Xunit;
 
 namespace TayOs.Tests.Unit;
 
+[Trait("Category", "Unit")]
 public sealed class PersistenceBoundaryTests
 {
     [Fact]

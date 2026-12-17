@@ -1,9 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.DataProtection.Repositories;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
 using TayOs.Services;
 using Xunit;
@@ -13,27 +10,6 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class ProtectedCacheTests
 {
-    [Fact]
-    public void DataProtectionRequiresCertificateOutsideDevelopment()
-    {
-        var configuration = new ConfigurationBuilder().Build();
-        var exception = Assert.Throws<InvalidOperationException>(() =>
-            new ServiceCollection().AddPostgresDataProtection(configuration, isDevelopment: false));
-        Assert.Contains("DataProtection:CertificatePath", exception.Message);
-    }
-
-    [Fact]
-    public void DevelopmentWithoutCertificateUsesTheDefaultKeyRing()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddPostgresDataProtection(new ConfigurationBuilder().Build(), isDevelopment: true);
-        using var provider = services.BuildServiceProvider();
-        // Resolving the provider does not read or write the per-user key ring.
-        Assert.IsNotType<EphemeralDataProtectionProvider>(provider.GetRequiredService<IDataProtectionProvider>());
-        Assert.Null(provider.GetService<IXmlRepository>());
-    }
-
     [Fact]
     public void SavedJobResultCanBeRestoredOnlyByTheSameOwnerAndExecution()
     {

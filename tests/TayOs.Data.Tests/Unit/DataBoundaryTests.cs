@@ -4,6 +4,7 @@ using Xunit;
 
 namespace TayOs.Data.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class DataBoundaryTests
 {
     [Fact]

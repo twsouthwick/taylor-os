@@ -7,6 +7,7 @@ using Xunit;
 
 namespace TayOs.Panes.Overview.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class OverviewTabTests
 {
     [Fact]

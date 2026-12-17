@@ -5,6 +5,7 @@ using Xunit;
 
 namespace TayOs.Core.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class CoreBoundaryTests
 {
     private static readonly string[] ForbiddenReferencePrefixes =
@@ -47,6 +48,7 @@ public sealed class CoreBoundaryTests
     }
 }
 
+[Trait("Category", "Unit")]
 public sealed class PersistedContractTests
 {
     // Jobs.Kind and Jobs.Status are stored by name, and both names and numbers are long-lived contracts.
@@ -93,6 +95,7 @@ public sealed class PersistedContractTests
     }
 }
 
+[Trait("Category", "Unit")]
 public sealed class WorkItemProgressTests
 {
     [Theory]
