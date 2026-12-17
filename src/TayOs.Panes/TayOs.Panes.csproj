@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TayOs</RootNamespace>
+    <CoreProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))</CoreProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+  </ItemGroup>
+  <Target Name="CheckPaneProjectReferences" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)'"
+           Text="TayOs.Panes may only reference the TayOs.Core project: %(ProjectReference.Identity)" />
+    <Error Condition="'@(PackageReference)' != ''"
+           Text="TayOs.Panes must use only Core and the ASP.NET Core shared framework." />
+  </Target>
+</Project>

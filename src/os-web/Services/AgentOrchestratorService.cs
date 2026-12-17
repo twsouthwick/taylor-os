@@ -47,7 +47,7 @@ internal sealed class PostgresAgentOrchestrator(
     private WorkItemProgress ToProgress(JobSnapshot job)
     {
         var (source, title) = job.Kind == JobKind.RefreshNews
-            ? (News.NewsRefreshJobHandler.Source, News.NewsRefreshJobHandler.Title)
+            ? (NewsRefreshRequest.Source, NewsRefreshRequest.Title)
             : DashboardLabels();
         // One unreadable saved result must not hide the owner's other jobs. Worker checkpoint reads stay strict.
         var message = queue.TryReadResult(job, out var result) ? job.Message : $"{job.Message} {UnreadableResultMessage}";

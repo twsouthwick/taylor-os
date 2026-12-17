@@ -1,4 +1,3 @@
-@using TayOs.Data
 @using TayOs.Models
 @using TayOs.Services
 @using TayOs.Services.News
@@ -6,6 +5,7 @@
 @implements IDisposable
 @inject INewsSubscriptionStore Subscriptions
 @inject IAgentOrchestratorService Orchestrator
+@inject IPaneFailures Failures
 @inject ILogger<NewsTab> Logger
 
 <section class="tab-section" aria-labelledby="news-heading">
@@ -238,7 +238,7 @@
     private Task RefreshAsync() => RunAsync(async (owner, ct) =>
     {
         var job = await Orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
-            NewsRefreshJobHandler.Source, NewsRefreshJobHandler.Title, Kind: JobKind.RefreshNews), ct);
+            NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews), ct);
         _status = job.IsTerminal ? job.Message : "Refresh requested. See Workstreams for details.";
     });
 
@@ -255,11 +255,11 @@
         _status = "Checking feeds for the preview…";
         try
         {
-            if (args.File.Size > PublicHttpFetcher.MaxBytes)
+            if (args.File.Size > INewsSubscriptionStore.MaxOpmlBytes)
             {
                 throw new FeedInputException("The OPML file exceeds 1 MiB.");
             }
-            await using var stream = args.File.OpenReadStream(PublicHttpFetcher.MaxBytes, ct);
+            await using var stream = args.File.OpenReadStream(INewsSubscriptionStore.MaxOpmlBytes, ct);
             _preview = await Subscriptions.PreviewAsync(owner, stream, ct);
         }
         finally
@@ -353,7 +353,7 @@
             Logger.LogWarning(ex, "Unable to read an OPML upload");
             _error = "Unable to read the OPML file. Choose it again to retry.";
         }
-        catch (PersistenceAccessException ex)
+        catch (Exception ex) when (Failures.IsSavedDataUnavailable(ex))
         {
             Logger.LogWarning(ex, "Unable to access news subscriptions");
             _error = _status is null

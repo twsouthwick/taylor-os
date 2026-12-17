@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.News;
@@ -13,19 +12,11 @@ internal static class PaneViewExtensions
 {
     public static IServiceCollection AddPaneViews(this IServiceCollection services) =>
         services
+            .AddPaneInputs()
             .AddPaneView<TodayPaneView>()
             .AddPaneView<OverviewPaneView>()
             .AddPaneView<MailPaneView>()
             .AddPaneView<NewsPaneView>()
             .AddPaneView<TasksPaneView>()
             .AddPaneView<AccountsPaneView>();
-
-    private static IServiceCollection AddPaneView<TPane>(this IServiceCollection services)
-        where TPane : class, IPaneView
-    {
-        services.TryAddScoped<PaneViewManager>();
-        TPane.RegisterServices(services);
-        services.TryAddEnumerable(ServiceDescriptor.Scoped<IPaneView, TPane>());
-        return services;
-    }
 }

@@ -74,6 +74,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await using (var ui = new BunitContext())
         {
             ui.Services.AddSingleton(store);
+            ui.Services.AddPaneInputs();
             ui.Services.AddSingleton(new InboxStore(contexts, clock, cache));
             ui.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
             ui.Services.AddSingleton<TimeProvider>(clock);

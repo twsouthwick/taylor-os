@@ -3,26 +3,6 @@ using TayOs.Data;
 
 namespace TayOs.Services.News;
 
-internal enum NewsEditResult { Updated, Missing, Conflict }
-
-/// <param name="Url">The subscription URL: the requested address, or its permanent-redirect target.</param>
-internal sealed record ValidatedFeed(string Url, FeedMetadata Metadata);
-internal sealed record NewsSubscriptionView(Guid Id, string FeedUrl, string Title, string? SiteUrl, string? Group,
-    bool IsPaused, DateTimeOffset? LastSuccessfulRefreshAtUtc, string? RefreshError, uint Version);
-
-internal sealed record NewsDigestEntry(Guid SubscriptionId, string Key, string Title, string FeedTitle, string? Url,
-    string? Excerpt, ArticleAvailability? ArticleStatus, string? ArticleReason)
-{
-    internal string StatusLabel => ArticleStatus switch
-    {
-        ArticleAvailability.FullArticle => "Full article",
-        ArticleAvailability.SignInRequired => "Sign-in required",
-        ArticleAvailability.FeedExcerptOnly => "Feed excerpt only",
-        ArticleAvailability.Unavailable => "Unavailable",
-        _ => Excerpt is null ? "Unavailable" : "Feed excerpt only"
-    };
-}
-
 internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts)
 {
     public Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default) =>

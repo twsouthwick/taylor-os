@@ -38,4 +38,18 @@ public sealed class PaneViewRegistrationTests
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(PublicHttpFetcher));
         Assert.Equal(typeof(NewsSubscriptions), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore)).ImplementationType);
     }
+
+    [Fact]
+    public void ComposesTheHostTabsInDashboardOrder()
+    {
+        var services = new ServiceCollection().AddPaneViews();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var tabs = scope.ServiceProvider.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
+
+        Assert.Equal(
+            [("today", "Today"), ("overview", "Overview"), ("mail", "Mail"), ("news", "News"),
+                ("workstreams", "Workstreams"), ("accounts", "Accounts")],
+            tabs.Select(tab => (tab.Id, tab.Title)).ToArray());
+    }
 }

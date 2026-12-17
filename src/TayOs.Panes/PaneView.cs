@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Components;
 
 namespace TayOs.Components.Panes;
 
-internal abstract class PaneView<TComponent>
+public abstract class PaneView<TComponent>
     where TComponent : PaneComponent
 {
     public abstract string Id { get; }

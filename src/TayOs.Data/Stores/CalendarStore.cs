@@ -5,15 +5,6 @@ using TayOs.Data;
 
 namespace TayOs.Services;
 
-internal sealed record CalendarAccount(string Id, string Name, CalendarSnapshot? Snapshot,
-    HashSet<string> Excluded, DateTimeOffset? SyncedAt)
-{
-    public CalendarSnapshot? Included => Snapshot is null ? null : Snapshot with
-    {
-        Calendars = Snapshot.Calendars.Where(c => !Excluded.Contains(c.Id)).ToArray()
-    };
-}
-
 internal enum CalendarWriteResult { Saved, LeaseLost, ConnectionChanged, GrantChanged }
 
 internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection, TimeProvider clock)

@@ -1,12 +1,12 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.JSInterop
-@using TayOs.Data
 @using TayOs.Models
 @using TayOs.Services
 @inherits PaneComponent
 @implements IAsyncDisposable
-@inject CalendarStore CalendarStore
-@inject InboxStore Inbox
+@inject ICalendarPaneSource CalendarStore
+@inject ITodayPaneInbox Inbox
+@inject IPaneFailures Failures
 @inject IAgentOrchestratorService Orchestrator
 @inject TimeProvider Clock
 @inject IJSRuntime JS
@@ -158,7 +158,7 @@
             {
                 var active = LatestSync(JobKind.SyncInbox, mailbox.Alias) is { IsTerminal: false };
                 <fieldset @key="mailbox.Alias">
-                    <legend>@mailbox.DisplayName (@ConnectedAccountSettings.Label(mailbox.Provider))</legend>
+                    <legend>@mailbox.DisplayName (@mailbox.ProviderLabel)</legend>
                     <p>@(mailbox.LastSuccessAtUtc is { } synced ? $"Last successful Inbox refresh: {Format(synced, "g")}" : "Inbox not yet synced.")</p>
                     @if (mailbox.LastError is { } error)
                     {
@@ -196,7 +196,7 @@
 
     private readonly CancellationTokenSource _lifetime = new();
     private CalendarAccount[]? _accounts;
-    private InboxToday? _inbox;
+    private PaneInboxToday? _inbox;
     private TimeZoneInfo? _zone;
     private string? _calendarError;
     private string? _inboxError;
@@ -255,7 +255,7 @@
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
+        catch (Exception ex) when (Failures.IsTransient(ex))
         {
             Logger.LogWarning(ex, "Could not load saved Outlook calendars.");
             if (version == _calendarLoadVersion)
@@ -280,7 +280,7 @@
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
         }
-        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
+        catch (Exception ex) when (Failures.IsTransient(ex))
         {
             Logger.LogWarning(ex, "Could not load saved Inbox data for Today.");
             if (version == _inboxLoadVersion)
@@ -317,7 +317,7 @@
         return $"{job.Title}: {job.StatusLabel}.";
     });
 
-    private Task MarkHandledAsync(InboxMessageView message) => RunAsync(async (owner, ct) =>
+    private Task MarkHandledAsync(PaneInboxMessage message) => RunAsync(async (owner, ct) =>
     {
         var changed = await Inbox.SetHandledAsync(owner, message.MailboxAlias, message.MessageId, true, ct);
         if (_inbox is { } inbox)
@@ -360,7 +360,7 @@
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
         }
-        catch (Exception ex) when (ex is InvalidOperationException || TransientDatabaseFailure.IsTransient(ex))
+        catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
         {
             Logger.LogWarning(ex, "Could not confirm the Today action.");
             _action = "The action could not be confirmed. Check Today or Workstreams before trying again.";

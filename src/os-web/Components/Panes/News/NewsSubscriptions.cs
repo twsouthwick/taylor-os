@@ -3,25 +3,6 @@ using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
 
-internal enum ImportDisposition { New, Duplicate, Rejected }
-
-internal sealed record ImportRow(int Entry, string? Url, string? Group, ImportDisposition Disposition, string Reason,
-    ValidatedFeed? Feed = null);
-
-internal sealed record NewsImportPreview(Guid OwnerId, IReadOnlyList<ImportRow> Rows);
-
-internal interface INewsSubscriptionStore
-{
-    Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default);
-    Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct);
-    Task<bool> AddAsync(Guid owner, string url, CancellationToken ct = default);
-    Task<NewsImportPreview> PreviewAsync(Guid owner, Stream opml, CancellationToken ct = default);
-    Task<int> ConfirmAsync(Guid owner, NewsImportPreview preview, CancellationToken ct = default);
-    Task<NewsEditResult> EditAsync(Guid owner, Guid id, uint version, string title, string? group,
-        bool paused, CancellationToken ct = default);
-    Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default);
-}
-
 internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpFetcher fetcher) : INewsSubscriptionStore
 {
     public Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default) => store.ListAsync(owner, ct);
@@ -42,7 +23,8 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
 
     public async Task<NewsImportPreview> PreviewAsync(Guid owner, Stream opml, CancellationToken ct = default)
     {
-        var document = await PublicHttpFetcher.ReadBoundedAsync(opml, "The OPML file exceeds 1 MiB.", ct);
+        var document = await PublicHttpFetcher.ReadBoundedAsync(opml, "The OPML file exceeds 1 MiB.", ct,
+            INewsSubscriptionStore.MaxOpmlBytes);
         var rows = await PreviewRowsAsync(document, (urls, token) => store.ExistingAsync(owner, urls, token), ct);
         return new NewsImportPreview(owner, rows);
     }

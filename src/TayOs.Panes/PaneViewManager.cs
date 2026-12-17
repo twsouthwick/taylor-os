@@ -1,6 +1,6 @@
 namespace TayOs.Components.Panes;
 
-internal sealed class PaneViewManager(IEnumerable<IPaneView> panes)
+public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
 {
     public IReadOnlyList<DashboardTab> Compose(PaneViewContext context) =>
         panes.Select(pane => new DashboardTab
