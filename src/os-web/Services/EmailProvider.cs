@@ -6,7 +6,8 @@ using Microsoft.AspNetCore.Authentication.OAuth;
 namespace TayOs.Services;
 
 internal sealed record EmailMailbox(Guid OwnerId, string ProviderAccountId);
-internal sealed record EmailMessage(string Id, string Subject, string Folder);
+// From and Body are untrusted provider text, read only by owner-scoped jobs such as Copilot mail work (#79).
+internal sealed record EmailMessage(string Id, string Subject, string Folder, string From = "", string Body = "");
 
 /// <summary>One Inbox message as read from a provider. All text is untrusted provider data.</summary>
 internal sealed record InboxMessage(string Id, string Sender, string Subject, DateTimeOffset ReceivedAt, bool IsRead, string? Preview);

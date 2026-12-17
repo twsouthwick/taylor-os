@@ -48,7 +48,7 @@ public sealed class MailTabTests
             return click;
         }
 
-        var stale = await Click("Classify sample mail");
+        var stale = await Click("Sync and classify");
         var staleRequest = await orchestrator.Requests.Reader.ReadAsync();
         Assert.Equal("workiq", staleRequest.Request.ConnectionAlias);
         await await Click("Use personal");
@@ -56,12 +56,12 @@ public sealed class MailTabTests
         await stale;
         Assert.Empty(tab.FindAll("[role=status]"));
 
-        var current = await Click("Classify sample mail");
+        var current = await Click("Sync and classify");
         var currentRequest = await orchestrator.Requests.Reader.ReadAsync();
         Assert.Equal("personal", currentRequest.Request.ConnectionAlias);
         currentRequest.Complete();
         await current;
-        tab.WaitForAssertion(() => Assert.Contains("Classify sample mail: Queued", tab.Find("[role=status]").TextContent));
+        tab.WaitForAssertion(() => Assert.Contains("Sync and classify mail: Queued", tab.Find("[role=status]").TextContent));
     }
 
     [Fact]
@@ -76,12 +76,8 @@ public sealed class MailTabTests
             InboxSyncTests.Message("b", "Weekly newsletter", isRead: true),
             InboxSyncTests.Message("c", "Lunch photos")
         ], [], true, "cursor", false), default);
-        var candidates = await test.Inbox.GetUnclassifiedAsync(test.OwnerId, alias, 10, default);
-        await test.Inbox.SaveClassificationsAsync(test.OwnerId, candidates,
-        [
-            new MessageClassification(candidates.Single(c => c.MessageId == "a").Ref, MessageAttention.TakeAction, CleanupSuggestion.Keep, "Needs a signature."),
-            new MessageClassification(candidates.Single(c => c.MessageId == "b").Ref, MessageAttention.None, CleanupSuggestion.Archive, "Bulk mail.")
-        ], default);
+        await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.TakeAction, MailSuggestion.Keep),
+            ("b", MailCategory.None, MailSuggestion.Archive));
 
         var scoped = test.Services.GetRequiredService<OwnerScopedDbContextFactory>();
         await using var context = new BunitContext();

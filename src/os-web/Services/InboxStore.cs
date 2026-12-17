@@ -11,11 +11,11 @@ internal sealed record InboxMailboxView(
 
 internal sealed record InboxMessageView(
     string MailboxAlias, string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc, bool IsRead,
-    DateTimeOffset? HandledAtUtc, MessageAttention? Attention, CleanupSuggestion? Suggestion, string? Rationale)
+    DateTimeOffset? HandledAtUtc, MailCategory? Attention, MailSuggestion? Suggestion, string? Rationale)
 {
     public InboxGroup Group => HandledAtUtc is not null ? InboxGroup.LeftAlone
-        : Attention is { } attention && attention != MessageAttention.None ? InboxGroup.NeedsYou
-        : Suggestion is CleanupSuggestion.Archive or CleanupSuggestion.Delete ? InboxGroup.SuggestedCleanup
+        : Attention is { } attention && attention != MailCategory.None ? InboxGroup.NeedsYou
+        : Suggestion is MailSuggestion.Archive or MailSuggestion.Delete ? InboxGroup.SuggestedCleanup
         : InboxGroup.LeftAlone;
 
     public string StatusLabel => HandledAtUtc is not null ? "Handled"
@@ -24,12 +24,12 @@ internal sealed record InboxMessageView(
         {
             InboxGroup.NeedsYou => Attention switch
             {
-                MessageAttention.Reply => "Reply",
-                MessageAttention.TakeAction => "Take action",
-                MessageAttention.Verify => "Verify",
+                MailCategory.Reply => "Reply",
+                MailCategory.TakeAction => "Take action",
+                MailCategory.Verify => "Verify",
                 _ => "Read"
             },
-            InboxGroup.SuggestedCleanup => Suggestion == CleanupSuggestion.Delete ? "Suggested: delete" : "Suggested: archive",
+            InboxGroup.SuggestedCleanup => Suggestion == MailSuggestion.Delete ? "Suggested: delete" : "Suggested: archive",
             _ => "Left alone"
         };
 }
@@ -40,10 +40,11 @@ internal sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, 
 internal sealed record InboxSyncBatch(
     IReadOnlyCollection<InboxMessage> Upserts, IReadOnlyCollection<string> Removed, bool IsFullSnapshot, string Cursor, bool CursorReset);
 
-internal sealed record ClassificationCandidate(int Ref, string MailboxAlias, string MessageId, int ContentVersion,
-    string Sender, string Subject, string? Preview);
-
-internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvider time)
+/// <summary>
+/// The owner's local Inbox copy. It also feeds Copilot classification (<see cref="IMailContentSource"/>) and
+/// stores its results (<see cref="IMailClassificationStore"/>); neither reaches the provider.
+/// </summary>
+internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvider time) : IMailContentSource, IMailClassificationStore
 {
     internal const int OverviewLimit = 1000;
 
@@ -168,43 +169,48 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             .ExecuteUpdateAsync(s => s.SetProperty(m => m.HandledAtUtc, value), ct) == 1;
     }
 
-    /// <summary>Returns unclassified messages, numbered so model output can only refer to this batch.</summary>
-    public async Task<IReadOnlyList<ClassificationCandidate>> GetUnclassifiedAsync(Guid ownerId, string alias, int limit, CancellationToken ct)
+    /// <summary>
+    /// Returns unhandled messages, unclassified first. Each ID binds the mailbox and content version, so a
+    /// classification is saved only for the content that was read.
+    /// </summary>
+    public async Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
+        CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
         var messages = await db.InboxMessages.AsNoTracking()
-            .Where(m => m.MailboxAlias == alias && m.ClassifiedAtUtc == null && m.HandledAtUtc == null)
-            .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Take(limit)
-            .ToListAsync(ct);
-        return messages.Select((m, index) => new ClassificationCandidate(index + 1, m.MailboxAlias, m.ProviderMessageId,
-            m.ContentVersion, m.Sender, m.Subject, m.Preview)).ToList();
+            .Where(m => m.HandledAtUtc == null && (connectionAlias == null || m.MailboxAlias == connectionAlias))
+            .OrderBy(m => m.ClassifiedAtUtc != null).ThenByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
+            .Take(maxMessages)
+            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
+            .ToListAsync(cancellationToken);
+        return messages.Select(m => new MailContent($"{m.MailboxAlias}:{m.ContentVersion}:{m.ProviderMessageId}",
+            m.Sender, m.Subject, m.Preview ?? "")).ToList();
     }
 
-    /// <summary>Saves validated classifications for content that has not changed since it was read.</summary>
-    public async Task<int> SaveClassificationsAsync(Guid ownerId, IReadOnlyList<ClassificationCandidate> candidates,
-        IReadOnlyList<MessageClassification> classifications, CancellationToken ct)
+    public async Task SaveAsync(Guid ownerId, string? connectionAlias, IReadOnlyList<MailClassification> classifications,
+        CancellationToken cancellationToken)
     {
-        var byRef = candidates.ToDictionary(c => c.Ref);
         var now = time.GetUtcNow();
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var saved = 0;
+        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
         foreach (var classification in classifications)
         {
-            if (!byRef.TryGetValue(classification.Ref, out var candidate))
+            var parts = classification.MessageId.Split(':', 3);
+            if (parts.Length != 3 || !int.TryParse(parts[1], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var version)
+                || (connectionAlias is not null && parts[0] != connectionAlias))
             {
                 continue;
             }
 
-            saved += await db.InboxMessages
-                .Where(m => m.MailboxAlias == candidate.MailboxAlias && m.ProviderMessageId == candidate.MessageId
-                    && m.ContentVersion == candidate.ContentVersion)
+            var (alias, id) = (parts[0], parts[2]);
+            await db.InboxMessages
+                .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == id && m.ContentVersion == version)
                 .ExecuteUpdateAsync(s => s
-                    .SetProperty(m => m.Attention, classification.Attention)
+                    .SetProperty(m => m.Attention, classification.Category)
                     .SetProperty(m => m.Suggestion, classification.Suggestion)
-                    .SetProperty(m => m.ClassificationRationale, classification.Rationale)
-                    .SetProperty(m => m.ClassifiedAtUtc, now), ct);
+                    .SetProperty(m => m.ClassificationRationale, classification.Reason.Length > 300 ? classification.Reason[..300] : classification.Reason)
+                    .SetProperty(m => m.ClassifiedAtUtc, now), cancellationToken);
         }
-        return saved;
     }
 
     private static void Copy(InboxMessage message, InboxMessageRecord record, DateTimeOffset now)

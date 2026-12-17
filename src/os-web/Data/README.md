@@ -105,10 +105,10 @@ Inbox sync (see [Inbox sync](#inbox-sync)); calendar jobs remain synthetic.
 The dashboard uses the server-mapped `taylor-os-owner-id` claim to enqueue and observe jobs.
 It does not seed jobs at sign-in. Mailbox jobs reference an owner-scoped connection alias;
 deleting that connection removes its jobs. Payloads contain only server-created job input,
-not delegated tokens, service instances, or circuit state. SyncInbox is the only real provider
-handler (read-only, below). The dashboard's sample classification, cleanup preview, and
-confirmed cleanup are synthetic; confirmation enqueues one dry run per completed preview and
-never writes to a provider.
+not delegated tokens, service instances, or circuit state. `SyncInbox` reads connected Inboxes
+read-only (see [Inbox sync](#inbox-sync)). Cleanup preview and confirmed cleanup are synthetic;
+confirmation enqueues one dry run per completed preview and never writes to a provider. Classify
+and Summarize run Copilot job handlers (see [Copilot job handlers](#copilot-job-handlers)).
 
 `JobRunner:MaxConcurrency` defaults to 1. Set it consistently across replicas; PostgreSQL
 enforces the cap across active leases and only lets the oldest unfinished job in each owner
@@ -119,7 +119,7 @@ The in-process signal only wakes the worker and owner-matched dashboard subscrib
 both can catch up by reading PostgreSQL.
 
 Handlers run in a new DI scope and should checkpoint completed steps along with their
-partial results. Future Copilot handlers can inject their `AIAgent` into that scope and
+partial results. Copilot handlers get an `AIAgent` from `IAgentFactory` in that scope and
 pass the job cancellation token to agent calls ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
 Check cancellation before each provider call. If recovery is safe,
 resume from the persisted checkpoint and use the stable `ExecutionId` plus step identity
@@ -140,8 +140,9 @@ Taylor OS never moves, flags, labels, or marks mail.
 
 All pages of a refresh are read first and applied in one transaction with the new cursor, so a
 failed or cancelled refresh keeps the last good snapshot and cursor and records only the
-failure. If the provider rejects a saved cursor, the job takes one new snapshot (Gmail keeps
-the 500 most recent Inbox messages) that replaces the old one only if it completes. Provider
+failure. If the provider rejects a saved cursor, or a backlog is too large to apply at once, the
+job takes one new snapshot (Outlook covers the last 30 days; Gmail keeps the 500 most recent Inbox
+messages) that replaces the old one only if it completes. Provider
 throttling and outages retry with the job backoff; a rejected grant shows Reconnect and pauses
 scheduled sync until the account is reconnected.
 
@@ -153,13 +154,62 @@ The Mail tab groups saved messages into **Needs you**, **Suggested cleanup**, an
 with search, mailbox, unread and sort controls. **Mark handled** and **Undo** change only Taylor
 OS state. Message text is untrusted provider data and is rendered as text.
 
-`ClassifyMessages` output is limited to the attention values `None`, `Reply`, `TakeAction`,
-`Verify`, `Read` and the suggestions `Keep`, `Archive`, `Delete`
-(`MessageClassificationContract`). The model sees numbered refs and display text, never provider
-IDs, and output with unknown refs or values is rejected. A classification is saved only if the
-message content has not changed since it was read. The Copilot-backed handler is wired through
-`IAgentFactory` ([#79](https://github.com/twsouthwick/taylor-os/issues/79)); until then the
-dashboard's classification job stays synthetic.
+**Classify with Copilot** queues `ClassifyMessages` for a synced mailbox. The
+[Copilot handler](#copilot-job-handlers) reads up to 20 unhandled messages from the local copy
+(unclassified first) through `InboxStore` and saves each category, cleanup suggestion and
+reason back to it. Each message ID it reads binds the mailbox and content version, so a result
+for content that changed meanwhile is dropped. Classification never reaches the provider.
+
+## Copilot job handlers
+
+Classify (`ClassifyMessages`) and summarize (`SummarizeMessages`) run only as `IJobHandler`
+implementations inside the durable job worker; Razor components only queue jobs. Handlers
+depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session types
+([#79](https://github.com/twsouthwick/taylor-os/issues/79), [#53](https://github.com/twsouthwick/taylor-os/issues/53)).
+
+- **One factory.** `CopilotAgentFactory` (`IAgentFactory`, registered by `AddTayOsCopilotJobs()`)
+  is the only code that touches the Copilot SDK. It creates agents with
+  `copilotClient.AsAIAgent(...)` from one `CopilotClient` in empty mode
+  (`CopilotClientMode.Empty`, no logged-in user). Each agent gets the owner's own GitHub token
+  from `IGitHubAuthorizationProvider`, the host-owned tool allowlist in `CopilotToolPolicy`
+  (currently empty: no shell, filesystem, MCP, GitHub CLI or provider-write tools), a deny-all
+  permission handler and pre-tool-use hook, and no session store, skills, config discovery,
+  embeddings retrieval or session telemetry. Each job creates one short-lived agent session
+  and passes the job's cancellation token. One `Copilot:RunTimeout` deadline (default two
+  minutes) covers authorization, runtime start-up, the mail read and the run, so a stalled step
+  can't keep the job's lease alive; a runtime that fails or is cancelled while starting is disposed.
+- **Authorization.** Per-user GitHub authorization isn't built yet
+  ([#56](https://github.com/twsouthwick/taylor-os/issues/56)). The default
+  `UnconfiguredGitHubAuthorizationProvider` throws before the Copilot runtime starts, so these jobs
+  end in **Reconnect** with "Connect GitHub with a Copilot-enabled account". There's no fallback
+  to dummy output, a service token, or ambient GitHub credentials.
+- **Mail input.** `IMailContentSource` reads the owner's messages. The web app uses the synced
+  Inbox copy (`InboxStore`); without that registration the default `UnconnectedMailContentSource`
+  ends jobs in Reconnect. Mail text
+  is untrusted: handlers send at most 20 messages with per-job ids (`m1`, `m2`, ...), the host of
+  the parsed sender address (empty when it doesn't parse; display names and comments are never
+  sent), and subject and body trimmed to 200 and 1,000 characters. Mail provider failures map to
+  Reconnect (`mailbox_reconnect`) or an automatic retry (`mailbox_throttled`, `mailbox_unavailable`).
+- **Validation.** Replies must be one JSON object. Classification must return exactly one
+  defined category (`reply`, `take_action`, `verify`, `read`, `none`) per sent id, and any
+  cleanup suggestion must be `keep`, `archive` or `delete` (a missing one means `keep`). Unknown
+  properties, ids or categories, missing or duplicate entries, an empty summary, more than five
+  highlights, or any tool call fail closed with `invalid_ai_output` or `ai_tool_blocked`, and
+  nothing is saved. Over-long text fields are trimmed.
+- **Failure mapping.** Missing or expired authorization or Copilot entitlement goes to
+  Reconnect; quota, policy blocks and oversized input fail with an actionable message; rate
+  limits, timeouts and an unavailable runtime retry as transient failures. Job cancellation
+  cancels the agent run. Messages and logs never include tokens, prompts or mail text.
+
+Package versions: `GitHub.Copilot.SDK` 1.0.34 and `Microsoft.Agents.AI.GitHub.Copilot` 1.28.0
+are pinned exactly, with Microsoft Agent Framework `Microsoft.Agents.AI` and
+`Microsoft.Agents.AI.Abstractions` 1.29.0. All are stable releases. The SDK's build step that downloads the native
+Copilot runtime is off by default (`CopilotSkipCliDownload`), so CI never fetches or calls
+Copilot. Build with `-p:CopilotSkipCliDownload=false` when validating a real runtime for #56.
+The deny-all permission handler uses `PermissionDecision`, which SDK 1.0.34 marks as an
+evaluation API (`GHCP001`); the suppression is scoped to that one line in `CopilotAgents.cs`.
+Exception mapping relies on the SDK's `session.error` categories and hasn't been validated
+against the live service yet; that happens with real test accounts in #56.
 
 ## Data Protection keys
 

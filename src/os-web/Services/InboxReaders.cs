@@ -71,8 +71,14 @@ internal static class InboxReaderHttp
 internal static class GraphInboxReader
 {
     internal const string Origin = "https://graph.microsoft.com/";
-    internal const string InitialUrl =
+    internal const string DeltaUrl =
         "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$select=subject,from,receivedDateTime,isRead,bodyPreview";
+
+    /// <summary>A snapshot covers this window so a large Inbox still finishes; the delta link then tracks later changes.</summary>
+    internal static readonly TimeSpan SnapshotWindow = TimeSpan.FromDays(30);
+
+    internal static string InitialUrl(DateTimeOffset now) =>
+        DeltaUrl + "&$filter=receivedDateTime+ge+" + (now - SnapshotWindow).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
     private const string FullPrefix = "full:";
     private const string DeltaPrefix = "delta:";
 
@@ -80,7 +86,7 @@ internal static class GraphInboxReader
     {
         var (url, full) = request.Cursor switch
         {
-            null => (InitialUrl, true),
+            null => (InitialUrl(DateTimeOffset.UtcNow), true),
             { } c when c.StartsWith(FullPrefix, StringComparison.Ordinal) => (c[FullPrefix.Length..], true),
             { } c when c.StartsWith(DeltaPrefix, StringComparison.Ordinal) => (c[DeltaPrefix.Length..], false),
             _ => throw new EmailProviderException(EmailProviderFailure.CursorExpired)

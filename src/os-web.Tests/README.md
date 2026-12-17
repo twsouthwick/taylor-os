@@ -45,13 +45,20 @@ Tests must not contact real providers or use real accounts.
 
 - **Copilot:** app code creates agents only through the owner-scoped `IAgentFactory`, which
   returns a Microsoft Agent Framework `AIAgent` ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
-  Tests use `Fakes/FakeAIAgent`, which returns scripted replies or exceptions, records its
-  input, and honors cancellation.
+  Tests use `Fakes/FakeAIAgent`, which returns scripted replies, `AgentResponse`s (for example a
+  tool call) or exceptions, records its input, and honors cancellation. `FakeMailContentSource`
+  reads owner-keyed synthetic mail from a `FakeEmailProvider` (the connected-account fake), can
+  simulate its connection failures, and records reads. `FakeAgentFactory` can stall agent
+  start-up. `CopilotJobHandlerTests` cover typed output, malformed output, tool-call attempts,
+  cancellation, start-up and run timeouts, sender minimization, failure mapping and cross-owner
+  access without starting the Copilot runtime.
 - **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
   `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
 - `AddTayOsAiProviders()` registers fail-closed defaults that throw
-  `AiProviderNotConfiguredException`. No Copilot or embedding provider SDK is referenced. Register
-  fakes, or a real provider later, before calling it; earlier registrations take precedence.
+  `AiProviderNotConfiguredException`. `AddTayOsCopilotJobs()` registers the Copilot-backed
+  `CopilotAgentFactory`, whose default GitHub authorization provider is unconfigured, so it throws
+  `GitHubAuthorizationRequiredException` before any runtime starts. Register fakes before calling
+  either; earlier registrations take precedence.
 - **Graph and Google:** `ConnectedAccountTests` inject `FakeEmailProvider` through the same keyed
   DI interface as the hosted providers. The fake seeds synthetic mailboxes and messages per owner
   and account, simulates connection failures, and records write attempts. `InboxSyncTests` use

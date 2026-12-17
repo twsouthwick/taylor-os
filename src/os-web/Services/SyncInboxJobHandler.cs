@@ -123,7 +123,10 @@ internal sealed class SyncInboxJobHandler(
             }
             request = request with { Cursor = changes.NextCursor };
         }
-        throw new EmailProviderException(EmailProviderFailure.Transient);
+
+        // Too many changes to apply at once: a saved cursor is replaced by a bounded snapshot instead of
+        // retrying the same backlog forever. A snapshot that is still too large can't be applied.
+        throw new EmailProviderException(full ? EmailProviderFailure.Transient : EmailProviderFailure.CursorExpired);
     }
 
     private async Task RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string message)

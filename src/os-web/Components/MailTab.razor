@@ -13,7 +13,7 @@
         <h3 id="inbox-heading">Inbox</h3>
         <span class="pill">@NeedsYouCount need you</span>
     </div>
-    <p>Taylor OS keeps a read-only copy of your connected Inboxes. Syncing, marking handled and undo never change your mail.</p>
+    <p>Taylor OS keeps a read-only copy of your connected Inboxes. Syncing, classifying, marking handled and undo never change your mail.</p>
 
     @if (!_inboxLoaded)
     {
@@ -40,9 +40,14 @@
                         <span class="sync-error">@mailbox.LastError
                             @(mailbox.LastSuccessAtUtc is null ? "" : " Showing the last successful sync.")</span>
                     }
-                    <button @onclick="() => SyncAsync(mailbox)" disabled="@(_syncing.Contains(mailbox.Alias) || IsSyncActive(mailbox.Alias))">
-                        @(IsSyncActive(mailbox.Alias) ? "Syncing…" : "Sync now")
-                    </button>
+                    <div class="mailbox-actions">
+                        <button @onclick="() => QueueInboxJobAsync(mailbox, JobKind.SyncInbox)" disabled="@(_syncing.Contains(mailbox.Alias) || IsActive(mailbox.Alias, JobKind.SyncInbox))">
+                            @(IsActive(mailbox.Alias, JobKind.SyncInbox) ? "Syncing…" : "Sync now")
+                        </button>
+                        <button @onclick="() => QueueInboxJobAsync(mailbox, JobKind.ClassifyMessages)" disabled="@(_syncing.Contains(mailbox.Alias) || IsActive(mailbox.Alias, JobKind.ClassifyMessages) || mailbox.LastSuccessAtUtc is null)">
+                            @(IsActive(mailbox.Alias, JobKind.ClassifyMessages) ? "Classifying…" : "Classify with Copilot")
+                        </button>
+                    </div>
                 </li>
             }
         </ul>
@@ -129,7 +134,7 @@
 
 <section class="tab-section">
     <div class="list-header">
-        <h3>Sample cleanup preview</h3>
+        <h3>Copilot and cleanup review</h3>
         <span class="pill">@Recommendations.Count suggestions</span>
     </div>
 
@@ -151,8 +156,9 @@
         }
     </ul>
 
-    <p>These jobs use synthetic data only. They do not read or change your mailbox.</p>
-    <button @onclick='() => QueueAsync(JobKind.ClassifyMessages, "Classify sample mail")' disabled="@(_mailbox is null || _submitting)">Classify sample mail</button>
+    <p>Classify and Summarize run through Copilot under your own GitHub authorization, send only trimmed message text, and never change your mailbox. Cleanup review still uses synthetic data only.</p>
+    <button @onclick='() => QueueAsync(JobKind.ClassifyMessages, "Sync and classify mail")' disabled="@(_mailbox is null || _submitting)">Sync and classify</button>
+    <button @onclick='() => QueueAsync(JobKind.SummarizeMessages, "Summarize mail")' disabled="@(_mailbox is null || _submitting)">Summarize</button>
     <button @onclick='() => QueueAsync(JobKind.BuildCleanupPreview, "Prepare cleanup review")' disabled="@(_mailbox is null || _submitting)">Prepare cleanup review</button>
     @if (CompletedPreview is { } preview)
     {
@@ -310,10 +316,10 @@
         return age > StaleAfter ? $"Last synced {text} (out of date)" : $"Synced {text}";
     }
 
-    private bool IsSyncActive(string alias) => WorkItems.Any(item => item.Kind == JobKind.SyncInbox
+    private bool IsActive(string alias, JobKind kind) => WorkItems.Any(item => item.Kind == kind
         && item.ConnectionAlias == alias && !item.IsTerminal);
 
-    private async Task SyncAsync(InboxMailboxView mailbox)
+    private async Task QueueInboxJobAsync(InboxMailboxView mailbox, JobKind kind)
     {
         if (!_syncing.Add(mailbox.Alias))
         {
@@ -323,18 +329,18 @@
         {
             var ownerId = await RequireCurrentOwnerAsync();
             var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                $"Sync {mailbox.DisplayName}", Kind: JobKind.SyncInbox, ConnectionAlias: mailbox.Alias));
+                $"{(kind == JobKind.SyncInbox ? "Sync" : "Classify")} {mailbox.DisplayName}", Kind: kind, ConnectionAlias: mailbox.Alias));
             _inboxMessage = $"{job.Title}: {job.StatusLabel}.";
         }
         catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
         {
-            Logger.LogWarning(exception, "Database unavailable while queueing Inbox sync.");
-            _inboxMessage = "Sync could not be confirmed. Check Workstreams before trying again.";
+            Logger.LogWarning(exception, "Database unavailable while queueing Inbox job {Kind}.", kind);
+            _inboxMessage = "The job could not be confirmed. Check Workstreams before trying again.";
         }
         catch (InvalidOperationException exception)
         {
-            Logger.LogWarning(exception, "Could not queue Inbox sync.");
-            _inboxMessage = "Could not start the sync. Check the account in Accounts.";
+            Logger.LogWarning(exception, "Could not queue Inbox job {Kind}.", kind);
+            _inboxMessage = "Could not start the job. Check the account in Accounts.";
         }
         finally
         {

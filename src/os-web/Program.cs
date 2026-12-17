@@ -32,11 +32,17 @@ builder.Services.AddScoped<SyncInboxJobHandler>();
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
 foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncCalendar,
-    JobKind.ClassifyMessages, JobKind.BuildCleanupPreview, JobKind.ApplyCleanupPlan })
+    JobKind.BuildCleanupPreview, JobKind.ApplyCleanupPlan })
 {
     // These handlers use only samples. Confirmed cleanup performs no provider writes.
     builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(kind, replaySafe: true));
 }
+// Classify and summarize run through AIAgent backed by the Copilot SDK (#79). They fail closed with a
+// "connect GitHub" Reconnect state until per-user GitHub authorization exists (#56). They read the
+// owner's synced Inbox copy and save classifications back to it, never to the provider.
+builder.Services.AddSingleton<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
+builder.Services.AddSingleton<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
+builder.Services.AddTayOsCopilotJobs();
 builder.Services.AddHostedService<JobWorker>();
 builder.Services.AddSingleton<InboxStore>();
 builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30))
@@ -47,8 +53,7 @@ builder.Services.AddOptions<InboxSyncOptions>()
     .ValidateOnStart();
 builder.Services.AddSingleton<InboxSyncScheduler>();
 builder.Services.AddHostedService(services => services.GetRequiredService<InboxSyncScheduler>());
-// Copilot and embeddings stay behind IAgentFactory and IEmbeddingGenerator; until a provider is
-// configured (#79) these fail closed instead of calling a real service.
+// Embeddings stay behind IEmbeddingGenerator and fail closed until a provider is configured.
 builder.Services.AddTayOsAiProviders();
 
 // App-wide backing database (selection, known accounts, prepared operations, and any future

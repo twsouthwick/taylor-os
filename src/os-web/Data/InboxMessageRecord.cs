@@ -1,3 +1,5 @@
+using TayOs.Services;
+
 namespace TayOs.Data;
 
 /// <summary>
@@ -20,8 +22,8 @@ internal sealed class InboxMessageRecord
 
     /// <summary>Changes whenever the classified content changes, so stale classifications are not saved.</summary>
     public int ContentVersion { get; set; }
-    public MessageAttention? Attention { get; set; }
-    public CleanupSuggestion? Suggestion { get; set; }
+    public MailCategory? Attention { get; set; }
+    public MailSuggestion? Suggestion { get; set; }
     public string? ClassificationRationale { get; set; }
     public DateTimeOffset? ClassifiedAtUtc { get; set; }
 }
@@ -40,9 +42,3 @@ internal sealed class InboxSyncState
     public string? LastError { get; set; }
     public int CursorResets { get; set; }
 }
-
-/// <summary>What the user must do about a message. Values mirror the Taylor OS canvas.</summary>
-public enum MessageAttention { None, Reply, TakeAction, Verify, Read }
-
-/// <summary>A suggestion only. Applying cleanup is a separate, approval-based story.</summary>
-public enum CleanupSuggestion { Keep, Archive, Delete }

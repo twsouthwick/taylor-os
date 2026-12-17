@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -31,12 +32,8 @@ public sealed class InboxSyncTests
 
         // Taylor OS state survives later syncs; a classification is cleared only when the content changes.
         Assert.True(await test.Inbox.SetHandledAsync(test.OwnerId, alias, "a", true, default));
-        var candidates = await test.Inbox.GetUnclassifiedAsync(test.OwnerId, alias, 10, default);
-        Assert.Equal(2, await test.Inbox.SaveClassificationsAsync(test.OwnerId, candidates,
-        [
-            new MessageClassification(candidates.Single(c => c.MessageId == "b").Ref, MessageAttention.Reply, CleanupSuggestion.Keep, "Asks a question."),
-            new MessageClassification(candidates.Single(c => c.MessageId == "c").Ref, MessageAttention.None, CleanupSuggestion.Archive, "Bulk mail.")
-        ], default));
+        await test.ClassifyAsync(test.OwnerId, alias, ("b", MailCategory.Reply, MailSuggestion.Keep), ("c", MailCategory.None, MailSuggestion.Archive));
+        Assert.Equal(MailCategory.Reply, (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Single(m => m.MessageId == "b").Attention);
 
         test.Provider.Deliver(mailbox, Message("d", "New request"), Message("b", "Lunch moved"));
         test.Provider.RemoveFromInbox(mailbox, "c");
@@ -124,11 +121,13 @@ public sealed class InboxSyncTests
         Assert.Null(await test.Inbox.GetCursorAsync(test.OwnerId, bobAlias, default));
         Assert.NotNull(await test.Inbox.GetCursorAsync(test.OtherOwnerId, bobAlias, default));
         Assert.False(await test.Inbox.SetHandledAsync(test.OwnerId, bobAlias, "bob-only", true, default));
-        Assert.Empty(await test.Inbox.GetUnclassifiedAsync(test.OwnerId, bobAlias, 10, default));
+        Assert.Empty(await test.Inbox.ReadMessagesAsync(test.OwnerId, bobAlias, 10, default));
+        Assert.Equal(["Alice's message"], (await test.Inbox.ReadMessagesAsync(test.OwnerId, null, 10, default)).Select(m => m.Subject));
 
-        var bobCandidates = await test.Inbox.GetUnclassifiedAsync(test.OtherOwnerId, bobAlias, 10, default);
-        Assert.Equal(0, await test.Inbox.SaveClassificationsAsync(test.OwnerId, bobCandidates,
-            bobCandidates.Select(c => new MessageClassification(c.Ref, MessageAttention.Reply, CleanupSuggestion.Keep, "x")).ToList(), default));
+        // Alice's scope can't save classifications for Bob's messages, even with their exact IDs.
+        var bobMessages = await test.Inbox.ReadMessagesAsync(test.OtherOwnerId, bobAlias, 10, default);
+        await test.Inbox.SaveAsync(test.OwnerId, null,
+            bobMessages.Select(m => new MailClassification(m.Id, m.Subject, MailCategory.Reply, "x", MailSuggestion.Delete)).ToList(), default);
         Assert.All((await test.Inbox.GetOverviewAsync(test.OtherOwnerId, default)).Messages, m =>
         {
             Assert.Null(m.Attention);
@@ -138,6 +137,41 @@ public sealed class InboxSyncTests
         // A job queued by one owner cannot target another owner's connection.
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(test.OwnerId,
             new TabWorkRequest("steal", "mail", "Sync", Kind: JobKind.SyncInbox, ConnectionAlias: bobAlias)));
+    }
+
+    [Fact]
+    public async Task CopilotClassificationReadsTheSyncedInboxAndSavesOnlyUnchangedContent()
+    {
+        await using var test = await InboxTest.CreateAsync();
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
+        test.Provider.Deliver(mailbox, Message("a", "Old note"), Message("b", "Contract to sign"), Message("c", "Sale today only"));
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.True(await test.Inbox.SetHandledAsync(test.OwnerId, alias, "a", true, default));
+
+        // Newest unhandled first: m1 is "c", m2 is "b". The handled message is never sent.
+        test.Agent = new FakeAIAgent("""
+            {"classifications":[{"id":"m1","category":"none","suggestion":"delete","reason":"Promotion."},
+            {"id":"m2","category":"take_action","suggestion":"keep","reason":"Needs a signature."}]}
+            """);
+        var item = await test.RunAsync(test.OwnerId, alias, JobKind.ClassifyMessages);
+
+        Assert.Equal(WorkItemStatus.Completed, item.Status);
+        var prompt = Assert.Single(Assert.Single(test.Agent.Runs)).Text;
+        Assert.DoesNotContain("Old note", prompt);
+        Assert.DoesNotContain(alias, prompt);
+        var messages = (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.ToDictionary(m => m.MessageId);
+        Assert.Equal((InboxGroup.NeedsYou, "Take action"), (messages["b"].Group, messages["b"].StatusLabel));
+        Assert.Equal((InboxGroup.SuggestedCleanup, MailSuggestion.Delete), (messages["c"].Group, messages["c"].Suggestion));
+        Assert.Null(messages["a"].Attention);
+
+        // A result for content that changed after it was read is not saved.
+        var read = await test.Inbox.ReadMessagesAsync(test.OwnerId, alias, 10, default);
+        test.Provider.Deliver(mailbox, Message("b", "Contract withdrawn"));
+        await test.SyncAsync(test.OwnerId, alias);
+        await test.Inbox.SaveAsync(test.OwnerId, alias, read.Where(m => m.Id.EndsWith(":b", StringComparison.Ordinal))
+            .Select(m => new MailClassification(m.Id, m.Subject, MailCategory.Reply, "Stale.")).ToList(), default);
+        Assert.Null((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Single(m => m.MessageId == "b").Attention);
+        Assert.Empty(test.Provider.AttemptedWrites);
     }
 
     [Fact]
@@ -223,6 +257,13 @@ public sealed class InboxSyncTests
             services.AddKeyedSingleton<IEmailProvider>("graph", Provider);
             services.AddScoped<SyncInboxJobHandler>();
             services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
+            services.AddSingleton<IAgentFactory>(_ => new FakeAgentFactory(Agent));
+            services.Configure<CopilotOptions>(options => options.RunTimeout = TimeSpan.FromSeconds(10));
+            services.AddSingleton<IMailContentSource>(provider => provider.GetRequiredService<InboxStore>());
+            services.AddSingleton<IMailClassificationStore>(provider => provider.GetRequiredService<InboxStore>());
+            services.AddScoped<MailAgentRunner>();
+            services.AddScoped<ClassifyMessagesJobHandler>();
+            services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, ClassifyMessagesJobHandler>(JobKind.ClassifyMessages, replaySafe: true));
             return services.BuildServiceProvider(validateScopes: true);
         }
 
@@ -235,10 +276,24 @@ public sealed class InboxSyncTests
             return (account.Id, Provider.Seed(ownerId, subject, $"{subject}@example.test"));
         }
 
-        public async Task<WorkItemProgress> SyncAsync(Guid ownerId, string alias)
+        public FakeAIAgent Agent { get; set; } = new();
+
+        public Task<WorkItemProgress> SyncAsync(Guid ownerId, string alias) => RunAsync(ownerId, alias, JobKind.SyncInbox);
+
+        public async Task ClassifyAsync(Guid ownerId, string alias, params (string Id, MailCategory Category, MailSuggestion Suggestion)[] results)
         {
-            var queued = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Sync Inbox",
-                Kind: JobKind.SyncInbox, ConnectionAlias: alias));
+            var read = await Inbox.ReadMessagesAsync(ownerId, alias, 50, default);
+            await Inbox.SaveAsync(ownerId, alias, results.Select(result =>
+            {
+                var message = read.Single(m => m.Id.EndsWith(":" + result.Id, StringComparison.Ordinal));
+                return new MailClassification(message.Id, message.Subject, result.Category, "Reason.", result.Suggestion);
+            }).ToList(), default);
+        }
+
+        public async Task<WorkItemProgress> RunAsync(Guid ownerId, string alias, JobKind kind)
+        {
+            var queued = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", kind.ToString(),
+                Kind: kind, ConnectionAlias: alias));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             while (true)
             {
