@@ -6,7 +6,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 
 | Path | What it is |
 |---|---|
-| `src/os-web` | The Blazor Server dashboard (`TayOs.dll`). |
+| `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. RSS, Graph, Redis/HybridCache, and Copilot/AIAgent providers and adapters live here. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core, not the dashboard or AppHost. |
 | `src/TayOs.Panes` | Shared Blazor pane composition and fakeable pane inputs. References Core only; the web host registers concrete panes and supplies production inputs. |
@@ -16,8 +16,8 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Panes.Mail` | The Mail pane (component, descriptor and scoped styles) as a Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in the host and `TayOs.Data`. The same build check as Accounts applies. |
 | `src/TayOs.Panes.News` | The News pane (component, descriptor and scoped styles) as a Razor Class Library. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The same build check as Accounts applies. |
 | `src/TayOs.Panes.Today` | The Today pane (component, descriptor, scoped styles and its `today.js` time-zone module) as a Razor Class Library. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. Outlook and Inbox sync, persistence and job execution stay in the host and `TayOs.Data`. The same build check as Accounts applies. |
-| `src/TayOs.AppHost` | Aspire AppHost. Composes the web app, PostgreSQL and the Redis cache for local development. |
-| `tests/os-web.Tests` | Dashboard, job handler and sign-in tests. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
+| `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia and passes resource references and connection settings to the host. |
+| `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Panes.Tests` | Database-free composition and rendering tests using synthetic pane descriptors and inputs. |
@@ -36,14 +36,13 @@ For installing and running Taylor OS, see [README.md](README.md).
 
 ## Dashboard panes
 
-The host registers panes in display order in `PaneViewExtensions`. `TayOs.Panes` supplies `AddPaneView<TPane>()`,
-the shared render context and pane input interfaces. The host adapts its stores and account settings to those
-interfaces and panes use Core's `IAgentOrchestratorService` to queue jobs. Keep owner IDs explicit in every operation.
+1. Put the component and descriptor in `src/TayOs.Panes.<Pane>` and its tests in `tests/TayOs.Panes.<Pane>.Tests`. Use `PaneComponent` for the shared `Context` and `PaneView<TComponent>` for the descriptor with its stable ID, title and icon. A pane project may reference only Core and `TayOs.Panes`; use shared input interfaces rather than importing another pane, the host or Data.
+2. Reference the RCL from `src/os-web/os-web.csproj` and register `.AddPaneView<TPane>()` in [`PaneViewExtensions`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order is tab order: Today, Overview, Mail, News, Workstreams, Accounts. No route or `Home.razor` changes are needed.
+3. Implement production input adapters in the host and register them in [`PaneInputs.cs`](src/os-web/Components/Panes/PaneInputs.cs). Keep owner IDs explicit, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`. For a new RCL, also add the project to `taylor-os.slnx`, the production `Dockerfile` and the container workflow's path filter.
 
 The shared library has no Razor assets. Pane libraries such as `TayOs.Panes.Overview`, `TayOs.Panes.Accounts`, `TayOs.Panes.Mail`, `TayOs.Panes.News` and `TayOs.Panes.Today` ship their scoped CSS as static
 web assets, which the host's `TayOs.styles.css` bundle imports from `_content/`. The host still serves
-`TayOs.styles.css` (including the shell and remaining pane styles), and `theme.js` and `themes.css` at their existing URLs. The Today pane's `today.js` module is an RCL static web asset served at `_content/TayOs.Panes.Today/today.js`. The EF
-model check still uses `TayOs.Data` for both its project and startup project.
+`TayOs.styles.css` (including the dashboard shell styles), and [`App.razor`](src/os-web/Components/App.razor) loads it alongside the host's `theme.js` and `themes.css`. The Today pane's `today.js` module is an RCL static web asset served at `_content/TayOs.Panes.Today/today.js`.
 
 ## Dashboard themes
 
@@ -108,12 +107,18 @@ Other dimensions are supported with exact nearest-neighbor search.
 ## Build and test
 
 ```bash
-dotnet build taylor-os.slnx --nologo
+dotnet build taylor-os.slnx -c Release -p:TreatWarningsAsErrors=true
+dotnet test taylor-os.slnx --filter 'Category!=Integration'
+dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~PaneViewRegistrationTests'
+dotnet test tests/TayOs.Panes.Today.Tests/TayOs.Panes.Today.Tests.csproj
 dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
-dotnet test taylor-os.slnx
+dotnet test taylor-os.slnx --filter 'Database=Postgres'
+dotnet publish src/os-web/os-web.csproj -c Release -p:UseAppHost=false
 npm test
 npm run typecheck
 ```
+
+In the web publish output, check `wwwroot/TayOs.styles.css` and its `_content/` RCL imports, `wwwroot/theme.js`, `wwwroot/themes.css`, and `wwwroot/_content/TayOs.Panes.Today/today.js`. The Container workflow builds the production image on dashboard pull requests without publishing it.
 
 With any container runtime Aspire supports and a trusted developer certificate
 (`dotnet dev-certs https --trust`), the web tests start the AppHost's disposable PostgreSQL,

@@ -1,7 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Shared dashboard contracts. Keep this project free of EF Core, ASP.NET Core/Blazor, provider SDKs
-       and host configuration; tests/TayOs.Core.Tests enforces this. -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -15,5 +13,13 @@
     <InternalsVisibleTo Include="TayOs" />
     <InternalsVisibleTo Include="TayOs.Data" />
   </ItemGroup>
+
+  <Target Name="CheckCoreReferences" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <_DisallowedCoreFramework Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />
+    </ItemGroup>
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != '' Or '@(Reference)' != '' Or '@(_DisallowedCoreFramework)' != ''"
+           Text="TayOs.Core may reference only the .NET base framework, not other projects, packages or assemblies." />
+  </Target>
 
 </Project>

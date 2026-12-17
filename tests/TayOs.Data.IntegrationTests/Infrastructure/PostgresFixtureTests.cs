@@ -2,7 +2,9 @@ using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
-namespace TayOs.Tests.Infrastructure;
+using TayOs.Tests.Infrastructure;
+
+namespace TayOs.Data.IntegrationTests;
 
 [Collection(AppHostCollection.Name)]
 [Trait("Category", "Integration")]

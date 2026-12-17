@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -12,6 +13,23 @@ public sealed class GraphCalendarProviderTests
 {
     private const string ClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
     private static readonly DateTimeOffset Start = new(2026, 3, 9, 0, 0, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData("accepted", "declined", true)]
+    [InlineData("declined", "accepted", false)]
+    [InlineData("notResponded", "declined", true)]
+    public void GraphUsesTheCalendarsResponseNotAnotherAttendees(string own, string other, bool blocksTime)
+    {
+        using var doc = JsonDocument.Parse($$$"""
+            {"id":"event","iCalUId":"meeting","subject":"Meeting","isAllDay":false,"isCancelled":false,"showAs":"busy",
+            "start":{"dateTime":"2026-03-09T10:00:00.0000000","timeZone":"UTC"},
+            "end":{"dateTime":"2026-03-09T11:00:00.0000000","timeZone":"UTC"},
+            "responseStatus":{"response":"{{{own}}}"},"attendees":[{"status":{"response":"{{{other}}}"}}]}
+            """);
+        var entry = GraphCalendarProvider.ParseEvent(doc.RootElement);
+        Assert.Equal(blocksTime, entry.BlocksTime);
+        Assert.Equal(Start.AddHours(10), entry.Start);
+    }
 
     [Theory]
     [InlineData("08:00:00", "07:00:00")]

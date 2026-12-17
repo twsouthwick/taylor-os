@@ -1,4 +1,4 @@
-# Web tests
+# Dashboard and library tests
 
 The suite is unit-first: most behavior is covered by fast tests that need no container runtime,
 database, Aspire, network or credentials, and a small, explicitly marked set runs against
@@ -8,11 +8,13 @@ PostgreSQL or the Aspire AppHost.
 
 | Project | Contents | Needs |
 |---|---|---|
-| `os-web.Tests` | Dashboard, pane, provider, scheduler, job-handler and sign-in tests. New database-free tests go under `Unit/`. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
+| `os-web.Tests` | Host DI and tab order, dashboard shell and sign-in, startup migrations, host-owned providers, adapters, and durable job wiring. Pane-to-host tests here exercise production inputs or jobs, not isolated component behavior. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
 | `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads, Data Protection registration, and the key repository against an offline Npgsql context. | Nothing. |
-| `TayOs.Data.IntegrationTests` | PostgreSQL cases that exercise only persistence: migrations, owner isolation, concurrency, queues and persisted keys. Every test is `[PostgresFact]` or `[PostgresTheory]`. | Aspire and a container runtime. |
+| `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
-| `TayOs.Core.Tests`, `TayOs.Panes.Tests`, `TayOs.Panes.Overview.Tests`, `TayOs.Panes.Workstreams.Tests`, `TayOs.Panes.Accounts.Tests`, `TayOs.Panes.Mail.Tests`, `TayOs.Panes.News.Tests`, `TayOs.Panes.Today.Tests` | Contract and component tests for the shared libraries and panes. | Nothing. |
+| `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
+| `TayOs.Panes.Tests` | Shared pane composition and identity. | Nothing. |
+| `TayOs.Panes.<Pane>.Tests` | Component tests for the matching Overview, Workstreams, Accounts, Mail, News or Today RCL, using fake pane inputs. | Nothing. |
 
 ## Conventions
 
@@ -53,12 +55,17 @@ Run the unit tests without a container runtime, credentials or a local database:
 
 ```powershell
 dotnet test taylor-os.slnx --filter 'Category!=Integration'
+dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~PaneViewRegistrationTests'
+dotnet test tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj
+dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
+dotnet test tests/TayOs.Panes.News.Tests/TayOs.Panes.News.Tests.csproj
 ```
 
 ## Aspire end-to-end set
 
 A few integration tests exercise the real runtime topology end to end through the AppHost. Keep
-this set small and add scenarios here rather than broadening unit tests to need Aspire:
+full-host coverage limited to startup and wiring; tests that need real SQL but not the full web
+runtime use the shared PostgreSQL fixture:
 
 - **OIDC sign-in and app startup with migrations:** [`AutheliaSignInTests`](AutheliaSignInTests.cs)
   starts the web app, a disposable PostgreSQL database that the app migrates on startup, and

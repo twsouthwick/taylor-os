@@ -1,5 +1,11 @@
 # Web database migrations
 
+[`TayOs.Data`](../../TayOs.Data) owns the EF model, migrations, owner-scoped stores, durable queue and
+protected persistence. `os-web` composes those services, runs startup migrations before serving
+requests, and activates the job worker and schedulers. Provider implementations (including shared
+Redis/HybridCache, RSS and Graph) stay in the host; `TayOs.AppHost` supplies resources and connection
+references. Neither the pane libraries nor Core should reference Data.
+
 The web app applies EF Core migrations from `src/TayOs.Data/Persistence/Migrations` at
 startup under a PostgreSQL advisory lock that also
 covers baseline inspection and reset, serializing concurrent startups. Runtime database
@@ -284,8 +290,8 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   cancels the agent run. Messages and logs never include tokens, prompts or mail text.
 
 Package versions: `GitHub.Copilot.SDK` 1.0.34 and `Microsoft.Agents.AI.GitHub.Copilot` 1.28.0
-are pinned exactly, with Microsoft Agent Framework `Microsoft.Agents.AI` and
-`Microsoft.Agents.AI.Abstractions` 1.29.0. All are stable releases. The SDK's build step that downloads the native
+are pinned exactly, with Microsoft Agent Framework `Microsoft.Agents.AI` 1.29.0 and its
+transitive `Microsoft.Agents.AI.Abstractions` dependency. The SDK's build step that downloads the native
 Copilot runtime is off by default (`CopilotSkipCliDownload`), so CI never fetches or calls
 Copilot. Build with `-p:CopilotSkipCliDownload=false` when validating a real runtime for #56.
 The deny-all permission handler uses `PermissionDecision`, which SDK 1.0.34 marks as an
@@ -388,3 +394,8 @@ cannot read the protected format.
 The [persistence integration tests](../../../tests/os-web.Tests/README.md) exercise fresh and legacy
 migrations, restart, cross-owner access, retention and deletion using synthetic data on
 disposable loopback PostgreSQL with pgvector.
+
+From the repository root, run `dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj` for
+database-free persistence tests. Run `dotnet test taylor-os.slnx --filter 'Database=Postgres'`
+to include both the Data integration project and the host's PostgreSQL wiring tests; they use
+the shared `tests/TayOs.Testing.AppHost` fixture, not a configured database.

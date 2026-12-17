@@ -90,6 +90,7 @@ public sealed class NewsTabTests
         await tab.InvokeAsync(() => tab.Find("input[type=url]").Change("https://feeds.example/new.xml"));
         await tab.InvokeAsync(() => tab.Find("form").Submit());
         Assert.Equal((OwnerId, "https://feeds.example/new.xml"), Assert.Single(store.Added));
+        Assert.Equal([OwnerId, OwnerId], store.Listed);
         Assert.Equal("Feed added.", tab.Find("[role=status]").TextContent);
         Assert.Contains("New feed", tab.Markup);
 
@@ -233,6 +234,7 @@ public sealed class NewsTabTests
     private sealed class FakeSubscriptions(List<NewsSubscriptionView> feeds, List<NewsDigestEntry> digest) : INewsSubscriptionStore
     {
         public List<Guid> Owners { get; } = [];
+        public List<Guid> Listed { get; } = [];
         public List<(Guid, string)> Added { get; } = [];
         public List<Guid> Previewed { get; } = [];
         public List<(Guid, NewsImportPreview)> Confirmed { get; } = [];
@@ -246,6 +248,7 @@ public sealed class NewsTabTests
         public Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default)
         {
             Owners.Add(owner);
+            Listed.Add(owner);
             return ListFailure is null ? Task.FromResult(feeds.ToList()) : Task.FromException<List<NewsSubscriptionView>>(ListFailure);
         }
 

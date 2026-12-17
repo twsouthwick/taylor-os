@@ -10,15 +10,16 @@
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
   </ItemGroup>
-  <Target Name="CheckOverviewPaneProjectReferences" BeforeTargets="ResolveProjectReferences">
+  <Target Name="CheckOverviewPaneProjectReferences" BeforeTargets="PrepareForBuild">
     <ItemGroup>
       <_AllowedPaneProject Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))" />
       <_AllowedPaneProject Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Panes', 'TayOs.Panes.csproj'))" />
       <_DisallowedPaneProject Include="@(ProjectReference->'%(FullPath)')" Exclude="@(_AllowedPaneProject)" />
+      <_DisallowedPaneFramework Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App;Microsoft.AspNetCore.App" />
     </ItemGroup>
     <Error Condition="'@(_DisallowedPaneProject)' != ''"
            Text="TayOs.Panes.Overview may only reference the TayOs.Core and TayOs.Panes projects: @(_DisallowedPaneProject)" />
-    <Error Condition="'@(PackageReference)' != ''"
+    <Error Condition="'@(PackageReference)' != '' Or '@(Reference)' != '' Or '@(_DisallowedPaneFramework)' != ''"
            Text="TayOs.Panes.Overview must use only Core, TayOs.Panes and the ASP.NET Core shared framework." />
   </Target>
 </Project>

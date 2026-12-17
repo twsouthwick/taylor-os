@@ -3,9 +3,8 @@ using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Data.Tests;
 
-// Core-owned contracts are covered in tests/TayOs.Core.Tests; JobResult stays in the web app.
 [Trait("Category", "Unit")]
 public sealed class JobResultContractTests
 {

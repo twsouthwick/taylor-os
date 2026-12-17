@@ -1,15 +1,10 @@
 using System.Reflection;
-using System.Security.Claims;
-using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
-using TayOs.Components;
-using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.News;
@@ -24,41 +19,6 @@ namespace TayOs.Tests.Unit;
 [Trait("Category", "Unit")]
 public sealed class PersistenceBoundaryTests
 {
-    [Fact]
-    public async Task NewsTabAddsAndReloadsForTheSignedInOwnerWithoutADatabase()
-    {
-        await using var context = new BunitContext();
-        var owner = Guid.NewGuid();
-        const string url = "https://feeds.example.test/news";
-        var store = Substitute.For<INewsSubscriptionStore>();
-        var saved = new NewsSubscriptionView(Guid.NewGuid(), url, "Test feed", null, null, false, null, null, 1);
-        var feeds = new List<NewsSubscriptionView>();
-        store.ListAsync(owner, Arg.Any<CancellationToken>()).Returns(_ => feeds.ToList());
-        store.ReadDigestAsync(owner, Arg.Any<CancellationToken>()).Returns(new List<NewsDigestEntry>());
-        store.AddAsync(owner, url, Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            feeds.Add(saved);
-            return true;
-        });
-        context.Services.AddSingleton(store);
-        context.Services.AddSingleton(Substitute.For<IPaneFailures>());
-        context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
-        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-
-        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
-        tab.WaitForAssertion(() => Assert.False(tab.Find("input[type=url]").HasAttribute("disabled")));
-        tab.Find("input[type=url]").Change(url);
-        tab.Find("form").Submit();
-
-        tab.WaitForAssertion(() =>
-        {
-            Assert.Contains("Feed added.", tab.Markup);
-            Assert.Contains("Test feed", tab.Markup);
-        });
-        await store.Received(1).AddAsync(owner, url, Arg.Any<CancellationToken>());
-        await store.Received(2).ListAsync(owner, Arg.Any<CancellationToken>());
-    }
-
     [Fact]
     public async Task InboxSchedulerQueuesEachDueMailboxForItsOwnerWithoutADatabase()
     {
