@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -130,7 +131,8 @@ internal sealed class EndpointEmbeddingGenerator(HttpClient http, EmbeddingSetti
 internal sealed class EmbedMessagesJobHandler(
     OwnerScopedDbContextFactory contexts,
     IEmbeddingGenerator<string, Embedding<float>> generator,
-    EmbeddingSettings settings) : IJobHandler<DashboardJobPayload>
+    EmbeddingSettings settings,
+    ProtectedCache cache) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
@@ -164,7 +166,10 @@ internal sealed class EmbedMessagesJobHandler(
                 continue;
             }
             var generated = await GenerateAsync(pending.Select(m =>
-                $"Sender: {InboxReaderHttp.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxReaderHttp.Clean(m.Preview ?? "", 240)}"), ct);
+            {
+                var preview = InboxStore.ReadPreview(cache, execution.OwnerId, alias, m.ProviderMessageId, m.Preview);
+                return $"Sender: {InboxReaderHttp.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxReaderHttp.Clean(preview, 240)}";
+            }), ct);
             if (generated.Count != pending.Length)
             {
                 throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");

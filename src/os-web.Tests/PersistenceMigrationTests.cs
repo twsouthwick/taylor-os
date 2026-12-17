@@ -1,15 +1,19 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -81,7 +85,9 @@ public sealed class PersistenceMigrationTests
             await ownerContext.SaveChangesAsync();
         }
 
-        selectionStore.Load(ownerA);
+        Assert.Contains("\"status\":\"expired\"",
+            await operationService.ConfirmReviewAsync(ownerA, "expired-operation", "same-alias", dryRun: false));
+        await new DatabaseRetention(dbFactory, TimeProvider.System, NullLogger<DatabaseRetention>.Instance).PruneAsync(default);
         await using (var ownerContext = await scopedFactory.CreateDbContextAsync(ownerA))
         {
             Assert.DoesNotContain(await ownerContext.PreparedMailboxOperations.ToListAsync(),
@@ -309,10 +315,70 @@ public sealed class PersistenceMigrationTests
 
     [Fact]
     [Trait("Category", "Integration")]
-    public async Task DataProtectionPersistsOnlyWrappedKeysAndDecryptsAcrossInstances()
+    public async Task UpgradeSealsExistingPayloadsAndRestoresOwnerStateAcrossInstances()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory();
+        await using (var before = dbFactory.CreateDbContext())
+        {
+            await before.GetService<IMigrator>().MigrateAsync("20261217155454_AddMessageEmbeddings");
+        }
+
+        const string issuer = "https://identity.example.test";
+        const string alias = "personal";
+        const string messageId = "synthetic-message";
+        const string preview = "legacy: synthetic snippet";
+        const string rationale = "synthetic classification rationale";
+        const string cursor = "synthetic-provider-cursor";
+        const string summary = "synthetic job summary";
+        var users = new AppUserStore(dbFactory);
+        var alice = await users.ResolveAsync(issuer, "alice", null, default);
+        var bob = await users.ResolveAsync(issuer, "bob", null, default);
+        var contexts = new OwnerScopedDbContextFactory(dbFactory);
+        var time = DateTimeOffset.UtcNow;
+        var selections = new MailboxSelectionStore(contexts);
+        selections.Save(alice, new MailboxSelectionState { SelectedAlias = alias, Provider = "personal", UpdatedAtUtc = time });
+        selections.Save(alice, new MailboxSelectionState { SelectedAlias = "workiq", Provider = "workiq", UpdatedAtUtc = time });
+        selections.Save(alice, new MailboxSelectionState { SelectedAlias = alias, Provider = "personal", UpdatedAtUtc = time });
+        selections.Save(bob, new MailboxSelectionState { SelectedAlias = "workiq", Provider = "workiq", UpdatedAtUtc = time });
+        using var prepared = JsonDocument.Parse(new MailboxOperationService(contexts).PrepareReview(alice, alias, "Inbox", 0));
+        var operation = prepared.RootElement.GetProperty("operationId").GetString()!;
+        var jobId = Guid.NewGuid();
+        await using (var before = contexts.CreateDbContext(alice))
+        {
+            before.InboxMessages.Add(new InboxMessageRecord
+            {
+                OwnerId = alice, MailboxAlias = alias, ProviderMessageId = messageId,
+                Sender = "sender@example.test", Subject = "Synthetic mail", Preview = preview, ReceivedAtUtc = time,
+                FirstSeenAtUtc = time, UpdatedAtUtc = time, Attention = MailCategory.Reply,
+                Suggestion = MailSuggestion.Keep, ClassificationRationale = rationale, ClassifiedAtUtc = time
+            });
+            before.InboxSyncStates.Add(new InboxSyncState
+            {
+                OwnerId = alice, MailboxAlias = alias, Cursor = cursor,
+                Status = InboxSyncStatus.Succeeded, LastSuccessAtUtc = time, LastAttemptAtUtc = time
+            });
+            before.Jobs.Add(new Job
+            {
+                Id = jobId, ExecutionId = jobId, OwnerId = alice, Lane = alias, ConnectionAlias = alias,
+                Kind = JobKind.SummarizeMessages, IdempotencyKey = "synthetic:summary", Status = WorkItemStatus.Completed,
+                Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Summarize", null)),
+                Result = JsonSerializer.Serialize(new JobResult([new("synthetic", "Summary", summary, null, "mail")], [], 1, 0)),
+                CreatedAt = time, UpdatedAt = time, AvailableAt = time, CompletedAt = time
+            });
+            await before.SaveChangesAsync();
+            // More than one keyset page, with IDs whose order differs between the database locale and collation "C".
+            await before.Database.ExecuteSqlAsync($"""
+                INSERT INTO inbox_messages ("OwnerId", "MailboxAlias", "ProviderMessageId", "Sender", "Subject", "Preview",
+                    "ReceivedAtUtc", "FirstSeenAtUtc", "UpdatedAtUtc", "IsRead", "ContentVersion")
+                SELECT {alice}, {alias}, CASE WHEN n % 2 = 0 THEN 'B-' ELSE 'a-' END || n, 'sender@example.test', 'Bulk',
+                    'bulk preview ' || n, {time}, {time}, {time}, false, 1
+                FROM generate_series(1, 300) AS n
+                """);
+        }
+
+        var missingKey = await Assert.ThrowsAsync<InvalidOperationException>(() => MigrateAsync(dbFactory));
+        Assert.Contains("Data Protection key ring", missingKey.Message);
 
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=Taylor OS synthetic test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -329,22 +395,63 @@ public sealed class PersistenceMigrationTests
                 ["DataProtection:CertificatePassword"] = password
             }).Build();
 
-            const string purpose = "synthetic-test-purpose";
-            const string payload = "synthetic protected payload";
-            string ciphertext;
             using (var first = CreateDataProtectionProvider(dbFactory, configuration))
             {
-                ciphertext = first.GetRequiredService<IDataProtectionProvider>().CreateProtector(purpose).Protect(payload);
+                await using var migrating = dbFactory.CreateDbContext();
+                await EnsureCreatedDatabaseUpgrader.MigrateAsync(migrating, NullLogger.Instance,
+                    managedProtection: first.GetRequiredService<IDataProtectionProvider>());
             }
 
-            await using var db = dbFactory.CreateDbContext();
+            await using var db = contexts.CreateDbContext(alice);
             var key = XElement.Parse((await db.DataProtectionKeys.SingleAsync()).Xml);
             Assert.Contains(key.Descendants(), element => element.Name.LocalName == "encryptedSecret");
             Assert.DoesNotContain(key.Descendants(), element => element.Name.LocalName == "masterKey");
 
-            using var second = CreateDataProtectionProvider(testDatabase.CreateContextFactory(), configuration);
-            var protector = second.GetRequiredService<IDataProtectionProvider>().CreateProtector(purpose);
-            Assert.Equal(payload, protector.Unprotect(ciphertext));
+            var storedMessage = await db.InboxMessages.SingleAsync(m => m.ProviderMessageId == messageId);
+            Assert.DoesNotContain(preview, storedMessage.Preview);
+            Assert.DoesNotContain(rationale, storedMessage.ClassificationRationale);
+            Assert.DoesNotContain(cursor, (await db.InboxSyncStates.SingleAsync()).Cursor);
+            Assert.DoesNotContain(summary, (await db.Jobs.SingleAsync()).Result);
+            Assert.False(await db.InboxMessages.AnyAsync(m => m.Preview!.StartsWith("legacy:")));
+            Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM pending_payload_backfills").SingleAsync());
+
+            var restartedFactory = testDatabase.CreateContextFactory();
+            var restartedContexts = new OwnerScopedDbContextFactory(restartedFactory);
+            using var second = CreateDataProtectionProvider(restartedFactory, configuration);
+            // A completed backfill is never rescanned, so this deliberately prefixed value is left as written.
+            await db.Database.ExecuteSqlAsync($"""UPDATE inbox_messages SET "Preview" = 'legacy:sentinel' WHERE "ProviderMessageId" = 'a-1'""");
+            await MigrateAsync(restartedFactory);
+            Assert.Equal("legacy:sentinel", (await db.InboxMessages.AsNoTracking().SingleAsync(m => m.ProviderMessageId == "a-1")).Preview);
+            var cache = second.GetRequiredService<ProtectedCache>();
+            Assert.Throws<CryptographicException>(() => cache.ForMailbox(bob, alias, "preview", messageId).Unprotect(storedMessage.Preview!));
+            Assert.Throws<CryptographicException>(() => cache.ForMailbox(alice, alias, "preview", "different-message").Unprotect(storedMessage.Preview!));
+
+            var signedInAgain = await new AppUserStore(restartedFactory).ResolveAsync(issuer, "alice", "new@example.test", default);
+            var restoredSelection = new MailboxSelectionStore(restartedContexts);
+            Assert.Equal((alias, "personal"), (restoredSelection.Load(signedInAgain).SelectedAlias, restoredSelection.Load(signedInAgain).Provider));
+            Assert.Equal("workiq", restoredSelection.Load(bob).SelectedAlias);
+
+            var inbox = new InboxStore(restartedContexts, TimeProvider.System, cache);
+            Assert.Equal(cursor, await inbox.GetCursorAsync(signedInAgain, alias, default));
+            var bodies = (await inbox.ReadMessagesAsync(signedInAgain, alias, 500, default)).ToDictionary(m => m.Id.Split(':', 3)[2], m => m.Body);
+            Assert.Equal(preview, bodies[messageId]);
+            Assert.Equal("bulk preview 299", bodies["a-299"]);
+            Assert.Equal("bulk preview 300", bodies["B-300"]);
+            Assert.Equal("", bodies["a-1"]);
+            Assert.Equal(299, bodies.Count(b => b.Value.StartsWith("bulk preview ", StringComparison.Ordinal)));
+            var saved = Assert.Single((await inbox.GetOverviewAsync(signedInAgain, default)).Messages, m => m.MessageId == messageId);
+            Assert.Equal((MailCategory.Reply, MailSuggestion.Keep, rationale), (saved.Attention, saved.Suggestion, saved.Rationale));
+            Assert.Empty((await inbox.GetOverviewAsync(bob, default)).Messages);
+            Assert.Null(await inbox.GetCursorAsync(bob, alias, default));
+            var queue = new PostgresJobQueue(restartedFactory, restartedContexts, Options.Create(new JobRunnerOptions()), new JobSignals(), cache);
+            var jobs = new PostgresAgentOrchestrator(queue, restartedContexts, []);
+            Assert.Equal(summary, Assert.Single((await jobs.GetByIdAsync(signedInAgain, jobId.ToString()))!.Summaries).Value);
+            Assert.Null(await jobs.GetByIdAsync(bob, jobId.ToString()));
+
+            var operations = new MailboxOperationService(restartedContexts);
+            Assert.Contains("\"status\":\"not-found\"", await operations.ConfirmReviewAsync(bob, operation, alias, false));
+            Assert.Contains("\"status\":\"confirmed\"", await operations.ConfirmReviewAsync(signedInAgain, operation, alias, false));
+            Assert.Contains("\"status\":\"not-found\"", await operations.ConfirmReviewAsync(signedInAgain, operation, alias, false));
         }
         finally
         {
@@ -354,12 +461,81 @@ public sealed class PersistenceMigrationTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
+    public async Task RetentionRemovesExpiredApprovalsAndOldTerminalJobsWithoutDeletingActiveWork()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var contexts = new OwnerScopedDbContextFactory(factory);
+        var now = new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero);
+        var old = now - TimeSpan.FromDays(30);
+        var owners = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        foreach (var owner in owners)
+        {
+            await AddOwnerAndStateAsync(contexts, owner, "personal", "approval", "synthetic");
+            await using var db = contexts.CreateDbContext(owner);
+            var approval = await db.PreparedMailboxOperations.SingleAsync();
+            approval.ExpiresAtUtc = now;
+            db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord
+            {
+                OwnerId = owner, MailboxAlias = "personal", OperationId = "current", Folder = "Inbox",
+                Type = MailboxOperationType.Review, Summary = "Synthetic", ExpiresAtUtc = now.AddMinutes(1), CreatedAtUtc = now
+            });
+            foreach (var (name, status, completedAt) in new (string, WorkItemStatus, DateTimeOffset?)[]
+            {
+                ("expired", WorkItemStatus.Completed, old),
+                ("recent", WorkItemStatus.Failed, old.AddMinutes(1)),
+                ("running", WorkItemStatus.Running, null),
+                ("queued", WorkItemStatus.Queued, null)
+            })
+            {
+                var id = Guid.NewGuid();
+                db.Jobs.Add(new Job
+                {
+                    Id = id, ExecutionId = id, OwnerId = owner, Lane = "", IdempotencyKey = name,
+                    Payload = "{}", Status = status, CreatedAt = old, UpdatedAt = old, AvailableAt = old, CompletedAt = completedAt
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var retention = new DatabaseRetention(factory, new FixedClock(now), NullLogger<DatabaseRetention>.Instance);
+        await retention.PruneAsync(default);
+        await retention.PruneAsync(default);
+        foreach (var owner in owners)
+        {
+            await using var db = contexts.CreateDbContext(owner);
+            Assert.Equal("current", (await db.PreparedMailboxOperations.SingleAsync()).OperationId);
+            Assert.Equal(new[] { "queued", "recent", "running" }, await db.Jobs.OrderBy(j => j.IdempotencyKey)
+                .Select(j => j.IdempotencyKey).ToArrayAsync());
+            Assert.True((await db.MailboxAccounts.SingleAsync()).IsSelected);
+        }
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
     public void DataProtectionRequiresCertificateOutsideDevelopment()
     {
         var configuration = new ConfigurationBuilder().Build();
         var exception = Assert.Throws<InvalidOperationException>(() =>
             new ServiceCollection().AddPostgresDataProtection(configuration, isDevelopment: false));
         Assert.Contains("DataProtection:CertificatePath", exception.Message);
+    }
+
+    [Fact]
+    public void DevelopmentWithoutCertificateKeepsKeysAcrossRestartsOutsidePostgres()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddPostgresDataProtection(new ConfigurationBuilder().Build(), isDevelopment: true);
+        using var provider = services.BuildServiceProvider();
+        // Resolving the provider does not create or read keys, so this leaves the per-user key ring untouched.
+        Assert.IsNotType<EphemeralDataProtectionProvider>(provider.GetRequiredService<IDataProtectionProvider>());
+        Assert.Null(provider.GetService<IXmlRepository>());
     }
 
     private static ServiceProvider CreateDataProtectionProvider(

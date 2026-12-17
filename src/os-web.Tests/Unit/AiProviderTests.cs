@@ -59,6 +59,7 @@ public sealed class AiProviderTests
             var services = new ServiceCollection();
             services.AddDbContextFactory<TayOsDbContext>(options => options.UseNpgsql(o => o.UseVector()));
             services.AddSingleton<OwnerScopedDbContextFactory>();
+            services.AddPostgresDataProtection(configuration, isDevelopment: true);
             var diagnostic = services.AddTayOsEmbeddings(configuration);
             return (services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }), diagnostic);
         }
