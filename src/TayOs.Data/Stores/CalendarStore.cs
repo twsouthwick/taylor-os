@@ -7,7 +7,16 @@ namespace TayOs.Services;
 
 internal enum CalendarWriteResult { Saved, LeaseLost, ConnectionChanged, GrantChanged }
 
+internal interface ICalendarSyncStore
+{
+    Task<CalendarWriteResult> SaveSnapshotAsync(JobLease lease, MailboxGrant original,
+        CalendarSnapshot snapshot, CancellationToken ct);
+    Task<CalendarWriteResult> SaveRefreshedGrantAsync(JobLease lease, MailboxGrant original,
+        DelegatedTokens tokens, CancellationToken ct);
+}
+
 internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection, TimeProvider clock)
+    : ICalendarSyncStore
 {
     public async Task<CalendarAccount[]> ReadAsync(Guid ownerId, CancellationToken ct)
     {
