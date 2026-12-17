@@ -15,6 +15,7 @@ namespace TayOs.Tests;
 public sealed class MailTabTests
 {
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task QueueResultIsDroppedWhenTheMailboxChangedWhileItWasPending()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

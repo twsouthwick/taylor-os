@@ -1,7 +1,17 @@
-# Web integration tests
+# Web tests
 
-These tests require a disposable local PostgreSQL instance. Set `TAYOS_TEST_POSTGRES` to a
-loopback connection string with permission to create databases, then run:
+Keep unit and integration tests in `os-web.Tests` so they can share fixtures and test-only
+access to internal app types without a second project. Mark tests that need PostgreSQL or
+Aspire as `Category=Integration`; new database-free unit tests belong under `Unit/`.
+
+Run the database-free tests without credentials or a local database:
+
+```powershell
+dotnet test src/os-web.Tests/os-web.Tests.csproj --filter 'Category!=Integration'
+```
+
+For the full suite, set `TAYOS_TEST_POSTGRES` to a disposable loopback PostgreSQL 18
+connection string with permission to create databases, then run:
 
 ```powershell
 dotnet test src/os-web.Tests/os-web.Tests.csproj
@@ -14,14 +24,38 @@ Data Protection keys. Durable job tests use synthetic handlers to exercise scope
 competing claims, lane ordering, lease recovery, retry, cancellation, and partial outcomes.
 Never point it at production or a shared database.
 
-`ConnectedAccountTests` inject a deterministic `FakeEmailProvider` through the same provider
-interface and keyed DI registrations used by Graph and Gmail. It seeds synthetic mailboxes
-and messages per owner and account, simulates connection failures, and records write attempts.
-The tests exercise the OAuth round trip against a loopback web host and disposable PostgreSQL;
-they never contact providers or need registered clients, secrets, or real mailboxes. The fake
-lives only in the test assembly and is not registered by the web app or AppHost.
+The `.NET build and test` GitHub Actions job provides a disposable PostgreSQL 18 service
+with pgvector and verifies that the extension can be loaded. The app migrations don't
+install pgvector because the .NET app doesn't use vector storage yet.
 
-The `.NET build and test` GitHub Actions job provides its own disposable PostgreSQL service.
+The same job compares the EF model with its migration snapshot. To run the guard locally
+without a database or credentials:
+
+```powershell
+dotnet tool restore
+$env:TAYOS_DESIGN_CONNECTION_STRING = 'Host=127.0.0.1;Database=taylordb'
+dotnet ef migrations has-pending-model-changes --project src/os-web
+```
+
+## Provider isolation
+
+Tests must not contact real providers or use real accounts.
+
+- **Copilot:** app code creates agents only through the owner-scoped `IAgentFactory`, which
+  returns a Microsoft Agent Framework `AIAgent` ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
+  Tests use `Fakes/FakeAIAgent`, which returns scripted replies or exceptions, records its
+  input, and honors cancellation.
+- **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
+  `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
+- `AddTayOsAiProviders()` registers fail-closed defaults that throw
+  `AiProviderNotConfiguredException`. No Copilot or embedding provider SDK is referenced. Register
+  fakes, or a real provider later, before calling it; earlier registrations take precedence.
+- **Graph and Google:** `ConnectedAccountTests` inject `FakeEmailProvider` through the same keyed
+  DI interface as the hosted providers. The fake seeds synthetic mailboxes and messages per owner
+  and account, simulates connection failures, and records write attempts. OAuth tests use a
+  loopback web host and disposable PostgreSQL, with no mailbox access or provider credentials.
+  The fake is not registered by the web app or AppHost.
+- Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 
 ## Authelia sign-in
 
@@ -40,5 +74,5 @@ only that fixture CA for the test. The normal CI test command runs this test too
 
 The test exercises the actual Authelia authorization-code flow, stable issuer/subject mapping,
 same-email owner isolation, rejection of wrong-issuer and wrong-audience tokens, and guessed
-Blazor circuit IDs. To run only the database and service tests without Docker, use the
-`FullyQualifiedName!~AutheliaSignInTests` filter.
+Blazor circuit IDs. To run the unit and database tests without Docker, use the
+`Requires!=Docker` filter.

@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217030645_AddConnectedAccounts")]
-partial class _20261217030645_AddConnectedAccounts
+[Migration("20261217031506_AddConnectedAccounts")]
+partial class _20261217031506_AddConnectedAccounts
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)

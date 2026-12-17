@@ -20,6 +20,7 @@ namespace TayOs.Tests;
 public sealed class OwnerSignInTests
 {
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task AppUserMigrationKeepsExistingOwnersUnclaimedAndMapsOnlyIssuerAndSubject()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
@@ -65,6 +66,7 @@ public sealed class OwnerSignInTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task MailboxOperationsAndJobsRejectGuessedIdsAcrossOwners()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
@@ -100,19 +102,23 @@ public sealed class OwnerSignInTests
             Assert.Equal(PreparedOperationStatus.Prepared, (await db.PreparedMailboxOperations.SingleAsync()).Status);
         }
 
-        var jobs = new PostgresAgentOrchestrator(
-            new PostgresJobQueue(dbFactory, scopedFactory, Options.Create(new JobRunnerOptions()), new JobSignals()),
-            scopedFactory,
+        var queue = new PostgresJobQueue(dbFactory, scopedFactory, Options.Create(new JobRunnerOptions()), new JobSignals());
+        var jobs = new PostgresAgentOrchestrator(queue, scopedFactory,
             [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
         var alicesJob = await jobs.QueueAsync(ownerA, new TabWorkRequest("same-request", "test", "Alice's job"));
         Assert.Empty(await jobs.GetAllAsync(ownerB));
         Assert.Null(await jobs.GetByIdAsync(ownerB, alicesJob.Id));
         Assert.False(await jobs.CancelAsync(ownerB, alicesJob.Id));
-        Assert.Null(await jobs.RetryAsync(ownerB, alicesJob.Id));
         var bobsJob = await jobs.QueueAsync(ownerB, new TabWorkRequest("same-request", "test", "Bob's job"));
         Assert.NotEqual(alicesJob.Id, bobsJob.Id);
         Assert.Equal("Alice's job", Assert.Single(await jobs.GetAllAsync(ownerA)).Title);
         Assert.Equal("Bob's job", Assert.Single(await jobs.GetAllAsync(ownerB)).Title);
+
+        var claim = Assert.IsType<Job>(await queue.ClaimAsync(default));
+        Assert.Equal(alicesJob.Id, claim.Id.ToString());
+        Assert.True(await queue.FinishAsync(claim, WorkItemStatus.Failed, "Synthetic failure.", null, null, TimeSpan.Zero, default));
+        Assert.Null(await jobs.RetryAsync(ownerB, alicesJob.Id));
+        Assert.NotNull(await jobs.RetryAsync(ownerA, alicesJob.Id));
     }
 
     [Fact]
