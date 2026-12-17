@@ -21,8 +21,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\os-web\os-web.csproj" />
-    <ProjectReference Include="..\TayOs.AppHost\TayOs.AppHost.csproj" />
+    <ProjectReference Include="..\..\src\os-web\os-web.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.AppHost\TayOs.AppHost.csproj" />
   </ItemGroup>
 
   <ItemGroup>
