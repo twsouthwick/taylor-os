@@ -1,13 +1,16 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace TayOs.Services.News;
 
-internal sealed class FeedInputException(string message, bool transient = false) : Exception(message)
+internal sealed class FeedInputException(string message, bool transient = false, int? status = null) : Exception(message)
 {
     public bool IsTransient { get; } = transient;
+    public int? Status { get; } = status;
 }
 
 internal sealed record FeedValidators(string Url, string? ETag, DateTimeOffset? LastModified);
@@ -17,21 +20,31 @@ internal sealed record FeedValidators(string Url, string? ETag, DateTimeOffset? 
 /// from the requested URL; <paramref name="FinalUrl"/> is where the body was actually served.
 /// </summary>
 internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
-    FeedValidators Validators, bool NotModified = false);
+    FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false);
 
-internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
+internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpacing = null) : IDisposable
 {
+    internal const string Crawler = "TaylorOS";
     internal const int MaxBytes = 1024 * 1024;
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    internal const int MaxConcurrent = 4;
     private const int MaxRedirects = 3;
+    private readonly SemaphoreSlim _requests = new(MaxConcurrent);
+    private readonly MemoryCache _robots = new(new MemoryCacheOptions { SizeLimit = 128 });
+    private readonly MemoryCache _backoffs = new(new MemoryCacheOptions { SizeLimit = 512 });
+    // Fixed stripes bound state even for an arbitrary number of origins. Collisions only slow requests.
+    private readonly OriginSlot[] _origins = Enumerable.Range(0, 128).Select(_ => new OriginSlot()).ToArray();
+    private readonly TimeSpan _spacing = minimumSpacing ?? TimeSpan.FromSeconds(1);
 
     internal static SocketsHttpHandler CreateHandler() => new()
     {
         AllowAutoRedirect = false,
         UseProxy = false,
         UseCookies = false,
+        ActivityHeadersPropagator = null,
         AutomaticDecompression = DecompressionMethods.All,
         MaxResponseHeadersLength = 32,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
         // Resolve, check and dial the same IP. Never let the socket resolve the name again.
         ConnectCallback = (context, ct) => ConnectAsync(context.DnsEndPoint,
             (host, token) => new(Dns.GetHostAddressesAsync(host, token)), DialAsync, ct)
@@ -78,84 +91,12 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(Timeout);
+        var entered = false;
         try
         {
-            uri = ParseUrl(uri.AbsoluteUri);
-            var canonical = uri;
-            var permanent = true;
-            for (var redirects = 0; ; redirects++)
-            {
-                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-                // Validators describe only the URL that served the representation, not a redirect hop.
-                if (validators is not null && string.Equals(uri.AbsoluteUri, validators.Url, StringComparison.Ordinal))
-                {
-                    if (EntityTagHeaderValue.TryParse(validators.ETag, out var tag) && tag != EntityTagHeaderValue.Any)
-                    {
-                        request.Headers.IfNoneMatch.Add(tag);
-                    }
-                    request.Headers.IfModifiedSince = validators.LastModified;
-                }
-
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-                var status = (int)response.StatusCode;
-                if (status is 301 or 302 or 303 or 307 or 308)
-                {
-                    if (redirects == MaxRedirects)
-                    {
-                        throw new FeedInputException("The feed URL has too many redirects.");
-                    }
-
-                    if (response.Headers.Location is not Uri location || !Uri.TryCreate(uri, location, out var target))
-                    {
-                        throw new FeedInputException("The feed returned an invalid redirect.");
-                    }
-
-                    uri = ParseUrl(target.AbsoluteUri);
-                    permanent &= status is 301 or 308;
-                    if (permanent)
-                    {
-                        canonical = uri;
-                    }
-                    continue;
-                }
-
-                var responseValidators = new FeedValidators(uri.AbsoluteUri,
-                    response.Headers.ETag?.ToString(), response.Content.Headers.LastModified);
-                if (response.StatusCode == HttpStatusCode.NotModified
-                    && (request.Headers.IfNoneMatch.Count != 0 || request.Headers.IfModifiedSince is not null))
-                {
-                    return new FeedResponse(canonical, uri, [], null, responseValidators with
-                    {
-                        ETag = responseValidators.ETag ?? validators!.ETag,
-                        LastModified = responseValidators.LastModified ?? validators!.LastModified
-                    }, NotModified: true);
-                }
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    throw new FeedInputException($"The feed server returned HTTP {status}.", transient: status is 408 or 429 or >= 500);
-                }
-
-                if (response.Content.Headers.ContentLength > MaxBytes)
-                {
-                    throw new FeedInputException("The feed response exceeds 1 MiB.");
-                }
-
-                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-                byte[] body;
-                try
-                {
-                    body = await ReadBoundedAsync(stream, "The feed response exceeds 1 MiB.", deadline.Token);
-                }
-                catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
-                {
-                    // Content decoding runs during the read: gzip/deflate throw InvalidDataException,
-                    // Brotli throws InvalidOperationException.
-                    throw new FeedInputException("The feed response could not be decompressed.");
-                }
-
-                return new FeedResponse(canonical, uri, body, response.Content.Headers.ContentType?.CharSet, responseValidators);
-            }
+            await _requests.WaitAsync(deadline.Token);
+            entered = true;
+            return await FetchCoreAsync(ParseUrl(uri.AbsoluteUri), validators, robots: false, deadline.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -173,6 +114,196 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
         {
             throw new FeedInputException("The feed response could not be read.", transient: true);
         }
+        finally
+        {
+            if (entered)
+            {
+                _requests.Release();
+            }
+        }
+    }
+
+    private async Task<FeedResponse> FetchCoreAsync(Uri uri, FeedValidators? validators, bool robots, CancellationToken ct)
+    {
+        var canonical = uri;
+        var permanent = true;
+        for (var redirects = 0; ; redirects++)
+        {
+            var origin = uri.GetLeftPart(UriPartial.Authority);
+            var slot = _origins[(int)((uint)StringComparer.Ordinal.GetHashCode(origin) % (uint)_origins.Length)];
+            var policy = robots ? RobotsPolicy.AllowAll : await GetRobotsAsync(uri, origin, slot, ct);
+            if (!policy.Allows(uri.PathAndQuery))
+            {
+                throw new FeedInputException("The publisher's robots.txt disallows this URL.");
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            request.Headers.UserAgent.ParseAdd($"{Crawler}/1.0");
+            // Validators describe only the URL that served the representation, not a redirect hop.
+            if (validators is not null && string.Equals(uri.AbsoluteUri, validators.Url, StringComparison.Ordinal))
+            {
+                if (EntityTagHeaderValue.TryParse(validators.ETag, out var tag) && tag != EntityTagHeaderValue.Any)
+                {
+                    request.Headers.IfNoneMatch.Add(tag);
+                }
+                request.Headers.IfModifiedSince = validators.LastModified;
+            }
+
+            await slot.WaitForTurnAsync(Max(_spacing, policy.Delay), ct);
+            if (_backoffs.TryGetValue(origin, out _))
+            {
+                throw new FeedInputException("The publisher requested a pause before more requests.", transient: true);
+            }
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)response.StatusCode is 429 or 503 && response.Headers.RetryAfter is { } retry)
+            {
+                var now = DateTimeOffset.UtcNow;
+                var delay = retry.Delta ?? retry.Date - now ?? TimeSpan.Zero;
+                if (delay > TimeSpan.Zero)
+                {
+                    var until = delay > DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + delay;
+                    _backoffs.Set(origin, true, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpiration = until });
+                }
+            }
+            var status = (int)response.StatusCode;
+            if (status is 301 or 302 or 303 or 307 or 308)
+            {
+                if (redirects == MaxRedirects)
+                {
+                    throw new FeedInputException("The feed URL has too many redirects.");
+                }
+
+                if (response.Headers.Location is not Uri location || !Uri.TryCreate(uri, location, out var target))
+                {
+                    throw new FeedInputException("The feed returned an invalid redirect.");
+                }
+
+                uri = ParseUrl(target.AbsoluteUri);
+                permanent &= status is 301 or 308;
+                if (permanent)
+                {
+                    canonical = uri;
+                }
+                continue;
+            }
+
+            var responseValidators = new FeedValidators(uri.AbsoluteUri,
+                response.Headers.ETag?.ToString(), response.Content.Headers.LastModified);
+            if (response.StatusCode == HttpStatusCode.NotModified
+                && (request.Headers.IfNoneMatch.Count != 0 || request.Headers.IfModifiedSince is not null))
+            {
+                return new FeedResponse(canonical, uri, [], null, responseValidators with
+                {
+                    ETag = responseValidators.ETag ?? validators!.ETag,
+                    LastModified = responseValidators.LastModified ?? validators!.LastModified
+                }, NotModified: true);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new FeedInputException($"The feed server returned HTTP {status}.",
+                    transient: status is 408 or 429 or >= 500, status: status);
+            }
+
+            if (response.Content.Headers.ContentLength > MaxBytes)
+            {
+                throw new FeedInputException("The feed response exceeds 1 MiB.");
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            byte[] body;
+            try
+            {
+                body = await ReadBoundedAsync(stream, "The feed response exceeds 1 MiB.", ct);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+            {
+                // Content decoding runs during the read: gzip/deflate throw InvalidDataException,
+                // Brotli throws InvalidOperationException.
+                throw new FeedInputException("The feed response could not be decompressed.");
+            }
+
+            return new FeedResponse(canonical, uri, body, response.Content.Headers.ContentType?.CharSet, responseValidators,
+                MediaType: response.Content.Headers.ContentType?.MediaType,
+                Partial: response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null);
+        }
+    }
+
+    private async Task<RobotsPolicy> GetRobotsAsync(Uri uri, string origin, OriginSlot slot, CancellationToken ct)
+    {
+        if (_robots.TryGetValue(origin, out RobotsPolicy? cached))
+        {
+            return cached!;
+        }
+
+        await slot.RobotsLock.WaitAsync(ct);
+        try
+        {
+            if (_robots.TryGetValue(origin, out cached))
+            {
+                return cached!;
+            }
+
+            RobotsPolicy policy;
+            try
+            {
+                var response = await FetchCoreAsync(new Uri(uri, "/robots.txt"), null, robots: true, ct);
+                if (response.Partial)
+                {
+                    throw new FeedInputException("The publisher returned an incomplete robots.txt.");
+                }
+                policy = RobotsPolicy.Parse(response.Body);
+            }
+            catch (FeedInputException ex) when (ex.Status is 404 or 410)
+            {
+                policy = RobotsPolicy.AllowAll;
+            }
+            catch (FeedInputException ex) when (ex.Status is not null)
+            {
+                throw new FeedInputException($"The publisher's crawl policy could not be checked (HTTP {ex.Status}).", ex.IsTransient);
+            }
+
+            return _robots.Set(origin, policy, new MemoryCacheEntryOptions
+            {
+                Size = 1,
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1)
+            });
+        }
+        finally
+        {
+            slot.RobotsLock.Release();
+        }
+    }
+
+    private static TimeSpan Max(TimeSpan left, TimeSpan right) => left > right ? left : right;
+
+    private sealed class OriginSlot : IDisposable
+    {
+        internal SemaphoreSlim RobotsLock { get; } = new(1);
+        private readonly object _gate = new();
+        private long? _lastStart;
+
+        internal async Task WaitForTurnAsync(TimeSpan spacing, CancellationToken ct)
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                TimeSpan wait;
+                lock (_gate)
+                {
+                    var now = Stopwatch.GetTimestamp();
+                    wait = _lastStart is long previous ? spacing - Stopwatch.GetElapsedTime(previous, now) : TimeSpan.Zero;
+                    if (wait <= TimeSpan.Zero)
+                    {
+                        _lastStart = now;
+                        return;
+                    }
+                }
+                await Task.Delay(wait > Timeout ? Timeout : wait, ct);
+            }
+        }
+
+        public void Dispose() => RobotsLock.Dispose();
     }
 
     internal static async Task<byte[]> ReadBoundedAsync(Stream stream, string tooLarge, CancellationToken ct)
@@ -270,5 +401,15 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
             && !(a == 0x3f && b == 0xff && c < 0x10);
     }
 
-    public void Dispose() => client.Dispose();
+    public void Dispose()
+    {
+        client.Dispose();
+        _requests.Dispose();
+        _robots.Dispose();
+        _backoffs.Dispose();
+        foreach (var slot in _origins)
+        {
+            slot.Dispose();
+        }
+    }
 }

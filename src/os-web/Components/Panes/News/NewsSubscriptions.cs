@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
+using TayOs.Services;
 using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
@@ -16,6 +17,19 @@ internal sealed record ImportRow(int Entry, string? Url, string? Group, ImportDi
 
 internal sealed record NewsImportPreview(Guid OwnerId, IReadOnlyList<ImportRow> Rows);
 
+internal sealed record NewsDigestEntry(Guid SubscriptionId, string Key, string Title, string FeedTitle, string? Url,
+    string? Excerpt, ArticleAvailability? ArticleStatus, string? ArticleReason)
+{
+    internal string StatusLabel => ArticleStatus switch
+    {
+        ArticleAvailability.FullArticle => "Full article",
+        ArticleAvailability.SignInRequired => "Sign-in required",
+        ArticleAvailability.FeedExcerptOnly => "Feed excerpt only",
+        ArticleAvailability.Unavailable => "Unavailable",
+        _ => Excerpt is null ? "Unavailable" : "Feed excerpt only"
+    };
+}
+
 internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, PublicHttpFetcher fetcher)
 {
     internal async Task<List<NewsSubscription>> ListAsync(Guid owner, CancellationToken ct = default)
@@ -25,12 +39,14 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
             .ThenBy(feed => feed.Id).ToListAsync(ct);
     }
 
-    internal async Task<List<NewsEntry>> ReadDigestAsync(Guid owner, CancellationToken ct)
+    internal async Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
         return await db.NewsEntries.AsNoTracking().OrderByDescending(entry => entry.FirstSeenAtUtc)
             .ThenByDescending(entry => entry.PublishedAtUtc != null).ThenByDescending(entry => entry.PublishedAtUtc)
-            .ThenBy(entry => entry.SubscriptionId).ThenBy(entry => entry.Key).Take(50).ToListAsync(ct);
+            .ThenBy(entry => entry.SubscriptionId).ThenBy(entry => entry.Key).Take(50)
+            .Select(entry => new NewsDigestEntry(entry.SubscriptionId, entry.Key, entry.Title, entry.FeedTitle,
+                entry.Url, entry.Excerpt, entry.ArticleStatus, entry.ArticleReason)).ToListAsync(ct);
     }
 
     internal async Task<bool> AddAsync(Guid owner, string url, CancellationToken ct = default)
@@ -193,6 +209,10 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
     private async Task<ValidatedFeed> ValidateAsync(Uri uri, CancellationToken ct)
     {
         var response = await fetcher.FetchAsync(uri, ct);
+        if (response.Partial)
+        {
+            throw new FeedInputException("The feed response was incomplete.");
+        }
         return new ValidatedFeed(response.CanonicalUrl.AbsoluteUri,
             FeedXml.ReadFeed(response.Body, response.FinalUrl, response.Charset));
     }

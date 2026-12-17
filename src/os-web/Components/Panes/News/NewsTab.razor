@@ -51,6 +51,7 @@
                                 <strong>@entry.Title</strong>
                             }
                             <span>@entry.FeedTitle</span>
+                            <span><strong>@entry.StatusLabel:</strong> @(entry.ArticleReason ?? "The article has not been checked yet.")</span>
                             @if (entry.Excerpt is not null)
                             {
                                 <span>Feed excerpt: @entry.Excerpt</span>
@@ -183,7 +184,7 @@
 
     private readonly CancellationTokenSource _lifetime = new();
     private List<NewsSubscription>? _feeds;
-    private List<NewsEntry>? _digest;
+    private List<NewsDigestEntry>? _digest;
     private string? _refreshFingerprint;
     private Guid? _owner;
     private Guid? _editing;
