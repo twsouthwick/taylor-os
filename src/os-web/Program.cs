@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Components;
+using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;

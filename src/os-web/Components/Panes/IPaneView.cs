@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace TayOs.Components;
+namespace TayOs.Components.Panes;
 
 internal interface IPaneView
 {
