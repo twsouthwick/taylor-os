@@ -17,41 +17,21 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
 {
     private const string GraphRoot = "https://graph.microsoft.com/v1.0/";
 
-    public async Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct)
+    public Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct)
     {
         var registration = settings.Find(ConnectedAccountSettings.Graph);
-        if (registration is null || registration.ClientId != grant.ClientId || string.IsNullOrEmpty(grant.RefreshToken))
+        if (registration is null || string.IsNullOrEmpty(grant.RefreshToken))
         {
             throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, registration.TokenEndpoint)
-        {
-            Content = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "refresh_token",
-                ["refresh_token"] = grant.RefreshToken,
-                ["client_id"] = registration.ClientId,
-                ["client_secret"] = registration.ClientSecret,
-                ["scope"] = string.Join(' ', registration.RequiredScopes.Append("offline_access"))
-            })
-        };
-        using var document = await SendAsync(request, ct);
-        var root = document.RootElement;
-        var access = Required(root, "access_token");
-        if (!root.TryGetProperty("expires_in", out var expires) || expires.ValueKind != JsonValueKind.Number
-            || !expires.TryGetInt32(out var seconds) || seconds <= 0)
-        {
-            throw new JsonException("Graph did not return a valid grant expiration.");
-        }
-        return new(access, OAuthEmailProvider.ReadString(root, "refresh_token") is { Length: > 0 } refresh ? refresh : grant.RefreshToken,
-            clock.GetUtcNow().AddSeconds(seconds), grant.ClientId);
+        return DelegatedTokenRefresher.RefreshAsync(client, registration, grant, clock.GetUtcNow(), ct);
     }
 
     public async Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
         DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
     {
-        if (settings.Find(ConnectedAccountSettings.Graph)?.ClientId != grant.ClientId)
+        if (settings.Find(ConnectedAccountSettings.Graph) is not { } registration || registration.ClientId != grant.ClientId)
         {
             throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
@@ -64,7 +44,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
             var name = Required(calendar, "name");
             var events = new List<CalendarEvent>();
             var endpoint = GraphRoot + $"me/calendars/{Uri.EscapeDataString(id)}/calendarView?{range}"
-                + "&$select=id,iCalUId,subject,start,end,originalStartTimeZone,originalEndTimeZone,isAllDay,isCancelled,showAs,responseStatus";
+                + "&$select=id,iCalUId,subject,start,end,originalStartTimeZone,isAllDay,isCancelled,showAs,responseStatus";
             await foreach (var item in ReadPagesAsync(endpoint, grant, ct))
             {
                 events.Add(ParseEvent(item));
@@ -103,8 +83,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
     private async Task<JsonDocument> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         using var response = await client.SendAsync(request, ct);
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-            || (request.Method == HttpMethod.Post && response.StatusCode == HttpStatusCode.BadRequest))
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
@@ -122,17 +101,28 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
         var start = GetInstant(RequiredProperty(item, "start", JsonValueKind.Object));
         var end = GetInstant(RequiredProperty(item, "end", JsonValueKind.Object));
         var allDay = RequiredBoolean(item, "isAllDay");
+        var originalZone = OAuthEmailProvider.ReadString(item, "originalStartTimeZone");
         var response = item.TryGetProperty("responseStatus", out var status) ? OAuthEmailProvider.ReadString(status, "response") : null;
         return new(Required(item, "id"), OAuthEmailProvider.ReadString(item, "iCalUId"),
             OAuthEmailProvider.ReadString(item, "subject") ?? "(No title)", start, end,
-            allDay ? EventDate(start, OAuthEmailProvider.ReadString(item, "originalStartTimeZone")) : null,
-            allDay ? EventDate(end, OAuthEmailProvider.ReadString(item, "originalEndTimeZone")) : null,
+            allDay ? EventDate(start, originalZone) : null,
+            allDay ? EventDate(end, originalZone) : null,
             OAuthEmailProvider.ReadString(item, "showAs") ?? "unknown", response ?? "none",
             RequiredBoolean(item, "isCancelled"));
     }
 
-    private static DateOnly EventDate(DateTimeOffset instant, string? zoneId) =>
-        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, CalendarAgenda.FindZone(zoneId ?? "UTC") ?? TimeZoneInfo.Utc).DateTime);
+    private static DateOnly EventDate(DateTimeOffset instant, string? zoneId)
+    {
+        // Graph may return the date itself at UTC midnight instead of an instant shifted from local midnight.
+        if (instant.UtcDateTime.TimeOfDay == TimeSpan.Zero)
+        {
+            return DateOnly.FromDateTime(instant.UtcDateTime);
+        }
+        var zone = zoneId is null ? null : CalendarAgenda.FindZone(zoneId);
+        return zone is not null
+            ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, zone).DateTime)
+            : throw new JsonException("Graph returned an all-day event without a supported original time zone.");
+    }
 
     private static DateTimeOffset GetInstant(JsonElement value) =>
         string.Equals(Required(value, "timeZone"), "UTC", StringComparison.OrdinalIgnoreCase)

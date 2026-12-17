@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
@@ -74,16 +73,16 @@ internal sealed class SyncCalendarJobHandler(OwnerScopedDbContextFactory context
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(execution.OwnerId, ct);
-        var account = await CalendarStore.Outlook(db).AsNoTracking()
-            .SingleOrDefaultAsync(a => a.ConnectionId == execution.ConnectionAlias, ct) ?? throw ConnectionChanged();
-        var mailbox = new EmailMailbox(execution.OwnerId, account.ProviderAccountId);
-        var protector = accounts.TokenProtector(execution.OwnerId, account.Provider, account.ProviderAccountId);
-
         try
         {
-            var grant = JsonSerializer.Deserialize<DelegatedTokens>(protector.Unprotect(account.ProtectedTokens))
-                ?? throw new JsonException("The stored Outlook grant is invalid.");
+            var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
+            var account = await accounts.GetGrantAsync(execution.OwnerId, alias, ct);
+            if (account?.Provider != ConnectedAccountSettings.Graph)
+            {
+                throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            }
+            var mailbox = new EmailMailbox(execution.OwnerId, account.ProviderAccountId);
+            var grant = account.Tokens;
             var grantWasRefreshed = grant.ExpiresAtUtc <= clock.GetUtcNow().AddMinutes(1);
             if (grantWasRefreshed)
             {
@@ -116,16 +115,21 @@ internal sealed class SyncCalendarJobHandler(OwnerScopedDbContextFactory context
             async Task<DelegatedTokens> RefreshGrantAsync()
             {
                 var refreshed = await provider.RefreshGrantAsync(mailbox, grant, ct);
+                var protector = accounts.TokenProtector(execution.OwnerId, account.Provider, account.ProviderAccountId);
                 var ciphertext = protector.Protect(JsonSerializer.SerializeToUtf8Bytes(refreshed));
-                await SaveAsync(execution, account, current => current.ProtectedTokens = ciphertext, ct);
+                await SaveAsync(execution, account, current =>
+                {
+                    if (!current.ProtectedTokens.AsSpan().SequenceEqual(account.ProtectedTokens))
+                    {
+                        throw new TransientJobException("The Outlook grant was refreshed by another job. Calendar refresh will retry.",
+                            "calendar_grant_changed");
+                    }
+                    current.ProtectedTokens = ciphertext;
+                }, ct);
                 return refreshed;
             }
         }
         catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired)
-        {
-            throw new JobReconnectException("Reconnect Outlook before refreshing calendars.", "calendar_reconnect");
-        }
-        catch (CryptographicException)
         {
             throw new JobReconnectException("Reconnect Outlook before refreshing calendars.", "calendar_reconnect");
         }
@@ -141,12 +145,12 @@ internal sealed class SyncCalendarJobHandler(OwnerScopedDbContextFactory context
         }
     }
 
-    private async Task SaveAsync(JobExecution execution, ConnectedAccount original, Action<ConnectedAccount> change, CancellationToken ct)
+    private async Task SaveAsync(JobExecution execution, MailboxGrant original, Action<ConnectedAccount> change, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(execution.OwnerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, execution.OwnerId, ct);
-        if (!await execution.LockActiveLeaseAsync(db, ct))
+        if (await execution.LockLeaseAsync(db, ct) != JobLeaseState.Held)
         {
             throw new OperationCanceledException("The calendar refresh was cancelled or its lease was lost.", ct);
         }

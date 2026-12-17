@@ -8,13 +8,15 @@ This guide covers self-hosting the web dashboard with Docker, using
 To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
 
 > [!NOTE]
-> Taylor OS is early. The dashboard's mail sync and cleanup jobs use sample data and don't change
-> your mailbox yet.
+> Taylor OS is early. The dashboard keeps a read-only copy of connected Inboxes; Copilot
+> classification and cleanup are not live yet, and nothing changes your mailbox.
 
-Open **Today** to refresh connected Outlook calendars through Jobs and see the next seven days in
-your device's time zone. Calendar checkboxes apply per account and update the agenda immediately.
-Conflicts and weekday 9 AM–5 PM free time use timed events from included calendars; Today
-does not book or change events. A failed refresh leaves the last successful snapshot in place.
+Open **Today** for the next seven days in your device's time zone, mail that needs your attention,
+and active jobs. Refresh Outlook calendars or Outlook and Gmail Inboxes through Jobs. Each account
+shows its last successful refresh, and a failed refresh keeps that snapshot. Calendar checkboxes
+apply per Outlook account and update the agenda immediately. Conflicts and weekday 9 AM–5 PM free
+time use timed events from included calendars. **Mark handled** removes a message from Needs you
+in Taylor OS only. Today doesn't book or change events or write to your mailbox.
 
 ## What you need
 

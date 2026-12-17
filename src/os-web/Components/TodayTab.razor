@@ -5,6 +5,7 @@
 @using TayOs.Services
 @implements IAsyncDisposable
 @inject CalendarStore CalendarStore
+@inject InboxStore Inbox
 @inject IAgentOrchestratorService Orchestrator
 @inject TimeProvider Clock
 @inject IJSRuntime JS
@@ -29,7 +30,7 @@
         }
         @foreach (var account in _accounts)
         {
-            var job = LatestSync(account.Id);
+            var job = LatestSync(JobKind.SyncCalendar, account.Id);
             <fieldset @key="account.Id">
                 <legend>@account.Name</legend>
                 <p>@(account.SyncedAt is { } synced ? $"Last successful refresh: {Format(synced, "g")}" : "Not yet synced.")</p>
@@ -38,7 +39,7 @@
                     <p>@job.StatusLabel: @job.Message</p>
                 }
                 <button type="button" disabled="@(_working || job is { IsTerminal: false })"
-                        @onclick="() => RefreshAsync(account)">Refresh calendars</button>
+                        @onclick='() => QueueRefreshAsync(JobKind.SyncCalendar, account.Id, $"Refresh Outlook calendars: {account.Name}")'>Refresh calendars</button>
                 @foreach (var calendar in account.Snapshot?.Calendars ?? [])
                 {
                     <label class="calendar-inclusion" @key="calendar.Id">
@@ -114,6 +115,65 @@
 </section>
 
 <section class="tab-section">
+    <h3>Needs you</h3>
+    @if (_inboxError is not null)
+    {
+        <p role="status">@_inboxError</p>
+    }
+    @if (_inbox is { } inbox)
+    {
+        @if (inbox.Mailboxes.Count == 0)
+        {
+            <p>Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
+        }
+        else
+        {
+            @if (inbox.NeedsYou.Messages.Count == 0)
+            {
+                <p>No saved Inbox messages are marked as needing your attention.</p>
+            }
+            else
+            {
+                <ul class="detail-list">
+                    @foreach (var message in inbox.NeedsYou.Messages)
+                    {
+                        <li @key="(message.MailboxAlias, message.MessageId)">
+                            <div class="detail-card">
+                                <strong>@(string.IsNullOrEmpty(message.Subject) ? "(No subject)" : message.Subject)</strong>
+                                <span>@message.Sender · @inbox.Mailboxes.FirstOrDefault(mailbox => mailbox.Alias == message.MailboxAlias)?.DisplayName</span>
+                                <span>@message.StatusLabel · @Format(message.ReceivedAtUtc, "g")</span>
+                                <button type="button" disabled="@_working" @onclick="() => MarkHandledAsync(message)">Mark handled</button>
+                            </div>
+                        </li>
+                    }
+                </ul>
+                @if (inbox.NeedsYou.HasMore)
+                {
+                    <p>Showing @inbox.NeedsYou.Messages.Count of @inbox.NeedsYou.Total. See the rest in Mail.</p>
+                }
+            }
+            <h4>Inbox refresh</h4>
+            @foreach (var mailbox in inbox.Mailboxes)
+            {
+                var active = LatestSync(JobKind.SyncInbox, mailbox.Alias) is { IsTerminal: false };
+                <fieldset @key="mailbox.Alias">
+                    <legend>@mailbox.DisplayName (@ConnectedAccountSettings.Label(mailbox.Provider))</legend>
+                    <p>@(mailbox.LastSuccessAtUtc is { } synced ? $"Last successful Inbox refresh: {Format(synced, "g")}" : "Inbox not yet synced.")</p>
+                    @if (mailbox.LastError is { } error)
+                    {
+                        <p>@error @(mailbox.LastSuccessAtUtc is null ? "" : "Showing the last successful sync.")</p>
+                    }
+                    <button type="button" disabled="@(_working || active)"
+                            @onclick='() => QueueRefreshAsync(JobKind.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}")'>
+                        @(active ? "Refreshing Inbox…" : "Refresh Inbox")
+                    </button>
+                </fieldset>
+            }
+        }
+    }
+</section>
+
+<section class="tab-section">
     <h3>Active jobs</h3>
     @if (WorkItems.All(item => item.IsTerminal))
     {
@@ -137,13 +197,20 @@
 
     private readonly CancellationTokenSource _lifetime = new();
     private CalendarAccount[]? _accounts;
+    private InboxToday? _inbox;
     private TimeZoneInfo? _zone;
     private string? _calendarError;
+    private string? _inboxError;
     private string? _action;
     private bool _working;
-    private int _loadVersion;
+    private int _calendarLoadVersion;
+    private int _inboxLoadVersion;
 
-    protected override Task OnParametersSetAsync() => LoadAsync();
+    protected override async Task OnParametersSetAsync()
+    {
+        var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+        await Task.WhenAll(LoadCalendarsAsync(owner), LoadInboxAsync(owner));
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -174,14 +241,13 @@
         }
     }
 
-    private async Task LoadAsync()
+    private async Task LoadCalendarsAsync(Guid owner)
     {
-        var version = ++_loadVersion;
+        var version = ++_calendarLoadVersion;
         try
         {
-            var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
             var accounts = await CalendarStore.ReadAsync(owner, _lifetime.Token);
-            if (version == _loadVersion)
+            if (version == _calendarLoadVersion)
             {
                 _accounts = accounts;
                 _calendarError = null;
@@ -193,9 +259,34 @@
         catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
         {
             Logger.LogWarning(ex, "Could not load saved Outlook calendars.");
-            if (version == _loadVersion)
+            if (version == _calendarLoadVersion)
             {
                 _calendarError = "Calendar data is temporarily unavailable. Previously loaded data, if any, is shown.";
+            }
+        }
+    }
+
+    private async Task LoadInboxAsync(Guid owner)
+    {
+        var version = ++_inboxLoadVersion;
+        try
+        {
+            var inbox = await Inbox.GetTodayAsync(owner, _lifetime.Token);
+            if (version == _inboxLoadVersion)
+            {
+                _inbox = inbox;
+                _inboxError = null;
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
+        {
+            Logger.LogWarning(ex, "Could not load saved Inbox data for Today.");
+            if (version == _inboxLoadVersion)
+            {
+                _inboxError = "Inbox data is temporarily unavailable. Previously loaded mail, if any, is shown.";
             }
         }
     }
@@ -215,16 +306,35 @@
             + (DateOnly.FromDateTime(end.DateTime) == date ? end.ToString("t") : end.ToString("g"));
     }
 
-    private WorkItemProgress? LatestSync(string account) => WorkItems
-        .Where(item => item.Kind == JobKind.SyncCalendar && item.ConnectionAlias == account)
+    private WorkItemProgress? LatestSync(JobKind kind, string account) => WorkItems
+        .Where(item => item.Kind == kind && item.ConnectionAlias == account)
         .OrderBy(item => item.IsTerminal).ThenByDescending(item => item.UpdatedAt).FirstOrDefault();
 
-    private Task RefreshAsync(CalendarAccount account) => RunAsync(async (owner, ct) =>
+    private Task QueueRefreshAsync(JobKind kind, string account, string title) => RunAsync(async (owner, ct) =>
     {
-        await Orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
-            $"Refresh Outlook calendars: {account.Name}", Kind: JobKind.SyncCalendar, ConnectionAlias: account.Id), ct);
+        var job = await Orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
+            title, Kind: kind, ConnectionAlias: account), ct);
         await JobsChanged.InvokeAsync();
-        return "Calendar refresh queued.";
+        return $"{job.Title}: {job.StatusLabel}.";
+    });
+
+    private Task MarkHandledAsync(InboxMessageView message) => RunAsync(async (owner, ct) =>
+    {
+        var changed = await Inbox.SetHandledAsync(owner, message.MailboxAlias, message.MessageId, true, ct);
+        if (_inbox is { } inbox)
+        {
+            _inboxLoadVersion++;
+            var remaining = inbox.NeedsYou.Messages.Where(item =>
+                (item.MailboxAlias, item.MessageId) != (message.MailboxAlias, message.MessageId)).ToArray();
+            var removed = inbox.NeedsYou.Messages.Count - remaining.Length;
+            _inbox = inbox with { NeedsYou = inbox.NeedsYou with
+            {
+                Messages = remaining,
+                Total = Math.Max(0, inbox.NeedsYou.Total - removed)
+            } };
+        }
+        await LoadInboxAsync(owner);
+        return changed ? "Marked handled in Taylor OS. Your mailbox was not changed." : "That message is no longer in the saved Inbox.";
     });
 
     private Task SetIncludedAsync(string account, string calendar, bool included) => RunAsync(async (owner, ct) =>
@@ -233,7 +343,7 @@
         if (changed && _accounts?.SingleOrDefault(value => value.Id == account) is { } current)
         {
             // Ignore earlier in-flight reads that may still contain the previous setting.
-            _loadVersion++;
+            _calendarLoadVersion++;
             if (included) current.Excluded.Remove(calendar);
             else current.Excluded.Add(calendar);
         }
@@ -253,8 +363,8 @@
         }
         catch (Exception ex) when (ex is InvalidOperationException || TransientDatabaseFailure.IsTransient(ex))
         {
-            Logger.LogWarning(ex, "Could not confirm the Today calendar action.");
-            _action = "The calendar action could not be confirmed. Check the account or job status before trying again.";
+            Logger.LogWarning(ex, "Could not confirm the Today action.");
+            _action = "The action could not be confirmed. Check Today or Workstreams before trying again.";
         }
         finally
         {

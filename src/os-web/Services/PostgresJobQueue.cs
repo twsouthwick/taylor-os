@@ -78,14 +78,6 @@ internal sealed class PostgresJobQueue(
         return job;
     }
 
-    internal static async Task<bool> LockActiveLeaseAsync(TayOsDbContext db, Job job, CancellationToken ct) =>
-        (await db.Database.SqlQuery<Guid>($"""
-            SELECT "Id" AS "Value" FROM jobs
-            WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
-              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp() AND NOT "CancelRequested"
-            FOR UPDATE
-            """).ToListAsync(ct)).Count == 1;
-
     public async Task<Job?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);

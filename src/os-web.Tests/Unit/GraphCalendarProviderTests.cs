@@ -10,8 +10,10 @@ public sealed class GraphCalendarProviderTests
     private const string ClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
     private static readonly DateTimeOffset Start = new(2026, 3, 9, 0, 0, 0, TimeSpan.Zero);
 
-    [Fact]
-    public async Task ReadsCalendarViewAndPaginatesWithReadOnlyRequests()
+    [Theory]
+    [InlineData("08:00:00", "07:00:00")]
+    [InlineData("00:00:00", "00:00:00")]
+    public async Task ReadsCalendarViewAndPreservesAllDayDatesAcrossAClockChange(string startTime, string endTime)
     {
         var paths = new List<string>();
         using var client = new HttpClient(new StubTransport(request =>
@@ -25,10 +27,10 @@ public sealed class GraphCalendarProviderTests
             {
                 1 => """{"value":[{"id":"cal","name":"Personal"}]}""",
                 2 => """{"value":[],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendars/cal/calendarView?$skiptoken=page2"}""",
-                3 => """
+                3 => $$"""
                      {"value":[{"id":"all-day","iCalUId":"uid","subject":"Holiday","isAllDay":true,"isCancelled":false,"showAs":"free",
-                     "start":{"dateTime":"2026-03-08T08:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-03-09T07:00:00","timeZone":"UTC"},
-                     "originalStartTimeZone":"Pacific Standard Time","originalEndTimeZone":"Pacific Standard Time"}]}
+                     "start":{"dateTime":"2026-03-08T{{startTime}}","timeZone":"UTC"},"end":{"dateTime":"2026-03-09T{{endTime}}","timeZone":"UTC"},
+                     "originalStartTimeZone":"Pacific Standard Time"}]}
                      """,
                 _ => throw new InvalidOperationException("Unexpected provider request.")
             };

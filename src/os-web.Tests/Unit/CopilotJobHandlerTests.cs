@@ -29,7 +29,7 @@ public sealed class CopilotJobHandlerTests
         var agent = new FakeAIAgent("""
             ```json
             {"classifications":[{"id":"m1","category":"take_action","reason":"Invoice\u0000 due Friday."},
-            {"id":"m2","category":"none","reason":"Newsletter."}]}
+            {"id":"m2","category":"none","suggestion":"archive","reason":"Newsletter."}]}
             ```
             """);
         var test = new Harness(agent, new FakeMailContentSource()
@@ -44,6 +44,10 @@ public sealed class CopilotJobHandlerTests
         Assert.Equal(1, recommendation.Priority);
         Assert.Equal("Classified 2 messages: 1 take action, 1 no action.", outcome.Message);
         Assert.Equal((Owner, "personal", MailAgentRunner.MaxMessages), Assert.Single(test.Mail.Reads));
+        var saved = Assert.Single(test.Saved.Saves);
+        Assert.Equal((Owner, "personal"), (saved.OwnerId, saved.Alias));
+        Assert.Equal([("provider-id-1", MailSuggestion.Keep), ("provider-id-2", MailSuggestion.Archive)],
+            saved.Results.Select(r => (r.MessageId, r.Suggestion)));
         Assert.Equal(Owner, Assert.Single(test.Agents.Requests).OwnerId);
 
         var prompt = Assert.Single(Assert.Single(agent.Runs)).Text;
@@ -78,6 +82,8 @@ public sealed class CopilotJobHandlerTests
     [InlineData("""{"classifications":[{"id":"m1","category":"reply"},{"id":"m2","category":"none"}],"delete":["m2"]}""")]
     [InlineData("""{"classifications":[{"id":"m1","category":"Reply"},{"id":"m2","category":"none"}]}""")]
     [InlineData("""{"classifications":null}""")]
+    [InlineData("""{"classifications":[{"id":"m1","category":"reply","suggestion":"move"},{"id":"m2","category":"none"}]}""")]
+    [InlineData("""{"classifications":[{"id":"m1","category":"reply","suggestion":"Delete"},{"id":"m2","category":"none"}]}""")]
     public async Task MalformedClassificationFailsClosed(string reply)
     {
         var test = new Harness(new FakeAIAgent(reply), new FakeMailContentSource().Add(Owner, Invoice, Newsletter));
@@ -86,6 +92,7 @@ public sealed class CopilotJobHandlerTests
             test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), default));
 
         Assert.Equal("invalid_ai_output", failure.ErrorCode);
+        Assert.Empty(test.Saved.Saves);
     }
 
     [Theory]
@@ -349,6 +356,18 @@ public sealed class CopilotJobHandlerTests
     private static JobExecution Execution(Guid ownerId, JobKind kind) =>
         new(new Job { Id = Guid.NewGuid(), OwnerId = ownerId, Kind = kind, ConnectionAlias = "personal" }, queue: null!);
 
+    private sealed class RecordingClassificationStore : IMailClassificationStore
+    {
+        public List<(Guid OwnerId, string? Alias, IReadOnlyList<MailClassification> Results)> Saves { get; } = [];
+
+        public Task SaveAsync(Guid ownerId, string? connectionAlias, IReadOnlyList<MailClassification> classifications,
+            CancellationToken cancellationToken)
+        {
+            Saves.Add((ownerId, connectionAlias, classifications));
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class Harness
     {
         public Harness(FakeAIAgent agent, FakeMailContentSource mail, TimeSpan? runTimeout = null,
@@ -358,11 +377,12 @@ public sealed class CopilotJobHandlerTests
             Mail = mail;
             var runner = new MailAgentRunner(Agents, mail,
                 Options.Create(new CopilotOptions { RunTimeout = runTimeout ?? TimeSpan.FromSeconds(30) }));
-            Classify = new ClassifyMessagesJobHandler(runner);
+            Classify = new ClassifyMessagesJobHandler(runner, Saved);
             Summarize = new SummarizeMessagesJobHandler(runner);
         }
 
         public FakeAgentFactory Agents { get; }
+        public RecordingClassificationStore Saved { get; } = new();
         public FakeMailContentSource Mail { get; }
         public ClassifyMessagesJobHandler Classify { get; }
         public SummarizeMessagesJobHandler Summarize { get; }

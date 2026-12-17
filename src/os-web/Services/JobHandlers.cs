@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 using TayOs.Models;
 
@@ -27,9 +28,6 @@ internal sealed class JobExecution(Job job, PostgresJobQueue queue)
     public int Checkpoint => job.Checkpoint;
     public JobResult? PartialResult { get; } = job.Result is null ? null : JsonSerializer.Deserialize<JobResult>(job.Result);
 
-    internal Task<bool> LockActiveLeaseAsync(TayOsDbContext db, CancellationToken ct) =>
-        PostgresJobQueue.LockActiveLeaseAsync(db, job, ct);
-
     public async Task ReportAsync(int checkpoint, int progress, string message, JobResult partialResult, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -47,7 +45,24 @@ internal sealed class JobExecution(Job job, PostgresJobQueue queue)
         job.Checkpoint = checkpoint;
         job.Progress = progress;
     }
+
+    /// <summary>
+    /// Locks this attempt's job row inside the caller's transaction, so the caller's writes commit only
+    /// while this attempt still holds its lease. A newer attempt can't claim the job until they commit.
+    /// </summary>
+    internal async Task<JobLeaseState> LockLeaseAsync(TayOsDbContext db, CancellationToken cancellationToken)
+    {
+        var rows = await db.Database.SqlQuery<bool>($"""
+            SELECT "CancelRequested" AS "Value" FROM jobs
+            WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
+              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
+            FOR UPDATE
+            """).ToListAsync(cancellationToken);
+        return rows.Count == 0 ? JobLeaseState.Lost : rows[0] ? JobLeaseState.CancelRequested : JobLeaseState.Held;
+    }
 }
+
+internal enum JobLeaseState { Lost, Held, CancelRequested }
 
 internal sealed record JobHandlerRegistration(
     JobKind Kind,

@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217053825_AddOutlookCalendarSnapshots";
+    public override string LastMigrationId => "20261217154333_AddOutlookCalendarSnapshots";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -113,6 +113,115 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("FriendlyName");
 
                 b.ToTable("data_protection_keys");
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("ProviderMessageId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<string>("Attention")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("ClassificationRationale")
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<DateTimeOffset?>("ClassifiedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("ContentVersion")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset>("FirstSeenAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("HandledAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<bool>("IsRead")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("Preview")
+                    .HasMaxLength(1024)
+                    .HasColumnType("character varying(1024)");
+
+                b.Property<DateTimeOffset>("ReceivedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Sender")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<string>("Subject")
+                    .IsRequired()
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)");
+
+                b.Property<string>("Suggestion")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<DateTimeOffset>("UpdatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("OwnerId", "MailboxAlias", "ProviderMessageId");
+
+                b.HasIndex("OwnerId", "ReceivedAtUtc");
+
+                b.ToTable("inbox_messages");
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxSyncState", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Cursor")
+                    .HasColumnType("text");
+
+                b.Property<int>("CursorResets")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset?>("LastAttemptAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset?>("LastSuccessAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<uint>("xmin")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
+                b.HasKey("OwnerId", "MailboxAlias");
+
+                b.ToTable("inbox_sync_states");
             });
 
         modelBuilder.Entity("TayOs.Data.Job", b =>
@@ -376,6 +485,24 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Mailbox");
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
+            {
+                b.HasOne("TayOs.Data.MailboxAccount", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxSyncState", b =>
+            {
+                b.HasOne("TayOs.Data.MailboxAccount", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Data.Job", b =>

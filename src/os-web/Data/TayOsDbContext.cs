@@ -38,6 +38,10 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<Job> Jobs => Set<Job>();
 
+    internal DbSet<InboxMessageRecord> InboxMessages => Set<InboxMessageRecord>();
+
+    internal DbSet<InboxSyncState> InboxSyncStates => Set<InboxSyncState>();
+
     public void SetOwner(Guid ownerId)
     {
         if (ownerId == Guid.Empty)
@@ -58,6 +62,7 @@ public sealed class TayOsDbContext : DbContext
         ConfigureOwner(modelBuilder);
         ConfigureMailbox(modelBuilder);
         ConfigureJobs(modelBuilder);
+        ConfigureInbox(modelBuilder);
         modelBuilder.Entity<DataProtectionKeyRecord>(entity =>
         {
             entity.ToTable("data_protection_keys");
@@ -212,6 +217,40 @@ public sealed class TayOsDbContext : DbContext
             entity.HasIndex(j => j.LeaseUntil).HasFilter(""" "Status" = 'Running' """);
             entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(j => j.OwnerId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(j => new { j.OwnerId, Alias = j.ConnectionAlias })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private void ConfigureInbox(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<InboxSyncState>(entity =>
+        {
+            entity.ToTable("inbox_sync_states");
+            entity.HasKey(s => new { s.OwnerId, s.MailboxAlias });
+            entity.HasQueryFilter(s => CurrentOwnerId == s.OwnerId);
+            entity.Property(s => s.MailboxAlias).HasMaxLength(64);
+            entity.Property(s => s.Status).HasConversion<string>().HasMaxLength(32);
+            entity.Property(s => s.LastError).HasMaxLength(256);
+            entity.Property<uint>("xmin").IsRowVersion();
+            entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(s => new { s.OwnerId, s.MailboxAlias })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<InboxMessageRecord>(entity =>
+        {
+            entity.ToTable("inbox_messages");
+            entity.HasKey(m => new { m.OwnerId, m.MailboxAlias, m.ProviderMessageId });
+            entity.HasQueryFilter(m => CurrentOwnerId == m.OwnerId);
+            entity.Property(m => m.MailboxAlias).HasMaxLength(64);
+            entity.Property(m => m.ProviderMessageId).HasMaxLength(512).UseCollation("C");
+            entity.Property(m => m.Sender).HasMaxLength(256);
+            entity.Property(m => m.Subject).HasMaxLength(512);
+            entity.Property(m => m.Preview).HasMaxLength(1024);
+            entity.Property(m => m.Attention).HasConversion<string>().HasMaxLength(32);
+            entity.Property(m => m.Suggestion).HasConversion<string>().HasMaxLength(32);
+            entity.Property(m => m.ClassificationRationale).HasMaxLength(300);
+            entity.HasIndex(m => new { m.OwnerId, m.ReceivedAtUtc });
+            entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(m => new { m.OwnerId, m.MailboxAlias })
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

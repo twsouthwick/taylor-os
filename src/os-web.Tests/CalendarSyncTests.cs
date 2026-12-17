@@ -42,29 +42,35 @@ public sealed class CalendarSyncTests
         var owner = await CreateOwnerAsync();
         var other = await CreateOwnerAsync();
         var graphAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "outlook");
+        var secondAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "second-outlook");
         var otherAlias = await ConnectAsync(other, ConnectedAccountSettings.Graph, "outlook");
         var gmailAlias = await ConnectAsync(owner, ConnectedAccountSettings.Google, "gmail");
         var mailbox = fake.Seed(owner, "outlook", "Synthetic Outlook");
+        var secondMailbox = fake.Seed(owner, "second-outlook", "Second Outlook");
         var otherMailbox = fake.Seed(other, "outlook", "Other Outlook");
         var now = clock.GetUtcNow();
         var first = new CalendarEvent("first", null, "First", now.AddHours(1), now.AddHours(2), null, null, "busy", "accepted", false);
         fake.SeedCalendars(mailbox, new OutlookCalendar("same-calendar-id", "Personal", [first]));
+        fake.SeedCalendars(secondMailbox, new OutlookCalendar("same-calendar-id", "Work", [first with { Title = "Second account" }]));
         fake.SeedCalendars(otherMailbox, new OutlookCalendar("same-calendar-id", "Other personal", [first with { Title = "Other owner" }]));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
         await QueueAsync(owner, graphAlias);
         await RunNextAsync();
+        await QueueAsync(owner, secondAlias);
+        await RunNextAsync();
         await QueueAsync(other, otherAlias);
         await RunNextAsync();
 
-        var saved = Assert.Single(await store.ReadAsync(owner, default));
+        var saved = await ReadCalendarAccountAsync(graphAlias);
         Assert.Equal(now, saved.SyncedAt);
         Assert.Equal(first, Assert.Single(Assert.Single(saved.Included!.Calendars).Events));
         Assert.False(await store.SetIncludedAsync(other, graphAlias, "same-calendar-id", false, default));
         await using (var ui = new BunitContext())
         {
             ui.Services.AddSingleton(store);
+            ui.Services.AddSingleton(new InboxStore(contexts, clock));
             ui.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
             ui.Services.AddSingleton<TimeProvider>(clock);
             ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
@@ -73,11 +79,16 @@ public sealed class CalendarSyncTests
             var tab = ui.Render<TodayTab>();
             tab.WaitForAssertion(() => Assert.Contains("Time zone: America/Los_Angeles", tab.Markup));
             Assert.Contains("First", tab.Markup);
+            Assert.Contains("Second account", tab.Markup);
             Assert.DoesNotContain("Other owner", tab.Markup);
-            await tab.Find("input[type=checkbox]").ChangeAsync(new ChangeEventArgs { Value = false });
+            var personal = Assert.Single(tab.FindAll("label.calendar-inclusion"),
+                label => label.TextContent.Contains("Include Personal", StringComparison.Ordinal));
+            await personal.QuerySelector("input")!.ChangeAsync(new ChangeEventArgs { Value = false });
             Assert.DoesNotContain("First", tab.Markup);
+            Assert.Contains("Second account", tab.Markup);
         }
-        Assert.Empty(Assert.Single(await store.ReadAsync(owner, default)).Included!.Calendars);
+        Assert.Empty((await ReadCalendarAccountAsync(graphAlias)).Included!.Calendars);
+        Assert.Single((await ReadCalendarAccountAsync(secondAlias)).Included!.Calendars);
         Assert.Single(Assert.Single(await store.ReadAsync(other, default)).Included!.Calendars);
 
         clock.Now = now.AddHours(1);
@@ -85,12 +96,15 @@ public sealed class CalendarSyncTests
         await QueueAsync(owner, graphAlias);
         var failure = await Assert.ThrowsAsync<TransientJobException>(RunNextAsync);
         Assert.Equal("calendar_unavailable", failure.ErrorCode);
-        var stillSaved = Assert.Single(await store.ReadAsync(owner, default));
+        var stillSaved = await ReadCalendarAccountAsync(graphAlias);
         Assert.Equal(now, stillSaved.SyncedAt);
         Assert.Equal(first, Assert.Single(Assert.Single(stillSaved.Snapshot!.Calendars).Events));
         Assert.Empty(stillSaved.Included!.Calendars);
         Assert.Equal("Other owner", Assert.Single(Assert.Single(Assert.Single(await store.ReadAsync(other, default))
             .Snapshot!.Calendars).Events).Title);
+
+        async Task<CalendarAccount> ReadCalendarAccountAsync(string alias) =>
+            Assert.Single(await store.ReadAsync(owner, default), account => account.Id == alias);
 
         async Task<Guid> CreateOwnerAsync()
         {
@@ -105,7 +119,8 @@ public sealed class CalendarSyncTests
         {
             Assert.Equal("connected", await connections.SaveAsync(id, providerName, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
-            return Assert.Single(await connections.ListAsync(id, default), a => a.Provider == providerName).Id;
+            return Assert.Single(await connections.ListAsync(id, default),
+                a => a.Provider == providerName && a.DisplayName == subject).Id;
         }
 
         Task<WorkItemProgress> QueueAsync(Guid id, string alias) => orchestrator.QueueAsync(id,
