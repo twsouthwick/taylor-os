@@ -1,9 +1,9 @@
 namespace TayOs.Services;
 
-internal sealed record AgendaDay(DateOnly Date, CalendarEvent[] Events, CalendarSlot[] FreeTime);
-internal sealed record CalendarSlot(DateTimeOffset Start, DateTimeOffset End);
-internal sealed record CalendarConflict(CalendarEvent First, CalendarEvent Second);
-internal sealed record CalendarAgenda(AgendaDay[] Days, CalendarConflict[] Conflicts, bool HasCoverage)
+public sealed record AgendaDay(DateOnly Date, CalendarEvent[] Events, CalendarSlot[] FreeTime);
+public sealed record CalendarSlot(DateTimeOffset Start, DateTimeOffset End);
+public sealed record CalendarConflict(CalendarEvent First, CalendarEvent Second);
+public sealed record CalendarAgenda(AgendaDay[] Days, CalendarConflict[] Conflicts, bool HasCoverage)
 {
     public static CalendarAgenda Create(IEnumerable<CalendarSnapshot?> snapshots, DateTimeOffset now, TimeZoneInfo zone)
     {
@@ -66,7 +66,7 @@ internal sealed record CalendarAgenda(AgendaDay[] Days, CalendarConflict[] Confl
         return slots.ToArray();
     }
 
-    internal static TimeZoneInfo? FindZone(string id) =>
+    public static TimeZoneInfo? FindZone(string id) =>
         TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null;
 
     private static DateTimeOffset Boundary(DateOnly date, TimeOnly time, TimeZoneInfo zone)

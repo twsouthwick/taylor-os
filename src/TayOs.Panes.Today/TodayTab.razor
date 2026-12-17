@@ -1,4 +1,5 @@
 @using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.Logging
 @using Microsoft.JSInterop
 @using TayOs.Models
 @using TayOs.Services
@@ -216,7 +217,7 @@
         if (!firstRender) return;
         try
         {
-            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", _lifetime.Token, "./today.js");
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", _lifetime.Token, "./_content/TayOs.Panes.Today/today.js");
             var id = await module.InvokeAsync<string>("getTimeZone", _lifetime.Token);
             _zone = CalendarAgenda.FindZone(id) ?? TimeZoneInfo.Utc;
             if (_zone.Id != id && _zone.Equals(TimeZoneInfo.Utc))
