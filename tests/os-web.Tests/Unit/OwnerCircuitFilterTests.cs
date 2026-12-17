@@ -1,0 +1,118 @@
+using System.Text;
+using Microsoft.AspNetCore.Components.Server;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Tests.Unit;
+
+[Trait("Category", "Unit")]
+public sealed class OwnerCircuitFilterTests
+{
+    [Fact]
+    public async Task HubCannotResumeAnotherSessionsCircuitOrContinueAfterItsSessionChanges()
+    {
+        var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), new FakeTimeProvider());
+        var owner = Guid.NewGuid();
+        var ticket = OwnerSessionsTests.Ticket(owner);
+        var firstSession = await sessions.StoreAsync(ticket);
+        var secondTicket = OwnerSessionsTests.Ticket(owner);
+        var secondSession = await sessions.StoreAsync(secondTicket);
+        sessions.RegisterCircuit("other-circuit", owner, firstSession, "connection-1");
+        sessions.RegisterCircuit("owned-circuit", owner, secondSession, "connection-2");
+
+        var filter = new OwnerCircuitFilter(sessions);
+        var caller = Substitute.For<HubCallerContext>();
+        caller.ConnectionId.Returns("connection-2");
+        caller.User.Returns(secondTicket.Principal);
+        caller.Items.Returns(new Dictionary<object, object?>());
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var hub = new TestHub();
+        await filter.OnConnectedAsync(new HubLifetimeContext(caller, services, hub), _ => Task.CompletedTask);
+        var resume = typeof(TestHub).GetMethod(nameof(TestHub.ResumeCircuit))!;
+        var denied = new HubInvocationContext(caller, services, hub, resume, ["other-circuit"]);
+        var allowed = new HubInvocationContext(caller, services, hub, resume, ["owned-circuit"]);
+
+        Assert.Null(await filter.InvokeMethodAsync(denied, UnexpectedDispatch));
+        Assert.Equal("replacement-circuit",
+            await filter.InvokeMethodAsync(allowed, _ => ValueTask.FromResult<object?>("replacement-circuit")));
+        Assert.False(sessions.OwnsCircuit("owned-circuit", owner, secondSession));
+        Assert.True(sessions.OwnsCircuit("replacement-circuit", owner, secondSession));
+
+        caller.User.Returns(ticket.Principal);
+        await Assert.ThrowsAsync<HubException>(async () => await filter.InvokeMethodAsync(allowed, UnexpectedDispatch));
+        caller.Received(1).Abort();
+
+        static ValueTask<object?> UnexpectedDispatch(HubInvocationContext _) =>
+            throw new InvalidOperationException("Unexpected dispatch.");
+    }
+
+    [Theory]
+    [InlineData("application/x-www-form-urlencoded", null)]
+    [InlineData("multipart/form-data; boundary=taylor", "--taylor\r\nContent-Disposition: form-data; name=\"circuitId\"\r\n\r\nunterminated")]
+    [InlineData("application/x-www-form-urlencoded", "other=1")]
+    [InlineData("application/x-www-form-urlencoded", "circuitId=a&circuitId=b")]
+    [InlineData("application/x-www-form-urlencoded", "circuitId=")]
+    public async Task MalformedCircuitDisconnectFormsAreBadRequests(string contentType, string? body)
+    {
+        // More fields than FormOptions.ValueCountLimit exercises form reader errors.
+        body ??= string.Join('&', Enumerable.Range(0, 1100).Select(i => $"f{i}=1"));
+        using var requestBody = new MemoryStream(Encoding.UTF8.GetBytes(body));
+        var context = FormRequest(contentType, requestBody);
+
+        await OwnerCircuitFilter.AuthorizeDisconnectAsync(context, _ => throw new InvalidOperationException("Unexpected dispatch."));
+
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("owned", true)]
+    [InlineData("other session", false)]
+    [InlineData("other owner", false)]
+    [InlineData("unknown circuit", false)]
+    public async Task OnlyTheOwningSessionCanDispatchDisconnect(string scenario, bool allowed)
+    {
+        var owner = Guid.NewGuid();
+        var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), new FakeTimeProvider());
+        var ticket = OwnerSessionsTests.Ticket(owner);
+        var session = await sessions.StoreAsync(ticket);
+        sessions.RegisterCircuit("synthetic-circuit", owner, session, "synthetic-connection");
+        if (scenario is "other session" or "other owner")
+        {
+            ticket = OwnerSessionsTests.Ticket(scenario == "other owner" ? Guid.NewGuid() : owner);
+            await sessions.StoreAsync(ticket);
+        }
+
+        using var services = new ServiceCollection().AddSingleton(sessions).BuildServiceProvider();
+        using var body = new MemoryStream(Encoding.UTF8.GetBytes(
+            scenario == "unknown circuit" ? "circuitId=unknown" : "circuitId=synthetic-circuit"));
+        var context = FormRequest("application/x-www-form-urlencoded", body);
+        context.RequestServices = services;
+        context.User = ticket.Principal;
+        var reached = false;
+        await OwnerCircuitFilter.AuthorizeDisconnectAsync(context, _ => { reached = true; return Task.CompletedTask; });
+
+        Assert.Equal(allowed, reached);
+        Assert.Equal(allowed ? StatusCodes.Status200OK : StatusCodes.Status404NotFound, context.Response.StatusCode);
+    }
+
+    private static DefaultHttpContext FormRequest(string contentType, Stream body)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/_blazor/disconnect";
+        context.Request.ContentType = contentType;
+        context.Request.Body = body;
+        return context;
+    }
+
+    private sealed class TestHub : Hub
+    {
+        public string ResumeCircuit(string circuitId) => circuitId;
+    }
+}
