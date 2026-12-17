@@ -9,6 +9,7 @@ internal static class PaneViewExtensions
         services
             .AddPaneView<OverviewPaneView>()
             .AddPaneView<MailPaneView>()
+            .AddPaneView<NewsPaneView>()
             .AddPaneView<TasksPaneView>()
             .AddPaneView<AccountsPaneView>();
 

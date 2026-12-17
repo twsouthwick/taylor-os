@@ -1,0 +1,107 @@
+using System.Net;
+using System.Security.Claims;
+using Bunit;
+using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Components;
+using TayOs.Data;
+using TayOs.Services;
+using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Tests;
+
+public sealed class NewsSubscriptionTests
+{
+    private const string Feed = "https://feeds.example/feed.xml";
+    private const string Opml = """
+        <opml version="2.0"><body><outline text="Reading">
+            <outline xmlUrl="https://feeds.example/feed.xml"/>
+            <outline xmlUrl="https://feeds.example/feed.xml#repeat"/>
+            <outline xmlUrl="http://127.0.0.1/feed.xml"/>
+        </outline></body></opml>
+        """;
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task SubscriptionWritesAndDuplicateChecksAreOwnerScoped()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        using var fetcher = CreateFetcher();
+        var factory = database.CreateContextFactory();
+        var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+        var owners = new AppUserStore(factory);
+        var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
+        var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
+
+        var concurrent = await Task.WhenAll(subscriptions.AddAsync(alice, Feed),
+            subscriptions.AddAsync(alice, "HTTPS://feeds.example:443/feed.xml#fragment"));
+        Assert.Single(concurrent, result => result);
+        var aliceFeed = Assert.Single(await subscriptions.ListAsync(alice));
+        Assert.Equal("Synthetic feed", aliceFeed.Title);
+        Assert.Equal("https://publisher.example/", aliceFeed.SiteUrl);
+        Assert.Null(aliceFeed.LastSuccessfulRefreshAtUtc);
+
+        Assert.Empty(await subscriptions.ListAsync(bob));
+        Assert.False(await subscriptions.EditAsync(bob, aliceFeed.Id, "wrong owner", null, true));
+        Assert.False(await subscriptions.RemoveAsync(bob, aliceFeed.Id));
+        using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Opml));
+        var preview = await subscriptions.PreviewAsync(bob, file);
+        Assert.Equal(ImportDisposition.New, preview.Rows[0].Disposition);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => subscriptions.ConfirmAsync(alice, preview));
+        Assert.Empty(await subscriptions.ListAsync(bob));
+        Assert.Equal(1, await subscriptions.ConfirmAsync(bob, preview));
+        Assert.Equal(0, await subscriptions.ConfirmAsync(bob, preview));
+        Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync(bob)).Group);
+
+        Assert.True(await subscriptions.EditAsync(alice, aliceFeed.Id, " Renamed ", " Weekend ", true));
+        var updated = Assert.Single(await subscriptions.ListAsync(alice));
+        Assert.Equal("Renamed", updated.Title);
+        Assert.Equal("Weekend", updated.Group);
+        Assert.True(updated.IsPaused);
+        Assert.True(await subscriptions.RemoveAsync(alice, aliceFeed.Id));
+        Assert.Empty(await subscriptions.ListAsync(alice));
+        Assert.Single(await subscriptions.ListAsync(bob));
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task NewsTabShowsPreviewAndOnlyPersistsOnConfirmation()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        using var fetcher = CreateFetcher();
+        var factory = database.CreateContextFactory();
+        var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+        var owner = await new AppUserStore(factory).ResolveAsync("https://login.example.test", "alice", null, default);
+
+        await using var context = new BunitContext();
+        context.Services.AddSingleton(subscriptions);
+        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
+        tab.WaitForAssertion(() => Assert.Contains("You don't follow any feeds yet", tab.Markup));
+
+        var file = InputFileContent.CreateFromText(Opml, "reading.opml");
+        tab.FindComponent<InputFile>().UploadFiles(file);
+        tab.WaitForAssertion(() => Assert.Contains("Destination blocked", tab.Markup));
+        Assert.Contains("1 new, 1 duplicate", tab.Markup);
+        Assert.Empty(await subscriptions.ListAsync(owner));
+
+        tab.FindAll("button").Single(button => button.TextContent == "Cancel import").Click();
+        Assert.DoesNotContain("OPML preview", tab.Markup);
+        Assert.Empty(await subscriptions.ListAsync(owner));
+
+        tab.FindComponent<InputFile>().UploadFiles(file);
+        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
+        tab.FindAll("button").Single(button => button.TextContent == "Confirm import").Click();
+        tab.WaitForAssertion(() => Assert.Contains("Last successful refresh: Never", tab.Markup));
+        Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync(owner)).Group);
+    }
+
+    private static PublicHttpFetcher CreateFetcher() => NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new StringContent("""
+            <rss version="2.0"><channel><title>Synthetic feed</title><link>https://publisher.example/</link></channel></rss>
+            """)
+    });
+}

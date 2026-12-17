@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217163606_ProtectDashboardCacheAndRetainHistory";
+    public override string LastMigrationId => "20261217171646_AddNewsSubscriptions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -407,6 +407,47 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("message_embeddings");
             });
 
+        modelBuilder.Entity("TayOs.Data.NewsSubscription", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("FeedUrl")
+                    .IsRequired()
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)")
+                    .UseCollation("C");
+
+                b.Property<string>("Group")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<bool>("IsPaused")
+                    .HasColumnType("boolean");
+
+                b.Property<DateTimeOffset?>("LastSuccessfulRefreshAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("SiteUrl")
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.HasKey("OwnerId", "Id");
+
+                b.HasIndex("OwnerId", "FeedUrl")
+                    .IsUnique();
+
+                b.ToTable("news_subscriptions");
+            });
+
         modelBuilder.Entity("TayOs.Data.OwnerRecord", b =>
             {
                 b.Property<Guid>("Id")
@@ -563,6 +604,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.InboxMessageRecord", null)
                     .WithOne()
                     .HasForeignKey("TayOs.Data.MessageEmbedding", "OwnerId", "MailboxAlias", "ProviderMessageId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.NewsSubscription", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

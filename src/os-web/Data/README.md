@@ -22,6 +22,21 @@ regeneration on the next sync. Without `EMBEDDINGS_DIMENSIONS`, unchanged messag
 regenerated so a provider-side dimension change cannot leave stale vectors. See
 [embedding configuration](../../../DEVELOPER.md#run-locally).
 
+## News subscriptions
+
+`news_subscriptions` stores feed URLs, display names, site links, optional groups, pause state and
+the last successful refresh per owner. The database enforces one subscription per normalized URL
+per owner. Initial URL validation is not a refresh. Removing a subscription takes it out of the
+live list that future digest jobs will use; saved digests must not depend on subscription rows.
+
+The News pane checks RSS 2.0 and Atom over HTTP(S) without using cookies, credentials, or the system
+proxy. It rejects non-public addresses during connection setup (including on redirects), follows at
+most three redirects, and caps each fetch at 10 seconds and 1 MiB. OPML is limited to 1 MiB, 100 feed
+entries and 32 XML levels. XML DTDs and external entities are disabled. The preview has no writes;
+confirmation atomically inserts only still-new approved entries. The nearest enclosing OPML folder
+supplies the optional group. Only the URL is read from feed outlines; embedded user information and
+query strings are rejected rather than risk importing credentials.
+
 ## Dashboard sign-in
 
 Configure the web process with these environment variables; app settings files and user secrets
