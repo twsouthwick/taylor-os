@@ -1,0 +1,46 @@
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
+
+namespace TayOs.Data;
+
+public static class PostgresDataProtection
+{
+    public static void AddPostgresDataProtection(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        bool isDevelopment)
+    {
+        var dataProtection = services.AddDataProtection();
+        var certificatePath = configuration["DataProtection:CertificatePath"];
+        if (string.IsNullOrWhiteSpace(certificatePath))
+        {
+            if (!isDevelopment)
+            {
+                throw new InvalidOperationException(
+                    "DataProtection:CertificatePath is required outside Development to encrypt the PostgreSQL key ring.");
+            }
+
+            dataProtection.UseEphemeralDataProtectionProvider();
+            return;
+        }
+
+        var certificate = X509CertificateLoader.LoadPkcs12FromFile(
+            certificatePath,
+            configuration["DataProtection:CertificatePassword"],
+            X509KeyStorageFlags.EphemeralKeySet);
+        using var privateKey = certificate.GetRSAPrivateKey();
+        if (privateKey is null)
+        {
+            certificate.Dispose();
+            throw new InvalidOperationException(
+                "The Data Protection certificate must include an RSA private key.");
+        }
+
+        dataProtection.ProtectKeysWithCertificate(certificate);
+        services.AddSingleton<IXmlRepository, PostgresXmlRepository>();
+        services.AddOptions<KeyManagementOptions>()
+            .Configure<IXmlRepository>((options, repository) => options.XmlRepository = repository);
+    }
+}

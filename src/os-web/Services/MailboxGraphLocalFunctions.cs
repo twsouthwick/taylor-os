@@ -21,9 +21,9 @@ internal static class MailboxGraphLocalFunctions
         });
     }
 
-    public static async Task<string> ListMessagesAsync(MailboxAuthService authService, string mailboxAlias, int top, string folder, CancellationToken cancellationToken)
+    public static async Task<string> ListMessagesAsync(MailboxAuthService authService, Guid ownerId, string mailboxAlias, int top, string folder, CancellationToken cancellationToken)
     {
-        var graphClient = authService.CreateGraphClient(mailboxAlias, out var errorResult);
+        var graphClient = authService.CreateGraphClient(ownerId, mailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -57,9 +57,9 @@ internal static class MailboxGraphLocalFunctions
         }));
     }
 
-    public static async Task<string> SummarizeMessageAsync(MailboxAuthService authService, string mailboxAlias, string messageId, CancellationToken cancellationToken)
+    public static async Task<string> SummarizeMessageAsync(MailboxAuthService authService, Guid ownerId, string mailboxAlias, string messageId, CancellationToken cancellationToken)
     {
-        var graphClient = authService.CreateGraphClient(mailboxAlias, out var errorResult);
+        var graphClient = authService.CreateGraphClient(ownerId, mailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -94,14 +94,14 @@ internal static class MailboxGraphLocalFunctions
         });
     }
 
-    public static async Task<string> CreateFolderAsync(MailboxAuthService authService, string mailboxAlias, string displayName, string? parentFolderId, CancellationToken cancellationToken)
+    public static async Task<string> CreateFolderAsync(MailboxAuthService authService, Guid ownerId, string mailboxAlias, string displayName, string? parentFolderId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(displayName))
         {
             return JsonSerializer.Serialize(new { message = "displayName is required." });
         }
 
-        var graphClient = authService.CreateGraphClient(mailboxAlias, out var errorResult);
+        var graphClient = authService.CreateGraphClient(ownerId, mailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -120,14 +120,14 @@ internal static class MailboxGraphLocalFunctions
         });
     }
 
-    public static async Task<string> RenameFolderAsync(MailboxAuthService authService, string mailboxAlias, string folderId, string newDisplayName, CancellationToken cancellationToken)
+    public static async Task<string> RenameFolderAsync(MailboxAuthService authService, Guid ownerId, string mailboxAlias, string folderId, string newDisplayName, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(folderId) || string.IsNullOrWhiteSpace(newDisplayName))
         {
             return JsonSerializer.Serialize(new { message = "folderId and newDisplayName are required." });
         }
 
-        var graphClient = authService.CreateGraphClient(mailboxAlias, out var errorResult);
+        var graphClient = authService.CreateGraphClient(ownerId, mailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;

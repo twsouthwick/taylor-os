@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using TayOs.Data;
 
 namespace TayOs.Services;
@@ -13,6 +14,7 @@ public enum MailboxOperationType
 }
 
 public sealed record PreparedMailboxOperation(
+    Guid OwnerId,
     string OperationId,
     MailboxOperationType Type,
     string MailboxAlias,
@@ -36,17 +38,18 @@ public sealed class MailboxOperationService
     private static readonly TimeSpan OperationLifetime = TimeSpan.FromMinutes(5);
 
     private readonly MailboxAuthService _authService;
-    private readonly IDbContextFactory<TayOsDbContext> _dbContextFactory;
+    private readonly OwnerScopedDbContextFactory _dbContextFactory;
 
-    public MailboxOperationService(MailboxAuthService authService, IDbContextFactory<TayOsDbContext> dbContextFactory)
+    public MailboxOperationService(MailboxAuthService authService, OwnerScopedDbContextFactory dbContextFactory)
     {
         _authService = authService;
         _dbContextFactory = dbContextFactory;
     }
 
-    public string PrepareReview(string mailboxAlias, string folder, int messageCount, string action = "review")
+    public string PrepareReview(Guid ownerId, string mailboxAlias, string folder, int messageCount, string action = "review")
     {
-        var operation = Store(new PreparedMailboxOperation(
+        return StoreAndPreview(new PreparedMailboxOperation(
+            ownerId,
             NewOperationId(),
             MailboxOperationType.Review,
             NormalizeAlias(mailboxAlias),
@@ -56,11 +59,9 @@ public sealed class MailboxOperationService
             TargetFolderId: null,
             DateTimeOffset.UtcNow.Add(OperationLifetime),
             $"Prepared a {action} for {Math.Max(0, messageCount)} message(s) in {folder}."));
-
-        return Preview(operation);
     }
 
-    public string PrepareBatchMove(string mailboxAlias, string folder, IReadOnlyList<string> messageIds, string destinationFolderId)
+    public string PrepareBatchMove(Guid ownerId, string mailboxAlias, string folder, IReadOnlyList<string> messageIds, string destinationFolderId)
     {
         if (messageIds.Count == 0)
         {
@@ -72,7 +73,8 @@ public sealed class MailboxOperationService
             return JsonSerializer.Serialize(new { message = "destinationFolderId is required." });
         }
 
-        var operation = Store(new PreparedMailboxOperation(
+        return StoreAndPreview(new PreparedMailboxOperation(
+            ownerId,
             NewOperationId(),
             MailboxOperationType.BatchMove,
             NormalizeAlias(mailboxAlias),
@@ -82,18 +84,17 @@ public sealed class MailboxOperationService
             TargetFolderId: null,
             DateTimeOffset.UtcNow.Add(OperationLifetime),
             $"Prepared a move of {messageIds.Count} message(s) from {folder} to folder {destinationFolderId}."));
-
-        return Preview(operation);
     }
 
-    public string PrepareBatchDelete(string mailboxAlias, string folder, IReadOnlyList<string> messageIds)
+    public string PrepareBatchDelete(Guid ownerId, string mailboxAlias, string folder, IReadOnlyList<string> messageIds)
     {
         if (messageIds.Count == 0)
         {
             return JsonSerializer.Serialize(new { message = "At least one messageId is required." });
         }
 
-        var operation = Store(new PreparedMailboxOperation(
+        return StoreAndPreview(new PreparedMailboxOperation(
+            ownerId,
             NewOperationId(),
             MailboxOperationType.BatchDelete,
             NormalizeAlias(mailboxAlias),
@@ -103,18 +104,17 @@ public sealed class MailboxOperationService
             TargetFolderId: null,
             DateTimeOffset.UtcNow.Add(OperationLifetime),
             $"Prepared a delete of {messageIds.Count} message(s) from {folder}."));
-
-        return Preview(operation);
     }
 
-    public string PrepareFolderDelete(string mailboxAlias, string folderId, string folderDisplayName)
+    public string PrepareFolderDelete(Guid ownerId, string mailboxAlias, string folderId, string folderDisplayName)
     {
         if (string.IsNullOrWhiteSpace(folderId))
         {
             return JsonSerializer.Serialize(new { message = "folderId is required." });
         }
 
-        var operation = Store(new PreparedMailboxOperation(
+        return StoreAndPreview(new PreparedMailboxOperation(
+            ownerId,
             NewOperationId(),
             MailboxOperationType.FolderDelete,
             NormalizeAlias(mailboxAlias),
@@ -124,19 +124,21 @@ public sealed class MailboxOperationService
             TargetFolderId: folderId,
             DateTimeOffset.UtcNow.Add(OperationLifetime),
             $"Prepared deletion of folder '{folderDisplayName}' ({folderId})."));
-
-        return Preview(operation);
     }
 
-    public async Task<string> ConfirmReviewAsync(string operationId, string? mailboxAlias, bool dryRun, CancellationToken cancellationToken = default)
+    public async Task<string> ConfirmReviewAsync(Guid ownerId, string operationId, string? mailboxAlias, bool dryRun, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(operationId))
         {
             return JsonSerializer.Serialize(new { message = "operationId is required." });
         }
 
-        await using var db = await _dbContextFactory.CreateDbContextAsync(cancellationToken);
-        var record = await db.PreparedMailboxOperations.FindAsync(new object?[] { operationId }, cancellationToken);
+        await using var db = await _dbContextFactory.CreateDbContextAsync(ownerId, cancellationToken);
+        var record = await db.PreparedMailboxOperations.SingleOrDefaultAsync(
+            operation => operation.OperationId == operationId
+                && db.MailboxAccounts.Any(account => account.OwnerId == operation.OwnerId
+                    && account.Alias == operation.MailboxAlias),
+            cancellationToken);
         if (record is null || record.Status != PreparedOperationStatus.Prepared)
         {
             return JsonSerializer.Serialize(new { operationId, status = "not-found", message = "No prepared operation matches that ID; it may have expired or already executed." });
@@ -179,6 +181,7 @@ public sealed class MailboxOperationService
         await db.SaveChangesAsync(cancellationToken);
 
         var operation = new PreparedMailboxOperation(
+            record.OwnerId,
             record.OperationId,
             record.Type,
             record.MailboxAlias,
@@ -199,10 +202,10 @@ public sealed class MailboxOperationService
         };
     }
 
-    public string CancelOperation(string operationId)
+    public string CancelOperation(Guid ownerId, string operationId)
     {
-        using var db = _dbContextFactory.CreateDbContext();
-        var record = db.PreparedMailboxOperations.Find(operationId);
+        using var db = _dbContextFactory.CreateDbContext(ownerId);
+        var record = db.PreparedMailboxOperations.SingleOrDefault(operation => operation.OperationId == operationId);
         if (record is null || record.Status != PreparedOperationStatus.Prepared)
         {
             return JsonSerializer.Serialize(new { operationId, status = "not-found" });
@@ -215,7 +218,7 @@ public sealed class MailboxOperationService
 
     private async Task<string> ExecuteBatchMoveAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
     {
-        var graphClient = _authService.CreateGraphClient(operation.MailboxAlias, out var errorResult);
+        var graphClient = _authService.CreateGraphClient(operation.OwnerId, operation.MailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -251,7 +254,7 @@ public sealed class MailboxOperationService
 
     private async Task<string> ExecuteBatchDeleteAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
     {
-        var graphClient = _authService.CreateGraphClient(operation.MailboxAlias, out var errorResult);
+        var graphClient = _authService.CreateGraphClient(operation.OwnerId, operation.MailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -283,7 +286,7 @@ public sealed class MailboxOperationService
 
     private async Task<string> ExecuteFolderDeleteAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
     {
-        var graphClient = _authService.CreateGraphClient(operation.MailboxAlias, out var errorResult);
+        var graphClient = _authService.CreateGraphClient(operation.OwnerId, operation.MailboxAlias, out var errorResult);
         if (graphClient is null)
         {
             return errorResult;
@@ -315,11 +318,16 @@ public sealed class MailboxOperationService
         }
     }
 
-    private PreparedMailboxOperation Store(PreparedMailboxOperation operation)
+    private string StoreAndPreview(PreparedMailboxOperation operation)
     {
-        using var db = _dbContextFactory.CreateDbContext();
+        using var db = _dbContextFactory.CreateDbContext(operation.OwnerId);
+        using var transaction = db.Database.BeginTransaction();
+        db.PreparedMailboxOperations
+            .Where(record => record.ExpiresAtUtc < DateTimeOffset.UtcNow)
+            .ExecuteDelete();
         db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord
         {
+            OwnerId = operation.OwnerId,
             OperationId = operation.OperationId,
             Type = operation.Type,
             MailboxAlias = operation.MailboxAlias,
@@ -332,8 +340,26 @@ public sealed class MailboxOperationService
             Status = PreparedOperationStatus.Prepared,
             CreatedAtUtc = DateTimeOffset.UtcNow
         });
-        db.SaveChanges();
-        return operation;
+        try
+        {
+            db.SaveChanges();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.ForeignKeyViolation,
+            ConstraintName: TayOsDbContext.PreparedOperationAccountForeignKey
+        })
+        {
+            return JsonSerializer.Serialize(new
+            {
+                mailboxAlias = operation.MailboxAlias,
+                status = "mailbox-not-found",
+                message = "Select an existing mailbox before preparing an operation."
+            });
+        }
+
+        transaction.Commit();
+        return Preview(operation);
     }
 
     private static string Preview(PreparedMailboxOperation operation)
