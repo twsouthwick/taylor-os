@@ -23,7 +23,7 @@ public sealed class SharedCacheRedisTests
         var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(cancellation);
         Assert.Contains(appHost.Resources, resource => resource.Name == SharedCacheRegistration.ConnectionName);
         await using var app = await appHost.BuildAsync(cancellation);
-        await app.StartAsync(cancellation);
+        await ContainerRuntime.StartAsync(app, cancellation);
         await ContainerRuntime.WaitForHealthyAsync(app, cancellation, SharedCacheRegistration.ConnectionName);
 
         // Register the cache exactly as os-web does, with the connection string Aspire injects.

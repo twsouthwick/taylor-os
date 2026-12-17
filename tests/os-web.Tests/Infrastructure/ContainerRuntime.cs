@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Xunit;
@@ -36,16 +37,42 @@ public sealed class PostgresTraitDiscoverer : ITraitDiscoverer
     }
 }
 
-/// <summary>Thrown only when Aspire reports a container resource in its runtime-unhealthy state.</summary>
-public sealed class ContainerRuntimeUnavailableException(string message) : Exception(message);
+/// <summary>Thrown only when Aspire reports that the selected container runtime is unavailable.</summary>
+public sealed class ContainerRuntimeUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
 
 public static class ContainerRuntime
 {
     public const string RequiredVariable = "TAYOS_REQUIRE_CONTAINER_RUNTIME";
 
+    private const string Advice =
+        "Start a container runtime supported by Aspire (https://aka.ms/aspire/containers); ASPIRE_CONTAINER_RUNTIME " +
+        "selects a non-default one.";
+
     internal static bool IsRequired =>
         Environment.GetEnvironmentVariable(RequiredVariable) is { } value &&
         (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Starts the app. Aspire's DCP dependency check throws from <c>CheckDcpInfoAndLogErrors</c> only when the
+    /// selected container runtime is not installed or not healthy; that failure becomes
+    /// <see cref="ContainerRuntimeUnavailableException"/> and every other startup failure propagates unchanged.
+    /// </summary>
+    public static async Task StartAsync(DistributedApplication app, CancellationToken ct)
+    {
+        try
+        {
+            await app.StartAsync(ct);
+        }
+        catch (DistributedApplicationException error) when (IsRuntimeCheckFailure(error))
+        {
+            throw new ContainerRuntimeUnavailableException(
+                $"Aspire reported that no healthy container runtime is available: {error.Message}{Environment.NewLine}{Advice}", error);
+        }
+    }
+
+    internal static bool IsRuntimeCheckFailure(Exception error) =>
+        new StackTrace(error, false).GetFrame(0)?.GetMethod() is { Name: "CheckDcpInfoAndLogErrors" } method &&
+        method.DeclaringType?.FullName == "Aspire.Hosting.Dcp.DcpDependencyCheck";
 
     /// <summary>
     /// Waits for the resources to become healthy. If Aspire marks any resource <see cref="KnownResourceStates.RuntimeUnhealthy"/>
@@ -69,9 +96,7 @@ public static class ContainerRuntime
         if (await unavailable is { } resource)
         {
             throw new ContainerRuntimeUnavailableException(
-                $"Aspire reported resource '{resource}' as {KnownResourceStates.RuntimeUnhealthy}: no healthy container " +
-                "runtime is available. Start Docker, Podman, or another container runtime supported by Aspire " +
-                "(see https://aka.ms/aspire/containers), or set ASPIRE_CONTAINER_RUNTIME to select one.");
+                $"Aspire reported resource '{resource}' as {KnownResourceStates.RuntimeUnhealthy}.{Environment.NewLine}{Advice}");
         }
 
         await healthy;

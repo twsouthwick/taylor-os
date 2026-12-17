@@ -51,7 +51,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         });
         Assert.Contains(builder.Resources, resource => resource.Name == "authelia");
         await using var app = await builder.BuildAsync(cancellation);
-        await app.StartAsync(cancellation);
+        await ContainerRuntime.StartAsync(app, cancellation);
         try
         {
             await ContainerRuntime.WaitForHealthyAsync(app, cancellation, "os-web", "os-web-wrong-issuer");

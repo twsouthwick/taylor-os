@@ -41,7 +41,7 @@ public sealed class PostgresFixture : IAsyncLifetime
         var app = await BuildAppAsync(ct);
         try
         {
-            await app.StartAsync(ct);
+            await ContainerRuntime.StartAsync(app, ct);
             await ContainerRuntime.WaitForHealthyAsync(app, ct, "postgres");
             var connectionString = await app.GetConnectionStringAsync("postgres", ct)
                 ?? throw new InvalidOperationException("The AppHost postgres resource did not expose a connection string.");
