@@ -298,7 +298,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
             context.Services.AddSingleton(orchestrator);
-            context.Services.AddSingleton(subscriptions);
+            context.Services.AddSingleton<INewsSubscriptionStore>(subscriptions);
             context.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
 
             var pane = new PaneViewContext(await orchestrator.GetAllAsync(owner), null, default, default);
