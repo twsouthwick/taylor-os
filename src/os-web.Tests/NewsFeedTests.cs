@@ -31,6 +31,106 @@ public sealed class NewsFeedTests
         Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml("<html><title>A page</title></html>"), FeedUrl));
     }
 
+    [Fact]
+    public void AtomUsesThePublisherIdNotTheLinkOrTitleForEntryIdentity()
+    {
+        const string atom = """
+            <feed xmlns="http://www.w3.org/2005/Atom" xml:base="/publication/">
+              <title>Atom fixture</title><id>urn:synthetic:feed</id><updated>2026-12-17T09:00:00Z</updated>
+              <entry xml:base="articles/">
+                <id>urn:synthetic:item</id><title>Headline</title><link href="one"/><summary>Excerpt</summary>
+                <published>2026-12-17T02:00:00-07:00</published>
+              </entry>
+              <entry><id>urn:synthetic:item</id><title>Duplicate</title></entry>
+            </feed>
+            """;
+
+        var original = Assert.Single(FeedXml.ReadItems(Xml(atom), FeedUrl, null));
+        var revisedXml = atom.Replace("Headline", "Revised headline").Replace("href=\"one\"", "href=\"two\"");
+        var revised = Assert.Single(FeedXml.ReadItems(Xml(revisedXml), FeedUrl, null));
+        Assert.Equal("https://feeds.example/publication/articles/one", original.Url);
+        Assert.Equal(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero), original.PublishedAtUtc);
+        Assert.Equal(original.Key, revised.Key);
+        Assert.NotEqual(original.ContentHash(), revised.ContentHash());
+    }
+
+    [Fact]
+    public void HtmlExcerptsBecomePlainTextBeforeTruncation()
+    {
+        var longParagraph = string.Concat(Enumerable.Repeat("<p><strong>word</strong> </p>", 300));
+        var rss = $$"""
+            <rss version="2.0"><channel><title>T</title><link>https://p.example/</link><description>D</description>
+              <item><guid>1</guid><description><![CDATA[<p>Fish &amp; <b>chips</b></p><script>alert(1)</script>&lt;not a tag&gt;]]></description></item>
+              <item><guid>2</guid><description><![CDATA[{{longParagraph}}]]></description></item>
+            </channel></rss>
+            """;
+        const string atom = """
+            <feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><id>urn:f</id><updated>2026-12-17T09:00:00Z</updated>
+              <entry><id>urn:html</id><title>H</title><summary type="html">&lt;em&gt;Caf&amp;eacute;&lt;/em&gt; news</summary></entry>
+              <entry><id>urn:text</id><title>T</title><summary type="text">Literal &lt;b&gt; text</summary></entry>
+            </feed>
+            """;
+
+        var excerpts = FeedXml.ReadItems(Xml(rss), FeedUrl, null).Select(item => item.Excerpt).ToArray();
+        Assert.Equal("Fish & chips <not a tag>", excerpts[0]);
+        Assert.Equal(1024, excerpts[1]!.Length);
+        Assert.StartsWith("word word", excerpts[1]);
+        Assert.Equal(new[] { "Café news", "Literal <b> text" },
+            FeedXml.ReadItems(Xml(atom), FeedUrl, null).Select(item => item.Excerpt));
+    }
+
+    [Fact]
+    public void ArticleLinksKeepFragmentsSoGuidlessItemsOnOnePageStayDistinct()
+    {
+        const string rss = """
+            <rss version="2.0"><channel><title>T</title><link>https://p.example/#home</link><description>D</description>
+              <item><title>One</title><link>/page#one</link></item>
+              <item><title>Two</title><link>/page#two</link></item>
+              <item><guid>id</guid><title>Three</title><link>https://p.example/page#three</link></item>
+            </channel></rss>
+            """;
+
+        var items = FeedXml.ReadItems(Xml(rss), FeedUrl, null);
+        Assert.Equal(new[] { "https://feeds.example/page#one", "https://feeds.example/page#two", "https://p.example/page#three" },
+            items.Select(item => item.Url));
+        Assert.Equal(3, items.Select(item => item.Key).Distinct().Count());
+        // Site links and fetch URLs keep their fragment-free canonical form.
+        Assert.Equal("https://p.example/", FeedXml.ReadFeed(Xml(rss), FeedUrl).SiteUrl);
+        Assert.Equal("https://p.example/feed", PublicHttpFetcher.ParseUrl("https://p.example/feed#x").AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task ValidatorsAreOnlySentToTheirRepresentationUrl()
+    {
+        var origin = new Uri("https://origin.example/feed");
+        var cached = new Uri("https://cached.example/feed");
+        var moved = new Uri("https://moved.example/feed");
+        var modified = new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero);
+        var validators = new FeedValidators(cached.AbsoluteUri, "W/\"v1\"", modified);
+        var requests = new List<Uri>();
+        using var fetcher = FakeFetcher((request, _) =>
+        {
+            var url = request.RequestUri!;
+            requests.Add(url);
+            if (url == cached)
+            {
+                Assert.Equal(validators.ETag, Assert.Single(request.Headers.IfNoneMatch).ToString());
+                Assert.Equal(modified, request.Headers.IfModifiedSince);
+                return Task.FromResult(Redirect(moved.AbsoluteUri));
+            }
+
+            Assert.Empty(request.Headers.IfNoneMatch);
+            Assert.Null(request.Headers.IfModifiedSince);
+            return Task.FromResult(url == origin
+                ? Redirect(cached.AbsoluteUri)
+                : new HttpResponseMessage(HttpStatusCode.NotModified));
+        });
+
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(origin, default, validators));
+        Assert.Contains("HTTP 304", error.Message);
+        Assert.Equal(new[] { origin, cached, moved }, requests);
+    }
+
     [Theory]
     [InlineData("""<rss version="2.0"><channel><link>https://p.example/</link><description/></channel></rss>""", "RSS channel is missing its title")]
     [InlineData("""<rss version="2.0"><channel><title> </title><link>https://p.example/</link><description/></channel></rss>""", "RSS channel is missing its title")]
@@ -309,6 +409,9 @@ public sealed class NewsFeedTests
     private static byte[] Xml(string value) => Encoding.UTF8.GetBytes(value);
 
     internal static PublicHttpFetcher FakeFetcher(Func<Uri, HttpResponseMessage> respond) =>
+        FakeFetcher((request, _) => Task.FromResult(respond(request.RequestUri!)));
+
+    internal static PublicHttpFetcher FakeFetcher(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) =>
         new(new HttpClient(new FakeHttpHandler(respond)));
 
     private static HttpResponseMessage Ok(HttpContent content) => new(HttpStatusCode.OK) { Content = content };
@@ -331,10 +434,10 @@ public sealed class NewsFeedTests
         _ => new System.IO.Compression.BrotliStream(new MemoryStream(body), System.IO.Compression.CompressionMode.Decompress)
     };
 
-    private sealed class FakeHttpHandler(Func<Uri, HttpResponseMessage> respond) : HttpMessageHandler
+    private sealed class FakeHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(respond(request.RequestUri!));
+            respond(request, cancellationToken);
     }
 
     private sealed class NonSeekableStream(int size) : MemoryStream(new byte[size])

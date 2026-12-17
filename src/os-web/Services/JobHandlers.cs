@@ -26,6 +26,7 @@ internal sealed class JobExecution(Job job, PostgresJobQueue queue)
     public string? ConnectionAlias => job.ConnectionAlias;
     public JobKind Kind => job.Kind;
     public int Checkpoint => job.Checkpoint;
+    public int Progress => job.Progress;
     public JobResult? PartialResult { get; } = job.Result is null ? null : queue.ReadResult(job);
 
     public async Task ReportAsync(int checkpoint, int progress, string message, JobResult partialResult, CancellationToken cancellationToken)

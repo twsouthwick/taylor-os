@@ -1,16 +1,23 @@
 using System.Buffers;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 
 namespace TayOs.Services.News;
 
-internal sealed class FeedInputException(string message) : Exception(message);
+internal sealed class FeedInputException(string message, bool transient = false) : Exception(message)
+{
+    public bool IsTransient { get; } = transient;
+}
+
+internal sealed record FeedValidators(string Url, string? ETag, DateTimeOffset? LastModified);
 
 /// <summary>
 /// <paramref name="CanonicalUrl"/> follows only an unbroken chain of permanent (301/308) redirects
 /// from the requested URL; <paramref name="FinalUrl"/> is where the body was actually served.
 /// </summary>
-internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset);
+internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
+    FeedValidators Validators, bool NotModified = false);
 
 internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
 {
@@ -67,7 +74,7 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
         return normalized;
     }
 
-    internal async Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct)
+    internal async Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct, FeedValidators? validators = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(Timeout);
@@ -78,7 +85,18 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
             var permanent = true;
             for (var redirects = 0; ; redirects++)
             {
-                using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                // Validators describe only the URL that served the representation, not a redirect hop.
+                if (validators is not null && string.Equals(uri.AbsoluteUri, validators.Url, StringComparison.Ordinal))
+                {
+                    if (EntityTagHeaderValue.TryParse(validators.ETag, out var tag) && tag != EntityTagHeaderValue.Any)
+                    {
+                        request.Headers.IfNoneMatch.Add(tag);
+                    }
+                    request.Headers.IfModifiedSince = validators.LastModified;
+                }
+
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
                 var status = (int)response.StatusCode;
                 if (status is 301 or 302 or 303 or 307 or 308)
                 {
@@ -101,9 +119,21 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
                     continue;
                 }
 
+                var responseValidators = new FeedValidators(uri.AbsoluteUri,
+                    response.Headers.ETag?.ToString(), response.Content.Headers.LastModified);
+                if (response.StatusCode == HttpStatusCode.NotModified
+                    && (request.Headers.IfNoneMatch.Count != 0 || request.Headers.IfModifiedSince is not null))
+                {
+                    return new FeedResponse(canonical, uri, [], null, responseValidators with
+                    {
+                        ETag = responseValidators.ETag ?? validators!.ETag,
+                        LastModified = responseValidators.LastModified ?? validators!.LastModified
+                    }, NotModified: true);
+                }
+
                 if (!response.IsSuccessStatusCode)
                 {
-                    throw new FeedInputException($"The feed server returned HTTP {(int)response.StatusCode}.");
+                    throw new FeedInputException($"The feed server returned HTTP {status}.", transient: status is 408 or 429 or >= 500);
                 }
 
                 if (response.Content.Headers.ContentLength > MaxBytes)
@@ -124,12 +154,12 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
                     throw new FeedInputException("The feed response could not be decompressed.");
                 }
 
-                return new FeedResponse(canonical, uri, body, response.Content.Headers.ContentType?.CharSet);
+                return new FeedResponse(canonical, uri, body, response.Content.Headers.ContentType?.CharSet, responseValidators);
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new FeedInputException("The feed request timed out.");
+            throw new FeedInputException("The feed request timed out.", transient: true);
         }
         catch (HttpRequestException ex) when (ex.InnerException is FeedInputException blocked)
         {
@@ -137,11 +167,11 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
         }
         catch (HttpRequestException)
         {
-            throw new FeedInputException("The feed server could not be reached or returned an invalid HTTP response.");
+            throw new FeedInputException("The feed server could not be reached or returned an invalid HTTP response.", transient: true);
         }
         catch (IOException)
         {
-            throw new FeedInputException("The feed response could not be read.");
+            throw new FeedInputException("The feed response could not be read.", transient: true);
         }
     }
 

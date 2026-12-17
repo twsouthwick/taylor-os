@@ -24,9 +24,10 @@ regenerated so a provider-side dimension change cannot leave stale vectors. See
 
 ## News subscriptions
 
-`news_subscriptions` stores feed URLs, display names, site links, optional groups, pause state and
-the last successful refresh per owner. The database enforces one subscription per normalized URL
-per owner. A URL that reaches its feed through only permanent (301/308) redirects is saved under its
+`news_subscriptions` stores feed URLs, display names, site links, optional groups, pause state,
+the last successful refresh, HTTP validators, content hash and latest source error per owner.
+The database enforces one subscription per normalized URL per owner.
+A URL that reaches its feed through only permanent (301/308) redirects is saved under its
 final address, so the old and new addresses don't create duplicate subscriptions; a temporary redirect
 keeps the requested URL. Edits carry the row's `xmin` version and are rejected rather than applied
 over a change made elsewhere. Initial URL validation is not a refresh. Removing a subscription takes
@@ -43,6 +44,24 @@ entries and 32 XML levels. XML DTDs and external entities are disabled. The prev
 confirmation atomically inserts only still-new approved entries. The nearest enclosing OPML folder
 supplies the optional group. Only the URL is read from feed outlines; embedded user information and
 query strings are rejected rather than risk importing credentials.
+
+Manual and scheduled `RefreshNews` jobs snapshot only the owner's active subscription IDs.
+The scheduler checks every minute, queues at most once per owner per interval (15 minutes by
+default), and coalesces with queued, running, or backing-off refreshes. Set
+`NewsRefresh:ScheduleEnabled` to `false` for manual-only refresh or `NewsRefresh:Interval` to
+change the cadence. A request or retry that coalesces into an existing refresh is recorded in
+`job_request_aliases`, so replaying it returns that job instead of queueing another. Temporary
+source failures use the job worker's bounded backoff; successful
+feeds are not fetched again when an attempt resumes.
+
+Each successful feed transaction preserves unchanged entries. It uses ETag/Last-Modified only at
+the URL that supplied them, skips unchanged documents by hash, and upserts `news_entries` by RSS
+GUID or Atom ID within a subscription. RSS items without a GUID can use a valid article link,
+including its fragment, as their identity; items without a stable identity are skipped. A failed source does not replace its
+saved entries, and the digest shows the most recently collected entries even after unsubscribe.
+Excerpts come from feeds only and are stored as plain text: HTML in RSS descriptions and Atom
+`type="html"` content is stripped and decoded before the 1,024-character limit. Refreshing does
+not fetch articles or invoke an AI summarizer.
 
 ## Dashboard sign-in
 

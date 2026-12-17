@@ -29,7 +29,7 @@ public sealed class OwnerScopedDbContextFactory
     {
         if ((await OwnerLockQuery(db, ownerId).ToListAsync(ct)).Count == 0)
         {
-            throw new InvalidOperationException("The owner no longer exists.");
+            throw new OwnerMissingException();
         }
     }
 
@@ -37,7 +37,7 @@ public sealed class OwnerScopedDbContextFactory
     {
         if (OwnerLockQuery(db, ownerId).ToList().Count == 0)
         {
-            throw new InvalidOperationException("The owner no longer exists.");
+            throw new OwnerMissingException();
         }
     }
 
@@ -52,3 +52,5 @@ public sealed class OwnerScopedDbContextFactory
         return db.Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM owners WHERE "Id" = {ownerId} FOR UPDATE""");
     }
 }
+
+internal sealed class OwnerMissingException() : InvalidOperationException("The owner no longer exists.");

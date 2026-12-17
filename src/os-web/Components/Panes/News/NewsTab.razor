@@ -2,11 +2,13 @@
 @using Microsoft.EntityFrameworkCore
 @using Microsoft.EntityFrameworkCore.Storage
 @using TayOs.Data
+@using TayOs.Models
 @using TayOs.Services
 @using TayOs.Services.News
 @inherits PaneComponent
 @implements IDisposable
 @inject NewsSubscriptions Subscriptions
+@inject IAgentOrchestratorService Orchestrator
 @inject ILogger<NewsTab> Logger
 
 <section class="tab-section" aria-labelledby="news-heading">
@@ -21,6 +23,48 @@
     }
     @if (_owner is not null)
     {
+        <div class="detail-card">
+            <h4>News digest</h4>
+            <button type="button" disabled="@(_busy || ActiveRefresh is not null || _feeds?.Any(feed => !feed.IsPaused) != true)"
+                    @onclick="RefreshAsync">Refresh feeds</button>
+            @if (ActiveRefresh is { } active)
+            {
+                <p role="status">Refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Workstreams for progress or to cancel.</p>
+            }
+            else if (LatestRefresh is { } latest)
+            {
+                <p>@latest.Message</p>
+            }
+
+            @if (_digest is { Count: > 0 })
+            {
+                <ul class="detail-list">
+                    @foreach (var entry in _digest)
+                    {
+                        <li @key="(entry.SubscriptionId, entry.Key)" class="detail-card">
+                            @if (entry.Url is not null)
+                            {
+                                <a href="@entry.Url" rel="noreferrer" target="_blank">@entry.Title</a>
+                            }
+                            else
+                            {
+                                <strong>@entry.Title</strong>
+                            }
+                            <span>@entry.FeedTitle</span>
+                            @if (entry.Excerpt is not null)
+                            {
+                                <span>Feed excerpt: @entry.Excerpt</span>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+            else if (_digest is not null)
+            {
+                <p>No saved news entries yet.</p>
+            }
+        </div>
+
         <form @onsubmit="AddAsync" @onsubmit:preventDefault>
             <label>Feed URL <input type="url" @bind="_url" maxlength="2048" placeholder="https://example.com/feed.xml" required disabled="@_busy" /></label>
             <button type="submit" disabled="@_busy">Add feed</button>
@@ -94,6 +138,10 @@
                             <a href="@feed.SiteUrl" rel="noreferrer" target="_blank">Visit site</a>
                         }
                         <span>@(feed.IsPaused ? "Paused" : "Active") · Last successful refresh: @RefreshTime(feed)</span>
+                        @if (feed.RefreshError is not null)
+                        {
+                            <span>Last refresh failed: @feed.RefreshError</span>
+                        }
                         @if (feed.Group is not null)
                         {
                             <span>Group: @feed.Group</span>
@@ -135,6 +183,8 @@
 
     private readonly CancellationTokenSource _lifetime = new();
     private List<NewsSubscription>? _feeds;
+    private List<NewsEntry>? _digest;
+    private string? _refreshFingerprint;
     private Guid? _owner;
     private Guid? _editing;
     private Guid? _removing;
@@ -149,6 +199,10 @@
     private bool _busy;
     private int _fileInputKey;
 
+    private IEnumerable<WorkItemProgress> RefreshJobs => Context.WorkItems.Where(job => job.Kind == JobKind.RefreshNews);
+    private WorkItemProgress? ActiveRefresh => RefreshJobs.FirstOrDefault(job => !job.IsTerminal);
+    private WorkItemProgress? LatestRefresh => RefreshJobs.MaxBy(job => job.UpdatedAt);
+
     protected override async Task OnInitializedAsync()
     {
         _owner = OwnerIdentity.GetOwnerId((await AuthenticationStateTask).User);
@@ -160,7 +214,35 @@
         await RunAsync(ReloadAsync);
     }
 
-    private async Task ReloadAsync(Guid owner, CancellationToken ct) => _feeds = await Subscriptions.ListAsync(owner, ct);
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_feeds is not null && _refreshFingerprint != RefreshFingerprint())
+        {
+            await RunAsync(ReloadAsync, preserveNotice: true);
+        }
+    }
+
+    private string RefreshFingerprint() =>
+        string.Join("|", RefreshJobs.Select(job => $"{job.Id}:{job.UpdatedAt.UtcTicks}"));
+
+    private async Task ReloadAsync(Guid owner, CancellationToken ct)
+    {
+        var fingerprint = RefreshFingerprint();
+        var feeds = await Subscriptions.ListAsync(owner, ct);
+        if (_digest is null || ActiveRefresh is null)
+        {
+            _digest = await Subscriptions.ReadDigestAsync(owner, ct);
+        }
+        _feeds = feeds;
+        _refreshFingerprint = fingerprint;
+    }
+
+    private Task RefreshAsync() => RunAsync(async (owner, ct) =>
+    {
+        var job = await Orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
+            NewsRefreshJobHandler.Source, NewsRefreshJobHandler.Title, Kind: JobKind.RefreshNews), ct);
+        _status = job.IsTerminal ? job.Message : "Refresh requested. See Workstreams for details.";
+    });
 
     private Task AddAsync() => RunAsync(async (owner, ct) =>
     {
@@ -242,7 +324,7 @@
         await ReloadAsync(owner, ct);
     });
 
-    private async Task RunAsync(Func<Guid, CancellationToken, Task> action)
+    private async Task RunAsync(Func<Guid, CancellationToken, Task> action, bool preserveNotice = false)
     {
         if (_busy || _owner is not Guid owner)
         {
@@ -251,7 +333,10 @@
 
         _busy = true;
         _error = null;
-        _status = null;
+        if (!preserveNotice)
+        {
+            _status = null;
+        }
         var ct = _lifetime.Token;
         try
         {

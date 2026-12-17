@@ -96,7 +96,10 @@ Taylor OS applies database updates automatically when it starts. To pin a versio
 
 The dashboard tabs are **Overview**, **Mail**, **News**, **Workstreams**, and **Accounts**. In
 **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. You can
-rename, group, pause, or remove subscriptions. Background refresh and digests are not available yet.
+rename, group, pause, or remove subscriptions. Active feeds refresh in the background every 15
+minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Workstreams** shows
+progress and lets you cancel. The News digest shows saved feed excerpts and reports source errors
+separately, without clearing saved entries when a source fails.
 
 ### Back up
 

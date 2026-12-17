@@ -19,7 +19,8 @@ public enum JobKind
     ClassifyMessages,
     BuildCleanupPreview,
     ApplyCleanupPlan,
-    SummarizeMessages
+    SummarizeMessages,
+    RefreshNews
 }
 
 // TabSummary and RecommendationItem are serialized into the persisted Jobs.Result JSON, so their
@@ -46,7 +47,10 @@ public sealed record TabWorkRequest(
     string? Detail = null,
     JobKind Kind = JobKind.AnalyzeDashboard,
     string? ConnectionAlias = null,
-    Guid? PreviewJobId = null);
+    Guid? PreviewJobId = null)
+{
+    internal DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
+}
 
 // A dashboard projection of a persisted Job; it is not stored itself.
 public sealed record WorkItemProgress(

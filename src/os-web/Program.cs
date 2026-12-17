@@ -6,6 +6,7 @@ using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.News;
 
 var builder = WebApplication.CreateBuilder(args);
 // The hosting diagnostics include raw query strings, including OAuth callback codes and state.
@@ -78,6 +79,7 @@ builder.Services.AddHostedService<DatabaseRetention>();
 var sharedCacheUsesRedis = builder.AddTayOsSharedCache();
 
 builder.Services.AddPaneViews();
+NewsRefreshScheduler.AddNewsRefresh(builder.Services);
 
 var app = builder.Build();
 if (embeddingDiagnostic is not null)
