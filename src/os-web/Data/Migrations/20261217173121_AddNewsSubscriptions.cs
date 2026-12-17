@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261217171646_AddNewsSubscriptions : Migration
+public partial class _20261217173121_AddNewsSubscriptions : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -22,7 +22,8 @@ public partial class _20261217171646_AddNewsSubscriptions : Migration
                 SiteUrl = table.Column<string>(type: "character varying(2048)", maxLength: 2048, nullable: true),
                 Group = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
                 IsPaused = table.Column<bool>(type: "boolean", nullable: false),
-                LastSuccessfulRefreshAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true)
+                LastSuccessfulRefreshAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
+                xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false)
             },
             constraints: table =>
             {

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 using TayOs.Services.News;
@@ -6,6 +7,9 @@ namespace TayOs.Components.Panes.News;
 
 internal enum ImportDisposition { New, Duplicate, Rejected }
 
+internal enum NewsEditResult { Updated, Missing, Conflict }
+
+/// <param name="Url">The subscription URL: the requested address, or its permanent-redirect target.</param>
 internal sealed record ValidatedFeed(string Url, FeedMetadata Metadata);
 internal sealed record ImportRow(int Entry, string? Url, string? Group, ImportDisposition Disposition, string Reason,
     ValidatedFeed? Feed = null);
@@ -44,8 +48,8 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
         Func<string[], CancellationToken, Task<HashSet<string>>> existingUrls, CancellationToken ct)
     {
         var entries = FeedXml.ReadOpml(document);
-        var rows = new ImportRow[entries.Count];
-        var candidates = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        var rows = new ImportRow?[entries.Count];
+        var urls = new string?[entries.Count];
         for (var index = 0; index < entries.Count; index++)
         {
             var entry = entries[index];
@@ -56,12 +60,7 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
                     throw new FeedInputException("The outline does not have a feed URL (xmlUrl).");
                 }
 
-                var uri = PublicHttpFetcher.ParseUrl(entry.Url, fromOpml: true);
-                if (!candidates.TryGetValue(uri.AbsoluteUri, out var matches))
-                {
-                    candidates.Add(uri.AbsoluteUri, matches = []);
-                }
-                matches.Add(index);
+                urls[index] = PublicHttpFetcher.ParseUrl(entry.Url, fromOpml: true).AbsoluteUri;
             }
             catch (FeedInputException ex)
             {
@@ -70,40 +69,66 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
             }
         }
 
-        var existing = await existingUrls(candidates.Keys.ToArray(), ct);
-        await Parallel.ForEachAsync(candidates, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
-            async (candidate, token) =>
+        var candidates = urls.OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+        var existing = await existingUrls(candidates, ct);
+        var results = new ConcurrentDictionary<string, (ValidatedFeed? Feed, string? Error)>(StringComparer.Ordinal);
+        await Parallel.ForEachAsync(candidates.Where(url => !existing.Contains(url)),
+            new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
+            async (url, token) =>
             {
-                var (url, indices) = candidate;
-                var first = indices[0];
-                var disposition = ImportDisposition.Duplicate;
-                var reason = "You already follow this URL.";
-                ValidatedFeed? feed = null;
-                if (!existing.Contains(url))
+                try
                 {
-                    try
-                    {
-                        feed = await ValidateAsync(new Uri(url), token);
-                        disposition = ImportDisposition.New;
-                        reason = "Valid feed, ready to import.";
-                    }
-                    catch (FeedInputException ex)
-                    {
-                        disposition = ImportDisposition.Rejected;
-                        reason = ex.Message;
-                    }
+                    results[url] = (await ValidateAsync(new Uri(url), token), null);
                 }
-
-                foreach (var index in indices)
+                catch (FeedInputException ex)
                 {
-                    var repeated = index != first && disposition == ImportDisposition.New;
-                    rows[index] = new ImportRow(index + 1, url, entries[index].Group,
-                        repeated ? ImportDisposition.Duplicate : disposition,
-                        repeated ? $"Already listed in entry {first + 1}." : reason,
-                        index == first ? feed : null);
+                    results[url] = (null, ex.Message);
                 }
             });
-        return rows;
+
+        // A permanent redirect can lead to a feed that's already followed under its new address.
+        var redirected = results.Values.Select(result => result.Feed?.Url).OfType<string>()
+            .Where(url => !candidates.Contains(url, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal).ToArray();
+        if (redirected.Length != 0)
+        {
+            existing.UnionWith(await existingUrls(redirected, ct));
+        }
+
+        var firstEntryByFeed = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var index = 0; index < entries.Count; index++)
+        {
+            if (urls[index] is not string url)
+            {
+                continue;
+            }
+
+            var group = entries[index].Group;
+            if (existing.Contains(url))
+            {
+                rows[index] = new ImportRow(index + 1, url, group, ImportDisposition.Duplicate, "You already follow this URL.");
+            }
+            else if (results[url] is { Feed: null, Error: var error })
+            {
+                rows[index] = new ImportRow(index + 1, url, group, ImportDisposition.Rejected, error!);
+            }
+            else if (results[url].Feed is { } feed && existing.Contains(feed.Url))
+            {
+                rows[index] = new ImportRow(index + 1, url, group, ImportDisposition.Duplicate,
+                    "This URL permanently redirects to a feed you already follow.");
+            }
+            else if (firstEntryByFeed.TryGetValue(results[url].Feed!.Url, out var first))
+            {
+                rows[index] = new ImportRow(index + 1, url, group, ImportDisposition.Duplicate,
+                    $"Already listed in entry {first + 1}.");
+            }
+            else
+            {
+                firstEntryByFeed.Add(results[url].Feed!.Url, index);
+                rows[index] = new ImportRow(index + 1, url, group, ImportDisposition.New, "Valid feed, ready to import.",
+                    results[url].Feed);
+            }
+        }
+        return rows!;
     }
 
     internal Task<int> ConfirmAsync(Guid owner, NewsImportPreview preview, CancellationToken ct = default)
@@ -117,8 +142,8 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
         return InsertAsync(owner, feeds, ct);
     }
 
-    internal async Task<bool> EditAsync(Guid owner, Guid id, string title, string? group, bool paused,
-        CancellationToken ct = default)
+    internal async Task<NewsEditResult> EditAsync(Guid owner, Guid id, uint version, string title, string? group,
+        bool paused, CancellationToken ct = default)
     {
         title = title.Trim();
         group = group?.Trim();
@@ -131,13 +156,23 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
         var feed = await db.NewsSubscriptions.SingleOrDefaultAsync(item => item.Id == id, ct);
         if (feed is null)
         {
-            return false;
+            return NewsEditResult.Missing;
         }
+
+        // Compare against the version the edit form started from, not the row just read.
+        db.Entry(feed).Property(item => item.Version).OriginalValue = version;
         feed.Title = title;
         feed.Group = string.IsNullOrEmpty(group) ? null : group;
         feed.IsPaused = paused;
-        await db.SaveChangesAsync(ct);
-        return true;
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return NewsEditResult.Conflict;
+        }
+        return NewsEditResult.Updated;
     }
 
     internal async Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default)
@@ -149,8 +184,9 @@ internal sealed class NewsSubscriptions(OwnerScopedDbContextFactory contexts, Pu
 
     private async Task<ValidatedFeed> ValidateAsync(Uri uri, CancellationToken ct)
     {
-        var (finalUrl, xml) = await fetcher.FetchAsync(uri, ct);
-        return new ValidatedFeed(uri.AbsoluteUri, FeedXml.ReadFeed(xml, finalUrl));
+        var response = await fetcher.FetchAsync(uri, ct);
+        return new ValidatedFeed(response.CanonicalUrl.AbsoluteUri,
+            FeedXml.ReadFeed(response.Body, response.FinalUrl, response.Charset));
     }
 
     private async Task<HashSet<string>> ExistingAsync(Guid owner, string[] urls, CancellationToken ct)

@@ -6,6 +6,12 @@ namespace TayOs.Services.News;
 
 internal sealed class FeedInputException(string message) : Exception(message);
 
+/// <summary>
+/// <paramref name="CanonicalUrl"/> follows only an unbroken chain of permanent (301/308) redirects
+/// from the requested URL; <paramref name="FinalUrl"/> is where the body was actually served.
+/// </summary>
+internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset);
+
 internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
 {
     internal const int MaxBytes = 1024 * 1024;
@@ -61,17 +67,20 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
         return normalized;
     }
 
-    internal async Task<(Uri FinalUrl, byte[] Body)> FetchAsync(Uri uri, CancellationToken ct)
+    internal async Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(Timeout);
         try
         {
             uri = ParseUrl(uri.AbsoluteUri);
+            var canonical = uri;
+            var permanent = true;
             for (var redirects = 0; ; redirects++)
             {
                 using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-                if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
+                var status = (int)response.StatusCode;
+                if (status is 301 or 302 or 303 or 307 or 308)
                 {
                     if (redirects == MaxRedirects)
                     {
@@ -84,6 +93,11 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
                     }
 
                     uri = ParseUrl(target.AbsoluteUri);
+                    permanent &= status is 301 or 308;
+                    if (permanent)
+                    {
+                        canonical = uri;
+                    }
                     continue;
                 }
 
@@ -98,7 +112,19 @@ internal sealed class PublicHttpFetcher(HttpClient client) : IDisposable
                 }
 
                 await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-                return (uri, await ReadBoundedAsync(stream, "The feed response exceeds 1 MiB.", deadline.Token));
+                byte[] body;
+                try
+                {
+                    body = await ReadBoundedAsync(stream, "The feed response exceeds 1 MiB.", deadline.Token);
+                }
+                catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+                {
+                    // Content decoding runs during the read: gzip/deflate throw InvalidDataException,
+                    // Brotli throws InvalidOperationException.
+                    throw new FeedInputException("The feed response could not be decompressed.");
+                }
+
+                return new FeedResponse(canonical, uri, body, response.Content.Headers.ContentType?.CharSet);
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

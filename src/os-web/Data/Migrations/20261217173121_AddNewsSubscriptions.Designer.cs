@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217171646_AddNewsSubscriptions")]
-partial class _20261217171646_AddNewsSubscriptions
+[Migration("20261217173121_AddNewsSubscriptions")]
+partial class _20261217173121_AddNewsSubscriptions
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -437,6 +437,12 @@ partial class _20261217171646_AddNewsSubscriptions
                     .IsRequired()
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
+
+                b.Property<uint>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
 
                 b.HasKey("OwnerId", "Id");
 

@@ -8,17 +8,20 @@ namespace TayOs.Tests;
 
 public sealed class NewsFeedTests
 {
-    private const string Rss = """<rss version="2.0"><channel><title>Synthetic RSS</title><link>https://publisher.example/</link></channel></rss>""";
+    private const string Rss = """<rss version="2.0"><channel><title>Synthetic RSS</title><link>https://publisher.example/</link><description>Fixture</description></channel></rss>""";
     private static readonly Uri FeedUrl = new("https://feeds.example/feed.xml");
 
     [Fact]
     public void ReadsRssAndAtomMetadataIncludingRelativeAlternateLinks()
     {
+        // Neither fixture has items or entries: an empty but well-described feed is valid.
         Assert.Equal(new FeedMetadata("Synthetic RSS", "https://publisher.example/"), FeedXml.ReadFeed(Xml(Rss), FeedUrl));
 
         const string atom = """
             <feed xmlns="http://www.w3.org/2005/Atom" xml:base="/publication/">
               <title> Synthetic Atom </title>
+              <id>urn:uuid:00000000-0000-0000-0000-000000000001</id>
+              <updated>2026-12-17T09:00:00Z</updated>
               <link rel="self" href="atom.xml"/>
               <link href="home"/>
             </feed>
@@ -26,6 +29,110 @@ public sealed class NewsFeedTests
         Assert.Equal(new FeedMetadata("Synthetic Atom", "https://feeds.example/publication/home"),
             FeedXml.ReadFeed(Xml(atom), FeedUrl));
         Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml("<html><title>A page</title></html>"), FeedUrl));
+    }
+
+    [Theory]
+    [InlineData("""<rss version="2.0"><channel><link>https://p.example/</link><description/></channel></rss>""", "RSS channel is missing its title")]
+    [InlineData("""<rss version="2.0"><channel><title> </title><link>https://p.example/</link><description/></channel></rss>""", "RSS channel is missing its title")]
+    [InlineData("""<rss version="2.0"><channel><title>T</title><description/></channel></rss>""", "RSS channel is missing its link")]
+    [InlineData("""<rss version="2.0"><channel><title>T</title><link>https://p.example/</link></channel></rss>""", "RSS channel is missing its description")]
+    [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><id>urn:x</id><updated>2026-12-17T09:00:00Z</updated></feed>""", "Atom feed is missing its title")]
+    [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><updated>2026-12-17T09:00:00Z</updated></feed>""", "Atom feed is missing its id")]
+    [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><id>urn:x</id></feed>""", "Atom feed is missing its updated time")]
+    [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><id>urn:x</id><updated>yesterday</updated></feed>""", "invalid updated time")]
+    public void RejectsFeedsMissingRequiredFeedLevelMetadata(string xml, string reason) =>
+        Assert.Contains(reason, Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml(xml), FeedUrl)).Message);
+
+    [Fact]
+    public async Task UsesTheHttpCharsetWhenTheBodyHasNoByteOrderMark()
+    {
+        var latin1 = Encoding.Latin1.GetBytes(Rss.Replace("Synthetic RSS", "Café Ñews"));
+        using var fetcher = FakeFetcher(_ => Ok(Content(latin1, "application/rss+xml; charset=iso-8859-1")));
+        var response = await fetcher.FetchAsync(FeedUrl, default);
+
+        Assert.Equal("iso-8859-1", response.Charset);
+        Assert.Equal("Café Ñews", FeedXml.ReadFeed(response.Body, response.FinalUrl, response.Charset).Title);
+        // Read as the default UTF-8, the same bytes are not well-formed.
+        Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(response.Body, FeedUrl));
+
+        // A byte order mark takes precedence over a conflicting HTTP charset.
+        var utf8WithBom = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(Rss.Replace("Synthetic RSS", "Café"))).ToArray();
+        Assert.Equal("Café", FeedXml.ReadFeed(utf8WithBom, FeedUrl, "iso-8859-1").Title);
+
+        Assert.Contains("unsupported character set",
+            Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml(Rss), FeedUrl, "x-not-a-charset")).Message);
+        Assert.Contains("declared character set",
+            Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(latin1, FeedUrl, "utf-8")).Message);
+    }
+
+    [Theory]
+    [InlineData("gzip")]
+    [InlineData("deflate")]
+    [InlineData("br")]
+    public async Task CorruptCompressedBodyBecomesARejectedRowWithoutAbortingThePreview(string encoding)
+    {
+        var garbage = Enumerable.Range(0, 512).Select(i => (byte)(i * 37 + 11)).ToArray();
+        using var fetcher = FakeFetcher(url => url.Host == "corrupt.example"
+            ? Ok(new StreamContent(Decompressing(encoding, garbage)))
+            : Ok(new StringContent(Rss)));
+        var service = new NewsSubscriptions(null!, fetcher);
+        const string opml = """
+            <opml version="2.0"><body>
+                <outline xmlUrl="https://corrupt.example/feed"/>
+                <outline xmlUrl="https://healthy.example/feed"/>
+            </body></opml>
+            """;
+
+        var rows = await service.PreviewRowsAsync(Xml(opml), (_, _) => Task.FromResult(new HashSet<string>()), default);
+
+        Assert.Equal([ImportDisposition.Rejected, ImportDisposition.New], rows.Select(row => row.Disposition));
+        Assert.Contains("could not be decompressed", rows[0].Reason);
+    }
+
+    [Fact]
+    public async Task PermanentRedirectTargetIdentifiesTheFeedButTemporaryRedirectsDoNot()
+    {
+        using var fetcher = FakeFetcher(url => url.AbsoluteUri switch
+        {
+            "https://old.example/feed" => Redirect(HttpStatusCode.MovedPermanently, "https://moved.example/feed"),
+            "https://moved.example/feed" => Redirect(HttpStatusCode.PermanentRedirect, "https://new.example/feed"),
+            "https://temp.example/feed" => Redirect(HttpStatusCode.Found, "https://new.example/feed"),
+            "https://mixed.example/feed" => Redirect(HttpStatusCode.TemporaryRedirect, "https://old.example/feed"),
+            _ => Ok(new StringContent(Rss))
+        });
+
+        Assert.Equal("https://new.example/feed", (await fetcher.FetchAsync(new Uri("https://old.example/feed"), default)).CanonicalUrl.AbsoluteUri);
+        var temporary = await fetcher.FetchAsync(new Uri("https://temp.example/feed"), default);
+        Assert.Equal(("https://temp.example/feed", "https://new.example/feed"),
+            (temporary.CanonicalUrl.AbsoluteUri, temporary.FinalUrl.AbsoluteUri));
+        // Permanent hops after a temporary one don't move the subscription away from the requested URL.
+        Assert.Equal("https://mixed.example/feed", (await fetcher.FetchAsync(new Uri("https://mixed.example/feed"), default)).CanonicalUrl.AbsoluteUri);
+
+        var service = new NewsSubscriptions(null!, fetcher);
+        const string opml = """
+            <opml version="2.0"><body>
+                <outline xmlUrl="https://old.example/feed"/>
+                <outline xmlUrl="https://new.example/feed"/>
+                <outline xmlUrl="https://temp.example/feed"/>
+            </body></opml>
+            """;
+        var rows = await service.PreviewRowsAsync(Xml(opml), (_, _) => Task.FromResult(new HashSet<string>()), default);
+        Assert.Equal([ImportDisposition.New, ImportDisposition.Duplicate, ImportDisposition.New], rows.Select(row => row.Disposition));
+        Assert.Equal("https://new.example/feed", rows[0].Feed?.Url);
+        Assert.Contains("entry 1", rows[1].Reason);
+        Assert.Equal("https://temp.example/feed", rows[2].Feed?.Url);
+
+        var queried = new List<string[]>();
+        rows = await service.PreviewRowsAsync(Xml(opml), (urls, _) =>
+        {
+            queried.Add(urls);
+            return Task.FromResult(urls.Contains("https://new.example/feed")
+                ? new HashSet<string>(StringComparer.Ordinal) { "https://new.example/feed" }
+                : new HashSet<string>());
+        }, default);
+        Assert.Equal([ImportDisposition.Duplicate, ImportDisposition.Duplicate, ImportDisposition.New], rows.Select(row => row.Disposition));
+        Assert.Contains("permanently redirects", rows[0].Reason);
+        Assert.Single(queried);
     }
 
     [Theory]
@@ -206,9 +313,22 @@ public sealed class NewsFeedTests
 
     private static HttpResponseMessage Ok(HttpContent content) => new(HttpStatusCode.OK) { Content = content };
 
-    private static HttpResponseMessage Redirect(string url) => new(HttpStatusCode.Redirect)
+    private static HttpResponseMessage Redirect(string url) => Redirect(HttpStatusCode.Redirect, url);
+
+    private static HttpResponseMessage Redirect(HttpStatusCode status, string url) => new(status)
     {
         Headers = { Location = new Uri(url, UriKind.RelativeOrAbsolute) }
+    };
+
+    private static ByteArrayContent Content(byte[] body, string contentType) =>
+        new(body) { Headers = { { "Content-Type", contentType } } };
+
+    // Mirrors SocketsHttpHandler's automatic decompression, which decodes while the body is read.
+    private static Stream Decompressing(string encoding, byte[] body) => encoding switch
+    {
+        "gzip" => new System.IO.Compression.GZipStream(new MemoryStream(body), System.IO.Compression.CompressionMode.Decompress),
+        "deflate" => new System.IO.Compression.DeflateStream(new MemoryStream(body), System.IO.Compression.CompressionMode.Decompress),
+        _ => new System.IO.Compression.BrotliStream(new MemoryStream(body), System.IO.Compression.CompressionMode.Decompress)
     };
 
     private sealed class FakeHttpHandler(Func<Uri, HttpResponseMessage> respond) : HttpMessageHandler

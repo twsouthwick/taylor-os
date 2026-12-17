@@ -10,4 +10,5 @@ internal sealed class NewsSubscription
     public string? Group { get; set; }
     public bool IsPaused { get; set; }
     public DateTimeOffset? LastSuccessfulRefreshAtUtc { get; set; }
+    public uint Version { get; set; }
 }

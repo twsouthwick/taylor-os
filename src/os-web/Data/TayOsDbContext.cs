@@ -285,6 +285,7 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(feed => feed.Title).HasMaxLength(256);
             entity.Property(feed => feed.SiteUrl).HasMaxLength(2048);
             entity.Property(feed => feed.Group).HasMaxLength(256);
+            entity.Property(feed => feed.Version).IsRowVersion();
             entity.HasIndex(feed => new { feed.OwnerId, feed.FeedUrl }).IsUnique();
             entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(feed => feed.OwnerId).OnDelete(DeleteBehavior.Cascade);
         });

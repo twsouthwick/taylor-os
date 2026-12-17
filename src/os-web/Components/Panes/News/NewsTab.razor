@@ -1,5 +1,6 @@
 @using System.Data.Common
 @using Microsoft.EntityFrameworkCore
+@using Microsoft.EntityFrameworkCore.Storage
 @using TayOs.Data
 @using TayOs.Services
 @using TayOs.Services.News
@@ -144,6 +145,7 @@
     private string _title = "";
     private string? _group;
     private bool _paused;
+    private uint _version;
     private bool _busy;
     private int _fileInputKey;
 
@@ -163,7 +165,7 @@
     private Task AddAsync() => RunAsync(async (owner, ct) =>
     {
         var added = await Subscriptions.AddAsync(owner, _url, ct);
-        _status = added ? "Feed added." : "You already follow this URL.";
+        _status = added ? "Feed added." : "You already follow this feed.";
         _url = "";
         await ReloadAsync(owner, ct);
     });
@@ -210,6 +212,7 @@
         _title = feed.Title;
         _group = feed.Group;
         _paused = feed.IsPaused;
+        _version = feed.Version;
     }
 
     private void StartRemoval(Guid id)
@@ -220,9 +223,14 @@
 
     private Task SaveEditAsync() => _editing is Guid id ? RunAsync(async (owner, ct) =>
     {
-        var saved = await Subscriptions.EditAsync(owner, id, _title, _group, _paused, ct);
+        var result = await Subscriptions.EditAsync(owner, id, _version, _title, _group, _paused, ct);
         _editing = null;
-        _status = saved ? "Subscription updated." : "This feed is no longer in your subscriptions.";
+        _status = result switch
+        {
+            NewsEditResult.Updated => "Subscription updated.",
+            NewsEditResult.Conflict => "This feed changed in another tab, so your edit wasn't saved. The latest version is shown; edit it again.",
+            _ => "This feed is no longer in your subscriptions."
+        };
         await ReloadAsync(owner, ct);
     }) : Task.CompletedTask;
 
@@ -262,7 +270,7 @@
             Logger.LogWarning(ex, "Unable to read an OPML upload");
             _error = "Unable to read the OPML file. Choose it again to retry.";
         }
-        catch (Exception ex) when (ex is DbException or DbUpdateException or TimeoutException)
+        catch (Exception ex) when (IsDataFailure(ex))
         {
             Logger.LogWarning(ex, "Unable to access news subscriptions");
             _error = _status is null
@@ -274,6 +282,12 @@
             _busy = false;
         }
     }
+
+    // EF Core reports transient provider failures as InvalidOperationException (no retry strategy)
+    // or RetryLimitExceededException (retries exhausted), wrapping the DbException.
+    internal static bool IsDataFailure(Exception ex) =>
+        ex is DbException or DbUpdateException or TimeoutException or RetryLimitExceededException
+        || ex is InvalidOperationException { InnerException: DbException or TimeoutException };
 
     private static string RefreshTime(NewsSubscription feed) =>
         feed.LastSuccessfulRefreshAtUtc?.ToUniversalTime().ToString("u") ?? "Never";

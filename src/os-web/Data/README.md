@@ -26,11 +26,18 @@ regenerated so a provider-side dimension change cannot leave stale vectors. See
 
 `news_subscriptions` stores feed URLs, display names, site links, optional groups, pause state and
 the last successful refresh per owner. The database enforces one subscription per normalized URL
-per owner. Initial URL validation is not a refresh. Removing a subscription takes it out of the
-live list that future digest jobs will use; saved digests must not depend on subscription rows.
+per owner. A URL that reaches its feed through only permanent (301/308) redirects is saved under its
+final address, so the old and new addresses don't create duplicate subscriptions; a temporary redirect
+keeps the requested URL. Edits carry the row's `xmin` version and are rejected rather than applied
+over a change made elsewhere. Initial URL validation is not a refresh. Removing a subscription takes
+it out of the live list that future digest jobs will use; saved digests must not depend on
+subscription rows.
 
 The News pane checks RSS 2.0 and Atom over HTTP(S) without using cookies, credentials, or the system
-proxy. It rejects non-public addresses during connection setup (including on redirects), follows at
+proxy. RSS needs a channel title, link and description; Atom needs a feed title, id and valid updated
+time. A feed with no items is still valid. The body is decoded using its byte order mark, then the
+HTTP `charset`, then the XML declaration (RFC 7303), and a body that can't be decompressed is
+rejected for that feed only. It rejects non-public addresses during connection setup (including on redirects), follows at
 most three redirects, and caps each fetch at 10 seconds and 1 MiB. OPML is limited to 1 MiB, 100 feed
 entries and 32 XML levels. XML DTDs and external entities are disabled. The preview has no writes;
 confirmation atomically inserts only still-new approved entries. The nearest enclosing OPML folder

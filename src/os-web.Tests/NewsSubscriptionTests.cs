@@ -46,7 +46,7 @@ public sealed class NewsSubscriptionTests
         Assert.Null(aliceFeed.LastSuccessfulRefreshAtUtc);
 
         Assert.Empty(await subscriptions.ListAsync(bob));
-        Assert.False(await subscriptions.EditAsync(bob, aliceFeed.Id, "wrong owner", null, true));
+        Assert.Equal(NewsEditResult.Missing, await subscriptions.EditAsync(bob, aliceFeed.Id, aliceFeed.Version, "wrong owner", null, true));
         Assert.False(await subscriptions.RemoveAsync(bob, aliceFeed.Id));
         using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Opml));
         var preview = await subscriptions.PreviewAsync(bob, file);
@@ -57,7 +57,8 @@ public sealed class NewsSubscriptionTests
         Assert.Equal(0, await subscriptions.ConfirmAsync(bob, preview));
         Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync(bob)).Group);
 
-        Assert.True(await subscriptions.EditAsync(alice, aliceFeed.Id, " Renamed ", " Weekend ", true));
+        Assert.Equal(NewsEditResult.Updated,
+            await subscriptions.EditAsync(alice, aliceFeed.Id, aliceFeed.Version, " Renamed ", " Weekend ", true));
         var updated = Assert.Single(await subscriptions.ListAsync(alice));
         Assert.Equal("Renamed", updated.Title);
         Assert.Equal("Weekend", updated.Group);
@@ -105,10 +106,88 @@ public sealed class NewsSubscriptionTests
         Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync(owner)).Group);
     }
 
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task StaleEditFromAnotherTabIsRejectedWithoutOverwritingTheNewerChange()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        using var fetcher = CreateFetcher();
+        var factory = database.CreateContextFactory();
+        var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+        var owner = await new AppUserStore(factory).ResolveAsync("https://login.example.test", "alice", null, default);
+        Assert.True(await subscriptions.AddAsync(owner, Feed));
+
+        // Two tabs open the same edit form, starting from the same version.
+        var opened = Assert.Single(await subscriptions.ListAsync(owner));
+        Assert.Equal(NewsEditResult.Updated,
+            await subscriptions.EditAsync(owner, opened.Id, opened.Version, "Renamed in tab A", null, false));
+        Assert.Equal(NewsEditResult.Conflict,
+            await subscriptions.EditAsync(owner, opened.Id, opened.Version, opened.Title, null, true));
+
+        var current = Assert.Single(await subscriptions.ListAsync(owner));
+        Assert.Equal(("Renamed in tab A", false), (current.Title, current.IsPaused));
+        Assert.NotEqual(opened.Version, current.Version);
+        Assert.Equal(NewsEditResult.Updated,
+            await subscriptions.EditAsync(owner, current.Id, current.Version, current.Title, null, true));
+        Assert.True(Assert.Single(await subscriptions.ListAsync(owner)).IsPaused);
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task AddingAUrlThatPermanentlyRedirectsToAFollowedFeedIsADuplicate()
+    {
+        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        using var fetcher = NewsFeedTests.FakeFetcher(url => url.Host == "old.example"
+            ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri(Feed) } }
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RssFixture) });
+        var factory = database.CreateContextFactory();
+        var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
+        var owners = new AppUserStore(factory);
+        var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
+        var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
+
+        Assert.True(await subscriptions.AddAsync(alice, Feed));
+        Assert.False(await subscriptions.AddAsync(alice, "https://old.example/feed"));
+        Assert.Equal(Feed, Assert.Single(await subscriptions.ListAsync(alice)).FeedUrl);
+
+        // Subscribing by the old address saves the redirect target, so the new address is a duplicate.
+        Assert.True(await subscriptions.AddAsync(bob, "https://old.example/feed"));
+        Assert.False(await subscriptions.AddAsync(bob, Feed));
+        Assert.Equal(Feed, Assert.Single(await subscriptions.ListAsync(bob)).FeedUrl);
+    }
+
+    [Fact]
+    public async Task WrappedTransientDatabaseFailureShowsARetryableError()
+    {
+        await using var context = new BunitContext();
+        context.Services.AddSingleton(new OwnerScopedDbContextFactory(new FailingDbContextFactory()));
+        context.Services.AddSingleton(CreateFetcher());
+        context.Services.AddPaneViews();
+        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+
+        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
+
+        tab.WaitForAssertion(() => Assert.Contains("Unable to access subscriptions. Try again.", tab.Find("[role=alert]").TextContent));
+        Assert.Single(tab.FindAll("button"), button => button.TextContent == "Retry loading subscriptions");
+        Assert.True(NewsTab.IsDataFailure(new Microsoft.EntityFrameworkCore.Storage.RetryLimitExceededException("synthetic", new SyntheticDbException())));
+        Assert.False(NewsTab.IsDataFailure(new InvalidOperationException("Not a database failure.")));
+    }
+
+    private const string RssFixture = """
+        <rss version="2.0"><channel><title>Synthetic feed</title><link>https://publisher.example/</link><description>Fixture</description></channel></rss>
+        """;
+
     private static PublicHttpFetcher CreateFetcher() => NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.OK)
     {
-        Content = new StringContent("""
-            <rss version="2.0"><channel><title>Synthetic feed</title><link>https://publisher.example/</link></channel></rss>
-            """)
+        Content = new StringContent(RssFixture)
     });
+
+    private sealed class SyntheticDbException() : System.Data.Common.DbException("Synthetic transient failure.");
+
+    // EF Core surfaces a transient provider failure without a retry strategy as this wrapped exception.
+    private sealed class FailingDbContextFactory : Microsoft.EntityFrameworkCore.IDbContextFactory<TayOsDbContext>
+    {
+        public TayOsDbContext CreateDbContext() => throw new InvalidOperationException(
+            "An exception has been raised that is likely due to a transient failure.", new SyntheticDbException());
+    }
 }
