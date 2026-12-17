@@ -42,7 +42,8 @@ internal static class AutheliaHostingExtensions
             .WithEnvironment("TAYOS_OIDC_ISSUER", issuer)
             .WithEnvironment("TAYOS_OIDC_CLIENT_ID", "taylor-os-local")
             .WithEnvironment("TAYOS_OIDC_CLIENT_SECRET", clientSecret)
-            .WaitFor(authelia);
+            // The HTTPS probe requires host certificate trust, which may not be configured yet.
+            .WaitForStart(authelia);
 
         return authelia.WithEnvironment(async context =>
         {

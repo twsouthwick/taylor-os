@@ -28,6 +28,8 @@ public sealed class AutheliaDevelopmentTests
         var authelia = Assert.IsType<ContainerResource>(Assert.Single(builder.Resources, r => r.Name == "authelia"));
         var web = Assert.Single(builder.Resources, r => r.Name == "os-web");
         Assert.DoesNotContain(builder.Resources, r => r.Name == "os-web-wrong-issuer");
+        var autheliaWait = Assert.Single(web.Annotations.OfType<WaitAnnotation>(), wait => wait.Resource == authelia);
+        Assert.Equal(WaitType.WaitUntilStarted, autheliaWait.WaitType);
         var authEndpoint = Assert.Single(authelia.Annotations.OfType<EndpointAnnotation>());
         Assert.Equal(18443, authEndpoint.Port);
         authEndpoint.AllocatedEndpoint = new AllocatedEndpoint(authEndpoint, "localhost", 18443, "9091");
