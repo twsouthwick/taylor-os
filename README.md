@@ -87,7 +87,9 @@ To email codes instead, configure
 | See logs | `docker compose logs -f taylor-os` |
 | Stop | `docker compose down` |
 | Add a user | Add them to `authelia/users_database.yml`, then `docker compose restart authelia` |
-| Remove a user | Delete their entry or set `disabled: true`, then `docker compose restart authelia` |
+| Remove a user | Delete their entry or set `disabled: true`, then run `docker compose restart authelia taylor-os` |
+
+Restarting Taylor OS revokes its locally stored sign-in sessions, which signs out **everyone**.
 
 Taylor OS applies database updates automatically when it starts. To pin a version, set
 `TAYLOR_OS_IMAGE` in `.env`, for example `ghcr.io/twsouthwick/taylor-os:1.2.0`.
