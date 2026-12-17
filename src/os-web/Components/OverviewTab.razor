@@ -1,6 +1,4 @@
 @using TayOs.Models
-@using TayOs.Services
-@inject IAgentOrchestratorService Orchestrator
 
 <section class="tab-section">
     <div class="summary-grid">
@@ -48,33 +46,29 @@
 </section>
 
 @code {
+    [Parameter] public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = [];
+
     private IReadOnlyList<SummaryCard> SummaryCards { get; set; } = Array.Empty<SummaryCard>();
     private IReadOnlyList<StatusRow> WorkStatusRows { get; set; } = Array.Empty<StatusRow>();
     private IReadOnlyList<string> Recommendations { get; set; } = Array.Empty<string>();
 
-    protected override async Task OnInitializedAsync()
-    {
-        var workItems = await Orchestrator.GetAllAsync();
-        RefreshState(workItems);
-    }
-
-    private void RefreshState(IReadOnlyList<WorkItemProgress> workItems)
+    protected override void OnParametersSet()
     {
         SummaryCards = new[]
         {
-            new SummaryCard("Tasks ready", workItems.Count == 0 ? "0" : workItems.Count.ToString(), "Shared orchestration contract", "accent-green"),
-            new SummaryCard("Running", workItems.Count(x => x.Status == WorkItemStatus.Running).ToString(), workItems.Count == 0 ? "Idle" : "Active now", "accent-blue"),
-            new SummaryCard("Completed", workItems.Count(x => x.Status == WorkItemStatus.Completed).ToString(), workItems.Count == 0 ? "Waiting" : "This cycle", "accent-gold")
+            new SummaryCard("Queued", WorkItems.Count(x => x.Status == WorkItemStatus.Queued).ToString(), "Waiting to run", "accent-green"),
+            new SummaryCard("Running", WorkItems.Count(x => x.Status == WorkItemStatus.Running).ToString(), "Active now", "accent-blue"),
+            new SummaryCard("Completed", WorkItems.Count(x => x.Status == WorkItemStatus.Completed).ToString(), "Recent jobs", "accent-gold")
         };
 
         WorkStatusRows = new[]
         {
-            new StatusRow("Queue backlog", Math.Clamp(workItems.Count(x => x.Status == WorkItemStatus.Queued) * 25, 0, 100), false),
+            new StatusRow("Queue backlog", Math.Clamp(WorkItems.Count(x => x.Status == WorkItemStatus.Queued) * 25, 0, 100), false),
             new StatusRow("Inbox coverage", 82, true),
             new StatusRow("Review throughput", 74, true)
         };
 
-        Recommendations = workItems
+        Recommendations = WorkItems
             .SelectMany(item => item.Recommendations)
             .Select(item => item.Title)
             .Concat(new[]

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Components;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -10,8 +11,24 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddAuthorization();
-builder.Services.AddSingleton<ICopilotTaskRunner, DemoCopilotTaskRunner>();
-builder.Services.AddSingleton<IAgentOrchestratorService, InMemoryAgentOrchestratorService>();
+builder.Services.AddOptions<JobRunnerOptions>()
+    .BindConfiguration("JobRunner")
+    .Validate(options => options.MaxConcurrency > 0 && options.MaxAttempts > 0
+        && options.PollInterval >= TimeSpan.FromMilliseconds(10)
+        && options.LeaseDuration >= options.PollInterval * 3 && options.RetryDelay > TimeSpan.Zero,
+        "Jobs require positive concurrency, attempts and retry delay, a poll interval of at least 10 ms and a lease at least three times that interval.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<JobSignals>();
+builder.Services.AddSingleton<PostgresJobQueue>();
+builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
+builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
+foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncInbox, JobKind.SyncCalendar,
+    JobKind.ClassifyMessages, JobKind.BuildCleanupPreview, JobKind.ApplyCleanupPlan })
+{
+    // These handlers use only samples. Confirmed cleanup performs no provider writes.
+    builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(kind, replaySafe: true));
+}
+builder.Services.AddHostedService<JobWorker>();
 
 // App-wide backing database (selection, known accounts, prepared operations, and any future
 // domain data). The "taylordb" Postgres database is provisioned by TayOs.AppHost and its
