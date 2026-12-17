@@ -104,6 +104,8 @@ internal sealed class SyncInboxJobHandler(
             await RecordFailureAsync(ownerId, alias, status, message, fence);
             if (status == InboxSyncStatus.Reconnect)
             {
+                // The grant was rejected or revoked; cached content read with it must not be served again.
+                await accounts.BumpCacheGenerationAsync(ownerId, alias, CancellationToken.None);
                 throw new JobReconnectException();
             }
             throw new TransientJobException();
