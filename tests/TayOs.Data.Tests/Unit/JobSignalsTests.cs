@@ -2,7 +2,7 @@ using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Data.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class JobSignalsTests

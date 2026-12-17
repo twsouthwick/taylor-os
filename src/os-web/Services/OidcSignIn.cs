@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
@@ -31,7 +30,6 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             Environment.GetEnvironmentVariable("TAYOS_OIDC_CLIENT_SECRET"));
         builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton<AppUserStore>();
-        builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<OwnerSessions>();
         builder.Services.AddOptions<CookieAuthenticationOptions>(CookieScheme)
             .Configure<OwnerSessions>((options, sessions) => options.SessionStore = sessions);

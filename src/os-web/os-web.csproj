@@ -20,7 +20,6 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- Microsoft Agent Framework: AIAgent and IEmbeddingGenerator seams. Job handlers depend only on these (#79). -->
     <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
-    <PackageReference Include="Microsoft.Agents.AI.Abstractions" Version="1.29.0" />
     <!-- Copilot-backed AIAgent (copilotClient.AsAIAgent). Pinned exactly; both are stable releases (#79). -->
     <PackageReference Include="Microsoft.Agents.AI.GitHub.Copilot" Version="[1.28.0]" />
     <PackageReference Include="GitHub.Copilot.SDK" Version="[1.0.34]" />

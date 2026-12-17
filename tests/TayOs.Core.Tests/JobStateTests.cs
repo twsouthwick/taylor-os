@@ -1,8 +1,7 @@
-using Microsoft.Extensions.Time.Testing;
 using TayOs.Models;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Core.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class JobStateTests
@@ -19,7 +18,7 @@ public sealed class JobStateTests
         WorkItemStatus status, bool cancelRequested, bool replaySafe, bool canRetry, bool canCancel)
     {
         var progress = new WorkItemProgress("test", "mail", "Synthetic job", status, 0, "Synthetic state",
-            new FakeTimeProvider().GetUtcNow(), [], [], CancelRequested: cancelRequested, ReplaySafe: replaySafe);
+            DateTimeOffset.UnixEpoch, [], [], CancelRequested: cancelRequested, ReplaySafe: replaySafe);
 
         Assert.Equal(canRetry, progress.CanRetry);
         Assert.Equal(canCancel, progress.CanCancel);

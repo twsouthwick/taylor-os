@@ -4,6 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>TayOs</RootNamespace>
+    <CoreProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))</CoreProject>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
@@ -25,8 +26,8 @@
     <InternalsVisibleTo Include="os-web.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
-  <Target Name="CheckDataProjectReferences" BeforeTargets="ResolveProjectReferences">
-    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.Filename)' != 'TayOs.Core'"
+  <Target Name="CheckDataProjectReferences" BeforeTargets="PrepareForBuild">
+    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)'"
            Text="TayOs.Data may only reference the TayOs.Core project: %(ProjectReference.Identity)" />
   </Target>
 </Project>

@@ -1,8 +1,7 @@
-using System.Text.Json;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Core.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class CalendarAgendaTests
@@ -65,23 +64,6 @@ public sealed class CalendarAgendaTests
         var monday = Assert.Single(agenda.Days[3].FreeTime);
         Assert.Equal(Monday.AddHours(16), monday.Start);
         Assert.Equal(Monday.AddDays(1), monday.End);
-    }
-
-    [Theory]
-    [InlineData("accepted", "declined", true)]
-    [InlineData("declined", "accepted", false)]
-    [InlineData("notResponded", "declined", true)]
-    public void GraphUsesTheCalendarsResponseNotAnotherAttendees(string own, string other, bool blocksTime)
-    {
-        using var doc = JsonDocument.Parse($$$"""
-            {"id":"event","iCalUId":"meeting","subject":"Meeting","isAllDay":false,"isCancelled":false,"showAs":"busy",
-            "start":{"dateTime":"2026-03-09T10:00:00.0000000","timeZone":"UTC"},
-            "end":{"dateTime":"2026-03-09T11:00:00.0000000","timeZone":"UTC"},
-            "responseStatus":{"response":"{{{own}}}"},"attendees":[{"status":{"response":"{{{other}}}"}}]}
-            """);
-        var entry = GraphCalendarProvider.ParseEvent(doc.RootElement);
-        Assert.Equal(blocksTime, entry.BlocksTime);
-        Assert.Equal(Monday.AddHours(10), entry.Start);
     }
 
     private static CalendarSnapshot Snapshot(params CalendarEvent[] events) =>
