@@ -5,7 +5,7 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 ## Architecture
 - `src/os-web` is the main application. It is a Razor Components app (`Program.cs` wires up interactive server rendering and the app-level service registrations).
 - `src/TayOs.AppHost` is the composition root for local runtime wiring. Register dependencies here with Aspire patterns such as `builder.AddProject(...)`, `builder.AddContainer(...)`, `AddRedis(...)`, etc., rather than hard-coding local service URLs or connection strings in app code.
-- The reusable dashboard shell lives in `src/os-web/Components/DashboardShell.razor`, and tab registration occurs in `src/os-web/Components/Pages/Home.razor`. New workstreams should be added as `DashboardTab` entries rather than as separate standalone pages.
+- The reusable dashboard shell lives in `src/os-web/Components/DashboardShell.razor`. `Home.razor` passes live state in a `PaneViewContext` to `PaneViewManager`, which composes the registered panes into `DashboardTab` entries.
 - Dashboard tabs submit `TabWorkRequest` and display `WorkItemProgress` (`src/os-web/Models/WorkItemContracts.cs`) through `IAgentOrchestratorService`. Its `PostgresAgentOrchestrator` implementation uses `PostgresJobQueue` for durable, owner-scoped job operations; `JobWorker` executes queued jobs and records their progress and outcomes.
 - `.github/extensions/taylor-os` is the Node-based Copilot extension that registers the Taylor OS canvas, mailbox tools, and workflows. It is distinct from the web app.
 
@@ -33,8 +33,17 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
   - `node --test .github/extensions/taylor-os/personal-mail/manifest-store.test.mjs`
 - There is no dedicated lint script in `package.json`; use the repo's existing `npm test` and `npm run typecheck` checks as the validation baseline.
 
+## Adding a dashboard pane
+
+1. Add a Razor component under `src/os-web/Components` that uses `@inherits PaneComponent`. Read dashboard state and callbacks from the shared `Context` parameter, and inject the services the component needs.
+2. Add a descriptor that inherits `PaneView<YourComponent>` and implements `IPaneView`. Give it a unique, stable `Id`, a `Title`, and an `Icon`. The generic base renders the component with the shared context; no custom render fragment or `Home.razor` change is needed for a new pane.
+3. Register the descriptor with `builder.Services.AddPaneView<YourPaneView>()` in `src/os-web/Program.cs`. Registration order is tab order, and the helper registers the manager automatically.
+
+If a pane owns dependencies, define `public static void RegisterServices(IServiceCollection services)` on its descriptor. Use `TryAddSingleton`, `TryAddScoped`, or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections that intentionally support distinct implementations. Leave app-wide services in `Program.cs` and runtime resources in the AppHost. See `MailPaneView` in `src/os-web/Components/PaneViews.cs` for an example.
+
+Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`. For changes to pane registration, run `dotnet test src/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
+
 ## Key conventions
-- Keep the dashboard surface extensible: add tabs through `Home.razor` and reuse the shared `DashboardTab` shape.
 - Use `WorkItemProgress` and the orchestrator layer for async work rather than embedding transient state directly in a Razor component.
 - Prefer targeted validation over broad repo-wide runs. For .NET, build the specific project(s) you touched; for JS, target the test file(s) most relevant to the change.
 - The `.github/extensions/taylor-os/personal-mail` area is security-sensitive. Mailbox actions are explicit and account-scoped; destructive operations require approval and should not be treated as implicit.
