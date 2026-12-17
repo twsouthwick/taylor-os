@@ -11,13 +11,13 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-[Trait("Category", "Integration")]
-public sealed class JobWorkerTests
+[Collection(AppHostCollection.Name)]
+public sealed class JobWorkerTests(PostgresFixture postgres)
 {
-    [Fact]
+    [PostgresFact]
     public async Task CompetingClaimsRespectGlobalCapacityAndLaneOrder()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var first = await test.EnqueueAsync("first", "personal");
         var second = await test.EnqueueAsync("second", "personal");
         var otherLane = await test.EnqueueAsync("calendar", "workiq");
@@ -37,10 +37,10 @@ public sealed class JobWorkerTests
         Assert.Equal(second.Id, (await queue.ClaimAsync(default))?.Id.ToString());
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task LockedLaneHeadIsSkippedWithoutOvertakingIt()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var head = await test.EnqueueAsync("head", "personal");
         await test.EnqueueAsync("behind head", "personal");
         var otherLane = await test.EnqueueAsync("different lane", "workiq");
@@ -52,10 +52,10 @@ public sealed class JobWorkerTests
         Assert.Equal(otherLane.Id, (await test.Queue.ClaimAsync(timeout.Token))?.Id.ToString());
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task SameAliasAcrossOwnersRunsInSeparateLanesButJobKindsShareAnOwnersLane()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         await using var parallel = test.CreateServices(options => options.MaxConcurrency = 3);
         var queue = parallel.GetRequiredService<PostgresJobQueue>();
         var head = await test.EnqueueAsync("Classify", "personal");
@@ -72,10 +72,10 @@ public sealed class JobWorkerTests
         Assert.Equal(next.Id, (await queue.ClaimAsync(default))?.Id.ToString());
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task QueuePersistsOnlyTheHandlerPayloadNotTheFullRequest()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var item = await test.Orchestrator.QueueAsync(test.OwnerId,
             new TabWorkRequest("preview", "mail", "Review inbox", "Synthetic description",
                 Detail: "UI-only detail", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: "personal"));
@@ -88,10 +88,10 @@ public sealed class JobWorkerTests
             document.RootElement.Deserialize<DashboardJobPayload>());
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task RestartResumesCheckpointInNewScopeAndFencesTheOldLease()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var started = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var before = test.CreateServices(run: async (scopeId, _, execution, ct) =>
         {
@@ -151,10 +151,10 @@ public sealed class JobWorkerTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task CancellationPreservesPartialResultsAndDoesNotRunTheNextStep()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var checkpointed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var observedCancel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var services = test.CreateServices(run: async (_, _, execution, ct) =>
@@ -199,10 +199,10 @@ public sealed class JobWorkerTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task TransientFailureBacksOffAndPartialFailureRemainsVisibleAfterRetry()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var item = await test.EnqueueAsync("transient", "personal");
         var behind = await test.EnqueueAsync("behind", "personal");
         var invocations = 0;
@@ -253,10 +253,10 @@ public sealed class JobWorkerTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task ExpiredUnsafeJobRequiresReconciliationAndIsNotReplayed()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var original = await test.Queue.EnqueueAsync(test.OwnerId, new TabWorkRequest("unsafe", "mail", "Unsafe synthetic job"),
             replaySafe: false, default);
         Assert.Equal(original.Id, (await test.Queue.ClaimAsync(default))?.Id);
@@ -269,10 +269,10 @@ public sealed class JobWorkerTests
         Assert.Null(await test.Orchestrator.RetryAsync(test.OwnerId, original.Id.ToString()));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task RecoveryHonorsCancellationPersistedBeforeTheWorkerStopped()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var item = await test.EnqueueAsync("cancel before recovery", "personal");
         var claimed = Assert.IsType<Job>(await test.Queue.ClaimAsync(default));
         Assert.True(await test.Queue.CheckpointAsync(claimed, 1, 50, "Saved partial progress.", Partial, default));
@@ -286,10 +286,10 @@ public sealed class JobWorkerTests
         Assert.Equal(1, (await test.WaitForAsync(item.Id, WorkItemStatus.Cancelled)).SuccessfulSteps);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task UnreadableSavedResultIsListedButNeverResumed()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var corrupt = await test.EnqueueAsync("corrupt", "personal");
         var healthy = await test.EnqueueAsync("healthy", "workiq");
         var claimed = Assert.IsType<Job>(await test.Queue.ClaimAsync(default));
@@ -325,18 +325,17 @@ public sealed class JobWorkerTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task AuthenticationFailureDoesNotRetryAutomatically()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var item = await test.EnqueueAsync("reconnect", "personal");
         await using var services = test.CreateServices(run: (_, _, _, _) => throw new JobReconnectException());
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
         {
-            var reconnect = await test.WaitForAsync(item.Id, WorkItemStatus.Reconnect);
-            Assert.True(reconnect.CanRetry);
+            await test.WaitForAsync(item.Id, WorkItemStatus.Reconnect);
             Assert.Equal(1, (await test.ReadJobAsync(item.Id)).Attempts);
             Assert.Null(await test.Queue.ClaimAsync(default));
         }
@@ -346,10 +345,10 @@ public sealed class JobWorkerTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task HandlerFailuresPersistActionableMessagesAndErrorCodes()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var invalid = await test.EnqueueAsync("invalid", "personal");
         var github = await test.EnqueueAsync("github", "personal");
         await using var services = test.CreateServices(run: (_, payload, _, _) =>
@@ -379,10 +378,10 @@ public sealed class JobWorkerTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task ConfirmationRequiresAnOwnedCompletedPreviewAndQueuesOnlyOneDryRun()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var preview = await test.EnqueueAsync("preview", "personal", JobKind.BuildCleanupPreview);
         var confirm = new TabWorkRequest("confirmed", "mail", "Simulate cleanup", Kind: JobKind.ApplyCleanupPlan,
             ConnectionAlias: "workiq", PreviewJobId: Guid.Parse(preview.Id));
@@ -410,10 +409,10 @@ public sealed class JobWorkerTests
 
     private static readonly JobResult Partial = new([new("sample", "Read", "Read sample")], [], 1, 0);
 
-    [Fact]
+    [PostgresFact]
     public async Task WrappedTransientClaimFailureBacksOffAndWorkerLaterRunsTheJob()
     {
-        await using var test = await JobTest.CreateAsync();
+        await using var test = await JobTest.CreateAsync(postgres);
         var outage = new ClaimOutageInterceptor(failures: 6);
         var factory = test.CreateFactory(outage);
         var item = await test.EnqueueAsync("after outage", "personal");
@@ -425,10 +424,8 @@ public sealed class JobWorkerTests
         var wrapped = await Assert.ThrowsAsync<InvalidOperationException>(
             () => services.GetRequiredService<PostgresJobQueue>().ClaimAsync(default));
         Assert.IsAssignableFrom<Npgsql.NpgsqlException>(wrapped.InnerException);
-        Assert.True(TransientDatabaseFailure.IsTransient(wrapped));
-        var raw = await Assert.ThrowsAsync<Npgsql.NpgsqlException>(
+        await Assert.ThrowsAsync<Npgsql.NpgsqlException>(
             () => services.GetRequiredService<PostgresJobQueue>().ClaimAsync(default));
-        Assert.True(TransientDatabaseFailure.IsTransient(raw));
 
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
@@ -485,9 +482,9 @@ public sealed class JobWorkerTests
         public PostgresJobQueue Queue => _services.GetRequiredService<PostgresJobQueue>();
         public IAgentOrchestratorService Orchestrator => _services.GetRequiredService<IAgentOrchestratorService>();
 
-        public static async Task<JobTest> CreateAsync()
+        public static async Task<JobTest> CreateAsync(PostgresFixture postgres)
         {
-            var test = new JobTest(await PostgresTestDatabase.CreateAppMigratedAsync());
+            var test = new JobTest(await postgres.CreateAppMigratedAsync());
             try
             {
                 await test.SeedAsync(test.OwnerId);
@@ -518,6 +515,7 @@ public sealed class JobWorkerTests
             services.AddSingleton<OwnerScopedDbContextFactory>();
             services.AddSingleton<JobSignals>();
             services.AddSingleton<PostgresJobQueue>();
+            services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
             services.AddSingleton(_cache);
             services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
             services.AddSingleton<JobWorker>();

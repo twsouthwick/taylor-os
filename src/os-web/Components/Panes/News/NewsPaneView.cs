@@ -12,6 +12,6 @@ internal sealed class NewsPaneView : PaneView<NewsTab>, IPaneView
     public static void RegisterServices(IServiceCollection services)
     {
         services.TryAddSingleton(_ => new PublicHttpFetcher(new HttpClient(PublicHttpFetcher.CreateHandler())));
-        services.TryAddScoped<NewsSubscriptions>();
+        services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
     }
 }

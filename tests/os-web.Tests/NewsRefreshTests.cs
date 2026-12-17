@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Workstreams;
@@ -19,13 +20,13 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-[Trait("Category", "Integration")]
-public sealed class NewsRefreshTests
+[Collection(AppHostCollection.Name)]
+public sealed class NewsRefreshTests(PostgresFixture postgres)
 {
-    [Fact]
+    [PostgresFact]
     public async Task ConditionalRefreshBackfillsArticlesAndRetainsFullTextOnlyForTheNewestOwnerEntries()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var other = await CreateOwnerAsync(factory, "other");
@@ -106,10 +107,10 @@ public sealed class NewsRefreshTests
         ArticleStatus = ArticleAvailability.FullArticle, ArticleText = "Previously fetched text"
     };
 
-    [Fact]
+    [PostgresFact]
     public async Task ReplayAndConditionalRefreshKeepStableEntriesPerSubscription()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var alpha = await SeedAsync(factory, owner, "alpha");
@@ -186,10 +187,10 @@ public sealed class NewsRefreshTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task SchedulerCoalescesActiveWorkAndRetriesOnlyFailingSourcesWithBackoff()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var other = await CreateOwnerAsync(factory, "other");
@@ -207,7 +208,7 @@ public sealed class NewsRefreshTests
         }));
         await using var services = JobServices(factory, fetcher, TimeSpan.FromMinutes(1)).BuildServiceProvider();
         var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
-        var clock = new TestClock();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var scheduler = new NewsRefreshScheduler(factory, orchestrator, Options.Create(new NewsRefreshOptions()), clock,
             NullLogger<NewsRefreshScheduler>.Instance);
         await Task.WhenAll(scheduler.EnqueueDueAsync(default), scheduler.EnqueueDueAsync(default));
@@ -241,7 +242,7 @@ public sealed class NewsRefreshTests
                 var expected = TimeSpan.FromMinutes(attempt);
                 Assert.InRange(stored.AvailableAt - stored.UpdatedAt, expected - TimeSpan.FromSeconds(1), expected + TimeSpan.FromSeconds(1));
 
-                clock.Now += TimeSpan.FromHours(1);
+                clock.Advance(TimeSpan.FromHours(1));
                 await scheduler.EnqueueDueAsync(default);
                 Assert.Single(await orchestrator.GetAllAsync(owner));
                 await db.Jobs.ExecuteUpdateAsync(setters => setters.SetProperty(job => job.AvailableAt, DateTimeOffset.UtcNow));
@@ -263,10 +264,10 @@ public sealed class NewsRefreshTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task NewsKeepsSavedDigestDuringRefreshAndFailureAndWorkstreamsCanCancel()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var subscriptionId = await SeedAsync(factory, owner, "publisher");
@@ -297,7 +298,7 @@ public sealed class NewsRefreshTests
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
             context.Services.AddSingleton(orchestrator);
-            context.Services.AddSingleton(subscriptions);
+            context.Services.AddSingleton<INewsSubscriptionStore>(subscriptions);
             context.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
 
             var pane = new PaneViewContext(await orchestrator.GetAllAsync(owner), null, default, default);
@@ -342,10 +343,10 @@ public sealed class NewsRefreshTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task CoalescedRequestAndRetryReplaysReturnTheAcknowledgedJob()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var other = await CreateOwnerAsync(factory, "other");
@@ -384,6 +385,7 @@ public sealed class NewsRefreshTests
         services.AddSingleton(new ProtectedCache(new EphemeralDataProtectionProvider()));
         services.AddSingleton<JobSignals>();
         services.AddSingleton<PostgresJobQueue>();
+        services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
         services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
         services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
         services.AddOptions<JobRunnerOptions>();
@@ -406,7 +408,7 @@ public sealed class NewsRefreshTests
     }
 
     private static Task<Guid> CreateOwnerAsync(IDbContextFactory<TayOsDbContext> factory, string name) =>
-        new AppUserStore(factory).ResolveAsync("https://login.example.test", name, null, default);
+        new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", name, null, default);
 
     private static async Task<Guid> SeedAsync(IDbContextFactory<TayOsDbContext> factory, Guid owner, string name, bool paused = false)
     {
@@ -448,10 +450,4 @@ public sealed class NewsRefreshTests
             """) { Headers = { LastModified = Modified } },
         Headers = { ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1\"") }
     };
-
-    private sealed class TestClock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
 }

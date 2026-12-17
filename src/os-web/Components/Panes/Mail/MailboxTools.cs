@@ -11,10 +11,10 @@ namespace TayOs.Components.Panes.Mail;
 /// </summary>
 public sealed class MailboxTools
 {
-    private readonly MailboxOperationService _operationService;
+    private readonly IMailboxOperationStore _operationService;
     private readonly Guid _ownerId;
 
-    public MailboxTools(MailboxOperationService operationService, Guid ownerId, string mailboxAlias)
+    public MailboxTools(IMailboxOperationStore operationService, Guid ownerId, string mailboxAlias)
     {
         if (string.IsNullOrWhiteSpace(mailboxAlias))
         {

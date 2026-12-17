@@ -16,13 +16,13 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-[Trait("Category", "Integration")]
-public sealed class CalendarSyncTests
+[Collection(AppHostCollection.Name)]
+public sealed class CalendarSyncTests(PostgresFixture postgres)
 {
-    [Fact]
+    [PostgresFact]
     public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var contexts = new OwnerScopedDbContextFactory(factory);
         var signals = new JobSignals();
@@ -40,7 +40,7 @@ public sealed class CalendarSyncTests
         SyncCalendarJobHandler.Register(services);
         services.AddSingleton<IOutlookCalendarProvider>(fake);
         await using var provider = services.BuildServiceProvider();
-        var orchestrator = new PostgresAgentOrchestrator(queue, contexts, provider.GetServices<JobHandlerRegistration>());
+        var orchestrator = new PostgresAgentOrchestrator(queue, provider.GetServices<JobHandlerRegistration>());
         var store = provider.GetRequiredService<CalendarStore>();
         var owner = await CreateOwnerAsync();
         var other = await CreateOwnerAsync();

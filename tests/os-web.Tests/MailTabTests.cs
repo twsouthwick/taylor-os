@@ -16,16 +16,16 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-public sealed class MailTabTests
+[Collection(AppHostCollection.Name)]
+public sealed class MailTabTests(PostgresFixture postgres)
 {
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task QueueResultIsDroppedWhenTheMailboxChangedWhileItWasPending()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
 
-        var ownerId = await new AppUserStore(dbFactory).ResolveAsync("https://login.example.test", "alice", null, CancellationToken.None);
+        var ownerId = await new AppUserStore(dbFactory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, CancellationToken.None);
         var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
         var selections = new MailboxSelectionStore(scopedFactory);
         selections.Save(ownerId, new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow });
@@ -33,9 +33,9 @@ public sealed class MailTabTests
 
         await using var context = new BunitContext();
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory)));
-        context.Services.AddSingleton(selections);
-        context.Services.AddSingleton(new InboxStore(scopedFactory, TimeProvider.System,
+        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory, TimeProvider.System)));
+        context.Services.AddSingleton<IMailboxSelectionStore>(selections);
+        context.Services.AddSingleton<IInboxStore>(new InboxStore(scopedFactory, TimeProvider.System,
             new ProtectedCache(new EphemeralDataProtectionProvider())));
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
@@ -67,11 +67,10 @@ public sealed class MailTabTests
         tab.WaitForAssertion(() => Assert.Contains("Sync and classify mail: Queued", tab.Find("[role=status]").TextContent));
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task InboxGroupsFiltersAndMarkHandledChangeOnlyTaylorOsState()
     {
-        await using var test = await InboxSyncTests.InboxTest.CreateAsync(startWorker: false);
+        await using var test = await InboxSyncTests.InboxTest.CreateAsync(postgres, startWorker: false);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias,
             InboxSyncTests.Message("a", "Contract to sign"),
@@ -83,9 +82,9 @@ public sealed class MailTabTests
         var scoped = test.Services.GetRequiredService<OwnerScopedDbContextFactory>();
         await using var context = new BunitContext();
         context.Services.AddSingleton(test.Orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped)));
-        context.Services.AddSingleton(new MailboxSelectionStore(scoped));
-        context.Services.AddSingleton(test.Inbox);
+        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
+        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(scoped));
+        context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
@@ -117,20 +116,19 @@ public sealed class MailTabTests
         Assert.Empty(test.Provider.InboxReads);
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task AFailedInboxReadIsRetriedOnTheNextPollEvenIfNoJobChanged()
     {
-        await using var test = await InboxSyncTests.InboxTest.CreateAsync(startWorker: false);
+        await using var test = await InboxSyncTests.InboxTest.CreateAsync(postgres, startWorker: false);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias, InboxSyncTests.Message("a", "Contract to sign"));
 
         var scoped = test.Services.GetRequiredService<OwnerScopedDbContextFactory>();
         await using var context = new BunitContext();
         context.Services.AddSingleton(test.Orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped)));
-        context.Services.AddSingleton(new MailboxSelectionStore(scoped));
-        context.Services.AddSingleton(test.Inbox);
+        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
+        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(scoped));
+        context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));

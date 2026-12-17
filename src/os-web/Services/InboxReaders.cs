@@ -96,11 +96,11 @@ internal static class GraphInboxReader
     private const string FullPrefix = "full:";
     private const string DeltaPrefix = "delta:";
 
-    public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, CancellationToken ct)
+    public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, TimeProvider time, CancellationToken ct)
     {
         var (url, full) = request.Cursor switch
         {
-            null => (InitialUrl(DateTimeOffset.UtcNow), true),
+            null => (InitialUrl(time.GetUtcNow()), true),
             { } c when c.StartsWith(FullPrefix, StringComparison.Ordinal) => (c[FullPrefix.Length..], true),
             { } c when c.StartsWith(DeltaPrefix, StringComparison.Ordinal) => (c[DeltaPrefix.Length..], false),
             _ => throw new EmailProviderException(EmailProviderFailure.CursorExpired)

@@ -11,9 +11,9 @@ namespace TayOs.Services;
 /// the provider. Pages are applied in one transaction, so a failed refresh keeps the last good snapshot.
 /// </summary>
 internal sealed class SyncInboxJobHandler(
-    ConnectedAccountStore accounts,
+    IConnectedAccountStore accounts,
     ConnectedAccountSettings settings,
-    InboxStore inbox,
+    IInboxStore inbox,
     IAgentOrchestratorService orchestrator,
     IEnumerable<JobHandlerRegistration> jobHandlers,
     IServiceProvider services,
@@ -206,7 +206,7 @@ internal sealed class SyncInboxJobHandler(
     }
 
     /// <summary>The access token for one sync. It is refreshed before it expires and at most once after a rejection.</summary>
-    private sealed class AccessTokens(ConnectedAccountStore accounts, ConnectedAccountSettings settings, TimeProvider time, ILogger logger,
+    private sealed class AccessTokens(IConnectedAccountStore accounts, ConnectedAccountSettings settings, TimeProvider time, ILogger logger,
         Guid ownerId, MailboxGrant grant, HttpClient client)
     {
         private bool _retried;
@@ -246,7 +246,7 @@ internal sealed class InboxSyncOptions
 
 /// <summary>Enqueues SyncInbox jobs for connected mailboxes that are due. It never reads mail itself.</summary>
 internal sealed class InboxSyncScheduler(
-    IDbContextFactory<TayOsDbContext> contexts,
+    IInboxSyncScheduleStore schedule,
     IAgentOrchestratorService orchestrator,
     IOptions<InboxSyncOptions> options,
     TimeProvider time,
@@ -286,18 +286,7 @@ internal sealed class InboxSyncScheduler(
     {
         var now = time.GetUtcNow();
         var dueBefore = now - _options.Interval;
-        List<(Guid OwnerId, string Alias)> due;
-        await using (var db = await contexts.CreateDbContextAsync(ct))
-        {
-            // The scheduler reads across owners only to decide what to enqueue; each job runs owner-scoped.
-            due = (await db.ConnectedAccounts.IgnoreQueryFilters().AsNoTracking()
-                .Where(a => !db.InboxSyncStates.IgnoreQueryFilters().Any(s => s.OwnerId == a.OwnerId && s.MailboxAlias == a.ConnectionId
-                    && (s.Status == InboxSyncStatus.Reconnect || s.LastAttemptAtUtc > dueBefore)))
-                .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
-                    && j.Kind == JobKind.SyncInbox && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)))
-                .Select(a => new { a.OwnerId, a.ConnectionId })
-                .ToListAsync(ct)).Select(a => (a.OwnerId, a.ConnectionId)).ToList();
-        }
+        var due = await schedule.ListDueAsync(dueBefore, ct);
 
         var slot = now.UtcTicks / _options.Interval.Ticks;
         var queued = 0;

@@ -8,8 +8,10 @@
   <Folder Name="/src/">
     <Project Path="src/os-web/os-web.csproj" />
     <Project Path="src/TayOs.AppHost/TayOs.AppHost.csproj" />
+    <Project Path="src/TayOs.Core/TayOs.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/os-web.Tests/os-web.Tests.csproj" />
+    <Project Path="tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj" />
   </Folder>
 </Solution>

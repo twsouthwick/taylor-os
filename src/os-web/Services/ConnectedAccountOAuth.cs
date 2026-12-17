@@ -20,13 +20,14 @@ internal static class ConnectedAccountOAuth
     internal const string OutcomeKey = "outcome";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
 
-    public static void AddConnectedAccounts(WebApplicationBuilder builder) =>
+    public static void AddConnectedAccounts(this WebApplicationBuilder builder) =>
         AddConnectedAccounts(builder.Services, new ConnectedAccountSettings(Environment.GetEnvironmentVariable));
 
     internal static void AddConnectedAccounts(IServiceCollection services, ConnectedAccountSettings settings)
     {
         services.AddSingleton(settings);
-        services.AddSingleton<ConnectedAccountStore>();
+        services.TryAddSingleton<ConnectedAccountStore>();
+        services.TryAddSingleton<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
         var auth = services.AddAuthentication();
         foreach (var registration in settings.Enabled)
         {
@@ -76,7 +77,7 @@ internal static class ConnectedAccountOAuth
         }
     }
 
-    public static void MapConnectedAccounts(WebApplication app)
+    public static void MapConnectedAccounts(this WebApplication app)
     {
         var settings = app.Services.GetRequiredService<ConnectedAccountSettings>();
         foreach (var diagnostic in settings.Diagnostics)
@@ -86,10 +87,10 @@ internal static class ConnectedAccountOAuth
 
         var routes = app.MapGroup("/auth/accounts").RequireAuthorization(OwnerIdentity.Policy);
         routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
-            ConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, store, settings, time));
+            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, store, settings, time));
         routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-            ConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, store, settings, time));
-        routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery, ConnectedAccountStore store) =>
+            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, store, settings, time));
+        routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery, IConnectedAccountStore store) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
             {
@@ -103,7 +104,7 @@ internal static class ConnectedAccountOAuth
     }
 
     private static async Task<IResult> BeginAsync(string provider, Guid? id, HttpContext context, IAntiforgery antiforgery,
-        ConnectedAccountStore store, ConnectedAccountSettings settings, TimeProvider time)
+        IConnectedAccountStore store, ConnectedAccountSettings settings, TimeProvider time)
     {
         var registration = settings.Find(provider);
         if (registration is null)
@@ -153,7 +154,7 @@ internal static class ConnectedAccountOAuth
 
 internal sealed class ConnectedAccountOAuthHandler(
     IOptionsMonitor<OAuthOptions> options, ILoggerFactory logger, UrlEncoder encoder,
-    ConnectedAccountSettings settings, ConnectedAccountStore store, OwnerSessions sessions)
+    ConnectedAccountSettings settings, IConnectedAccountStore store, OwnerSessions sessions)
     : OAuthHandler<OAuthOptions>(options, logger, encoder)
 {
     private ConnectedAccountRegistration Registration => settings.Enabled.Single(p => p.Scheme == Scheme.Name);

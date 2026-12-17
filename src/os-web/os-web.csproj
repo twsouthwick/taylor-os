@@ -38,6 +38,11 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="os-web.Tests" />
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
   </ItemGroup>
 
 </Project>

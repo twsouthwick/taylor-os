@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
@@ -13,11 +14,13 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
 // Add services to the container.
+// Services read the current time through TimeProvider so tests can control it.
+builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddCascadingAuthenticationState();
 OidcSignIn.AddTaylorOsSignIn(builder);
-ConnectedAccountOAuth.AddConnectedAccounts(builder);
+builder.AddConnectedAccounts();
 builder.Services.AddSingleton(DashboardOrigins.FromEnvironment());
 builder.Services.AddSignalR(options => options.AddFilter<OwnerCircuitFilter>());
 builder.Services.AddOptions<JobRunnerOptions>()
@@ -28,7 +31,9 @@ builder.Services.AddOptions<JobRunnerOptions>()
         "Jobs require positive concurrency, attempts and retry delay, a poll interval of at least 10 ms and a lease at least three times that interval.")
     .ValidateOnStart();
 builder.Services.AddSingleton<JobSignals>();
-builder.Services.AddSingleton<PostgresJobQueue>();
+builder.Services.TryAddSingleton<PostgresJobQueue>();
+builder.Services.TryAddSingleton<IJobQueue>(services => services.GetRequiredService<PostgresJobQueue>());
+builder.Services.TryAddSingleton<IInboxSyncScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
@@ -44,12 +49,13 @@ SyncCalendarJobHandler.Register(builder.Services);
 // Classify and summarize run through AIAgent backed by the Copilot SDK (#79). They fail closed with a
 // "connect GitHub" Reconnect state until per-user GitHub authorization exists (#56). They read the
 // owner's synced Inbox copy and save classifications back to it, never to the provider.
-builder.Services.AddSingleton<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
-builder.Services.AddSingleton<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddSingleton<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddSingleton<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
 builder.Services.AddTayOsCopilotJobs();
 builder.Services.AddHostedService<JobWorker>();
-builder.Services.AddSingleton<InboxStore>();
-builder.Services.AddSingleton<MessageEmbeddingStore>();
+builder.Services.TryAddSingleton<InboxStore>();
+builder.Services.TryAddSingleton<IInboxStore>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddSingleton<IMessageEmbeddingStore, MessageEmbeddingStore>();
 builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
     {
         client.Timeout = TimeSpan.FromSeconds(30);
@@ -119,7 +125,7 @@ app.UseAntiforgery();
 app.Use(OwnerCircuitFilter.AuthorizeDisconnectAsync);
 app.MapStaticAssets();
 OidcSignIn.MapTaylorOsSignIn(app);
-ConnectedAccountOAuth.MapConnectedAccounts(app);
+app.MapConnectedAccounts();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options =>
         options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)

@@ -9,9 +9,9 @@ namespace TayOs.Components.Panes.Mail;
 /// </summary>
 public sealed class MailboxToolsFactory
 {
-    private readonly MailboxOperationService _operationService;
+    private readonly IMailboxOperationStore _operationService;
 
-    public MailboxToolsFactory(MailboxOperationService operationService)
+    public MailboxToolsFactory(IMailboxOperationStore operationService)
     {
         _operationService = operationService;
     }

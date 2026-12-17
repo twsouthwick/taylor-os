@@ -25,17 +25,10 @@ else
         builder.AddAutheliaDevelopmentSignIn(web);
     }
 
-    foreach (var name in new[] { "TAYOS_CONNECTED_ACCOUNTS_ORIGIN", "GRAPH_CLIENT_ID", "GRAPH_TENANT_ID",
-        "GRAPH_AUTHORITY", "GOOGLE_CLIENT_ID" })
-    {
-        if (Environment.GetEnvironmentVariable(name) is { } value)
-        {
-            web.WithEnvironment(name, value);
-        }
-    }
+    web.WithReference(builder.AddMicrosoftClient("graph"))
+        .WithReference(builder.AddGoogleClient("google"))
+        .WithConnectedAccountOrigin();
 
-    ForwardSecret("GRAPH_CLIENT_SECRET", "graph-client-secret");
-    ForwardSecret("GOOGLE_CLIENT_SECRET", "google-client-secret");
     foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS" })
     {
         if (Environment.GetEnvironmentVariable(name) is { } value)

@@ -9,7 +9,13 @@ namespace TayOs.Components.Panes.Mail;
 /// the user picked - since that selection itself must remain an explicit, user-driven choice
 /// rather than something Graph auth implicitly restores.
 /// </summary>
-public sealed class MailboxSelectionStore
+public interface IMailboxSelectionStore
+{
+    MailboxSelectionState Load(Guid ownerId);
+    void Save(Guid ownerId, MailboxSelectionState state);
+}
+
+public sealed class MailboxSelectionStore : IMailboxSelectionStore
 {
     private readonly OwnerScopedDbContextFactory _dbContextFactory;
 

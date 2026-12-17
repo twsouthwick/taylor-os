@@ -11,17 +11,18 @@ using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
 
-[Trait("Category", "Integration")]
-public sealed class TodayInboxTests
+[Collection(AppHostCollection.Name)]
+public sealed class TodayInboxTests(PostgresFixture postgres)
 {
-    [Fact]
+    [PostgresFact]
     public async Task TodayShowsOwnedNeedsYouAndJobsAndHandlesMailLocally()
     {
-        await using var test = await InboxSyncTests.InboxTest.CreateAsync(startWorker: false);
+        await using var test = await InboxSyncTests.InboxTest.CreateAsync(postgres, startWorker: false);
         var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
         var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
         var (other, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob-gmail");

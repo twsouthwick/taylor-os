@@ -1,7 +1,7 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using System.Text;
+using System.Threading.Channels;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
 using TayOs.Services.News;
 using Xunit;
@@ -220,36 +220,53 @@ public sealed class NewsArticleTests
     [Fact]
     public async Task CapsParallelOperationsAndSpacesRequestsToTheSameOrigin()
     {
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var full = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var started = new ConcurrentQueue<long>();
+        var clock = new FakeTimeProvider();
         var spacing = TimeSpan.FromMilliseconds(50);
+        var tick = TimeSpan.FromMilliseconds(1);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = Channel.CreateUnbounded<DateTimeOffset>();
         using var fetcher = NewsFeedTests.FakeFetcher(async (_, ct) =>
         {
-            started.Enqueue(Stopwatch.GetTimestamp());
-            if (started.Count == PublicHttpFetcher.MaxConcurrent)
-            {
-                full.TrySetResult();
-            }
+            started.Writer.TryWrite(clock.GetUtcNow());
             await release.Task.WaitAsync(ct);
             return Html($"<article><p>{Body}</p></article>");
-        }, minimumSpacing: spacing);
+        }, minimumSpacing: spacing, spacingTimeProvider: clock);
 
-        var requests = Enumerable.Range(0, PublicHttpFetcher.MaxConcurrent + 1)
-            .Select(index => fetcher.FetchAsync(new Uri($"https://article.example/{index}"), default)).ToArray();
+        var requests = new List<Task>();
+        void Fetch(int index) =>
+            requests.Add(fetcher.FetchAsync(new Uri($"https://article.example/{index}"), timeout.Token));
         try
         {
-            await full.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(PublicHttpFetcher.MaxConcurrent, started.Count);
+            // The initial robots.txt request starts at the current time and counts toward spacing.
+            var previousStart = clock.GetUtcNow();
+            for (var index = 0; index < PublicHttpFetcher.MaxConcurrent; index++)
+            {
+                Fetch(index);
+                clock.Advance(spacing - tick);
+                Assert.False(started.Reader.TryPeek(out _));
+
+                clock.Advance(tick);
+                var start = await started.Reader.ReadAsync(timeout.Token);
+                Assert.Equal(spacing, start - previousStart);
+                previousStart = start;
+            }
+
+            // Spacing has elapsed, but all request slots are still occupied.
+            clock.Advance(spacing);
+            Fetch(PublicHttpFetcher.MaxConcurrent);
+            Assert.False(started.Reader.TryPeek(out _));
+
+            release.SetResult();
+            Assert.Equal(clock.GetUtcNow(), await started.Reader.ReadAsync(timeout.Token));
+            await Task.WhenAll(requests);
         }
         finally
         {
-            release.TrySetResult();
-            await Task.WhenAll(requests);
+            await timeout.CancelAsync();
+            await Task.WhenAll(requests).ConfigureAwait(
+                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
         }
-        Assert.Equal(requests.Length, started.Count);
-        Assert.All(started.Zip(started.Skip(1)), pair =>
-            Assert.True(Stopwatch.GetElapsedTime(pair.First, pair.Second) >= TimeSpan.FromMilliseconds(40)));
     }
 
     private static HttpResponseMessage Html(string html, HttpStatusCode status = HttpStatusCode.OK) =>

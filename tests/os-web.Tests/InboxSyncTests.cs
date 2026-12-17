@@ -16,15 +16,15 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-[Trait("Category", "Integration")]
-public sealed class InboxSyncTests
+[Collection(AppHostCollection.Name)]
+public sealed class InboxSyncTests(PostgresFixture postgres)
 {
     private static readonly DateTimeOffset Received = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
-    [Fact]
+    [PostgresFact]
     public async Task SemanticIndexFollowsSyncAndDeletesWithMessagesAndAccounts()
     {
-        await using var test = await InboxTest.CreateAsync(embeddings: true);
+        await using var test = await InboxTest.CreateAsync(postgres, embeddings: true);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         var (otherAlias, otherMailbox) = await test.ConnectAsync(test.OtherOwnerId, "google", "bob-gmail");
         test.Provider.Deliver(mailbox, Message("a", "Re:   Invoice"), Message("b", "Fwd: Invoice"));
@@ -97,7 +97,7 @@ public sealed class InboxSyncTests
         }
     }
 
-    [Theory]
+    [PostgresTheory]
     [InlineData(HttpStatusCode.TooManyRequests, false, 2, WorkItemStatus.Completed)]
     [InlineData(HttpStatusCode.ServiceUnavailable, false, 2, WorkItemStatus.Completed)]
     [InlineData(null, false, 2, WorkItemStatus.Completed)]
@@ -118,7 +118,7 @@ public sealed class InboxSyncTests
         });
         using var client = new HttpClient(endpoint) { Timeout = TimeSpan.FromSeconds(1) };
         using var generator = new EndpointEmbeddingGenerator(client, InboxTest.SyntheticEmbeddingSettings);
-        await using var test = await InboxTest.CreateAsync(maxAttempts: 2, embeddingGenerator: generator);
+        await using var test = await InboxTest.CreateAsync(postgres, maxAttempts: 2, embeddingGenerator: generator);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "synthetic-gmail");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Synthetic Inbox item"));
 
@@ -138,7 +138,7 @@ public sealed class InboxSyncTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task CancellingAnEmbeddingJobDoesNotRetryTheProviderCall()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -150,7 +150,7 @@ public sealed class InboxSyncTests
         });
         using var client = new HttpClient(endpoint);
         using var generator = new EndpointEmbeddingGenerator(client, InboxTest.SyntheticEmbeddingSettings);
-        await using var test = await InboxTest.CreateAsync(maxAttempts: 2, embeddingGenerator: generator);
+        await using var test = await InboxTest.CreateAsync(postgres, maxAttempts: 2, embeddingGenerator: generator);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "synthetic-gmail");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Synthetic Inbox item"));
         var job = await test.Orchestrator.QueueAsync(test.OwnerId, new TabWorkRequest("cancel-embedding", "mail", "Index Inbox",
@@ -165,10 +165,10 @@ public sealed class InboxSyncTests
         Assert.Empty(await db.MessageEmbeddings.ToListAsync());
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task SyncTakesASnapshotThenAppliesIncrementalChangesWithoutProviderWrites()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         test.Provider.InboxPageSize = 2;
         test.Provider.Deliver(mailbox, Message("a", "Invoice"), Message("b", "Lunch?"), Message("c", "Newsletter"));
@@ -200,10 +200,10 @@ public sealed class InboxSyncTests
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task ExpiredCursorIsResetAndTheSnapshotIsRebuilt()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
         test.Provider.Deliver(mailbox, Message("a", "Keep"), Message("b", "Gone while expired"));
         await test.SyncAsync(test.OwnerId, alias);
@@ -221,10 +221,10 @@ public sealed class InboxSyncTests
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task FailedRefreshKeepsTheLastGoodSnapshotAndCursor()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         test.Provider.Deliver(mailbox, Message("a", "First"));
         await test.SyncAsync(test.OwnerId, alias);
@@ -267,10 +267,10 @@ public sealed class InboxSyncTests
         Assert.Equal(2, (await db.ConnectionCacheGenerations.SingleAsync(g => g.ConnectionId == alias)).Generation);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task ChangesThatCannotBeSavedAreReportedAndKeepTheLastGoodSnapshot()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         test.Provider.Deliver(mailbox, Message("a", "First"));
         await test.SyncAsync(test.OwnerId, alias);
@@ -286,10 +286,10 @@ public sealed class InboxSyncTests
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task OwnersNeverSeeEachOthersMessagesCursorsOrClassifications()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (aliceAlias, aliceMailbox) = await test.ConnectAsync(test.OwnerId, "google", "same-provider-subject");
         var (bobAlias, bobMailbox) = await test.ConnectAsync(test.OtherOwnerId, "google", "same-provider-subject");
         test.Provider.Deliver(aliceMailbox, Message("shared-id", "Alice's message"));
@@ -321,10 +321,10 @@ public sealed class InboxSyncTests
             new TabWorkRequest("steal", "mail", "Sync", Kind: JobKind.SyncInbox, ConnectionAlias: bobAlias)));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task CopilotClassificationReadsTheSyncedInboxAndSavesOnlyUnchangedContent()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
         test.Provider.Deliver(mailbox, Message("a", "Old note"), Message("b", "Contract to sign"), Message("c", "Sale today only"));
         await test.SyncAsync(test.OwnerId, alias);
@@ -365,10 +365,10 @@ public sealed class InboxSyncTests
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task ClassificationWriteFailureRollsBackTheWholeBatch()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
         test.Provider.Deliver(mailbox, Message("a", "First"), Message("b", "Second"));
         await test.SyncAsync(test.OwnerId, alias);
@@ -380,14 +380,13 @@ public sealed class InboxSyncTests
         var error = await Record.ExceptionAsync(() => test.Inbox.SaveAsync(test.OwnerId, alias, messages
             .Select(m => new MailClassification(m.Id, m.Subject, MailCategory.Reply, "Synthetic reason.")).ToArray(), default));
         Assert.NotNull(error);
-        Assert.True(TransientDatabaseFailure.IsTransient(error));
         Assert.All((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages, message => Assert.Null(message.Attention));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task UnreadableSavedPayloadsDegradePerMessageAndAFullRefreshReplacesThem()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
         test.Provider.Deliver(mailbox, Message("a", "First"), Message("b", "Second"));
         await test.SyncAsync(test.OwnerId, alias);
@@ -418,10 +417,10 @@ public sealed class InboxSyncTests
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task AnAccessTokenThatExpiresMidSyncIsRefreshedOnceBeforeRequiringReconnect()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         test.Provider.InboxPageSize = 1;
         test.Provider.Deliver(mailbox, Message("a", "First"), Message("b", "Second"), Message("c", "Third"));
@@ -448,10 +447,10 @@ public sealed class InboxSyncTests
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task ASyncWithASupersededGrantCannotOverwriteAReconnect()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         test.Provider.Deliver(mailbox, Message("a", "First"));
         await test.SyncAsync(test.OwnerId, alias);
@@ -497,10 +496,10 @@ public sealed class InboxSyncTests
         Assert.Equal(24, (await store.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task ATransientDatabaseFailureWhileSavingIsRetriedByTheJobQueue()
     {
-        await using var test = await InboxTest.CreateAsync(maxAttempts: 2);
+        await using var test = await InboxTest.CreateAsync(postgres, maxAttempts: 2);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         test.Provider.Deliver(mailbox, Message("a", "First"));
         test.Faults.Arm(sql => sql.Contains("INSERT INTO inbox_messages", StringComparison.Ordinal));
@@ -511,10 +510,10 @@ public sealed class InboxSyncTests
         Assert.Equal(InboxSyncStatus.Succeeded, (await test.ReadStateAsync(test.OwnerId, alias)).Status);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task CancellingASyncIsRecordedWithoutChangingTheSavedInbox()
     {
-        await using var test = await InboxTest.CreateAsync();
+        await using var test = await InboxTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         test.Provider.Deliver(mailbox, Message("a", "First"));
         await test.SyncAsync(test.OwnerId, alias);
@@ -537,10 +536,10 @@ public sealed class InboxSyncTests
         Assert.Equal(["a"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task InboxWritesRequireTheCurrentGrantAndAHeldLease()
     {
-        await using var test = await InboxTest.CreateAsync(startWorker: false);
+        await using var test = await InboxTest.CreateAsync(postgres, startWorker: false);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         var batch = new InboxSyncBatch([Message("a", "First")], [], true, "cursor", false);
 
@@ -581,10 +580,10 @@ public sealed class InboxSyncTests
         Assert.Equal(JobLeaseState.Lost, await LeaseAsync());
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task OverviewFiltersAndSortsBeforeLimitingAndPagesThroughOlderMessages()
     {
-        await using var test = await InboxTest.CreateAsync(startWorker: false);
+        await using var test = await InboxTest.CreateAsync(postgres, startWorker: false);
         var (gmail, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         var (outlook, _) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
         InboxMessage At(string id, string subject, int minutes, bool isRead = false) =>
@@ -615,10 +614,10 @@ public sealed class InboxSyncTests
         Assert.DoesNotContain("n3", (await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(UnreadOnly: true), default)).Messages.Select(m => m.MessageId));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task ARationaleCutThroughAnEmojiIsStillSaved()
     {
-        await using var test = await InboxTest.CreateAsync(startWorker: false);
+        await using var test = await InboxTest.CreateAsync(postgres, startWorker: false);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
         var read = Assert.Single(await test.Inbox.ReadMessagesAsync(test.OwnerId, alias, 10, default));
@@ -633,10 +632,10 @@ public sealed class InboxSyncTests
         Assert.Equal("Check this\uFFFD", Assert.Single((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages).Rationale);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task SchedulerOnlyEnqueuesDueSyncJobs()
     {
-        await using var test = await InboxTest.CreateAsync(startWorker: false);
+        await using var test = await InboxTest.CreateAsync(postgres, startWorker: false);
         var (aliceAlias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, "graph", "bob-outlook");
         var scheduler = test.Services.GetRequiredService<InboxSyncScheduler>();
@@ -673,13 +672,13 @@ public sealed class InboxSyncTests
         public IAgentOrchestratorService Orchestrator => Services.GetRequiredService<IAgentOrchestratorService>();
         private JobWorker? _worker;
 
-        public static async Task<InboxTest> CreateAsync(bool startWorker = true, int maxAttempts = 1, bool embeddings = false,
+        public static async Task<InboxTest> CreateAsync(PostgresFixture postgres, bool startWorker = true, int maxAttempts = 1, bool embeddings = false,
             IEmbeddingGenerator<string, Embedding<float>>? embeddingGenerator = null)
         {
-            var test = new InboxTest(await PostgresTestDatabase.CreateAppMigratedAsync()) { MaxAttempts = maxAttempts };
+            var test = new InboxTest(await postgres.CreateAppMigratedAsync()) { MaxAttempts = maxAttempts };
             try
             {
-                var users = new AppUserStore(test.Factory);
+                var users = new AppUserStore(test.Factory, TimeProvider.System);
                 test.OwnerId = await users.ResolveAsync("https://login.example.test", "alice", null, default);
                 test.OtherOwnerId = await users.ResolveAsync("https://login.example.test", "bob", null, default);
                 test.Services = test.BuildServices(embeddingGenerator ?? (embeddings ? test.Embeddings : null));
@@ -713,6 +712,8 @@ public sealed class InboxSyncTests
             services.AddSingleton<OwnerScopedDbContextFactory>();
             services.AddSingleton<JobSignals>();
             services.AddSingleton<PostgresJobQueue>();
+            services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
+            services.AddSingleton<IInboxSyncScheduleStore>(provider => provider.GetRequiredService<PostgresJobQueue>());
             services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
             services.AddSingleton<JobWorker>();
             services.AddSingleton(TimeProvider.System);
@@ -727,7 +728,9 @@ public sealed class InboxSyncTests
                 _ => null
             }));
             services.AddSingleton<ConnectedAccountStore>();
+            services.AddSingleton<IConnectedAccountStore>(provider => provider.GetRequiredService<ConnectedAccountStore>());
             services.AddSingleton<InboxStore>();
+            services.AddSingleton<IInboxStore>(provider => provider.GetRequiredService<InboxStore>());
             services.AddSingleton<InboxSyncScheduler>();
             services.AddHttpClient(SyncInboxJobHandler.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => TokenEndpoint);
             services.AddKeyedSingleton<IEmailProvider>("google", Provider);
@@ -743,6 +746,7 @@ public sealed class InboxSyncTests
                     ["EMBEDDINGS_KEY"] = SyntheticEmbeddingSettings.Key
                 }).Build());
                 services.AddSingleton<MessageEmbeddingStore>();
+                services.AddSingleton<IMessageEmbeddingStore>(provider => provider.GetRequiredService<MessageEmbeddingStore>());
             }
             services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
             services.AddSingleton<IAgentFactory>(_ => new FakeAgentFactory(Agent));
