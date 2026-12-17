@@ -43,9 +43,18 @@ internal sealed class FakeAIAgent(params object[] script) : AIAgent
         {
             Exception exception => Task.FromException<AgentResponse>(exception),
             string text => Task.FromResult(new AgentResponse(new ChatMessage(ChatRole.Assistant, text))),
+            AgentResponse response => Task.FromResult(response),
+            Func<CancellationToken, Task<AgentResponse>> run => run(cancellationToken),
             _ => throw new InvalidOperationException($"Unsupported scripted reply: {next.GetType().Name}.")
         };
     }
+
+    /// <summary>A scripted reply that never completes until the run is cancelled.</summary>
+    public static Func<CancellationToken, Task<AgentResponse>> WaitForCancellation { get; } = async ct =>
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        throw new InvalidOperationException("Unreachable.");
+    };
 
     protected override async IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
         IEnumerable<ChatMessage> messages, AgentSession? session = null, AgentRunOptions? options = null,
@@ -70,6 +79,34 @@ internal sealed class FakeAgentFactory(AIAgent agent) : IAgentFactory
         cancellationToken.ThrowIfCancellationRequested();
         Requests.Add((ownerId, request));
         return ValueTask.FromResult(agent);
+    }
+}
+
+/// <summary>Owner-keyed synthetic mail. Reads are recorded so tests can prove owner scoping.</summary>
+internal sealed class FakeMailContentSource : IMailContentSource
+{
+    private readonly Dictionary<Guid, List<MailContent>> _messages = [];
+
+    public List<(Guid OwnerId, string? Alias, int Max)> Reads { get; } = [];
+
+    public FakeMailContentSource Add(Guid ownerId, params MailContent[] messages)
+    {
+        if (!_messages.TryGetValue(ownerId, out var list))
+        {
+            _messages[ownerId] = list = [];
+        }
+
+        list.AddRange(messages);
+        return this;
+    }
+
+    public Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Reads.Add((ownerId, connectionAlias, maxMessages));
+        return Task.FromResult<IReadOnlyList<MailContent>>(
+            _messages.TryGetValue(ownerId, out var list) ? list.Take(maxMessages).ToList() : []);
     }
 }
 

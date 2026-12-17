@@ -306,6 +306,39 @@ public sealed class JobWorkerTests
     }
 
     [Fact]
+    public async Task HandlerFailuresPersistActionableMessagesAndErrorCodes()
+    {
+        await using var test = await JobTest.CreateAsync();
+        var invalid = await test.EnqueueAsync("invalid", "personal");
+        var github = await test.EnqueueAsync("github", "personal");
+        await using var services = test.CreateServices(run: (_, payload, _, _) =>
+        {
+            if (payload.Title == "invalid")
+            {
+                throw new JobFailedException("invalid_ai_output", "Copilot returned a result that didn't pass validation.");
+            }
+
+            throw new JobReconnectException("Connect GitHub with a Copilot-enabled account.", "github_authorization");
+        });
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            var failed = await test.WaitForAsync(invalid.Id, WorkItemStatus.Failed);
+            Assert.Equal("Copilot returned a result that didn't pass validation.", failed.Message);
+            Assert.Equal("invalid_ai_output", (await test.ReadJobAsync(invalid.Id)).Error);
+            var reconnect = await test.WaitForAsync(github.Id, WorkItemStatus.Reconnect);
+            Assert.Equal("Connect GitHub with a Copilot-enabled account.", reconnect.Message);
+            Assert.Equal("github_authorization", (await test.ReadJobAsync(github.Id)).Error);
+            Assert.Equal(1, (await test.ReadJobAsync(invalid.Id)).Attempts);
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+
+    [Fact]
     public async Task ConfirmationRequiresAnOwnedCompletedPreviewAndQueuesOnlyOneDryRun()
     {
         await using var test = await JobTest.CreateAsync();

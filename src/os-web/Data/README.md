@@ -46,10 +46,10 @@ origins, such as `https://dashboard.example`. Requests from any other origin, in
 The dashboard uses the server-mapped `taylor-os-owner-id` claim to enqueue and observe jobs.
 It does not seed jobs at sign-in. Mailbox jobs reference an owner-scoped connection alias;
 deleting that connection removes its jobs. Payloads contain only server-created job input,
-not delegated tokens, service instances, or circuit state. The dashboard's Sync and classify,
-cleanup preview, and confirmed cleanup are synthetic; confirmation enqueues one dry run per
-completed preview and never writes to a provider. No recurring scheduler or real provider
-handler is registered.
+not delegated tokens, service instances, or circuit state. Cleanup preview and confirmed
+cleanup are synthetic; confirmation enqueues one dry run per completed preview and never
+writes to a provider. Sync and classify and Summarize run Copilot job handlers (see
+[Copilot job handlers](#copilot-job-handlers)). No recurring scheduler is registered.
 
 `JobRunner:MaxConcurrency` defaults to 1. Set it consistently across replicas; PostgreSQL
 enforces the cap across active leases and only lets the oldest unfinished job in each owner
@@ -60,7 +60,7 @@ The in-process signal only wakes the worker and owner-matched dashboard subscrib
 both can catch up by reading PostgreSQL.
 
 Handlers run in a new DI scope and should checkpoint completed steps along with their
-partial results. Future Copilot handlers can inject their `AIAgent` into that scope and
+partial results. Copilot handlers get an `AIAgent` from `IAgentFactory` in that scope and
 pass the job cancellation token to agent calls ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
 Check cancellation before each provider call. If recovery is safe,
 resume from the persisted checkpoint and use the stable `ExecutionId` plus step identity
@@ -69,6 +69,51 @@ reads and operations proven idempotent or safely checkpointed; otherwise expiry 
 ambiguous write requires reconciliation or a new preview. Authentication failures show
 Reconnect rather than retrying automatically. Cancellation and failure retain saved
 partial outcomes; a manual safe retry appends a new job at the end of the lane.
+
+## Copilot job handlers
+
+Classify (`ClassifyMessages`) and summarize (`SummarizeMessages`) run only as `IJobHandler`
+implementations inside the durable job worker; Razor components only queue jobs. Handlers
+depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session types
+([#79](https://github.com/twsouthwick/taylor-os/issues/79), [#53](https://github.com/twsouthwick/taylor-os/issues/53)).
+
+- **One factory.** `CopilotAgentFactory` (`IAgentFactory`, registered by `AddTayOsCopilotJobs()`)
+  is the only code that touches the Copilot SDK. It creates agents with
+  `copilotClient.AsAIAgent(...)` from one `CopilotClient` in empty mode
+  (`CopilotClientMode.Empty`, no logged-in user). Each agent gets the owner's own GitHub token
+  from `IGitHubAuthorizationProvider`, the host-owned tool allowlist in `CopilotToolPolicy`
+  (currently empty: no shell, filesystem, MCP, GitHub CLI or provider-write tools), a deny-all
+  permission handler and pre-tool-use hook, and no session store, skills, config discovery,
+  embeddings retrieval or session telemetry. Each job creates one short-lived agent session
+  and passes the job's cancellation token, bounded by `Copilot:RunTimeout` (default two minutes).
+- **Authorization.** Per-user GitHub authorization isn't built yet
+  ([#56](https://github.com/twsouthwick/taylor-os/issues/56)). The default
+  `UnconfiguredGitHubAuthorizationProvider` throws before the Copilot runtime starts, so these jobs
+  end in **Reconnect** with "Connect GitHub with a Copilot-enabled account". There's no fallback
+  to dummy output, a service token, or ambient GitHub credentials.
+- **Mail input.** `IMailContentSource` reads the owner's messages. Until a delegated mailbox
+  reader is wired in, the default `UnconnectedMailContentSource` ends jobs in Reconnect. Mail text
+  is untrusted: handlers send at most 20 messages with per-job ids (`m1`, `m2`, ...), the
+  sender's domain, and subject and body trimmed to 200 and 1,000 characters.
+- **Validation.** Replies must be one JSON object. Classification must return exactly one
+  defined category (`reply`, `take_action`, `verify`, `read`, `none`) per sent id. Unknown
+  properties, ids or categories, missing or duplicate entries, an empty summary, more than five
+  highlights, or any tool call fail closed with `invalid_ai_output` or `ai_tool_blocked`, and
+  nothing is saved. Over-long text fields are trimmed.
+- **Failure mapping.** Missing or expired authorization or Copilot entitlement goes to
+  Reconnect; quota, policy blocks and oversized input fail with an actionable message; rate
+  limits, timeouts and an unavailable runtime retry as transient failures. Job cancellation
+  cancels the agent run. Messages and logs never include tokens, prompts or mail text.
+
+Package versions are pinned exactly: `GitHub.Copilot.SDK` 1.0.34 and
+`Microsoft.Agents.AI.GitHub.Copilot` 1.28.0 (both stable), with
+`Microsoft.Agents.AI.Abstractions` 1.29.0. The SDK's build step that downloads the native
+Copilot runtime is off by default (`CopilotSkipCliDownload`), so CI never fetches or calls
+Copilot. Build with `-p:CopilotSkipCliDownload=false` when validating a real runtime for #56.
+The deny-all permission handler uses `PermissionDecision`, which SDK 1.0.34 marks as an
+evaluation API (`GHCP001`); the suppression is scoped to that one line in `CopilotAgents.cs`.
+Exception mapping relies on the SDK's `session.error` categories and hasn't been validated
+against the live service yet; that happens with real test accounts in #56.
 
 ## Data Protection keys
 

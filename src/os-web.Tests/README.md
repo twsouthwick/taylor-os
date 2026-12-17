@@ -43,13 +43,18 @@ Tests must not contact real providers or use real accounts.
 
 - **Copilot:** app code creates agents only through the owner-scoped `IAgentFactory`, which
   returns a Microsoft Agent Framework `AIAgent` ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
-  Tests use `Fakes/FakeAIAgent`, which returns scripted replies or exceptions, records its
-  input, and honors cancellation.
+  Tests use `Fakes/FakeAIAgent`, which returns scripted replies, `AgentResponse`s (for example a
+  tool call) or exceptions, records its input, and honors cancellation. `FakeMailContentSource`
+  serves owner-keyed synthetic mail and records reads. `CopilotJobHandlerTests` cover typed
+  output, malformed output, tool-call attempts, cancellation, timeouts, failure mapping and
+  cross-owner access without starting the Copilot runtime.
 - **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
   `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
 - `AddTayOsAiProviders()` registers fail-closed defaults that throw
-  `AiProviderNotConfiguredException`. No Copilot or embedding provider SDK is referenced. Register
-  fakes, or a real provider later, before calling it; earlier registrations take precedence.
+  `AiProviderNotConfiguredException`. `AddTayOsCopilotJobs()` registers the Copilot-backed
+  `CopilotAgentFactory`, whose default GitHub authorization provider is unconfigured, so it throws
+  `GitHubAuthorizationRequiredException` before any runtime starts. Register fakes before calling
+  either; earlier registrations take precedence.
 - **Graph and Google:** provider interfaces, deterministic OAuth fakes, and gating for the new
   connection flows are tracked in [#63](https://github.com/twsouthwick/taylor-os/issues/63).
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.

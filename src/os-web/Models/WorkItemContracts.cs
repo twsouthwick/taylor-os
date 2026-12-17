@@ -17,7 +17,8 @@ public enum JobKind
     SyncCalendar,
     ClassifyMessages,
     BuildCleanupPreview,
-    ApplyCleanupPlan
+    ApplyCleanupPlan,
+    SummarizeMessages
 }
 
 public enum DashboardWorkItemState

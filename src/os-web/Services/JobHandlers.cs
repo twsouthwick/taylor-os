@@ -58,13 +58,40 @@ internal sealed record JobHandlerRegistration(
                 ?? throw new JsonException($"Missing payload for {kind}.");
             return services.GetRequiredService<IJobHandler<TPayload>>().RunAsync(payload, execution, ct);
         });
+
+    /// <summary>Routes one job kind to a specific handler type when several kinds share a payload type.</summary>
+    public static JobHandlerRegistration For<TPayload, THandler>(JobKind kind, bool replaySafe = false)
+        where TPayload : notnull where THandler : IJobHandler<TPayload> =>
+        new(kind, replaySafe, (services, json, execution, ct) =>
+        {
+            var payload = JsonSerializer.Deserialize<TPayload>(json)
+                ?? throw new JsonException($"Missing payload for {kind}.");
+            return services.GetRequiredService<THandler>().RunAsync(payload, execution, ct);
+        });
 }
 
 // Only these server-created values are persisted. Do not put delegated credentials in job payloads.
 internal sealed record DashboardJobPayload(string Source, string Title, string? Description);
 
-internal sealed class TransientJobException : Exception;
-internal sealed class JobReconnectException : Exception;
+/// <summary>
+/// A handler failure the worker maps to a durable Jobs state. <see cref="UserMessage"/> is shown to the
+/// owner and persisted, so it must be actionable and must never contain credentials, prompts or mail text.
+/// </summary>
+internal abstract class JobFailureException(string errorCode, string? userMessage) : Exception(userMessage)
+{
+    public string ErrorCode { get; } = errorCode;
+    public string? UserMessage { get; } = userMessage;
+}
+
+internal sealed class TransientJobException(string? userMessage = null, string errorCode = "transient_failure")
+    : JobFailureException(errorCode, userMessage);
+
+internal sealed class JobReconnectException(string? userMessage = null, string errorCode = "reconnect")
+    : JobFailureException(errorCode, userMessage);
+
+/// <summary>A permanent, explained failure. Retrying without a change from the owner won't help.</summary>
+internal sealed class JobFailedException(string errorCode, string userMessage)
+    : JobFailureException(errorCode, userMessage);
 
 internal sealed class SyntheticDashboardJobHandler : IJobHandler<DashboardJobPayload>
 {
