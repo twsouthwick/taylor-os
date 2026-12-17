@@ -42,7 +42,7 @@ Never point it at production or a shared database.
 Local runs and the `.NET build and test` GitHub Actions job use the AppHost's pgvector-enabled
 PostgreSQL image. The embedding migration installs the vector extension and creates an HNSW
 index. CI reports PostgreSQL counts across all test projects and fails if any of these tests
-are skipped or fewer than 60 execute.
+are skipped or fewer than 56 execute.
 
 The same job compares the EF model with its migration snapshot. To run the guard locally
 without a database or credentials:
@@ -73,7 +73,7 @@ Tests must not contact real providers or use real accounts.
   `CopilotAgentFactory`, whose default GitHub authorization provider is unconfigured, so it throws
   `GitHubAuthorizationRequiredException` before any runtime starts. Register fakes before calling
   either; earlier registrations take precedence.
-- **Graph and Google:** `ConnectedAccountTests` inject `FakeEmailProvider` through the same keyed
+- **Graph and Google:** `ConnectedAccountTestHost` injects `FakeEmailProvider` through the same keyed
   DI interface as the hosted providers. The fake seeds synthetic mailboxes and messages per owner
   and account, simulates connection failures, and records write attempts. `SyncInboxJobHandlerTests`
   call the handler directly with its deterministic Inbox change log (paging, cursor expiry and
@@ -82,9 +82,8 @@ Tests must not contact real providers or use real accounts.
   `EndpointEmbeddingGenerator` against `Fakes/FakeEmbeddingEndpoint`. The Inbox and embedding
   stores' owner isolation, paging, write fences and rollback run against PostgreSQL in
   `TayOs.Data.IntegrationTests`; dashboard tests seed saved Inbox state with
-  `Infrastructure/InboxDatabaseTest`. OAuth tests use a
-  loopback web host and disposable PostgreSQL, with no mailbox access or provider credentials.
-  The fake is not registered by the web app or AppHost.
+  `Infrastructure/InboxDatabaseTest`. Neither the OAuth unit tests nor the hosted flow access live
+  mailboxes or require provider credentials. The fake is not registered by the web app or AppHost.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 - **Cache:** `SharedCacheTests` use `Fakes/InMemoryDistributedCache` as the Redis layer (HybridCache
   ignores `MemoryDistributedCache`), so no Redis is needed. `SharedCacheRedisTests` checks the
@@ -114,7 +113,30 @@ substitutes configured inline.
 
 ## Authelia sign-in
 
-Run it like the rest of the suite, on any OS with an Aspire-supported container runtime and a
+The sign-in and connected-account security unit tests run without PostgreSQL or a network listener:
+
+- [`OidcSignInTests`](Unit/OidcSignInTests.cs) covers issuer and subject validation, identity
+  claims, and protocol failures.
+- [`ConnectedAccountOAuthTests`](Unit/ConnectedAccountOAuthTests.cs) covers OAuth initiation,
+  callback origin, correlation, state and session checks, grant handling, and account removal.
+- [`OwnerCircuitFilterTests`](Unit/OwnerCircuitFilterTests.cs) covers circuit ownership, session
+  changes, and malformed disconnect forms.
+- [`OwnerSessionsTests`](Unit/OwnerSessionsTests.cs) covers session revocation and expiry, and
+  circuit cleanup.
+- [`DashboardOriginsTests`](Unit/DashboardOriginsTests.cs) covers trusted origins for Blazor
+  requests and the configured HTTPS origin.
+
+[`ConnectedAccountTestHost`](Infrastructure/ConnectedAccountTestHost.cs) wires up the real OAuth
+routes with a keyed fake provider, an injected account store and clock, and a synthetic signed-in
+browser that handles session and correlation cookies and antiforgery tokens. The OAuth unit tests
+use its in-memory `TestServer` with a substitute store. The single hosted OAuth integration test,
+[`ConnectedAccountFlowTests`](ConnectedAccountFlowTests.cs), instead uses loopback HTTP and a
+disposable Aspire PostgreSQL database to verify connect, reconnect and removal without replacing
+the owner's sign-in session. [`OwnerSignInTests`](OwnerSignInTests.cs) separately covers owner
+mapping, migration, and cross-owner mailbox and job isolation using the same PostgreSQL fixture.
+
+Run the existing Authelia integration test alongside the hosted OAuth flow as part of the full
+suite, or select Authelia on its own on any OS with an Aspire-supported container runtime and a
 trusted developer certificate:
 
 ```powershell
