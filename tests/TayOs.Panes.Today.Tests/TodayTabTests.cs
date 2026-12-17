@@ -1,0 +1,233 @@
+using System.Security.Claims;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Today;
+using TayOs.Models;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Panes.Today.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class TodayTabTests
+{
+    private const string ModulePath = "./_content/TayOs.Panes.Today/today.js";
+    private static readonly Guid OwnerId = Guid.NewGuid();
+    // Monday 8:00 UTC, before working hours.
+    private static readonly DateTimeOffset Now = new(2026, 3, 9, 8, 0, 0, TimeSpan.Zero);
+    private static readonly PaneInboxMailbox Gmail = new("gmail-1", "Alice Gmail", "Gmail", Now.AddMinutes(-5), null, false, false);
+
+    [Fact]
+    public async Task AgendaShowsOwnedEventsConflictsAndFreeTimeInTheDeviceTimeZone()
+    {
+        var calendars = new FakeCalendars(Account(
+            ("work", "Work", [Event("Standup", 10, 11), Event("Design review", 10.5, 11.5)]),
+            ("home", "Home", [Event("Dentist", 14, 15)])));
+        await using var context = CreateContext(calendars);
+
+        var tab = Render(context);
+
+        Assert.Equal([OwnerId], calendars.Reads);
+        Assert.Single(context.JSInterop.Invocations, invocation =>
+            invocation.Identifier == "import" && Equals(invocation.Arguments[0], ModulePath));
+        Assert.Contains("Time zone: UTC", tab.Markup);
+        Assert.Contains("Standup", tab.Markup);
+        Assert.Contains("Dentist", tab.Markup);
+        Assert.Contains("Standup overlaps Design review", tab.Markup);
+        Assert.Contains("Based on saved timed events.", tab.Markup);
+    }
+
+    [Fact]
+    public async Task ExcludingACalendarIsOwnerScopedAndHidesItsEvents()
+    {
+        var calendars = new FakeCalendars(Account(
+            ("work", "Work", [Event("Standup", 10, 11)]),
+            ("home", "Home", [Event("Dentist", 14, 15)])));
+        await using var context = CreateContext(calendars);
+        var tab = Render(context);
+
+        await tab.InvokeAsync(() => tab.FindAll("label.calendar-inclusion input")[1].Change(false));
+
+        Assert.Equal((OwnerId, "outlook-1", "home", false), Assert.Single(calendars.Inclusions));
+        Assert.Contains("Calendar inclusion updated.", tab.Markup);
+        Assert.Contains("Standup", tab.Markup);
+        Assert.DoesNotContain("Dentist", tab.Markup);
+    }
+
+    [Fact]
+    public async Task NeedsYouMarkHandledChangesOnlyTaylorOsStateForTheOwner()
+    {
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 2,
+            [Message("a", "Contract to sign"), Message("b", "Reply to Bob")])));
+        await using var context = CreateContext(inbox: inbox);
+        var tab = Render(context);
+
+        Assert.Contains("Contract to sign", tab.Markup);
+        Assert.Contains("Alice Gmail", tab.Markup);
+
+        await tab.InvokeAsync(() => tab.FindAll("button").First(button => button.TextContent.Trim() == "Mark handled").Click());
+
+        Assert.Equal((OwnerId, "gmail-1", "a", true), Assert.Single(inbox.Handled));
+        Assert.All(inbox.Reads, owner => Assert.Equal(OwnerId, owner));
+        Assert.DoesNotContain("Contract to sign", tab.Markup);
+        Assert.Contains("Reply to Bob", tab.Markup);
+        Assert.Contains("Your mailbox was not changed.", tab.Find("[role=status]").TextContent);
+    }
+
+    [Fact]
+    public async Task RefreshActionsQueueOwnerScopedJobsAndActiveJobsDisableThem()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var jobsChanged = 0;
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox, orchestrator);
+        var paneContext = new PaneViewContext([], null, default, default,
+            EventCallback.Factory.Create(this, () => jobsChanged++));
+        var tab = Render(context, paneContext);
+
+        await tab.InvokeAsync(() => Button(tab, "Refresh calendars").Click());
+        await tab.InvokeAsync(() => Button(tab, "Refresh Inbox").Click());
+
+        Assert.Equal(2, jobsChanged);
+        Assert.Collection(orchestrator.Requests,
+            queued => Assert.Equal((OwnerId, "Today", JobKind.SyncCalendar, "outlook-1"),
+                (queued.OwnerId, queued.Request.Source, queued.Request.Kind, queued.Request.ConnectionAlias)),
+            queued => Assert.Equal((OwnerId, "Today", JobKind.SyncInbox, "gmail-1"),
+                (queued.OwnerId, queued.Request.Source, queued.Request.Kind, queued.Request.ConnectionAlias)));
+
+        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext(
+            [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Running),
+                Job("inbox", JobKind.SyncInbox, "gmail-1", WorkItemStatus.Queued),
+                Job("old", JobKind.SyncInbox, "gmail-1", WorkItemStatus.Completed)], null, default, default)));
+
+        Assert.True(Button(tab, "Refresh calendars").HasAttribute("disabled"));
+        Assert.True(Button(tab, "Refreshing Inbox…").HasAttribute("disabled"));
+        var active = tab.FindAll("section")[2].TextContent;
+        Assert.Contains("SyncCalendar — Running", active);
+        Assert.Contains("SyncInbox — Queued", active);
+        Assert.DoesNotContain("Completed", active);
+    }
+
+    [Fact]
+    public async Task TransientFailuresAreReportedAsUnavailable()
+    {
+        await using var context = CreateContext(new FakeCalendars(null, new TimeoutException()),
+            new FakeInbox(null, new TimeoutException()));
+
+        var tab = Render(context);
+
+        Assert.Contains("Calendar data is temporarily unavailable.", tab.Markup);
+        Assert.Contains("Inbox data is temporarily unavailable.", tab.Markup);
+        Assert.Contains("No active jobs.", tab.Markup);
+    }
+
+    private static BunitContext CreateContext(FakeCalendars? calendars = null, FakeInbox? inbox = null,
+        FakeOrchestrator? orchestrator = null)
+    {
+        var context = new BunitContext();
+        context.Services.AddSingleton<ICalendarPaneSource>(calendars ?? new FakeCalendars([]));
+        context.Services.AddSingleton<ITodayPaneInbox>(inbox ?? new FakeInbox(new PaneInboxToday([], new(PaneInboxGroup.NeedsYou, 0, []))));
+        context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
+        context.Services.AddSingleton<IPaneFailures, FakeFailures>();
+        context.Services.AddSingleton<TimeProvider>(new FixedTime());
+        context.Services.AddLogging();
+        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
+        context.JSInterop.SetupModule(ModulePath).Setup<string>("getTimeZone").SetResult("UTC");
+        return context;
+    }
+
+    private static IRenderedComponent<TodayTab> Render(BunitContext context, PaneViewContext? paneContext = null) =>
+        context.Render<TodayTab>(parameters => parameters.Add(p => p.Context, paneContext ?? new PaneViewContext([], null, default, default)));
+
+    private static AngleSharp.Dom.IElement Button(IRenderedComponent<TodayTab> tab, string text) =>
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+
+    private static CalendarAccount[] Account(params (string Id, string Name, CalendarEvent[] Events)[] calendars) =>
+        [new("outlook-1", "Alice Outlook", new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
+            calendars.Select(c => new OutlookCalendar(c.Id, c.Name, c.Events)).ToArray()), [], Now.AddMinutes(-10))];
+
+    private static CalendarEvent Event(string title, double start, double end) =>
+        new(title, null, title, Now.AddHours(start - 8), Now.AddHours(end - 8), null, null, "busy", "accepted", false);
+
+    private static PaneInboxMessage Message(string id, string subject) =>
+        new(Gmail.Alias, id, "sender@example.test", subject, Now.AddHours(-1), false, null, null, "Reply");
+
+    private static WorkItemProgress Job(string id, JobKind kind, string alias, WorkItemStatus status) =>
+        new(id, "Today", kind.ToString(), status, 0, status.ToString(), Now, [], [], kind, alias);
+
+    private sealed class FakeCalendars(CalendarAccount[]? accounts, Exception? failure = null) : ICalendarPaneSource
+    {
+        public List<Guid> Reads { get; } = [];
+        public List<(Guid, string, string, bool)> Inclusions { get; } = [];
+
+        public Task<CalendarAccount[]> ReadAsync(Guid ownerId, CancellationToken ct)
+        {
+            Reads.Add(ownerId);
+            return failure is null ? Task.FromResult(accounts!) : Task.FromException<CalendarAccount[]>(failure);
+        }
+
+        public Task<bool> SetIncludedAsync(Guid ownerId, string alias, string calendarId, bool included, CancellationToken ct)
+        {
+            Inclusions.Add((ownerId, alias, calendarId, included));
+            return Task.FromResult(true);
+        }
+    }
+
+    private sealed class FakeInbox(PaneInboxToday? today, Exception? failure = null) : ITodayPaneInbox
+    {
+        private PaneInboxToday? _today = today;
+        public List<Guid> Reads { get; } = [];
+        public List<(Guid, string, string, bool)> Handled { get; } = [];
+
+        public Task<PaneInboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct)
+        {
+            Reads.Add(ownerId);
+            return failure is null ? Task.FromResult(_today!) : Task.FromException<PaneInboxToday>(failure);
+        }
+
+        public Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct)
+        {
+            Handled.Add((ownerId, alias, messageId, handled));
+            var remaining = _today!.NeedsYou.Messages.Where(m => m.MessageId != messageId).ToArray();
+            _today = _today with { NeedsYou = _today.NeedsYou with { Messages = remaining, Total = remaining.Length } };
+            return Task.FromResult(true);
+        }
+    }
+
+    private sealed class FakeOrchestrator : IAgentOrchestratorService
+    {
+        public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
+
+        public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add((ownerId, request));
+            return Task.FromResult(new WorkItemProgress(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
+                "Queued", Now, [], [], request.Kind, request.ConnectionAlias));
+        }
+
+        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<WorkItemProgress>>([]);
+
+        public Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<WorkItemProgress?>(null);
+
+        public Task<bool> CancelAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<WorkItemProgress?> RetryAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<WorkItemProgress?>(null);
+    }
+
+    private sealed class FakeFailures : IPaneFailures
+    {
+        public bool IsTransient(Exception exception) => exception is TimeoutException;
+        public bool IsSavedDataUnavailable(Exception exception) => false;
+    }
+
+    private sealed class FixedTime : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}
