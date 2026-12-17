@@ -12,7 +12,8 @@ internal interface IOutlookCalendarProvider
         DateTimeOffset from, DateTimeOffset until, CancellationToken ct);
 }
 
-internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountSettings settings, TimeProvider clock)
+internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountSettings settings,
+    IDelegatedTokenRefresher tokenRefresher, TimeProvider clock)
     : IOutlookCalendarProvider
 {
     private const string GraphRoot = "https://graph.microsoft.com/v1.0/";
@@ -25,7 +26,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
             throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
 
-        return DelegatedTokenRefresher.RefreshAsync(client, registration, grant, clock.GetUtcNow(), ct);
+        return tokenRefresher.RefreshAsync(client, registration, grant, clock.GetUtcNow(), ct);
     }
 
     public async Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,

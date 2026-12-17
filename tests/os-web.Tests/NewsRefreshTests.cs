@@ -399,6 +399,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<INewsRefreshStore, NewsRefreshStore>();
         services.AddSingleton(fetcher);
+        services.AddSingleton<IArticleReader, ArticleReader>();
         services.AddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
         services.AddSingleton<JobWorker>();
         services.Configure<JobRunnerOptions>(options =>

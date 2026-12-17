@@ -222,12 +222,15 @@ public sealed class SyncInboxJobHandlerTests
     [Fact]
     public async Task ARejectedRefreshRequiresReconnect()
     {
-        var test = new Harness();
-        test.TokenEndpoint.Reject = true;
+        var refresher = Substitute.For<IDelegatedTokenRefresher>();
+        refresher.RefreshAsync(default!, default!, default!, default, default).ThrowsAsyncForAnyArgs(
+            new EmailProviderException(EmailProviderFailure.ReconnectRequired));
+        var test = new Harness(tokenRefresher: refresher);
         test.Provider.RejectedAccessTokens.Add("synthetic-access");
 
         await Assert.ThrowsAsync<JobReconnectException>(test.RunAsync);
 
+        await refresher.ReceivedWithAnyArgs(1).RefreshAsync(default!, default!, default!, default, default);
         await test.Accounts.DidNotReceiveWithAnyArgs().SaveRefreshedTokensAsync(default, default!, default!, default);
     }
 
@@ -386,7 +389,7 @@ public sealed class SyncInboxJobHandlerTests
 
     private sealed class Harness
     {
-        public Harness(string provider = "google", bool embeddings = false)
+        public Harness(string provider = "google", bool embeddings = false, IDelegatedTokenRefresher? tokenRefresher = null)
         {
             Mailbox = Provider.Seed(Owner, "alice-subject", "alice@example.test");
             Grant = new MailboxGrant(Alias, provider, "alice-subject", Guid.NewGuid(),
@@ -429,7 +432,8 @@ public sealed class SyncInboxJobHandlerTests
             List<JobHandlerRegistration> handlers = embeddings
                 ? [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.EmbedMessages, replaySafe: true)]
                 : [];
-            Handler = new SyncInboxJobHandler(Accounts, settings, Inbox, Orchestrator, handlers, services, http, Time,
+            Handler = new SyncInboxJobHandler(Accounts, settings, Inbox, Orchestrator, handlers, services, http,
+                tokenRefresher ?? new DelegatedTokenRefresher(), Time,
                 NullLogger<SyncInboxJobHandler>.Instance);
             Execution = new JobExecution(new JobSnapshot
             {

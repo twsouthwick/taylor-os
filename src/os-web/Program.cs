@@ -34,6 +34,8 @@ builder.Services.TryAddSingleton<IJobQueue>(services => services.GetRequiredServ
 builder.Services.TryAddSingleton<IInboxSyncScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.TryAddSingleton<INewsRefreshScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.TryAddSingleton<INewsRefreshStore, NewsRefreshStore>();
+builder.Services.TryAddSingleton<IArticleReader, ArticleReader>();
+builder.Services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
