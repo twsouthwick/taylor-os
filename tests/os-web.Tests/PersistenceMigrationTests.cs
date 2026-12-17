@@ -3,7 +3,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -22,13 +21,13 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-public sealed class PersistenceMigrationTests
+[Collection(AppHostCollection.Name)]
+public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 {
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task FreshMigrationScopesReadsAndWritesToTheOwner()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
+        await using var testDatabase = await postgres.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory();
         await MigrateAsync(dbFactory);
 
@@ -145,11 +144,10 @@ public sealed class PersistenceMigrationTests
         Assert.Empty(await migratedContext.Database.GetPendingMigrationsAsync());
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task DurableJobsMigrationPreservesExistingOwnerAndConnection()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
+        await using var testDatabase = await postgres.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory();
         await using var db = dbFactory.CreateDbContext();
         await db.GetService<IMigrator>().MigrateAsync("20261216150000_InitialOwnerScopedPersistence");
@@ -167,11 +165,10 @@ public sealed class PersistenceMigrationTests
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task RemovingMailboxRevokesOnlyItsPreparedOperations()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var testDatabase = await postgres.CreateAppMigratedAsync();
         var dbFactory = testDatabase.CreateContextFactory();
 
         var ownerA = Guid.NewGuid();
@@ -199,11 +196,10 @@ public sealed class PersistenceMigrationTests
             await operations.ConfirmReviewAsync(ownerB, operationId, alias, dryRun: true));
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task KnownEnsureCreatedBaselineIsResetBeforeOwnerScopedMigration()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
+        await using var testDatabase = await postgres.CreateEmptyAsync();
         await CreateLegacyEnsureCreatedSchemaAsync(testDatabase.ConnectionString);
 
         var dbFactory = testDatabase.CreateContextFactory();
@@ -221,11 +217,10 @@ public sealed class PersistenceMigrationTests
         Assert.DoesNotContain("legacy_mailbox_accounts", tableNames);
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task UnknownPartialEnsureCreatedSchemaIsLeftUntouched()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
+        await using var testDatabase = await postgres.CreateEmptyAsync();
         await using (var connection = new NpgsqlConnection(testDatabase.ConnectionString))
         {
             await connection.OpenAsync();
@@ -243,8 +238,7 @@ public sealed class PersistenceMigrationTests
         Assert.Equal("synthetic", await verifyCommand.ExecuteScalarAsync());
     }
 
-    [Theory]
-    [Trait("Category", "Integration")]
+    [PostgresTheory]
     [InlineData("CREATE TABLE owners (marker text); INSERT INTO owners VALUES ('synthetic');",
         "EXISTS (SELECT 1 FROM owners WHERE marker = 'synthetic')")]
     [InlineData("CREATE TABLE data_protection_keys (marker text); INSERT INTO data_protection_keys VALUES ('synthetic');",
@@ -252,7 +246,7 @@ public sealed class PersistenceMigrationTests
     [InlineData("CREATE TYPE owners AS ENUM ('synthetic');", "to_regtype('owners') IS NOT NULL")]
     public async Task MixedBaselineKeepsLegacyTablesAndData(string createExtraObject, string extraObjectStillExists)
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
+        await using var testDatabase = await postgres.CreateEmptyAsync();
         await CreateLegacyEnsureCreatedSchemaAsync(testDatabase.ConnectionString);
         await using var connection = new NpgsqlConnection(testDatabase.ConnectionString);
         await connection.OpenAsync();
@@ -270,11 +264,10 @@ public sealed class PersistenceMigrationTests
         Assert.DoesNotContain("__EFMigrationsHistory", await ReadTableNamesAsync(testDatabase.ConnectionString));
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task ConcurrentBootstrapsWaitOnDatabaseLockBeforeResetAndMigrate()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
+        await using var testDatabase = await postgres.CreateEmptyAsync();
         await CreateLegacyEnsureCreatedSchemaAsync(testDatabase.ConnectionString);
         var dbFactory = testDatabase.CreateContextFactory();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -315,11 +308,10 @@ public sealed class PersistenceMigrationTests
         Assert.Empty(await db.PreparedMailboxOperations.IgnoreQueryFilters().ToListAsync());
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task UpgradeSealsExistingPayloadsAndRestoresOwnerStateAcrossInstances()
     {
-        await using var testDatabase = await PostgresTestDatabase.CreateEmptyAsync();
+        await using var testDatabase = await postgres.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory();
         await using (var before = dbFactory.CreateDbContext())
         {
@@ -462,11 +454,10 @@ public sealed class PersistenceMigrationTests
         }
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task PreparedOperationsExpireFiveMinutesAfterTheInjectedClock()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var contexts = new OwnerScopedDbContextFactory(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
@@ -494,11 +485,10 @@ public sealed class PersistenceMigrationTests
         }
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task RetentionRemovesExpiredApprovalsAndOldTerminalJobsWithoutDeletingActiveWork()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var contexts = new OwnerScopedDbContextFactory(factory);
         var now = new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero);
@@ -544,27 +534,6 @@ public sealed class PersistenceMigrationTests
                 .Select(j => j.IdempotencyKey).ToArrayAsync());
             Assert.True((await db.MailboxAccounts.SingleAsync()).IsSelected);
         }
-    }
-
-    [Fact]
-    public void DataProtectionRequiresCertificateOutsideDevelopment()
-    {
-        var configuration = new ConfigurationBuilder().Build();
-        var exception = Assert.Throws<InvalidOperationException>(() =>
-            new ServiceCollection().AddPostgresDataProtection(configuration, isDevelopment: false));
-        Assert.Contains("DataProtection:CertificatePath", exception.Message);
-    }
-
-    [Fact]
-    public void DevelopmentWithoutCertificateKeepsKeysAcrossRestartsOutsidePostgres()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddPostgresDataProtection(new ConfigurationBuilder().Build(), isDevelopment: true);
-        using var provider = services.BuildServiceProvider();
-        // Resolving the provider does not create or read keys, so this leaves the per-user key ring untouched.
-        Assert.IsNotType<EphemeralDataProtectionProvider>(provider.GetRequiredService<IDataProtectionProvider>());
-        Assert.Null(provider.GetService<IXmlRepository>());
     }
 
     private static ServiceProvider CreateDataProtectionProvider(

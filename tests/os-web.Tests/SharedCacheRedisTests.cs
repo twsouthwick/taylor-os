@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using StackExchange.Redis;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -12,6 +13,7 @@ namespace TayOs.Tests;
 /// <summary>Checks the AppHost's Redis wiring against the real container. Runs on Linux CI with Docker only.</summary>
 [Trait("Category", "Integration")]
 [Trait("Requires", "Docker")]
+[Collection(AppHostCollection.Name)]
 public sealed class SharedCacheRedisTests
 {
     [LinuxFact]

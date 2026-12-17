@@ -22,18 +22,6 @@ jobs:
     # This job always reports so it can be a required check; extension-only changes skip the .NET steps.
     name: .NET build and test
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: pgvector/pgvector:pg18
-        env:
-          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -131,22 +119,39 @@ jobs:
         if: steps.discover.outputs.found == 'true'
         env:
           TEST_PROJECTS: ${{ steps.discover.outputs.projects }}
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-          TAYOS_TEST_POSTGRES: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Username=postgres;Password=${{ github.run_id }}-${{ github.run_attempt }}
         shell: bash
         run: |
-          docker exec "$POSTGRES_CONTAINER" psql --username postgres --set ON_ERROR_STOP=1 \
-            --command 'CREATE EXTENSION vector;' \
-            --command "SELECT '[1,2,3]'::vector;"
           while IFS= read -r project; do
             [ -n "$project" ] || continue
-            dotnet test "$project" --configuration Release \
-              -p:TreatWarningsAsErrors=true \
-              -p:WarningsNotAsErrors=NU1900 \
+            dotnet test "$project" --configuration Release --no-build \
+              --filter 'Database!=Postgres' \
               --logger "trx;LogFileName=$(basename "$project" .csproj).trx" \
               --results-directory "$RUNNER_TEMP/TestResults/$project" \
               --collect "XPlat Code Coverage"
           done <<< "$TEST_PROJECTS"
+
+      - name: Test PostgreSQL via AppHost
+        if: (success() || failure()) && steps.discover.outputs.found == 'true'
+        shell: bash
+        run: |
+          results="$RUNNER_TEMP/TestResults/tests/os-web.Tests"
+          status=0
+          dotnet test tests/os-web.Tests/os-web.Tests.csproj --configuration Release --no-build \
+            --filter 'Database=Postgres' \
+            --logger 'trx;LogFileName=postgres.trx' \
+            --results-directory "$results" \
+            --collect "XPlat Code Coverage" || status=$?
+          python3 - "$results/postgres.trx" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import sys
+          import xml.etree.ElementTree as ET
+
+          counters = ET.parse(sys.argv[1]).find("./{*}ResultSummary/{*}Counters").attrib
+          total, executed, passed = (int(counters[key]) for key in ("total", "executed", "passed"))
+          skipped = total - executed
+          print(f"PostgreSQL: {executed} executed, {passed} passed, {skipped} skipped ({total} discovered).")
+          sys.exit(executed == 0 or skipped != 0)
+          PY
+          exit "$status"
 
       - name: Upload test results
         if: always() && steps.discover.outputs.found == 'true'

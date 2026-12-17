@@ -13,25 +13,30 @@ Run the database-free tests without credentials or a local database:
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Category!=Integration'
 ```
 
-For the full suite, set `TAYOS_TEST_POSTGRES` to a disposable loopback PostgreSQL 18
-connection string with permission to create databases, then run:
+For the full suite, start Docker in Linux-container mode and run:
 
 ```powershell
 dotnet test tests/os-web.Tests/os-web.Tests.csproj
 ```
 
-Each test creates a uniquely named `tayos_test_*` database and drops only that database when
-finished. Use `PostgresTestDatabase.CreateAppMigratedAsync()` when a test needs the current
-app schema. Use `CreateEmptyAsync()` when the test controls migrations or seeds a legacy
-schema. The suite rejects non-loopback hosts and uses synthetic rows to exercise fresh
+When Docker isn't available, container-backed tests are reported as skipped. To select only
+the shared PostgreSQL integration tests, use `--filter 'Database=Postgres'`.
+
+The shared xUnit collection starts only the `postgres` resource from `TayOs.AppHost` once
+with Aspire.Hosting.Testing. No connection string, external database, or accounts are
+required. Each test creates a uniquely named `tayos_test_*` database and drops only that
+database when finished. Add `[PostgresFact]` or `[PostgresTheory]` and inject `PostgresFixture`
+in the `AppHostCollection` collection. Use `CreateAppMigratedAsync()` when a test needs the
+current app schema and `CreateEmptyAsync()` when it controls migrations or seeds a legacy
+schema. The fixture accepts only a loopback endpoint and uses synthetic rows to exercise fresh
 migrations, the legacy `EnsureCreated` upgrade, owner isolation, concurrency, and persisted
 Data Protection keys. Durable job tests use synthetic handlers to exercise scoped execution,
 competing claims, lane ordering, lease recovery, retry, cancellation, and partial outcomes.
 Never point it at production or a shared database.
 
-The `.NET build and test` GitHub Actions job provides a disposable PostgreSQL 18 service
-with pgvector. The embedding migration installs the vector extension and creates an HNSW
-index; local PostgreSQL integration tests also need a pgvector-enabled server.
+Local runs and the `.NET build and test` GitHub Actions job use the AppHost's pgvector-enabled
+PostgreSQL image. The embedding migration installs the vector extension and creates an HNSW
+index. CI reports PostgreSQL counts separately and fails if any of these tests are skipped.
 
 The same job compares the EF model with its migration snapshot. To run the guard locally
 without a database or credentials:
@@ -105,12 +110,12 @@ dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~A
 Aspire starts its own disposable PostgreSQL and pinned Authelia container for this test.
 The AppHost wires the fixture through `AddAutheliaTestSignIn`, including the two web
 clients used to test normal sign-in and wrong-issuer rejection.
-No `TAYOS_TEST_POSTGRES`, Graph credentials, public DNS, or machine-wide certificate trust
+No external database, Graph credentials, public DNS, or machine-wide certificate trust
 changes are needed. The test creates a short-lived CA, signing keys, OAuth client secret
 and two synthetic users in a temporary directory. The web processes and test clients trust
 only that fixture CA for the test. The normal CI test command runs this test too.
 
 The test exercises the actual Authelia authorization-code flow, stable issuer/subject mapping,
 same-email owner isolation, rejection of wrong-issuer and wrong-audience tokens, and guessed
-Blazor circuit IDs. To run the unit and database tests without Docker, use the
-`Requires!=Docker` filter.
+Blazor circuit IDs. The Authelia and Redis tests use their own AppHost lifetimes, serialized
+with the shared PostgreSQL fixture so their starts don't race to build the web project.

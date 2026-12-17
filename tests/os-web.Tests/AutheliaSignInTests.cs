@@ -18,6 +18,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using TayOs.Data;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -25,6 +26,7 @@ namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
 [Trait("Requires", "Docker")]
+[Collection(AppHostCollection.Name)]
 public sealed class AutheliaSignInTests(ITestOutputHelper output)
 {
     [LinuxFact]
@@ -488,9 +490,8 @@ public sealed class LinuxFactAttribute : FactAttribute
 {
     public LinuxFactAttribute()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            Skip = "Requires Linux with Docker; see tests/os-web.Tests/README.md.";
-        }
+        Skip = OperatingSystem.IsLinux()
+            ? DockerAvailability.SkipReason
+            : "Requires Linux with Docker; see tests/os-web.Tests/README.md.";
     }
 }

@@ -31,15 +31,15 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-[Trait("Category", "Integration")]
-public sealed class ConnectedAccountTests
+[Collection(AppHostCollection.Name)]
+public sealed class ConnectedAccountTests(PostgresFixture postgres)
 {
     private const string Origin = "https://accounts.example.test";
 
-    [Fact]
+    [PostgresFact]
     public async Task PreviewBoundToAnEarlierConnectionRevisionCannotBeConfirmed()
     {
-        await using var test = await PreviewRace.CreateAsync();
+        await using var test = await PreviewRace.CreateAsync(postgres);
         var operations = new MailboxOperationService(test.Contexts, TimeProvider.System);
         var stale = PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1));
         var current = PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1));
@@ -58,10 +58,10 @@ public sealed class ConnectedAccountTests
         Assert.Equal("confirmed", await test.ConfirmAsync(operations, current));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task PreviewRacingReconnectCannotBeConfirmedAfterIt()
     {
-        await using var test = await PreviewRace.CreateAsync();
+        await using var test = await PreviewRace.CreateAsync(postgres);
         var paused = new PauseInsertInterceptor();
         var racing = new MailboxOperationService(new OwnerScopedDbContextFactory(test.Database.CreateContextFactory(paused)), TimeProvider.System);
         var prepare = Task.Run(() => PreparedId(racing.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1)));
@@ -98,9 +98,9 @@ public sealed class ConnectedAccountTests
         public ProviderAccount Profile { get; } = new("synthetic-subject", "synthetic@example.test");
         public DelegatedTokens Tokens { get; } = new("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), "client");
 
-        public static async Task<PreviewRace> CreateAsync()
+        public static async Task<PreviewRace> CreateAsync(PostgresFixture postgres)
         {
-            var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+            var database = await postgres.CreateAppMigratedAsync();
             try
             {
                 var factory = database.CreateContextFactory();
@@ -150,12 +150,12 @@ public sealed class ConnectedAccountTests
         }
     }
 
-    [Theory]
+    [PostgresTheory]
     [InlineData("graph")]
     [InlineData("google")]
     public async Task HostedFlowScopesIdentityAndTokensAndInvalidatesOnlyOwnPreviews(string provider)
     {
-        await using var test = await TestHost.StartAsync(provider);
+        await using var test = await TestHost.StartAsync(postgres, provider);
         using var alice = await test.SignInAsync(test.Alice);
         using var bob = await test.SignInAsync(test.Bob);
         var fake = test.Provider;
@@ -260,10 +260,10 @@ public sealed class ConnectedAccountTests
         });
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task RejectsWrongOriginMissingCorrelationTamperedStateAndChangedSessionBeforeExchange()
     {
-        await using var test = await TestHost.StartAsync("google");
+        await using var test = await TestHost.StartAsync(postgres, "google");
         using var alice = await test.SignInAsync(test.Alice);
         using var otherSession = await test.SignInAsync(test.Alice);
         var mailbox = test.Provider.Seed(test.Alice, "synthetic-subject", "synthetic mailbox");
@@ -307,7 +307,7 @@ public sealed class ConnectedAccountTests
         public OwnerScopedDbContextFactory Contexts => app.Services.GetRequiredService<OwnerScopedDbContextFactory>();
         public IDbContextFactory<TayOsDbContext> Factory => app.Services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
 
-        public static async Task<TestHost> StartAsync(string provider)
+        public static async Task<TestHost> StartAsync(PostgresFixture postgres, string provider)
         {
             var settings = provider == "graph"
                 ? ConnectedAccountTests.Settings(("TAYOS_CONNECTED_ACCOUNTS_ORIGIN", Origin), ("GRAPH_CLIENT_ID", "5fbae74a-af4a-4a65-a481-941aaf461bf8"),
@@ -316,7 +316,7 @@ public sealed class ConnectedAccountTests
                     ("GOOGLE_CLIENT_SECRET", "synthetic"));
 
             var registration = Assert.Single(settings.Enabled);
-            var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+            var database = await postgres.CreateAppMigratedAsync();
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Services.AddOptions<CircuitOptions>();

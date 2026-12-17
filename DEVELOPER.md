@@ -68,9 +68,11 @@ npm test
 npm run typecheck
 ```
 
-Most tests need a disposable PostgreSQL in `TAYOS_TEST_POSTGRES`. The Authelia sign-in test starts
-its own containers through Aspire and runs on Linux. See
-[tests/os-web.Tests/README.md](tests/os-web.Tests/README.md) for both.
+With Docker running Linux containers, the web tests start the AppHost's disposable PostgreSQL
+automatically. No connection string or accounts are required. Without Docker, container-backed
+tests are skipped; use `--filter 'Category!=Integration'` to run only database-free tests.
+The Authelia and Redis integration tests additionally require Linux. See
+[the web test README](tests/os-web.Tests/README.md).
 
 Database schema and migration rules are in [src/os-web/Data/README.md](src/os-web/Data/README.md).
 

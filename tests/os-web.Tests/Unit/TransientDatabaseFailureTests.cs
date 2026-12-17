@@ -6,6 +6,7 @@ using Xunit;
 
 namespace TayOs.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class TransientDatabaseFailureTests
 {
     private static NpgsqlException ConnectionLoss() => new("Connection lost.", new IOException("Connection reset."));

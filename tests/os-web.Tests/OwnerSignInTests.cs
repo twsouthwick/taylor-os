@@ -21,13 +21,13 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-public sealed class OwnerSignInTests
+[Collection(AppHostCollection.Name)]
+public sealed class OwnerSignInTests(PostgresFixture postgres)
 {
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task AppUserMigrationKeepsExistingOwnersUnclaimedAndMapsOnlyIssuerAndSubject()
     {
-        await using var database = await PostgresTestDatabase.CreateEmptyAsync();
+        await using var database = await postgres.CreateEmptyAsync();
         var dbFactory = database.CreateContextFactory();
         await using (var db = dbFactory.CreateDbContext())
         {
@@ -69,11 +69,10 @@ public sealed class OwnerSignInTests
         Assert.Null(await owned.AppUsers.SingleOrDefaultAsync(user => user.OwnerId == ownerB));
     }
 
-    [Fact]
-    [Trait("Category", "Integration")]
+    [PostgresFact]
     public async Task MailboxOperationsAndJobsRejectGuessedIdsAcrossOwners()
     {
-        await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
 
         var users = new AppUserStore(dbFactory, TimeProvider.System);
