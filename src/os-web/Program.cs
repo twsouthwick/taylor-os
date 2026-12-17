@@ -70,7 +70,6 @@ builder.Services.AddDbContextFactory<TayOsDbContext>(options =>
 builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
 builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
 
-builder.Services.AddSingleton<MailboxOperationService>();
 builder.Services.AddPaneViews();
 
 var app = builder.Build();

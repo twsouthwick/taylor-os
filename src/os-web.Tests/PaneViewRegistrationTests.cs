@@ -16,12 +16,16 @@ public sealed class PaneViewRegistrationTests
         services.AddPaneViews();
 
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(PaneViewManager));
+        Assert.All(
+            services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
+            descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
             [typeof(OverviewPaneView), typeof(MailPaneView), typeof(TasksPaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
                 .ToArray());
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxOperationService));
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxSelectionStore));
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxToolsFactory));
     }
