@@ -74,9 +74,7 @@ builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
 builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddHostedService<DatabaseRetention>();
 
-builder.Services.AddSingleton<MailboxSelectionStore>();
-builder.Services.AddSingleton<MailboxOperationService>();
-builder.Services.AddSingleton<MailboxToolsFactory>();
+builder.Services.AddPaneViews();
 
 var app = builder.Build();
 if (embeddingDiagnostic is not null)

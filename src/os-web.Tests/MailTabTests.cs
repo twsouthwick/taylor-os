@@ -39,7 +39,7 @@ public sealed class MailTabTests
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
-        var tab = context.Render<MailTab>();
+        var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext()));
         tab.WaitForAssertion(() => Assert.Empty(tab.FindAll(".inbox-loading")));
 
         // Find and click on the renderer's dispatcher so a concurrent re-render cannot replace the handler.
@@ -88,7 +88,7 @@ public sealed class MailTabTests
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
-        var tab = context.Render<MailTab>();
+        var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext()));
 
         string Group(InboxGroup group) => tab.Find($"[data-group={group}]").TextContent;
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", Group(InboxGroup.NeedsYou)));
@@ -135,11 +135,12 @@ public sealed class MailTabTests
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         test.Faults.Arm(sql => sql.Contains("inbox_sync_states", StringComparison.Ordinal));
         IReadOnlyList<WorkItemProgress> unchanged = [];
-        var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.WorkItems, unchanged));
+        var paneContext = EmptyPaneContext(unchanged);
+        var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, paneContext));
         tab.WaitForAssertion(() => Assert.Contains("temporarily unavailable", tab.Markup));
 
         // The dashboard polls again with the same (empty) job list after the database recovers.
-        tab.Render(parameters => parameters.Add(p => p.WorkItems, unchanged));
+        tab.Render(parameters => parameters.Add(p => p.Context, paneContext));
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", tab.Markup));
         Assert.DoesNotContain("could not be refreshed", tab.Markup);
         Assert.NotEmpty(tab.FindAll(".inbox-mailbox button"));
@@ -180,4 +181,7 @@ public sealed class MailTabTests
             Request.Id, Request.Source, Request.Title, WorkItemStatus.Queued, 0, "Queued", DateTimeOffset.UtcNow, [], [],
             Request.Kind, Request.ConnectionAlias));
     }
+
+    private static PaneViewContext EmptyPaneContext(IReadOnlyList<WorkItemProgress>? workItems = null) =>
+        new(workItems ?? [], null, default, default);
 }
