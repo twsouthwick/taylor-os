@@ -77,6 +77,9 @@ internal sealed class JobWorker(
 
     private static readonly TimeSpan MaxClaimBackoff = TimeSpan.FromSeconds(30);
 
+    private static string WithPrefix(string? userMessage, string fallback, string suffix) =>
+        userMessage is null ? fallback : $"{userMessage} {suffix}";
+
     private async Task RunJobAsync(Job job, CancellationToken stoppingToken)
     {
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -110,27 +113,34 @@ internal sealed class JobWorker(
                 // A failed heartbeat also stops the handler; without a persisted cancel let lease recovery decide.
                 requireCancellation = true;
             }
-            catch (TransientJobException)
+            catch (TransientJobException exception)
             {
                 if (job.ReplaySafe && job.Attempts < _options.MaxAttempts)
                 {
                     status = WorkItemStatus.Queued;
                     backoff = TimeSpan.FromSeconds(Math.Min(300, _options.RetryDelay.TotalSeconds * Math.Pow(2, job.Attempts - 1)));
-                    message = "Temporary failure. Waiting to retry.";
+                    message = WithPrefix(exception.UserMessage, "Temporary failure. Waiting to retry.", "Waiting to retry.");
                 }
                 else
                 {
-                    message = job.ReplaySafe ? "Temporary failure; retry limit reached."
+                    message = job.ReplaySafe
+                        ? WithPrefix(exception.UserMessage, "Temporary failure; retry limit reached.", "Retry limit reached.")
                         : "The outcome is unknown. Reconcile it or create a new preview before trying again.";
                 }
 
-                error = "transient_failure";
+                error = exception.ErrorCode;
             }
-            catch (JobReconnectException)
+            catch (JobReconnectException exception)
             {
                 status = WorkItemStatus.Reconnect;
-                message = "Reconnect the account before retrying.";
-                error = "reconnect";
+                message = exception.UserMessage ?? "Reconnect the account before retrying.";
+                error = exception.ErrorCode;
+            }
+            catch (JobFailedException exception)
+            {
+                message = exception.UserMessage!;
+                error = exception.ErrorCode;
+                logger.LogWarning("Job {JobId} failed with {ErrorCode}.", job.Id, exception.ErrorCode);
             }
             catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
             {

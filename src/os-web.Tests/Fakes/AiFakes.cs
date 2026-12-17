@@ -43,9 +43,18 @@ internal sealed class FakeAIAgent(params object[] script) : AIAgent
         {
             Exception exception => Task.FromException<AgentResponse>(exception),
             string text => Task.FromResult(new AgentResponse(new ChatMessage(ChatRole.Assistant, text))),
+            AgentResponse response => Task.FromResult(response),
+            Func<CancellationToken, Task<AgentResponse>> run => run(cancellationToken),
             _ => throw new InvalidOperationException($"Unsupported scripted reply: {next.GetType().Name}.")
         };
     }
+
+    /// <summary>A scripted reply that never completes until the run is cancelled.</summary>
+    public static Func<CancellationToken, Task<AgentResponse>> WaitForCancellation { get; } = async ct =>
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        throw new InvalidOperationException("Unreachable.");
+    };
 
     protected override async IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
         IEnumerable<ChatMessage> messages, AgentSession? session = null, AgentRunOptions? options = null,
@@ -61,15 +70,57 @@ internal sealed class FakeAIAgent(params object[] script) : AIAgent
     private sealed class FakeAgentSession : AgentSession;
 }
 
-internal sealed class FakeAgentFactory(AIAgent agent) : IAgentFactory
+/// <summary>Returns the given agent. <paramref name="onCreate"/> can stall or fail agent start-up.</summary>
+internal sealed class FakeAgentFactory(AIAgent agent, Func<CancellationToken, Task>? onCreate = null) : IAgentFactory
 {
     public List<(Guid OwnerId, AgentRequest Request)> Requests { get; } = [];
 
-    public ValueTask<AIAgent> CreateAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken)
+    public async ValueTask<AIAgent> CreateAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Requests.Add((ownerId, request));
-        return ValueTask.FromResult(agent);
+        if (onCreate is not null)
+        {
+            await onCreate(cancellationToken);
+        }
+
+        return agent;
+    }
+}
+
+/// <summary>
+/// Serves owner-keyed synthetic mail to Copilot jobs from <see cref="FakeEmailProvider"/>, the same fake the
+/// connected-account tests use. Each owner gets its own fake mailbox; reads are recorded to prove owner scoping.
+/// </summary>
+internal sealed class FakeMailContentSource : IMailContentSource
+{
+    private readonly Dictionary<Guid, EmailMailbox> _mailboxes = [];
+
+    public FakeEmailProvider Provider { get; } = new();
+
+    public List<(Guid OwnerId, string? Alias, int Max)> Reads { get; } = [];
+
+    public FakeMailContentSource Add(Guid ownerId, params MailContent[] messages)
+    {
+        _mailboxes.Add(ownerId, Provider.Seed(ownerId, $"synthetic-{ownerId:N}", "Synthetic mailbox",
+            [.. messages.Select(message => new EmailMessage(message.Id, message.Subject, "Inbox", message.From, message.Body))]));
+        return this;
+    }
+
+    public void SetFailure(Guid ownerId, EmailProviderFailure? failure) => Provider.SetFailure(_mailboxes[ownerId], failure);
+
+    public async Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Reads.Add((ownerId, connectionAlias, maxMessages));
+        if (!_mailboxes.TryGetValue(ownerId, out var mailbox))
+        {
+            return [];
+        }
+
+        var messages = await Provider.ListMessagesAsync(mailbox, cancellationToken);
+        return [.. messages.Take(maxMessages).Select(message => new MailContent(message.Id, message.From, message.Subject, message.Body))];
     }
 }
 

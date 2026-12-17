@@ -45,8 +45,9 @@
         }
     </ul>
 
-    <p>These jobs use synthetic data only. They do not read or change your mailbox.</p>
+    <p>Classify and Summarize run through Copilot under your own GitHub authorization, send only trimmed message text, and never change your mailbox. Cleanup review still uses synthetic data only.</p>
     <button @onclick='() => QueueAsync(JobKind.ClassifyMessages, "Sync and classify mail")' disabled="@(_mailbox is null || _submitting)">Sync and classify</button>
+    <button @onclick='() => QueueAsync(JobKind.SummarizeMessages, "Summarize mail")' disabled="@(_mailbox is null || _submitting)">Summarize</button>
     <button @onclick='() => QueueAsync(JobKind.BuildCleanupPreview, "Prepare cleanup review")' disabled="@(_mailbox is null || _submitting)">Prepare cleanup review</button>
     @if (CompletedPreview is { } preview)
     {
