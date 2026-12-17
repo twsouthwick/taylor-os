@@ -1,6 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
-using TayOs.Components;
-using TayOs.Services;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.Mail;
+using TayOs.Components.Panes.Overview;
+using TayOs.Components.Panes.Workstreams;
 using Xunit;
 
 namespace TayOs.Tests;

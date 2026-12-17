@@ -20,7 +20,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
-using TayOs.Components;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.Mail;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -214,7 +216,8 @@ public sealed class ConnectedAccountTests
         Assert.False(await test.HasPreviewAsync(test.Alice, preview));
         Assert.True(await test.HasPreviewAsync(test.Alice, otherPreview));
         Assert.True(await test.HasPreviewAsync(test.Bob, bobsPreview));
-        var queue = new PostgresJobQueue(test.Factory, test.Contexts, Options.Create(new JobRunnerOptions()), new JobSignals());
+        var queue = new PostgresJobQueue(test.Factory, test.Contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
+            new ProtectedCache(new EphemeralDataProtectionProvider()));
         await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(test.Alice,
             new TabWorkRequest("stale-preview", "mail", "confirm", Kind: JobKind.ApplyCleanupPlan, PreviewJobId: preview.Job),
             replaySafe: true, default));

@@ -3,15 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TayOs.Data;
 
-namespace TayOs.Services;
-
-public enum MailboxOperationType
-{
-    Review,
-    BatchMove,
-    BatchDelete,
-    FolderDelete
-}
+namespace TayOs.Components.Panes.Mail;
 
 public sealed record PreparedMailboxOperation(
     Guid OwnerId,
@@ -132,17 +124,18 @@ public sealed class MailboxOperationService
         await using var db = await _dbContextFactory.CreateDbContextAsync(ownerId, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, cancellationToken);
-        var record = await db.PreparedMailboxOperations.SingleOrDefaultAsync(
-            operation => operation.OperationId == operationId
-                && db.MailboxAccounts.Any(account => account.OwnerId == operation.OwnerId
-                    && account.Alias == operation.MailboxAlias),
-            cancellationToken);
+        // Retention takes row locks when deleting expired approvals. Hold this row until the decision commits.
+        var record = await db.PreparedMailboxOperations.FromSql($"""
+            SELECT operation.*, operation.xmin FROM prepared_mailbox_operations AS operation
+            WHERE operation."OwnerId" = {ownerId} AND operation."OperationId" = {operationId}
+            FOR UPDATE
+            """).SingleOrDefaultAsync(cancellationToken);
         if (record is null || record.Status != PreparedOperationStatus.Prepared)
         {
             return JsonSerializer.Serialize(new { operationId, status = "not-found", message = "No prepared operation matches that ID; it may have expired or already executed." });
         }
 
-        if (record.ExpiresAtUtc < DateTimeOffset.UtcNow)
+        if (record.ExpiresAtUtc <= DateTimeOffset.UtcNow)
         {
             record.Status = PreparedOperationStatus.Expired;
             await db.SaveChangesAsync(cancellationToken);
@@ -197,15 +190,10 @@ public sealed class MailboxOperationService
     public string CancelOperation(Guid ownerId, string operationId)
     {
         using var db = _dbContextFactory.CreateDbContext(ownerId);
-        var record = db.PreparedMailboxOperations.SingleOrDefault(operation => operation.OperationId == operationId);
-        if (record is null || record.Status != PreparedOperationStatus.Prepared)
-        {
-            return JsonSerializer.Serialize(new { operationId, status = "not-found" });
-        }
-
-        record.Status = PreparedOperationStatus.Canceled;
-        db.SaveChanges();
-        return JsonSerializer.Serialize(new { operationId, status = "canceled" });
+        var cancelled = db.PreparedMailboxOperations
+            .Where(o => o.OperationId == operationId && o.Status == PreparedOperationStatus.Prepared)
+            .ExecuteUpdate(update => update.SetProperty(o => o.Status, PreparedOperationStatus.Canceled));
+        return JsonSerializer.Serialize(new { operationId, status = cancelled == 1 ? "canceled" : "not-found" });
     }
 
     private string StoreAndPreview(PreparedMailboxOperation operation)
@@ -213,9 +201,6 @@ public sealed class MailboxOperationService
         using var db = _dbContextFactory.CreateDbContext(operation.OwnerId);
         using var transaction = db.Database.BeginTransaction();
         OwnerScopedDbContextFactory.LockOwner(db, operation.OwnerId);
-        db.PreparedMailboxOperations
-            .Where(record => record.ExpiresAtUtc < DateTimeOffset.UtcNow)
-            .ExecuteDelete();
         db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord
         {
             OwnerId = operation.OwnerId,

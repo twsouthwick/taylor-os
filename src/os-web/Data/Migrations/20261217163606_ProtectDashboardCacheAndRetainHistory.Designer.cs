@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217172546_AddConnectionCacheGenerations")]
-partial class _20261217172546_AddConnectionCacheGenerations
+[Migration("20261217163606_ProtectDashboardCacheAndRetainHistory")]
+partial class _20261217163606_ProtectDashboardCacheAndRetainHistory
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -91,23 +91,6 @@ partial class _20261217172546_AddConnectionCacheGenerations
                 b.ToTable("connected_accounts");
             });
 
-        modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<string>("ConnectionId")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<long>("Generation")
-                    .HasColumnType("bigint");
-
-                b.HasKey("OwnerId", "ConnectionId");
-
-                b.ToTable("connection_cache_generations");
-            });
-
         modelBuilder.Entity("TayOs.Data.DataProtectionKeyRecord", b =>
             {
                 b.Property<string>("FriendlyName")
@@ -142,8 +125,7 @@ partial class _20261217172546_AddConnectionCacheGenerations
                     .HasColumnType("character varying(32)");
 
                 b.Property<string>("ClassificationRationale")
-                    .HasMaxLength(300)
-                    .HasColumnType("character varying(300)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset?>("ClassifiedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -161,8 +143,7 @@ partial class _20261217172546_AddConnectionCacheGenerations
                     .HasColumnType("boolean");
 
                 b.Property<string>("Preview")
-                    .HasMaxLength(1024)
-                    .HasColumnType("character varying(1024)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset>("ReceivedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -325,6 +306,9 @@ partial class _20261217172546_AddConnectionCacheGenerations
                     .HasColumnType("timestamp with time zone");
 
                 b.HasKey("Id");
+
+                b.HasIndex("CompletedAt")
+                    .HasFilter(" \"CompletedAt\" IS NOT NULL ");
 
                 b.HasIndex("LeaseUntil")
                     .HasFilter(" \"Status\" = 'Running' ");
@@ -502,6 +486,8 @@ partial class _20261217172546_AddConnectionCacheGenerations
 
                 b.HasKey("OwnerId", "OperationId");
 
+                b.HasIndex("ExpiresAtUtc");
+
                 b.HasIndex("OwnerId", "ExpiresAtUtc");
 
                 b.HasIndex("OwnerId", "MailboxAlias");
@@ -527,15 +513,6 @@ partial class _20261217172546_AddConnectionCacheGenerations
                     .IsRequired();
 
                 b.Navigation("Mailbox");
-            });
-
-        modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
-            {
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>

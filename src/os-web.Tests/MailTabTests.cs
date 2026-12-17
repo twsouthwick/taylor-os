@@ -2,10 +2,12 @@ using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using TayOs.Components;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Mail;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -33,7 +35,8 @@ public sealed class MailTabTests
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory)));
         context.Services.AddSingleton(selections);
-        context.Services.AddSingleton(new InboxStore(scopedFactory, TimeProvider.System));
+        context.Services.AddSingleton(new InboxStore(scopedFactory, TimeProvider.System,
+            new ProtectedCache(new EphemeralDataProtectionProvider())));
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));

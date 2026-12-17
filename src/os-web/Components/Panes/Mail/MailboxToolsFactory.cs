@@ -1,4 +1,4 @@
-namespace TayOs.Services;
+namespace TayOs.Components.Panes.Mail;
 
 /// <summary>
 /// Creates a <see cref="MailboxTools"/> instance bound to one mailbox alias. Registered as the

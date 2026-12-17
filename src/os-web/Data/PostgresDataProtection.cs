@@ -13,6 +13,7 @@ public static class PostgresDataProtection
         bool isDevelopment)
     {
         var dataProtection = services.AddDataProtection();
+        services.AddSingleton<ProtectedCache>();
         var certificatePath = configuration["DataProtection:CertificatePath"];
         if (string.IsNullOrWhiteSpace(certificatePath))
         {
@@ -22,7 +23,8 @@ public static class PostgresDataProtection
                     "DataProtection:CertificatePath is required outside Development to encrypt the PostgreSQL key ring.");
             }
 
-            dataProtection.UseEphemeralDataProtectionProvider();
+            // Development keeps ASP.NET's default per-user key ring (DPAPI-protected on Windows), so saved tokens and
+            // dashboard payloads survive web restarts without storing unwrapped keys in the shared database.
             return;
         }
 

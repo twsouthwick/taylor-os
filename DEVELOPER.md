@@ -17,25 +17,26 @@ For installing and running Taylor OS, see [README.md](README.md).
 ## Prerequisites
 
 - .NET 11 SDK. `global.json` selects `11.0.101` or a newer 11.0 feature band.
+- [Aspire CLI 17.0.2](https://aspire.dev/get-started/install-cli/) for building and running the AppHost
+  and running the .NET tests. The CLI bundle supplies the Aspire dashboard and orchestrator.
 - A container runtime for Aspire's PostgreSQL and Redis and the Authelia sign-in test.
 - Node.js, for the extension tests.
 
 ## Run locally
 
 ```bash
-dotnet run --project src/TayOs.AppHost
+aspire start
 ```
 
-Aspire starts PostgreSQL, a Redis cache (`cache`) and the web app and opens its dashboard. It prompts for the
-`graph-client-id` and `graph-tenant-id` parameters, which are reserved for Microsoft Graph mailbox
-access. The Redis container is used only by this AppHost; see
+Aspire starts PostgreSQL, a Redis cache (`cache`) and the web app and prints the dashboard URL. Use
+`aspire stop` to stop them. The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
 
 The AppHost doesn't configure a sign-in provider, so the dashboard shows the sign-in notice and
 data surfaces stay closed. To exercise sign-in, run the Authelia test below or the container stack
 in `deploy/`.
 
-Keep runtime dependencies in the AppHost (`AddProject`, `AddContainer`, `WithReference`) instead of
+Keep runtime dependencies in the AppHost (`AddDotnetProject`, `AddContainer`, `WithReference`) instead of
 hardcoding URLs or connection strings in the app.
 
 The Inbox semantic index is off by default. To enable it, supply `EMBEDDINGS_ENDPOINT`

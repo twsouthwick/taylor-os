@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Components.Server;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -10,6 +11,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using TayOs.Components.Panes.Mail;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -99,7 +101,8 @@ public sealed class OwnerSignInTests
             Assert.Equal(PreparedOperationStatus.Prepared, (await db.PreparedMailboxOperations.SingleAsync()).Status);
         }
 
-        var queue = new PostgresJobQueue(dbFactory, scopedFactory, Options.Create(new JobRunnerOptions()), new JobSignals());
+        var queue = new PostgresJobQueue(dbFactory, scopedFactory, Options.Create(new JobRunnerOptions()), new JobSignals(),
+            new ProtectedCache(new EphemeralDataProtectionProvider()));
         var jobs = new PostgresAgentOrchestrator(queue, scopedFactory,
             [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
         var alicesJob = await jobs.QueueAsync(ownerA, new TabWorkRequest("same-request", "test", "Alice's job"));

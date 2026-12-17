@@ -1,12 +1,8 @@
-using TayOs.Services;
-
 namespace TayOs.Data;
 
 /// <summary>
-/// Owner-scoped durable copy of a <see cref="PreparedMailboxOperation"/>. Prepared operations used to live only
-/// in an in-process <c>ConcurrentDictionary</c>, so they could not survive an app restart and
-/// left no audit trail; persisting them makes the prepare/confirm/cancel safety model durable
-/// without changing its single-use, expiring semantics.
+/// Owner-scoped storage for a prepared mailbox operation. Persists the single-use preview
+/// and its expiration across app restarts.
 /// </summary>
 public sealed class PreparedMailboxOperationRecord
 {
