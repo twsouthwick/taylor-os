@@ -15,4 +15,8 @@
     <PackageReference Include="Aspire.Hosting.Redis" Version="17.0.2" />
     <PackageReference Include="MessagePack" Version="4.1.1" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Authelia\development.yml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
