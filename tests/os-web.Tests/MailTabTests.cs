@@ -34,8 +34,8 @@ public sealed class MailTabTests(PostgresFixture postgres)
         await using var context = new BunitContext();
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory, TimeProvider.System)));
-        context.Services.AddSingleton(selections);
-        context.Services.AddSingleton(new InboxStore(scopedFactory, TimeProvider.System,
+        context.Services.AddSingleton<IMailboxSelectionStore>(selections);
+        context.Services.AddSingleton<IInboxStore>(new InboxStore(scopedFactory, TimeProvider.System,
             new ProtectedCache(new EphemeralDataProtectionProvider())));
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
@@ -83,8 +83,8 @@ public sealed class MailTabTests(PostgresFixture postgres)
         await using var context = new BunitContext();
         context.Services.AddSingleton(test.Orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
-        context.Services.AddSingleton(new MailboxSelectionStore(scoped));
-        context.Services.AddSingleton(test.Inbox);
+        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(scoped));
+        context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
@@ -127,8 +127,8 @@ public sealed class MailTabTests(PostgresFixture postgres)
         await using var context = new BunitContext();
         context.Services.AddSingleton(test.Orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
-        context.Services.AddSingleton(new MailboxSelectionStore(scoped));
-        context.Services.AddSingleton(test.Inbox);
+        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(scoped));
+        context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));

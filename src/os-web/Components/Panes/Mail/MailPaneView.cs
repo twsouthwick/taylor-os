@@ -11,8 +11,8 @@ internal sealed class MailPaneView : PaneView<MailTab>, IPaneView
 
     public static void RegisterServices(IServiceCollection services)
     {
-        services.TryAddSingleton<MailboxOperationService>();
-        services.TryAddSingleton<MailboxSelectionStore>();
+        services.TryAddSingleton<IMailboxOperationStore, MailboxOperationService>();
+        services.TryAddSingleton<IMailboxSelectionStore, MailboxSelectionStore>();
         services.TryAddSingleton<MailboxToolsFactory>();
     }
 }

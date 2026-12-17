@@ -31,7 +31,9 @@ builder.Services.AddOptions<JobRunnerOptions>()
         "Jobs require positive concurrency, attempts and retry delay, a poll interval of at least 10 ms and a lease at least three times that interval.")
     .ValidateOnStart();
 builder.Services.AddSingleton<JobSignals>();
-builder.Services.AddSingleton<PostgresJobQueue>();
+builder.Services.TryAddSingleton<PostgresJobQueue>();
+builder.Services.TryAddSingleton<IJobQueue>(services => services.GetRequiredService<PostgresJobQueue>());
+builder.Services.TryAddSingleton<IInboxSyncScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
@@ -46,12 +48,13 @@ foreach (var kind in new[] { JobKind.AnalyzeDashboard, JobKind.SyncCalendar,
 // Classify and summarize run through AIAgent backed by the Copilot SDK (#79). They fail closed with a
 // "connect GitHub" Reconnect state until per-user GitHub authorization exists (#56). They read the
 // owner's synced Inbox copy and save classifications back to it, never to the provider.
-builder.Services.AddSingleton<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
-builder.Services.AddSingleton<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddSingleton<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddSingleton<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
 builder.Services.AddTayOsCopilotJobs();
 builder.Services.AddHostedService<JobWorker>();
-builder.Services.AddSingleton<InboxStore>();
-builder.Services.AddSingleton<MessageEmbeddingStore>();
+builder.Services.TryAddSingleton<InboxStore>();
+builder.Services.TryAddSingleton<IInboxStore>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddSingleton<IMessageEmbeddingStore, MessageEmbeddingStore>();
 builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
     {
         client.Timeout = TimeSpan.FromSeconds(30);

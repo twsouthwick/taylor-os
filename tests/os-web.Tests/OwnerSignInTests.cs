@@ -103,7 +103,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
 
         var queue = new PostgresJobQueue(dbFactory, scopedFactory, Options.Create(new JobRunnerOptions()), new JobSignals(),
             new ProtectedCache(new EphemeralDataProtectionProvider()));
-        var jobs = new PostgresAgentOrchestrator(queue, scopedFactory,
+        var jobs = new PostgresAgentOrchestrator(queue,
             [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
         var alicesJob = await jobs.QueueAsync(ownerA, new TabWorkRequest("same-request", "test", "Alice's job"));
         Assert.Empty(await jobs.GetAllAsync(ownerB));

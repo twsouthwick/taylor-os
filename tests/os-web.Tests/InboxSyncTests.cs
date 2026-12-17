@@ -712,6 +712,8 @@ public sealed class InboxSyncTests(PostgresFixture postgres)
             services.AddSingleton<OwnerScopedDbContextFactory>();
             services.AddSingleton<JobSignals>();
             services.AddSingleton<PostgresJobQueue>();
+            services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
+            services.AddSingleton<IInboxSyncScheduleStore>(provider => provider.GetRequiredService<PostgresJobQueue>());
             services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
             services.AddSingleton<JobWorker>();
             services.AddSingleton(TimeProvider.System);
@@ -726,7 +728,9 @@ public sealed class InboxSyncTests(PostgresFixture postgres)
                 _ => null
             }));
             services.AddSingleton<ConnectedAccountStore>();
+            services.AddSingleton<IConnectedAccountStore>(provider => provider.GetRequiredService<ConnectedAccountStore>());
             services.AddSingleton<InboxStore>();
+            services.AddSingleton<IInboxStore>(provider => provider.GetRequiredService<InboxStore>());
             services.AddSingleton<InboxSyncScheduler>();
             services.AddHttpClient(SyncInboxJobHandler.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => TokenEndpoint);
             services.AddKeyedSingleton<IEmailProvider>("google", Provider);
@@ -742,6 +746,7 @@ public sealed class InboxSyncTests(PostgresFixture postgres)
                     ["EMBEDDINGS_KEY"] = SyntheticEmbeddingSettings.Key
                 }).Build());
                 services.AddSingleton<MessageEmbeddingStore>();
+                services.AddSingleton<IMessageEmbeddingStore>(provider => provider.GetRequiredService<MessageEmbeddingStore>());
             }
             services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
             services.AddSingleton<IAgentFactory>(_ => new FakeAgentFactory(Agent));

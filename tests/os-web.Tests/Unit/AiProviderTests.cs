@@ -1,8 +1,7 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
-using TayOs.Data;
+using NSubstitute;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
@@ -57,9 +56,7 @@ public sealed class AiProviderTests
         static (ServiceProvider Provider, string? Diagnostic) BuildValidatedServices(IConfiguration configuration)
         {
             var services = new ServiceCollection();
-            services.AddDbContextFactory<TayOsDbContext>(options => options.UseNpgsql(o => o.UseVector()));
-            services.AddSingleton<OwnerScopedDbContextFactory>();
-            services.AddPostgresDataProtection(configuration, isDevelopment: true);
+            services.AddSingleton(Substitute.For<IMessageEmbeddingStore>());
             var diagnostic = services.AddTayOsEmbeddings(configuration);
             return (services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }), diagnostic);
         }

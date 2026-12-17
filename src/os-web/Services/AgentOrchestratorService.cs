@@ -1,13 +1,11 @@
 using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 using TayOs.Models;
 
 namespace TayOs.Services;
 
 internal sealed class PostgresAgentOrchestrator(
-    PostgresJobQueue queue,
-    OwnerScopedDbContextFactory contexts,
+    IJobQueue queue,
     IEnumerable<JobHandlerRegistration> handlers) : IAgentOrchestratorService
 {
     private readonly IReadOnlyDictionary<JobKind, JobHandlerRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
@@ -27,20 +25,13 @@ internal sealed class PostgresAgentOrchestrator(
 
     public async Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
-        var jobs = db.Jobs.AsNoTracking();
-        var active = await jobs.Where(j => j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)
-            .OrderBy(j => j.Sequence).ToListAsync(cancellationToken);
-        var recent = await jobs.Where(j => j.Status != WorkItemStatus.Queued && j.Status != WorkItemStatus.Running)
-            .OrderByDescending(j => j.UpdatedAt).Take(50).ToListAsync(cancellationToken);
-        return active.Where(j => recent.All(terminal => terminal.Id != j.Id)).Concat(recent).Select(ToProgress).ToList();
+        return (await queue.ListAsync(ownerId, cancellationToken)).Select(ToProgress).ToList();
     }
 
     public async Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default)
     {
         var id = Guid.Parse(workItemId);
-        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
-        var job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id, cancellationToken);
+        var job = await queue.GetAsync(ownerId, id, cancellationToken);
         return job is null ? null : ToProgress(job);
     }
 

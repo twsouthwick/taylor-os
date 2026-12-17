@@ -23,7 +23,17 @@ public sealed record PreparedMailboxOperation(
 /// if they target a different mailbox. The hosted app only acknowledges reviews and dry runs;
 /// it does not execute live writes. Postgres keeps the safety window across app restarts.
 /// </summary>
-public sealed class MailboxOperationService
+public interface IMailboxOperationStore
+{
+    string PrepareReview(Guid ownerId, string mailboxAlias, string folder, int messageCount, string action = "review");
+    string PrepareBatchMove(Guid ownerId, string mailboxAlias, string folder, IReadOnlyList<string> messageIds, string destinationFolderId);
+    string PrepareBatchDelete(Guid ownerId, string mailboxAlias, string folder, IReadOnlyList<string> messageIds);
+    string PrepareFolderDelete(Guid ownerId, string mailboxAlias, string folderId, string folderDisplayName);
+    Task<string> ConfirmReviewAsync(Guid ownerId, string operationId, string? mailboxAlias, bool dryRun, CancellationToken cancellationToken = default);
+    string CancelOperation(Guid ownerId, string operationId);
+}
+
+public sealed class MailboxOperationService : IMailboxOperationStore
 {
     private static readonly TimeSpan OperationLifetime = TimeSpan.FromMinutes(5);
 

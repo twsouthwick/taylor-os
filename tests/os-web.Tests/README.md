@@ -82,6 +82,10 @@ Tests must not contact real providers or use real accounts.
 
 ## Time and test doubles
 
+For consumer tests, substitute the persistence interface (for example `INewsSubscriptionStore`
+or `IJobQueue`) without registering an EF context. Keep tests of owner scopes, grant and lease
+fences, and database transactions on the real implementations with the PostgreSQL fixture.
+
 Production code reads the current time from an injected `TimeProvider` rather than
 `DateTimeOffset.UtcNow` or `DateTime.UtcNow`. (`PublicHttpFetcher` is the exception: it computes
 `Retry-After` backoff for a `MemoryCache` whose expiry uses the system clock.) The web app registers

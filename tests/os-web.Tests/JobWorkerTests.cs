@@ -515,6 +515,7 @@ public sealed class JobWorkerTests(PostgresFixture postgres)
             services.AddSingleton<OwnerScopedDbContextFactory>();
             services.AddSingleton<JobSignals>();
             services.AddSingleton<PostgresJobQueue>();
+            services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
             services.AddSingleton(_cache);
             services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
             services.AddSingleton<JobWorker>();
