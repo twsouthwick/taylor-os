@@ -3,6 +3,8 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -336,21 +338,22 @@ public sealed class CopilotJobHandlerTests
     }
 
     [Fact]
-    public async Task ExpiredGitHubAuthorizationFailsBeforeCopilotStarts()
+    public async Task GitHubAuthorizationExpiringNowFailsBeforeCopilotStarts()
     {
-        var factory = new CopilotAgentFactory(new StaticAuthorization(new GitHubAuthorization("test-only",
-            DateTimeOffset.UtcNow.AddMinutes(-1))), Options.Create(new CopilotOptions()));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
+        var authorization = Substitute.For<IGitHubAuthorizationProvider>();
+        authorization.GetAsync(Owner, Arg.Any<CancellationToken>())
+            .Returns(new GitHubAuthorization("test-only", time.GetUtcNow().AddMinutes(1)));
+        var factory = new CopilotAgentFactory(authorization, Options.Create(new CopilotOptions()), time);
         await using (factory)
         {
+            // The grant is checked against the injected clock, so expiry is exact rather than wall-clock dependent.
+            time.Advance(TimeSpan.FromMinutes(1));
             await Assert.ThrowsAsync<GitHubAuthorizationRequiredException>(async () =>
                 await factory.CreateAsync(Owner, new AgentRequest("test", "Synthetic."), default));
         }
-    }
 
-    private sealed class StaticAuthorization(GitHubAuthorization grant) : IGitHubAuthorizationProvider
-    {
-        public ValueTask<GitHubAuthorization> GetAsync(Guid ownerId, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(grant);
+        await authorization.Received(1).GetAsync(Owner, Arg.Any<CancellationToken>());
     }
 
     private static JobExecution Execution(Guid ownerId, JobKind kind) =>

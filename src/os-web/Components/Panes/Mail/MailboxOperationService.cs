@@ -28,10 +28,12 @@ public sealed class MailboxOperationService
     private static readonly TimeSpan OperationLifetime = TimeSpan.FromMinutes(5);
 
     private readonly OwnerScopedDbContextFactory _dbContextFactory;
+    private readonly TimeProvider _time;
 
-    public MailboxOperationService(OwnerScopedDbContextFactory dbContextFactory)
+    public MailboxOperationService(OwnerScopedDbContextFactory dbContextFactory, TimeProvider time)
     {
         _dbContextFactory = dbContextFactory;
+        _time = time;
     }
 
     public string PrepareReview(Guid ownerId, string mailboxAlias, string folder, int messageCount, string action = "review")
@@ -45,7 +47,7 @@ public sealed class MailboxOperationService
             Array.Empty<string>(),
             DestinationFolderId: null,
             TargetFolderId: null,
-            DateTimeOffset.UtcNow.Add(OperationLifetime),
+            _time.GetUtcNow().Add(OperationLifetime),
             $"Prepared a {action} for {Math.Max(0, messageCount)} message(s) in {folder}."));
     }
 
@@ -70,7 +72,7 @@ public sealed class MailboxOperationService
             messageIds,
             destinationFolderId,
             TargetFolderId: null,
-            DateTimeOffset.UtcNow.Add(OperationLifetime),
+            _time.GetUtcNow().Add(OperationLifetime),
             $"Prepared a move of {messageIds.Count} message(s) from {folder} to folder {destinationFolderId}."));
     }
 
@@ -90,7 +92,7 @@ public sealed class MailboxOperationService
             messageIds,
             DestinationFolderId: null,
             TargetFolderId: null,
-            DateTimeOffset.UtcNow.Add(OperationLifetime),
+            _time.GetUtcNow().Add(OperationLifetime),
             $"Prepared a delete of {messageIds.Count} message(s) from {folder}."));
     }
 
@@ -110,7 +112,7 @@ public sealed class MailboxOperationService
             Array.Empty<string>(),
             DestinationFolderId: null,
             TargetFolderId: folderId,
-            DateTimeOffset.UtcNow.Add(OperationLifetime),
+            _time.GetUtcNow().Add(OperationLifetime),
             $"Prepared deletion of folder '{folderDisplayName}' ({folderId})."));
     }
 
@@ -135,7 +137,7 @@ public sealed class MailboxOperationService
             return JsonSerializer.Serialize(new { operationId, status = "not-found", message = "No prepared operation matches that ID; it may have expired or already executed." });
         }
 
-        if (record.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+        if (record.ExpiresAtUtc <= _time.GetUtcNow())
         {
             record.Status = PreparedOperationStatus.Expired;
             await db.SaveChangesAsync(cancellationToken);
@@ -214,7 +216,7 @@ public sealed class MailboxOperationService
             ExpiresAtUtc = operation.ExpiresAtUtc,
             Summary = operation.Summary,
             Status = PreparedOperationStatus.Prepared,
-            CreatedAtUtc = DateTimeOffset.UtcNow,
+            CreatedAtUtc = _time.GetUtcNow(),
             ConnectionRevision = CurrentRevision(db, operation.MailboxAlias).SingleOrDefault()
         });
         try

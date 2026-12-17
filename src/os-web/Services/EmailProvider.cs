@@ -44,7 +44,7 @@ internal interface IEmailProvider
 
 // Both registrations use the providers' standard OAuth and UserInfo APIs. Live mailbox operations
 // remain disabled until their own workflows can consume a scoped connection and handle refresh.
-internal sealed class OAuthEmailProvider : IEmailProvider
+internal sealed class OAuthEmailProvider(TimeProvider time) : IEmailProvider
 {
     public async Task<OAuthTokenResponse> ExchangeAsync(
         Guid ownerId, HttpClient client, OAuthOptions options, OAuthCodeExchangeContext exchange, CancellationToken ct)
@@ -119,7 +119,7 @@ internal sealed class OAuthEmailProvider : IEmailProvider
     public Task<InboxChanges> ReadInboxChangesAsync(HttpClient client, InboxReadRequest request, CancellationToken ct) =>
         request.Provider switch
         {
-            ConnectedAccountSettings.Graph => GraphInboxReader.ReadAsync(client, request, ct),
+            ConnectedAccountSettings.Graph => GraphInboxReader.ReadAsync(client, request, time, ct),
             ConnectedAccountSettings.Google => GmailInboxReader.ReadAsync(client, request, ct),
             _ => throw new NotSupportedException("Inbox sync is not available for this provider.")
         };

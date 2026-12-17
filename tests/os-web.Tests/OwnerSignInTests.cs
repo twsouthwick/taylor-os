@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes.Mail;
 using TayOs.Data;
 using TayOs.Models;
@@ -49,7 +50,7 @@ public sealed class OwnerSignInTests
             Assert.Empty(await db.AppUsers.IgnoreQueryFilters().ToListAsync());
         }
 
-        var users = new AppUserStore(dbFactory);
+        var users = new AppUserStore(dbFactory, TimeProvider.System);
         const string issuer = "https://login.example.test/first-tenant";
         const string subject = "first-user";
         const string email = "shared@example.test";
@@ -75,7 +76,7 @@ public sealed class OwnerSignInTests
         await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
 
-        var users = new AppUserStore(dbFactory);
+        var users = new AppUserStore(dbFactory, TimeProvider.System);
         const string issuer = "https://login.example.test";
         const string email = "shared@example.test";
         var ownerA = await users.ResolveAsync(issuer, "alice", email, CancellationToken.None);
@@ -86,7 +87,7 @@ public sealed class OwnerSignInTests
         selections.Save(ownerA, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
         Assert.Null(selections.Load(ownerB).SelectedAlias);
         selections.Save(ownerB, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
-        var operations = new MailboxOperationService(scopedFactory);
+        var operations = new MailboxOperationService(scopedFactory, TimeProvider.System);
         using var prepared = JsonDocument.Parse(operations.PrepareReview(ownerA, alias, "Inbox", 0));
         var operationId = prepared.RootElement.GetProperty("operationId").GetString()!;
         var unrelatedId = $"mail-{Guid.NewGuid():N}";
@@ -168,7 +169,7 @@ public sealed class OwnerSignInTests
     [Fact]
     public async Task SignOutRemovesTheServerSessionAndAbortsItsConnectionsAndCircuits()
     {
-        var clock = new ManualClock();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero));
         var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), clock);
         var owner = Guid.NewGuid();
         var sessionId = await sessions.StoreAsync(Ticket(owner));
@@ -205,7 +206,7 @@ public sealed class OwnerSignInTests
     [Fact]
     public async Task CircuitRegistryForgetsCircuitsBlazorCanNoLongerReconnectOrResume()
     {
-        var clock = new ManualClock();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero));
         var options = new CircuitOptions
         {
             DisconnectedCircuitMaxRetained = 1,
@@ -271,13 +272,6 @@ public sealed class OwnerSignInTests
     private static AuthenticationTicket Ticket(Guid owner) => new(
         new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, owner.ToString())], "Test")),
         new AuthenticationProperties(), OidcSignIn.CookieScheme);
-
-    private sealed class ManualClock : TimeProvider
-    {
-        private DateTimeOffset _now = new(2026, 12, 17, 0, 0, 0, TimeSpan.Zero);
-        public override DateTimeOffset GetUtcNow() => _now;
-        public void Advance(TimeSpan by) => _now += by;
-    }
 
     private sealed class FakeConnection(string connectionId) : HubCallerContext
     {

@@ -60,7 +60,8 @@ internal static class CopilotToolPolicy
 /// <see cref="CopilotToolPolicy"/> allowlist, the owner's own GitHub authorization and the caller's
 /// cancellation token.
 /// </summary>
-internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authorization, IOptions<CopilotOptions> options)
+internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authorization, IOptions<CopilotOptions> options,
+    TimeProvider time)
     : IAgentFactory, IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -71,7 +72,7 @@ internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authoriza
         // Fail before starting the runtime when the owner has no GitHub authorization. Sessions are short-lived
         // (one per job), so the token is fixed for the session rather than refreshed mid-run.
         var grant = await authorization.GetAsync(ownerId, cancellationToken);
-        if (string.IsNullOrWhiteSpace(grant.AccessToken) || grant.ExpiresAt <= DateTimeOffset.UtcNow)
+        if (string.IsNullOrWhiteSpace(grant.AccessToken) || grant.ExpiresAt <= time.GetUtcNow())
         {
             throw new GitHubAuthorizationRequiredException();
         }
@@ -262,6 +263,7 @@ public static class CopilotServiceCollectionExtensions
             .BindConfiguration("Copilot")
             .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
             .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IGitHubAuthorizationProvider, UnconfiguredGitHubAuthorizationProvider>();
         services.TryAddSingleton<IAgentFactory, CopilotAgentFactory>();
         return services;

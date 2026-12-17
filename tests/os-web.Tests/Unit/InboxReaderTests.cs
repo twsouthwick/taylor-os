@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Data;
 using TayOs.Services;
 using Xunit;
@@ -20,7 +21,7 @@ public sealed class InboxReaderTests
         var transport = new Transport(request => request.RequestUri!.AbsoluteUri switch
         {
             var url when url.StartsWith(new Uri(GraphInboxReader.DeltaUrl).AbsoluteUri, StringComparison.Ordinal)
-                && url.Contains("$filter=receivedDateTime+ge+", StringComparison.Ordinal) => Json(new Dictionary<string, object>
+                && url.EndsWith("$filter=receivedDateTime+ge+2026-11-15T08:30:00Z", StringComparison.Ordinal) => Json(new Dictionary<string, object>
             {
                 ["value"] = new object[]
                 {
@@ -40,12 +41,14 @@ public sealed class InboxReaderTests
             _ => new HttpResponseMessage(HttpStatusCode.NotFound)
         });
         using var client = new HttpClient(transport);
+        // The initial snapshot covers the last 30 days before the injected clock.
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 15, 8, 30, 0, TimeSpan.Zero));
 
-        var first = await GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", null), default);
+        var first = await GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", null), time, default);
         Assert.True(first.HasMore && first.IsFullSnapshot);
         var message = Assert.Single(first.Upserts);
         Assert.Equal(("m1", "Ann <ann@example.test>", "Hello  there", false), (message.Id, message.Sender, message.Subject, message.IsRead));
-        var second = await GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", first.NextCursor), default);
+        var second = await GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", first.NextCursor), TimeProvider.System, default);
         Assert.Equal(["m0"], second.Removed);
         Assert.False(second.HasMore);
         Assert.True(second.IsFullSnapshot);
@@ -71,7 +74,7 @@ public sealed class InboxReaderTests
         }));
         using var client = new HttpClient(transport);
 
-        var message = Assert.Single((await GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", null), default)).Upserts);
+        var message = Assert.Single((await GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", null), TimeProvider.System, default)).Upserts);
 
         Assert.Equal(256, message.Sender.Length);
         Assert.EndsWith(" <ann@example.test>", message.Sender, StringComparison.Ordinal);
@@ -94,7 +97,7 @@ public sealed class InboxReaderTests
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
         using var client = new HttpClient(transport) { Timeout = TimeSpan.FromMilliseconds(200) };
 
-        var read = GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", null), default);
+        var read = GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", null), TimeProvider.System, default);
 
         // A timeout surfaces as a cancellation the sync handler treats as transient; it must not wait forever.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10)));
@@ -108,13 +111,13 @@ public sealed class InboxReaderTests
         foreach (var cursor in new[] { "delta:https://attacker.example.test/collect", "unknown", "delta:http://graph.microsoft.com/v1.0/x" })
         {
             var ex = await Assert.ThrowsAsync<EmailProviderException>(() =>
-                GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", cursor), default));
+                GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", cursor), TimeProvider.System, default));
             Assert.Equal(EmailProviderFailure.CursorExpired, ex.Failure);
         }
         Assert.Empty(transport.Requests);
 
         var gone = await Assert.ThrowsAsync<EmailProviderException>(() => GraphInboxReader.ReadAsync(client,
-            new InboxReadRequest(Mailbox, "graph", "token", "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=old"), default));
+            new InboxReadRequest(Mailbox, "graph", "token", "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=old"), TimeProvider.System, default));
         Assert.Equal(EmailProviderFailure.CursorExpired, gone.Failure);
     }
 

@@ -25,7 +25,7 @@ public sealed class MailTabTests
         await using var database = await PostgresTestDatabase.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
 
-        var ownerId = await new AppUserStore(dbFactory).ResolveAsync("https://login.example.test", "alice", null, CancellationToken.None);
+        var ownerId = await new AppUserStore(dbFactory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, CancellationToken.None);
         var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
         var selections = new MailboxSelectionStore(scopedFactory);
         selections.Save(ownerId, new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow });
@@ -33,7 +33,7 @@ public sealed class MailTabTests
 
         await using var context = new BunitContext();
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory)));
+        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory, TimeProvider.System)));
         context.Services.AddSingleton(selections);
         context.Services.AddSingleton(new InboxStore(scopedFactory, TimeProvider.System,
             new ProtectedCache(new EphemeralDataProtectionProvider())));
@@ -83,7 +83,7 @@ public sealed class MailTabTests
         var scoped = test.Services.GetRequiredService<OwnerScopedDbContextFactory>();
         await using var context = new BunitContext();
         context.Services.AddSingleton(test.Orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped)));
+        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
         context.Services.AddSingleton(new MailboxSelectionStore(scoped));
         context.Services.AddSingleton(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
@@ -128,7 +128,7 @@ public sealed class MailTabTests
         var scoped = test.Services.GetRequiredService<OwnerScopedDbContextFactory>();
         await using var context = new BunitContext();
         context.Services.AddSingleton(test.Orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped)));
+        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
         context.Services.AddSingleton(new MailboxSelectionStore(scoped));
         context.Services.AddSingleton(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
