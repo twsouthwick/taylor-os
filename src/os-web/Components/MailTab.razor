@@ -4,6 +4,7 @@
 @inject IAgentOrchestratorService Orchestrator
 @inject MailboxToolsFactory MailboxFactory
 @inject MailboxSelectionStore SelectionStore
+@inject ILogger<MailTab> Logger
 
 <section class="tab-section">
     <div class="list-header">
@@ -23,7 +24,7 @@
 <section class="tab-section">
     <div class="list-header">
         <h3>Mailbox snapshots</h3>
-        <span class="pill">@Recommendations.Count high priority</span>
+        <span class="pill">@Recommendations.Count suggestions</span>
     </div>
 
     <ul class="detail-list">
@@ -44,30 +45,56 @@
         }
     </ul>
 
-    <button @onclick="PrepareReviewAsync" disabled="@(_ownerId is null || _mailbox is null)">Prepare cleanup review</button>
-    @if (!string.IsNullOrWhiteSpace(PreparedOperationSummary))
+    <p>These jobs use synthetic data only. They do not read or change your mailbox.</p>
+    <button @onclick='() => QueueAsync(JobKind.ClassifyMessages, "Sync and classify mail")' disabled="@(_mailbox is null || _submitting)">Sync and classify</button>
+    <button @onclick='() => QueueAsync(JobKind.BuildCleanupPreview, "Prepare cleanup review")' disabled="@(_mailbox is null || _submitting)">Prepare cleanup review</button>
+    @if (CompletedPreview is { } preview)
     {
-        <p class="detail-card">@PreparedOperationSummary</p>
-        <button @onclick="ConfirmReviewAsync" disabled="@(_lastOperationId is null || _ownerId is null)">Confirm review (dry run)</button>
+        @foreach (var summary in preview.Summaries)
+        {
+            <p class="detail-card">@summary.Value</p>
+        }
+        <button @onclick='() => QueueAsync(JobKind.ApplyCleanupPlan, "Simulate confirmed cleanup", Guid.Parse(preview.Id))'
+                disabled="@_submitting">Confirm review (dry run)</button>
+    }
+    @if (_jobMessage is not null)
+    {
+        <p role="status">@_jobMessage</p>
     }
 </section>
 
 @code {
+    [Parameter] public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = [];
+
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
-    private IReadOnlyList<RecommendationItem> Recommendations { get; set; } = Array.Empty<RecommendationItem>();
+    private IReadOnlyList<RecommendationItem> Recommendations => WorkItems
+        .Where(item => item.ConnectionAlias == SelectedAlias)
+        .SelectMany(item => item.Recommendations)
+        .Take(3).ToList();
+    private WorkItemProgress? CompletedPreview => WorkItems
+        .Where(item => item.Kind == JobKind.BuildCleanupPreview && item.ConnectionAlias == SelectedAlias)
+        .OrderByDescending(item => item.UpdatedAt)
+        .FirstOrDefault() is { Status: WorkItemStatus.Completed, FailedSteps: 0 } preview ? preview : null;
     private string SelectedAlias { get; set; } = "Not selected";
     private string StatusMessage { get; set; } = string.Empty;
-    private string PreparedOperationSummary { get; set; } = string.Empty;
-    private string? _lastOperationId;
-    private MailboxTools _mailbox = default!;
+    private string? _jobMessage;
+    private bool _submitting;
+    private MailboxTools? _mailbox;
     private Guid? _ownerId;
+    // Changes whenever the selected mailbox changes, so a slow action can't report into a newer selection.
+    private int _selectionVersion;
 
     protected override async Task OnInitializedAsync()
     {
-        var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
-        _ownerId = ownerId;
+        var authenticationState = await AuthenticationStateTask;
+        _ownerId = OwnerIdentity.GetOwnerId(authenticationState.User);
+        if (_ownerId is not Guid ownerId)
+        {
+            StatusMessage = "Sign in with an owner identity to load saved mailbox state.";
+            return;
+        }
 
         // Restore whichever mailbox the user previously selected (persisted across restarts)
         // instead of defaulting silently; this still requires an explicit selection to have
@@ -78,13 +105,6 @@
         {
             _mailbox = MailboxFactory.Create(ownerId, selection.SelectedAlias);
         }
-
-        var workItems = await Orchestrator.GetAllAsync(ownerId);
-        Recommendations = workItems
-            .SelectMany(item => item.Recommendations)
-            .Where(item => item.Source == "mail" || item.Source == "overview")
-            .Take(3)
-            .ToList();
 
         RefreshMailboxStatus();
     }
@@ -103,46 +123,55 @@
         SelectionStore.Save(ownerId, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
         SelectedAlias = alias;
         _mailbox = MailboxFactory.Create(ownerId, alias);
-        _lastOperationId = null;
-        PreparedOperationSummary = string.Empty;
+        _selectionVersion++;
+        _jobMessage = null;
         RefreshMailboxStatus();
     }
 
-    private async Task PrepareReviewAsync()
+    private async Task QueueAsync(JobKind kind, string title, Guid? previewId = null)
     {
-        await RequireCurrentOwnerAsync();
-        if (_mailbox is null)
+        if (_mailbox is null || _submitting)
         {
             return;
         }
 
-        // Destructive/bulk operations are only ever prepared here; execution requires a
-        // separate explicit user confirmation via ConfirmReview with the returned operation ID.
-        var preview = _mailbox.PrepareReview();
-        PreparedOperationSummary = preview;
-        _lastOperationId = ExtractOperationId(preview);
-    }
-
-    private async Task ConfirmReviewAsync()
-    {
-        await RequireCurrentOwnerAsync();
-        if (_lastOperationId is null || _mailbox is null)
+        var ownerId = await RequireCurrentOwnerAsync();
+        var alias = SelectedAlias;
+        var version = _selectionVersion;
+        string message;
+        _submitting = true;
+        try
         {
-            return;
+            var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(
+                Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias, PreviewJobId: previewId));
+            message = $"{job.Title}: {job.StatusLabel}. See Workstreams for details.";
+        }
+        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        {
+            Logger.LogWarning(exception, "Database unavailable while queueing dashboard job {Kind}.", kind);
+            message = "Job submission could not be confirmed. Check Workstreams before trying again.";
+        }
+        catch (InvalidOperationException exception)
+        {
+            Logger.LogWarning(exception, "Could not queue dashboard job {Kind}.", kind);
+            message = "Could not queue the job. Check the selected mailbox or prepare a new preview.";
+        }
+        finally
+        {
+            _submitting = false;
         }
 
-        PreparedOperationSummary = await _mailbox.ConfirmReviewAsync(_lastOperationId);
+        // The job still runs for the mailbox it was queued for and appears in Workstreams; only the
+        // inline status is dropped when the user has since switched mailboxes.
+        if (version == _selectionVersion)
+        {
+            _jobMessage = message;
+        }
     }
 
     private async Task<Guid> RequireCurrentOwnerAsync()
     {
         var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
         return ownerId == _ownerId ? ownerId : throw new UnauthorizedAccessException("The circuit owner changed.");
-    }
-
-    private static string? ExtractOperationId(string previewJson)
-    {
-        using var document = System.Text.Json.JsonDocument.Parse(previewJson);
-        return document.RootElement.TryGetProperty("operationId", out var value) ? value.GetString() : null;
     }
 }

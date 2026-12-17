@@ -11,8 +11,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="13.5.3" />
-    <PackageReference Include="MessagePack" Version="2.5.307" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
+    <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
+    <PackageReference Include="MessagePack" Version="4.1.1" />
   </ItemGroup>
 
   <ItemGroup>

@@ -131,9 +131,42 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         using (protocolServices)
         {
             await AssertCircuitOwnershipAsync(fixture, protocol, web, aliceCookies, bobCookies, cancellation);
+            await AssertUntrustedOriginsAreRejectedAsync(fixture, protocol, web, alice, aliceCookies, cancellation);
             await AssertCircuitResumeOwnershipAsync(fixture, protocol, web, aliceCookies, bobCookies, cancellation);
             await AssertSignOutRevokesSessionAsync(fixture, protocol, web, alice, aliceCookies, repeat, cancellation);
         }
+    }
+
+    private static async Task AssertUntrustedOriginsAreRejectedAsync(AutheliaFixture fixture, IHubProtocol protocol, Uri web,
+        HttpClient alice, CookieContainer aliceCookies, CancellationToken cancellation)
+    {
+        // A same-site sibling (different port on the same host) still receives Alice's Lax cookie.
+        var sibling = new UriBuilder(web) { Port = web.Port == 1 ? 2 : 1, Path = "" }.Uri.GetLeftPart(UriPartial.Authority);
+        var socket = new ClientWebSocket();
+        socket.Options.Cookies = aliceCookies;
+        socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, errors) => fixture.ValidateCertificate(certificate, errors);
+        socket.Options.SetRequestHeader("Origin", sibling);
+        socket.Options.CollectHttpResponseDetails = true;
+        using (socket)
+        {
+            await Assert.ThrowsAsync<WebSocketException>(() =>
+                socket.ConnectAsync(new UriBuilder(web) { Scheme = "wss", Path = "/_blazor" }.Uri, cancellation));
+            Assert.Equal(HttpStatusCode.Forbidden, socket.HttpStatusCode);
+        }
+
+        foreach (var origin in new[] { sibling, "null" })
+        {
+            using var negotiate = new HttpRequestMessage(HttpMethod.Post, new Uri(web, "/_blazor/negotiate?negotiateVersion=1"));
+            negotiate.Headers.Add("Origin", origin);
+            using var response = await alice.SendAsync(negotiate, cancellation);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+
+        // The dashboard's own origin still works for the same signed-in browser.
+        using var trusted = await OpenCircuitSocketAsync(fixture, protocol, web, aliceCookies, cancellation,
+            origin: web.GetLeftPart(UriPartial.Authority));
+        Assert.False(string.IsNullOrWhiteSpace(await InvokeCircuitAsync<string>(trusted, protocol, "StartCircuit",
+            [web.AbsoluteUri, web.AbsoluteUri, "[]", ""], cancellation)));
     }
 
     private static async Task<HttpResponseMessage> SignInAsync(
@@ -363,11 +396,17 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
     }
 
     private static async Task<ClientWebSocket> OpenCircuitSocketAsync(
-        AutheliaFixture fixture, IHubProtocol protocol, Uri web, CookieContainer cookies, CancellationToken cancellation)
+        AutheliaFixture fixture, IHubProtocol protocol, Uri web, CookieContainer cookies, CancellationToken cancellation,
+        string? origin = null)
     {
         var socket = new ClientWebSocket();
         socket.Options.Cookies = cookies;
         socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, errors) => fixture.ValidateCertificate(certificate, errors);
+        if (origin is not null)
+        {
+            socket.Options.SetRequestHeader("Origin", origin);
+        }
+
         await socket.ConnectAsync(new UriBuilder(web) { Scheme = "wss", Path = "/_blazor" }.Uri, cancellation);
         var handshake = new ArrayBufferWriter<byte>();
         HandshakeProtocol.WriteRequestMessage(new(protocol.Name, protocol.Version), handshake);

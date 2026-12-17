@@ -1,60 +1,149 @@
 ﻿@page "/"
 @attribute [Authorize(Policy = OwnerIdentity.Policy)]
+@using Microsoft.AspNetCore.Components.Authorization
 @using TayOs.Models
 @using TayOs.Services
+@implements IAsyncDisposable
+@inject IAgentOrchestratorService Orchestrator
+@inject JobSignals JobSignals
+@inject ILogger<Home> Logger
 
 <PageTitle>Dashboard</PageTitle>
 
+@if (_ownerId is null)
+{
+    <p>Sign in with an owner identity to run jobs and see saved results.</p>
+}
+@if (_jobError is not null)
+{
+    <p role="status">@_jobError</p>
+}
+@if (_actionMessage is not null)
+{
+    <p role="status">@_actionMessage</p>
+}
 <DashboardShell Tabs="@_tabs" DefaultTabId="overview" WorkItems="@_workItems" />
 
 @code {
-    [Inject]
-    public IAgentOrchestratorService Orchestrator { get; set; } = default!;
-
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
-    private readonly List<DashboardTab> _tabs = new()
-    {
+    private IReadOnlyList<DashboardTab> _tabs =>
+    [
         new()
         {
             Id = "overview",
             Title = "Overview",
             Icon = "◈",
-            Content = builder =>
-            {
-                builder.OpenComponent<OverviewTab>(0);
-                builder.CloseComponent();
-            }
+            Content = @<OverviewTab WorkItems="_workItems" />
         },
         new()
         {
             Id = "mail",
             Title = "Mail",
             Icon = "✉",
-            Content = builder =>
-            {
-                builder.OpenComponent<MailTab>(0);
-                builder.CloseComponent();
-            }
+            Content = @<MailTab WorkItems="_workItems" />
         },
         new()
         {
             Id = "workstreams",
             Title = "Workstreams",
             Icon = "✓",
-            Content = builder =>
-            {
-                builder.OpenComponent<TasksTab>(0);
-                builder.CloseComponent();
-            }
+            Content = @<TasksTab WorkItems="_workItems" Cancel="CancelAsync" Retry="RetryAsync" />
         }
-    };
+    ];
 
-    private IReadOnlyList<WorkItemProgress> _workItems = Array.Empty<WorkItemProgress>();
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<WorkItemProgress> _workItems = [];
+    private Guid? _ownerId;
+    private Task? _watch;
+    private string? _jobError;
+    private string? _actionMessage;
 
     protected override async Task OnInitializedAsync()
     {
-        _workItems = await Orchestrator.GetAllAsync(await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask));
+        _ownerId = OwnerIdentity.GetOwnerId((await AuthenticationStateTask).User);
+        await RefreshAsync(_lifetime.Token);
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && _ownerId is Guid ownerId)
+        {
+            _watch = WatchAsync(ownerId, _lifetime.Token);
+        }
+    }
+
+    private async Task WatchAsync(Guid ownerId, CancellationToken cancellationToken)
+    {
+        using var subscription = JobSignals.Subscribe(ownerId);
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await RefreshAsync(cancellationToken);
+                StateHasChanged();
+                await subscription.Signal.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            await DispatchExceptionAsync(exception);
+        }
+    }
+
+    private async Task RefreshAsync(CancellationToken cancellationToken)
+    {
+        if (_ownerId is not Guid ownerId)
+        {
+            return;
+        }
+
+        try
+        {
+            _workItems = await Orchestrator.GetAllAsync(ownerId, cancellationToken);
+            _jobError = null;
+        }
+        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        {
+            Logger.LogWarning(exception, "Could not load dashboard jobs.");
+            _jobError = "Job status is temporarily unavailable.";
+        }
+    }
+
+    private Task CancelAsync(WorkItemProgress item) => RunJobActionAsync(async (ownerId, ct) =>
+        await Orchestrator.CancelAsync(ownerId, item.Id, ct) ? "Cancellation requested." : "This job is no longer cancellable.");
+
+    private Task RetryAsync(WorkItemProgress item) => RunJobActionAsync(async (ownerId, ct) =>
+        await Orchestrator.RetryAsync(ownerId, item.Id, ct) is not null ? "Retry is recorded in Workstreams." : "This job cannot be retried.");
+
+    private async Task RunJobActionAsync(Func<Guid, CancellationToken, Task<string>> action)
+    {
+        if (_ownerId is Guid ownerId)
+        {
+            try
+            {
+                _actionMessage = await action(ownerId, _lifetime.Token);
+                await RefreshAsync(_lifetime.Token);
+            }
+            catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+            {
+                Logger.LogWarning(exception, "Could not confirm dashboard job action.");
+                _actionMessage = "The action could not be confirmed. Check the job status before trying again.";
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _lifetime.CancelAsync();
+        if (_watch is not null)
+        {
+            await _watch;
+        }
+        _lifetime.Dispose();
     }
 }

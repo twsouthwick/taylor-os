@@ -34,6 +34,8 @@ public sealed class TayOsDbContext : DbContext
 
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
 
+    internal DbSet<Job> Jobs => Set<Job>();
+
     public void SetOwner(Guid ownerId)
     {
         if (ownerId == Guid.Empty)
@@ -53,6 +55,7 @@ public sealed class TayOsDbContext : DbContext
     {
         ConfigureOwner(modelBuilder);
         ConfigureMailbox(modelBuilder);
+        ConfigureJobs(modelBuilder);
         modelBuilder.Entity<DataProtectionKeyRecord>(entity =>
         {
             entity.ToTable("data_protection_keys");
@@ -165,6 +168,33 @@ public sealed class TayOsDbContext : DbContext
                 (left, right) => (left ?? new List<string>()).SequenceEqual(right ?? new List<string>()),
                 value => value.Aggregate(0, (hash, id) => HashCode.Combine(hash, id.GetHashCode())),
                 value => value.ToList()));
+        });
+    }
+
+    private void ConfigureJobs(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Job>(entity =>
+        {
+            const string active = """ "Status" IN ('Queued', 'Running') """;
+            entity.ToTable("jobs");
+            entity.HasKey(j => j.Id);
+            entity.HasQueryFilter(j => CurrentOwnerId == j.OwnerId);
+            entity.Property(j => j.Sequence).UseIdentityAlwaysColumn();
+            entity.Property(j => j.Kind).HasConversion<string>().HasMaxLength(32);
+            entity.Property(j => j.Status).HasConversion<string>().HasMaxLength(32);
+            entity.Property(j => j.Lane).HasMaxLength(64);
+            entity.Property(j => j.IdempotencyKey).HasMaxLength(128);
+            entity.Property(j => j.ConnectionAlias).HasMaxLength(64);
+            entity.Property(j => j.Payload).HasColumnType("jsonb");
+            entity.Property(j => j.Result).HasColumnType("jsonb");
+            entity.HasIndex(j => new { j.OwnerId, j.IdempotencyKey }).IsUnique();
+            entity.HasIndex(j => new { j.OwnerId, j.UpdatedAt });
+            entity.HasIndex(j => new { j.OwnerId, j.Lane, j.Sequence }).HasFilter(active);
+            entity.HasIndex(j => j.Sequence).HasFilter(active);
+            entity.HasIndex(j => j.LeaseUntil).HasFilter(""" "Status" = 'Running' """);
+            entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(j => j.OwnerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(j => new { j.OwnerId, Alias = j.ConnectionAlias })
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

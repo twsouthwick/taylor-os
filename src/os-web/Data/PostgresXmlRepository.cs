@@ -29,7 +29,7 @@ public sealed class PostgresXmlRepository : IXmlRepository
     {
         using var db = _dbContextFactory.CreateDbContext();
         var xml = element.ToString(SaveOptions.DisableFormatting);
-        db.Database.ExecuteSqlInterpolated(
+        db.Database.ExecuteSql(
             $"INSERT INTO data_protection_keys (\"FriendlyName\", \"Xml\") VALUES ({friendlyName}, {xml}) ON CONFLICT (\"FriendlyName\") DO NOTHING");
     }
 }

@@ -5,7 +5,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 
 var postgres = builder.AddPostgres("postgres");
 var taylorDb = postgres.AddDatabase("taylordb");
-var web = builder.AddProject("os-web", "../os-web/os-web.csproj")
+var web = builder.AddDotnetProject("os-web", "../os-web/os-web.csproj")
     .WithReference(taylorDb)
     .WaitFor(taylorDb);
 
@@ -13,7 +13,7 @@ if (builder.ExecutionContext.IsRunMode && builder.Configuration["TaylorOsTestOid
 {
     const string clientId = "taylor-os-test";
     var secret = builder.AddParameter("test-oidc-client-secret", secret: true);
-    var issuerTest = builder.AddProject("os-web-wrong-issuer", "../os-web/os-web.csproj",
+    var issuerTest = builder.AddDotnetProject("os-web-wrong-issuer", "../os-web/os-web.csproj",
             options => options.ExcludeLaunchProfile = true)
         .WithReference(taylorDb)
         .WaitFor(taylorDb);
@@ -40,7 +40,7 @@ if (builder.ExecutionContext.IsRunMode && builder.Configuration["TaylorOsTestOid
         context.EnvironmentVariables["FIXTURE_WRONG_ISSUER_CALLBACK"] = $"{await wrongIssuerEndpoint.GetValueAsync(context.CancellationToken)}/signin-oidc";
     });
 
-    void ConfigureTestWeb(IResourceBuilder<ProjectResource> resource, bool invalidIssuer)
+    void ConfigureTestWeb(IResourceBuilder<Aspire.Hosting.Dotnet.DotnetProjectResource> resource, bool invalidIssuer)
     {
         resource.WithHttpsEndpoint()
             .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
