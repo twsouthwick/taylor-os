@@ -20,7 +20,7 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddCascadingAuthenticationState();
 OidcSignIn.AddTaylorOsSignIn(builder);
-ConnectedAccountOAuth.AddConnectedAccounts(builder);
+builder.AddConnectedAccounts();
 builder.Services.AddSingleton(DashboardOrigins.FromEnvironment());
 builder.Services.AddSignalR(options => options.AddFilter<OwnerCircuitFilter>());
 builder.Services.AddOptions<JobRunnerOptions>()
@@ -121,7 +121,7 @@ app.UseAntiforgery();
 app.Use(OwnerCircuitFilter.AuthorizeDisconnectAsync);
 app.MapStaticAssets();
 OidcSignIn.MapTaylorOsSignIn(app);
-ConnectedAccountOAuth.MapConnectedAccounts(app);
+app.MapConnectedAccounts();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options =>
         options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)

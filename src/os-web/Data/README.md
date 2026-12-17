@@ -111,21 +111,23 @@ origins, such as `https://dashboard.example`. Requests from any other origin, in
 ## Connected Outlook and Gmail accounts
 
 The **Accounts** tab uses separate confidential web OAuth registrations, independent of dashboard
-sign-in. Configure the web process via environment variables (not appsettings, client-side
-configuration, .NET user secrets, or the Accounts UI). Aspire forwards these optional environment
-variables from its process; neither registration is required to start. Partial or invalid
+sign-in. For a standalone web process, use the environment variables below (not web appsettings,
+client-side configuration, web project user secrets, or the Accounts UI). With Aspire, set the
+corresponding `Parameters:<name>` keys on the **AppHost** (use AppHost user secrets locally for
+client secrets). Aspire falls back to the corresponding environment variable from its process
+when an AppHost parameter is not set. Neither registration is required to start. Partial or invalid
 configuration disables only that provider's Connect and Reconnect actions and logs the variable
 names to check, not their values. Existing connections can still be removed.
 
-| Variable | Value |
-|---|---|
-| `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Exact public HTTPS dashboard origin, including a non-default port if used; no subpath, query or fragment (e.g. `https://dashboard.example`) |
-| `GRAPH_CLIENT_ID` | Microsoft Entra application (client) ID |
-| `GRAPH_TENANT_ID` | Tenant GUID, `organizations`, `consumers`, or `common` |
-| `GRAPH_AUTHORITY` | Alternative to `GRAPH_TENANT_ID`: `https://login.microsoftonline.com/<tenant>` in the public Microsoft cloud. If both are set, they must agree. |
-| `GRAPH_CLIENT_SECRET` | Hosted Entra web application's confidential client secret **value** from the deployment secret manager |
-| `GOOGLE_CLIENT_ID` | Google OAuth **Web application** client ID |
-| `GOOGLE_CLIENT_SECRET` | Hosted Google web application's confidential client secret from the deployment secret manager |
+| Variable | AppHost parameter name | Value |
+|---|---|---|
+| `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | `connected-accounts-origin` | Exact public HTTPS dashboard origin, including a non-default port if used; no subpath, query or fragment (e.g. `https://dashboard.example`) |
+| `GRAPH_CLIENT_ID` | `graph-client-id` | Microsoft Entra application (client) ID |
+| `GRAPH_TENANT_ID` | `graph-tenant-id` | Tenant GUID, `organizations`, `consumers`, or `common` |
+| `GRAPH_AUTHORITY` | `graph-authority` | Alternative to `GRAPH_TENANT_ID`: `https://login.microsoftonline.com/<tenant>` in the public Microsoft cloud. If both are set, they must agree. |
+| `GRAPH_CLIENT_SECRET` | `graph-client-secret` | Hosted Entra web application's confidential client secret **value** from the deployment secret manager |
+| `GOOGLE_CLIENT_ID` | `google-client-id` | Google OAuth **Web application** client ID |
+| `GOOGLE_CLIENT_SECRET` | `google-client-secret` | Hosted Google web application's confidential client secret from the deployment secret manager |
 
 Register the following exact redirect URIs, replacing `https://dashboard.example` with the
 configured origin. The application rejects a different scheme, host, port or callback path.
