@@ -25,7 +25,7 @@ namespace TayOs.Tests;
 
 public sealed class AutheliaSignInTests(ITestOutputHelper output)
 {
-    [Fact]
+    [LinuxFact]
     public async Task AspireOidcSignInIsolatesUsersAndRejectsAnUntrustedTenant()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -127,7 +127,13 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         Assert.Equal(2, await users.CountAsync(cancellation));
 
         await AssertAudienceValidationAsync(anonymous, fixture, discovery, cancellation);
-        await AssertCircuitOwnershipAsync(fixture, web, aliceCookies, bobCookies, cancellation);
+        var protocol = CreateBlazorProtocol(out var protocolServices);
+        using (protocolServices)
+        {
+            await AssertCircuitOwnershipAsync(fixture, protocol, web, aliceCookies, bobCookies, cancellation);
+            await AssertCircuitResumeOwnershipAsync(fixture, protocol, web, aliceCookies, bobCookies, cancellation);
+            await AssertSignOutRevokesSessionAsync(fixture, protocol, web, alice, aliceCookies, repeat, cancellation);
+        }
     }
 
     private static async Task<HttpResponseMessage> SignInAsync(
@@ -208,13 +214,17 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         Assert.IsType<SecurityTokenInvalidAudienceException>(rejected.Exception);
     }
 
-    private static async Task AssertCircuitOwnershipAsync(AutheliaFixture fixture, Uri web, CookieContainer alice, CookieContainer bob,
-        CancellationToken cancellation)
+    private static IHubProtocol CreateBlazorProtocol(out ServiceProvider services)
     {
-        var services = new ServiceCollection();
-        services.AddRazorComponents().AddInteractiveServerComponents();
-        using var provider = services.BuildServiceProvider();
-        var protocol = Assert.Single(provider.GetServices<IHubProtocol>(), p => p.Name == "blazorpack");
+        var collection = new ServiceCollection();
+        collection.AddRazorComponents().AddInteractiveServerComponents();
+        services = collection.BuildServiceProvider();
+        return Assert.Single(services.GetServices<IHubProtocol>(), p => p.Name == "blazorpack");
+    }
+
+    private static async Task AssertCircuitOwnershipAsync(AutheliaFixture fixture, IHubProtocol protocol, Uri web,
+        CookieContainer alice, CookieContainer bob, CancellationToken cancellation)
+    {
         using var aliceSocket = await OpenCircuitSocketAsync(fixture, protocol, web, alice, cancellation);
         var circuitId = await InvokeCircuitAsync<string>(aliceSocket, protocol, "StartCircuit",
             [web.AbsoluteUri, web.AbsoluteUri, "[]", ""], cancellation);
@@ -230,6 +240,126 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
 
         using var aliceReconnect = await OpenCircuitSocketAsync(fixture, protocol, web, alice, cancellation);
         Assert.True(await InvokeCircuitAsync<bool>(aliceReconnect, protocol, "ConnectCircuit", [circuitId], cancellation));
+    }
+
+    private static async Task AssertCircuitResumeOwnershipAsync(AutheliaFixture fixture, IHubProtocol protocol, Uri web,
+        CookieContainer alice, CookieContainer bob, CancellationToken cancellation)
+    {
+        string paused;
+        using (var aliceSocket = await OpenCircuitSocketAsync(fixture, protocol, web, alice, cancellation))
+        {
+            paused = await InvokeCircuitAsync<string>(aliceSocket, protocol, "StartCircuit",
+                [web.AbsoluteUri, web.AbsoluteUri, "[]", ""], cancellation);
+            // The pause request completes and asks to save state in either order, so don't wait on the completion.
+            await socketSend(aliceSocket, protocol, new InvocationMessage(Guid.NewGuid().ToString("N"), "PauseCircuit", []), cancellation);
+
+            // Decline the client-side copy so Blazor keeps the paused state on the server (an "ungraceful" pause).
+            var save = await WaitForInvocationAsync(aliceSocket, protocol, "JS.SavePersistedState", cancellation);
+            Assert.Equal(paused, save.Arguments[0]);
+            await socketSend(aliceSocket, protocol, CompletionMessage.WithResult(save.InvocationId!, false), cancellation);
+        }
+
+        await Task.Delay(TimeSpan.FromMilliseconds(500), cancellation);
+        object?[] resume = [paused, web.AbsoluteUri, web.AbsoluteUri, "[]", ""];
+        using (var bobSocket = await OpenCircuitSocketAsync(fixture, protocol, web, bob, cancellation))
+        {
+            Assert.Null(await InvokeCircuitAsync<string>(bobSocket, protocol, "ResumeCircuit", resume, cancellation));
+        }
+
+        // Bob's attempt must not have consumed the paused state: Alice can still resume it.
+        using var aliceResume = await OpenCircuitSocketAsync(fixture, protocol, web, alice, cancellation);
+        var resumed = await InvokeCircuitAsync<string>(aliceResume, protocol, "ResumeCircuit", resume, cancellation);
+        Assert.False(string.IsNullOrWhiteSpace(resumed));
+        Assert.NotEqual(paused, resumed);
+
+        using var bobSocket2 = await OpenCircuitSocketAsync(fixture, protocol, web, bob, cancellation);
+        Assert.False(await InvokeCircuitAsync<bool>(bobSocket2, protocol, "ConnectCircuit", [resumed], cancellation));
+        using var aliceReconnect = await OpenCircuitSocketAsync(fixture, protocol, web, alice, cancellation);
+        Assert.False(await InvokeCircuitAsync<bool>(aliceReconnect, protocol, "ConnectCircuit", [paused], cancellation));
+        Assert.True(await InvokeCircuitAsync<bool>(aliceReconnect, protocol, "ConnectCircuit", [resumed], cancellation));
+
+        static Task socketSend(ClientWebSocket socket, IHubProtocol protocol, HubMessage message, CancellationToken cancellation) =>
+            socket.SendAsync(protocol.GetMessageBytes(message), WebSocketMessageType.Binary, true, cancellation).AsTask();
+    }
+
+    private static async Task AssertSignOutRevokesSessionAsync(AutheliaFixture fixture, IHubProtocol protocol, Uri web,
+        HttpClient alice, CookieContainer aliceCookies, HttpClient otherAliceSession, CancellationToken cancellation)
+    {
+        // A second open tab shares the browser cookie and has its own live circuit.
+        using var otherTab = await OpenCircuitSocketAsync(fixture, protocol, web, aliceCookies, cancellation);
+        var circuitId = await InvokeCircuitAsync<string>(otherTab, protocol, "StartCircuit",
+            [web.AbsoluteUri, web.AbsoluteUri, "[]", ""], cancellation);
+        var stolen = new CookieContainer();
+        stolen.Add(web, Assert.Single(aliceCookies.GetCookies(web).Cast<Cookie>(), item => item.Name == "__Host-TaylorOs"));
+
+        var page = await alice.GetStringAsync(web, cancellation);
+        var token = System.Text.RegularExpressions.Regex.Match(page,
+            "<input[^>]*name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
+        Assert.False(string.IsNullOrEmpty(token));
+        using (var signOut = await alice.PostAsync(new Uri(web, "/auth/sign-out"),
+            new FormUrlEncodedContent([new("__RequestVerificationToken", WebUtility.HtmlDecode(token))]), cancellation))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, signOut.StatusCode);
+            Assert.Equal("/sign-in", new Uri(web, signOut.Headers.Location!).AbsolutePath);
+        }
+
+        await WaitForCloseAsync(otherTab, cancellation);
+
+        // Replaying the pre-sign-out cookie gets nothing: no dashboard, no hub, no reconnect.
+        using var replay = fixture.CreateClient(stolen);
+        using (var dashboard = await replay.GetAsync(web, cancellation))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, dashboard.StatusCode);
+        }
+
+        using (var negotiate = await replay.PostAsync(new Uri(web, "/_blazor/negotiate?negotiateVersion=1"), null, cancellation))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, negotiate.StatusCode);
+        }
+
+        await Assert.ThrowsAnyAsync<WebSocketException>(() => OpenCircuitSocketAsync(fixture, protocol, web, stolen, cancellation));
+        using (var disconnect = await replay.PostAsync(new Uri(web, "/_blazor/disconnect"),
+            new FormUrlEncodedContent([new("circuitId", circuitId)]), cancellation))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, disconnect.StatusCode);
+        }
+
+        // Alice's separate sign-in session (another browser) is unaffected.
+        Assert.Equal(HttpStatusCode.OK, (await otherAliceSession.GetAsync(web, cancellation)).StatusCode);
+    }
+
+    private static async Task<InvocationMessage> WaitForInvocationAsync(
+        ClientWebSocket socket, IHubProtocol protocol, string target, CancellationToken cancellation)
+    {
+        var binder = new CircuitResultBinder(typeof(object));
+        while (true)
+        {
+            var frame = new ReadOnlySequence<byte>(await ReceiveMessageAsync(socket, cancellation));
+            while (protocol.TryParseMessage(ref frame, binder, out var message))
+            {
+                if (message is InvocationBindingFailureMessage failure)
+                    failure.BindingFailure.Throw();
+                if (message is InvocationMessage invocation && invocation.Target == target)
+                    return invocation;
+            }
+        }
+    }
+
+    private static async Task WaitForCloseAsync(ClientWebSocket socket, CancellationToken cancellation)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var buffer = new byte[4096];
+        try
+        {
+            while ((await socket.ReceiveAsync(buffer, timeout.Token)).MessageType != WebSocketMessageType.Close)
+            {
+            }
+        }
+        catch (WebSocketException)
+        {
+            // An aborted connection may end without a close frame.
+        }
     }
 
     private static async Task<ClientWebSocket> OpenCircuitSocketAsync(
@@ -270,7 +400,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
                 if (message is CompletionMessage completion && completion.InvocationId == id)
                 {
                     Assert.Null(completion.Error);
-                    return Assert.IsType<T>(completion.Result);
+                    return completion.Result is null ? default! : Assert.IsType<T>(completion.Result);
                 }
             }
         }
@@ -305,7 +435,21 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
             "JS.Error" => [typeof(string)],
             "JS.BeginInvokeJS" => [typeof(long), typeof(string), typeof(string), typeof(int), typeof(long), typeof(int)],
             "JS.RenderBatch" => [typeof(long), typeof(byte[])],
+            "JS.SavePersistedState" => [typeof(string), typeof(string), typeof(string)],
+            "JS.RequestPause" => [],
             _ => throw new InvalidOperationException($"Unexpected circuit message: {methodName}")
         };
+    }
+}
+
+/// <summary>The Authelia fixture relies on Linux trust (SSL_CERT_FILE) and Linux Docker; CI runs it on ubuntu-latest.</summary>
+public sealed class LinuxFactAttribute : FactAttribute
+{
+    public LinuxFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Skip = "Requires Linux with Docker; see src/os-web.Tests/README.md.";
+        }
     }
 }

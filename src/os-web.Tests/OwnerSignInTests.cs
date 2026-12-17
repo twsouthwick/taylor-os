@@ -1,9 +1,15 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Components.Server;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -112,6 +118,132 @@ public sealed class OwnerSignInTests
         Assert.Null(OwnerIdentity.GetOwnerId(new ClaimsPrincipal(new ClaimsIdentity([claim]))));
         Assert.Null(OwnerIdentity.GetOwnerId(new ClaimsPrincipal(new ClaimsIdentity([claim, claim], "Test"))));
         Assert.Equal(Guid.Parse(claim.Value), OwnerIdentity.GetOwnerId(new ClaimsPrincipal(new ClaimsIdentity([claim], "Test"))));
+    }
+
+    [Fact]
+    public async Task SignOutRemovesTheServerSessionAndAbortsItsConnectionsAndCircuits()
+    {
+        var clock = new ManualClock();
+        var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), clock);
+        var owner = Guid.NewGuid();
+        var sessionId = await sessions.StoreAsync(Ticket(owner));
+        var ticket = await sessions.RetrieveAsync(sessionId);
+        Assert.Equal(sessionId, OwnerSessions.GetSessionId(ticket!.Principal));
+        var tab = new FakeConnection("tab");
+        Assert.True(sessions.Connect(sessionId, tab));
+        sessions.RegisterCircuit("circuit", owner, sessionId, tab.ConnectionId);
+        Assert.True(sessions.OwnsCircuit("circuit", owner, sessionId));
+
+        var otherSession = await sessions.StoreAsync(Ticket(owner));
+        await sessions.RemoveAsync(sessionId);
+
+        Assert.True(tab.Aborted);
+        Assert.Null(await sessions.RetrieveAsync(sessionId));
+        Assert.False(sessions.IsActive(sessionId));
+        Assert.False(sessions.OwnsCircuit("circuit", owner, sessionId));
+        Assert.False(sessions.Connect(sessionId, new FakeConnection("late")));
+        Assert.True(sessions.IsActive(otherSession));
+
+        // Signing in as someone else over the same cookie session drops the previous owner's tabs.
+        var bobTab = new FakeConnection("bob-tab");
+        Assert.True(sessions.Connect(otherSession, bobTab));
+        sessions.RegisterCircuit("other", owner, otherSession, bobTab.ConnectionId);
+        await sessions.RenewAsync(otherSession, Ticket(Guid.NewGuid()));
+        Assert.True(bobTab.Aborted);
+        Assert.False(sessions.OwnsCircuit("other", owner, otherSession));
+        Assert.True(sessions.IsActive(otherSession));
+
+        clock.Advance(OidcSignIn.SessionLifetime);
+        Assert.False(sessions.IsActive(otherSession));
+    }
+
+    [Fact]
+    public async Task CircuitRegistryForgetsCircuitsBlazorCanNoLongerReconnectOrResume()
+    {
+        var clock = new ManualClock();
+        var options = new CircuitOptions
+        {
+            DisconnectedCircuitMaxRetained = 1,
+            PersistedCircuitInMemoryMaxRetained = 1,
+            DisconnectedCircuitRetentionPeriod = TimeSpan.FromMinutes(1),
+            PersistedCircuitInMemoryRetentionPeriod = TimeSpan.FromMinutes(9)
+        };
+        var sessions = new OwnerSessions(Options.Create(options), clock);
+        var owner = Guid.NewGuid();
+        var sessionId = await sessions.StoreAsync(Ticket(owner));
+        for (var i = 0; i < 3; i++)
+        {
+            sessions.RegisterCircuit($"circuit-{i}", owner, sessionId, $"connection-{i}");
+        }
+
+        // Live circuits are bounded by open connections, so they are never evicted.
+        Assert.Equal(3, sessions.CircuitCount);
+        for (var i = 0; i < 3; i++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            sessions.Disconnect(sessionId, $"connection-{i}", $"circuit-{i}");
+        }
+
+        Assert.Equal(2, sessions.CircuitCount);
+        Assert.False(sessions.OwnsCircuit("circuit-0", owner, sessionId));
+        Assert.True(sessions.OwnsCircuit("circuit-1", owner, sessionId));
+
+        // Reattaching keeps a reconnected circuit alive; the rest expire after both retention windows.
+        sessions.AttachCircuit("circuit-2", "connection-new");
+        clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.False(sessions.OwnsCircuit("circuit-1", owner, sessionId));
+        Assert.True(sessions.OwnsCircuit("circuit-2", owner, sessionId));
+        Assert.False(sessions.OwnsCircuit("circuit-2", Guid.NewGuid(), sessionId));
+        Assert.Equal(1, sessions.CircuitCount);
+    }
+
+    [Theory]
+    [InlineData("application/x-www-form-urlencoded", null)]
+    [InlineData("multipart/form-data; boundary=taylor", "--taylor\r\nContent-Disposition: form-data; name=\"circuitId\"\r\n\r\nunterminated")]
+    [InlineData("application/x-www-form-urlencoded", "other=1")]
+    [InlineData("application/x-www-form-urlencoded", "circuitId=a&circuitId=b")]
+    public async Task MalformedCircuitDisconnectFormsAreBadRequests(string contentType, string? body)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/_blazor/disconnect";
+        context.Request.ContentType = contentType;
+        // More fields than FormOptions.ValueCountLimit makes the form reader throw InvalidDataException.
+        body ??= string.Join('&', Enumerable.Range(0, 1100).Select(i => $"f{i}=1"));
+        context.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
+        var reachedBlazor = false;
+
+        await OwnerCircuitFilter.AuthorizeDisconnectAsync(context, _ =>
+        {
+            reachedBlazor = true;
+            return Task.CompletedTask;
+        });
+
+        Assert.False(reachedBlazor);
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+    }
+
+    private static AuthenticationTicket Ticket(Guid owner) => new(
+        new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, owner.ToString())], "Test")),
+        new AuthenticationProperties(), OidcSignIn.CookieScheme);
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 12, 17, 0, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan by) => _now += by;
+    }
+
+    private sealed class FakeConnection(string connectionId) : HubCallerContext
+    {
+        public bool Aborted { get; private set; }
+        public override string ConnectionId => connectionId;
+        public override string? UserIdentifier => null;
+        public override ClaimsPrincipal? User => null;
+        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
+        public override IFeatureCollection Features { get; } = new FeatureCollection();
+        public override CancellationToken ConnectionAborted => CancellationToken.None;
+        public override void Abort() => Aborted = true;
     }
 
     private static string WithRedactedOperationId(string response, string operationId) =>

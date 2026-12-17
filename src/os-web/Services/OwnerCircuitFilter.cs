@@ -1,40 +1,86 @@
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.Extensions.Caching.Memory;
 
 namespace TayOs.Services;
 
-internal sealed class OwnerCircuitFilter(IMemoryCache circuits) : IHubFilter
+internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
 {
-    private static readonly object ConnectionOwner = new();
+    private static readonly object ConnectionSession = new();
+    private static readonly object ConnectionCircuit = new();
 
-    public async ValueTask<object?> InvokeMethodAsync(
-        HubInvocationContext context, Func<HubInvocationContext, ValueTask<object?>> next)
+    public async Task OnConnectedAsync(HubLifetimeContext context, Func<HubLifetimeContext, Task> next)
     {
-        if (context.Context.User is not { } principal || OwnerIdentity.GetOwnerId(principal) is not Guid ownerId)
+        var connection = context.Context;
+        if (connection.User is not { } principal || OwnerIdentity.GetOwnerId(principal) is null
+            || OwnerSessions.GetSessionId(principal) is not { } sessionId || !sessions.Connect(sessionId, connection))
         {
             throw new HubException("A signed-in Taylor OS owner is required.");
         }
 
-        var connectionItems = context.Context.Items;
-        if (connectionItems.TryGetValue(ConnectionOwner, out var existingOwner) && !Equals(existingOwner, ownerId))
+        connection.Items[ConnectionSession] = sessionId;
+        await next(context);
+    }
+
+    public async Task OnDisconnectedAsync(
+        HubLifetimeContext context, Exception? exception, Func<HubLifetimeContext, Exception?, Task> next)
+    {
+        try
         {
-            context.Context.Abort();
-            throw new HubException("The circuit owner changed.");
+            await next(context, exception);
+        }
+        finally
+        {
+            var items = context.Context.Items;
+            if (items.TryGetValue(ConnectionSession, out var session) && session is string sessionId)
+            {
+                sessions.Disconnect(sessionId, context.Context.ConnectionId,
+                    items.TryGetValue(ConnectionCircuit, out var circuit) ? circuit as string : null);
+            }
+        }
+    }
+
+    public async ValueTask<object?> InvokeMethodAsync(
+        HubInvocationContext context, Func<HubInvocationContext, ValueTask<object?>> next)
+    {
+        var connection = context.Context;
+        if (connection.User is not { } principal || OwnerIdentity.GetOwnerId(principal) is not Guid ownerId
+            || OwnerSessions.GetSessionId(principal) is not { } sessionId
+            || !connection.Items.TryGetValue(ConnectionSession, out var boundSession) || !Equals(boundSession, sessionId)
+            || !sessions.IsActive(sessionId))
+        {
+            // Signed out, expired, or a different session than the one that opened this connection.
+            connection.Abort();
+            throw new HubException("The Taylor OS session has ended.");
         }
 
-        connectionItems[ConnectionOwner] = ownerId;
         var method = context.HubMethodName;
-        if (method is "ConnectCircuit" or "ResumeCircuit"
-            && (context.HubMethodArguments.FirstOrDefault() is not string circuitId || !Owns(circuits, ownerId, circuitId)))
+        string? requestedCircuit = null;
+        if (method is "ConnectCircuit" or "ResumeCircuit")
         {
-            // Match Blazor's normal response for missing circuits without revealing whether the ID exists.
-            return method == "ConnectCircuit" ? false : null;
+            requestedCircuit = context.HubMethodArguments.FirstOrDefault() as string;
+            if (requestedCircuit is null || !sessions.OwnsCircuit(requestedCircuit, ownerId, sessionId))
+            {
+                // Match Blazor's normal response for missing circuits without revealing whether the ID exists.
+                return method == "ConnectCircuit" ? false : null;
+            }
         }
 
         var result = await next(context);
-        if (method is "StartCircuit" or "ResumeCircuit" && result is string { Length: > 0 } newCircuitId)
+        switch (method)
         {
-            circuits.Set((typeof(OwnerCircuitFilter), newCircuitId), ownerId, OidcSignIn.SessionLifetime);
+            case "StartCircuit" or "ResumeCircuit" when result is string { Length: > 0 } newCircuit:
+                if (requestedCircuit is not null)
+                {
+                    // Resuming consumes the paused circuit; only the replacement ID stays valid.
+                    sessions.RemoveCircuit(requestedCircuit);
+                }
+
+                sessions.RegisterCircuit(newCircuit, ownerId, sessionId, connection.ConnectionId);
+                connection.Items[ConnectionCircuit] = newCircuit;
+                break;
+            case "ConnectCircuit" when result is true:
+                sessions.AttachCircuit(requestedCircuit!, connection.ConnectionId);
+                connection.Items[ConnectionCircuit] = requestedCircuit;
+                break;
         }
 
         return result;
@@ -45,10 +91,28 @@ internal sealed class OwnerCircuitFilter(IMemoryCache circuits) : IHubFilter
         if (string.Equals(context.Request.Path.Value?.TrimEnd('/'), "/_blazor/disconnect", StringComparison.OrdinalIgnoreCase)
             && HttpMethods.IsPost(context.Request.Method) && context.Request.HasFormContentType)
         {
-            var form = await context.Request.ReadFormAsync(context.RequestAborted);
-            var circuits = context.RequestServices.GetRequiredService<IMemoryCache>();
+            IFormCollection form;
+            try
+            {
+                form = await context.Request.ReadFormAsync(context.RequestAborted);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Same as Blazor's own disconnect handler: an unreadable form is a bad request.
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+
+            if (!form.TryGetValue("circuitId", out var id) || id.Count != 1 || string.IsNullOrEmpty(id[0]))
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+
+            var sessions = context.RequestServices.GetRequiredService<OwnerSessions>();
             if (OwnerIdentity.GetOwnerId(context.User) is not Guid ownerId
-                || !form.TryGetValue("circuitId", out var id) || id.Count != 1 || !Owns(circuits, ownerId, id.ToString()))
+                || OwnerSessions.GetSessionId(context.User) is not { } sessionId
+                || !sessions.OwnsCircuit(id[0]!, ownerId, sessionId))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
@@ -57,7 +121,4 @@ internal sealed class OwnerCircuitFilter(IMemoryCache circuits) : IHubFilter
 
         await next(context);
     }
-
-    private static bool Owns(IMemoryCache circuits, Guid ownerId, string circuitId) =>
-        circuits.TryGetValue((typeof(OwnerCircuitFilter), circuitId), out Guid registeredOwner) && registeredOwner == ownerId;
 }

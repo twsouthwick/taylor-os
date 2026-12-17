@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
@@ -30,6 +31,10 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             Environment.GetEnvironmentVariable("TAYOS_OIDC_CLIENT_SECRET"));
         builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton<AppUserStore>();
+        builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<OwnerSessions>();
+        builder.Services.AddOptions<CookieAuthenticationOptions>(CookieScheme)
+            .Configure<OwnerSessions>((options, sessions) => options.SessionStore = sessions);
 
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy
             .RequireAuthenticatedUser()
@@ -61,6 +66,7 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             {
                 if (!settings.Enabled || context.Principal is not { } principal
                     || OwnerIdentity.GetOwnerId(principal) is null
+                    || OwnerSessions.GetSessionId(principal) is null
                     || principal.FindFirst(OwnerIdentity.ClaimType)?.Issuer != settings.Issuer)
                 {
                     context.RejectPrincipal();
@@ -94,6 +100,7 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
                 return Results.BadRequest();
             }
 
+            // Removing the server-side session also aborts the owner's open circuits in other tabs.
             return Results.SignOut(new AuthenticationProperties { RedirectUri = "/sign-in" }, [CookieScheme]);
         }).RequireAuthorization(OwnerIdentity.Policy);
     }
