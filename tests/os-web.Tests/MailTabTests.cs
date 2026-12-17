@@ -71,12 +71,12 @@ public sealed class MailTabTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task InboxGroupsFiltersAndMarkHandledChangeOnlyTaylorOsState()
     {
-        await using var test = await InboxSyncTests.InboxTest.CreateAsync(postgres, startWorker: false);
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias,
-            InboxSyncTests.Message("a", "Contract to sign"),
-            InboxSyncTests.Message("b", "Weekly newsletter", isRead: true),
-            InboxSyncTests.Message("c", "Lunch photos"));
+            InboxDatabaseTest.Message("a", "Contract to sign"),
+            InboxDatabaseTest.Message("b", "Weekly newsletter", isRead: true),
+            InboxDatabaseTest.Message("c", "Lunch photos"));
         await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.TakeAction, MailSuggestion.Keep),
             ("b", MailCategory.None, MailSuggestion.Archive));
 
@@ -121,9 +121,9 @@ public sealed class MailTabTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task AFailedInboxReadIsRetriedOnTheNextPollEvenIfNoJobChanged()
     {
-        await using var test = await InboxSyncTests.InboxTest.CreateAsync(postgres, startWorker: false);
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
-        await test.SeedAsync(test.OwnerId, alias, InboxSyncTests.Message("a", "Contract to sign"));
+        await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("a", "Contract to sign"));
 
         var scoped = test.Services.GetRequiredService<OwnerScopedDbContextFactory>();
         await using var context = new BunitContext();

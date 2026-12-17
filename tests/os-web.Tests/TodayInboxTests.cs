@@ -22,14 +22,14 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task TodayShowsOwnedNeedsYouAndJobsAndHandlesMailLocally()
     {
-        await using var test = await InboxSyncTests.InboxTest.CreateAsync(postgres, startWorker: false);
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "alice-gmail");
         var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Graph, "alice-outlook");
         var (other, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountSettings.Google, "bob-gmail");
-        await test.SeedAsync(test.OwnerId, gmail, InboxSyncTests.Message("shared", "Gmail needs a reply"),
-            InboxSyncTests.Message("unclassified", "Unclassified mail"));
-        await test.SeedAsync(test.OwnerId, outlook, InboxSyncTests.Message("shared", "Outlook needs action"));
-        await test.SeedAsync(test.OtherOwnerId, other, InboxSyncTests.Message("shared", "Other owner's mail"));
+        await test.SeedAsync(test.OwnerId, gmail, InboxDatabaseTest.Message("shared", "Gmail needs a reply"),
+            InboxDatabaseTest.Message("unclassified", "Unclassified mail"));
+        await test.SeedAsync(test.OwnerId, outlook, InboxDatabaseTest.Message("shared", "Outlook needs action"));
+        await test.SeedAsync(test.OtherOwnerId, other, InboxDatabaseTest.Message("shared", "Other owner's mail"));
         await test.ClassifyAsync(test.OwnerId, gmail, ("shared", MailCategory.Reply, MailSuggestion.Keep));
         await test.ClassifyAsync(test.OwnerId, outlook, ("shared", MailCategory.TakeAction, MailSuggestion.Keep));
         await test.ClassifyAsync(test.OtherOwnerId, other, ("shared", MailCategory.Reply, MailSuggestion.Keep));

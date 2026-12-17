@@ -1,0 +1,133 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Tests.Infrastructure;
+
+/// <summary>
+/// A migrated PostgreSQL database with two synthetic owners, the real Inbox and connected-account stores and the
+/// durable orchestrator, for dashboard tests that render saved Inbox state. No job worker runs.
+/// </summary>
+internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncDisposable
+{
+    private static readonly DateTimeOffset Received = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+    internal const string GoogleClientId = "synthetic-client.apps.googleusercontent.com";
+
+    public ServiceProvider Services { get; private set; } = null!;
+    public Guid OwnerId { get; private set; }
+    public Guid OtherOwnerId { get; private set; }
+    public FakeEmailProvider Provider { get; } = new();
+    public FaultInterceptor Faults { get; } = new();
+    private IDbContextFactory<TayOsDbContext>? _factory;
+    public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
+    public InboxStore Inbox => Services.GetRequiredService<InboxStore>();
+    public IAgentOrchestratorService Orchestrator => Services.GetRequiredService<IAgentOrchestratorService>();
+
+    public static InboxMessage Message(string id, string subject, bool isRead = false) =>
+        new(id, $"Sender {id} <{id}@example.test>", subject, Received.AddMinutes(id[0]), isRead, $"Preview of {subject}");
+
+    public static async Task<InboxDatabaseTest> CreateAsync(PostgresFixture postgres)
+    {
+        var test = new InboxDatabaseTest(await postgres.CreateAppMigratedAsync());
+        try
+        {
+            var users = new AppUserStore(test.Factory, TimeProvider.System);
+            test.OwnerId = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+            test.OtherOwnerId = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+            test.Services = test.BuildServices();
+            return test;
+        }
+        catch
+        {
+            await test.DisposeAsync();
+            throw;
+        }
+    }
+
+    private ServiceProvider BuildServices()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.Configure<JobRunnerOptions>(_ => { });
+        services.AddSingleton(Factory);
+        services.AddSingleton<OwnerScopedDbContextFactory>();
+        services.AddSingleton<JobSignals>();
+        services.AddSingleton<PostgresJobQueue>();
+        services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
+        services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+        services.AddSingleton<ProtectedCache>();
+        services.AddSingleton<ConnectedAccountStore>();
+        services.AddSingleton<InboxStore>();
+        // Jobs can be queued for display; no worker runs them.
+        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
+        return services.BuildServiceProvider(validateScopes: true);
+    }
+
+    public async Task<(string Alias, EmailMailbox Mailbox)> ConnectAsync(Guid ownerId, string provider, string subject)
+    {
+        var store = Services.GetRequiredService<ConnectedAccountStore>();
+        Assert.Equal("connected", await store.SaveAsync(ownerId, provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
+            new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default));
+        var account = (await store.ListAsync(ownerId, default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
+        return (account.Id, Provider.Seed(ownerId, subject, $"{subject}@example.test"));
+    }
+
+    /// <summary>Runs <paramref name="write"/> under a running synthetic job's lease and the connection's current grant.</summary>
+    public async Task<T> WithSyntheticLeaseAsync<T>(Guid ownerId, string alias, Func<InboxWriteFence, Task<T>> write)
+    {
+        var id = Guid.NewGuid();
+        var token = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        await using var db = Factory.CreateDbContext();
+        db.SetOwner(ownerId);
+        db.Jobs.Add(new Job
+        {
+            OwnerId = ownerId, Id = id, ExecutionId = id, Kind = JobKind.SyncInbox, ConnectionAlias = alias,
+            Lane = $"fixture:{id:N}", IdempotencyKey = $"fixture:{id:N}", Payload = "{}",
+            CreatedAt = now, UpdatedAt = now, AvailableAt = now, Status = WorkItemStatus.Running,
+            LeaseToken = token, LeaseUntil = now.AddMinutes(2)
+        });
+        await db.SaveChangesAsync();
+        try
+        {
+            var grant = await Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(ownerId, alias, default);
+            return await write(new InboxWriteFence(grant!.Revision, new JobLease(ownerId, id, token)));
+        }
+        finally
+        {
+            await db.Jobs.Where(job => job.Id == id).ExecuteDeleteAsync();
+        }
+    }
+
+    public async Task SeedAsync(Guid ownerId, string alias, params InboxMessage[] messages)
+    {
+        var batch = new InboxSyncBatch(messages, [], true, "cursor", false);
+        var result = await WithSyntheticLeaseAsync(ownerId, alias, fence => Inbox.ApplyAsync(ownerId, alias, batch, fence, default));
+        Assert.Equal(InboxWriteResult.Saved, result.Result);
+    }
+
+    public async Task ClassifyAsync(Guid ownerId, string alias, params (string Id, MailCategory Category, MailSuggestion Suggestion)[] results)
+    {
+        var read = await Inbox.ReadMessagesAsync(ownerId, alias, 50, default);
+        await Inbox.SaveAsync(ownerId, alias, results.Select(result =>
+        {
+            var message = read.Single(m => m.Id.EndsWith(":" + result.Id, StringComparison.Ordinal));
+            return new MailClassification(message.Id, message.Subject, result.Category, "Reason.", result.Suggestion);
+        }).ToList(), default);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Services is not null)
+        {
+            await Services.DisposeAsync();
+        }
+        await database.DisposeAsync();
+    }
+}

@@ -36,17 +36,43 @@ internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts
         var stored = await db.MessageEmbeddings.AsNoTracking()
             .Where(e => e.MailboxAlias == alias && ids.Contains(e.ProviderMessageId))
             .ToDictionaryAsync(e => e.ProviderMessageId, ct);
-        var pending = page.Where(m => !stored.TryGetValue(m.ProviderMessageId, out var old)
-                || old.ContentVersion != m.ContentVersion || old.Model != model
-                || dimensions is null || old.Dimensions != dimensions)
+        var pending = page.Where(m => NeedsEmbedding(stored.GetValueOrDefault(m.ProviderMessageId), m.ContentVersion, model, dimensions))
             .Select(m => new EmbeddingMessage(m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject, m.Preview,
                 InboxStore.ReadPreview(cache, ownerId, alias, m.ProviderMessageId, m.Preview))).ToArray();
         return new EmbeddingPage(page[^1].ProviderMessageId, pending);
     }
 
+    /// <summary>
+    /// A message is embedded again when its content, the model or the configured dimensions changed. Without configured
+    /// dimensions the provider may change its default size, so every message is refreshed.
+    /// </summary>
+    internal static bool NeedsEmbedding(MessageEmbedding? stored, int contentVersion, string model, int? dimensions) =>
+        stored is null || stored.ContentVersion != contentVersion || stored.Model != model
+        || dimensions is null || stored.Dimensions != dimensions;
+
+    /// <summary>Rejects a generator result before any row is written, so an invalid page never commits partially.</summary>
+    internal static float[][] ValidateVectors(int pendingCount, IReadOnlyList<ReadOnlyMemory<float>> vectors, int? dimensions)
+    {
+        if (vectors.Count != pendingCount)
+        {
+            throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
+        }
+        return vectors.Select(vector =>
+        {
+            var values = vector.ToArray();
+            if (values.Length is < 1 or > 2000 || values.Any(v => !float.IsFinite(v))
+                || (dimensions is int expected && values.Length != expected))
+            {
+                throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
+            }
+            return values;
+        }).ToArray();
+    }
+
     public async Task<int> SavePageAsync(JobLease lease, string alias, string model, int? dimensions,
         IReadOnlyList<EmbeddingMessage> pending, IReadOnlyList<ReadOnlyMemory<float>> vectors, CancellationToken ct)
     {
+        var validated = ValidateVectors(pending.Count, vectors, dimensions);
         var count = 0;
         await using var db = await contexts.CreateDbContextAsync(lease.OwnerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -65,12 +91,7 @@ internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts
             {
                 continue;
             }
-            var values = vectors[i].ToArray();
-            if (values.Length is < 1 or > 2000 || values.Any(v => !float.IsFinite(v))
-                || (dimensions is int expected && values.Length != expected))
-            {
-                throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
-            }
+            var values = validated[i];
             var record = await db.MessageEmbeddings.SingleOrDefaultAsync(e =>
                 e.MailboxAlias == alias && e.ProviderMessageId == message.ProviderMessageId, ct);
             if (record is null)
