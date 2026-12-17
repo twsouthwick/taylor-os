@@ -1,12 +1,11 @@
 @using TayOs.Models
-@using TayOs.Data
 @using TayOs.Services
 @using Microsoft.AspNetCore.Components.Authorization
 @inherits PaneComponent
 @inject IAgentOrchestratorService Orchestrator
-@inject MailboxToolsFactory MailboxFactory
-@inject IMailboxSelectionStore SelectionStore
-@inject IInboxStore Inbox
+@inject IMailboxSelection SelectionStore
+@inject IMailPaneInbox Inbox
+@inject IPaneFailures Failures
 @inject TimeProvider Time
 @inject ILogger<MailTab> Logger
 
@@ -36,8 +35,8 @@
             {
                 <li @key="mailbox.Alias" class="detail-card inbox-mailbox">
                     <strong>@mailbox.DisplayName</strong>
-                    <span>@ConnectedAccountSettings.Label(mailbox.Provider) · @Freshness(mailbox)</span>
-                    @if (mailbox.Status is TayOs.Data.InboxSyncStatus.Failed or TayOs.Data.InboxSyncStatus.Reconnect or TayOs.Data.InboxSyncStatus.Cancelled)
+                    <span>@mailbox.ProviderLabel · @Freshness(mailbox)</span>
+                    @if (mailbox.SyncFailed)
                     {
                         <span class="sync-error">@mailbox.LastError
                             @(mailbox.LastSuccessAtUtc is null ? "" : " Showing the last successful sync.")</span>
@@ -196,17 +195,17 @@
         .Where(item => item.Kind == JobKind.BuildCleanupPreview && item.ConnectionAlias == SelectedAlias)
         .OrderByDescending(item => item.UpdatedAt)
         .FirstOrDefault() is { Status: WorkItemStatus.Completed, FailedSteps: 0 } preview ? preview : null;
-    private static readonly (InboxGroup Group, string Title)[] Groups =
+    private static readonly (PaneInboxGroup Group, string Title)[] Groups =
     [
-        (InboxGroup.NeedsYou, "Needs you"),
-        (InboxGroup.SuggestedCleanup, "Suggested cleanup"),
-        (InboxGroup.LeftAlone, "Left alone")
+        (PaneInboxGroup.NeedsYou, "Needs you"),
+        (PaneInboxGroup.SuggestedCleanup, "Suggested cleanup"),
+        (PaneInboxGroup.LeftAlone, "Left alone")
     ];
     private static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
-    private InboxOverview _overview = InboxOverview.Empty;
+    private PaneInboxOverview _overview = PaneInboxOverview.Empty;
     private bool _inboxUnavailable;
     private bool _inboxLoadFailed;
-    private readonly Dictionary<InboxGroup, int> _groupLimits = [];
+    private readonly Dictionary<PaneInboxGroup, int> _groupLimits = [];
     private bool _inboxLoaded;
     private string? _inboxMessage;
     private string _search = "";
@@ -221,7 +220,7 @@
     private string StatusMessage { get; set; } = string.Empty;
     private string? _jobMessage;
     private bool _submitting;
-    private MailboxTools? _mailbox;
+    private MailboxSelection? _mailbox;
     private Guid? _ownerId;
     // Changes whenever the selected mailbox changes, so a slow action can't report into a newer selection.
     private int _selectionVersion;
@@ -240,12 +239,8 @@
         // Restore whichever mailbox the user previously selected (persisted across restarts)
         // instead of defaulting silently; this still requires an explicit selection to have
         // happened at least once.
-        var selection = SelectionStore.Load(ownerId);
-        SelectedAlias = string.IsNullOrWhiteSpace(selection.SelectedAlias) ? "Not selected" : selection.SelectedAlias;
-        if (!string.IsNullOrWhiteSpace(selection.SelectedAlias))
-        {
-            _mailbox = MailboxFactory.Create(ownerId, selection.SelectedAlias);
-        }
+        _mailbox = SelectionStore.Load(ownerId);
+        SelectedAlias = _mailbox?.Alias ?? "Not selected";
 
         RefreshMailboxStatus();
         await LoadInboxAsync();
@@ -273,12 +268,12 @@
         }
         try
         {
-            _overview = await Inbox.GetOverviewAsync(ownerId, new InboxQuery(_mailboxFilter, _search, _unreadOnly, _sort switch
+            _overview = await Inbox.GetOverviewAsync(ownerId, new PaneInboxQuery(_mailboxFilter, _search, _unreadOnly, _sort switch
             {
-                "oldest" => InboxSort.Oldest,
-                "sender" => InboxSort.Sender,
-                "subject" => InboxSort.Subject,
-                _ => InboxSort.Newest
+                "oldest" => PaneInboxSort.Oldest,
+                "sender" => PaneInboxSort.Sender,
+                "subject" => PaneInboxSort.Subject,
+                _ => PaneInboxSort.Newest
             }, _groupLimits), CancellationToken.None);
             if (_inboxLoadFailed)
             {
@@ -287,7 +282,7 @@
             _inboxUnavailable = false;
             _inboxLoadFailed = false;
         }
-        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (Failures.IsTransient(exception))
         {
             // Keep showing what was last loaded.
             Logger.LogWarning(exception, "Could not load saved Inbox data.");
@@ -304,17 +299,17 @@
         return LoadInboxAsync();
     }
 
-    private Task ShowOlderAsync(InboxGroup group)
+    private Task ShowOlderAsync(PaneInboxGroup group)
     {
-        _groupLimits[group] = _overview.Group(group).Messages.Count + InboxQuery.PageSize;
+        _groupLimits[group] = _overview.Group(group).Messages.Count + Inbox.PageSize;
         return LoadInboxAsync();
     }
 
-    private string Freshness(InboxMailboxView mailbox)
+    private string Freshness(PaneInboxMailbox mailbox)
     {
         if (mailbox.LastSuccessAtUtc is not { } synced)
         {
-            return mailbox.Status == TayOs.Data.InboxSyncStatus.NeverSynced ? "Not synced yet" : "No successful sync yet";
+            return mailbox.NeverSynced ? "Not synced yet" : "No successful sync yet";
         }
         var age = Time.GetUtcNow() - synced;
         var text = age < TimeSpan.FromMinutes(1) ? "just now"
@@ -327,7 +322,7 @@
     private bool IsActive(string alias, JobKind kind) => WorkItems.Any(item => item.Kind == kind
         && item.ConnectionAlias == alias && !item.IsTerminal);
 
-    private async Task QueueInboxJobAsync(InboxMailboxView mailbox, JobKind kind)
+    private async Task QueueInboxJobAsync(PaneInboxMailbox mailbox, JobKind kind)
     {
         if (!_syncing.Add(mailbox.Alias))
         {
@@ -340,7 +335,7 @@
                 $"{(kind == JobKind.SyncInbox ? "Sync" : "Classify")} {mailbox.DisplayName}", Kind: kind, ConnectionAlias: mailbox.Alias));
             _inboxMessage = $"{job.Title}: {job.StatusLabel}.";
         }
-        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (Failures.IsTransient(exception))
         {
             Logger.LogWarning(exception, "Database unavailable while queueing Inbox job {Kind}.", kind);
             _inboxMessage = "The job could not be confirmed. Check Workstreams before trying again.";
@@ -356,7 +351,7 @@
         }
     }
 
-    private async Task SetHandledAsync(InboxMessageView message, bool handled)
+    private async Task SetHandledAsync(PaneInboxMessage message, bool handled)
     {
         try
         {
@@ -365,7 +360,7 @@
                 ? handled ? "Marked handled in Taylor OS. Your mailbox was not changed." : "Moved back. Your mailbox was not changed."
                 : "That message is no longer in the saved Inbox.";
         }
-        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (Failures.IsTransient(exception))
         {
             Logger.LogWarning(exception, "Could not save handled state.");
             _inboxMessage = "The change could not be saved. Try again.";
@@ -375,7 +370,7 @@
 
     private void RefreshMailboxStatus()
     {
-        StatusMessage = _mailbox is null ? "Choose a mailbox to continue." : _mailbox.MailboxStatus();
+        StatusMessage = _mailbox?.Status ?? "Choose a mailbox to continue.";
     }
 
     private async Task SelectMailboxAsync(string alias)
@@ -384,9 +379,8 @@
 
         // Mailbox selection is always explicit: the user must choose the provider before any
         // Graph-backed action runs, matching the JS extension's explicit-selection safety model.
-        SelectionStore.Save(ownerId, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = Time.GetUtcNow() });
-        SelectedAlias = alias;
-        _mailbox = MailboxFactory.Create(ownerId, alias);
+        _mailbox = SelectionStore.Select(ownerId, alias, Time.GetUtcNow());
+        SelectedAlias = _mailbox.Alias;
         _selectionVersion++;
         _jobMessage = null;
         RefreshMailboxStatus();
@@ -410,7 +404,7 @@
                 Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias, PreviewJobId: previewId));
             message = $"{job.Title}: {job.StatusLabel}. See Workstreams for details.";
         }
-        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (Failures.IsTransient(exception))
         {
             Logger.LogWarning(exception, "Database unavailable while queueing dashboard job {Kind}.", kind);
             message = "Job submission could not be confirmed. Check Workstreams before trying again.";

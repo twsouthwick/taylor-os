@@ -10,8 +10,6 @@ internal sealed class NewsRefreshJobHandler(
     PublicHttpFetcher fetcher,
     ILogger<NewsRefreshJobHandler> logger) : IJobHandler<NewsRefreshPayload>
 {
-    internal const string Source = "news";
-    internal const string Title = "Refresh news feeds";
     internal const int RetainedArticlesPerOwner = NewsRefreshStore.RetainedArticlesPerOwner;
 
     public async Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobExecution execution, CancellationToken ct)

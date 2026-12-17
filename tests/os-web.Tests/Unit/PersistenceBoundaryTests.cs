@@ -40,6 +40,7 @@ public sealed class PersistenceBoundaryTests
             return true;
         });
         context.Services.AddSingleton(store);
+        context.Services.AddSingleton(Substitute.For<IPaneFailures>());
         context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
 

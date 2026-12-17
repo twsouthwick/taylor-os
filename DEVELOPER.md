@@ -9,16 +9,28 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/os-web` | The Blazor Server dashboard (`TayOs.dll`). |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core, not the dashboard or AppHost. |
+| `src/TayOs.Panes` | Shared Blazor pane composition and fakeable pane inputs. References Core only; the web host registers concrete panes and supplies production inputs. |
 | `src/TayOs.AppHost` | Aspire AppHost. Composes the web app, PostgreSQL and the Redis cache for local development. |
 | `tests/os-web.Tests` | Dashboard, job handler and sign-in tests. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
+| `tests/TayOs.Panes.Tests` | Database-free composition and rendering tests using synthetic pane descriptors and inputs. |
 | `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`. |
 | `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
 | `.github/workflows` | CI for .NET, the extension and the container image. |
+
+## Dashboard panes
+
+The host registers panes in display order in `PaneViewExtensions`. `TayOs.Panes` supplies `AddPaneView<TPane>()`,
+the shared render context and pane input interfaces. The host adapts its stores and account settings to those
+interfaces and panes use Core's `IAgentOrchestratorService` to queue jobs. Keep owner IDs explicit in every operation.
+
+The shared library has no Razor assets. The host still serves `TayOs.styles.css` (including the shell and concrete
+pane styles), the Today module at `./today.js`, and `theme.js` and `themes.css` at their existing URLs. The EF
+model check still uses `TayOs.Data` for both its project and startup project.
 
 ## Dashboard themes
 

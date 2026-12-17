@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace TayOs.Components.Panes;
 
-internal interface IPaneView
+public interface IPaneView
 {
     string Id { get; }
     string Title { get; }

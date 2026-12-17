@@ -6,12 +6,6 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace TayOs.Services.News;
 
-internal sealed class FeedInputException(string message, bool transient = false, int? status = null) : Exception(message)
-{
-    public bool IsTransient { get; } = transient;
-    public int? Status { get; } = status;
-}
-
 internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
     FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false);
 
@@ -301,7 +295,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
         public void Dispose() => RobotsLock.Dispose();
     }
 
-    internal static async Task<byte[]> ReadBoundedAsync(Stream stream, string tooLarge, CancellationToken ct)
+    internal static async Task<byte[]> ReadBoundedAsync(Stream stream, string tooLarge, CancellationToken ct, int maxBytes = MaxBytes)
     {
         using var result = new MemoryStream();
         var buffer = ArrayPool<byte>.Shared.Rent(8192);
@@ -309,9 +303,9 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeSpan? minimumSpac
         {
             int count;
             while ((count = await stream.ReadAsync(buffer.AsMemory(0,
-                Math.Min(buffer.Length, MaxBytes + 1 - (int)result.Length)), ct)) != 0)
+                Math.Min(buffer.Length, maxBytes + 1 - (int)result.Length)), ct)) != 0)
             {
-                if (result.Length + count > MaxBytes)
+                if (result.Length + count > maxBytes)
                 {
                     throw new FeedInputException(tooLarge);
                 }
