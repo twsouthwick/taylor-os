@@ -10,14 +10,14 @@ The test project references the AppHost, so install the matching
 Run the database-free tests without credentials or a local database:
 
 ```powershell
-dotnet test src/os-web.Tests/os-web.Tests.csproj --filter 'Category!=Integration'
+dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Category!=Integration'
 ```
 
 For the full suite, set `TAYOS_TEST_POSTGRES` to a disposable loopback PostgreSQL 18
 connection string with permission to create databases, then run:
 
 ```powershell
-dotnet test src/os-web.Tests/os-web.Tests.csproj
+dotnet test tests/os-web.Tests/os-web.Tests.csproj
 ```
 
 Each test creates a uniquely named `tayos_test_*` database and drops only that database when
@@ -81,7 +81,7 @@ Run on Linux (or inside WSL with Docker available there) with the .NET SDK selec
 `global.json`:
 
 ```bash
-dotnet test src/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~AutheliaSignInTests
+dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~AutheliaSignInTests
 ```
 
 Aspire starts its own disposable PostgreSQL and pinned Authelia container for this test.

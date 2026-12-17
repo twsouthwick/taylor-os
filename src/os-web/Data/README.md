@@ -380,6 +380,6 @@ cannot read the protected format.
   the provider mailbox. Deletion covers the live database; deployment-managed backups follow their
   own retention policy.
 
-The [persistence integration tests](../../os-web.Tests/README.md) exercise fresh and legacy
+The [persistence integration tests](../../../tests/os-web.Tests/README.md) exercise fresh and legacy
 migrations, restart, cross-owner access, retention and deletion using synthetic data on
 disposable loopback PostgreSQL with pgvector.

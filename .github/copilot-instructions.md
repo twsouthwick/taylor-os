@@ -42,7 +42,7 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 
 If a pane owns dependencies, define `public static void RegisterServices(IServiceCollection services)` on its descriptor. Use `TryAddSingleton`, `TryAddScoped`, or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections that intentionally support distinct implementations. Leave shared services, persistence models, and AppHost resources outside the pane folders. See `MailPaneView` in `src/os-web/Components/Panes/Mail/MailPaneView.cs` for an example.
 
-Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`. For changes to pane registration, run `dotnet test src/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
+Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`. For changes to pane registration, run `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
 
 ## Key conventions
 - Use `WorkItemProgress` and the orchestrator layer for async work rather than embedding transient state directly in a Razor component.
