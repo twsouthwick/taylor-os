@@ -679,7 +679,7 @@ public sealed class InboxSyncTests
             var test = new InboxTest(await PostgresTestDatabase.CreateAppMigratedAsync()) { MaxAttempts = maxAttempts };
             try
             {
-                var users = new AppUserStore(test.Factory);
+                var users = new AppUserStore(test.Factory, TimeProvider.System);
                 test.OwnerId = await users.ResolveAsync("https://login.example.test", "alice", null, default);
                 test.OtherOwnerId = await users.ResolveAsync("https://login.example.test", "bob", null, default);
                 test.Services = test.BuildServices(embeddingGenerator ?? (embeddings ? test.Embeddings : null));

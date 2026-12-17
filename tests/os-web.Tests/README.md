@@ -75,6 +75,24 @@ Tests must not contact real providers or use real accounts.
   AppHost's Redis wiring against the real container; like the Authelia test it runs only on Linux
   with Docker.
 
+## Time and test doubles
+
+Production code reads the current time from an injected `TimeProvider` rather than
+`DateTimeOffset.UtcNow` or `DateTime.UtcNow`. (`PublicHttpFetcher` is the exception: it computes
+`Retry-After` backoff for a `MemoryCache` whose expiry uses the system clock.) The web app registers
+`TimeProvider.System`. In tests, pass a `FakeTimeProvider` (from
+`Microsoft.Extensions.TimeProvider.Testing`) and call `Advance` or `SetUtcNow` to cross expiry and retry
+boundaries exactly, for example the five-minute prepared-operation window or session lifetimes.
+Pass `TimeProvider.System` only when the test doesn't depend on time. Don't write hand-rolled `TimeProvider` subclasses.
+
+Use NSubstitute for narrow interaction doubles: an interface with one or two members where the test
+only needs to return a canned value, throw, or verify a call (for example
+`Substitute.For<IGitHubAuthorizationProvider>()` in `CopilotJobHandlerTests`). Keep or extend a
+hand-written fake under `Fakes/` when the double has behavior that several tests share, such as
+`FakeEmailProvider`'s owner-keyed mailboxes and scripted Inbox change log, `FakeAIAgent`'s scripted
+replies and cancellation, or `InMemoryDistributedCache`. Don't replace those behavioral fakes with
+substitutes configured inline.
+
 ## Authelia sign-in
 
 Run on Linux (or inside WSL with Docker available there) with the .NET SDK selected by

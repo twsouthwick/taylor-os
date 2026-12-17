@@ -40,7 +40,7 @@ public sealed class ConnectedAccountTests
     public async Task PreviewBoundToAnEarlierConnectionRevisionCannotBeConfirmed()
     {
         await using var test = await PreviewRace.CreateAsync();
-        var operations = new MailboxOperationService(test.Contexts);
+        var operations = new MailboxOperationService(test.Contexts, TimeProvider.System);
         var stale = PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1));
         var current = PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1));
 
@@ -63,7 +63,7 @@ public sealed class ConnectedAccountTests
     {
         await using var test = await PreviewRace.CreateAsync();
         var paused = new PauseInsertInterceptor();
-        var racing = new MailboxOperationService(new OwnerScopedDbContextFactory(test.Database.CreateContextFactory(paused)));
+        var racing = new MailboxOperationService(new OwnerScopedDbContextFactory(test.Database.CreateContextFactory(paused)), TimeProvider.System);
         var prepare = Task.Run(() => PreparedId(racing.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1)));
         await paused.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
@@ -75,7 +75,7 @@ public sealed class ConnectedAccountTests
         paused.Release.SetResult();
         var operationId = await prepare.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal("reconnected", await reconnect.WaitAsync(TimeSpan.FromSeconds(30)));
-        var operations = new MailboxOperationService(test.Contexts);
+        var operations = new MailboxOperationService(test.Contexts, TimeProvider.System);
         Assert.NotEqual("confirmed", await test.ConfirmAsync(operations, operationId));
         Assert.Equal("confirmed", await test.ConfirmAsync(operations,
             PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1))));
@@ -104,7 +104,7 @@ public sealed class ConnectedAccountTests
             try
             {
                 var factory = database.CreateContextFactory();
-                var owner = await new AppUserStore(factory).ResolveAsync("https://login.example.test", "alice", null, default);
+                var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
                 var contexts = new OwnerScopedDbContextFactory(factory);
                 var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), TimeProvider.System, new JobSignals());
                 var profile = new ProviderAccount("synthetic-subject", "synthetic@example.test");

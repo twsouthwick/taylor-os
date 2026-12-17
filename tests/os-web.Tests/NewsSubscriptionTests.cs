@@ -33,7 +33,7 @@ public sealed class NewsSubscriptionTests
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
         var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
-        var owners = new AppUserStore(factory);
+        var owners = new AppUserStore(factory, TimeProvider.System);
         var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
 
@@ -76,7 +76,7 @@ public sealed class NewsSubscriptionTests
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
         var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
-        var owner = await new AppUserStore(factory).ResolveAsync("https://login.example.test", "alice", null, default);
+        var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
 
         await using var context = new BunitContext();
         NewsRefreshTests.AddQueueServices(context.Services, factory);
@@ -114,7 +114,7 @@ public sealed class NewsSubscriptionTests
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
         var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
-        var owner = await new AppUserStore(factory).ResolveAsync("https://login.example.test", "alice", null, default);
+        var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
         Assert.True(await subscriptions.AddAsync(owner, Feed));
 
         // Two tabs open the same edit form, starting from the same version.
@@ -142,7 +142,7 @@ public sealed class NewsSubscriptionTests
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RssFixture) });
         var factory = database.CreateContextFactory();
         var subscriptions = new NewsSubscriptions(new OwnerScopedDbContextFactory(factory), fetcher);
-        var owners = new AppUserStore(factory);
+        var owners = new AppUserStore(factory, TimeProvider.System);
         var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
 

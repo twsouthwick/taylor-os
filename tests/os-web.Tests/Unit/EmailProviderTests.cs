@@ -13,7 +13,7 @@ public sealed class EmailProviderTests
     [Fact]
     public async Task ProviderAdapterPostsPkceAndAuthenticatesOnlyTheUserInfoRequest()
     {
-        var adapter = new OAuthEmailProvider();
+        var adapter = new OAuthEmailProvider(TimeProvider.System);
         const string tokenUrl = "https://provider.invalid/token";
         const string userInfoUrl = "https://provider.invalid/userinfo";
         const string callback = "https://accounts.example.test/auth/accounts/graph/callback";

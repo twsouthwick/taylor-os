@@ -4,7 +4,7 @@ using TayOs.Data;
 
 namespace TayOs.Services;
 
-internal sealed class AppUserStore(IDbContextFactory<TayOsDbContext> contextFactory)
+internal sealed class AppUserStore(IDbContextFactory<TayOsDbContext> contextFactory, TimeProvider time)
 {
     public async Task<Guid> ResolveAsync(string issuer, string subject, string? email, CancellationToken cancellationToken)
     {
@@ -21,7 +21,7 @@ internal sealed class AppUserStore(IDbContextFactory<TayOsDbContext> contextFact
         // Only a new identity creates an owner; mail aliases and email never participate in linking.
         var newId = Guid.NewGuid();
         db.SetOwner(newId);
-        db.Owners.Add(new OwnerRecord { Id = newId, CreatedAtUtc = DateTimeOffset.UtcNow });
+        db.Owners.Add(new OwnerRecord { Id = newId, CreatedAtUtc = time.GetUtcNow() });
         db.AppUsers.Add(new AppUser { OwnerId = newId, Issuer = issuer, Subject = subject, Email = email });
         try
         {

@@ -383,7 +383,7 @@
 
         // Mailbox selection is always explicit: the user must choose the provider before any
         // Graph-backed action runs, matching the JS extension's explicit-selection safety model.
-        SelectionStore.Save(ownerId, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
+        SelectionStore.Save(ownerId, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = Time.GetUtcNow() });
         SelectedAlias = alias;
         _mailbox = MailboxFactory.Create(ownerId, alias);
         _selectionVersion++;

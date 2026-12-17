@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Workstreams;
@@ -207,7 +208,7 @@ public sealed class NewsRefreshTests
         }));
         await using var services = JobServices(factory, fetcher, TimeSpan.FromMinutes(1)).BuildServiceProvider();
         var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
-        var clock = new TestClock();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var scheduler = new NewsRefreshScheduler(factory, orchestrator, Options.Create(new NewsRefreshOptions()), clock,
             NullLogger<NewsRefreshScheduler>.Instance);
         await Task.WhenAll(scheduler.EnqueueDueAsync(default), scheduler.EnqueueDueAsync(default));
@@ -241,7 +242,7 @@ public sealed class NewsRefreshTests
                 var expected = TimeSpan.FromMinutes(attempt);
                 Assert.InRange(stored.AvailableAt - stored.UpdatedAt, expected - TimeSpan.FromSeconds(1), expected + TimeSpan.FromSeconds(1));
 
-                clock.Now += TimeSpan.FromHours(1);
+                clock.Advance(TimeSpan.FromHours(1));
                 await scheduler.EnqueueDueAsync(default);
                 Assert.Single(await orchestrator.GetAllAsync(owner));
                 await db.Jobs.ExecuteUpdateAsync(setters => setters.SetProperty(job => job.AvailableAt, DateTimeOffset.UtcNow));
@@ -406,7 +407,7 @@ public sealed class NewsRefreshTests
     }
 
     private static Task<Guid> CreateOwnerAsync(IDbContextFactory<TayOsDbContext> factory, string name) =>
-        new AppUserStore(factory).ResolveAsync("https://login.example.test", name, null, default);
+        new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", name, null, default);
 
     private static async Task<Guid> SeedAsync(IDbContextFactory<TayOsDbContext> factory, Guid owner, string name, bool paused = false)
     {
@@ -448,10 +449,4 @@ public sealed class NewsRefreshTests
             """) { Headers = { LastModified = Modified } },
         Headers = { ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1\"") }
     };
-
-    private sealed class TestClock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
 }
