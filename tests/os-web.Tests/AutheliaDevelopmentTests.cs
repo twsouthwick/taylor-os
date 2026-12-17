@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
@@ -11,9 +12,10 @@ namespace TayOs.Tests;
 public sealed class AutheliaDevelopmentTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AppHostWiresLocalOidcAndOptionalConnectedAccountClients(bool configureClients)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AppHostWiresLocalOidcAndOptionalConnectedAccountClients(bool configureClients, bool overrideUser)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var passwordOverride = Guid.NewGuid().ToString("N");
@@ -22,6 +24,15 @@ public sealed class AutheliaDevelopmentTests
         const string microsoftClientId = "5fbae74a-af4a-4a65-a481-941aaf461bf8";
         const string googleClientId = "synthetic.apps.googleusercontent.com";
         var clientArgs = new List<string> { "--Authelia:Port=18443" };
+        if (overrideUser)
+        {
+            clientArgs.AddRange([
+                "--Authelia:Users:0:Username=alice",
+                "--Authelia:Users:0:DisplayName=Alice Fixture",
+                "--Authelia:Users:0:Email=alice@example.test"
+            ]);
+        }
+
         if (configureClients)
         {
             clientArgs.AddRange([
@@ -61,6 +72,15 @@ public sealed class AutheliaDevelopmentTests
         var password = Assert.IsType<ParameterResource>(Assert.Single(builder.Resources, r => r.Name == "authelia-password"));
         Assert.True(password.Secret);
         Assert.Equal(passwordOverride, await password.GetValueAsync(timeout.Token));
+
+        var configFiles = Assert.Single(authelia.Annotations.OfType<ContainerFileSystemCallbackAnnotation>(),
+            annotation => annotation.DestinationPath == "/config");
+        var files = await configFiles.Callback(new() { Services = app.Services, Model = authelia }, timeout.Token);
+        var usersFile = Assert.Single(files.OfType<ContainerFile>(), file => file.Name == "users.yml");
+        using var userDatabase = JsonDocument.Parse(Assert.IsType<string>(usersFile.Contents));
+        var user = Assert.Single(userDatabase.RootElement.GetProperty("users").EnumerateObject());
+        Assert.Equal(overrideUser ? "alice" : "developer", user.Name);
+        Assert.Equal(overrideUser ? "alice@example.test" : "developer@example.test", user.Value.GetProperty("email").GetString());
 
         var execution = app.Services.GetRequiredService<DistributedApplicationExecutionContext>();
         var authEnvironment = await GetEnvironmentAsync(authelia);

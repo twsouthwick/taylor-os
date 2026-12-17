@@ -27,8 +27,4 @@
     <ProjectReference Include="..\..\src\TayOs.AppHost\TayOs.AppHost.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <None Update="Authelia\configuration.yml" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-
 </Project>

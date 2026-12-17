@@ -36,10 +36,19 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         var cancellation = timeout.Token;
         using var fixture = new AutheliaFixture();
         var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(
-            [$"--TaylorOsTestOidc:FixtureDirectory={fixture.DirectoryPath}"], cancellation);
+            [
+                $"--TaylorOsTestOidc:FixtureDirectory={fixture.DirectoryPath}",
+                "--Authelia:Users:0:Username=alice",
+                "--Authelia:Users:0:DisplayName=Alice Fixture",
+                $"--Authelia:Users:0:Email={AutheliaFixture.SharedEmail}",
+                "--Authelia:Users:1:Username=bob",
+                "--Authelia:Users:1:DisplayName=Bob Fixture",
+                $"--Authelia:Users:1:Email={AutheliaFixture.SharedEmail}"
+            ], cancellation);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Parameters:test-oidc-client-secret"] = fixture.ClientSecret
+            ["Parameters:authelia-password"] = fixture.Password,
+            ["Parameters:authelia-client-secret"] = fixture.ClientSecret
         });
         Assert.Contains(builder.Resources, resource => resource.Name == "authelia");
         await using var app = await builder.BuildAsync(cancellation);

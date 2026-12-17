@@ -14,7 +14,7 @@ internal sealed class AutheliaFixture : IDisposable
     internal string ClientSecret { get; } = NewSecret();
     internal string Password { get; } = NewSecret();
     internal const string SharedEmail = "shared@example.test";
-    internal const string ClientId = "taylor-os-test";
+    internal const string ClientId = "taylor-os-local";
 
     public AutheliaFixture()
     {
@@ -38,23 +38,6 @@ internal sealed class AutheliaFixture : IDisposable
         Write("server.pem", server.ExportCertificatePem());
         Write("server-key.pem", serverKey.ExportPkcs8PrivateKeyPem());
         Write("signing-key.pem", SigningKey.ExportPkcs8PrivateKeyPem());
-        Write("client-digest", PasswordDigest(ClientSecret));
-        Write("session-secret", NewSecret());
-        Write("storage-key", NewSecret());
-        Write("oidc-hmac-secret", NewSecret());
-        Write("users.yml", $"""
-            users:
-              alice:
-                displayname: 'Alice Fixture'
-                password: '{PasswordDigest(Password)}'
-                email: '{SharedEmail}'
-              bob:
-                displayname: 'Bob Fixture'
-                password: '{PasswordDigest(Password)}'
-                email: '{SharedEmail}'
-            """);
-        File.Copy(Path.Combine(AppContext.BaseDirectory, "Authelia", "configuration.yml"),
-            Path.Combine(DirectoryPath, "configuration.yml"));
     }
 
     internal HttpClient CreateClient(CookieContainer cookies) => new(new HttpClientHandler
@@ -93,13 +76,4 @@ internal sealed class AutheliaFixture : IDisposable
     private void Write(string name, string content) => File.WriteAllText(Path.Combine(DirectoryPath, name), content);
 
     private static string NewSecret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-
-    private static string PasswordDigest(string password)
-    {
-        static string Encode(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '.');
-        const int rounds = 310_000;
-        var salt = RandomNumberGenerator.GetBytes(16);
-        var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, rounds, HashAlgorithmName.SHA512, 64);
-        return $"$pbkdf2-sha512${rounds}${Encode(salt)}${Encode(hash)}";
-    }
 }
