@@ -22,3 +22,12 @@ public interface INewsSubscriptionStore
         bool paused, CancellationToken ct = default);
     Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default);
 }
+
+public interface INewsCredentialSettings
+{
+    Task<List<NewsCredentialView>> ListAsync(Guid owner, CancellationToken ct);
+    Task<bool> SaveAsync(Guid owner, Guid? subscription, NewsCredentialUse use, string target,
+        NewsCredentialInput input, CancellationToken ct);
+    Task<bool> RevokeAsync(Guid owner, Guid subscription, NewsCredentialUse use, CancellationToken ct);
+    Task<bool> SetConsentAsync(Guid owner, Guid subscription, string origin, bool allow, CancellationToken ct);
+}

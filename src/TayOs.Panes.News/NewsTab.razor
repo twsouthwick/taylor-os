@@ -7,6 +7,7 @@
 @inherits PaneComponent
 @implements IDisposable
 @inject INewsSubscriptionStore Subscriptions
+@inject INewsCredentialSettings Credentials
 @inject IAgentOrchestratorService Orchestrator
 @inject IPaneFailures Failures
 @inject ILogger<NewsTab> Logger
@@ -25,7 +26,7 @@
     {
         <div class="detail-card">
             <h3>News digest</h3>
-            <button type="button" disabled="@(_busy || ActiveRefresh is not null || _feeds?.Any(feed => !feed.IsPaused) != true)"
+            <button type="button" disabled="@(_busy || ActiveRefresh is not null || _feeds?.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired) != true)"
                     @onclick="RefreshAsync">Refresh feeds</button>
             @if (ActiveRefresh is { } active)
             {
@@ -56,6 +57,19 @@
                             {
                                 <span>Feed excerpt: @entry.Excerpt</span>
                             }
+                            @if (entry.FromPrivateFeed)
+                            {
+                                <span>Private feed content stays local.</span>
+                            }
+                            else if (entry.ArticleCredentialOrigin is not null && !AllowsArticleText(entry))
+                            {
+                                <span>@(entry.Excerpt is null ? "No excerpt available for AI summaries." : "Feed excerpt only for AI summaries.")</span>
+                            }
+                            @if (entry.ArticleStatus == ArticleAvailability.SignInRequired
+                                && _feeds?.FirstOrDefault(feed => feed.Id == entry.SubscriptionId) is { FeedSignInRequired: false } source)
+                            {
+                                <button type="button" disabled="@_busy" @onclick="() => StartCredential(source, NewsCredentialUse.Article)">Reconnect article access</button>
+                            }
                         </li>
                     }
                 </ul>
@@ -70,6 +84,34 @@
             <label>Feed URL <input type="url" @bind="_url" maxlength="2048" placeholder="https://example.com/feed.xml" required disabled="@_busy" /></label>
             <button type="submit" disabled="@_busy">Add feed</button>
         </form>
+        <button type="button" disabled="@_busy" @onclick="() => StartCredential(null, NewsCredentialUse.Feed)">Add private feed</button>
+
+        @if (_credentialUse is { } use)
+        {
+            <form class="news-credential-form" @key="_credentialFormKey" @onsubmit="SaveCredentialAsync" @onsubmit:preventDefault>
+                <h3>@(use == NewsCredentialUse.Feed ? "Feed credentials" : "Article credentials")</h3>
+                <label>@(use == NewsCredentialUse.Feed ? "HTTPS feed URL" : "Exact HTTPS article origin")
+                    <input type="url" @bind="_credentialTarget" required maxlength="2048"
+                           readonly="@(_credentialTargetLocked)" placeholder="https://publisher.example" />
+                </label>
+                <p>Use a URL without credentials or a query string. Article access only applies to this feed's links on the origin you enter.</p>
+                <label>Authentication
+                    <select @bind="_credentialScheme" disabled="@_busy">
+                        <option value="@NewsCredentialScheme.Basic">Basic</option>
+                        <option value="@NewsCredentialScheme.Bearer">Bearer</option>
+                    </select>
+                </label>
+                @if (_credentialScheme == NewsCredentialScheme.Basic)
+                {
+                    <label>Username <input autocomplete="off" maxlength="256" required @onchange="CaptureUsername" /></label>
+                }
+                <label>@(_credentialScheme == NewsCredentialScheme.Basic ? "Password" : "Bearer token")
+                    <input type="password" autocomplete="new-password" maxlength="4096" required @onchange="CaptureSecret" />
+                </label>
+                <button type="submit" disabled="@_busy">Save credentials</button>
+                <button type="button" disabled="@_busy" @onclick="CloseCredential">Cancel</button>
+            </form>
+        }
 
         <p>
             <label>Preview OPML import
@@ -138,7 +180,7 @@
                         {
                             <a href="@feed.SiteUrl" rel="noreferrer" target="_blank">Visit site</a>
                         }
-                        <span>@(feed.IsPaused ? "Paused" : "Active") · Last successful refresh: @RefreshTime(feed)</span>
+                        <span>@(feed.FeedSignInRequired ? "Sign-in required" : feed.IsPaused ? "Paused" : "Active") · Last successful refresh: @RefreshTime(feed)</span>
                         @if (feed.RefreshError is not null)
                         {
                             <span>Last refresh failed: @feed.RefreshError</span>
@@ -170,6 +212,32 @@
                             <div class="mailbox-actions">
                                 <button type="button" disabled="@_busy" @onclick="() => Edit(feed)">Edit subscription</button>
                                 <button type="button" disabled="@_busy" @onclick="() => StartRemoval(feed.Id)">Remove feed</button>
+                                @foreach (var credentialUse in Enum.GetValues<NewsCredentialUse>())
+                                {
+                                    var access = FindCredential(feed.Id, credentialUse);
+                                    var label = credentialUse == NewsCredentialUse.Feed ? "feed" : "article";
+                                    var reconnect = access is not null || (credentialUse == NewsCredentialUse.Feed && feed.FeedSignInRequired);
+                                    <button type="button" disabled="@_busy" @onclick="() => StartCredential(feed, credentialUse)">
+                                        @(reconnect ? $"Reconnect {label} access" : $"Add {label} credentials")
+                                    </button>
+                                    @if (access is not null)
+                                    {
+                                        <span>@label access to @access.Origin: @(access.Status == NewsCredentialStatus.SignInRequired ? "Sign-in required" : access.Status.ToString())</span>
+                                        @if (access.Status != NewsCredentialStatus.Revoked)
+                                        {
+                                            <button type="button" disabled="@_busy" @onclick="() => RevokeAsync(access)">Revoke @label access</button>
+                                        }
+                                        @if (access is { Use: NewsCredentialUse.Article, Status: NewsCredentialStatus.Connected })
+                                        {
+                                            <p>AI summaries can send the authenticated article text from @access.Origin
+                                                to GitHub Copilot's remote model. Credentials are never sent. Without your permission,
+                                                only the feed excerpt is used; private feed content stays local.</p>
+                                            <button type="button" disabled="@_busy" @onclick="() => SetConsentAsync(access)">
+                                                @(access.AllowRemoteArticleText ? "Use excerpts only" : "Allow full article text for AI summaries")
+                                            </button>
+                                        }
+                                    }
+                                }
                             </div>
                         }
                     </li>
@@ -185,6 +253,15 @@
     private readonly CancellationTokenSource _lifetime = new();
     private List<NewsSubscriptionView>? _feeds;
     private List<NewsDigestEntry>? _digest;
+    private List<NewsCredentialView> _credentials = [];
+    private Guid? _credentialSubscription;
+    private NewsCredentialUse? _credentialUse;
+    private NewsCredentialScheme _credentialScheme;
+    private string _credentialTarget = "";
+    private bool _credentialTargetLocked;
+    private string? _credentialUsername;
+    private string _credentialSecret = "";
+    private int _credentialFormKey;
     private string? _refreshFingerprint;
     private Guid? _owner;
     private Guid? _editing;
@@ -230,6 +307,7 @@
     {
         var fingerprint = RefreshFingerprint();
         var feeds = await Subscriptions.ListAsync(owner, ct);
+        _credentials = await Credentials.ListAsync(owner, ct);
         if (_digest is null || ActiveRefresh is null)
         {
             _digest = await Subscriptions.ReadDigestAsync(owner, ct);
@@ -237,6 +315,70 @@
         _feeds = feeds;
         _refreshFingerprint = fingerprint;
     }
+
+    private NewsCredentialView? FindCredential(Guid subscription, NewsCredentialUse use) =>
+        _credentials.FirstOrDefault(access => access.SubscriptionId == subscription && access.Use == use);
+
+    private bool AllowsArticleText(NewsDigestEntry entry) =>
+        FindCredential(entry.SubscriptionId, NewsCredentialUse.Article) is
+            { Status: NewsCredentialStatus.Connected, AllowRemoteArticleText: true } access
+        && access.Origin == entry.ArticleCredentialOrigin;
+
+    private void StartCredential(NewsSubscriptionView? feed, NewsCredentialUse use)
+    {
+        CloseCredential();
+        _credentialSubscription = feed?.Id;
+        _credentialUse = use;
+        _credentialScheme = NewsCredentialScheme.Basic;
+        var saved = feed is null ? null : FindCredential(feed.Id, use);
+        _credentialTarget = use == NewsCredentialUse.Feed ? feed?.FeedUrl ?? "" : saved?.Origin ?? "";
+        _credentialTargetLocked = saved is not null || (feed is not null && use == NewsCredentialUse.Feed);
+    }
+
+    private void CaptureUsername(ChangeEventArgs args) => _credentialUsername = args.Value as string;
+    private void CaptureSecret(ChangeEventArgs args) => _credentialSecret = args.Value as string ?? "";
+
+    private void CloseCredential()
+    {
+        _credentialUse = null;
+        _credentialUsername = null;
+        _credentialSecret = "";
+        _credentialFormKey++;
+    }
+
+    private Task SaveCredentialAsync() => _credentialUse is { } use ? RunAsync(async (owner, ct) =>
+    {
+        var input = new NewsCredentialInput(_credentialScheme,
+            _credentialScheme == NewsCredentialScheme.Basic ? _credentialUsername : null, _credentialSecret);
+        _credentialUsername = null;
+        _credentialSecret = "";
+        _credentialFormKey++;
+        if (!await Credentials.SaveAsync(owner, _credentialSubscription, use, _credentialTarget, input, ct))
+        {
+            throw new FeedInputException("Credentials were not saved. For an existing feed, use its reconnect action.");
+        }
+        CloseCredential();
+        _status = "Credentials saved. Refresh feeds to check access.";
+        _digest = null;
+        await ReloadAsync(owner, ct);
+    }) : Task.CompletedTask;
+
+    private Task RevokeAsync(NewsCredentialView access) => RunAsync(async (owner, ct) =>
+    {
+        var revoked = await Credentials.RevokeAsync(owner, access.SubscriptionId, access.Use, ct);
+        _status = revoked ? "Access revoked and the saved credentials deleted." : "This access has already changed.";
+        _digest = null;
+        await ReloadAsync(owner, ct);
+    });
+
+    private Task SetConsentAsync(NewsCredentialView access) => RunAsync(async (owner, ct) =>
+    {
+        var allow = !access.AllowRemoteArticleText;
+        var saved = await Credentials.SetConsentAsync(owner, access.SubscriptionId, access.Origin, allow, ct);
+        _status = !saved ? "This access has already changed." : allow
+            ? "Full article text is allowed for AI summaries." : "AI summaries will use excerpts only.";
+        await ReloadAsync(owner, ct);
+    });
 
     private Task RefreshAsync() => RunAsync(async (owner, ct) =>
     {

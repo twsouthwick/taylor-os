@@ -112,6 +112,13 @@ minutes by default, or select **Refresh feeds** to queue an on-demand refresh. *
 progress and lets you cancel. The News digest shows saved feed excerpts and reports source errors
 separately, without clearing saved entries when a source fails.
 
+Choose **Add private feed** for a feed that needs HTTPS Basic or Bearer credentials. For subscriber
+articles, choose **Add article credentials** on the subscription and enter the publisher's exact
+HTTPS origin. Feed and article access are separate. If access expires, use **Reconnect**; **Revoke**
+deletes the saved credential and stops fetching with it. News uses labeled excerpts when full
+articles are unavailable. Authenticated article text is excluded from remote AI summaries by
+default, and content from private feeds stays local.
+
 ### Back up
 
 Back up these together:
