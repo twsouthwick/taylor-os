@@ -11,7 +11,7 @@
 
 <section class="tab-section" aria-labelledby="inbox-heading">
     <div class="list-header">
-        <h3 id="inbox-heading">Inbox</h3>
+        <h2 id="inbox-heading">Inbox</h2>
         <span class="pill">@NeedsYouCount need you</span>
     </div>
     <p>Taylor OS keeps a read-only copy of your connected Inboxes. Syncing, classifying, marking handled and undo never change your mail.</p>
@@ -81,7 +81,7 @@
             var messages = groupPage.Messages;
             <section class="inbox-group" data-group="@group" @key="group">
                 <div class="list-header">
-                    <h4>@title</h4>
+                    <h3>@title</h3>
                     <span class="pill">@groupPage.Total</span>
                 </div>
                 @if (messages.Count == 0)
@@ -125,7 +125,7 @@
 
 <section class="tab-section">
     <div class="list-header">
-        <h3>Mailbox status</h3>
+        <h2>Mailbox status</h2>
         <span class="pill">@SelectedAlias</span>
     </div>
 
@@ -140,7 +140,7 @@
 
 <section class="tab-section">
     <div class="list-header">
-        <h3>Copilot and cleanup review</h3>
+        <h2>Copilot and cleanup review</h2>
         <span class="pill">@Recommendations.Count suggestions</span>
     </div>
 

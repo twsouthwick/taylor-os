@@ -5,7 +5,7 @@
     <div class="summary-grid">
         @foreach (var card in SummaryCards)
         {
-            <article class="summary-card @card.Accent">
+            <article class="summary-card @card.Status">
                 <span class="label">@card.Label</span>
                 <strong>@card.Value</strong>
                 <small>@card.Detail</small>
@@ -15,7 +15,7 @@
 
     <div class="panel-grid">
         <article class="panel">
-            <h3>Operational health</h3>
+            <h2>Operational health</h2>
             <ul class="status-list">
                 @foreach (var status in WorkStatusRows)
                 {
@@ -35,7 +35,7 @@
         </article>
 
         <article class="panel">
-            <h3>Recommended actions</h3>
+            <h2>Recommended actions</h2>
             <ul class="action-list">
                 @foreach (var recommendation in Recommendations)
                 {
@@ -57,9 +57,9 @@
     {
         SummaryCards = new[]
         {
-            new SummaryCard("Queued", WorkItems.Count(x => x.Status == WorkItemStatus.Queued).ToString(), "Waiting to run", "accent-green"),
-            new SummaryCard("Running", WorkItems.Count(x => x.Status == WorkItemStatus.Running).ToString(), "Active now", "accent-blue"),
-            new SummaryCard("Completed", WorkItems.Count(x => x.Status == WorkItemStatus.Completed).ToString(), "Recent jobs", "accent-gold")
+            new SummaryCard("Queued", WorkItems.Count(x => x.Status == WorkItemStatus.Queued).ToString(), "Waiting to run", "queued"),
+            new SummaryCard("Running", WorkItems.Count(x => x.Status == WorkItemStatus.Running).ToString(), "Active now", "running"),
+            new SummaryCard("Completed", WorkItems.Count(x => x.Status == WorkItemStatus.Completed).ToString(), "Recent jobs", "completed")
         };
 
         WorkStatusRows = new[]
@@ -74,6 +74,6 @@
             .ToList();
     }
 
-    private sealed record SummaryCard(string Label, string Value, string Detail, string Accent);
+    private sealed record SummaryCard(string Label, string Value, string Detail, string Status);
     private sealed record StatusRow(string Label, int Value, bool ShowProgressBar);
 }

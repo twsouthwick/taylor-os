@@ -16,6 +16,15 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
 | `.github/workflows` | CI for .NET, the extension and the container image. |
 
+## Dashboard themes
+
+The web app uses standard CSS: `src/os-web/wwwroot/themes.css` defines semantic color tokens
+such as `--surface`, `--text`, and `--accent`. Shared form controls live in `app.css`;
+Blazor's isolated styles handle component layout and consume the same tokens.
+Keep literal palette colors out of pane styles. To add a theme, add a `:root[data-theme="..."]`
+rule in `themes.css` and a matching picker entry in `theme.js`. Set `color-scheme` for native
+form controls and check text, controls, and focus contrast on every surface.
+
 ## Prerequisites
 
 - .NET 11 SDK. `global.json` selects `11.0.101` or a newer 11.0 feature band.

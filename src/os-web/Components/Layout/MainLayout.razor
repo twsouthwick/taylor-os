@@ -2,19 +2,23 @@
 
 <div class="app-shell">
     <header class="masthead">
-        <div>
-            <p class="eyebrow">Copilot workspace</p>
-            <h1>Taylor OS</h1>
+        <div class="masthead-inner">
+            <a class="brand" href=".">
+                <span class="brand-mark" aria-hidden="true">T</span>
+                Taylor OS
+            </a>
+            <div class="masthead-actions">
+                <theme-picker id="workspace-theme-picker" data-permanent></theme-picker>
+                <AuthorizeView Policy="@Services.OwnerIdentity.Policy">
+                    <Authorized>
+                        <form method="post" action="auth/sign-out">
+                            <AntiforgeryToken />
+                            <button type="submit">Sign out</button>
+                        </form>
+                    </Authorized>
+                </AuthorizeView>
+            </div>
         </div>
-        <div class="workspace-badge">Blazor Server</div>
-        <AuthorizeView Policy="@Services.OwnerIdentity.Policy">
-            <Authorized>
-                <form method="post" action="auth/sign-out">
-                    <AntiforgeryToken />
-                    <button type="submit">Sign out</button>
-                </form>
-            </Authorized>
-        </AuthorizeView>
     </header>
 
     <div class="app-body">
