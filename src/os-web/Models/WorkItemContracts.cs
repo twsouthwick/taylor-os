@@ -5,7 +5,19 @@ public enum WorkItemStatus
     Queued,
     Running,
     Completed,
-    Failed
+    Failed,
+    Cancelled,
+    Reconnect
+}
+
+public enum JobKind
+{
+    AnalyzeDashboard,
+    SyncInbox,
+    SyncCalendar,
+    ClassifyMessages,
+    BuildCleanupPreview,
+    ApplyCleanupPlan
 }
 
 public enum DashboardWorkItemState
@@ -52,7 +64,9 @@ public sealed record TabWorkRequest(
     string Title,
     string? Description = null,
     string? Detail = null,
-    IReadOnlyDictionary<string, string>? Context = null);
+    JobKind Kind = JobKind.AnalyzeDashboard,
+    string? ConnectionAlias = null,
+    Guid? PreviewJobId = null);
 
 public sealed record WorkItemProgress(
     string Id,
@@ -63,7 +77,13 @@ public sealed record WorkItemProgress(
     string Message,
     DateTimeOffset UpdatedAt,
     IReadOnlyList<TabSummary> Summaries,
-    IReadOnlyList<RecommendationItem> Recommendations)
+    IReadOnlyList<RecommendationItem> Recommendations,
+    JobKind Kind = JobKind.AnalyzeDashboard,
+    string? ConnectionAlias = null,
+    bool CancelRequested = false,
+    bool ReplaySafe = false,
+    int SuccessfulSteps = 0,
+    int FailedSteps = 0)
 {
     public string StatusLabel => Status switch
     {
@@ -74,5 +94,7 @@ public sealed record WorkItemProgress(
         _ => Status.ToString()
     };
 
-    public bool IsTerminal => Status is WorkItemStatus.Completed or WorkItemStatus.Failed;
+    public bool IsTerminal => Status is not (WorkItemStatus.Queued or WorkItemStatus.Running);
+    public bool CanCancel => !IsTerminal && !CancelRequested;
+    public bool CanRetry => ReplaySafe && Status is WorkItemStatus.Failed or WorkItemStatus.Reconnect;
 }

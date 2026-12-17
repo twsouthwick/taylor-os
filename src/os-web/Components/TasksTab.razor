@@ -1,20 +1,39 @@
 @using TayOs.Models
-@using TayOs.Services
-@inject IAgentOrchestratorService Orchestrator
 
 <section class="tab-section">
     <div class="list-header">
-        <h3>Active workstreams</h3>
-        <span class="pill">@WorkItems.Count(x => x.Status != WorkItemStatus.Failed) in flight</span>
+        <h3>Active and recent jobs</h3>
+        <span class="pill">@WorkItems.Count(x => !x.IsTerminal) in flight</span>
     </div>
 
     <ul class="detail-list">
         @foreach (var item in WorkItems)
         {
-            <li>
+            <li @key="item.Id">
                 <div class="detail-card">
                     <strong>@item.Title</strong>
                     <span>@item.Source · @item.PercentComplete% complete</span>
+                    <span>@item.Message</span>
+                    @if (item.SuccessfulSteps + item.FailedSteps > 0)
+                    {
+                        <span>@item.SuccessfulSteps succeeded · @item.FailedSteps failed</span>
+                    }
+                    @foreach (var summary in item.Summaries)
+                    {
+                        <span>@summary.Value</span>
+                    }
+                    @foreach (var recommendation in item.Recommendations)
+                    {
+                        <span>@recommendation.Title: @recommendation.Description</span>
+                    }
+                    @if (item.CanCancel)
+                    {
+                        <button @onclick="() => Cancel.InvokeAsync(item)">Cancel</button>
+                    }
+                    @if (item.CanRetry)
+                    {
+                        <button @onclick="() => Retry.InvokeAsync(item)">Retry</button>
+                    }
                 </div>
                 <span>@item.StatusLabel</span>
             </li>
@@ -23,13 +42,8 @@
 </section>
 
 @code {
-    [CascadingParameter]
-    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+    [Parameter] public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = [];
 
-    private IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = Array.Empty<WorkItemProgress>();
-
-    protected override async Task OnInitializedAsync()
-    {
-        WorkItems = await Orchestrator.GetAllAsync(await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask));
-    }
+    [Parameter] public EventCallback<WorkItemProgress> Cancel { get; set; }
+    [Parameter] public EventCallback<WorkItemProgress> Retry { get; set; }
 }

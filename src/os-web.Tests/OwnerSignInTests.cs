@@ -100,15 +100,19 @@ public sealed class OwnerSignInTests
             Assert.Equal(PreparedOperationStatus.Prepared, (await db.PreparedMailboxOperations.SingleAsync()).Status);
         }
 
-        var jobs = new InMemoryAgentOrchestratorService(new DemoCopilotTaskRunner());
-        Assert.Empty(await jobs.GetAllAsync(ownerA));
-        await jobs.QueueAsync(ownerA, new TabWorkRequest("guessed-job", "test", "Alice's job"));
-        Assert.Null(await jobs.GetByIdAsync(ownerB, "guessed-job"));
+        var jobs = new PostgresAgentOrchestrator(
+            new PostgresJobQueue(dbFactory, scopedFactory, Options.Create(new JobRunnerOptions()), new JobSignals()),
+            scopedFactory,
+            [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
+        var alicesJob = await jobs.QueueAsync(ownerA, new TabWorkRequest("same-request", "test", "Alice's job"));
         Assert.Empty(await jobs.GetAllAsync(ownerB));
-        await jobs.QueueAsync(ownerB, new TabWorkRequest("guessed-job", "test", "Bob's job"));
-        Assert.Equal("Alice's job", (await jobs.GetByIdAsync(ownerA, "guessed-job"))?.Title);
-        Assert.Equal("Bob's job", (await jobs.GetByIdAsync(ownerB, "guessed-job"))?.Title);
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => jobs.GetAllAsync(Guid.Empty));
+        Assert.Null(await jobs.GetByIdAsync(ownerB, alicesJob.Id));
+        Assert.False(await jobs.CancelAsync(ownerB, alicesJob.Id));
+        Assert.Null(await jobs.RetryAsync(ownerB, alicesJob.Id));
+        var bobsJob = await jobs.QueueAsync(ownerB, new TabWorkRequest("same-request", "test", "Bob's job"));
+        Assert.NotEqual(alicesJob.Id, bobsJob.Id);
+        Assert.Equal("Alice's job", Assert.Single(await jobs.GetAllAsync(ownerA)).Title);
+        Assert.Equal("Bob's job", Assert.Single(await jobs.GetAllAsync(ownerB)).Title);
     }
 
     [Fact]
@@ -118,6 +122,41 @@ public sealed class OwnerSignInTests
         Assert.Null(OwnerIdentity.GetOwnerId(new ClaimsPrincipal(new ClaimsIdentity([claim]))));
         Assert.Null(OwnerIdentity.GetOwnerId(new ClaimsPrincipal(new ClaimsIdentity([claim, claim], "Test"))));
         Assert.Equal(Guid.Parse(claim.Value), OwnerIdentity.GetOwnerId(new ClaimsPrincipal(new ClaimsIdentity([claim], "Test"))));
+    }
+
+    [Fact]
+    public async Task BlazorRequestsFromOtherOriginsAreRejected()
+    {
+        var origins = new DashboardOrigins("https://dashboard.example");
+        async Task<int> SendAsync(string path, params string[] origin)
+        {
+            var context = new DefaultHttpContext();
+            context.Request.Scheme = "https";
+            context.Request.Host = new HostString("127.0.0.1", 5001);
+            context.Request.Path = path;
+            if (origin.Length > 0)
+            {
+                context.Request.Headers.Origin = origin;
+            }
+
+            var reached = false;
+            await origins.RejectUntrustedAsync(context, _ => { reached = true; return Task.CompletedTask; });
+            return reached ? StatusCodes.Status200OK : context.Response.StatusCode;
+        }
+
+        Assert.Equal(StatusCodes.Status200OK, await SendAsync("/_blazor"));
+        Assert.Equal(StatusCodes.Status200OK, await SendAsync("/_blazor", "https://127.0.0.1:5001"));
+        Assert.Equal(StatusCodes.Status200OK, await SendAsync("/_blazor/negotiate", "HTTPS://127.0.0.1:5001"));
+        Assert.Equal(StatusCodes.Status200OK, await SendAsync("/_blazor", "https://dashboard.example"));
+        foreach (var untrusted in new[] { "https://127.0.0.1:5002", "http://127.0.0.1:5001", "https://sibling.example", "null", "https://127.0.0.1:5001/path" })
+        {
+            Assert.Equal(StatusCodes.Status403Forbidden, await SendAsync("/_blazor", untrusted));
+        }
+
+        Assert.Equal(StatusCodes.Status403Forbidden, await SendAsync("/_blazor/disconnect", "https://127.0.0.1:5001", "https://127.0.0.1:5001"));
+        Assert.Equal(StatusCodes.Status200OK, await SendAsync("/sign-in", "https://sibling.example"));
+        Assert.Throws<InvalidOperationException>(() => new DashboardOrigins("http://dashboard.example"));
+        Assert.Throws<InvalidOperationException>(() => new DashboardOrigins("*"));
     }
 
     [Fact]
