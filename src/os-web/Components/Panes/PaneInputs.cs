@@ -12,6 +12,9 @@ internal static class PaneInputRegistration
         services.TryAddSingleton<IMailPaneInbox, MailPaneInbox>();
         services.TryAddSingleton<ITodayPaneInbox, TodayPaneInbox>();
         services.TryAddSingleton<IMailboxSelection, MailboxSelectionInput>();
+        services.TryAddSingleton<IMailboxOperationStore, MailboxOperationService>();
+        services.TryAddSingleton<IMailboxSelectionStore, MailboxSelectionStore>();
+        services.TryAddSingleton<Mail.MailboxToolsFactory>();
         services.TryAddSingleton<IAccountsPaneSource, AccountsPaneSource>();
         services.TryAddSingleton<ICalendarPaneSource, CalendarPaneSource>();
         return services;
