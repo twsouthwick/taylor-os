@@ -107,7 +107,7 @@ internal sealed class PostgresJobQueue(
     public async Task<bool> CancelAsync(Guid ownerId, Guid id, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
-        var updated = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE jobs
             SET "CancelRequested" = true, "UpdatedAt" = clock_timestamp(),
                 "Status" = CASE WHEN "Status" = 'Queued' THEN 'Cancelled' ELSE "Status" END,
@@ -187,7 +187,7 @@ internal sealed class PostgresJobQueue(
         await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await LockCapacityAsync(db, ct);
-        var updated = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE jobs SET "LeaseUntil" = clock_timestamp() + {_options.LeaseDuration}
             WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
               AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp() AND NOT "CancelRequested"
@@ -199,7 +199,7 @@ internal sealed class PostgresJobQueue(
     public async Task<bool> CheckpointAsync(Job job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
-        var updated = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE jobs SET "Checkpoint" = {checkpoint}, "Progress" = {progress}, "Message" = {message},
                             "Result" = CAST({JsonSerializer.Serialize(result)} AS jsonb), "UpdatedAt" = clock_timestamp()
             WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
@@ -217,7 +217,7 @@ internal sealed class PostgresJobQueue(
         JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
-        var updated = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE jobs
             SET "Status" = CASE WHEN "CancelRequested" THEN 'Cancelled' ELSE {status.ToString()} END,
                 "Message" = CASE WHEN "CancelRequested" THEN 'Cancelled.' ELSE {message} END,

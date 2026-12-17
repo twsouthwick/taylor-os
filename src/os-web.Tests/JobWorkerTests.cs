@@ -43,7 +43,7 @@ public sealed class JobWorkerTests
 
         await using var db = test.Factory.CreateDbContext();
         await using var transaction = await db.Database.BeginTransactionAsync();
-        await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT 1 FROM jobs WHERE "Id" = {Guid.Parse(head.Id)} FOR UPDATE""");
+        await db.Database.ExecuteSqlAsync($"""SELECT 1 FROM jobs WHERE "Id" = {Guid.Parse(head.Id)} FOR UPDATE""");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         Assert.Equal(otherLane.Id, (await test.Queue.ClaimAsync(timeout.Token))?.Id.ToString());
     }
@@ -191,7 +191,7 @@ public sealed class JobWorkerTests
             Assert.True(delayed.AvailableAt - delayed.UpdatedAt >= TimeSpan.FromSeconds(59));
             Assert.Null(await test.Queue.ClaimAsync(default));
             await using var db = test.Factory.CreateDbContext();
-            await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {delayed.Id}""");
+            await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {delayed.Id}""");
             var failed = await test.WaitForAsync(item.Id, WorkItemStatus.Failed);
             Assert.Equal(1, failed.SuccessfulSteps);
             Assert.Equal(1, failed.FailedSteps);
@@ -302,17 +302,21 @@ public sealed class JobWorkerTests
     public async Task WrappedTransientClaimFailureBacksOffAndWorkerLaterRunsTheJob()
     {
         await using var test = await JobTest.CreateAsync();
-        var outage = new ClaimOutageInterceptor(failures: 4);
+        var outage = new ClaimOutageInterceptor(failures: 6);
         var factory = test.CreateFactory(outage);
         var item = await test.EnqueueAsync("after outage", "personal");
         await using var services = test.CreateServices(run: (_, _, _, _) => Task.FromResult(new JobOutcome(Partial, "Done.")),
             factory: factory);
 
-        // EF's Npgsql execution strategy wraps the provider failure, which a NpgsqlException catch would miss.
+        // Depending on the EF provider version and retry configuration, the claim surfaces either the raw
+        // provider failure or an execution-strategy wrapper; the interceptor alternates between both shapes.
         var wrapped = await Assert.ThrowsAsync<InvalidOperationException>(
             () => services.GetRequiredService<PostgresJobQueue>().ClaimAsync(default));
         Assert.IsAssignableFrom<Npgsql.NpgsqlException>(wrapped.InnerException);
         Assert.True(TransientDatabaseFailure.IsTransient(wrapped));
+        var raw = await Assert.ThrowsAsync<Npgsql.NpgsqlException>(
+            () => services.GetRequiredService<PostgresJobQueue>().ClaimAsync(default));
+        Assert.True(TransientDatabaseFailure.IsTransient(raw));
 
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
@@ -333,6 +337,7 @@ public sealed class JobWorkerTests
     private sealed class ClaimOutageInterceptor(int failures) : DbCommandInterceptor
     {
         private int _remaining = failures;
+        private int _thrown;
         public int Remaining => Math.Max(0, Volatile.Read(ref _remaining));
 
         public override ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
@@ -341,14 +346,20 @@ public sealed class JobWorkerTests
         {
             if (command.CommandText.Contains("SKIP LOCKED", StringComparison.Ordinal) && Interlocked.Decrement(ref _remaining) >= 0)
             {
-                throw new Npgsql.NpgsqlException("Simulated connection loss.", new IOException("Connection reset."));
+                var failure = new Npgsql.NpgsqlException("Simulated connection loss.", new IOException("Connection reset."));
+                if (Interlocked.Increment(ref _thrown) % 2 == 1)
+                {
+                    throw new InvalidOperationException(
+                        "An exception has been raised that is likely due to a transient failure.", failure);
+                }
+                throw failure;
             }
             return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
         }
     }
 
     private static Task ExpireAsync(TayOsDbContext db, Guid id) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() WHERE "Id" = {id}""");
+        db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() WHERE "Id" = {id}""");
 
     private sealed class JobTest(PostgresTestDatabase database) : IAsyncDisposable
     {
