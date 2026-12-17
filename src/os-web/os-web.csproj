@@ -38,6 +38,7 @@
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
+    <ProjectReference Include="..\TayOs.Panes.Overview\TayOs.Panes.Overview.csproj" />
   </ItemGroup>
 
 </Project>
