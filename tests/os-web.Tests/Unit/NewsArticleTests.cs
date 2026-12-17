@@ -8,6 +8,7 @@ using Xunit;
 
 namespace TayOs.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class NewsArticleTests
 {
     private const string Url = "https://article.example/story?test-token=synthetic-secret";

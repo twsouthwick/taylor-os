@@ -10,6 +10,7 @@ using Xunit;
 
 namespace TayOs.Panes.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class PaneCompositionTests
 {
     [Fact]

@@ -1,0 +1,168 @@
+using System.Net;
+using System.Net.Sockets;
+using TayOs.Services.News;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class PublicHttpFetcherTests
+{
+    private static readonly Uri FeedUrl = new("https://feeds.example/feed.xml");
+
+    [Fact]
+    public async Task NotModifiedKeepsSavedValidatorsTheServerOmits()
+    {
+        var modified = new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero);
+        var saved = new FeedValidators(FeedUrl.AbsoluteUri, "\"v1\"", modified);
+        using var unchanged = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
+        using var revised = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.NotModified)
+        {
+            Headers = { ETag = new("\"v2\"") }
+        });
+
+        var response = await unchanged.FetchAsync(FeedUrl, default, saved);
+        Assert.True(response.NotModified);
+        Assert.Empty(response.Body);
+        Assert.Equal(saved, response.Validators);
+
+        Assert.Equal(saved with { ETag = "\"v2\"" }, (await revised.FetchAsync(FeedUrl, default, saved)).Validators);
+    }
+
+    [Fact]
+    public async Task SuccessfulResponsesReportTheirRepresentation()
+    {
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.PartialContent)
+        {
+            Content = new ByteArrayContent("<rss/>"u8.ToArray())
+            {
+                Headers = { { "Content-Type", "application/rss+xml; charset=utf-8" }, { "Last-Modified", "Thu, 17 Dec 2026 09:00:00 GMT" } }
+            },
+            Headers = { ETag = new("\"v3\"") }
+        });
+
+        var response = await fetcher.FetchAsync(FeedUrl, default);
+
+        Assert.Equal(("application/rss+xml", "utf-8", true), (response.MediaType, response.Charset, response.Partial));
+        Assert.Equal(new FeedValidators(FeedUrl.AbsoluteUri, "\"v3\"", new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero)),
+            response.Validators);
+        Assert.False(response.NotModified);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, false)]
+    [InlineData(HttpStatusCode.Gone, false)]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    [InlineData(HttpStatusCode.RequestTimeout, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    [InlineData(HttpStatusCode.InternalServerError, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
+    public async Task ErrorStatusesAreReportedWithWhetherARetryCanHelp(HttpStatusCode status, bool transient)
+    {
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(status));
+
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default));
+
+        Assert.Equal(((int)status, transient), (error.Status, error.IsTransient));
+        Assert.Contains($"HTTP {(int)status}", error.Message);
+    }
+
+    [Fact]
+    public async Task TransportFailuresAreTransient()
+    {
+        using var unreachable = NewsFeedTests.FakeFetcher(_ => throw new HttpRequestException("Synthetic connection refused."));
+        using var unreadable = NewsFeedTests.FakeFetcher(_ => throw new IOException("Synthetic reset."));
+
+        var reach = await Assert.ThrowsAsync<FeedInputException>(() => unreachable.FetchAsync(FeedUrl, default));
+        var read = await Assert.ThrowsAsync<FeedInputException>(() => unreadable.FetchAsync(FeedUrl, default));
+
+        Assert.Equal(("The feed server could not be reached or returned an invalid HTTP response.", true), (reach.Message, reach.IsTransient));
+        Assert.Equal(("The feed response could not be read.", true), (read.Message, read.IsTransient));
+    }
+
+    [Fact]
+    public async Task CallerCancellationIsNotReportedAsATimeout()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("A cancelled fetch must not send."));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fetcher.FetchAsync(FeedUrl, cancellation.Token));
+    }
+
+    [Fact]
+    public async Task RedirectsWithoutALocationAreRejected()
+    {
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.Found));
+
+        Assert.Contains("invalid redirect",
+            (await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default))).Message);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, null)]
+    [InlineData(HttpStatusCode.Gone, null)]
+    [InlineData(HttpStatusCode.InternalServerError, "crawl policy could not be checked (HTTP 500)")]
+    [InlineData(HttpStatusCode.Forbidden, "crawl policy could not be checked (HTTP 403)")]
+    [InlineData(HttpStatusCode.PartialContent, "incomplete robots.txt")]
+    public async Task MissingRobotsAllowsCrawlingButOtherRobotsFailuresStopTheFetch(HttpStatusCode robots, string? reason)
+    {
+        var requests = new List<string>();
+        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        {
+            requests.Add(request.RequestUri!.AbsolutePath);
+            return Task.FromResult(request.RequestUri.AbsolutePath == "/robots.txt"
+                ? new HttpResponseMessage(robots) { Content = new StringContent("User-agent: *\nAllow: /") }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<rss/>") });
+        }, serveRobots: true);
+
+        if (reason is null)
+        {
+            Assert.Equal("<rss/>"u8.ToArray(), (await fetcher.FetchAsync(FeedUrl, default)).Body);
+            Assert.Equal(["/robots.txt", FeedUrl.AbsolutePath], requests);
+        }
+        else
+        {
+            Assert.Contains(reason, (await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default))).Message);
+            Assert.Equal(["/robots.txt"], requests);
+        }
+    }
+
+    [Fact]
+    public async Task BoundedReadsAcceptTheLimitAndRejectOneByteMore()
+    {
+        Assert.Equal(4, (await PublicHttpFetcher.ReadBoundedAsync(new MemoryStream(new byte[4]), "too large", default, maxBytes: 4)).Length);
+        Assert.Equal("too large", (await Assert.ThrowsAsync<FeedInputException>(() =>
+            PublicHttpFetcher.ReadBoundedAsync(new MemoryStream(new byte[5]), "too large", default, maxBytes: 4))).Message);
+    }
+
+    [Fact]
+    public async Task ConnectTriesEachCheckedAddressAndSkipsDnsForLiterals()
+    {
+        var dials = new List<IPEndPoint>();
+        await using var stream = new MemoryStream();
+        IPAddress[] addresses = [IPAddress.Parse("8.8.8.8"), IPAddress.Parse("8.8.4.4")];
+
+        Assert.Same(stream, await PublicHttpFetcher.ConnectAsync(new DnsEndPoint("feed.example", 443),
+            (_, _) => new(addresses), (endpoint, _) => Dial(endpoint, failFirst: true), default));
+        Assert.Equal([new IPEndPoint(addresses[0], 443), new IPEndPoint(addresses[1], 443)], dials);
+
+        dials.Clear();
+        await PublicHttpFetcher.ConnectAsync(new DnsEndPoint("1.1.1.1", 80),
+            (_, _) => throw new InvalidOperationException("Literal addresses must not be resolved."),
+            (endpoint, _) => Dial(endpoint, failFirst: false), default);
+        Assert.Equal([new IPEndPoint(IPAddress.Parse("1.1.1.1"), 80)], dials);
+
+        await Assert.ThrowsAsync<SocketException>(async () => await PublicHttpFetcher.ConnectAsync(
+            new DnsEndPoint("feed.example", 443), (_, _) => new(addresses),
+            (_, _) => throw new SocketException((int)SocketError.ConnectionRefused), default));
+
+        ValueTask<Stream> Dial(IPEndPoint endpoint, bool failFirst)
+        {
+            dials.Add(endpoint);
+            return failFirst && dials.Count == 1
+                ? throw new SocketException((int)SocketError.ConnectionRefused)
+                : new ValueTask<Stream>(stream);
+        }
+    }
+}

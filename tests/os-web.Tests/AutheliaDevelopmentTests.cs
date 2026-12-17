@@ -9,6 +9,7 @@ using Xunit;
 
 namespace TayOs.Tests;
 
+[Trait("Category", "Integration")]
 public sealed class AutheliaDevelopmentTests
 {
     [Theory]

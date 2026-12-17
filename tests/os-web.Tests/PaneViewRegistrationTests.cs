@@ -12,6 +12,7 @@ using Xunit;
 
 namespace TayOs.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class PaneViewRegistrationTests
 {
     [Fact]

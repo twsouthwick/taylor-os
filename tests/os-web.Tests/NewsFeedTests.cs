@@ -6,6 +6,7 @@ using Xunit;
 
 namespace TayOs.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class NewsFeedTests
 {
     private const string Rss = """<rss version="2.0"><channel><title>Synthetic RSS</title><link>https://publisher.example/</link><description>Fixture</description></channel></rss>""";

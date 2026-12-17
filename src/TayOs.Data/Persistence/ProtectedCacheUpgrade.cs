@@ -187,9 +187,9 @@ internal static class ProtectedCacheUpgrade
         }
     }
 
-    private static bool IsLegacy(string? value) => value?.StartsWith(LegacyPrefix, StringComparison.Ordinal) == true;
+    internal static bool IsLegacy(string? value) => value?.StartsWith(LegacyPrefix, StringComparison.Ordinal) == true;
 
-    private static string? Seal(string? value, Func<IDataProtector> protector) =>
+    internal static string? Seal(string? value, Func<IDataProtector> protector) =>
         IsLegacy(value) ? protector().Protect(value![LegacyPrefix.Length..]) : value;
 
     private static string? NullableString(DbDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);

@@ -1,18 +1,74 @@
 # Web tests
 
-Keep dashboard, provider, scheduler and job-handler tests in `os-web.Tests`. Put database-free
-persistence tests in `TayOs.Data.Tests` and PostgreSQL cases that exercise only persistence in
-`TayOs.Data.IntegrationTests`. Mark tests that need PostgreSQL or Aspire as `Category=Integration`;
-new database-free web unit tests belong under `Unit/`.
+The suite is unit-first: most behavior is covered by fast tests that need no container runtime,
+database, Aspire, network or credentials, and a small, explicitly marked set runs against
+PostgreSQL or the Aspire AppHost.
 
-The test project references the AppHost, so install the matching
-[Aspire CLI](../../DEVELOPER.md#prerequisites) before building it or running tests.
+## Test projects
 
-Run the database-free tests without credentials or a local database:
+| Project | Contents | Needs |
+|---|---|---|
+| `os-web.Tests` | Dashboard, pane, provider, scheduler, job-handler and sign-in tests. New database-free tests go under `Unit/`. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
+| `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads, Data Protection registration, and the key repository against an offline Npgsql context. | Nothing. |
+| `TayOs.Data.IntegrationTests` | PostgreSQL cases that exercise only persistence: migrations, owner isolation, concurrency, queues and persisted keys. Every test is `[PostgresFact]` or `[PostgresTheory]`. | Aspire and a container runtime. |
+| `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
+| `TayOs.Core.Tests`, `TayOs.Panes.Tests`, `TayOs.Panes.Overview.Tests` | Contract and component tests for the shared libraries and panes. | Nothing. |
+
+## Conventions
+
+- Write one test class per production class, named `<Class>Tests` (for example `CopilotAgentTests`
+  for `CopilotAgent`). Put it in the test project that matches the production assembly, under
+  `Unit/` for database-free tests. Older scenario classes such as `NewsFeedTests` span several
+  types; add new cases to the class for the type under test instead.
+- Test behavior, not shape: don't add tests for plain records, DTOs or entities, constants, or
+  framework behavior.
+- Use NSubstitute for narrow doubles and `FakeTimeProvider` for time (see
+  [Time and test doubles](#time-and-test-doubles)).
+- Prefer a database-free unit test. Reach for PostgreSQL only for queries, transactions, locks and
+  migrations that a unit test can't observe, and for the Aspire end-to-end set below.
+
+## Categories and filters
+
+Every test class (or, in a mixed class, every test) is marked with exactly one category:
+
+- `[Trait("Category", "Unit")]` needs no container runtime, database, Aspire, network or
+  credentials.
+- `[PostgresFact]` and `[PostgresTheory]` (from `TayOs.Testing.AppHost`) add `Category=Integration`
+  and `Database=Postgres`. Use them for every test that creates a database through `PostgresFixture`.
+- `[Trait("Category", "Integration")]` marks other tests that build or start the AppHost with
+  Aspire.Hosting.Testing: `AutheliaSignInTests`, `AutheliaDevelopmentTests`,
+  `SharedCacheRedisTests` and `PostgresFixtureTests`.
+
+Unit tests in a class that also has PostgreSQL tests (for example
+`NewsSubscriptionTests.WrappedTransientDatabaseFailureShowsARetryableError`) carry the `Unit` trait
+on the method. `PostgresFixture` starts the AppHost lazily, so sharing its collection doesn't start
+containers.
+
+`os-web.Tests` and `TayOs.Data.IntegrationTests` reference the AppHost, so install the matching
+[Aspire CLI](../../DEVELOPER.md#prerequisites) before building the solution or running tests.
+
+Run the unit tests without a container runtime, credentials or a local database:
 
 ```powershell
-dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Category!=Integration'
+dotnet test taylor-os.slnx --filter 'Category!=Integration'
 ```
+
+## Aspire end-to-end set
+
+A few integration tests exercise the real runtime topology end to end through the AppHost. Keep
+this set small and add scenarios here rather than broadening unit tests to need Aspire:
+
+- **OIDC sign-in and app startup with migrations:** [`AutheliaSignInTests`](AutheliaSignInTests.cs)
+  starts the web app, a disposable PostgreSQL database that the app migrates on startup, and
+  Authelia, then signs in through the real authorization-code flow.
+- **Connected-account OAuth:** [`ConnectedAccountFlowTests`](ConnectedAccountFlowTests.cs) runs one
+  connect, reconnect and removal flow over loopback HTTP against Aspire PostgreSQL.
+- **A job end to end:** [`NewsRefreshTests`](NewsRefreshTests.cs) queues News refresh jobs and runs
+  them through `JobWorker` with a migrated Aspire PostgreSQL database.
+- **Shared cache:** [`SharedCacheRedisTests`](SharedCacheRedisTests.cs) checks the AppHost's Redis
+  wiring against the real container.
+
+## Running the full suite
 
 For the full suite, start any container runtime Aspire supports (for example Docker, Podman, or
 WSL containers) and trust the ASP.NET Core developer certificate with
@@ -65,7 +121,9 @@ Tests must not contact real providers or use real accounts.
   simulate its connection failures, and records reads. `FakeAgentFactory` can stall agent
   start-up. `CopilotJobHandlerTests` cover typed output, malformed output, tool-call attempts,
   cancellation, start-up and run timeouts, sender minimization, failure mapping and cross-owner
-  access without starting the Copilot runtime.
+  access without starting the Copilot runtime. `CopilotToolPolicyTests`, `CopilotSessionErrorsTests`
+  and `CopilotAgentTests` cover the empty tool allowlist, the mapping of SDK session errors to
+  `CopilotFailure`, and fail-closed tool attempts against a wrapped `FakeAIAgent`.
 - **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
   `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
 - `AddTayOsAiProviders()` registers the fail-closed Copilot agent factory; embeddings have
@@ -95,13 +153,29 @@ For consumer tests, substitute the persistence interface (for example `INewsSubs
 or `IJobQueue`) without registering an EF context. Keep tests of owner scopes, grant and lease
 fences, and database transactions on the real implementations with the PostgreSQL fixture.
 
-Production code reads the current time from an injected `TimeProvider` rather than
-`DateTimeOffset.UtcNow` or `DateTime.UtcNow`. (`PublicHttpFetcher` is the exception: it computes
-`Retry-After` backoff for a `MemoryCache` whose expiry uses the system clock.) The web app registers
-`TimeProvider.System`. In tests, pass a `FakeTimeProvider` (from
-`Microsoft.Extensions.TimeProvider.Testing`) and call `Advance` or `SetUtcNow` to cross expiry and retry
-boundaries exactly, for example the five-minute prepared-operation window or session lifetimes.
-Pass `TimeProvider.System` only when the test doesn't depend on time. Don't write hand-rolled `TimeProvider` subclasses.
+Application code uses the BCL `TimeProvider` for current time, elapsed time, delays, timers and
+deadlines. Inject it rather than reading `DateTime.UtcNow`, `DateTimeOffset.UtcNow` or
+`Environment.TickCount*`, and use `Task.Delay(delay, timeProvider, ct)`, `PeriodicTimer(period,
+timeProvider)` or a `CancellationTokenSource` created with the provider instead of wall-clock
+`Task.Delay` or `CancelAfter`. The web app registers `TimeProvider.System`. The exceptions are:
+
+- **Database-authoritative timestamps:** PostgreSQL `now()` stays the clock for lease, claim and
+  queue decisions made inside SQL.
+- **Framework-owned timeout configuration:** settings such as `HttpClient.Timeout`, OAuth and
+  cookie lifetimes are passed to the framework, which applies them on its own clock.
+- **Integration-test startup timeouts:** `CancellationTokenSource` timeouts that bound Aspire
+  AppHost and container startup in integration tests.
+
+[#141](https://github.com/twsouthwick/taylor-os/issues/141) converts the remaining application uses
+of the system clock: `PublicHttpFetcher`'s `Retry-After` backoff and request deadline,
+`MailAgentRunner`'s run deadline, and `SharedCache`'s bypass window. Until then, their tests cover
+the current behavior.
+
+In tests, pass a `FakeTimeProvider` (from `Microsoft.Extensions.TimeProvider.Testing`) and call
+`Advance` or `SetUtcNow` to cross expiry, retry and timer boundaries exactly, for example the
+five-minute prepared-operation window, session lifetimes, or `DatabaseRetention`'s hourly run.
+Pass `TimeProvider.System` only when the test doesn't depend on time. Don't write hand-rolled
+`TimeProvider` subclasses.
 
 Use NSubstitute for narrow interaction doubles: an interface with one or two members where the test
 only needs to return a canned value, throw, or verify a call (for example

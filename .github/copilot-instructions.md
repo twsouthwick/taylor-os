@@ -33,6 +33,9 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
   - `node --test .github/extensions/taylor-os/personal-mail/email-factory-core.test.mjs`
   - `node --test .github/extensions/taylor-os/personal-mail/manifest-store.test.mjs`
 - There is no dedicated lint script in `package.json`; use the repo's existing `npm test` and `npm run typecheck` checks as the validation baseline.
+- Run the .NET unit tests, which need no container runtime, database or credentials:
+  - `dotnet test taylor-os.slnx --filter 'Category!=Integration'`
+- Mark tests with `[Trait("Category", "Unit")]`, `[PostgresFact]`/`[PostgresTheory]`, or `[Trait("Category", "Integration")]` for other Aspire tests. See the [test README](../tests/os-web.Tests/README.md) for projects, conventions and the Aspire end-to-end set.
 
 ## Adding a dashboard pane
 
@@ -49,6 +52,7 @@ Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`. For ch
 - Prefer targeted validation over broad repo-wide runs. For .NET, build the specific project(s) you touched; for JS, target the test file(s) most relevant to the change.
 - The `.github/extensions/taylor-os/personal-mail` area is security-sensitive. Mailbox actions are explicit and account-scoped; destructive operations require approval and should not be treated as implicit.
 - AppHost is the default place for runtime dependencies and environment wiring. Avoid adding ad hoc `localhost` URLs or startup-time configuration in the web app when Aspire can express the dependency.
+- Application code uses an injected BCL `TimeProvider` for current time, elapsed time, delays, timers and deadlines. Don't use `DateTime.UtcNow`, `DateTimeOffset.UtcNow`, `Environment.TickCount*`, or wall-clock `Task.Delay` or `CancelAfter`; pass the provider to `Task.Delay`, `PeriodicTimer` or `CancellationTokenSource`. Exceptions: database-authoritative timestamps (PostgreSQL `now()` for leases and queues), framework-owned timeout configuration (for example `HttpClient.Timeout`, OAuth and cookie lifetimes), and integration-test startup timeouts. Tests use `FakeTimeProvider`; see [Time and test doubles](../tests/os-web.Tests/README.md#time-and-test-doubles).
 
 ## Email and messaging tools
 

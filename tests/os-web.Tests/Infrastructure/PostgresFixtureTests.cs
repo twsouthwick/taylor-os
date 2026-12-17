@@ -5,6 +5,7 @@ using Xunit;
 namespace TayOs.Tests.Infrastructure;
 
 [Collection(AppHostCollection.Name)]
+[Trait("Category", "Integration")]
 public sealed class PostgresFixtureTests
 {
     [Fact]
