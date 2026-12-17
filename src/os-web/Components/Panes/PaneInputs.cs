@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 using TayOs.Services;
+using TayOs.Services.News;
 
 namespace TayOs.Components.Panes;
 
@@ -15,6 +16,9 @@ internal static class PaneInputRegistration
         services.TryAddSingleton<IMailboxOperationStore, MailboxOperationService>();
         services.TryAddSingleton<IMailboxSelectionStore, MailboxSelectionStore>();
         services.TryAddSingleton<Mail.MailboxToolsFactory>();
+        services.TryAddSingleton<NewsSubscriptionStore>();
+        services.TryAddSingleton(_ => new PublicHttpFetcher(new HttpClient(PublicHttpFetcher.CreateHandler())));
+        services.TryAddScoped<News.INewsSubscriptionStore, News.NewsSubscriptions>();
         services.TryAddSingleton<IAccountsPaneSource, AccountsPaneSource>();
         services.TryAddSingleton<ICalendarPaneSource, CalendarPaneSource>();
         return services;

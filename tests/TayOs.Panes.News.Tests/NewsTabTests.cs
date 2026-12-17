@@ -1,0 +1,335 @@
+using System.Security.Claims;
+using Bunit;
+using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.News;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.News;
+using Xunit;
+
+namespace TayOs.Panes.News.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class NewsTabTests
+{
+    private static readonly Guid OwnerId = Guid.NewGuid();
+    private static readonly DateTimeOffset Now = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+    private static readonly NewsSubscriptionView Daily = new(Guid.NewGuid(), "https://feeds.example/daily.xml", "Daily feed",
+        "https://publisher.example/", "Reading", false, Now.AddHours(-1), null, 3);
+    private static readonly NewsSubscriptionView Paused = new(Guid.NewGuid(), "https://feeds.example/paused.xml", "Paused feed",
+        null, null, true, null, "The feed server returned HTTP 503.", 1);
+
+    [Fact]
+    public async Task RendersOwnerScopedSubscriptionsAndDigest()
+    {
+        var store = new FakeSubscriptions([Daily, Paused],
+        [
+            new(Daily.Id, "a", "Linked story", "Daily feed", "https://publisher.example/a", "Short excerpt",
+                ArticleAvailability.FullArticle, "Saved the full article."),
+            new(Daily.Id, "b", "Unlinked story", "Daily feed", null, null, null, null)
+        ]);
+        await using var context = CreateContext(store);
+
+        var tab = Render(context);
+
+        Assert.Equal([OwnerId], store.Owners.Distinct());
+        var feeds = tab.FindAll("li.detail-card").Select(item => item.TextContent).ToArray();
+        Assert.Contains(feeds, text => text.Contains("Daily feed") && text.Contains("Active") && text.Contains("Group: Reading"));
+        Assert.Contains(feeds, text => text.Contains("Paused feed") && text.Contains("Paused · Last successful refresh: Never")
+            && text.Contains("Last refresh failed: The feed server returned HTTP 503."));
+        var link = tab.Find("a[href='https://publisher.example/a']");
+        Assert.Equal(("Linked story", "noreferrer", "_blank"), (link.TextContent, link.GetAttribute("rel"), link.GetAttribute("target")));
+        Assert.Contains("Full article: Saved the full article.", Text(tab));
+        Assert.Contains("Feed excerpt: Short excerpt", tab.Markup);
+        Assert.Contains("Unavailable: The article has not been checked yet.", Text(tab));
+    }
+
+    [Fact]
+    public async Task RefreshQueuesAnOwnerScopedJobAndAnActiveJobDisablesIt()
+    {
+        var store = new FakeSubscriptions([Daily], []);
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(store, orchestrator);
+        var tab = Render(context);
+
+        await tab.InvokeAsync(() => Button(tab, "Refresh feeds").Click());
+
+        var (owner, request) = Assert.Single(orchestrator.Requests);
+        Assert.Equal(OwnerId, owner);
+        Assert.Equal((NewsRefreshRequest.Source, NewsRefreshRequest.Title, JobKind.RefreshNews), (request.Source, request.Title, request.Kind));
+        Assert.Contains("Refresh requested. See Workstreams for details.", tab.Find("[role=status]").TextContent);
+
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
+            new WorkItemProgress("refresh", NewsRefreshRequest.Source, NewsRefreshRequest.Title, WorkItemStatus.Running, 50,
+                "Checking 1 feed.", Now, [], [], JobKind.RefreshNews))));
+
+        Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
+        Assert.Contains("Refresh running: Checking 1 feed.", tab.Markup);
+    }
+
+    [Fact]
+    public async Task RefreshIsDisabledWithoutAnActiveFeed()
+    {
+        await using var context = CreateContext(new FakeSubscriptions([Paused], []));
+
+        var tab = Render(context);
+
+        Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task AddingAFeedReportsDuplicatesAndRejectedInput()
+    {
+        var store = new FakeSubscriptions([], []);
+        await using var context = CreateContext(store);
+        var tab = Render(context);
+        Assert.Contains("You don't follow any feeds yet.", tab.Markup);
+
+        await tab.InvokeAsync(() => tab.Find("input[type=url]").Change("https://feeds.example/new.xml"));
+        await tab.InvokeAsync(() => tab.Find("form").Submit());
+        Assert.Equal((OwnerId, "https://feeds.example/new.xml"), Assert.Single(store.Added));
+        Assert.Equal("Feed added.", tab.Find("[role=status]").TextContent);
+        Assert.Contains("New feed", tab.Markup);
+
+        await tab.InvokeAsync(() => tab.Find("input[type=url]").Change("https://feeds.example/new.xml"));
+        await tab.InvokeAsync(() => tab.Find("form").Submit());
+        Assert.Equal("You already follow this feed.", tab.Find("[role=status]").TextContent);
+
+        store.AddFailure = new FeedInputException("Destination blocked.");
+        await tab.InvokeAsync(() => tab.Find("input[type=url]").Change("http://127.0.0.1/feed.xml"));
+        await tab.InvokeAsync(() => tab.Find("form").Submit());
+        Assert.Equal("Destination blocked.", tab.Find("[role=alert]").TextContent);
+    }
+
+    [Fact]
+    public async Task OpmlPreviewSavesNothingUntilConfirmed()
+    {
+        var store = new FakeSubscriptions([], []);
+        store.Preview = new NewsImportPreview(OwnerId,
+        [
+            new(1, "https://feeds.example/daily.xml", "Reading", ImportDisposition.New, "Valid feed, ready to import.",
+                new ValidatedFeed("https://feeds.example/daily.xml", new FeedMetadata("Daily feed", null))),
+            new(2, "https://feeds.example/daily.xml", "Reading", ImportDisposition.Duplicate, "Already listed in entry 1."),
+            new(3, null, null, ImportDisposition.Rejected, "Destination blocked.")
+        ]);
+        await using var context = CreateContext(store);
+        var tab = Render(context);
+        var file = InputFileContent.CreateFromText("<opml/>", "reading.opml");
+
+        tab.FindComponent<InputFile>().UploadFiles(file);
+        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
+        Assert.Contains("1 new, 1 duplicate, 1 rejected. Nothing has been saved.", Text(tab));
+        Assert.Contains("Entry 3: Rejected — Destination blocked.", Text(tab));
+        Assert.Equal([OwnerId], store.Previewed);
+
+        await tab.InvokeAsync(() => Button(tab, "Cancel import").Click());
+        Assert.DoesNotContain("OPML preview", tab.Markup);
+        Assert.Equal("Import canceled. No feeds were saved.", tab.Find("[role=status]").TextContent);
+        Assert.Empty(store.Confirmed);
+
+        tab.FindComponent<InputFile>().UploadFiles(file);
+        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
+        await tab.InvokeAsync(() => Button(tab, "Confirm import").Click());
+
+        Assert.Equal((OwnerId, store.Preview), Assert.Single(store.Confirmed));
+        Assert.Equal("Imported 1 feeds.", tab.Find("[role=status]").TextContent);
+        Assert.Contains("Daily feed", tab.Markup);
+    }
+
+    [Fact]
+    public async Task EditSendsTheOpenedVersionAndReportsConflicts()
+    {
+        var store = new FakeSubscriptions([Daily], []) { EditResult = NewsEditResult.Conflict };
+        await using var context = CreateContext(store);
+        var tab = Render(context);
+
+        await tab.InvokeAsync(() => Button(tab, "Edit subscription").Click());
+        await tab.InvokeAsync(() => tab.Find("input[maxlength='256'][required]").Change("Renamed"));
+        await tab.InvokeAsync(() => tab.Find("input[type=checkbox]").Change(true));
+        await tab.InvokeAsync(() => Button(tab, "Save changes").Click());
+
+        Assert.Equal((OwnerId, Daily.Id, Daily.Version, "Renamed", "Reading", true), Assert.Single(store.Edits));
+        Assert.Contains("This feed changed in another tab", tab.Find("[role=status]").TextContent);
+        Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent == "Save changes");
+    }
+
+    [Fact]
+    public async Task RemovalNeedsConfirmation()
+    {
+        var store = new FakeSubscriptions([Daily], []);
+        await using var context = CreateContext(store);
+        var tab = Render(context);
+
+        await tab.InvokeAsync(() => Button(tab, "Remove feed").Click());
+        Assert.Contains("Remove this feed from future digests?", tab.Markup);
+        await tab.InvokeAsync(() => Button(tab, "Cancel removal").Click());
+        Assert.Empty(store.Removed);
+
+        await tab.InvokeAsync(() => Button(tab, "Remove feed").Click());
+        await tab.InvokeAsync(() => Button(tab, "Confirm removal").Click());
+
+        Assert.Equal((OwnerId, Daily.Id), Assert.Single(store.Removed));
+        Assert.Equal("Feed removed.", tab.Find("[role=status]").TextContent);
+        Assert.Contains("You don't follow any feeds yet.", tab.Markup);
+    }
+
+    [Fact]
+    public async Task UnavailableSavedDataOffersARetry()
+    {
+        var store = new FakeSubscriptions([Daily], []) { ListFailure = new UnavailableException() };
+        await using var context = CreateContext(store);
+        var tab = Render(context);
+
+        Assert.Equal("Unable to access subscriptions. Try again.", tab.Find("[role=alert]").TextContent);
+
+        store.ListFailure = null;
+        await tab.InvokeAsync(() => Button(tab, "Retry loading subscriptions").Click());
+
+        Assert.Empty(tab.FindAll("[role=alert]"));
+        Assert.Contains("Daily feed", tab.Markup);
+    }
+
+    [Fact]
+    public async Task SignedOutUsersSeeNoSubscriptions()
+    {
+        var store = new FakeSubscriptions([Daily], []);
+        await using var context = CreateContext(store, owner: false);
+
+        var tab = Render(context);
+
+        Assert.Equal("Sign in to manage subscriptions.", tab.Find("[role=alert]").TextContent);
+        Assert.Empty(store.Owners);
+        Assert.Empty(tab.FindAll("button"));
+    }
+
+    private static BunitContext CreateContext(FakeSubscriptions store, FakeOrchestrator? orchestrator = null, bool owner = true)
+    {
+        var context = new BunitContext();
+        context.Services.AddSingleton<INewsSubscriptionStore>(store);
+        context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
+        context.Services.AddSingleton<IPaneFailures, FakeFailures>();
+        context.Services.AddLogging();
+        var auth = context.AddAuthorization().SetAuthorized("alice");
+        if (owner)
+        {
+            auth.SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
+        }
+        return context;
+    }
+
+    private static IRenderedComponent<NewsTab> Render(BunitContext context) =>
+        context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, PaneContext()));
+
+    private static PaneViewContext PaneContext(params WorkItemProgress[] items) => new(items, null, default, default);
+
+    private static string Text(IRenderedComponent<NewsTab> tab) =>
+        System.Text.RegularExpressions.Regex.Replace(tab.Find("section").TextContent, @"\s+", " ");
+
+    private static AngleSharp.Dom.IElement Button(IRenderedComponent<NewsTab> tab, string text) =>
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+
+    private sealed class FakeSubscriptions(List<NewsSubscriptionView> feeds, List<NewsDigestEntry> digest) : INewsSubscriptionStore
+    {
+        public List<Guid> Owners { get; } = [];
+        public List<(Guid, string)> Added { get; } = [];
+        public List<Guid> Previewed { get; } = [];
+        public List<(Guid, NewsImportPreview)> Confirmed { get; } = [];
+        public List<(Guid, Guid, uint, string, string?, bool)> Edits { get; } = [];
+        public List<(Guid, Guid)> Removed { get; } = [];
+        public Exception? ListFailure { get; set; }
+        public Exception? AddFailure { get; set; }
+        public NewsImportPreview? Preview { get; set; }
+        public NewsEditResult EditResult { get; set; } = NewsEditResult.Updated;
+
+        public Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default)
+        {
+            Owners.Add(owner);
+            return ListFailure is null ? Task.FromResult(feeds.ToList()) : Task.FromException<List<NewsSubscriptionView>>(ListFailure);
+        }
+
+        public Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct)
+        {
+            Owners.Add(owner);
+            return Task.FromResult(digest.ToList());
+        }
+
+        public Task<bool> AddAsync(Guid owner, string url, CancellationToken ct = default)
+        {
+            if (AddFailure is not null)
+            {
+                return Task.FromException<bool>(AddFailure);
+            }
+
+            Added.Add((owner, url));
+            if (feeds.Any(feed => feed.FeedUrl == url))
+            {
+                return Task.FromResult(false);
+            }
+
+            feeds.Add(new(Guid.NewGuid(), url, "New feed", null, null, false, null, null, 1));
+            return Task.FromResult(true);
+        }
+
+        public Task<NewsImportPreview> PreviewAsync(Guid owner, Stream opml, CancellationToken ct = default)
+        {
+            Previewed.Add(owner);
+            return Task.FromResult(Preview!);
+        }
+
+        public Task<int> ConfirmAsync(Guid owner, NewsImportPreview preview, CancellationToken ct = default)
+        {
+            Confirmed.Add((owner, preview));
+            var rows = preview.Rows.Where(row => row.Feed is not null).ToArray();
+            feeds.AddRange(rows.Select(row => new NewsSubscriptionView(Guid.NewGuid(), row.Feed!.Url, row.Feed.Metadata.Title,
+                null, row.Group, false, null, null, 1)));
+            return Task.FromResult(rows.Length);
+        }
+
+        public Task<NewsEditResult> EditAsync(Guid owner, Guid id, uint version, string title, string? group, bool paused,
+            CancellationToken ct = default)
+        {
+            Edits.Add((owner, id, version, title, group, paused));
+            return Task.FromResult(EditResult);
+        }
+
+        public Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default)
+        {
+            Removed.Add((owner, id));
+            return Task.FromResult(feeds.RemoveAll(feed => feed.Id == id) == 1);
+        }
+    }
+
+    private sealed class FakeOrchestrator : IAgentOrchestratorService
+    {
+        public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
+
+        public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add((ownerId, request));
+            return Task.FromResult(new WorkItemProgress(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
+                "Queued", Now, [], [], request.Kind));
+        }
+
+        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<WorkItemProgress>>([]);
+
+        public Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<WorkItemProgress?>(null);
+
+        public Task<bool> CancelAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<WorkItemProgress?> RetryAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<WorkItemProgress?>(null);
+    }
+
+    private sealed class UnavailableException() : Exception("Saved data is unavailable.");
+
+    private sealed class FakeFailures : IPaneFailures
+    {
+        public bool IsTransient(Exception exception) => false;
+        public bool IsSavedDataUnavailable(Exception exception) => exception is UnavailableException;
+    }
+}

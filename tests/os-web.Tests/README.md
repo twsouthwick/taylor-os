@@ -12,7 +12,7 @@ PostgreSQL or the Aspire AppHost.
 | `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads, Data Protection registration, and the key repository against an offline Npgsql context. | Nothing. |
 | `TayOs.Data.IntegrationTests` | PostgreSQL cases that exercise only persistence: migrations, owner isolation, concurrency, queues and persisted keys. Every test is `[PostgresFact]` or `[PostgresTheory]`. | Aspire and a container runtime. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
-| `TayOs.Core.Tests`, `TayOs.Panes.Tests`, `TayOs.Panes.Overview.Tests`, `TayOs.Panes.Workstreams.Tests`, `TayOs.Panes.Accounts.Tests`, `TayOs.Panes.Mail.Tests` | Contract and component tests for the shared libraries and panes. | Nothing. |
+| `TayOs.Core.Tests`, `TayOs.Panes.Tests`, `TayOs.Panes.Overview.Tests`, `TayOs.Panes.Workstreams.Tests`, `TayOs.Panes.Accounts.Tests`, `TayOs.Panes.Mail.Tests`, `TayOs.Panes.News.Tests` | Contract and component tests for the shared libraries and panes. | Nothing. |
 
 ## Conventions
 
