@@ -47,9 +47,11 @@ Tests must not contact real providers or use real accounts.
   returns a Microsoft Agent Framework `AIAgent` ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
   Tests use `Fakes/FakeAIAgent`, which returns scripted replies, `AgentResponse`s (for example a
   tool call) or exceptions, records its input, and honors cancellation. `FakeMailContentSource`
-  serves owner-keyed synthetic mail and records reads. `CopilotJobHandlerTests` cover typed
-  output, malformed output, tool-call attempts, cancellation, timeouts, failure mapping and
-  cross-owner access without starting the Copilot runtime.
+  reads owner-keyed synthetic mail from a `FakeEmailProvider` (the connected-account fake), can
+  simulate its connection failures, and records reads. `FakeAgentFactory` can stall agent
+  start-up. `CopilotJobHandlerTests` cover typed output, malformed output, tool-call attempts,
+  cancellation, start-up and run timeouts, sender minimization, failure mapping and cross-owner
+  access without starting the Copilot runtime.
 - **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
   `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
 - `AddTayOsAiProviders()` registers fail-closed defaults that throw

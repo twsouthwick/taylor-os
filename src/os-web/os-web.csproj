@@ -17,7 +17,8 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
     <!-- Pin OIDC's transitive cryptography dependency to the patched .NET 10 release (GHSA-jhxf-6qff-p2jg). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
-    <!-- AIAgent (Microsoft.Agents.AI namespace) and IEmbeddingGenerator seams. Job handlers depend only on these (#79). -->
+    <!-- Microsoft Agent Framework: AIAgent and IEmbeddingGenerator seams. Job handlers depend only on these (#79). -->
+    <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
     <PackageReference Include="Microsoft.Agents.AI.Abstractions" Version="1.29.0" />
     <!-- Copilot-backed AIAgent (copilotClient.AsAIAgent). Pinned exactly; both are stable releases (#79). -->
     <PackageReference Include="Microsoft.Agents.AI.GitHub.Copilot" Version="[1.28.0]" />

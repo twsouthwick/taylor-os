@@ -144,7 +144,9 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   (currently empty: no shell, filesystem, MCP, GitHub CLI or provider-write tools), a deny-all
   permission handler and pre-tool-use hook, and no session store, skills, config discovery,
   embeddings retrieval or session telemetry. Each job creates one short-lived agent session
-  and passes the job's cancellation token, bounded by `Copilot:RunTimeout` (default two minutes).
+  and passes the job's cancellation token. One `Copilot:RunTimeout` deadline (default two
+  minutes) covers authorization, runtime start-up, the mail read and the run, so a stalled step
+  can't keep the job's lease alive; a runtime that fails or is cancelled while starting is disposed.
 - **Authorization.** Per-user GitHub authorization isn't built yet
   ([#56](https://github.com/twsouthwick/taylor-os/issues/56)). The default
   `UnconfiguredGitHubAuthorizationProvider` throws before the Copilot runtime starts, so these jobs
@@ -152,8 +154,10 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   to dummy output, a service token, or ambient GitHub credentials.
 - **Mail input.** `IMailContentSource` reads the owner's messages. Until a delegated mailbox
   reader is wired in, the default `UnconnectedMailContentSource` ends jobs in Reconnect. Mail text
-  is untrusted: handlers send at most 20 messages with per-job ids (`m1`, `m2`, ...), the
-  sender's domain, and subject and body trimmed to 200 and 1,000 characters.
+  is untrusted: handlers send at most 20 messages with per-job ids (`m1`, `m2`, ...), the host of
+  the parsed sender address (empty when it doesn't parse; display names and comments are never
+  sent), and subject and body trimmed to 200 and 1,000 characters. Mail provider failures map to
+  Reconnect (`mailbox_reconnect`) or an automatic retry (`mailbox_throttled`, `mailbox_unavailable`).
 - **Validation.** Replies must be one JSON object. Classification must return exactly one
   defined category (`reply`, `take_action`, `verify`, `read`, `none`) per sent id. Unknown
   properties, ids or categories, missing or duplicate entries, an empty summary, more than five
@@ -164,9 +168,9 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   limits, timeouts and an unavailable runtime retry as transient failures. Job cancellation
   cancels the agent run. Messages and logs never include tokens, prompts or mail text.
 
-Package versions are pinned exactly: `GitHub.Copilot.SDK` 1.0.34 and
-`Microsoft.Agents.AI.GitHub.Copilot` 1.28.0 (both stable), with
-`Microsoft.Agents.AI.Abstractions` 1.29.0. The SDK's build step that downloads the native
+Package versions: `GitHub.Copilot.SDK` 1.0.34 and `Microsoft.Agents.AI.GitHub.Copilot` 1.28.0
+are pinned exactly, with Microsoft Agent Framework `Microsoft.Agents.AI` and
+`Microsoft.Agents.AI.Abstractions` 1.29.0. All are stable releases. The SDK's build step that downloads the native
 Copilot runtime is off by default (`CopilotSkipCliDownload`), so CI never fetches or calls
 Copilot. Build with `-p:CopilotSkipCliDownload=false` when validating a real runtime for #56.
 The deny-all permission handler uses `PermissionDecision`, which SDK 1.0.34 marks as an

@@ -136,17 +136,7 @@ internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authoriza
                     BaseDirectory = options.Value.BaseDirectory ?? Path.Combine(Path.GetTempPath(), "tayos-copilot"),
                     UseLoggedInUser = false
                 });
-                try
-                {
-                    await client.StartAsync(cancellationToken);
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    await client.DisposeAsync();
-                    throw new CopilotServiceException(CopilotFailure.Unavailable, exception);
-                }
-
-                _client = client;
+                _client = await StartOrDisposeAsync(client, static (c, ct) => c.StartAsync(ct), cancellationToken);
             }
 
             return _client;
@@ -154,6 +144,30 @@ internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authoriza
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Starts <paramref name="resource"/> and disposes it if starting fails for any reason, including
+    /// cancellation. Cancellation is rethrown unchanged; other failures become <see cref="CopilotFailure.Unavailable"/>.
+    /// </summary>
+    internal static async Task<T> StartOrDisposeAsync<T>(T resource, Func<T, CancellationToken, Task> start,
+        CancellationToken cancellationToken) where T : IAsyncDisposable
+    {
+        try
+        {
+            await start(resource, cancellationToken);
+            return resource;
+        }
+        catch (OperationCanceledException)
+        {
+            await resource.DisposeAsync();
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await resource.DisposeAsync();
+            throw new CopilotServiceException(CopilotFailure.Unavailable, exception);
         }
     }
 

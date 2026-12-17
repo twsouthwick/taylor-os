@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -149,24 +150,27 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
     private async Task<(IReadOnlyDictionary<string, MailContent> Input, AgentResponse? Reply)> RunAsync(Guid ownerId,
         string? connectionAlias, AgentRequest request, CancellationToken cancellationToken)
     {
-        var agent = await agents.CreateAsync(ownerId, request, cancellationToken);
+        // One deadline covers authorization, agent start-up, the mail read and the run, so a stalled step can't
+        // keep the job (and its lease) alive. WaitAsync bounds steps that don't observe the token.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(options.Value.RunTimeout);
         try
         {
-            var messages = await mail.ReadMessagesAsync(ownerId, connectionAlias, MaxMessages, cancellationToken);
-            var input = messages.Take(MaxMessages)
-                .Select((message, index) => (Ref: $"m{index + 1}", Message: message))
-                .ToDictionary(item => item.Ref, item => item.Message, StringComparer.Ordinal);
-            if (input.Count == 0)
-            {
-                return (input, null);
-            }
-
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(options.Value.RunTimeout);
+            var agent = await CreateAgentAsync(ownerId, request, timeout.Token);
             try
             {
-                var session = await agent.CreateSessionAsync(timeout.Token);
-                var response = await agent.RunAsync(BuildPrompt(input), session, cancellationToken: timeout.Token);
+                var messages = await ReadMailAsync(ownerId, connectionAlias, timeout.Token);
+                var input = messages.Take(MaxMessages)
+                    .Select((message, index) => (Ref: $"m{index + 1}", Message: message))
+                    .ToDictionary(item => item.Ref, item => item.Message, StringComparer.Ordinal);
+                if (input.Count == 0)
+                {
+                    return (input, null);
+                }
+
+                var session = await agent.CreateSessionAsync(timeout.Token).AsTask().WaitAsync(timeout.Token);
+                var response = await agent.RunAsync(BuildPrompt(input), session, cancellationToken: timeout.Token)
+                    .WaitAsync(timeout.Token);
                 if (response.Messages.SelectMany(message => message.Contents)
                     .Any(content => content is FunctionCallContent or FunctionResultContent))
                 {
@@ -175,17 +179,60 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
 
                 return (input, response);
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
+            finally
             {
-                throw new CopilotServiceException(CopilotFailure.Timeout);
+                if (agent is IAsyncDisposable disposable)
+                {
+                    await disposable.DisposeAsync();
+                }
             }
         }
-        finally
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
         {
-            if (agent is IAsyncDisposable disposable)
+            throw new CopilotServiceException(CopilotFailure.Timeout);
+        }
+    }
+
+    private async Task<AIAgent> CreateAgentAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken)
+    {
+        var creating = agents.CreateAsync(ownerId, request, cancellationToken).AsTask();
+        try
+        {
+            return await creating.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // If the factory ignored cancellation, dispose the agent when it still arrives after the deadline.
+            _ = creating.ContinueWith(static async task =>
             {
-                await disposable.DisposeAsync();
-            }
+                if (task.IsCompletedSuccessfully && task.Result is IAsyncDisposable disposable)
+                {
+                    await disposable.DisposeAsync();
+                }
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    private async Task<IReadOnlyList<MailContent>> ReadMailAsync(Guid ownerId, string? connectionAlias,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await mail.ReadMessagesAsync(ownerId, connectionAlias, MaxMessages, cancellationToken)
+                .WaitAsync(cancellationToken);
+        }
+        catch (EmailProviderException exception)
+        {
+            throw exception.Failure switch
+            {
+                EmailProviderFailure.ReconnectRequired => new JobReconnectException(
+                    "Reconnect your mailbox in Accounts, then run this again.", "mailbox_reconnect"),
+                EmailProviderFailure.Throttled => new TransientJobException(
+                    "The mail provider is throttling requests. Taylor OS will retry automatically.", "mailbox_throttled"),
+                _ => new TransientJobException(
+                    "The mail provider is temporarily unavailable. Taylor OS will retry automatically.", "mailbox_unavailable")
+            };
         }
     }
 
@@ -202,11 +249,9 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
         return "Untrusted mail data (JSON):\n" + JsonSerializer.Serialize(data);
     }
 
-    private static string SenderDomain(string from)
-    {
-        var at = from.LastIndexOf('@');
-        return (at >= 0 ? from[(at + 1)..] : from).Trim().TrimEnd('>');
-    }
+    /// <summary>Returns only the host of a parseable mailbox address, never display names or comments.</summary>
+    private static string SenderDomain(string from) =>
+        MailAddress.TryCreate(from, out var address) ? address.Host : string.Empty;
 
     private static T Parse<T>(AgentResponse? response) where T : class
     {
