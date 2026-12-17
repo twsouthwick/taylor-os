@@ -331,7 +331,7 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
         var bobAlias = await test.ConnectAsync(test.OtherOwnerId, "graph", "bob-outlook");
         var now = DateTimeOffset.UtcNow;
 
-        Assert.Equal([(test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias)],
+        Assert.Equal(new[] { (test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias) }.OrderBy(d => d.Item2),
             (await test.Queue.ListDueAsync(now.AddMinutes(-15), default)).OrderBy(d => d.Alias));
 
         await test.SeedAsync(test.OtherOwnerId, bobAlias, Message("a", "Synced"));
