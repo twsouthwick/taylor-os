@@ -32,7 +32,7 @@ public enum CacheScopeKind
 
 /// <summary>
 /// Who a cache entry belongs to. <c>default</c> has no scope and is rejected. Connection and credential
-/// scopes carry the durable cache generation (see <c>ConnectedAccount.CacheGeneration</c>), so bumping
+/// scopes carry the durable cache generation (see <c>ConnectionCacheGeneration</c>), so bumping
 /// it makes earlier entries unreachable.
 /// </summary>
 public readonly record struct CacheScope

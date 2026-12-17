@@ -254,6 +254,13 @@ public sealed class InboxSyncTests
         Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
         Assert.Equal(["b", "c"], (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Select(m => m.MessageId).Order());
         Assert.Empty(test.Provider.AttemptedWrites);
+
+        // Disconnecting bumps the generation too, and the bump outlives the deleted connection.
+        Assert.Equal("google", await accounts.RemoveAsync(test.OwnerId, alias, default));
+        Assert.Null(await accounts.GetCacheScopeAsync(test.OwnerId, alias, default));
+        await using var db = await test.Factory.CreateDbContextAsync();
+        db.SetOwner(test.OwnerId);
+        Assert.Equal(2, (await db.ConnectionCacheGenerations.SingleAsync(g => g.ConnectionId == alias)).Generation);
     }
 
     [Fact]

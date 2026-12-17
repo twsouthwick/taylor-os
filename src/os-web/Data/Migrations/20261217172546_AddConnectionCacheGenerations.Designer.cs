@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217171147_AddConnectionCacheGeneration")]
-partial class _20261217171147_AddConnectionCacheGeneration
+[Migration("20261217172546_AddConnectionCacheGenerations")]
+partial class _20261217172546_AddConnectionCacheGenerations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -71,9 +71,6 @@ partial class _20261217171147_AddConnectionCacheGeneration
                     .HasColumnType("character varying(255)")
                     .UseCollation("C");
 
-                b.Property<long>("CacheGeneration")
-                    .HasColumnType("bigint");
-
                 b.Property<string>("ConnectionId")
                     .IsRequired()
                     .HasMaxLength(64)
@@ -92,6 +89,23 @@ partial class _20261217171147_AddConnectionCacheGeneration
                     .IsUnique();
 
                 b.ToTable("connected_accounts");
+            });
+
+        modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ConnectionId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<long>("Generation")
+                    .HasColumnType("bigint");
+
+                b.HasKey("OwnerId", "ConnectionId");
+
+                b.ToTable("connection_cache_generations");
             });
 
         modelBuilder.Entity("TayOs.Data.DataProtectionKeyRecord", b =>
@@ -513,6 +527,15 @@ partial class _20261217171147_AddConnectionCacheGeneration
                     .IsRequired();
 
                 b.Navigation("Mailbox");
+            });
+
+        modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>

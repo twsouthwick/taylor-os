@@ -246,11 +246,13 @@ write Redis or raw string keys directly.
   Every key needs a `CacheScope`: `Public`, `Owner(ownerId)`, or `Connection`/`Credential(ownerId, id, generation)`.
   `default(CacheScope)` is rejected. Identifiers (URLs, message IDs, addresses) are SHA-256 hashed;
   connection and credential IDs must be 1-64 ASCII letters, digits, `-` or `_`.
-- **Generations.** `connected_accounts.CacheGeneration` is durable. Reconnecting and a rejected or
-  revoked grant (Inbox sync ending in Reconnect) increment it, so earlier entries become unreachable
-  without scanning Redis; their TTLs remove them. Disconnecting deletes the connection, so
-  `ConnectedAccountStore.GetCacheScopeAsync` returns null and nothing can be cached for it. Get the
-  scope from that method; background jobs pass the owner ID from the job, never a `ClaimsPrincipal`.
+- **Generations.** `connection_cache_generations` holds a durable counter for each owner's connection.
+  Reconnecting, a rejected or revoked grant (Inbox sync ending in Reconnect) and disconnecting all
+  increment it, so earlier entries become unreachable without scanning Redis; their TTLs remove them.
+  The counter is kept apart from the connection, so a disconnect's bump survives the deletion. After a
+  disconnect, `ConnectedAccountStore.GetCacheScopeAsync` returns null and nothing can be cached for
+  the connection. Get the scope from that method; background jobs pass the owner ID from the job,
+  never a `ClaimsPrincipal`.
 - **Encryption.** Non-public values are JSON serialized and protected with
   `CreateProtector("TaylorOS.Cache.v1", feature, ownerId.ToString("N"), connectionOrCredentialId)` from the
   same key ring as connected-account tokens. A value that fails to decrypt (another owner, feature or
