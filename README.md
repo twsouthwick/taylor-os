@@ -1,0 +1,155 @@
+# Taylor OS
+
+Taylor OS is a personal dashboard for mail and the work you hand off to agents. Each person signs
+in with their own account and sees only their own data.
+
+This guide covers self-hosting the web dashboard with Docker, using
+[Authelia](https://www.authelia.com/) for sign-in and [Caddy](https://caddyserver.com/) for HTTPS.
+To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
+
+> [!NOTE]
+> Taylor OS is early. The dashboard's mail sync and cleanup jobs use sample data and don't change
+> your mailbox yet.
+
+## What you need
+
+- A Linux server (or any machine) with [Docker Engine and Docker Compose](https://docs.docker.com/engine/install/).
+- `openssl`, `bash` and `git`.
+- Two DNS names that point at the server, under one parent domain. For example,
+  `taylor.example.com` for Taylor OS and `auth.example.com` for sign-in.
+- Ports 80 and 443 reachable from the internet, so Caddy can get certificates from
+  Let's Encrypt.
+
+The stack runs four containers: Caddy (HTTPS), Authelia (sign-in), PostgreSQL (data) and Taylor OS.
+Only Caddy is exposed.
+
+## Set up
+
+1. Get the deployment files.
+
+   ```bash
+   git clone https://github.com/twsouthwick/taylor-os.git
+   cd taylor-os/deploy
+   ```
+
+2. Generate secrets. This creates `.env` and a `secrets/` folder. Re-running it keeps existing
+   values.
+
+   ```bash
+   ./init-secrets.sh
+   ```
+
+3. Edit `.env` and set your host names:
+
+   ```ini
+   TAYLOR_HOST=taylor.example.com
+   AUTH_HOST=auth.example.com
+   COOKIE_DOMAIN=example.com
+   ```
+
+4. Add yourself as a user. Copy the example file, then replace its name, email and password hash:
+
+   ```bash
+   cp authelia/users_database.example.yml authelia/users_database.yml
+   docker run --rm docker.io/authelia/authelia:4.39.15 \
+     authelia crypto hash generate argon2 --password 'choose-a-strong-password'
+   ```
+
+   Use the value after `Digest:` as `password`. Add one entry per person.
+
+5. Start Taylor OS.
+
+   ```bash
+   docker compose up -d
+   ```
+
+6. Open `https://taylor.example.com` and select **Sign in**.
+
+### Set up two-factor sign-in
+
+Authelia requires a second factor (an authenticator app or security key) for Taylor OS. The first
+time you sign in, Authelia asks you to register one and sends a one-time code to confirm it's you.
+Out of the box, codes are written to a file instead of emailed:
+
+```bash
+docker compose exec authelia cat /config/notification.txt
+```
+
+To email codes instead, configure
+[SMTP in Authelia](https://www.authelia.com/configuration/notifications/smtp/) in
+`authelia/configuration.yml`.
+
+## Everyday use
+
+| Task | Command (from `deploy/`) |
+|---|---|
+| Update to the latest version | `docker compose pull && docker compose up -d` |
+| See logs | `docker compose logs -f taylor-os` |
+| Stop | `docker compose down` |
+| Add a user | Add them to `authelia/users_database.yml`, then `docker compose restart authelia` |
+| Remove a user | Delete their entry or set `disabled: true`, then `docker compose restart authelia` |
+
+Taylor OS applies database updates automatically when it starts. To pin a version, set
+`TAYLOR_OS_IMAGE` in `.env`, for example `ghcr.io/twsouthwick/taylor-os:1.2.0`.
+
+### Back up
+
+Back up these together:
+
+- `deploy/.env` and `deploy/secrets/`. Keep them private.
+- `deploy/authelia/` (users, two-factor registrations and sign-in history).
+- The PostgreSQL database:
+  `docker compose exec postgres pg_dump -U taylor taylordb > taylordb.sql`
+
+`secrets/dataprotection.pfx` encrypts Taylor OS's sign-in and stored keys. If you lose it, everyone
+is signed out and previously protected data can't be read.
+
+## Configuration
+
+The compose file sets these for you. Change them only if you run Taylor OS differently.
+
+| Setting | What it does |
+|---|---|
+| `ConnectionStrings__taylordb` | PostgreSQL connection string. |
+| `TAYOS_OIDC_AUTHORITY` | Sign-in provider URL. Must use `https`. |
+| `TAYOS_OIDC_ISSUER` | Issuer the provider puts in its tokens. Usually the same as the authority. |
+| `TAYOS_OIDC_CLIENT_ID`, `TAYOS_OIDC_CLIENT_SECRET` | Taylor OS's client registration with the provider. |
+| `DataProtection__CertificatePath`, `DataProtection__CertificatePassword` | Certificate (PFX with an RSA key) that encrypts stored keys. Required. |
+| `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | Trusts the `X-Forwarded-Proto` header from the reverse proxy. Only enable it when Taylor OS can't be reached except through the proxy. |
+| `AllowedHosts` | Host names Taylor OS answers to. |
+
+Users are identified by the provider's issuer and subject, not their email address. Changing a
+user's email keeps their data. Changing `AUTH_HOST` (the issuer) or resetting Authelia's database in
+`authelia/db.sqlite3` gives everyone a new identity with empty data.
+
+### Use your own reverse proxy or sign-in provider
+
+Taylor OS works with any OpenID Connect provider that supports the authorization code flow with
+PKCE. Register a confidential client with:
+
+- Redirect URI `https://<taylor host>/signin-oidc`
+- Scopes `openid`, `email` and `profile`
+- Client authentication `client_secret_post`
+- The `email` claim included in the ID token
+
+Then set the `TAYOS_OIDC_*` values above. Taylor OS listens on HTTP port 8080 inside the container;
+your proxy must terminate HTTPS, pass the original `Host` header, set `X-Forwarded-Proto`, and
+support WebSockets. Taylor OS must be able to reach the provider's HTTPS URL and trust its
+certificate.
+
+## Troubleshooting
+
+- **"Sign-in is unavailable because Taylor OS has no valid OIDC configuration."** One of the
+  `TAYOS_OIDC_*` values is missing or isn't an `https` URL. Check `docker compose logs taylor-os`.
+- **"Taylor OS could not verify this sign-in."** The issuer or client doesn't match. Make sure
+  `AUTH_HOST` hasn't changed since you ran `init-secrets.sh`, and that the Authelia logs show no
+  client errors.
+- **Authelia won't start.** Run `docker compose logs authelia`. A missing
+  `authelia/users_database.yml` is the most common cause.
+- **Taylor OS exits at startup about `DataProtection:CertificatePath`.** The certificate isn't
+  mounted or the password in `.env` doesn't match. Re-run `./init-secrets.sh`.
+
+## Copilot CLI extension
+
+This repository also contains a Copilot CLI extension with mail, calendar and cleanup tools. It runs
+separately from the dashboard. See [.github/extensions/taylor-os/README.md](.github/extensions/taylor-os/README.md).

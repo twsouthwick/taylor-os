@@ -1,0 +1,84 @@
+# Self-hosted Taylor OS behind Caddy (HTTPS) with Authelia as the OpenID Connect provider.
+# Setup steps are in ../README.md. Run from this directory: docker compose up -d
+
+name: taylor-os
+
+services:
+  caddy:
+    image: docker.io/library/caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      TAYLOR_HOST: ${TAYLOR_HOST:?Set TAYLOR_HOST in .env}
+      AUTH_HOST: ${AUTH_HOST:?Set AUTH_HOST in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        # Taylor OS calls Authelia's public HTTPS URL (discovery and token endpoints). This alias
+        # keeps that traffic inside the Docker network while still using Caddy's trusted certificate.
+        aliases:
+          - ${AUTH_HOST}
+
+  authelia:
+    image: docker.io/authelia/authelia:4.39.15
+    restart: unless-stopped
+    environment:
+      X_AUTHELIA_CONFIG_FILTERS: template
+      TAYLOR_HOST: ${TAYLOR_HOST}
+      AUTH_HOST: ${AUTH_HOST}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:?Set COOKIE_DOMAIN in .env}
+      AUTHELIA_SESSION_SECRET_FILE: /secrets/session_secret
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /secrets/storage_encryption_key
+      AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET_FILE: /secrets/oidc_hmac_secret
+    volumes:
+      - ./authelia:/config
+      - ./secrets:/secrets:ro
+
+  postgres:
+    image: docker.io/library/postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: taylordb
+      POSTGRES_USER: taylor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./init-secrets.sh first}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taylor -d taylordb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  taylor-os:
+    image: ${TAYLOR_OS_IMAGE:-ghcr.io/twsouthwick/taylor-os:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      authelia:
+        condition: service_started
+    environment:
+      AllowedHosts: ${TAYLOR_HOST}
+      # Trust X-Forwarded-Proto from Caddy so sign-in redirects use https. The app port is not
+      # published, so only containers on this network can reach it.
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      ConnectionStrings__taylordb: Host=postgres;Database=taylordb;Username=taylor;Password=${POSTGRES_PASSWORD}
+      DataProtection__CertificatePath: /secrets/dataprotection.pfx
+      DataProtection__CertificatePassword: ${DATA_PROTECTION_CERTIFICATE_PASSWORD:?Run ./init-secrets.sh first}
+      TAYOS_OIDC_AUTHORITY: https://${AUTH_HOST}
+      TAYOS_OIDC_ISSUER: https://${AUTH_HOST}
+      TAYOS_OIDC_CLIENT_ID: taylor-os
+      TAYOS_OIDC_CLIENT_SECRET: ${TAYOS_OIDC_CLIENT_SECRET:?Run ./init-secrets.sh first}
+    volumes:
+      - ./secrets/dataprotection.pfx:/secrets/dataprotection.pfx:ro
+
+volumes:
+  caddy-data:
+  caddy-config:
+  postgres-data:

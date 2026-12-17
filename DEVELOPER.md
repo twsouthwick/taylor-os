@@ -1,0 +1,107 @@
+# Developing Taylor OS
+
+For installing and running Taylor OS, see [README.md](README.md).
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `src/os-web` | The Blazor Server dashboard (`TayOs.dll`). |
+| `src/os-web.Tests` | Integration tests for persistence, jobs and sign-in. See [its README](src/os-web.Tests/README.md). |
+| `src/TayOs.AppHost` | Aspire AppHost. Composes the web app and PostgreSQL for local development. |
+| `Dockerfile` | Production image for `src/os-web`. |
+| `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`. |
+| `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
+| `.github/workflows` | CI for .NET, the extension and the container image. |
+
+## Prerequisites
+
+- .NET 11 SDK. `global.json` selects `11.0.101` or a newer 11.0 feature band.
+- A container runtime for Aspire's PostgreSQL and the Authelia sign-in test.
+- Node.js, for the extension tests.
+
+## Run locally
+
+```bash
+dotnet run --project src/TayOs.AppHost
+```
+
+Aspire starts PostgreSQL and the web app and opens its dashboard. It prompts for the
+`graph-client-id` and `graph-tenant-id` parameters, which are reserved for Microsoft Graph mailbox
+access.
+
+The AppHost doesn't configure a sign-in provider, so the dashboard shows the sign-in notice and
+data surfaces stay closed. To exercise sign-in, run the Authelia test below or the container stack
+in `deploy/`.
+
+Keep runtime dependencies in the AppHost (`AddProject`, `AddContainer`, `WithReference`) instead of
+hardcoding URLs or connection strings in the app.
+
+## Build and test
+
+```bash
+dotnet build src/os-web/os-web.csproj --nologo
+dotnet build src/TayOs.AppHost/TayOs.AppHost.csproj --nologo
+dotnet test src/os-web.Tests/os-web.Tests.csproj
+npm test
+npm run typecheck
+```
+
+Most tests need a disposable PostgreSQL in `TAYOS_TEST_POSTGRES`. The Authelia sign-in test starts
+its own containers through Aspire and runs on Linux. See
+[src/os-web.Tests/README.md](src/os-web.Tests/README.md) for both.
+
+Database schema and migration rules are in [src/os-web/Data/README.md](src/os-web/Data/README.md).
+
+## Sign-in and ownership
+
+Sign-in uses OpenID Connect (authorization code with PKCE) and is configured only through the
+`TAYOS_OIDC_AUTHORITY`, `TAYOS_OIDC_ISSUER`, `TAYOS_OIDC_CLIENT_ID` and `TAYOS_OIDC_CLIENT_SECRET`
+environment variables. Both URLs must use HTTPS. The validated issuer and subject map to a local
+owner; all dashboard data, jobs and Blazor circuits are scoped to that owner. Email is display
+metadata only.
+
+Outside Development, the app also requires `DataProtection__CertificatePath` (and usually
+`DataProtection__CertificatePassword`) to encrypt the Data Protection key ring stored in PostgreSQL.
+
+## Container image
+
+Build and run the image locally:
+
+```bash
+docker build -t taylor-os:local .
+```
+
+To try it in the full stack, set `TAYLOR_OS_IMAGE=taylor-os:local` in `deploy/.env` and follow the
+README setup. For a machine without public DNS, add a test-only `{ local_certs }` global block to
+the Caddyfile and set `SSL_CERT_FILE` on the `taylor-os` service to Caddy's root certificate
+(`/data/caddy/pki/authorities/local/root.crt` in the `caddy-data` volume) so the app trusts Authelia.
+
+The image is framework-dependent on `mcr.microsoft.com/dotnet/aspnet:11.0`, runs as the non-root
+`app` user and listens on HTTP port 8080. Keep `Dockerfile` restore inputs (`global.json`,
+`nuget.config`, `Directory.Build.*`) in sync with the build.
+
+### Publishing
+
+The [Container workflow](.github/workflows/container.yml) builds the image on pull requests that
+touch the app or image inputs, without pushing. On pushes to `main` it publishes
+`ghcr.io/twsouthwick/taylor-os:latest` and a `sha-<commit>` tag. Pushing a `v1.2.3` tag also
+publishes `1.2.3` and `1.2`.
+
+The package is created private on first publish. To let others pull without signing in, change its
+visibility in the package settings on GitHub.
+
+### Self-hosting stack
+
+`deploy/compose.yaml` runs Caddy, Authelia 4.39, PostgreSQL 18 and the app. Notes for changing it:
+
+- Caddy has a network alias for `AUTH_HOST` so the app reaches Authelia's public HTTPS URL inside the
+  Docker network, with a certificate it already trusts.
+- `ASPNETCORE_FORWARDEDHEADERS_ENABLED` trusts forwarded headers from any source. It's safe only
+  because the app port isn't published.
+- `deploy/authelia/configuration.yml` uses Authelia's template filter. Don't write paired braces in
+  its comments; Authelia will try to evaluate them.
+- Authelia stores only a PBKDF2 hash of the OIDC client secret. `init-secrets.sh` generates the
+  plain value into `.env` for the app and the hash into `secrets/`.
+- Pin image versions. Bump the Authelia version in `compose.yaml`, `init-secrets.sh`, the README and
+  `src/TayOs.AppHost/Program.cs` together.
