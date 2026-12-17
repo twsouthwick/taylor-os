@@ -37,6 +37,9 @@ identity_providers:
         pkce_challenge_method: 'S256'
         redirect_uris:
           - '{{ mustEnv "LOCAL_CALLBACK" }}'
+          {{ if env "LOCAL_WRONG_ISSUER_CALLBACK" }}
+          - '{{ mustEnv "LOCAL_WRONG_ISSUER_CALLBACK" }}'
+          {{ end }}
         scopes: ['openid', 'email', 'profile']
         grant_types: ['authorization_code']
         response_types: ['code']

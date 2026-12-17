@@ -112,12 +112,13 @@ dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~A
 ```
 
 Aspire starts its own disposable PostgreSQL and pinned Authelia container for this test.
-The AppHost wires the fixture through `AddAutheliaTestSignIn`, including the two web
-clients used to test normal sign-in and wrong-issuer rejection.
+The AppHost uses the same `AddAutheliaSignIn` registration as local development. The test
+replaces the default user with two synthetic users and adds a second web client to check
+wrong-issuer rejection.
 No external database, Graph credentials, public DNS, or machine-wide certificate trust
-changes are needed. The test creates a short-lived CA, signing keys, OAuth client secret
-and two synthetic users in a temporary directory. The web processes and test clients trust
-only that fixture CA for the test. The normal CI test command runs this test too.
+changes are needed. The test creates a short-lived CA and signing key in a temporary
+directory and configures its own password and OAuth client secret. The web processes and
+test clients trust the fixture CA for the test. The normal CI test command runs this test too.
 
 The test exercises the actual Authelia authorization-code flow, stable issuer/subject mapping,
 same-email owner isolation, rejection of wrong-issuer and wrong-audience tokens, and guessed

@@ -36,8 +36,14 @@ in the AppHost's .NET user secrets. Find `Parameters:authelia-password` with
 `dotnet user-secrets list --project src/TayOs.AppHost` (this prints other AppHost secrets too).
 Override it with `dotnet user-secrets set "Parameters:authelia-password" "<your-password>" --project src/TayOs.AppHost`
 or the `Parameters__authelia-password` environment variable, then restart Aspire.
+To replace the default account, configure `Authelia:Users` entries with `Username`,
+`DisplayName`, and `Email`. These local accounts share the `authelia-password` parameter.
 The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
+
+[`AddTaylorOsWeb`](src/TayOs.AppHost/WebHostingExtensions.cs) wires the dashboard's dependencies,
+local sign-in, and optional service settings. It also selects the fixture-backed Authelia
+configuration for the sign-in integration test without adding test resources to normal runs.
 
 Both HTTPS endpoints use the ASP.NET Core development certificate. If the browser does not trust
 it, run `dotnet dev-certs https --trust` and restart the browser. Aspire allocates the Authelia
