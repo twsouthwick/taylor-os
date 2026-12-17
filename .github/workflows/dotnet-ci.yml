@@ -73,6 +73,12 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Install Aspire CLI
+        if: steps.changes.outputs.dotnet == 'true'
+        run: |
+          dotnet tool install Aspire.Cli --version 17.0.2 --tool-path "$RUNNER_TEMP/aspire"
+          echo "$RUNNER_TEMP/aspire" >> "$GITHUB_PATH"
+
       - uses: actions/cache@v6
         if: steps.changes.outputs.dotnet == 'true'
         with:

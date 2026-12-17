@@ -4,26 +4,27 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 
 ## Architecture
 - `src/os-web` is the main application. It is a Razor Components app (`Program.cs` wires up interactive server rendering and the app-level service registrations).
-- `src/TayOs.AppHost` is the composition root for local runtime wiring. Register dependencies here with Aspire patterns such as `builder.AddProject(...)`, `builder.AddContainer(...)`, `AddRedis(...)`, etc., rather than hard-coding local service URLs or connection strings in app code.
+- `src/TayOs.AppHost` is the composition root for local runtime wiring. Register dependencies here with Aspire patterns such as `builder.AddDotnetProject(...)`, `builder.AddContainer(...)`, `AddRedis(...)`, etc., rather than hard-coding local service URLs or connection strings in app code.
 - The reusable dashboard shell lives in `src/os-web/Components/DashboardShell.razor`. `Home.razor` passes live state in a `PaneViewContext` to `PaneViewManager`, which composes the registered panes into `DashboardTab` entries.
 - Dashboard tabs submit `TabWorkRequest` and display `WorkItemProgress` (`src/os-web/Models/WorkItemContracts.cs`) through `IAgentOrchestratorService`. Its `PostgresAgentOrchestrator` implementation uses `PostgresJobQueue` for durable, owner-scoped job operations; `JobWorker` executes queued jobs and records their progress and outcomes.
 - `.github/extensions/taylor-os` is the Node-based Copilot extension that registers the Taylor OS canvas, mailbox tools, and workflows. It is distinct from the web app.
 
 ## Aspire rules
 - Keep the app host in `src/TayOs.AppHost` and use it to register all runtime dependencies.
-- Prefer `builder.AddProject(...)`, `builder.AddContainer(...)`, and `WithReference(...)` patterns from .NET Aspire rather than hardcoding local service URLs in application code.
+- Prefer `builder.AddDotnetProject(...)`, `builder.AddContainer(...)`, and `WithReference(...)` patterns from Aspire rather than hardcoding local service URLs in application code.
 - Keep application projects focused on business logic and frameworks; do not couple them directly to local infrastructure setup or deployment topology.
 - When introducing new dependencies (databases, APIs, queues, caches, background workers), add them to the AppHost first and then reference them from the consuming project.
 - Use environment variables and service discovery instead of ad hoc connection strings in app startup code when Aspire can provide the dependency.
 
 ## Build, test, and validation commands
 - .NET SDK: `global.json` selects .NET 11 SDK `11.0.101` or a newer stable .NET 11.0 SDK.
+- Install the Aspire CLI bundle before building or testing the AppHost. Match the version in `src/TayOs.AppHost/TayOs.AppHost.csproj`.
 - Build the web app:
   - `dotnet build src/os-web/os-web.csproj --nologo`
 - Build the AppHost and its composition root:
   - `dotnet build src/TayOs.AppHost/TayOs.AppHost.csproj --nologo`
 - Run the app locally:
-  - `dotnet run --project src/TayOs.AppHost`
+  - `aspire start` (`aspire start --isolated` in worktrees)
 - Run the JS test suite:
   - `npm test`
 - Run the TypeScript check for the extension project:

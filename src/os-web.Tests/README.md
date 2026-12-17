@@ -4,6 +4,9 @@ Keep unit and integration tests in `os-web.Tests` so they can share fixtures and
 access to internal app types without a second project. Mark tests that need PostgreSQL or
 Aspire as `Category=Integration`; new database-free unit tests belong under `Unit/`.
 
+The test project references the AppHost, so install the matching
+[Aspire CLI](../../DEVELOPER.md#prerequisites) before building it or running tests.
+
 Run the database-free tests without credentials or a local database:
 
 ```powershell
