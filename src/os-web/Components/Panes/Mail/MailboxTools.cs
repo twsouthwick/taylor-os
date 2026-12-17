@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace TayOs.Services;
+namespace TayOs.Components.Panes.Mail;
 
 /// <summary>
 /// App-local mailbox capability surface for one owner and one specific mailbox. These are ordinary
