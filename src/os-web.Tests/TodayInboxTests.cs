@@ -29,6 +29,8 @@ public sealed class TodayInboxTests
         await test.ClassifyAsync(test.OwnerId, gmail, ("shared", MailCategory.Reply, MailSuggestion.Keep));
         await test.ClassifyAsync(test.OwnerId, outlook, ("shared", MailCategory.TakeAction, MailSuggestion.Keep));
         await test.ClassifyAsync(test.OtherOwnerId, other, ("shared", MailCategory.Reply, MailSuggestion.Keep));
+        var savedToday = await test.Inbox.GetTodayAsync(test.OwnerId, default);
+        Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
         Assert.True(await test.Inbox.RecordFailureAsync(test.OwnerId, gmail, InboxSyncStatus.Failed, "Inbox refresh failed.",
             await test.FenceAsync(test.OwnerId, gmail), default));
         await test.Orchestrator.QueueAsync(test.OtherOwnerId, new TabWorkRequest("bob-refresh", "mail", "Private job",

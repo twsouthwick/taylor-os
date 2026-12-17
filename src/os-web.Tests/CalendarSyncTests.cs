@@ -27,8 +27,10 @@ public sealed class CalendarSyncTests
         var signals = new JobSignals();
         var fake = new FakeEmailProvider();
         var clock = new TestClock();
-        var connections = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock, signals);
-        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) }), signals);
+        var protection = new EphemeralDataProtectionProvider();
+        var cache = new ProtectedCache(protection);
+        var connections = new ConnectedAccountStore(contexts, protection, clock, signals);
+        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) }), signals, cache);
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(contexts);
@@ -70,7 +72,7 @@ public sealed class CalendarSyncTests
         await using (var ui = new BunitContext())
         {
             ui.Services.AddSingleton(store);
-            ui.Services.AddSingleton(new InboxStore(contexts, clock));
+            ui.Services.AddSingleton(new InboxStore(contexts, clock, cache));
             ui.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
             ui.Services.AddSingleton<TimeProvider>(clock);
             ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);

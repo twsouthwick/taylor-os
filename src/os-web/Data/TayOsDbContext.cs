@@ -163,6 +163,7 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(o => o.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
             entity.Property<uint>("xmin").IsRowVersion();
             entity.HasIndex(o => new { o.OwnerId, o.ExpiresAtUtc });
+            entity.HasIndex(o => o.ExpiresAtUtc);
             entity.HasOne<MailboxAccount>()
                 .WithMany()
                 .HasForeignKey(o => new { o.OwnerId, o.MailboxAlias })
@@ -219,6 +220,7 @@ public sealed class TayOsDbContext : DbContext
             entity.HasIndex(j => new { j.OwnerId, j.Lane, j.Sequence }).HasFilter(active);
             entity.HasIndex(j => j.Sequence).HasFilter(active);
             entity.HasIndex(j => j.LeaseUntil).HasFilter(""" "Status" = 'Running' """);
+            entity.HasIndex(j => j.CompletedAt).HasFilter(""" "CompletedAt" IS NOT NULL """);
             entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(j => j.OwnerId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(j => new { j.OwnerId, Alias = j.ConnectionAlias })
                 .OnDelete(DeleteBehavior.Cascade);
@@ -249,10 +251,8 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(m => m.ProviderMessageId).HasMaxLength(512).UseCollation("C");
             entity.Property(m => m.Sender).HasMaxLength(256);
             entity.Property(m => m.Subject).HasMaxLength(512);
-            entity.Property(m => m.Preview).HasMaxLength(1024);
             entity.Property(m => m.Attention).HasConversion<string>().HasMaxLength(32);
             entity.Property(m => m.Suggestion).HasConversion<string>().HasMaxLength(32);
-            entity.Property(m => m.ClassificationRationale).HasMaxLength(300);
             entity.HasIndex(m => new { m.OwnerId, m.ReceivedAtUtc });
             entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(m => new { m.OwnerId, m.MailboxAlias })
                 .OnDelete(DeleteBehavior.Cascade);

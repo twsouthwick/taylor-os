@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -41,7 +42,8 @@ public static class EnsureCreatedDatabaseUpgrader
     public static async Task MigrateAsync(
         TayOsDbContext db,
         ILogger logger,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IDataProtectionProvider? managedProtection = null)
     {
         await db.Database.OpenConnectionAsync(cancellationToken);
         try
@@ -56,6 +58,7 @@ public static class EnsureCreatedDatabaseUpgrader
             {
                 await ResetUnownedEnsureCreatedSchemaAsync(connection, logger, cancellationToken);
                 await db.Database.MigrateAsync(cancellationToken);
+                await ProtectedCacheUpgrade.SealAsync(db, managedProtection, cancellationToken);
             }
             finally
             {

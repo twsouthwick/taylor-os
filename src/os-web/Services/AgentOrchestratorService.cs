@@ -62,13 +62,16 @@ internal sealed class PostgresAgentOrchestrator(
         return job is null ? null : ToProgress(job);
     }
 
-    private static WorkItemProgress ToProgress(Job job)
+    private WorkItemProgress ToProgress(Job job)
     {
         var payload = JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)
             ?? throw new JsonException($"Job {job.Id} has no dashboard payload.");
-        var result = job.Result is null ? null : JsonSerializer.Deserialize<JobResult>(job.Result);
-        return new WorkItemProgress(job.Id.ToString(), payload.Source, payload.Title, job.Status, job.Progress, job.Message,
+        // One unreadable saved result must not hide the owner's other jobs. Worker checkpoint reads stay strict.
+        var message = queue.TryReadResult(job, out var result) ? job.Message : $"{job.Message} {UnreadableResultMessage}";
+        return new WorkItemProgress(job.Id.ToString(), payload.Source, payload.Title, job.Status, job.Progress, message,
             job.UpdatedAt, result?.Summaries ?? [], result?.Recommendations ?? [], job.Kind, job.ConnectionAlias,
             job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0);
     }
+
+    internal const string UnreadableResultMessage = "Its saved result can't be read.";
 }

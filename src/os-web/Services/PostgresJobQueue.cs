@@ -19,9 +19,14 @@ internal sealed class PostgresJobQueue(
     IDbContextFactory<TayOsDbContext> contexts,
     OwnerScopedDbContextFactory ownerContexts,
     IOptions<JobRunnerOptions> options,
-    JobSignals signals)
+    JobSignals signals,
+    ProtectedCache cache)
 {
     private readonly JobRunnerOptions _options = options.Value;
+
+    internal JobResult? ReadResult(Job job) => cache.ReadJobResult(job);
+
+    internal bool TryReadResult(Job job, out JobResult? result) => cache.TryReadJobResult(job, out result);
 
     public async Task<Job> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct)
     {
@@ -208,7 +213,8 @@ internal sealed class PostgresJobQueue(
         await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
         var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE jobs SET "Checkpoint" = {checkpoint}, "Progress" = {progress}, "Message" = {message},
-                            "Result" = CAST({JsonSerializer.Serialize(result)} AS jsonb), "UpdatedAt" = clock_timestamp()
+                            "Result" = CAST({cache.SealJobResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result))} AS jsonb),
+                            "UpdatedAt" = clock_timestamp()
             WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
               AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp() AND NOT "CancelRequested"
             """, ct);
@@ -230,7 +236,7 @@ internal sealed class PostgresJobQueue(
                 "Message" = CASE WHEN "CancelRequested" THEN 'Cancelled.' ELSE {message} END,
                 "Error" = CASE WHEN "CancelRequested" THEN NULL ELSE {error} END,
                 "Result" = CASE WHEN "CancelRequested" THEN "Result"
-                           ELSE COALESCE(CAST({(result is null ? null : JsonSerializer.Serialize(result))} AS jsonb), "Result") END,
+                           ELSE COALESCE(CAST({(result is null ? null : cache.SealJobResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result)))} AS jsonb), "Result") END,
                 "Progress" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Completed} THEN 100 ELSE "Progress" END,
                 "UpdatedAt" = clock_timestamp(), "AvailableAt" = clock_timestamp() + {delay},
                 "CompletedAt" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Queued} THEN NULL ELSE clock_timestamp() END,

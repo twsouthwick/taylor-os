@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -286,6 +287,45 @@ public sealed class JobWorkerTests
     }
 
     [Fact]
+    public async Task UnreadableSavedResultIsListedButNeverResumed()
+    {
+        await using var test = await JobTest.CreateAsync();
+        var corrupt = await test.EnqueueAsync("corrupt", "personal");
+        var healthy = await test.EnqueueAsync("healthy", "workiq");
+        var claimed = Assert.IsType<Job>(await test.Queue.ClaimAsync(default));
+        Assert.Equal(corrupt.Id, claimed.Id.ToString());
+        Assert.True(await test.Queue.CheckpointAsync(claimed, 1, 50, "Saved partial progress.", Partial, default));
+        await using var db = test.Factory.CreateDbContext();
+        // Simulates a key ring that can no longer decrypt this one saved checkpoint.
+        await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "Result" = '"not-ciphertext"'::jsonb WHERE "Id" = {claimed.Id}""");
+
+        var listed = (await test.Orchestrator.GetAllAsync(test.OwnerId)).ToDictionary(item => item.Id);
+        Assert.Equal("Saved partial progress. " + PostgresAgentOrchestrator.UnreadableResultMessage, listed[corrupt.Id].Message);
+        Assert.Empty(listed[corrupt.Id].Summaries);
+        Assert.Equal(WorkItemStatus.Queued, listed[healthy.Id].Status);
+
+        await ExpireAsync(db, claimed.Id);
+        var ran = new System.Collections.Concurrent.ConcurrentBag<string>();
+        await using var services = test.CreateServices(run: (_, payload, _, _) =>
+        {
+            ran.Add(payload.Title);
+            return Task.FromResult(new JobOutcome(Partial, "Done."));
+        });
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            await test.WaitForAsync(corrupt.Id, WorkItemStatus.Failed);
+            await test.WaitForAsync(healthy.Id, WorkItemStatus.Completed);
+            Assert.Equal(["healthy"], ran);
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+
+    [Fact]
     public async Task AuthenticationFailureDoesNotRetryAutomatically()
     {
         await using var test = await JobTest.CreateAsync();
@@ -436,6 +476,7 @@ public sealed class JobWorkerTests
     private sealed class JobTest(PostgresTestDatabase database) : IAsyncDisposable
     {
         private ServiceProvider _services = null!;
+        private readonly ProtectedCache _cache = new(new EphemeralDataProtectionProvider());
         public Guid OwnerId { get; } = Guid.NewGuid();
         public Guid OtherOwnerId { get; } = Guid.NewGuid();
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory();
@@ -477,6 +518,7 @@ public sealed class JobWorkerTests
             services.AddSingleton<OwnerScopedDbContextFactory>();
             services.AddSingleton<JobSignals>();
             services.AddSingleton<PostgresJobQueue>();
+            services.AddSingleton(_cache);
             services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
             services.AddSingleton<JobWorker>();
             foreach (var kind in Enum.GetValues<JobKind>())

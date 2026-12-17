@@ -86,6 +86,10 @@ public sealed class InboxSyncTests
         }
         await test.Services.GetRequiredService<ConnectedAccountStore>().RemoveAsync(test.OwnerId, alias, default);
         Assert.Empty(await store.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
+        Assert.Null(await test.Inbox.GetCursorAsync(test.OwnerId, alias, default));
+        Assert.Empty((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages);
+        Assert.Empty(await test.Orchestrator.GetAllAsync(test.OwnerId));
+        Assert.NotEmpty(await test.Orchestrator.GetAllAsync(test.OtherOwnerId));
         await using (var db = await test.Factory.CreateDbContextAsync())
         {
             db.SetOwner(test.OtherOwnerId);
@@ -329,6 +333,15 @@ public sealed class InboxSyncTests
         Assert.Equal((InboxGroup.NeedsYou, "Take action"), (messages["b"].Group, messages["b"].StatusLabel));
         Assert.Equal((InboxGroup.SuggestedCleanup, MailSuggestion.Delete), (messages["c"].Group, messages["c"].Suggestion));
         Assert.Null(messages["a"].Attention);
+        Assert.Equal("Needs a signature.", messages["b"].Rationale);
+        await using (var db = await test.Factory.CreateDbContextAsync())
+        {
+            db.SetOwner(test.OwnerId);
+            var stored = await db.InboxMessages.SingleAsync(m => m.ProviderMessageId == "b");
+            Assert.DoesNotContain("Preview of Contract to sign", stored.Preview);
+            Assert.DoesNotContain("Needs a signature.", stored.ClassificationRationale);
+            Assert.DoesNotContain("fake:", (await db.InboxSyncStates.SingleAsync()).Cursor);
+        }
 
         // A result for content that changed after it was read is not saved.
         var read = await test.Inbox.ReadMessagesAsync(test.OwnerId, alias, 10, default);
@@ -337,6 +350,59 @@ public sealed class InboxSyncTests
         await test.Inbox.SaveAsync(test.OwnerId, alias, read.Where(m => m.Id.EndsWith(":b", StringComparison.Ordinal))
             .Select(m => new MailClassification(m.Id, m.Subject, MailCategory.Reply, "Stale.")).ToList(), default);
         Assert.Null((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.Single(m => m.MessageId == "b").Attention);
+        Assert.Empty(test.Provider.AttemptedWrites);
+    }
+
+    [Fact]
+    public async Task ClassificationWriteFailureRollsBackTheWholeBatch()
+    {
+        await using var test = await InboxTest.CreateAsync();
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
+        test.Provider.Deliver(mailbox, Message("a", "First"), Message("b", "Second"));
+        await test.SyncAsync(test.OwnerId, alias);
+        var messages = await test.Inbox.ReadMessagesAsync(test.OwnerId, alias, 2, default);
+        Assert.Equal(2, messages.Count);
+        var writes = 0;
+        test.Faults.Arm(sql => sql.Contains("UPDATE inbox_messages", StringComparison.Ordinal) && ++writes == 2);
+
+        var error = await Record.ExceptionAsync(() => test.Inbox.SaveAsync(test.OwnerId, alias, messages
+            .Select(m => new MailClassification(m.Id, m.Subject, MailCategory.Reply, "Synthetic reason.")).ToArray(), default));
+        Assert.NotNull(error);
+        Assert.True(TransientDatabaseFailure.IsTransient(error));
+        Assert.All((await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages, message => Assert.Null(message.Attention));
+    }
+
+    [Fact]
+    public async Task UnreadableSavedPayloadsDegradePerMessageAndAFullRefreshReplacesThem()
+    {
+        await using var test = await InboxTest.CreateAsync();
+        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
+        test.Provider.Deliver(mailbox, Message("a", "First"), Message("b", "Second"));
+        await test.SyncAsync(test.OwnerId, alias);
+        await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.Reply, MailSuggestion.Keep), ("b", MailCategory.Reply, MailSuggestion.Keep));
+        await using var db = await test.Factory.CreateDbContextAsync();
+        // Simulates values the current key ring can no longer decrypt.
+        await db.Database.ExecuteSqlAsync($"""UPDATE inbox_messages SET "ClassificationRationale" = 'not-ciphertext' WHERE "ProviderMessageId" = 'a'""");
+
+        var messages = (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.ToDictionary(m => m.MessageId);
+        Assert.Equal((MailCategory.Reply, InboxStore.UnreadableRationale), (messages["a"].Attention, messages["a"].Rationale));
+        Assert.Equal("Reason.", messages["b"].Rationale);
+
+        await db.Database.ExecuteSqlAsync($"""UPDATE inbox_messages SET "Preview" = 'not-ciphertext' WHERE "ProviderMessageId" = 'b'""");
+        await db.Database.ExecuteSqlAsync($"""UPDATE inbox_sync_states SET "Cursor" = 'not-ciphertext'""");
+        Assert.Null(await test.Inbox.GetCursorAsync(test.OwnerId, alias, default));
+        Assert.Equal("", (await test.Inbox.ReadMessagesAsync(test.OwnerId, alias, 10, default)).Single(m => m.Id.EndsWith(":b", StringComparison.Ordinal)).Body);
+
+        var reads = test.Provider.InboxReads.Count;
+        Assert.Equal(WorkItemStatus.Completed, (await test.SyncAsync(test.OwnerId, alias)).Status);
+        Assert.Null(test.Provider.InboxReads[reads].Cursor);
+        Assert.StartsWith("fake:", await test.Inbox.GetCursorAsync(test.OwnerId, alias, default), StringComparison.Ordinal);
+        var bodies = (await test.Inbox.ReadMessagesAsync(test.OwnerId, alias, 10, default)).ToDictionary(m => m.Id.Split(':', 3)[2], m => m.Body);
+        Assert.Equal("Preview of Second", bodies["b"]);
+        messages = (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.ToDictionary(m => m.MessageId);
+        // The unreadable preview couldn't prove "b" was unchanged, so it awaits a new classification; "a" keeps its own.
+        Assert.Null(messages["b"].Attention);
+        Assert.Equal(MailCategory.Reply, messages["a"].Attention);
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
@@ -632,6 +698,7 @@ public sealed class InboxSyncTests
             services.AddSingleton<JobWorker>();
             services.AddSingleton(TimeProvider.System);
             services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+            services.AddSingleton<ProtectedCache>();
             // A synthetic Gmail registration so token refresh can run; its token endpoint is the fake below.
             services.AddSingleton(new ConnectedAccountSettings(key => key switch
             {
