@@ -1,5 +1,3 @@
-using Microsoft.AspNetCore.DataProtection.KeyManagement;
-using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Components;
 using TayOs.Data;
@@ -23,10 +21,7 @@ builder.Services.AddSingleton<IAgentOrchestratorService, InMemoryAgentOrchestrat
 builder.Services.AddDbContextFactory<TayOsDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("taylordb")));
 builder.Services.AddSingleton<OwnerScopedDbContextFactory>();
-builder.Services.AddDataProtection();
-builder.Services.AddSingleton<IXmlRepository, PostgresXmlRepository>();
-builder.Services.AddOptions<KeyManagementOptions>()
-    .Configure<IXmlRepository>((options, xmlRepository) => options.XmlRepository = xmlRepository);
+builder.Services.AddPostgresDataProtection(builder.Configuration, builder.Environment.IsDevelopment());
 
 builder.Services.AddSingleton<MailboxSelectionStore>();
 builder.Services.AddSingleton<MailboxAuthService>();
@@ -39,11 +34,10 @@ var app = builder.Build();
 using (var startupScope = app.Services.CreateScope())
 {
     var dbContextFactory = startupScope.ServiceProvider.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
-    using var appDb = dbContextFactory.CreateDbContext();
+    await using var appDb = await dbContextFactory.CreateDbContextAsync();
     var logger = startupScope.ServiceProvider.GetRequiredService<ILoggerFactory>()
         .CreateLogger("TayOs.Database");
-    await EnsureCreatedDatabaseUpgrader.ResetUnownedEnsureCreatedSchemaAsync(appDb, logger);
-    await appDb.Database.MigrateAsync();
+    await EnsureCreatedDatabaseUpgrader.MigrateAsync(appDb, logger);
 }
 
 // Configure the HTTP request pipeline.

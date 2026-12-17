@@ -1,7 +1,8 @@
-using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.DataProtection.KeyManagement;
-using Microsoft.AspNetCore.DataProtection.Repositories;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -134,6 +135,40 @@ public sealed class PersistenceMigrationTests
     }
 
     [Fact]
+    public async Task RemovingMailboxRevokesOnlyItsPreparedOperations()
+    {
+        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        var dbFactory = testDatabase.CreateContextFactory();
+        await MigrateAsync(dbFactory);
+
+        var ownerA = Guid.NewGuid();
+        var ownerB = Guid.NewGuid();
+        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        const string alias = "same-alias";
+        const string operationId = "same-operation";
+        await AddOwnerAndStateAsync(scopedFactory, ownerA, alias, operationId, "owner-a");
+        await AddOwnerAndStateAsync(scopedFactory, ownerB, alias, operationId, "owner-b");
+
+        var operations = new MailboxOperationService(
+            new MailboxAuthService(new ConfigurationBuilder().Build()),
+            scopedFactory);
+        Assert.Contains("\"status\":\"confirmed-dry-run\"",
+            await operations.ConfirmReviewAsync(ownerA, operationId, alias, dryRun: true));
+
+        await using (var db = await scopedFactory.CreateDbContextAsync(ownerA))
+        {
+            Assert.Equal(1, await db.MailboxAccounts.Where(account => account.Alias == alias).ExecuteDeleteAsync());
+            Assert.Empty(await db.PreparedMailboxOperations.ToListAsync());
+        }
+
+        Assert.Contains("\"status\":\"not-found\"",
+            await operations.ConfirmReviewAsync(ownerA, operationId, alias, dryRun: false));
+        Assert.Contains("\"status\":\"mailbox-not-found\"", operations.PrepareReview(ownerA, alias, "Inbox", 0));
+        Assert.Contains("\"status\":\"confirmed-dry-run\"",
+            await operations.ConfirmReviewAsync(ownerB, operationId, alias, dryRun: true));
+    }
+
+    [Fact]
     public async Task KnownEnsureCreatedBaselineIsResetBeforeOwnerScopedMigration()
     {
         await using var testDatabase = await PostgresTestDatabase.CreateAsync();
@@ -166,10 +201,7 @@ public sealed class PersistenceMigrationTests
             await command.ExecuteNonQueryAsync();
         }
 
-        var dbFactory = testDatabase.CreateContextFactory();
-        await using var db = dbFactory.CreateDbContext();
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            EnsureCreatedDatabaseUpgrader.ResetUnownedEnsureCreatedSchemaAsync(db, NullLogger.Instance));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => MigrateAsync(testDatabase.CreateContextFactory()));
 
         await using var verifyConnection = new NpgsqlConnection(testDatabase.ConnectionString);
         await verifyConnection.OpenAsync();
@@ -177,45 +209,148 @@ public sealed class PersistenceMigrationTests
         Assert.Equal("synthetic", await verifyCommand.ExecuteScalarAsync());
     }
 
+    [Theory]
+    [InlineData("CREATE TABLE owners (marker text); INSERT INTO owners VALUES ('synthetic');",
+        "EXISTS (SELECT 1 FROM owners WHERE marker = 'synthetic')")]
+    [InlineData("CREATE TABLE data_protection_keys (marker text); INSERT INTO data_protection_keys VALUES ('synthetic');",
+        "EXISTS (SELECT 1 FROM data_protection_keys WHERE marker = 'synthetic')")]
+    [InlineData("CREATE TYPE owners AS ENUM ('synthetic');", "to_regtype('owners') IS NOT NULL")]
+    public async Task MixedBaselineKeepsLegacyTablesAndData(string createExtraObject, string extraObjectStillExists)
+    {
+        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await CreateLegacyEnsureCreatedSchemaAsync(testDatabase.ConnectionString);
+        await using var connection = new NpgsqlConnection(testDatabase.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(createExtraObject, connection);
+        await command.ExecuteNonQueryAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => MigrateAsync(testDatabase.CreateContextFactory()));
+
+        command.CommandText = $"""
+            SELECT EXISTS (SELECT 1 FROM mailbox_accounts WHERE "Alias" = 'legacy-synthetic')
+                AND EXISTS (SELECT 1 FROM prepared_mailbox_operations WHERE "OperationId" = 'legacy-synthetic-operation')
+                AND ({extraObjectStillExists})
+            """;
+        Assert.Equal(true, await command.ExecuteScalarAsync());
+        Assert.DoesNotContain("__EFMigrationsHistory", await ReadTableNamesAsync(testDatabase.ConnectionString));
+    }
+
     [Fact]
-    public async Task DataProtectionXmlRepositoryPersistsKeysAcrossInstances()
+    public async Task ConcurrentBootstrapsWaitOnDatabaseLockBeforeResetAndMigrate()
+    {
+        await using var testDatabase = await PostgresTestDatabase.CreateAsync();
+        await CreateLegacyEnsureCreatedSchemaAsync(testDatabase.ConnectionString);
+        var dbFactory = testDatabase.CreateContextFactory();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var cancellationToken = timeout.Token;
+        await using var lockHolder = new NpgsqlConnection(testDatabase.ConnectionString);
+        await lockHolder.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended('taylor-os:web-schema-bootstrap', 0))",
+            lockHolder);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        var migrations = Task.WhenAll(MigrateAsync(dbFactory, cancellationToken), MigrateAsync(dbFactory, cancellationToken));
+        try
+        {
+            command.CommandText = """
+                SELECT count(*) FROM pg_catalog.pg_locks
+                WHERE locktype = 'advisory' AND NOT granted
+                    AND pg_backend_pid() = ANY(pg_catalog.pg_blocking_pids(pid))
+                """;
+            while (!migrations.IsCompleted && !Equals(2L, await command.ExecuteScalarAsync(cancellationToken)))
+            {
+                await Task.Delay(20, cancellationToken);
+            }
+
+            Assert.False(migrations.IsCompleted, "Both startups must wait before modifying the legacy schema.");
+            command.CommandText = "SELECT \"Alias\" FROM mailbox_accounts";
+            Assert.Equal("legacy-synthetic", await command.ExecuteScalarAsync(cancellationToken));
+        }
+        finally
+        {
+            await lockHolder.CloseAsync();
+            await migrations;
+        }
+
+        await using var db = dbFactory.CreateDbContext();
+        Assert.Single(await db.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await db.MailboxAccounts.IgnoreQueryFilters().ToListAsync());
+        Assert.Empty(await db.PreparedMailboxOperations.IgnoreQueryFilters().ToListAsync());
+    }
+
+    [Fact]
+    public async Task DataProtectionPersistsOnlyWrappedKeysAndDecryptsAcrossInstances()
     {
         await using var testDatabase = await PostgresTestDatabase.CreateAsync();
         var dbFactory = testDatabase.CreateContextFactory();
         await MigrateAsync(dbFactory);
 
-        using var firstServiceProvider = CreateDataProtectionProvider(dbFactory);
-        var protector = firstServiceProvider.GetRequiredService<IDataProtectionProvider>()
-            .CreateProtector("synthetic-test-purpose");
-        var ciphertext = protector.Protect("synthetic protected payload");
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=Taylor OS synthetic test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
+        var password = Guid.NewGuid().ToString("N");
+        var directory = Directory.CreateTempSubdirectory("tayos-test-cert-");
+        var certificatePath = Path.Combine(directory.FullName, "synthetic.pfx");
+        try
+        {
+            await File.WriteAllBytesAsync(certificatePath, certificate.Export(X509ContentType.Pkcs12, password));
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["DataProtection:CertificatePath"] = certificatePath,
+                ["DataProtection:CertificatePassword"] = password
+            }).Build();
 
-        using var secondServiceProvider = CreateDataProtectionProvider(testDatabase.CreateContextFactory());
-        var reopenedProtector = secondServiceProvider.GetRequiredService<IDataProtectionProvider>()
-            .CreateProtector("synthetic-test-purpose");
-        Assert.NotEqual("synthetic protected payload", ciphertext);
-        Assert.Equal("synthetic protected payload", reopenedProtector.Unprotect(ciphertext));
+            const string purpose = "synthetic-test-purpose";
+            const string payload = "synthetic protected payload";
+            string ciphertext;
+            using (var first = CreateDataProtectionProvider(dbFactory, configuration))
+            {
+                ciphertext = first.GetRequiredService<IDataProtectionProvider>().CreateProtector(purpose).Protect(payload);
+            }
 
-        await using var db = dbFactory.CreateDbContext();
-        Assert.NotEmpty(await db.DataProtectionKeys.ToListAsync());
+            await using var db = dbFactory.CreateDbContext();
+            var key = XElement.Parse((await db.DataProtectionKeys.SingleAsync()).Xml);
+            Assert.Contains(key.Descendants(), element => element.Name.LocalName == "encryptedSecret");
+            Assert.DoesNotContain(key.Descendants(), element => element.Name.LocalName == "masterKey");
+
+            using var second = CreateDataProtectionProvider(testDatabase.CreateContextFactory(), configuration);
+            var protector = second.GetRequiredService<IDataProtectionProvider>().CreateProtector(purpose);
+            Assert.Equal(payload, protector.Unprotect(ciphertext));
+        }
+        finally
+        {
+            File.Delete(certificatePath);
+            directory.Delete();
+        }
     }
 
-    private static ServiceProvider CreateDataProtectionProvider(IDbContextFactory<TayOsDbContext> dbFactory)
+    [Fact]
+    public void DataProtectionRequiresCertificateOutsideDevelopment()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            new ServiceCollection().AddPostgresDataProtection(configuration, isDevelopment: false));
+        Assert.Contains("DataProtection:CertificatePath", exception.Message);
+    }
+
+    private static ServiceProvider CreateDataProtectionProvider(
+        IDbContextFactory<TayOsDbContext> dbFactory,
+        IConfiguration configuration)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(dbFactory);
-        services.AddSingleton<IXmlRepository, PostgresXmlRepository>();
-        services.AddDataProtection();
-        services.AddOptions<KeyManagementOptions>()
-            .Configure<IXmlRepository>((options, xmlRepository) => options.XmlRepository = xmlRepository);
+        services.AddPostgresDataProtection(configuration, isDevelopment: false);
         return services.BuildServiceProvider();
     }
 
-    private static async Task MigrateAsync(IDbContextFactory<TayOsDbContext> dbFactory)
+    private static async Task MigrateAsync(
+        IDbContextFactory<TayOsDbContext> dbFactory,
+        CancellationToken cancellationToken = default)
     {
-        await using var db = await dbFactory.CreateDbContextAsync();
-        await EnsureCreatedDatabaseUpgrader.ResetUnownedEnsureCreatedSchemaAsync(db, NullLogger.Instance);
-        await db.Database.MigrateAsync();
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, NullLogger.Instance, cancellationToken);
     }
 
     private static async Task AddOwnerAndStateAsync(

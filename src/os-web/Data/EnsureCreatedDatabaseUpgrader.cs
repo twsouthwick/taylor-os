@@ -1,10 +1,13 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace TayOs.Data;
 
 public static class EnsureCreatedDatabaseUpgrader
 {
+    private const string BootstrapLockKey = "pg_catalog.hashtextextended('taylor-os:web-schema-bootstrap', 0)";
+
     private sealed record ColumnDefinition(string DataType, int? MaximumLength, bool IsNullable);
 
     private static readonly IReadOnlyDictionary<string, Dictionary<string, ColumnDefinition>> LegacyColumns =
@@ -35,7 +38,7 @@ public static class EnsureCreatedDatabaseUpgrader
             }
         };
 
-    public static async Task ResetUnownedEnsureCreatedSchemaAsync(
+    public static async Task MigrateAsync(
         TayOsDbContext db,
         ILogger logger,
         CancellationToken cancellationToken = default)
@@ -43,62 +46,79 @@ public static class EnsureCreatedDatabaseUpgrader
         await db.Database.OpenConnectionAsync(cancellationToken);
         try
         {
+            // A session lock spans both the legacy reset transaction and EF's migration transaction.
             var connection = db.Database.GetDbConnection();
-            var schema = await ReadCurrentSchemaAsync(connection, cancellationToken);
-            if (await TableExistsAsync(connection, schema, "__EFMigrationsHistory", cancellationToken))
-            {
-                return;
-            }
+            await using var lockCommand = connection.CreateCommand();
+            lockCommand.CommandText = $"SELECT pg_catalog.pg_advisory_lock({BootstrapLockKey})";
+            await lockCommand.ExecuteNonQueryAsync(cancellationToken);
 
-            var existingTables = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var tableName in LegacyColumns.Keys)
+            try
             {
-                if (await TableExistsAsync(connection, schema, tableName, cancellationToken))
-                {
-                    existingTables.Add(tableName);
-                }
+                await ResetUnownedEnsureCreatedSchemaAsync(connection, logger, cancellationToken);
+                await db.Database.MigrateAsync(cancellationToken);
             }
-
-            if (existingTables.Count == 0)
+            finally
             {
-                return;
+                lockCommand.CommandText = $"SELECT pg_catalog.pg_advisory_unlock({BootstrapLockKey})";
+                await lockCommand.ExecuteNonQueryAsync();
             }
-
-            if (existingTables.Count != LegacyColumns.Count)
-            {
-                throw new InvalidOperationException(
-                    "The database has a partial EnsureCreated schema without migration history; refusing to alter it.");
-            }
-
-            foreach (var (tableName, expectedColumns) in LegacyColumns)
-            {
-                var actualColumns = await ReadColumnsAsync(connection, schema, tableName, cancellationToken);
-                if (!MatchesExpectedColumns(actualColumns, expectedColumns))
-                {
-                    throw new InvalidOperationException(
-                        $"The legacy table '{tableName}' does not match the reviewed EnsureCreated baseline; refusing to alter it.");
-                }
-            }
-
-            await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-            await using (var command = connection.CreateCommand())
-            {
-                command.Transaction = transaction;
-                command.CommandText = """
-                    DROP TABLE "prepared_mailbox_operations";
-                    DROP TABLE "mailbox_accounts";
-                    """;
-                await command.ExecuteNonQueryAsync(cancellationToken);
-            }
-
-            await transaction.CommitAsync(cancellationToken);
-            logger.LogWarning(
-                "Reset the known EnsureCreated baseline. Legacy mailbox selections and prepared approvals were discarded because they have no owner and must not be adopted.");
         }
         finally
         {
             await db.Database.CloseConnectionAsync();
         }
+    }
+
+    private static async Task ResetUnownedEnsureCreatedSchemaAsync(
+        DbConnection connection,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var schema = await ReadCurrentSchemaAsync(connection, cancellationToken);
+        var schemaObjects = await ReadSchemaObjectsAsync(connection, schema, cancellationToken);
+        if (schemaObjects.TryGetValue("__EFMigrationsHistory", out var historyIsTable) && historyIsTable)
+        {
+            return;
+        }
+
+        if (schemaObjects.Count == 0)
+        {
+            return;
+        }
+
+        if (schemaObjects.Count != LegacyColumns.Count
+            || !LegacyColumns.Keys.All(name => schemaObjects.TryGetValue(name, out var isTable) && isTable))
+        {
+            throw new InvalidOperationException(
+                "The database has an unrecognized schema without migration history; refusing to alter it.");
+        }
+
+        foreach (var (tableName, expectedColumns) in LegacyColumns)
+        {
+            var actualColumns = await ReadColumnsAsync(connection, schema, tableName, cancellationToken);
+            if (!MatchesExpectedColumns(actualColumns, expectedColumns))
+            {
+                throw new InvalidOperationException(
+                    $"The legacy table '{tableName}' does not match the reviewed EnsureCreated baseline; refusing to alter it.");
+            }
+        }
+
+        using var commandBuilder = new NpgsqlCommandBuilder();
+        var quotedSchema = commandBuilder.QuoteIdentifier(schema);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = $"""
+                DROP TABLE {quotedSchema}."prepared_mailbox_operations";
+                DROP TABLE {quotedSchema}."mailbox_accounts";
+                """;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        logger.LogWarning(
+            "Reset the known EnsureCreated baseline. Legacy mailbox selections and prepared approvals were discarded because they have no owner and must not be adopted.");
     }
 
     private static async Task<string> ReadCurrentSchemaAsync(DbConnection connection, CancellationToken cancellationToken)
@@ -109,24 +129,33 @@ public static class EnsureCreatedDatabaseUpgrader
             ?? throw new InvalidOperationException("The database did not resolve a current schema."));
     }
 
-    private static async Task<bool> TableExistsAsync(
+    private static async Task<Dictionary<string, bool>> ReadSchemaObjectsAsync(
         DbConnection connection,
         string schema,
-        string tableName,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT EXISTS (
-                SELECT 1
-                FROM information_schema.tables
-                WHERE table_schema = @schema AND table_name = @table
-            )
+            SELECT relation.relname, relation.relkind = 'r'
+            FROM pg_catalog.pg_class AS relation
+            JOIN pg_catalog.pg_namespace AS ns ON ns.oid = relation.relnamespace
+            WHERE ns.nspname = @schema AND relation.relkind NOT IN ('i', 'I', 't')
+            UNION
+            SELECT declared_type.typname, false
+            FROM pg_catalog.pg_type AS declared_type
+            JOIN pg_catalog.pg_namespace AS ns ON ns.oid = declared_type.typnamespace
+            WHERE ns.nspname = @schema AND declared_type.typrelid = 0 AND declared_type.typelem = 0
             """;
         AddParameter(command, "@schema", schema);
-        AddParameter(command, "@table", tableName);
-        return (bool)(await command.ExecuteScalarAsync(cancellationToken)
-            ?? throw new InvalidOperationException($"Could not inspect table '{tableName}'."));
+
+        var schemaObjects = new Dictionary<string, bool>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            schemaObjects.Add(reader.GetString(0), reader.GetBoolean(1));
+        }
+
+        return schemaObjects;
     }
 
     private static async Task<Dictionary<string, ColumnDefinition>> ReadColumnsAsync(

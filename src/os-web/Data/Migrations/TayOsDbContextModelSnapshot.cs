@@ -92,6 +92,7 @@ public sealed class TayOsDbContextModelSnapshot : ModelSnapshot
                 .HasColumnType("xid");
             entity.HasKey("OwnerId", "OperationId");
             entity.HasIndex("OwnerId", "ExpiresAtUtc");
+            entity.HasIndex("OwnerId", "MailboxAlias");
             entity.ToTable("prepared_mailbox_operations");
         });
 
@@ -106,9 +107,10 @@ public sealed class TayOsDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("TayOs.Data.PreparedMailboxOperationRecord", entity =>
         {
-            entity.HasOne("TayOs.Data.OwnerRecord", null)
+            entity.HasOne("TayOs.Data.MailboxAccount", null)
                 .WithMany()
-                .HasForeignKey("OwnerId")
+                .HasForeignKey("OwnerId", "MailboxAlias")
+                .HasConstraintName("FK_prepared_mailbox_operations_mailbox_accounts")
                 .OnDelete(DeleteBehavior.Cascade)
                 .IsRequired();
         });

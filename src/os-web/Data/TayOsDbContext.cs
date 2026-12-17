@@ -14,6 +14,8 @@ namespace TayOs.Data;
 /// </summary>
 public sealed class TayOsDbContext : DbContext
 {
+    internal const string PreparedOperationAccountForeignKey = "FK_prepared_mailbox_operations_mailbox_accounts";
+
     public TayOsDbContext(DbContextOptions<TayOsDbContext> options)
         : base(options)
     {
@@ -129,9 +131,10 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(o => o.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
             entity.Property<uint>("xmin").IsRowVersion();
             entity.HasIndex(o => new { o.OwnerId, o.ExpiresAtUtc });
-            entity.HasOne<OwnerRecord>()
+            entity.HasOne<MailboxAccount>()
                 .WithMany()
-                .HasForeignKey(o => o.OwnerId)
+                .HasForeignKey(o => new { o.OwnerId, o.MailboxAlias })
+                .HasConstraintName(PreparedOperationAccountForeignKey)
                 .OnDelete(DeleteBehavior.Cascade);
 
             // Message IDs are an opaque, order-preserving list with no relational value of their

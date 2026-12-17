@@ -71,10 +71,10 @@ public sealed class InitialOwnerScopedPersistence : Migration
             {
                 table.PrimaryKey("PK_prepared_mailbox_operations", operation => new { operation.OwnerId, operation.OperationId });
                 table.ForeignKey(
-                    name: "FK_prepared_mailbox_operations_owners_OwnerId",
-                    column: operation => operation.OwnerId,
-                    principalTable: "owners",
-                    principalColumn: "Id",
+                    name: "FK_prepared_mailbox_operations_mailbox_accounts",
+                    columns: operation => new { operation.OwnerId, operation.MailboxAlias },
+                    principalTable: "mailbox_accounts",
+                    principalColumns: new[] { "OwnerId", "Alias" },
                     onDelete: ReferentialAction.Cascade);
             });
 
@@ -89,6 +89,11 @@ public sealed class InitialOwnerScopedPersistence : Migration
             name: "IX_prepared_mailbox_operations_OwnerId_ExpiresAtUtc",
             table: "prepared_mailbox_operations",
             columns: new[] { "OwnerId", "ExpiresAtUtc" });
+
+        migrationBuilder.CreateIndex(
+            name: "IX_prepared_mailbox_operations_OwnerId_MailboxAlias",
+            table: "prepared_mailbox_operations",
+            columns: new[] { "OwnerId", "MailboxAlias" });
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
