@@ -6,6 +6,16 @@ internal enum CleanupPlanStatus { Prepared, Confirmed, Applying, Applied, Expire
 
 internal enum CleanupItemOutcome { Attempting, Moved, Skipped, Failed }
 
+/// <summary>Where a plan's items came from. Both go through the same review, confirmation and Apply.</summary>
+internal enum CleanupPlanSource
+{
+    /// <summary>Classified mail Copilot suggested archiving or deleting (BuildCleanupPreview).</summary>
+    Suggestions,
+
+    /// <summary>A plan the owner steered by chatting with an agent (AgenticCleanupTurn).</summary>
+    Agent
+}
+
 /// <summary>
 /// An owner's cleanup preview for one connection. It binds the grant revision, each exact message and content
 /// version, and each destination. Only a confirmed plan can be applied, by the one ApplyCleanupPlan job that
@@ -15,8 +25,9 @@ internal sealed class CleanupPlan
 {
     public Guid OwnerId { get; set; }
 
-    /// <summary>The BuildCleanupPreview job that prepared this plan.</summary>
+    /// <summary>The BuildCleanupPreview or AgenticCleanupTurn job that prepared this plan.</summary>
     public Guid Id { get; set; }
+    public CleanupPlanSource Source { get; set; }
     public string MailboxAlias { get; set; } = null!;
     public string Provider { get; set; } = null!;
     public Guid GrantRevision { get; set; }
@@ -64,6 +75,12 @@ internal sealed class CleanupPlanItem
     /// that joined its exact-pattern group to this one.
     /// </summary>
     public double? Similarity { get; set; }
+
+    /// <summary>
+    /// For an agent plan, the agent's short reason for the item's group. It's model output shaped by untrusted mail, so it
+    /// is only shown as text, labelled as generated.
+    /// </summary>
+    public string? Reason { get; set; }
     public bool Excluded { get; set; }
 
     /// <summary>The owner explicitly skipped this item. Unlike automatic exclusions, it counts as a decline.</summary>

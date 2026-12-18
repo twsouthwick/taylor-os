@@ -25,4 +25,8 @@ internal sealed record DashboardJobPayload(string Source, string Title, string? 
     public CalendarChangeRequest? CalendarChange { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? CalendarPreviewId { get; init; }
+
+    /// <summary>An AgenticCleanupTurn's request: the owner's own words, validated by the queue. Never mail content.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CleanupChatTurn? CleanupChat { get; init; }
 }

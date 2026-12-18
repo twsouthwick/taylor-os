@@ -32,8 +32,9 @@ public sealed class CopilotOptions
 }
 
 /// <summary>
-/// The host-owned tool allowlist for Copilot sessions. Mail jobs send structured input and need no tools,
-/// so the list is empty: no shell, filesystem, MCP, GitHub CLI or provider-write tools are ever exposed.
+/// The host-owned tool allowlist for Copilot sessions. No built-in tool is ever exposed: no shell, filesystem, MCP,
+/// GitHub CLI or provider-write tools. A session gets only the host functions its <see cref="AgentRequest"/> defines,
+/// such as agentic cleanup's read-only tools; most mail jobs send structured input and define none.
 /// </summary>
 internal static class CopilotToolPolicy
 {
@@ -41,6 +42,23 @@ internal static class CopilotToolPolicy
 
     public static bool IsAllowed(string? toolName) =>
         toolName is not null && AllowedTools.Contains(toolName, StringComparer.Ordinal);
+
+    public static bool IsAllowed(string? toolName, AgentRequest request) => IsAllowed(toolName) || request.AllowsTool(toolName);
+
+    /// <summary>The session's tool filter: only the request's own custom tools, never a built-in one.</summary>
+    public static List<string> Available(AgentRequest request) => request.Tools.Count == 0
+        ? [.. AllowedTools]
+        : request.Tools.Aggregate(new ToolSet(), (set, tool) => set.AddCustom(tool.Name));
+
+    /// <summary>The request's own host functions, the only tools a session can call.</summary>
+    public static List<AIFunctionDeclaration> Definitions(AgentRequest request) => [.. request.Tools];
+
+    /// <summary>
+    /// Approves a permission request only when it's for one of the request's own host functions; every built-in,
+    /// shell, file, URL, MCP or other permission request is rejected.
+    /// </summary>
+    public static bool Approves(PermissionRequest permission, AgentRequest request) =>
+        permission is PermissionRequestCustomTool custom && request.AllowsTool(custom.ToolName);
 }
 
 /// <summary>The final reply of one Copilot turn.</summary>
@@ -90,6 +108,7 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
             var reply = await session.SendAndWaitAsync(
                 new MessageOptions { Prompt = prompt, ResponseSchema = request.ResponseSchema }, options.Value.RunTimeout,
                 cancellationToken);
+            // The final reply must not leave a tool call pending, and may only ever name the request's own tools.
             return new CopilotTurn(reply?.Data.Content, reply?.Data.ToolRequests?.Any() == true);
         }
         catch (Exception exception) when (exception is OperationCanceledException or TimeoutException)
@@ -112,19 +131,28 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         }
     }
 
-    /// <summary>The complete Copilot session configuration. Everything not needed for a tool-free JSON reply is off.</summary>
+    /// <summary>The complete Copilot session configuration. Everything not needed for the request's turn is off.</summary>
     internal CreateSessionOptions CreateSessionOptions(AgentRequest request, CopilotSessionErrors state) => new()
     {
         Model = options.Value.Model,
         SystemMessage = new SystemMessageConfig { Mode = SystemMessageMode.Append, Content = request.Instructions },
         EnableConfigDiscovery = false,
-        Tools = new SessionToolOptions { AvailableTools = [.. CopilotToolPolicy.AllowedTools] },
+        Tools = new SessionToolOptions
+        {
+            AvailableTools = CopilotToolPolicy.Available(request),
+            Definitions = request.Tools.Count == 0 ? null : CopilotToolPolicy.Definitions(request)
+        },
         Permissions = new SessionPermissionOptions
         {
-            OnRequest = (_, _) =>
+            OnRequest = (permission, _) =>
             {
+                if (CopilotToolPolicy.Approves(permission, request))
+                {
+                    return Task.FromResult(PermissionDecision.ApproveOnce());
+                }
+
                 state.RecordToolAttempt();
-                return Task.FromResult(PermissionDecision.Reject("Taylor OS does not allow Copilot tools."));
+                return Task.FromResult(PermissionDecision.Reject("Taylor OS only allows host-owned tools."));
             }
         },
         Hooks = new SessionHookOptions
@@ -135,7 +163,7 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
             {
                 OnPreToolUse = (input, _) =>
                 {
-                    var allowed = CopilotToolPolicy.IsAllowed(input.ToolName);
+                    var allowed = CopilotToolPolicy.IsAllowed(input.ToolName, request);
                     if (!allowed)
                     {
                         state.RecordToolAttempt();

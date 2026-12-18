@@ -13,6 +13,7 @@ internal static class PaneInputRegistration
         services.TryAddSingleton<IPaneFailures, PaneFailures>();
         services.TryAddSingleton<IMailPaneInbox, MailPaneInbox>();
         services.TryAddSingleton<CleanupPlanStore>();
+        services.TryAddSingleton<CleanupInstructionStore>();
         services.TryAddSingleton<IMailPaneCleanup, MailPaneCleanup>();
         services.TryAddSingleton<ITodayPaneInbox, TodayPaneInbox>();
         services.TryAddSingleton<IMailboxSelection, MailboxSelectionInput>();
@@ -240,8 +241,22 @@ internal static class PaneInputRegistration
         };
     }
 
-    private sealed class MailPaneCleanup(CleanupPlanStore store) : IMailPaneCleanup
+    private sealed class MailPaneCleanup(CleanupPlanStore store, CleanupInstructionStore instructions) : IMailPaneCleanup
     {
+        public async Task<IReadOnlyList<PaneCleanupInstruction>> ListInstructionsAsync(Guid ownerId, string alias, CancellationToken ct) =>
+            (await instructions.ListAsync(ownerId, alias, ct)).Select(i => new PaneCleanupInstruction(i.Id, i.MailboxAlias, i.Name, i.Text)).ToArray();
+
+        public async Task<PaneCleanupInstructionResult> SaveInstructionAsync(Guid ownerId, string? alias, string name, string text,
+            CancellationToken ct) => (await instructions.SaveAsync(ownerId, alias, name, text, ct)).Result switch
+            {
+                CleanupInstructionSaveResult.Saved => PaneCleanupInstructionResult.Saved,
+                CleanupInstructionSaveResult.MailboxNotFound => PaneCleanupInstructionResult.MailboxNotFound,
+                CleanupInstructionSaveResult.LimitReached => PaneCleanupInstructionResult.LimitReached,
+                _ => PaneCleanupInstructionResult.Invalid
+            };
+
+        public Task<bool> DeleteInstructionAsync(Guid ownerId, Guid id, CancellationToken ct) => instructions.DeleteAsync(ownerId, id, ct);
+
         public async Task<PaneCleanupPlan?> GetLatestPlanAsync(Guid ownerId, string alias, CancellationToken ct) =>
             ToPanePlan(await store.GetLatestAsync(ownerId, alias, ct));
 
@@ -271,7 +286,7 @@ internal static class PaneInputRegistration
                 _ => PaneCleanupStatus.Expired
             }, plan.ExpiresAtUtc, plan.Digest, plan.Omitted, plan.Groups.Select(group => new PaneCleanupGroup(group.Key, group.Sender,
                 group.Subject, CleanupGrouping.DestinationLabel(group.DestinationId), group.Count, group.Excluded, group.Moved,
-                group.Skipped, group.Failed, group.Unknown, group.MatchReason)).ToArray());
+                group.Skipped, group.Failed, group.Unknown, group.MatchReason)).ToArray(), plan.Source == CleanupPlanSource.Agent);
     }
 
     private sealed class TodayPaneInbox(InboxStore store) : ITodayPaneInbox

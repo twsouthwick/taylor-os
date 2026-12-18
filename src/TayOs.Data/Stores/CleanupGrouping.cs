@@ -178,6 +178,10 @@ internal static partial class CleanupGrouping
               + $"{(similar == 1 ? "is" : "are")} similar in meaning ({percent}).";
     }
 
+    /// <summary>Why an agent plan's group was proposed. The reason is model output, so it's labelled as such.</summary>
+    internal static string AgentReason(string? reason) =>
+        string.IsNullOrEmpty(reason) ? "Proposed by Copilot from your instructions." : $"Proposed by Copilot: {reason}";
+
     [GeneratedRegex(@"<([^<>]*)>\s*$")]
     private static partial Regex AngleAddress();
 
