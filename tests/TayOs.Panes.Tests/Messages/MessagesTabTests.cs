@@ -8,7 +8,7 @@ using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Panes.Messages.Tests;
+namespace TayOs.Panes.Tests.Messages;
 
 [Trait("Category", "Unit")]
 public sealed class MessagesTabTests

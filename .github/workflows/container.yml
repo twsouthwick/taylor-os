@@ -16,7 +16,6 @@ on:
       - src/TayOs.Panes.Workstreams/**
       - src/TayOs.Panes.Accounts/**
       - src/TayOs.Panes.Mail/**
-      - src/TayOs.Panes.Messages/**
       - src/TayOs.Panes.Today/**
       - .github/workflows/container.yml
   push:
