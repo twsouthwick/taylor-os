@@ -40,3 +40,39 @@ internal sealed class MessageDigestThreadRecord
     public DateTimeOffset LatestActivityUtc { get; set; }
     public DateTimeOffset SummarizedAtUtc { get; set; }
 }
+
+/// <summary>
+/// One generated action item from a thread in the owner's digest (#167). It goes with its thread, so a refresh that
+/// drops the thread or removing its connection removes it. <see cref="Action"/> is protected. <see cref="ItemKey"/> is
+/// a hash of the thread key and the normalized action, so the same suggestion keeps its key across refreshes.
+/// </summary>
+internal sealed class MessageActionItemRecord
+{
+    public Guid OwnerId { get; set; }
+    public string ItemKey { get; set; } = null!;
+    public string ThreadKey { get; set; } = null!;
+    public string Action { get; set; } = null!;
+
+    /// <summary>Who the action is asked of: <c>me</c>, <c>other</c> or <c>unknown</c>.</summary>
+    public string AskedOf { get; set; } = null!;
+
+    /// <summary>Set only when the thread's messages state a due date.</summary>
+    public DateOnly? DueDate { get; set; }
+
+    /// <summary>The item's position in its thread's validated reply.</summary>
+    public int Ordinal { get; set; }
+}
+
+/// <summary>
+/// Whether the owner marked an action item done or dismissed. It's Taylor OS state only, keyed by the item's stable key
+/// rather than the item row, so it survives refreshes that regenerate the item. An open item has no row.
+/// </summary>
+internal sealed class MessageActionItemStateRecord
+{
+    public Guid OwnerId { get; set; }
+    public string ItemKey { get; set; } = null!;
+
+    /// <summary><c>done</c> or <c>dismissed</c>.</summary>
+    public string State { get; set; } = null!;
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+}

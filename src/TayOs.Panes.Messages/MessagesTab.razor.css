@@ -91,6 +91,7 @@
 }
 
 /* Copilot output is set apart from conversations so it can't be mistaken for anyone's message. */
+.action-items,
 .digest-generated {
     display: flex;
     flex-direction: column;
@@ -128,4 +129,43 @@
 
 .digest-summary {
     margin: 0.15rem 0 0;
+}
+
+.action-items h4 {
+    margin: 0;
+}
+
+.action-item-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.action-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.action-item[data-state=done] .action-text {
+    text-decoration: line-through;
+    color: var(--text-muted);
+}
+
+.action-text,
+.action-item a {
+    overflow-wrap: anywhere;
+}
+
+.action-facts,
+.action-items-note {
+    color: var(--text-muted);
+}
+
+.action-buttons {
+    display: flex;
+    gap: 0.5rem;
 }
