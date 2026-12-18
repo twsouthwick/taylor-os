@@ -7,7 +7,7 @@ using TayOs.Components.Panes.Accounts;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Panes.Accounts.Tests;
+namespace TayOs.Panes.Tests.Accounts;
 
 [Trait("Category", "Unit")]
 public sealed class AccountsTabTests
