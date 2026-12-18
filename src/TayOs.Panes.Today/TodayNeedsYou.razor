@@ -1,0 +1,47 @@
+<TodayCard Title="Needs you" HeadingId="today-needs-you-heading" Class="today-needs-you" Count="@Inbox?.NeedsYou.Total">
+    @if (Inbox is { } inbox)
+    {
+        @if (inbox.Mailboxes.Count == 0)
+        {
+            <p class="today-card__empty">Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
+        }
+        else if (inbox.NeedsYou.Messages.Count == 0)
+        {
+            <p class="today-card__empty">No saved Inbox messages are marked as needing your attention.</p>
+        }
+        else
+        {
+            <ul class="today-messages">
+                @foreach (var message in inbox.NeedsYou.Messages)
+                {
+                    <li class="today-message" @key="(message.MailboxAlias, message.MessageId)">
+                        <span class="today-message__text">
+                            <strong>@(string.IsNullOrEmpty(message.Subject) ? "(No subject)" : message.Subject)</strong>
+                            <span class="today-message__meta">@message.Sender · @inbox.Mailboxes.FirstOrDefault(mailbox => mailbox.Alias == message.MailboxAlias)?.DisplayName</span>
+                            <span class="today-message__meta">@message.StatusLabel · @Time.Format(message.ReceivedAtUtc, "g")</span>
+                        </span>
+                        <button type="button" disabled="@Busy" @onclick="() => OnMarkHandled.InvokeAsync(message)">Mark handled</button>
+                    </li>
+                }
+            </ul>
+            @if (inbox.NeedsYou.HasMore)
+            {
+                <p class="today-card__more">Showing @inbox.NeedsYou.Messages.Count of @inbox.NeedsYou.Total. See the rest in Mail.</p>
+            }
+        }
+        @if (inbox.Mailboxes.Any(mailbox => mailbox.LastError is not null))
+        {
+            <p class="today-card__warning">An Inbox couldn't be refreshed. See Sources for details.</p>
+        }
+    }
+</TodayCard>
+
+@code {
+    [Parameter] public PaneInboxToday? Inbox { get; set; }
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
+
+    [Parameter] public EventCallback<PaneInboxMessage> OnMarkHandled { get; set; }
+}

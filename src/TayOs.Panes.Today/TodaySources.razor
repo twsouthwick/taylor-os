@@ -1,0 +1,52 @@
+<div class="today-sources">
+    <TodayCard Title="Calendars" HeadingId="today-calendars-heading">
+        @if (Accounts is { } accounts)
+        {
+            @if (accounts.Length == 0)
+            {
+                <p class="today-card__empty">Connect an account with calendar access in Accounts to see your agenda.</p>
+            }
+            @foreach (var account in accounts)
+            {
+                <CalendarSource @key="account.Id" Account="account" Time="Time" Busy="Busy"
+                                Job="TodayPaneState.LatestSync(Jobs, JobKind.SyncCalendar, account.Id)"
+                                MissingStatus="@TodayPaneState.MissingAgendaStatus(account, Jobs)"
+                                OnRefresh="() => OnRefreshCalendar.InvokeAsync(account)"
+                                OnIncludeChanged="change => OnIncludeChanged.InvokeAsync((account.Id, change.Calendar, change.Included))" />
+            }
+        }
+    </TodayCard>
+    <TodayCard Title="Inbox refresh" HeadingId="today-inbox-heading">
+        @if (Inbox is { } inbox)
+        {
+            @if (inbox.Mailboxes.Count == 0)
+            {
+                <p class="today-card__empty">Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
+            }
+            @foreach (var mailbox in inbox.Mailboxes)
+            {
+                <InboxSource @key="mailbox.Alias" Mailbox="mailbox" Time="Time" Busy="Busy"
+                             Active="@(TodayPaneState.LatestSync(Jobs, JobKind.SyncInbox, mailbox.Alias) is { IsTerminal: false })"
+                             OnRefresh="() => OnRefreshInbox.InvokeAsync(mailbox)" />
+            }
+        }
+    </TodayCard>
+</div>
+
+@code {
+    [Parameter] public CalendarAccount[]? Accounts { get; set; }
+
+    [Parameter] public PaneInboxToday? Inbox { get; set; }
+
+    [Parameter] public IReadOnlyList<WorkItemProgress> Jobs { get; set; } = [];
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
+
+    [Parameter] public EventCallback<CalendarAccount> OnRefreshCalendar { get; set; }
+
+    [Parameter] public EventCallback<PaneInboxMailbox> OnRefreshInbox { get; set; }
+
+    [Parameter] public EventCallback<(string Account, string Calendar, bool Included)> OnIncludeChanged { get; set; }
+}

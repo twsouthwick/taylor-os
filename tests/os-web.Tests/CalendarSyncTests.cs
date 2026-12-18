@@ -107,9 +107,11 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             Assert.Contains("First", tab.Markup);
             Assert.Contains("Second account", tab.Markup);
             Assert.DoesNotContain("Other owner", tab.Markup);
+            await tab.Find(".today-sources-toggle").ClickAsync(new());
             var personal = Assert.Single(tab.FindAll("label.calendar-inclusion"),
                 label => label.TextContent.Contains("Include Personal", StringComparison.Ordinal));
             await personal.QuerySelector("input")!.ChangeAsync(new ChangeEventArgs { Value = false });
+            await tab.Find(".today-sources-toggle").ClickAsync(new());
             Assert.DoesNotContain("First", tab.Markup);
             Assert.Contains("Second account", tab.Markup);
         }

@@ -1,0 +1,38 @@
+<fieldset class="today-source" @key="Account.Id">
+    <legend>@Account.Name</legend>
+    <p>@(Account.SyncedAt is { } synced ? $"Last successful refresh: {Time.Format(synced, "g")}" : "Not yet synced.")</p>
+    @if (MissingStatus is not null)
+    {
+        <p role="status">@MissingStatus</p>
+    }
+    @if (Job is not null)
+    {
+        <p>@Job.StatusLabel: @Job.Message</p>
+    }
+    <button type="button" disabled="@(Busy || Job is { IsTerminal: false })" @onclick="OnRefresh">Refresh calendars</button>
+    @foreach (var calendar in Account.Snapshot?.Calendars ?? [])
+    {
+        <label class="calendar-inclusion" @key="calendar.Id">
+            <input type="checkbox" checked="@(!Account.Excluded.Contains(calendar.Id))" disabled="@Busy"
+                   @onchange="args => OnIncludeChanged.InvokeAsync((calendar.Id, args.Value is true))" />
+            Include @calendar.Name
+        </label>
+    }
+</fieldset>
+
+@code {
+    [Parameter, EditorRequired] public CalendarAccount Account { get; set; } = default!;
+
+    /// <summary>The account's latest calendar refresh, if any.</summary>
+    [Parameter] public WorkItemProgress? Job { get; set; }
+
+    [Parameter] public string? MissingStatus { get; set; }
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
+
+    [Parameter] public EventCallback OnRefresh { get; set; }
+
+    [Parameter] public EventCallback<(string Calendar, bool Included)> OnIncludeChanged { get; set; }
+}
