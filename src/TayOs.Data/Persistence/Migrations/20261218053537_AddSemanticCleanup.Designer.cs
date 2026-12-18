@@ -10,11 +10,11 @@ using TayOs.Data;
 
 #nullable disable
 
-namespace TayOs.Data.Migrations;
+namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261218052401_AddSemanticCleanup")]
-partial class _20261218052401_AddSemanticCleanup
+[Migration("20261218053537_AddSemanticCleanup")]
+partial class _20261218053537_AddSemanticCleanup
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -205,9 +205,6 @@ partial class _20261218052401_AddSemanticCleanup
                     .HasMaxLength(255)
                     .HasColumnType("character varying(255)")
                     .UseCollation("C");
-
-                b.Property<string>("CalendarSnapshot")
-                    .HasColumnType("jsonb");
 
                 b.Property<DateTimeOffset?>("CalendarSyncedAt")
                     .HasColumnType("timestamp with time zone");

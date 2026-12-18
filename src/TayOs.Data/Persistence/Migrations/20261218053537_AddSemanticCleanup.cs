@@ -4,10 +4,10 @@ using Pgvector;
 
 #nullable disable
 
-namespace TayOs.Data.Migrations;
+namespace TayOs.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218052401_AddSemanticCleanup : Migration
+public partial class _20261218053537_AddSemanticCleanup : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

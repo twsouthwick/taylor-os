@@ -45,6 +45,11 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(test.Inbox);
         ui.Services.AddSingleton(new CalendarStore(new OwnerScopedDbContextFactory(test.Factory),
             new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), TimeProvider.System));
+        ui.Services.AddHybridCache();
+        ui.Services.AddLogging();
+        ui.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
+            new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        ui.Services.AddSingleton<ISharedCache, SharedCache>();
         ui.Services.AddSingleton(test.Orchestrator);
         ui.Services.AddSingleton(TimeProvider.System);
         ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
