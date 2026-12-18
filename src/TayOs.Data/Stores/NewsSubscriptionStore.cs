@@ -19,7 +19,7 @@ internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts
             .ThenBy(entry => entry.SubscriptionId).ThenBy(entry => entry.Key).Take(50)
             .Select(entry => new NewsDigestEntry(entry.SubscriptionId, entry.Key, entry.Title, entry.FeedTitle,
                 entry.Url, entry.Excerpt, entry.ArticleStatus, entry.ArticleReason,
-                entry.ArticleCredentialOrigin, entry.FromPrivateFeed)).ToListAsync(ct));
+                entry.ArticleCredentialOrigin, entry.FromPrivateFeed, entry.ArticlePublisherId)).ToListAsync(ct));
 
     // Call at model dispatch, not at queue time: consent is not carried in the job payload.
     internal Task<ModelArticleInput?> ReadModelInputAsync(Guid owner, Guid subscription, string key, CancellationToken ct) =>
@@ -31,9 +31,12 @@ internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts
                 {
                     entry.Excerpt,
                     Text = entry.ArticleCredentialOrigin == null
-                        || db.NewsCredentials.Any(row => row.SubscriptionId == subscription
+                        || (entry.ArticlePublisherId == null && db.NewsCredentials.Any(row => row.SubscriptionId == subscription
                             && row.Use == NewsCredentialUse.Article && row.Origin == entry.ArticleCredentialOrigin
-                            && row.Status == NewsCredentialStatus.Connected && row.AllowRemoteArticleText)
+                            && row.Status == NewsCredentialStatus.Connected && row.AllowRemoteArticleText))
+                        || (entry.ArticlePublisherId != null && db.NewsPublisherSessions.Any(row =>
+                            row.PublisherId == entry.ArticlePublisherId && row.Origin == entry.ArticleCredentialOrigin
+                            && row.Status == NewsCredentialStatus.Connected && row.AllowRemoteArticleText))
                         ? entry.ArticleText : null
                 }).SingleOrDefaultAsync(ct);
             return source switch

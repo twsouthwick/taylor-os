@@ -53,6 +53,7 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<NewsEntry> NewsEntries => Set<NewsEntry>();
     internal DbSet<NewsCredential> NewsCredentials => Set<NewsCredential>();
+    internal DbSet<NewsPublisherSession> NewsPublisherSessions => Set<NewsPublisherSession>();
 
     public void SetOwner(Guid ownerId)
     {
@@ -339,6 +340,7 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(entry => entry.ArticleTitle).HasMaxLength(256);
             entity.Property(entry => entry.ArticleAuthor).HasMaxLength(256);
             entity.Property(entry => entry.ArticleCredentialOrigin).HasMaxLength(2048).UseCollation("C");
+            entity.Property(entry => entry.ArticlePublisherId).HasMaxLength(64).UseCollation("C");
             entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc }).IsDescending(false, true);
             entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc, entry.SubscriptionId, entry.Key })
                 .IsDescending(false, true, false, false).HasFilter("\"ArticleText\" IS NOT NULL");
@@ -357,6 +359,16 @@ public sealed class TayOsDbContext : DbContext
             entity.HasOne<NewsSubscription>().WithMany()
                 .HasForeignKey(credential => new { credential.OwnerId, credential.SubscriptionId })
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<NewsPublisherSession>(entity =>
+        {
+            entity.ToTable("news_publisher_sessions");
+            entity.HasKey(session => new { session.OwnerId, session.PublisherId });
+            entity.HasQueryFilter(session => CurrentOwnerId == session.OwnerId);
+            entity.Property(session => session.PublisherId).HasMaxLength(64).UseCollation("C");
+            entity.Property(session => session.Origin).HasMaxLength(2048).UseCollation("C");
+            entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(session => session.OwnerId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

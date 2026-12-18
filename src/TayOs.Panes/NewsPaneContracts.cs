@@ -31,3 +31,17 @@ public interface INewsCredentialSettings
     Task<bool> RevokeAsync(Guid owner, Guid subscription, NewsCredentialUse use, CancellationToken ct);
     Task<bool> SetConsentAsync(Guid owner, Guid subscription, string origin, bool allow, CancellationToken ct);
 }
+
+/// <summary>
+/// Signs the owner in to a supported publisher in a separate, isolated browser window. The owner completes every
+/// step, including MFA; Taylor OS only saves the resulting session, encrypted for this owner and publisher.
+/// </summary>
+public interface INewsPublisherSignIn
+{
+    Task<List<NewsPublisherView>> ListAsync(Guid owner, CancellationToken ct);
+    Task StartAsync(Guid owner, string publisherId, CancellationToken ct);
+    Task FinishAsync(Guid owner, string publisherId, CancellationToken ct);
+    Task CancelAsync(Guid owner, string publisherId, CancellationToken ct);
+    Task<bool> SignOutAsync(Guid owner, string publisherId, CancellationToken ct);
+    Task<bool> SetConsentAsync(Guid owner, string publisherId, bool allow, CancellationToken ct);
+}

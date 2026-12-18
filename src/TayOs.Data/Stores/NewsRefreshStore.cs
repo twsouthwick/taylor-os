@@ -206,6 +206,7 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
         entry.ArticlePublishedAtUtc = result?.Article?.PublishedAtUtc;
         entry.ArticleRetryAtUtc = null;
         entry.ArticleCredentialOrigin = result?.CredentialOrigin;
+        entry.ArticlePublisherId = result?.PublisherId;
     }
 
 }

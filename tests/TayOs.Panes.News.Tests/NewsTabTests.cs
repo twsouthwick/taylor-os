@@ -233,12 +233,39 @@ public sealed class NewsTabTests
         Assert.Contains("Feed excerpt only for AI summaries.", Text(tab));
     }
 
+    [Fact]
+    public async Task PublisherSignInRunsThroughTheBrowserWindowAndKeepsConsentSeparate()
+    {
+        var entry = new NewsDigestEntry(Daily.Id, "a", "Locked story", Daily.Title, "https://publisher.example/story",
+            "Public excerpt", ArticleAvailability.SignInRequired, "Sign in to Fixture News again.", "https://publisher.example",
+            ArticlePublisherId: "fixture-news");
+        var publishers = new FakePublishers();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], [entry]), publishers: publishers);
+        var tab = Render(context);
+        Assert.Contains("Publisher sign-in", Text(tab));
+        Assert.Contains("About the API", tab.Markup);
+        Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Contains("API News"));
+
+        await tab.InvokeAsync(() => tab.FindAll("button").First(button => button.TextContent.Trim() == "Reconnect Fixture News").Click());
+        Assert.Equal([(OwnerId, "start", "fixture-news")], publishers.Calls);
+        Assert.Contains("Finish signing in to Fixture News", Text(tab));
+        await tab.InvokeAsync(() => Button(tab, "Finish sign-in").Click());
+        Assert.Contains("Signed in to Fixture News.", tab.Find("[role=status]").TextContent);
+        Assert.Contains("Feed excerpt only for AI summaries.", Text(tab));
+
+        await tab.InvokeAsync(() => Button(tab, "Allow full article text for AI summaries").Click());
+        Assert.DoesNotContain("Feed excerpt only for AI summaries.", Text(tab));
+        await tab.InvokeAsync(() => Button(tab, "Sign out of Fixture News").Click());
+        Assert.Equal(["start", "finish", "consent", "sign-out"], publishers.Calls.Select(call => call.Action));
+        Assert.Contains("Signed out of Fixture News and the saved session deleted.", tab.Find("[role=status]").TextContent);
+    }
     private static BunitContext CreateContext(FakeSubscriptions store, FakeOrchestrator? orchestrator = null,
-        bool owner = true, FakeCredentials? credentials = null)
+        bool owner = true, FakeCredentials? credentials = null, FakePublishers? publishers = null)
     {
         var context = new BunitContext();
         context.Services.AddSingleton<INewsSubscriptionStore>(store);
         context.Services.AddSingleton<INewsCredentialSettings>(credentials ?? new FakeCredentials());
+        context.Services.AddSingleton<INewsPublisherSignIn>(publishers ?? new FakePublishers());
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
         context.Services.AddLogging();
@@ -260,6 +287,44 @@ public sealed class NewsTabTests
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<NewsTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+
+    private sealed class FakePublishers : INewsPublisherSignIn
+    {
+        private NewsPublisherView _fixture = new("fixture-news", "Fixture News", "https://publisher.example", null, null, false, false, true);
+        private readonly NewsPublisherView _api = new("api-news", "API News", "https://api.example", "https://api.example/docs", null,
+            false, false, false);
+        public List<(Guid Owner, string Action, string Publisher)> Calls { get; } = [];
+
+        public Task<List<NewsPublisherView>> ListAsync(Guid owner, CancellationToken ct) => Task.FromResult(new List<NewsPublisherView> { _fixture, _api });
+
+        public Task StartAsync(Guid owner, string publisherId, CancellationToken ct) => Record(owner, "start", publisherId,
+            _fixture with { SignInPending = true });
+
+        public Task FinishAsync(Guid owner, string publisherId, CancellationToken ct) => Record(owner, "finish", publisherId,
+            _fixture with { SignInPending = false, Status = NewsCredentialStatus.Connected });
+
+        public Task CancelAsync(Guid owner, string publisherId, CancellationToken ct) => Record(owner, "cancel", publisherId,
+            _fixture with { SignInPending = false });
+
+        public async Task<bool> SignOutAsync(Guid owner, string publisherId, CancellationToken ct)
+        {
+            await Record(owner, "sign-out", publisherId, _fixture with { Status = null, AllowRemoteArticleText = false });
+            return true;
+        }
+
+        public async Task<bool> SetConsentAsync(Guid owner, string publisherId, bool allow, CancellationToken ct)
+        {
+            await Record(owner, "consent", publisherId, _fixture with { AllowRemoteArticleText = allow });
+            return true;
+        }
+
+        private Task Record(Guid owner, string action, string publisherId, NewsPublisherView next)
+        {
+            Calls.Add((owner, action, publisherId));
+            _fixture = next;
+            return Task.CompletedTask;
+        }
+    }
 
     private sealed class FakeCredentials : INewsCredentialSettings
     {

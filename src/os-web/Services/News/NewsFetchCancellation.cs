@@ -25,6 +25,17 @@ internal sealed class NewsFetchCancellation
         }
     }
 
+    internal void CancelOwner(Guid owner)
+    {
+        lock (_active)
+        {
+            foreach (var fetch in _active.Where(fetch => fetch.Owner == owner).ToArray())
+            {
+                fetch.Source.Cancel();
+            }
+        }
+    }
+
     internal sealed class Fetch(NewsFetchCancellation parent, Guid owner, Guid subscription, CancellationToken ct) : IDisposable
     {
         internal Guid Owner => owner;

@@ -119,6 +119,11 @@ deletes the saved credential and stops fetching with it. News uses labeled excer
 articles are unavailable. Authenticated article text is excluded from remote AI summaries by
 default, and content from private feeds stays local.
 
+For a configured, supported publisher, **Publisher sign-in** opens an isolated browser window where
+you sign in yourself; Taylor OS then reads that publisher's subscriber articles with your encrypted
+session until it expires or you sign out. No publisher is configured or validated by default, and it
+is available only when running locally with Aspire. See [News publisher sign-in](src/TayOs.NewsBrowser/README.md).
+
 ### Back up
 
 Back up these together:

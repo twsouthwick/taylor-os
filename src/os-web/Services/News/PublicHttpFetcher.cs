@@ -12,29 +12,80 @@ internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body,
     FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false,
     bool Authenticated = false);
 
-internal sealed class NewsRequestCredential(string origin, NewsCredentialInput input, Func<CancellationToken, Task<bool>>? isCurrent = null)
+internal sealed class NewsRequestCredential
 {
     internal const string ReflectedResponse = "The publisher reflected credential data in the response.";
+    // Shorter cookie values (flags such as "1") are too common to treat as secrets.
+    private const int MinimumSessionSecret = 8;
 
-    private readonly string _parameter = input.Scheme == NewsCredentialScheme.Basic
-        ? Convert.ToBase64String(Encoding.UTF8.GetBytes($"{input.Username}:{input.Secret}")) : input.Secret;
+    private readonly string _origin;
+    private readonly NewsCredentialInput? _input;
+    private readonly string? _parameter;
+    private readonly IReadOnlyList<NewsPublisherCookie>? _cookies;
+    private readonly Func<CancellationToken, Task<bool>>? _isCurrent;
 
-    internal string Origin => origin;
+    internal NewsRequestCredential(string origin, NewsCredentialInput input, Func<CancellationToken, Task<bool>>? isCurrent = null)
+    {
+        _origin = origin;
+        _input = input;
+        _parameter = input.Scheme == NewsCredentialScheme.Basic
+            ? Convert.ToBase64String(Encoding.UTF8.GetBytes($"{input.Username}:{input.Secret}")) : input.Secret;
+        _isCurrent = isCurrent;
+    }
 
-    internal Task<bool> IsCurrentAsync(CancellationToken ct) => isCurrent?.Invoke(ct) ?? Task.FromResult(true);
+    private NewsRequestCredential(string origin, IReadOnlyList<NewsPublisherCookie> cookies,
+        Func<CancellationToken, Task<bool>>? isCurrent)
+    {
+        _origin = origin;
+        _cookies = cookies;
+        _isCurrent = isCurrent;
+    }
 
-    internal AuthenticationHeaderValue? For(Uri uri) =>
-        uri.Scheme == Uri.UriSchemeHttps && uri.GetLeftPart(UriPartial.Authority) == origin
-            ? new AuthenticationHeaderValue(input.Scheme.ToString(), _parameter) : null;
+    /// <summary>A signed-in publisher session: its cookies are sent only to the publisher's exact HTTPS origin.</summary>
+    internal static NewsRequestCredential ForSession(string origin, IReadOnlyList<NewsPublisherCookie> cookies,
+        Func<CancellationToken, Task<bool>>? isCurrent = null) => new(origin, cookies, isCurrent);
 
-    private bool IsReflected(string value) =>
-        value.Contains(_parameter, StringComparison.Ordinal)
-        || (input.Secret.Length >= 8 && value.Contains(input.Secret, StringComparison.Ordinal));
+    internal string Origin => _origin;
+
+    internal Task<bool> IsCurrentAsync(CancellationToken ct) => _isCurrent?.Invoke(ct) ?? Task.FromResult(true);
+
+    internal bool Matches(Uri uri) => uri.Scheme == Uri.UriSchemeHttps && uri.GetLeftPart(UriPartial.Authority) == _origin;
+
+    /// <summary>Attaches the credential to a request for its origin. Returns whether anything was attached.</summary>
+    internal bool Apply(HttpRequestMessage request, Uri uri)
+    {
+        if (!Matches(uri))
+        {
+            return false;
+        }
+        if (_input is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue(_input.Scheme.ToString(), _parameter);
+            return true;
+        }
+        var cookies = _cookies!.Where(cookie => cookie.DomainMatches(uri.IdnHost) && cookie.PathMatches(uri.AbsolutePath))
+            .Select(cookie => $"{cookie.Name}={cookie.Value}").ToArray();
+        if (cookies.Length == 0)
+        {
+            return false;
+        }
+        request.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", cookies));
+        return true;
+    }
+
+    private IEnumerable<string> Secrets => _input is not null
+        ? [_parameter!, _input.Secret]
+        : _cookies!.Select(cookie => cookie.Value).Where(value => value.Length >= MinimumSessionSecret);
+
+    private bool IsReflected(string value) => _input is not null
+        ? value.Contains(_parameter!, StringComparison.Ordinal)
+            || (_input.Secret.Length >= 8 && value.Contains(_input.Secret, StringComparison.Ordinal))
+        : Secrets.Any(secret => value.Contains(secret, StringComparison.Ordinal));
 
     internal bool IsInUrl(Uri uri)
     {
         var decoded = Uri.UnescapeDataString(uri.AbsoluteUri);
-        return decoded.Contains(input.Secret, StringComparison.Ordinal) || decoded.Contains(_parameter, StringComparison.Ordinal);
+        return Secrets.Any(secret => decoded.Contains(secret, StringComparison.Ordinal));
     }
 
     internal static bool ContainsSecretInUrl(Uri uri, string secret) =>
@@ -42,7 +93,7 @@ internal sealed class NewsRequestCredential(string origin, NewsCredentialInput i
 
     internal void CheckParsedText(string text)
     {
-        if (IsReflected(text) || text.Equals(input.Secret, StringComparison.Ordinal))
+        if (IsReflected(text) || (_input is not null && text.Equals(_input.Secret, StringComparison.Ordinal)))
         {
             throw new FeedInputException(ReflectedResponse);
         }
@@ -50,7 +101,9 @@ internal sealed class NewsRequestCredential(string origin, NewsCredentialInput i
 
     internal void CheckRawBody(string body)
     {
-        if (IsReflected(body))
+        // Pages routinely embed session-bound values such as CSRF tokens, so a signed-in session checks only
+        // the text it extracts (CheckParsedText), not the raw page.
+        if (_input is not null && IsReflected(body))
         {
             throw new FeedInputException(ReflectedResponse);
         }
@@ -141,7 +194,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             await _requests.WaitAsync(request.Token);
             entered = true;
             uri = ParseUrl(uri.AbsoluteUri);
-            if (credential is not null && credential.For(uri) is null)
+            if (credential is not null && !credential.Matches(uri))
             {
                 throw new FeedInputException("The requested URL does not match the saved HTTPS origin.");
             }
@@ -194,7 +247,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
 
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd($"{Crawler}/1.0");
-            request.Headers.Authorization = authorization?.For(uri);
+            var authenticated = authorization?.Apply(request, uri) == true;
             // Validators describe only the URL that served the representation, not a redirect hop.
             if (validators is not null && string.Equals(uri.AbsoluteUri, validators.Url, StringComparison.Ordinal))
             {
@@ -249,7 +302,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
                 {
                     throw new FeedInputException("Authenticated fetching cannot redirect to HTTP.");
                 }
-                if (authorization?.For(uri) is null)
+                if (authorization?.Matches(uri) != true)
                 {
                     authorization = null; // Never reattach on a later hop, even if it returns to the original origin.
                 }
@@ -306,7 +359,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             return new FeedResponse(canonical, uri, body, response.Content.Headers.ContentType?.CharSet, responseValidators,
                 MediaType: response.Content.Headers.ContentType?.MediaType,
                 Partial: response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null,
-                Authenticated: request.Headers.Authorization is not null);
+                Authenticated: authenticated);
         }
     }
 
@@ -420,72 +473,20 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
         Func<string, CancellationToken, ValueTask<IPAddress[]>> resolve,
         Func<IPEndPoint, CancellationToken, ValueTask<Stream>> dial, CancellationToken ct)
     {
-        var addresses = IPAddress.TryParse(destination.Host, out var literal)
-            ? [literal]
-            : await resolve(destination.Host, ct);
-        if (addresses.Any(address => !IsPublic(address)))
-        {
-            throw new FeedInputException("Destination blocked: the hostname resolves to a non-public address.");
-        }
-
-        SocketException? lastError = null;
-        foreach (var address in addresses)
-        {
-            try
-            {
-                return await dial(new IPEndPoint(address, destination.Port), ct);
-            }
-            catch (SocketException ex)
-            {
-                lastError = ex;
-            }
-        }
-        throw lastError ?? new SocketException((int)SocketError.HostNotFound);
-    }
-
-    private static async ValueTask<Stream> DialAsync(IPEndPoint endpoint, CancellationToken ct)
-    {
-        var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
-            await socket.ConnectAsync(endpoint, ct);
-            return new NetworkStream(socket, ownsSocket: true);
+            return await PublicDestinationPolicy.ConnectAsync(destination, resolve, dial, ct);
         }
-        catch
+        catch (DestinationBlockedException ex)
         {
-            socket.Dispose();
-            throw;
+            throw new FeedInputException(ex.Message);
         }
     }
 
-    internal static bool IsPublic(IPAddress address)
-    {
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
+    private static ValueTask<Stream> DialAsync(IPEndPoint endpoint, CancellationToken ct) =>
+        PublicDestinationPolicy.DialAsync(endpoint, ct);
 
-        Span<byte> bytes = stackalloc byte[16];
-        address.TryWriteBytes(bytes, out var length);
-        var (a, b, c, d) = (bytes[0], bytes[1], bytes[2], bytes[3]);
-        if (length == 4)
-        {
-            return a is not (0 or 10 or 127 or >= 224)
-                && !(a == 100 && b is >= 64 and <= 127)
-                && !(a == 169 && b == 254)
-                && !(a == 172 && b is >= 16 and <= 31)
-                && !(a == 192 && (b == 168 || (b == 0 && c is 0 or 2) || (b == 88 && c == 99)))
-                && !(a == 198 && (b is 18 or 19 || (b == 51 && c == 100)))
-                && !(a == 203 && b == 0 && c == 113)
-                && (a, b, c, d) != (168, 63, 129, 16); // Azure platform virtual address
-        }
-
-        // Global unicast only; exclude protocol assignments, transition and documentation ranges.
-        return address.ScopeId == 0 && (a & 0xE0) == 0x20
-            && !(a == 0x20 && b == 0x01 && (c < 2 || (c == 0x0d && d == 0xb8)))
-            && !(a == 0x20 && b == 0x02)
-            && !(a == 0x3f && b == 0xff && c < 0x10);
-    }
+    internal static bool IsPublic(IPAddress address) => PublicDestinationPolicy.IsPublic(address);
 
     public void Dispose()
     {
