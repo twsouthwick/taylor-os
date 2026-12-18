@@ -69,6 +69,19 @@ public sealed class CopilotAgentFactoryTests
         Assert.Equal(new Dictionary<string, string> { ["PATH"] = "/synthetic/bin", ["COPILOT_TELEMETRY_DISABLED"] = "true" }, allowed);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void WindowsVariableNamesMatchInAnyCase(bool ignoreCase, bool expectSystemRoot)
+    {
+        var environment = new Hashtable { ["SYSTEMROOT"] = @"C:\Windows", ["github_token"] = "ambient" };
+
+        var allowed = CopilotAgentFactory.RuntimeEnvironment(environment, ignoreCase);
+
+        Assert.Equal(expectSystemRoot, allowed.TryGetValue("SystemRoot", out var root) && root == @"C:\Windows");
+        Assert.DoesNotContain("ambient", allowed.Values);
+    }
+
     private static CopilotAgentFactory Factory(string? token) =>
         new(Options.Create(new CopilotOptions { GitHubToken = token }),
             new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero)));

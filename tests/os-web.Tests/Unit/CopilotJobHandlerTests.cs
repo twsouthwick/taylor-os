@@ -296,6 +296,25 @@ public sealed class CopilotJobHandlerTests
         Assert.True(resource.Disposed);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task ARejectedTokenAtStartDisposesTheClientAndReportsEntitlement(bool? authenticated)
+    {
+        var resource = new TrackedResource();
+        var status = authenticated is { } value ? new Microsoft.Copilot.GetAuthStatusResponse { IsAuthenticated = value } : null;
+
+        var thrown = await Assert.ThrowsAsync<CopilotServiceException>(() =>
+            CopilotAgentFactory.StartOrDisposeAsync(resource, (_, _) =>
+            {
+                CopilotAgentFactory.RequireAuthenticated(status);
+                return Task.CompletedTask;
+            }, default));
+
+        Assert.Equal(CopilotFailure.Entitlement, thrown.Failure);
+        Assert.True(resource.Disposed);
+    }
+
     private sealed class TrackedResource : IAsyncDisposable
     {
         public bool Disposed { get; private set; }

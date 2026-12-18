@@ -87,7 +87,7 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
         """, Schema("""
         {"type":"object","additionalProperties":false,"required":["summary","recommendations"],"properties":{
           "summary":{"type":"string"},
-          "recommendations":{"type":"array","maxItems":3,"items":{"type":"object","additionalProperties":false,
+          "recommendations":{"type":"array","items":{"type":"object","additionalProperties":false,
             "required":["action","rationale"],"properties":{
               "action":{"type":"string"},
               "rationale":{"type":"string"}}}}}}
@@ -416,7 +416,7 @@ internal static class CopilotJobFailures
     public static JobFailureException Map(Exception exception) => exception switch
     {
         AiProviderNotConfiguredException => new JobFailedException("copilot_not_configured",
-            "Copilot isn't configured for this Taylor OS server."),
+            "Copilot isn't configured for this Taylor OS server. Ask the operator to set COPILOT_GITHUB_TOKEN (the AppHost parameter copilot-github-token), or in local development sign in with 'gh auth login'."),
         AgentToolUseException => new JobFailedException("ai_tool_blocked",
             "Copilot tried to use a tool, which Taylor OS doesn't allow. Nothing was changed or saved."),
         CopilotServiceException { Failure: var failure } => failure switch

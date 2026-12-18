@@ -49,9 +49,9 @@ foreach (var kind in new[] { JobKind.AnalyzeDashboard,
 }
 SyncCalendarJobHandler.Register(builder.Services);
 CalendarChangeJobHandler.Register(builder.Services);
-// Classify and summarize run through AIAgent backed by the Copilot SDK (#79). They fail closed with a
-// "connect GitHub" Reconnect state until per-user GitHub authorization exists (#56). They read the
-// owner's synced Inbox copy and save classifications back to it, never to the provider.
+// Classify and summarize run through AIAgent backed by the Copilot SDK (#79) under the server's one
+// COPILOT_GITHUB_TOKEN (#56); without it they fail with an operator-actionable "isn't configured" message.
+// They read the owner's synced Inbox copy and save classifications back to it, never to the provider.
 builder.Services.TryAddSingleton<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
 builder.Services.TryAddSingleton<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
 builder.Services.AddTayOsCopilotJobs();
