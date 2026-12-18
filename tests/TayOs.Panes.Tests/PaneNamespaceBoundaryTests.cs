@@ -35,7 +35,6 @@ public sealed class PaneNamespaceBoundaryTests
     [
         typeof(IPaneView).Assembly,
         typeof(AccountsPaneView).Assembly,
-        typeof(MailPaneView).Assembly,
         typeof(TodayPaneView).Assembly,
     ];
 
@@ -62,6 +61,7 @@ public sealed class PaneNamespaceBoundaryTests
     }
 
     [Theory]
+    [InlineData("Mail", typeof(MailPaneView), typeof(MailTab))]
     [InlineData("Messages", typeof(MessagesPaneView), typeof(MessagesTab))]
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
     [InlineData("Overview", typeof(OverviewPaneView), typeof(OverviewTab))]
