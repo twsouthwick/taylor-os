@@ -49,6 +49,8 @@ internal sealed class PostgresJobQueue(
     JobSignals signals,
     ProtectedCache cache) : IJobQueue, IInboxSyncScheduleStore, INewsRefreshScheduleStore
 {
+    // Matches the inbox_messages.ProviderMessageId column.
+    private const int MaxMessageIdLength = 512;
     private readonly JobRunnerOptions _options = options.Value;
 
     public JobResult? ReadResult(JobSnapshot job) => cache.ReadJobResult(job);
@@ -140,6 +142,13 @@ internal sealed class PostgresJobQueue(
             throw new InvalidOperationException("Select an owned Outlook account to refresh its calendars.");
         }
 
+        if (request.MessageId is { } messageId && (request.Kind != JobKind.SummarizeMessages
+            || messageId.Length is 0 or > MaxMessageIdLength
+            || !await db.InboxMessages.AnyAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId, ct)))
+        {
+            throw new InvalidOperationException("Select a message from this owner's synced Inbox to summarize.");
+        }
+
         var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct);
         if (existing is not null)
         {
@@ -176,7 +185,8 @@ internal sealed class PostgresJobQueue(
         }
         else
         {
-            payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description));
+            payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description,
+                request.MessageId));
         }
 
         var job = NewJob(ownerId, request.Kind, alias, key, replaySafe, payload, await DatabaseTimeAsync(db, ct));

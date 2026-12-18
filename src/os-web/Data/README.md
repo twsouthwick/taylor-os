@@ -256,21 +256,27 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
 ([#79](https://github.com/twsouthwick/taylor-os/issues/79), [#53](https://github.com/twsouthwick/taylor-os/issues/53)).
 
 - **One factory.** `CopilotAgentFactory` (`IAgentFactory`, registered by `AddTayOsCopilotJobs()`)
-  is the only code that touches the Copilot SDK. It creates agents with
-  `copilotClient.AsAIAgent(...)` from one `CopilotClient` in empty mode
-  (`CopilotClientMode.Empty`, no logged-in user). Each agent gets the owner's own GitHub token
-  from `IGitHubAuthorizationProvider`, the host-owned tool allowlist in `CopilotToolPolicy`
-  (currently empty: no shell, filesystem, MCP, GitHub CLI or provider-write tools), a deny-all
-  permission handler and pre-tool-use hook, and no session store, skills, config discovery,
-  embeddings retrieval or session telemetry. Each job creates one short-lived agent session
-  and passes the job's cancellation token. One `Copilot:RunTimeout` deadline (default two
-  minutes) covers authorization, runtime start-up, the mail read and the run, so a stalled step
-  can't keep the job's lease alive; a runtime that fails or is cancelled while starting is disposed.
-- **Authorization.** Per-user GitHub authorization isn't built yet
-  ([#56](https://github.com/twsouthwick/taylor-os/issues/56)). The default
-  `UnconfiguredGitHubAuthorizationProvider` throws before the Copilot runtime starts, so these jobs
-  end in **Reconnect** with "Connect GitHub with a Copilot-enabled account". There's no fallback
-  to dummy output, a service token, or ambient GitHub credentials.
+  is the only code that touches the Copilot SDK. It wraps Copilot SDK 2.0 (`Microsoft.Copilot.SDK`)
+  in Taylor OS's own `CopilotAgent : AIAgent`, because the Agent Framework Copilot adapter only
+  targets the legacy 1.x package. One `CopilotClient` runs in empty mode (`CopilotClientMode.Empty`,
+  `UseLoggedInUser = false`) with a spawned runtime whose environment is an allowlist (`PATH`,
+  temp, locale and proxy settings) plus `COPILOT_TELEMETRY_DISABLED=true`, so `GH_TOKEN`,
+  `GITHUB_TOKEN` and other ambient credentials never reach it. Each turn gets a new session with
+  no available tools (`CopilotToolPolicy`: no shell, filesystem, MCP, GitHub CLI or provider-write
+  tools), a deny-all permission handler and pre-tool-use hook, repository and host hooks, skills,
+  extensions, host git, custom instructions, config discovery, embeddings retrieval and the
+  cross-session store off, and the job's strict JSON `ResponseSchema`. A timeout or cancellation
+  aborts the run. One `Copilot:RunTimeout` deadline (default two minutes) covers
+  runtime start-up, the mail read and the run, so a stalled step can't keep the job's lease alive;
+  a runtime that fails or is cancelled while starting is disposed.
+- **Authorization.** All Copilot jobs run under one GitHub token configured for the server:
+  `COPILOT_GITHUB_TOKEN` (AppHost secret parameter `copilot-github-token`). Use a token for an
+  account with Copilot access, such as a fine-grained personal access token with the **Copilot
+  Requests** permission. Usage counts against that account, not the signed-in user. The token is
+  passed only to the spawned runtime as its GitHub credential; it never appears in job payloads,
+  logs or the dashboard. Without it, jobs fail with "Copilot isn't configured" before the runtime
+  starts; if GitHub rejects it or it has no Copilot access, jobs fail with `copilot_entitlement`
+  and ask the operator to update it. There's no fallback to dummy output or ambient credentials.
 - **Mail input.** `IMailContentSource` reads the owner's messages. The web app uses the synced
   Inbox copy (`InboxStore`); without that registration the default `UnconnectedMailContentSource`
   ends jobs in Reconnect. Mail text
@@ -284,20 +290,21 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   properties, ids or categories, missing or duplicate entries, an empty summary, more than five
   highlights, or any tool call fail closed with `invalid_ai_output` or `ai_tool_blocked`, and
   nothing is saved. Over-long text fields are trimmed.
-- **Failure mapping.** Missing or expired authorization or Copilot entitlement goes to
-  Reconnect; quota, policy blocks and oversized input fail with an actionable message; rate
+- **Failure mapping.** A missing token, a rejected token or one without Copilot access, quota,
+  policy blocks and oversized input fail with an actionable message; mailbox authorization
+  failures go to Reconnect; rate
   limits, timeouts and an unavailable runtime retry as transient failures. Job cancellation
   cancels the agent run. Messages and logs never include tokens, prompts or mail text.
 
-Package versions: `GitHub.Copilot.SDK` 1.0.34 and `Microsoft.Agents.AI.GitHub.Copilot` 1.28.0
-are pinned exactly, with Microsoft Agent Framework `Microsoft.Agents.AI` 1.29.0 and its
-transitive `Microsoft.Agents.AI.Abstractions` dependency. The SDK's build step that downloads the native
-Copilot runtime is off by default (`CopilotSkipCliDownload`), so CI never fetches or calls
-Copilot. Build with `-p:CopilotSkipCliDownload=false` when validating a real runtime for #56.
-The deny-all permission handler uses `PermissionDecision`, which SDK 1.0.34 marks as an
-evaluation API (`GHCP001`); the suppression is scoped to that one line in `CopilotAgents.cs`.
-Exception mapping relies on the SDK's `session.error` categories and hasn't been validated
-against the live service yet; that happens with real test accounts in #56.
+Package versions: `Microsoft.Copilot.SDK` is pinned to exactly 2.0.15, with Microsoft Agent
+Framework `Microsoft.Agents.AI` 1.29.0. The SDK's build step that downloads the native Copilot
+runtime is off by default (`CopilotSkipCliDownload`), so CI never fetches or calls Copilot. Build
+or publish with `-p:CopilotSkipCliDownload=false` (or point `COPILOT_CLI_PATH` at an installed
+runtime) wherever real Copilot jobs should run; without a runtime, jobs fail closed as
+unavailable. Permission decisions, structured output and some session options are
+SDK evaluation APIs (`MCPSDK001`), suppressed for `CopilotAgents.cs` only. Structured output isn't
+treated as validation: replies are still validated as described above. Error mapping relies on the
+SDK's `session.error` categories and hasn't been validated against the live service.
 
 ## Shared cache
 

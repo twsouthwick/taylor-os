@@ -122,6 +122,24 @@ internal sealed class FakeMailContentSource : IMailContentSource
         var messages = await Provider.ListMessagesAsync(mailbox, cancellationToken);
         return [.. messages.Take(maxMessages).Select(message => new MailContent(message.Id, message.From, message.Subject, message.Body))];
     }
+
+    public List<(Guid OwnerId, string Alias, string MessageId)> SingleReads { get; } = [];
+
+    /// <summary>Only finds the message in the given owner's own fake mailbox, like the owner-scoped Inbox store.</summary>
+    public async Task<MailContent?> ReadMessageAsync(Guid ownerId, string connectionAlias, string messageId,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        SingleReads.Add((ownerId, connectionAlias, messageId));
+        if (!_mailboxes.TryGetValue(ownerId, out var mailbox))
+        {
+            return null;
+        }
+
+        var messages = await Provider.ListMessagesAsync(mailbox, cancellationToken);
+        return messages.Where(message => message.Id == messageId)
+            .Select(message => new MailContent(message.Id, message.From, message.Subject, message.Body)).SingleOrDefault();
+    }
 }
 
 /// <summary>

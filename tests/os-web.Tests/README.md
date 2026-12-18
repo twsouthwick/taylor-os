@@ -140,13 +140,17 @@ Tests must not contact real providers or use real accounts.
   cancellation, start-up and run timeouts, sender minimization, failure mapping and cross-owner
   access without starting the Copilot runtime. `CopilotToolPolicyTests`, `CopilotSessionErrorsTests`
   and `CopilotAgentTests` cover the empty tool allowlist, the mapping of SDK session errors to
-  `CopilotFailure`, and fail-closed tool attempts against a wrapped `FakeAIAgent`.
+  `CopilotFailure`, and fail-closed tool attempts through a scripted turn runner.
+  `CopilotAgentFactoryTests` check the session options (no tools, deny-all hooks), that agents need a
+  valid configured `COPILOT_GITHUB_TOKEN` and the runtime environment allowlist, without starting a
+  runtime. `MailAgentRunnerTests` cover summarizing a selected message and refusing another owner's
+  message before anything is sent.
 - **Embeddings:** app code depends on `IEmbeddingGenerator<string, Embedding<float>>`. Tests use
   `Fakes/DeterministicEmbeddingGenerator`, which derives unit vectors from a SHA-256 hash.
 - `AddTayOsAiProviders()` registers the fail-closed Copilot agent factory; embeddings have
   no registration until all three endpoint/model/key settings are provided. `AddTayOsCopilotJobs()` registers the Copilot-backed
-  `CopilotAgentFactory`, whose default GitHub authorization provider is unconfigured, so it throws
-  `GitHubAuthorizationRequiredException` before any runtime starts. Register fakes before calling
+  `CopilotAgentFactory`, which throws `AiProviderNotConfiguredException` before any runtime starts
+  when `COPILOT_GITHUB_TOKEN` isn't set. Register fakes before calling
   either; earlier registrations take precedence.
 - **Graph and Google:** `ConnectedAccountTestHost` injects `FakeEmailProvider` through the same keyed
   DI interface as the hosted providers. The fake seeds synthetic mailboxes and messages per owner
@@ -192,7 +196,7 @@ Pass `TimeProvider.System` only when the test doesn't depend on time. Don't writ
 
 Use NSubstitute for narrow interaction doubles: an interface with one or two members where the test
 only needs to return a canned value, throw, or verify a call (for example
-`Substitute.For<IGitHubAuthorizationProvider>()` in `CopilotJobHandlerTests`). Keep or extend a
+`Substitute.For<IMailClassificationStore>()` in `ClassifyMessagesJobHandlerTests`). Keep or extend a
 hand-written fake under `Fakes/` when the double has behavior that several tests share, such as
 `FakeEmailProvider`'s owner-keyed mailboxes and scripted Inbox change log, `FakeAIAgent`'s scripted
 replies and cancellation, or `InMemoryDistributedCache`. Don't replace those behavioral fakes with
