@@ -35,14 +35,17 @@ public sealed class NewsTabTests
         var tab = Render(context);
 
         Assert.Equal([OwnerId], store.Owners.Distinct());
-        var feeds = tab.FindAll("li.detail-card").Select(item => item.TextContent).ToArray();
-        Assert.Contains(feeds, text => text.Contains("Daily feed") && text.Contains("Active") && text.Contains("Group: Reading"));
-        Assert.Contains(feeds, text => text.Contains("Paused feed") && text.Contains("Paused · Last successful refresh: Never")
-            && text.Contains("Last refresh failed: The feed server returned HTTP 503."));
+        var feeds = tab.FindAll("li.news-feed").ToArray();
+        Assert.Contains(feeds, item => item.TextContent.Contains("Daily feed")
+            && item.QuerySelector(".news-badge")?.TextContent == "Active" && item.TextContent.Contains("Group: Reading"));
+        Assert.Contains(feeds, item => item.TextContent.Contains("Paused feed")
+            && item.QuerySelector(".news-badge")?.TextContent == "Paused"
+            && item.TextContent.Contains("Last successful refresh: Never")
+            && item.TextContent.Contains("Last refresh failed: The feed server returned HTTP 503."));
         var link = tab.Find("a[href='https://publisher.example/a']");
         Assert.Equal(("Linked story", "noreferrer", "_blank"), (link.TextContent, link.GetAttribute("rel"), link.GetAttribute("target")));
         Assert.Contains("Full article: Saved the full article.", Text(tab));
-        Assert.Contains("Feed excerpt: Short excerpt", tab.Markup);
+        Assert.Equal("Short excerpt", tab.Find(".news-excerpt").TextContent);
         Assert.Contains("Unavailable: The article has not been checked yet.", Text(tab));
     }
 

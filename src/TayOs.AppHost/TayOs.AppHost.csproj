@@ -17,6 +17,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="os-web.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="Authelia\development.yml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
