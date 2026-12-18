@@ -1,0 +1,9 @@
+<article class="summary-card @Metric.Status">
+    <span class="label">@Metric.Label</span>
+    <strong>@Metric.Value</strong>
+    <small>@Metric.Detail</small>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public OverviewMetricData Metric { get; set; } = default!;
+}
