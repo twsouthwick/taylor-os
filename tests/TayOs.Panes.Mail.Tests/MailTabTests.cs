@@ -36,11 +36,75 @@ public sealed class MailTabTests
         Assert.Contains("Synced 5 min ago", tab.Find(".inbox-mailbox").TextContent);
         Assert.Equal("1 need you", tab.Find("#inbox-heading + .pill").TextContent);
 
-        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.NeedsYou, "Mark handled").Click());
+        Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
+        await tab.InvokeAsync(() => PaneButton(tab, "Mark handled").Click());
 
         Assert.Equal((OwnerId, "gmail-1", "a", true), Assert.Single(inbox.Handled));
         Assert.Equal(2, inbox.Queries.Count);
         Assert.Contains("Your mailbox was not changed", tab.Find("[role=status]").TextContent);
+    }
+
+    [Fact]
+    public async Task CommandsSettingsAndMessagesRenderInSeparateRegions()
+    {
+        var inbox = new FakeInbox(Overview(
+            (PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")]),
+            (PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Archive")])));
+        await using var context = CreateContext(inbox);
+
+        var tab = Render(context);
+
+        // Filters sit in the command bar; account commands and navigation in the rail; settings and cleanup aren't on screen.
+        Assert.NotNull(tab.Find(".mail-toolbar input[type=search]"));
+        Assert.NotNull(tab.Find(".mail-rail .inbox-mailbox button"));
+        Assert.Equal("page", tab.Find(".mail-rail button[data-folder=NeedsYou]").GetAttribute("aria-current"));
+        Assert.Empty(tab.FindAll(".cleanup-mailbox"));
+        Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() == "Use WorkIQ");
+
+        // Rows are plain items with no actions; actions appear in the reading pane for the selected message.
+        Assert.Empty(tab.FindAll(".message-list button button"));
+        Assert.Contains("Select a message", tab.Find(".reading-empty").TextContent);
+        Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
+        Assert.Equal("true", tab.Find(".message-row[aria-current]").GetAttribute("aria-current"));
+        Assert.Equal("Contract to sign", tab.Find(".reading-pane #reading-subject").TextContent);
+        Assert.NotNull(PaneButton(tab, "Mark handled"));
+        Assert.Empty(tab.FindAll(".reading-pane button.keep-sender"));
+
+        // Another folder clears the selection, and settings open in their own view without the message list.
+        ShowFolder(tab, PaneInboxGroup.SuggestedCleanup);
+        Assert.Empty(tab.FindAll(".reading-pane:not(.reading-empty)"));
+        ShowView(tab, "Settings");
+        Assert.Empty(tab.FindAll(".message-list"));
+        Assert.Empty(tab.FindAll(".mail-toolbar input[type=search]"));
+        Assert.NotNull(Button(tab, "Use WorkIQ"));
+        Assert.Empty(inbox.Handled);
+    }
+
+    [Fact]
+    public async Task TheMessageListIsVirtualizedAndOnlyLoadsWhatItShows()
+    {
+        const int total = 1000;
+        var all = Enumerable.Range(0, total).Select(i => Message($"m{i}", $"Message {i}", "Read")).ToArray();
+        var inbox = new FakeInbox(PaneInboxOverview.Empty)
+        {
+            Respond = query =>
+            {
+                var limit = query.Limits.GetValueOrDefault(PaneInboxGroup.NeedsYou, 25);
+                return new([Gmail], [new PaneInboxPage(PaneInboxGroup.NeedsYou, total, all.Take(limit).ToArray())], total);
+            }
+        };
+        await using var context = CreateContext(inbox);
+
+        var tab = Render(context);
+
+        var rows = tab.FindAll(".message-list .message-row:not(.placeholder)");
+        Assert.NotEmpty(rows);
+        Assert.True(rows.Count < total, $"Rendered {rows.Count} of {total} rows.");
+        Assert.Equal("Message 0", rows[0].QuerySelector(".row-subject")!.TextContent);
+        var limits = inbox.Queries.Select(q => q.Query.Limits.GetValueOrDefault(PaneInboxGroup.NeedsYou, inbox.PageSize)).ToArray();
+        Assert.All(limits, limit => Assert.Equal(0, limit % inbox.PageSize));
+        Assert.True(limits.Max() < total, $"Loaded {limits.Max()} of {total} messages.");
+        Assert.Equal(total.ToString(), tab.Find(".folder-header .pill").TextContent);
     }
 
     [Fact]
@@ -52,7 +116,8 @@ public sealed class MailTabTests
         var tab = Render(context);
 
         Assert.Contains(CopilotDisclosure.MailData, tab.Find(".copilot-disclosure").TextContent);
-        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.NeedsYou, "Summarize with Copilot").Click());
+        Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
+        await tab.InvokeAsync(() => PaneButton(tab, "Summarize with Copilot").Click());
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
@@ -99,8 +164,10 @@ public sealed class MailTabTests
         await using var context = CreateContext(inbox, orchestrator: orchestrator);
         var tab = Render(context);
 
-        Assert.Single(tab.FindAll("[data-group=NeedsYou] button.summarize-thread"));
-        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.NeedsYou, "Summarize thread (3)").Click());
+        Open(tab, PaneInboxGroup.NeedsYou, "Single");
+        Assert.Empty(tab.FindAll(".reading-pane button.summarize-thread"));
+        Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
+        await tab.InvokeAsync(() => PaneButton(tab, "Summarize thread (3)").Click());
 
         var (_, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal((JobKind.SummarizeMessages, "gmail-1", "a", true, "Summarize thread"),
@@ -108,7 +175,7 @@ public sealed class MailTabTests
     }
 
     [Fact]
-    public async Task FiltersAndShowMoreAreSentToTheInboxQuery()
+    public async Task FiltersAndScrollingAreSentToTheInboxQuery()
     {
         var page = new PaneInboxPage(PaneInboxGroup.NeedsYou, 30, [Message("a", "Contract to sign", "Take action")]);
         var inbox = new FakeInbox(new PaneInboxOverview([Gmail], [page], 30));
@@ -118,14 +185,15 @@ public sealed class MailTabTests
         await tab.InvokeAsync(() => tab.Find("input[type=search]").Input("lunch"));
         await tab.InvokeAsync(() => tab.Find("input[type=checkbox]").Change(true));
         await tab.InvokeAsync(() => tab.FindAll("select")[1].Change("sender"));
-        await tab.InvokeAsync(() => tab.Find("button.show-older").Click());
 
         var query = inbox.Queries[^1];
         Assert.All(inbox.Queries, q => Assert.Equal(OwnerId, q.OwnerId));
         Assert.Equal("lunch", query.Query.Search);
         Assert.True(query.Query.UnreadOnly);
         Assert.Equal(PaneInboxSort.Sender, query.Query.Sort);
-        Assert.Equal(1 + inbox.PageSize, query.Query.Limits[PaneInboxGroup.NeedsYou]);
+        // The virtualized list asked for rows past the one loaded, so the folder's limit grew by whole pages to cover them.
+        Assert.Equal(2 * inbox.PageSize, query.Query.Limits[PaneInboxGroup.NeedsYou]);
+        Assert.Empty(tab.FindAll("button.show-older"));
     }
 
     [Fact]
@@ -135,8 +203,9 @@ public sealed class MailTabTests
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(new FakeInbox(PaneInboxOverview.Empty), selection, orchestrator);
         var tab = Render(context);
+        ShowView(tab, "Settings");
 
-        Assert.Equal("workiq", tab.FindAll(".list-header .pill")[1].TextContent);
+        Assert.Equal("workiq", tab.Find(".mailbox-status .pill").TextContent);
         Assert.True(Button(tab, "Use WorkIQ").HasAttribute("disabled"));
 
         await tab.InvokeAsync(() => Button(tab, "Use personal").Click());
@@ -156,6 +225,7 @@ public sealed class MailTabTests
         await using var context = CreateContext(new FakeInbox(PaneInboxOverview.Empty), new FakeSelection(null));
 
         var tab = Render(context);
+        ShowView(tab, "Settings");
 
         Assert.Contains("Choose a mailbox to continue.", tab.Markup);
         Assert.True(Button(tab, "Sync and classify").HasAttribute("disabled"));
@@ -198,6 +268,7 @@ public sealed class MailTabTests
         await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([Gmail], [], 0)), cleanup: cleanup);
 
         var tab = Render(context);
+        ShowView(tab, "Cleanup");
 
         Assert.Contains("Cleanup is off", tab.Find(".cleanup-mailbox").TextContent);
         Assert.Empty(tab.FindAll("button.prepare-cleanup"));
@@ -216,6 +287,7 @@ public sealed class MailTabTests
         await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), orchestrator: orchestrator,
             cleanup: cleanup);
         var tab = Render(context);
+        ShowView(tab, "Cleanup");
 
         Assert.Contains("Keep mail from my bank.", tab.Find(".cleanup-instructions").TextContent);
         Assert.Contains("only three read-only", tab.Find(".cleanup-chat .copilot-disclosure").TextContent);
@@ -258,6 +330,7 @@ public sealed class MailTabTests
         var cleanup = new FakeCleanup();
         await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), cleanup: cleanup);
         var tab = Render(context);
+        ShowView(tab, "Cleanup");
 
         tab.Find("textarea.cleanup-request-input").Input("Never touch receipts.");
         await tab.InvokeAsync(() => tab.Find("button.save-instruction").Click());
@@ -282,6 +355,7 @@ public sealed class MailTabTests
         await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), cleanup: cleanup);
 
         var tab = Render(context);
+        ShowView(tab, "Cleanup");
 
         Assert.Contains("Proposed by Copilot", tab.Find(".cleanup-plan").TextContent);
         Assert.NotNull(tab.Find("button.review-cleanup"));
@@ -293,6 +367,7 @@ public sealed class MailTabTests
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), orchestrator: orchestrator);
         var tab = Render(context);
+        ShowView(tab, "Cleanup");
 
         await tab.InvokeAsync(() => tab.Find("button.prepare-cleanup").Click());
 
@@ -315,6 +390,7 @@ public sealed class MailTabTests
         await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), orchestrator: orchestrator,
             cleanup: cleanup);
         var tab = Render(context);
+        ShowView(tab, "Cleanup");
 
         Assert.Contains("Preview: 5 messages in 2 groups", tab.Find(".cleanup-plan").TextContent);
         Assert.Contains("Skipped", tab.Find(".cleanup-group[data-excluded=true]").TextContent);
@@ -351,16 +427,19 @@ public sealed class MailTabTests
         await using var context = CreateContext(inbox, orchestrator: orchestrator, cleanup: cleanup);
         var tab = Render(context);
 
-        Assert.Contains("Why it's left alone: You chose to always keep", Group(tab, PaneInboxGroup.LeftAlone));
+        Open(tab, PaneInboxGroup.LeftAlone, "Lunch photos");
+        Assert.Contains("Why it's left alone: You chose to always keep", tab.Find(".reading-pane .left-alone-reason").TextContent);
+        Open(tab, PaneInboxGroup.SuggestedCleanup, "Weekly newsletter");
+        await tab.InvokeAsync(() => PaneButton(tab, "Always keep sender").Click());
+        ShowView(tab, "Cleanup");
         Assert.Contains("Learned: kept after you declined cleanup 2 times", tab.Find(".sender-preferences").TextContent);
 
         await tab.InvokeAsync(() => tab.FindAll(".cleanup-group button").Single(b => b.TextContent == "Skip").Click());
         await tab.InvokeAsync(() => tab.FindAll(".cleanup-group button").Single(b => b.TextContent == "Always keep sender").Click());
-        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.SuggestedCleanup, "Always keep sender").Click());
         await tab.InvokeAsync(() => tab.FindAll(".sender-preferences button").Single(b => b.TextContent == "Forget").Click());
         await tab.InvokeAsync(() => tab.Find("button.reset-preferences").Click());
 
-        Assert.Equal(["exclude g1 False", "exclude g1 True", "keep gmail-1 b", "forget gmail-1 promo@example.test", "reset gmail-1"],
+        Assert.Equal(["keep gmail-1 b", "exclude g1 False", "exclude g1 True", "forget gmail-1 promo@example.test", "reset gmail-1"],
             cleanup.Calls);
         Assert.Empty(orchestrator.Requests);
         Assert.Empty(inbox.Handled);
@@ -378,6 +457,7 @@ public sealed class MailTabTests
         await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), cleanup: cleanup);
 
         var tab = Render(context);
+        ShowView(tab, "Cleanup");
 
         Assert.Equal("Why grouped: 2 share the sender and subject pattern; 1 more is similar in meaning (at least 91% similar).",
             tab.Find(".cleanup-group .match-reason").TextContent);
@@ -389,7 +469,9 @@ public sealed class MailTabTests
         var overview = Overview((PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Archive")]));
         await using (var disabled = CreateContext(new FakeInbox(overview)))
         {
-            Assert.Empty(Render(disabled).FindAll("button.more-like-this"));
+            var disabledTab = Render(disabled);
+            Open(disabledTab, PaneInboxGroup.SuggestedCleanup, "Weekly newsletter");
+            Assert.Empty(disabledTab.FindAll("button.more-like-this"));
         }
 
         var inbox = new FakeInbox(overview)
@@ -399,7 +481,8 @@ public sealed class MailTabTests
         await using var context = CreateContext(inbox);
         var tab = Render(context);
 
-        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.SuggestedCleanup, "More like this").Click());
+        Open(tab, PaneInboxGroup.SuggestedCleanup, "Weekly newsletter");
+        await tab.InvokeAsync(() => PaneButton(tab, "More like this").Click());
 
         Assert.Equal((OwnerId, "gmail-1", "b"), Assert.Single(inbox.SimilarLookups));
         var similar = tab.Find(".similar-messages").TextContent;
@@ -408,7 +491,7 @@ public sealed class MailTabTests
         Assert.Contains("87% similar", similar);
         Assert.Empty(inbox.Handled);
 
-        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.SuggestedCleanup, "Hide similar").Click());
+        await tab.InvokeAsync(() => PaneButton(tab, "Hide similar").Click());
         Assert.Empty(tab.FindAll(".similar-messages"));
     }
 
@@ -423,6 +506,7 @@ public sealed class MailTabTests
         await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), cleanup: cleanup);
 
         var tab = Render(context);
+        ShowView(tab, "Cleanup");
 
         var results = tab.Find(".cleanup-results").TextContent;
         Assert.Contains("news@example.test · Weekly digest · Move to Archive", results);
@@ -453,6 +537,7 @@ public sealed class MailTabTests
         Assert.Contains("Sign in with an owner identity", tab.Markup);
         Assert.Empty(inbox.Queries);
         Assert.Equal(0, selection.Loads);
+        ShowView(tab, "Settings");
         Assert.True(Button(tab, "Use personal").HasAttribute("disabled"));
     }
 
@@ -480,13 +565,30 @@ public sealed class MailTabTests
 
     private static PaneViewContext PaneContext(params WorkItemProgress[] items) => new(items, null, default, default);
 
-    private static string Group(IRenderedComponent<MailTab> tab, PaneInboxGroup group) => tab.Find($"[data-group={group}]").TextContent;
+    private static string Group(IRenderedComponent<MailTab> tab, PaneInboxGroup group)
+    {
+        ShowFolder(tab, group);
+        return tab.Find($".message-list[data-group={group}]").TextContent;
+    }
+
+    private static void ShowFolder(IRenderedComponent<MailTab> tab, PaneInboxGroup group) =>
+        tab.Find($".mail-rail button[data-folder={group}]").Click();
+
+    private static void ShowView(IRenderedComponent<MailTab> tab, string view) =>
+        tab.Find($".mail-rail button[data-view={view}]").Click();
+
+    private static void Open(IRenderedComponent<MailTab> tab, PaneInboxGroup group, string subject)
+    {
+        ShowFolder(tab, group);
+        tab.FindAll(".message-row").Single(row => row.QuerySelector(".row-subject")!.TextContent == subject).Click();
+    }
+
+    private static AngleSharp.Dom.IElement PaneButton(IRenderedComponent<MailTab> tab, string text) =>
+        tab.FindAll(".reading-pane button").Single(button => button.TextContent.Trim() == text);
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<MailTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
 
-    private static AngleSharp.Dom.IElement GroupButton(IRenderedComponent<MailTab> tab, PaneInboxGroup group, string text) =>
-        tab.FindAll($"[data-group={group}] button").Single(button => button.TextContent.Trim() == text);
 
     private static PaneInboxMessage Message(string id, string subject, string status) =>
         new(Gmail.Alias, id, "sender@example.test", subject, Now.AddHours(-1), false, null, null, status);
@@ -507,6 +609,7 @@ public sealed class MailTabTests
     private sealed class FakeInbox(PaneInboxOverview overview, Exception? failure = null) : IMailPaneInbox
     {
         public int PageSize => 25;
+        public Func<PaneInboxQuery, PaneInboxOverview>? Respond { get; init; }
         public List<(Guid OwnerId, PaneInboxQuery Query)> Queries { get; } = [];
         public List<(Guid, string, string, bool)> Handled { get; } = [];
         public IReadOnlyList<PaneSimilarMessage>? Similar { get; init; }
@@ -523,7 +626,7 @@ public sealed class MailTabTests
         public Task<PaneInboxOverview> GetOverviewAsync(Guid ownerId, PaneInboxQuery query, CancellationToken ct)
         {
             Queries.Add((ownerId, query with { Limits = new Dictionary<PaneInboxGroup, int>(query.Limits) }));
-            return failure is null ? Task.FromResult(overview) : Task.FromException<PaneInboxOverview>(failure);
+            return failure is null ? Task.FromResult(Respond?.Invoke(query) ?? overview) : Task.FromException<PaneInboxOverview>(failure);
         }
 
         public Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct)

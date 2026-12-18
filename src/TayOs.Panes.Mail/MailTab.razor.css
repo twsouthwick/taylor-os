@@ -1,3 +1,355 @@
+/* Inbox layout: a command bar above a side rail (folders, tools, mailboxes) and the content area.
+   In folder views the content is a virtualized message list beside a reading pane. */
+.mail-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+}
+
+.mail-title {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.mail-title h2 {
+    margin: 0;
+}
+
+.inbox-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+}
+
+.inbox-filters label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.mail-status {
+    margin: 0;
+    color: var(--text-muted);
+}
+
+.mail-layout {
+    display: grid;
+    grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr);
+    min-height: 28rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    overflow: hidden;
+}
+
+.mail-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.75rem;
+    border-inline-end: 1px solid var(--line);
+    background: var(--surface-muted);
+    font-size: 0.875rem;
+}
+
+.rail-heading {
+    margin: 0.5rem 0 0.15rem;
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.rail-list,
+.inbox-mailboxes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.rail-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    border-color: transparent;
+    background: transparent;
+    text-align: start;
+    font-weight: 500;
+}
+
+.rail-item[aria-current] {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 700;
+}
+
+.rail-count {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.inbox-mailboxes {
+    gap: 0.5rem;
+}
+
+.detail-card.inbox-mailbox {
+    gap: 0.25rem;
+    padding: 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+.detail-card.inbox-mailbox span {
+    font-size: 0.8rem;
+}
+
+.inbox-mailbox .mailbox-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.inbox-mailbox .mailbox-actions button {
+    min-height: 1.85rem;
+    padding: 0.2rem 0.5rem;
+    font-size: 0.75rem;
+}
+
+.rail-about {
+    margin-top: 0.75rem;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
+.rail-about summary {
+    cursor: pointer;
+}
+
+.rail-note {
+    margin: 0.5rem 0 0;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.mail-content {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    min-width: 0;
+    padding: 1rem;
+}
+
+.mail-content h3 {
+    margin: 0;
+}
+
+.inbox-view {
+    display: grid;
+    grid-template-columns: minmax(15rem, 2fr) minmax(0, 3fr);
+    gap: 0;
+    padding: 0;
+}
+
+.message-list-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-inline-end: 1px solid var(--line);
+}
+
+.folder-header {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--line);
+}
+
+/* Virtualize needs a bounded scroll container to measure what's visible. */
+.message-list {
+    height: clamp(20rem, 65vh, 44rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* Keep in step with MessageRowHeight in MailTab.razor. */
+.message-row {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.2rem;
+    box-sizing: border-box;
+    width: 100%;
+    height: 64px;
+    min-height: 64px;
+    padding: 0.4rem 1rem 0.4rem 1.25rem;
+    border: none;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: var(--surface);
+    text-align: start;
+    font-weight: 400;
+    position: relative;
+}
+
+.message-row[aria-current] {
+    background: var(--accent-soft);
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.message-row.unread::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0.45rem;
+    top: 0.85rem;
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background: var(--accent);
+}
+
+.message-row.placeholder {
+    background: var(--surface-muted);
+}
+
+.row-line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.row-sender,
+.row-subject {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.row-sender {
+    color: var(--text);
+}
+
+.message-row.unread .row-sender,
+.message-row.unread .row-subject {
+    font-weight: 700;
+}
+
+.row-subject {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
+.row-time,
+.row-status {
+    flex: none;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.empty-folder {
+    padding: 1rem;
+    color: var(--text-muted);
+}
+
+.reading-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    min-width: 0;
+    padding: 1rem 1.25rem;
+}
+
+.reading-empty {
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    text-align: center;
+}
+
+.reading-header {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--line);
+}
+
+.reading-meta,
+.message-status {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
+.reading-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.reading-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.reading-body p {
+    margin: 0;
+}
+
+.left-alone-reason {
+    color: var(--text-muted);
+}
+
+.settings-group,
+.detail-card.cleanup-mailbox {
+    padding: 0.85rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+}
+
+.mailbox-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+@media (max-width: 64rem) {
+    .inbox-view {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .message-list-pane {
+        border-inline-end: none;
+        border-bottom: 1px solid var(--line);
+    }
+
+    .message-list {
+        height: clamp(16rem, 50vh, 32rem);
+    }
+}
+
+@media (max-width: 48rem) {
+    .mail-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .mail-rail {
+        border-inline-end: none;
+        border-bottom: 1px solid var(--line);
+    }
+}
 /* Outranks the shell's muted `.detail-card span` color. */
 .detail-card.inbox-mailbox span.sync-error,
 .detail-card.message-summary span.sync-error {
@@ -25,3 +377,4 @@
     margin: 0.25rem 0;
     padding-inline-start: 1.25rem;
 }
+

@@ -263,9 +263,11 @@ scheduled sync until the account is reconnected.
 least one minute) it queues one idempotent job for each connection that has no active sync and
 no attempt within the interval. Set `InboxSync:ScheduleEnabled` to `false` to sync only on demand.
 
-The Mail tab groups saved messages into **Needs you**, **Suggested cleanup**, and **Left alone**
-with search, mailbox, unread and sort controls. Filters and sorting run in the database before
-each group is limited to 50 messages, and **Show more** pages through older ones. A failed load
+The Mail tab shows saved messages in three folders, **Needs you**, **Suggested cleanup**, and
+**Left alone**, with search, mailbox, unread and sort controls in its command bar. Filters and
+sorting run in the database before each folder is limited to 50 messages; the folder's message
+list is virtualized and loads older messages a page at a time as you scroll. Selecting a message
+opens it in the reading pane with its actions. A failed load
 is retried on the next dashboard poll. **Mark handled** and **Undo** change only Taylor
 OS state. Message text is untrusted provider data and is rendered as text.
 
