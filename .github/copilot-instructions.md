@@ -6,7 +6,7 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 - `src/os-web` is the main application. It is a Razor Components app (`Program.cs` wires up interactive server rendering and the app-level service registrations).
 - `src/TayOs.AppHost` is the composition root for local runtime wiring. Register dependencies here with Aspire patterns such as `builder.AddDotnetProject(...)`, `builder.AddContainer(...)`, `AddRedis(...)`, etc., rather than hard-coding local service URLs or connection strings in app code.
 - The reusable dashboard shell lives in `src/os-web/Components/DashboardShell.razor`. `Home.razor` passes live state in a `PaneViewContext` to `PaneViewManager`, which composes the registered panes into `DashboardTab` entries.
-- Dashboard tabs submit `TabWorkRequest` and display `WorkItemProgress` (`src/os-web/Models/WorkItemContracts.cs`) through `IAgentOrchestratorService`. Its `PostgresAgentOrchestrator` implementation uses `PostgresJobQueue` for durable, owner-scoped job operations; `JobWorker` executes queued jobs and records their progress and outcomes.
+- Dashboard tabs submit `TabWorkRequest` and display `WorkItemProgress` (`src/TayOs.Core/Models/WorkItemContracts.cs`) through `IAgentOrchestratorService`. Its `PostgresAgentOrchestrator` implementation uses `PostgresJobQueue` for durable, owner-scoped job operations; `JobWorker` executes queued jobs and records their progress and outcomes.
 - `.github/extensions/taylor-os` is the Node-based Copilot extension that registers the Taylor OS canvas, mailbox tools, and workflows. It is distinct from the web app.
 
 ## Aspire rules
@@ -39,13 +39,16 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 
 ## Adding a dashboard pane
 
-1. Create a folder for the pane under `src/os-web/Components/Panes` and put its Razor component, descriptor, and any pane-only styles and services there. The component uses `@inherits PaneComponent` and reads dashboard state and callbacks from the shared `Context` parameter.
-2. Add a descriptor that inherits `PaneView<YourComponent>` and implements `IPaneView`. Give it a unique, stable `Id`, a `Title`, and an `Icon`. The generic base renders the component with the shared context; no custom render fragment or `Home.razor` change is needed for a new pane.
-3. Add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/Panes/PaneViewExtensions.cs`. Registration order is tab order. `Program.cs` calls `builder.Services.AddPaneViews()` once, and the extension registers the manager automatically.
+Each pane is a Razor Class Library, `src/TayOs.Panes.<Pane>`, with bUnit tests in `tests/TayOs.Panes.<Pane>.Tests`. The Calendar pane hasn't moved yet and is still in `src/os-web/Components/Panes/Calendar`. [DEVELOPER.md](../DEVELOPER.md#dashboard-panes) is the full guide.
 
-If a pane owns dependencies, define `public static void RegisterServices(IServiceCollection services)` on its descriptor. Use `TryAddSingleton`, `TryAddScoped`, or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections that intentionally support distinct implementations. Leave shared services, persistence models, and AppHost resources outside the pane folders. See `MailPaneView` in `src/os-web/Components/Panes/Mail/MailPaneView.cs` for an example.
+1. Put the component and descriptor in the pane's library. The component uses `@inherits PaneComponent` and reads dashboard state and callbacks from the shared `Context` parameter. The descriptor inherits `PaneView<YourComponent>` and implements `IPaneView`, with a unique, stable `Id`, a `Title` and an `Icon`. No route or `Home.razor` change is needed.
+2. A pane library may reference only `TayOs.Core` and `TayOs.Panes`; a build check in its project file enforces this. Put pane input contracts in `src/TayOs.Panes` and use them, rather than importing another pane, the host or `TayOs.Data`.
+3. Reference the library from `src/os-web/os-web.csproj` and add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/Panes/PaneViewExtensions.cs`. Registration order is tab order. Implement and register production input adapters in `src/os-web/Components/Panes/PaneInputs.cs`.
+4. For a new library, add it and its test project to `taylor-os.slnx`, and add the library to the production `Dockerfile` and the path filter in `.github/workflows/container.yml`.
 
-Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`. For changes to pane registration, run `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
+`IPaneView.RegisterServices` is for services that a pane library can construct itself. Use `TryAddSingleton`, `TryAddScoped` or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections. Register host-owned services, persistence and AppHost resources in `os-web`, not in pane libraries.
+
+Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and run the pane's tests with `dotnet test tests/TayOs.Panes.<Pane>.Tests/TayOs.Panes.<Pane>.Tests.csproj --nologo`. For changes to pane registration or tab order, run `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
 
 ## Key conventions
 - Use `WorkItemProgress` and the orchestrator layer for async work rather than embedding transient state directly in a Razor component.
@@ -62,6 +65,7 @@ Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`. For ch
 - Update the inventory when a scenario is proposed, added, or changed. Refactor shared logic behind existing tool names, inputs, and approval flows so old and new scenarios still work. Don't remove or break an existing tool unless explicitly requested; document the migration if one is needed.
 
 ## Current topology
-- `src/os-web` is the web application.
+- `src/os-web` is the web application host.
+- `src/TayOs.Core`, `src/TayOs.Data`, `src/TayOs.Panes` and the `src/TayOs.Panes.<Pane>` libraries hold the shared contracts, PostgreSQL persistence, shared pane infrastructure and individual panes. See [DEVELOPER.md](../DEVELOPER.md) for what each project owns.
 - `src/TayOs.AppHost` orchestrates the app and can grow to include other services as needed.
 - `.github/extensions/taylor-os` holds the canvas, CLI extension logic, and tests, separate from the dashboard runtime.
