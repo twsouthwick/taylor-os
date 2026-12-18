@@ -6,7 +6,7 @@ using TayOs.Components.Panes.Workstreams;
 using TayOs.Models;
 using Xunit;
 
-namespace TayOs.Panes.Workstreams.Tests;
+namespace TayOs.Panes.Tests.Workstreams;
 
 [Trait("Category", "Unit")]
 public sealed class TasksTabTests

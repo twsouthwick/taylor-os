@@ -10,8 +10,8 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core, not the dashboard or AppHost. |
 | `src/TayOs.Panes` | Shared Blazor pane composition and fakeable pane inputs. References Core only; the web host registers concrete panes and supplies production inputs. |
-| `src/TayOs.Panes.Overview` | The Overview pane (component, descriptor and scoped styles) as a Razor Class Library. A build check allows only Core and `TayOs.Panes` project references and no packages. |
-| `src/TayOs.Panes.Workstreams` | The Workstreams pane (component and descriptor) as a Razor Class Library. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. The same build check as Overview applies. |
+| `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
+| `src/TayOs.Panes/Workstreams` | The Workstreams pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Workstreams` namespace. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes.Accounts` | The Accounts pane (component, descriptor and scoped styles) as a Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. The pane build allows only Core, `TayOs.Panes`, and the ASP.NET Core shared framework. |
 | `src/TayOs.Panes.Mail` | The Mail pane (component, descriptor and scoped styles) as a Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in the host and `TayOs.Data`. The same build check as Accounts applies. |
 | `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
@@ -23,8 +23,8 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Panes.Tests` | Database-free composition and rendering tests using synthetic pane descriptors and inputs, plus the pane namespace boundary test. It scans `TayOs.Panes` and every pane library (signatures, attributes and resolved IL, including generated Razor code) and fails, naming the source and target types, when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
-| `tests/TayOs.Panes.Overview.Tests` | bUnit tests that render the Overview pane from synthetic work items. No Aspire, database or credentials. |
-| `tests/TayOs.Panes.Workstreams.Tests` | bUnit tests that render the Workstreams pane from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
+| `tests/TayOs.Panes.Tests/Overview` | bUnit tests that render the Overview pane from synthetic work items. No Aspire, database or credentials. |
+| `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render the Workstreams pane from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Accounts.Tests` | bUnit tests for connected and disconnected states, account actions, and antiforgery form fields using fake pane inputs. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Mail.Tests` | bUnit tests for Inbox groups and filters, mark handled, mailbox selection and job queueing using fake pane inputs. No Aspire, database, credentials or mailbox account. |
 | `tests/TayOs.Panes.Tests/News` | bUnit tests for subscriptions and the digest, feed refresh, adding feeds, OPML preview and import, edit conflicts and removal using fake pane inputs. No Aspire, database, network requests or credentials. |
@@ -60,7 +60,7 @@ Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace
 
 Keep components small and single-purpose. The pane component composes the layout and owns state. Presentational child components (rows, lists and details) take only parameters and `EventCallback`s. Put data loading and view logic in injected services or plain state classes, not in large `@code` blocks. Use CSS isolation per component and `Virtualize` for long lists. Cover each component's structure with bUnit tests.
 
-`TayOs.Panes` ships the scoped CSS of the layout components and of the panes colocated in its folders (Messages and News). Pane libraries such as `TayOs.Panes.Overview`, `TayOs.Panes.Accounts`, `TayOs.Panes.Mail` and `TayOs.Panes.Today` ship their scoped CSS as static
+`TayOs.Panes` ships the scoped CSS of the layout components and of the panes colocated in its folders (Messages, News, Overview and Workstreams). Pane libraries such as `TayOs.Panes.Accounts`, `TayOs.Panes.Mail` and `TayOs.Panes.Today` ship their scoped CSS as static
 web assets, which the host's `TayOs.styles.css` bundle imports from `_content/`. The host still serves
 `TayOs.styles.css` (including the dashboard shell styles), and [`App.razor`](src/os-web/Components/App.razor) loads it alongside the host's `theme.js` and `themes.css`. The Today pane's `today.js` module is an RCL static web asset served at `_content/TayOs.Panes.Today/today.js`.
 
@@ -86,6 +86,10 @@ form controls and check text, controls, and focus contrast on every surface.
 ```bash
 aspire start
 ```
+
+For Visual Studio debugging, select `TayOs.AppHost` and its `https` launch profile. It loads
+the AppHost's Development user secrets and opens the Aspire dashboard at `https://localhost:17097`.
+Use `aspire start --isolated` in worktrees so they can run alongside the IDE without competing for ports.
 
 Aspire starts PostgreSQL, Redis (`cache`), Authelia and the web app and prints the dashboard URL. Open the **HTTPS**
 `os-web` endpoint and sign in as `developer`. Aspire generates the password on first run and saves it
