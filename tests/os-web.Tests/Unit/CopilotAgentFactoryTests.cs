@@ -40,6 +40,25 @@ public sealed class CopilotAgentFactoryTests
         Assert.True(state.ToolAttempted);
     }
 
+    [Fact]
+    public async Task ASessionGetsOnlyItsRequestsOwnToolsAndApprovesNothingElse()
+    {
+        var state = new CopilotSessionErrors();
+        await using var factory = Factory(token: "synthetic-token");
+        var tool = Microsoft.Extensions.AI.AIFunctionFactory.Create(() => "ok", "list_group");
+        var options = factory.CreateSessionOptions(Request with { Tools = [tool] }, state);
+
+        Assert.Equal(["custom:list_group"], options.Tools!.AvailableTools!);
+        Assert.Same(tool, Assert.Single(options.Tools.Definitions!));
+        var allowed = await options.Hooks!.Handlers!.OnPreToolUse!(new PreToolUseHookInput { ToolName = "list_group" }, null!);
+        Assert.Equal("allow", allowed!.PermissionDecision);
+        Assert.False(state.ToolAttempted);
+
+        var denied = await options.Hooks.Handlers.OnPreToolUse!(new PreToolUseHookInput { ToolName = "shell" }, null!);
+        Assert.Equal("deny", denied!.PermissionDecision);
+        Assert.True(state.ToolAttempted);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

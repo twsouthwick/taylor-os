@@ -62,7 +62,7 @@ public sealed record PaneCleanupGroup(string Key, string Sender, string Subject,
     int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "");
 
 public sealed record PaneCleanupPlan(Guid Id, string MailboxAlias, PaneCleanupStatus Status, DateTimeOffset ExpiresAtUtc, string Digest,
-    int Omitted, IReadOnlyList<PaneCleanupGroup> Groups)
+    int Omitted, IReadOnlyList<PaneCleanupGroup> Groups, bool FromCopilot = false)
 {
     public IEnumerable<PaneCleanupGroup> IncludedGroups => Groups.Where(group => !group.Excluded);
     public int Included => IncludedGroups.Sum(group => group.Count);
@@ -70,9 +70,14 @@ public sealed record PaneCleanupPlan(Guid Id, string MailboxAlias, PaneCleanupSt
 
 public sealed record PaneSenderPreference(string Sender, bool KeepAlways, bool Learned, int Approved, int Declined);
 
+/// <summary>A saved plain-language cleanup instruction. A null <paramref name="MailboxAlias"/> applies to every mailbox.</summary>
+public sealed record PaneCleanupInstruction(Guid Id, string? MailboxAlias, string Name, string Text);
+
+public enum PaneCleanupInstructionResult { Saved, Invalid, MailboxNotFound, LimitReached }
+
 /// <summary>
-/// Cleanup previews and sender keep rules for the owner's connected mailboxes. Nothing here writes to a provider:
-/// only a confirmed ApplyCleanupPlan job does.
+/// Cleanup previews, sender keep rules and saved cleanup instructions for the owner's connected mailboxes. Nothing here
+/// writes to a provider: only a confirmed ApplyCleanupPlan job does.
 /// </summary>
 public interface IMailPaneCleanup
 {
@@ -82,4 +87,14 @@ public interface IMailPaneCleanup
     Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(Guid ownerId, string alias, CancellationToken ct);
     Task<bool> ForgetSenderAsync(Guid ownerId, string alias, string sender, CancellationToken ct);
     Task<int> ResetPreferencesAsync(Guid ownerId, string alias, CancellationToken ct);
+
+    /// <summary>The owner's instructions for every mailbox, then those for <paramref name="alias"/>.</summary>
+    Task<IReadOnlyList<PaneCleanupInstruction>> ListInstructionsAsync(Guid ownerId, string alias, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<PaneCleanupInstruction>>([]);
+
+    /// <summary>Saves an instruction for one mailbox, or for every mailbox when <paramref name="alias"/> is null.</summary>
+    Task<PaneCleanupInstructionResult> SaveInstructionAsync(Guid ownerId, string? alias, string name, string text, CancellationToken ct) =>
+        Task.FromResult(PaneCleanupInstructionResult.Invalid);
+
+    Task<bool> DeleteInstructionAsync(Guid ownerId, Guid id, CancellationToken ct) => Task.FromResult(false);
 }

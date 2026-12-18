@@ -23,7 +23,23 @@ public enum JobKind
     RefreshNews,
     PreviewCalendarChanges,
     ApplyCalendarChanges,
-    DigestMessages
+    DigestMessages,
+    AgenticCleanupTurn
+}
+
+/// <summary>
+/// One turn of a cleanup chat: what the owner asked this time and, oldest first, what they asked earlier in the same
+/// chat. Each turn runs as its own job; the agent's earlier replies are never sent back to it.
+/// </summary>
+public sealed record CleanupChatTurn(string Message, IReadOnlyList<string>? History = null)
+{
+    public const int MaxMessageLength = 1000;
+    public const int MaxHistory = 5;
+
+    /// <summary>Whether the turn fits the limits the queue enforces before it is saved.</summary>
+    public bool IsValid => IsValidText(Message) && (History is null || History.Count <= MaxHistory && History.All(IsValidText));
+
+    private static bool IsValidText(string? text) => !string.IsNullOrWhiteSpace(text) && text.Length <= MaxMessageLength;
 }
 
 // TabSummary and RecommendationItem are serialized into the persisted Jobs.Result JSON, so their
@@ -57,6 +73,7 @@ public sealed record TabWorkRequest(
 {
     internal DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
     public CalendarChangeRequest? CalendarChange { get; init; }
+    public CleanupChatTurn? CleanupChat { get; init; }
 }
 
 // A dashboard projection of a persisted Job; it is not stored itself.

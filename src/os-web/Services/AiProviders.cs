@@ -9,7 +9,17 @@ namespace TayOs.Services;
 /// One kind of Copilot work. <paramref name="ResponseSchema"/> is a strict JSON Schema for the reply; callers still
 /// validate every reply because the schema is a request to the model, not a guarantee.
 /// </summary>
-public sealed record AgentRequest(string Name, string Instructions, JsonElement? ResponseSchema = null);
+public sealed record AgentRequest(string Name, string Instructions, JsonElement? ResponseSchema = null)
+{
+    /// <summary>
+    /// Host-owned functions the agent may call during its turn, and the only tools it gets. Each one must be read-only or
+    /// only record a proposal in memory; the agent's turn fails closed on any other tool. Empty means no tools.
+    /// </summary>
+    public IReadOnlyList<AIFunction> Tools { get; init; } = [];
+
+    /// <summary>Whether <paramref name="toolName"/> is one of this request's own tools.</summary>
+    public bool AllowsTool(string? toolName) => toolName is not null && Tools.Any(tool => tool.Name == toolName);
+}
 
 /// <summary>
 /// The single owner-scoped boundary for creating Copilot-backed agents (#79). Callers depend on

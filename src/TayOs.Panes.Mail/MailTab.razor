@@ -232,7 +232,7 @@
                 {
                     <div class="mailbox-actions">
                         <button class="prepare-cleanup" @onclick="() => PrepareCleanupAsync(mailbox)"
-                                disabled="@(_syncing.Contains(mailbox.Alias) || mailbox.LastSuccessAtUtc is null || IsActive(mailbox.Alias, JobKind.BuildCleanupPreview) || IsActive(mailbox.Alias, JobKind.ApplyCleanupPlan))">
+                                disabled="@(_syncing.Contains(mailbox.Alias) || mailbox.LastSuccessAtUtc is null || CleanupBusy(mailbox.Alias))">
                             @(IsActive(mailbox.Alias, JobKind.BuildCleanupPreview) ? "Preparing preview…" : "Prepare cleanup preview")
                         </button>
                     </div>
@@ -240,6 +240,10 @@
                 @if (plan is not null)
                 {
                     @RenderPlan(mailbox, plan)
+                }
+                @if (mailbox.CleanupEnabled)
+                {
+                    @RenderChat(mailbox)
                 }
                 @if (_preferences.GetValueOrDefault(mailbox.Alias) is { Count: > 0 } preferences)
                     {
@@ -351,6 +355,19 @@
     private readonly Dictionary<(string Alias, string MessageId), IReadOnlyList<PaneSimilarMessage>?> _similar = [];
     private readonly Dictionary<string, PaneCleanupPlan?> _plans = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<PaneSenderPreference>> _preferences = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<PaneCleanupInstruction>> _instructions = new(StringComparer.Ordinal);
+    // The cleanup chat per mailbox in this view: the owner's requests and the job that answered each.
+    private readonly Dictionary<string, List<ChatTurn>> _chatTurns = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _chatDrafts = new(StringComparer.Ordinal);
+    private sealed class ChatTurn(string jobId, string message)
+    {
+        public string JobId { get; } = jobId;
+        public string Message { get; } = message;
+        // Whether the job list has shown this turn's job; a job missing after that isn't queued any more.
+        public bool Seen { get; set; }
+        public ChatOutcome? Outcome { get; set; }
+    }
+    private sealed record ChatOutcome(WorkItemStatus Status, TabSummary? Reply, string Message);
     // The plan whose apply the owner is confirming; the second, explicit step before anything moves.
     private Guid? _confirming;
     private bool _applying;
@@ -391,7 +408,8 @@
     {
         // Reload saved Inbox data when a sync or classification job for this owner changes state.
         var fingerprint = string.Join("|", WorkItems
-            .Where(item => item.Kind is JobKind.SyncInbox or JobKind.ClassifyMessages or JobKind.BuildCleanupPreview or JobKind.ApplyCleanupPlan)
+            .Where(item => item.Kind is JobKind.SyncInbox or JobKind.ClassifyMessages or JobKind.BuildCleanupPreview or JobKind.ApplyCleanupPlan
+                or JobKind.AgenticCleanupTurn)
             .Select(item => $"{item.Id}:{item.Status}:{item.UpdatedAt.UtcTicks}"));
         // A failed load is retried on every later poll, even when the job list hasn't changed.
         if (_ownerId is not null && _inboxFingerprint is not null && (fingerprint != _inboxFingerprint || _inboxLoadFailed))
@@ -538,7 +556,186 @@
             // Keep rules and saved results are Taylor OS state, shown even while cleanup is off.
             _plans[mailbox.Alias] = await Cleanup.GetLatestPlanAsync(ownerId, mailbox.Alias, CancellationToken.None);
             _preferences[mailbox.Alias] = await Cleanup.ListPreferencesAsync(ownerId, mailbox.Alias, CancellationToken.None);
+            _instructions[mailbox.Alias] = await Cleanup.ListInstructionsAsync(ownerId, mailbox.Alias, CancellationToken.None);
         }
+    }
+
+    private bool CleanupBusy(string alias) => IsActive(alias, JobKind.BuildCleanupPreview) || IsActive(alias, JobKind.ApplyCleanupPlan)
+        || IsActive(alias, JobKind.AgenticCleanupTurn);
+
+    private RenderFragment RenderChat(PaneInboxMailbox mailbox) => __builder =>
+    {
+        var turns = _chatTurns.GetValueOrDefault(mailbox.Alias) ?? [];
+        var instructions = _instructions.GetValueOrDefault(mailbox.Alias) ?? [];
+        <div class="cleanup-chat" aria-label="Ask Copilot to clean up @mailbox.DisplayName">
+            <strong>Ask Copilot to clean up</strong>
+            <p class="copilot-disclosure">@CopilotDisclosure.CleanupChat</p>
+            @if (instructions.Count > 0)
+            {
+                <div class="cleanup-instructions">
+                    <span>Your saved cleanup instructions. Copilot follows all of them in every request for this mailbox.</span>
+                    <ul>
+                        @foreach (var instruction in instructions)
+                        {
+                            <li @key="instruction.Id">
+                                <span>@instruction.Text</span>
+                                <span class="instruction-scope">@(instruction.MailboxAlias is null ? "All mailboxes" : "This mailbox")</span>
+                                <button class="delete-instruction" @onclick="() => DeleteInstructionAsync(instruction)">Delete</button>
+                            </li>
+                        }
+                    </ul>
+                </div>
+            }
+            @foreach (var turn in turns)
+            {
+                var job = WorkItems.FirstOrDefault(item => item.Id == turn.JobId);
+                if (job is not null)
+                {
+                    // Remember the outcome: finished jobs eventually leave the job list or are deleted on reconnect.
+                    turn.Seen = true;
+                    if (job.IsTerminal)
+                    {
+                        turn.Outcome = new ChatOutcome(job.Status, job.Status == WorkItemStatus.Completed ? job.Summaries.FirstOrDefault() : null, job.Message);
+                    }
+                }
+                <div class="detail-card cleanup-turn" @key="turn.JobId">
+                    <span class="cleanup-request">You: @turn.Message</span>
+                    @if (turn.Outcome is { Reply: { } reply } outcome)
+                    {
+                        <div class="@(reply.Title == "Copilot" ? "copilot-generated" : "")" role="status" aria-label="@(reply.Title == "Copilot" ? "Generated by Copilot" : "Cleanup request")">
+                            @if (reply.Title == "Copilot")
+                            {
+                                <span class="generated-label">Generated by Copilot · may be inaccurate</span>
+                            }
+                            <p class="generated-summary">@reply.Value</p>
+                            <span class="generated-note">@outcome.Message</span>
+                        </div>
+                    }
+                    else if (turn.Outcome is { } failed)
+                    {
+                        <span class="sync-error">@failed.Message</span>
+                    }
+                    else if (job is null)
+                    {
+                        <span>@(turn.Seen ? "This request's status is no longer available. Check Workstreams." : "Queued for Copilot…")</span>
+                    }
+                    else if (job.Status == WorkItemStatus.Queued)
+                    {
+                        <span>Queued for Copilot…</span>
+                    }
+                    else
+                    {
+                        <span>Copilot is looking through this mailbox… @job.Message</span>
+                    }
+                </div>
+            }
+            <label>
+                Your request
+                <textarea class="cleanup-request-input" maxlength="@CleanupChatTurn.MaxMessageLength" rows="3"
+                          placeholder="For example: archive newsletters older than a month, but keep anything from my bank."
+                          value="@_chatDrafts.GetValueOrDefault(mailbox.Alias)"
+                          @oninput="e => _chatDrafts[mailbox.Alias] = e.Value?.ToString() ?? string.Empty"></textarea>
+            </label>
+            <div class="mailbox-actions">
+                <button class="send-cleanup-chat" @onclick="() => SendChatAsync(mailbox)"
+                        disabled="@(string.IsNullOrWhiteSpace(_chatDrafts.GetValueOrDefault(mailbox.Alias)) || _syncing.Contains(mailbox.Alias) || mailbox.LastSuccessAtUtc is null || CleanupBusy(mailbox.Alias))">
+                    @(IsActive(mailbox.Alias, JobKind.AgenticCleanupTurn) ? "Copilot is working…" : "Ask Copilot")
+                </button>
+                <button class="save-instruction" @onclick="() => SaveInstructionAsync(mailbox, allMailboxes: false)"
+                        disabled="@string.IsNullOrWhiteSpace(_chatDrafts.GetValueOrDefault(mailbox.Alias))">Save for this mailbox</button>
+                <button class="save-instruction-all" @onclick="() => SaveInstructionAsync(mailbox, allMailboxes: true)"
+                        disabled="@string.IsNullOrWhiteSpace(_chatDrafts.GetValueOrDefault(mailbox.Alias))">Save for all mailboxes</button>
+            </div>
+        </div>
+    };
+
+    private async Task SendChatAsync(PaneInboxMailbox mailbox)
+    {
+        var text = _chatDrafts.GetValueOrDefault(mailbox.Alias)?.Trim() ?? string.Empty;
+        if (text.Length is 0 or > CleanupChatTurn.MaxMessageLength || !_syncing.Add(mailbox.Alias))
+        {
+            return;
+        }
+        try
+        {
+            var ownerId = await RequireCurrentOwnerAsync();
+            var turns = _chatTurns.TryGetValue(mailbox.Alias, out var existing) ? existing : _chatTurns[mailbox.Alias] = [];
+            // Only the owner's own earlier requests carry over; Copilot's earlier replies are never sent back.
+            var history = turns.Select(turn => turn.Message).TakeLast(CleanupChatTurn.MaxHistory).ToArray();
+            var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+                $"Ask Copilot to clean up {mailbox.DisplayName}", Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: mailbox.Alias)
+            {
+                CleanupChat = new CleanupChatTurn(text, history)
+            });
+            turns.Add(new ChatTurn(job.Id, text));
+            _chatDrafts[mailbox.Alias] = string.Empty;
+            _confirming = null;
+            _cleanupMessage = null;
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception))
+        {
+            Logger.LogWarning(exception, "Database unavailable while queueing a cleanup chat turn.");
+            _cleanupMessage = "Your request could not be confirmed. Check Workstreams before trying again.";
+        }
+        catch (InvalidOperationException exception)
+        {
+            Logger.LogWarning(exception, "Could not queue a cleanup chat turn.");
+            _cleanupMessage = "Could not ask Copilot. Check the account in Accounts.";
+        }
+        finally
+        {
+            _syncing.Remove(mailbox.Alias);
+        }
+    }
+
+    private async Task SaveInstructionAsync(PaneInboxMailbox mailbox, bool allMailboxes)
+    {
+        var text = _chatDrafts.GetValueOrDefault(mailbox.Alias)?.Trim() ?? string.Empty;
+        if (text.Length == 0)
+        {
+            return;
+        }
+        try
+        {
+            var ownerId = await RequireCurrentOwnerAsync();
+            var name = text.Length <= 80 ? text : text[..80];
+            var result = await Cleanup.SaveInstructionAsync(ownerId, allMailboxes ? null : mailbox.Alias, name, text, CancellationToken.None);
+            _cleanupMessage = result switch
+            {
+                PaneCleanupInstructionResult.Saved => allMailboxes
+                    ? "Saved. Copilot will follow this instruction for all your mailboxes."
+                    : $"Saved. Copilot will follow this instruction for {mailbox.DisplayName}.",
+                PaneCleanupInstructionResult.LimitReached => "You've saved the most instructions allowed here. Delete one first.",
+                PaneCleanupInstructionResult.MailboxNotFound => "That mailbox is no longer connected.",
+                _ => "Write an instruction of up to 1,000 characters."
+            };
+            if (result == PaneCleanupInstructionResult.Saved)
+            {
+                _chatDrafts[mailbox.Alias] = string.Empty;
+            }
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception))
+        {
+            Logger.LogWarning(exception, "Could not save the cleanup instruction.");
+            _cleanupMessage = "The instruction could not be saved. Try again.";
+        }
+        await LoadInboxAsync();
+    }
+
+    private async Task DeleteInstructionAsync(PaneCleanupInstruction instruction)
+    {
+        try
+        {
+            var ownerId = await RequireCurrentOwnerAsync();
+            _cleanupMessage = await Cleanup.DeleteInstructionAsync(ownerId, instruction.Id, CancellationToken.None)
+                ? "Deleted. Copilot won't follow that instruction any more." : "That instruction was already deleted.";
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception))
+        {
+            Logger.LogWarning(exception, "Could not delete the cleanup instruction.");
+            _cleanupMessage = "The change could not be saved. Try again.";
+        }
+        await LoadInboxAsync();
     }
 
     private RenderFragment RenderPlan(PaneInboxMailbox mailbox, PaneCleanupPlan plan) => __builder =>
@@ -547,6 +744,10 @@
             @switch (plan.Status)
             {
                 case PaneCleanupStatus.Prepared:
+                    @if (plan.FromCopilot)
+                    {
+                        <span class="generated-label">Proposed by Copilot · may be inaccurate. Check each group before you confirm.</span>
+                    }
                     <p>Preview: @plan.Included messages in @plan.IncludedGroups.Count() groups. Expires at @(plan.ExpiresAtUtc.ToLocalTime().ToString("t")).@(plan.Omitted > 0 ? $" {plan.Omitted} more suggestions will be in a later preview." : "")</p>
                     <ul class="detail-list cleanup-groups">
                         @foreach (var group in plan.Groups)
