@@ -87,12 +87,32 @@ internal interface IInboxStore
         InboxWriteFence fence, CancellationToken ct, bool onlyIfCancelRequested = false);
 }
 
+/// <summary>A mailbox that synced threads can come from, with what Taylor OS knows about its connection.</summary>
+internal sealed record InboxThreadConnection(string Alias, string Provider, bool IsConnected, bool NeedsReconnect);
+
+/// <summary>One synced Inbox message's thread facts. No preview text; that is read through <see cref="IMailContentSource"/>.</summary>
+internal sealed record InboxThreadMessage(
+    string MailboxAlias, string? ConversationId, string MessageId, string Subject, DateTimeOffset ReceivedAtUtc, bool NeedsYou);
+
+/// <summary>Owner-scoped, read-only thread facts for <see cref="InboxMessageThreadSource"/>.</summary>
+internal interface IInboxThreadIndex
+{
+    Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(Guid ownerId, CancellationToken ct);
+
+    /// <summary>
+    /// Lists synced messages on one connection (or all when null). With <paramref name="activeSince"/>, only messages
+    /// of threads with a message received at or after it, including that thread's older messages.
+    /// </summary>
+    Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(Guid ownerId, string? connectionAlias,
+        DateTimeOffset? activeSince, CancellationToken ct);
+}
+
 /// <summary>
 /// The owner's local Inbox copy. It also feeds Copilot classification (<see cref="IMailContentSource"/>) and
 /// stores its results (<see cref="IMailClassificationStore"/>); neither reaches the provider.
 /// </summary>
 internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvider time, ProtectedCache cache)
-    : IInboxStore, IMailContentSource, IMailClassificationStore
+    : IInboxStore, IMailContentSource, IMailClassificationStore, IInboxThreadIndex
 {
     public Task<InboxOverview> GetOverviewAsync(Guid ownerId, CancellationToken ct) => GetOverviewAsync(ownerId, new InboxQuery(), ct);
 
@@ -397,11 +417,42 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                 ? m.ProviderMessageId == messageId : m.ConversationId == conversationId))
             .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
             .Take(Math.Max(1, maxMessages))
-            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
+            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview, m.ReceivedAtUtc })
             .ToListAsync(cancellationToken);
         messages.Reverse();
         return messages.Select(m => new MailContent(ContentId(m.MailboxAlias, m.ContentVersion, m.ProviderMessageId),
-            m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))).ToList();
+            m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview), m.ReceivedAtUtc)).ToList();
+    }
+
+    public async Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(Guid ownerId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        return await db.MailboxAccounts.AsNoTracking()
+            .OrderBy(a => a.Alias)
+            .Select(a => new InboxThreadConnection(a.Alias,
+                db.ConnectedAccounts.Where(c => c.ConnectionId == a.Alias).Select(c => c.Provider).FirstOrDefault() ?? a.Provider,
+                db.ConnectedAccounts.Any(c => c.ConnectionId == a.Alias),
+                db.InboxSyncStates.Any(s => s.MailboxAlias == a.Alias && s.Status == InboxSyncStatus.Reconnect)))
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(Guid ownerId, string? connectionAlias,
+        DateTimeOffset? activeSince, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var messages = db.InboxMessages.AsNoTracking()
+            .Where(m => connectionAlias == null || m.MailboxAlias == connectionAlias);
+        if (activeSince is { } since)
+        {
+            // Keeps every synced message of a thread that had activity in the window, so the thread is complete.
+            messages = messages.Where(m => (m.ConversationId == null && m.ReceivedAtUtc >= since)
+                || (m.ConversationId != null && db.InboxMessages.Any(o => o.MailboxAlias == m.MailboxAlias
+                    && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since)));
+        }
+        return await messages
+            .Select(m => new InboxThreadMessage(m.MailboxAlias, m.ConversationId, m.ProviderMessageId, m.Subject, m.ReceivedAtUtc,
+                m.HandledAtUtc == null && m.Attention != null && m.Attention != MailCategory.None))
+            .ToListAsync(ct);
     }
 
     /// <summary>

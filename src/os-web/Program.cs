@@ -57,6 +57,9 @@ builder.Services.AddTayOsCopilotJobs();
 builder.Services.AddHostedService<JobWorker>();
 builder.Services.TryAddSingleton<InboxStore>();
 builder.Services.TryAddSingleton<IInboxStore>(services => services.GetRequiredService<InboxStore>());
+// Source-neutral read of synced Inbox threads (#164). Read-only; no new sync or provider access.
+builder.Services.TryAddSingleton<IInboxThreadIndex>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddSingleton<IMessageThreadSource, InboxMessageThreadSource>();
 builder.Services.TryAddSingleton<IMessageEmbeddingStore, MessageEmbeddingStore>();
 builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
     {
