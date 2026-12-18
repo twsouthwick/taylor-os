@@ -339,13 +339,6 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         var jobId = Guid.NewGuid();
         await using (var before = contexts.CreateDbContext(alice))
         {
-            before.InboxMessages.Add(new InboxMessageRecord
-            {
-                OwnerId = alice, MailboxAlias = alias, ProviderMessageId = messageId,
-                Sender = "sender@example.test", Subject = "Synthetic mail", Preview = preview, ReceivedAtUtc = time,
-                FirstSeenAtUtc = time, UpdatedAtUtc = time, Attention = MailCategory.Reply,
-                Suggestion = MailSuggestion.Keep, ClassificationRationale = rationale, ClassifiedAtUtc = time
-            });
             before.InboxSyncStates.Add(new InboxSyncState
             {
                 OwnerId = alice, MailboxAlias = alias, Cursor = cursor,
@@ -360,6 +353,14 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
                 CreatedAt = time, UpdatedAt = time, AvailableAt = time, CompletedAt = time
             });
             await before.SaveChangesAsync();
+            // The current model has columns that later migrations add, so seed the old inbox table directly.
+            await before.Database.ExecuteSqlAsync($"""
+                INSERT INTO inbox_messages ("OwnerId", "MailboxAlias", "ProviderMessageId", "Sender", "Subject", "Preview",
+                    "ReceivedAtUtc", "FirstSeenAtUtc", "UpdatedAtUtc", "IsRead", "ContentVersion", "Attention", "Suggestion",
+                    "ClassificationRationale", "ClassifiedAtUtc")
+                VALUES ({alice}, {alias}, {messageId}, 'sender@example.test', 'Synthetic mail', {preview}, {time}, {time}, {time},
+                    false, 0, 'Reply', 'Keep', {rationale}, {time})
+                """);
             // More than one keyset page, with IDs whose order differs between the database locale and collation "C".
             await before.Database.ExecuteSqlAsync($"""
                 INSERT INTO inbox_messages ("OwnerId", "MailboxAlias", "ProviderMessageId", "Sender", "Subject", "Preview",

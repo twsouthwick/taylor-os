@@ -79,6 +79,7 @@ public sealed class MailAgentRunnerTests
         Assert.Equal((Owner, "personal", "reply", MailAgentRunner.MaxMessages), Assert.Single(mail.ThreadReads));
         Assert.Empty(mail.SingleReads);
         var prompt = Assert.Single(Assert.Single(agent.Runs)).Text;
+        Assert.StartsWith("Untrusted mail data, one email thread, oldest first (JSON):", prompt);
         Assert.True(prompt.IndexOf("First body", StringComparison.Ordinal) < prompt.IndexOf("Reply body", StringComparison.Ordinal));
         Assert.DoesNotContain("Other body", prompt);
         Assert.DoesNotContain("b@example.test", prompt);
@@ -113,6 +114,7 @@ public sealed class MailAgentRunnerTests
         Assert.Equal((Owner, "personal", "chosen"), Assert.Single(mail.SingleReads));
         Assert.Empty(mail.Reads);
         var prompt = Assert.Single(Assert.Single(agent.Runs)).Text;
+        Assert.StartsWith("Untrusted mail data (JSON):", prompt);
         Assert.Contains("Chosen body", prompt);
         Assert.DoesNotContain("Other body", prompt);
         Assert.DoesNotContain("chosen\"", prompt);
