@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -17,9 +17,9 @@ export const STATUSES = /** @type {const} */ (["queued", "active", "waiting", "b
  * @typedef {{ owner: string, name: string }} Repository
  * @typedef {{ number: number, title: string, url: string, branch: string, head: string, draft: boolean, author: string, updatedAt: string, mergeState: string, checks: "green" | "failing" | "pending", failingChecks: string[], copilotReviews: number, unresolvedThreads: number }} PullRequestFacts
  * @typedef {PullRequestFacts & { next: string, stage: number, closes: number[] }} PullRequestGate
- * @typedef {{ number: number, title: string, url: string, updatedAt: string, labels: string[] }} Issue
+ * @typedef {{ number: number, title: string, url: string, updatedAt: string, labels: string[], state?: "OPEN" | "CLOSED" }} Issue
  * @typedef {{ number: number, title: string, url: string, mergedAt: string, commit: string }} MergedPullRequest
- * @typedef {{ pullRequests: PullRequestGate[], merged: MergedPullRequest[], issues: Issue[] }} GitHubState
+ * @typedef {{ pullRequests: PullRequestGate[], merged: MergedPullRequest[], issues: Issue[], openIssueCount?: number, trackedIssues?: Issue[] }} GitHubState
  * @typedef {{ id: string, title?: string, status?: WorkstreamStatus, sessionId?: string, sessionName?: string, next?: string, prs?: number[], issues?: number[] }} WorkstreamUpdate
  */
 
@@ -61,6 +61,56 @@ export function writeLedger(path, ledger) {
     const temp = `${path}.${process.pid}.tmp`;
     writeFileSync(temp, `${JSON.stringify(ledger, null, 2)}\n`, "utf8");
     renameSync(temp, path);
+}
+
+/**
+ * Runs fn while holding a cross-process lock file next to path, so concurrent sessions can't lose each other's updates.
+ * A lock older than staleMs is treated as abandoned by a crashed process.
+ * @template T
+ * @param {string} path @param {() => T | Promise<T>} fn
+ * @param {{ timeoutMs?: number, staleMs?: number }} [options]
+ * @returns {Promise<T>}
+ */
+export async function withFileLock(path, fn, { timeoutMs = 10_000, staleMs = 30_000 } = {}) {
+    const lock = `${path}.lock`;
+    mkdirSync(dirname(path), { recursive: true });
+    const deadline = Date.now() + timeoutMs;
+    let fd;
+    while (fd === undefined) {
+        try {
+            fd = openSync(lock, "wx");
+        } catch (error) {
+            if (/** @type {NodeJS.ErrnoException} */ (error).code !== "EEXIST") throw error;
+            try {
+                if (Date.now() - statSync(lock).mtimeMs > staleMs) unlinkSync(lock);
+            } catch {
+                // The holder released it between our checks; retry.
+            }
+            if (Date.now() > deadline) throw new Error(`Timed out waiting for the ledger lock at ${lock}.`);
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+    }
+    try {
+        writeFileSync(fd, String(process.pid));
+        return await fn();
+    } finally {
+        closeSync(fd);
+        try { unlinkSync(lock); } catch { /* already removed */ }
+    }
+}
+
+/**
+ * Reads, mutates and writes the ledger under the cross-process lock.
+ * @template T
+ * @param {string} path @param {(ledger: Ledger) => T} mutate
+ */
+export function updateLedgerFile(path, mutate) {
+    return withFileLock(path, () => {
+        const ledger = readLedger(path);
+        const result = mutate(ledger);
+        writeLedger(path, ledger);
+        return result;
+    });
 }
 
 /**
@@ -202,6 +252,7 @@ export const BOARD_QUERY = `query($owner: String!, $name: String!) {
       nodes { number title url mergedAt mergeCommit { oid } }
     }
     issues(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      totalCount
       nodes { number title url updatedAt labels(first: 10) { nodes { name } } }
     }
   }
@@ -227,20 +278,50 @@ export async function resolveRepository(cwd, exec = run) {
     return repo;
 }
 
-/** @param {Repository} repo @param {{ cwd?: string, exec?: typeof run, gh?: string }} [options] @returns {Promise<GitHubState>} */
-export async function fetchGitHub(repo, { cwd, exec = run, gh = process.env.DELIVERY_BOARD_GH || "gh" } = {}) {
-    const output = await exec(gh, ["api", "graphql", "-f", `query=${BOARD_QUERY}`, "-F", `owner=${repo.owner}`, "-F", `name=${repo.name}`], { cwd });
-    const data = JSON.parse(output).data?.repository;
-    if (!data) throw new Error(`GitHub returned no data for ${repo.owner}/${repo.name}.`);
+/** @param {any} issue @returns {Issue} */
+function toIssue(issue) {
+    return {
+        number: Number(issue.number), title: String(issue.title), url: String(issue.url), updatedAt: String(issue.updatedAt),
+        labels: (issue.labels?.nodes ?? []).map((/** @type {any} */ label) => String(label.name)),
+        ...(issue.state ? { state: issue.state === "OPEN" ? "OPEN" : "CLOSED" } : {}),
+    };
+}
+
+/** @param {number[]} numbers */
+export function trackedIssuesQuery(numbers) {
+    const fields = (/** @type {number} */ n) => `i${n}: issue(number: ${n}) { number title url state updatedAt labels(first: 10) { nodes { name } } }`;
+    return `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${numbers.map(fields).join(" ")} } }`;
+}
+
+/**
+ * The open-issue page is capped, so tracked issues outside it are looked up by number; absence from the page never implies closure.
+ * @param {Repository} repo @param {{ cwd?: string, exec?: typeof run, gh?: string, tracked?: number[] }} [options] @returns {Promise<GitHubState>}
+ */
+export async function fetchGitHub(repo, { cwd, exec = run, gh = process.env.DELIVERY_BOARD_GH || "gh", tracked = [] } = {}) {
+    /** @param {string} query */
+    const graphql = async (query) => {
+        const output = await exec(gh, ["api", "graphql", "-f", `query=${query}`, "-F", `owner=${repo.owner}`, "-F", `name=${repo.name}`], { cwd });
+        const data = JSON.parse(output).data?.repository;
+        if (!data) throw new Error(`GitHub returned no data for ${repo.owner}/${repo.name}.`);
+        return data;
+    };
+    const data = await graphql(BOARD_QUERY);
+    const issues = (data.issues?.nodes ?? []).map(toIssue);
+    const missing = [...new Set(tracked)].filter((n) => Number.isInteger(n) && n > 0 && !issues.some((/** @type {Issue} */ issue) => issue.number === n));
+    /** @type {Issue[]} */
+    const trackedIssues = [];
+    for (let i = 0; i < missing.length; i += 50) {
+        const page = await graphql(trackedIssuesQuery(missing.slice(i, i + 50)));
+        for (const node of Object.values(page)) if (node) trackedIssues.push(toIssue(node));
+    }
     return {
         pullRequests: /** @type {PullRequestGate[]} */ ((data.open?.nodes ?? []).map(toGate)),
         merged: (data.merged?.nodes ?? []).filter((/** @type {any} */ pr) => pr.mergedAt).map((/** @type {any} */ pr) => ({
             number: Number(pr.number), title: String(pr.title), url: String(pr.url), mergedAt: String(pr.mergedAt), commit: String(pr.mergeCommit?.oid ?? "").slice(0, 7),
         })),
-        issues: (data.issues?.nodes ?? []).map((/** @type {any} */ issue) => ({
-            number: Number(issue.number), title: String(issue.title), url: String(issue.url), updatedAt: String(issue.updatedAt),
-            labels: (issue.labels?.nodes ?? []).map((/** @type {any} */ label) => String(label.name)),
-        })),
+        issues,
+        openIssueCount: typeof data.issues?.totalCount === "number" ? data.issues.totalCount : issues.length,
+        trackedIssues,
     };
 }
 
@@ -252,7 +333,8 @@ export async function fetchGitHub(repo, { cwd, exec = run, gh = process.env.DELI
 export function buildSnapshot(repo, ledger, github, githubError, now = new Date()) {
     const pullRequests = github?.pullRequests ?? [];
     const merged = github?.merged ?? [];
-    const issues = github?.issues ?? [];
+    const lookedUp = github?.trackedIssues ?? [];
+    const issues = [...(github?.issues ?? []), ...lookedUp.filter((issue) => issue.state === "OPEN")];
     const base = `https://github.com/${repo.owner}/${repo.name}`;
     /** @type {Map<number, Workstream>} */
     const prOwner = new Map();
@@ -270,7 +352,8 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
         sessionUrl: sessionUrl(item.sessionId),
         trackingIssues: (item.issues ?? []).map((number) => {
             const open = issues.find((issue) => issue.number === number);
-            return { number, title: open?.title ?? "", url: open?.url ?? `${base}/issues/${number}`, state: open ? "open" : github ? "closed" : "unknown" };
+            const found = open ?? lookedUp.find((issue) => issue.number === number);
+            return { number, title: found?.title ?? "", url: found?.url ?? `${base}/issues/${number}`, state: open ? "open" : found?.state === "CLOSED" ? "closed" : "unknown" };
         }),
         pullRequests: (item.prs ?? []).map((number) => {
             const open = pullRequests.find((pr) => pr.number === number);
@@ -323,8 +406,9 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
             openPullRequests: pullRequests.length,
             readyToMerge: pullRequests.filter((pr) => pr.stage === 4).length,
             issuesInFlight: inFlight.length,
-            openIssues: issues.length,
+            openIssues: Math.max(github?.openIssueCount ?? 0, (github?.issues ?? []).length),
         },
+        issuesTruncated: (github?.openIssueCount ?? 0) > (github?.issues ?? []).length,
         attention,
         workstreams: active,
         completed: workstreams.filter((item) => item.status === "done").slice(-20).reverse(),

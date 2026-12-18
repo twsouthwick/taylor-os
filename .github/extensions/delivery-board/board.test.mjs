@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-    assessPullRequest, buildSnapshot, fetchGitHub, parseRepository, readLedger, sessionUrl, setOrchestrator, toGate, upsertWorkstream, writeLedger,
+    assessPullRequest, buildSnapshot, fetchGitHub, parseRepository, readLedger, sessionUrl, setOrchestrator, toGate, updateLedgerFile, upsertWorkstream, withFileLock, writeLedger,
 } from "./board.mjs";
 
 const repo = { owner: "octo", name: "app" };
@@ -101,30 +101,61 @@ test("toGate counts Copilot reviews, open threads and failing checks", () => {
     assert.deepEqual(gate.closes, [4]);
 });
 
-test("fetchGitHub passes the repository to gh and shapes the result", async () => {
-    /** @type {string[]} */
-    let seen = [];
+test("fetchGitHub shapes the result and looks up tracked issues outside the open-issue page", async () => {
+    /** @type {string[][]} */
+    const calls = [];
     const data = await fetchGitHub(repo, {
         gh: "gh",
+        tracked: [9, 500, 501],
         exec: async (_file, args) => {
-            seen = args;
+            calls.push(args);
+            if (calls.length === 2) {
+                return JSON.stringify({ data: { repository: {
+                    i500: { number: 500, title: "Old", url: "u500", state: "OPEN", updatedAt: "x", labels: { nodes: [] } },
+                    i501: { number: 501, title: "Gone", url: "u501", state: "CLOSED", updatedAt: "x", labels: { nodes: [] } },
+                } } });
+            }
             return JSON.stringify({ data: { repository: {
                 open: { nodes: [] },
                 merged: { nodes: [{ number: 3, title: "M", url: "u3", mergedAt: "2026-01-01T00:00:00Z", mergeCommit: { oid: "abcdef1234" } }] },
-                issues: { nodes: [{ number: 9, title: "I", url: "u9", updatedAt: "x", labels: { nodes: [{ name: "epic" }] } }] },
+                issues: { totalCount: 150, nodes: [{ number: 9, title: "I", url: "u9", updatedAt: "x", labels: { nodes: [{ name: "epic" }] } }] },
             } } });
         },
     });
-    assert.ok(seen.includes("owner=octo") && seen.includes("name=app"));
+    assert.ok(calls[0].includes("owner=octo") && calls[0].includes("name=app"));
+    assert.match(calls[1].join(" "), /i500: issue\(number: 500\).*i501: issue\(number: 501\)/);
+    assert.ok(!calls[1].join(" ").includes("number: 9)"));
     assert.deepEqual(data.merged[0], { number: 3, title: "M", url: "u3", mergedAt: "2026-01-01T00:00:00Z", commit: "abcdef1" });
     assert.deepEqual(data.issues[0].labels, ["epic"]);
+    assert.equal(data.openIssueCount, 150);
+    assert.deepEqual(data.trackedIssues?.map((i) => [i.number, i.state]), [[500, "OPEN"], [501, "CLOSED"]]);
+});
+
+test("updateLedgerFile serializes concurrent writers through the lock", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "delivery-board-"));
+    try {
+        const path = join(dir, "ledger.json");
+        const slowWriter = (/** @type {number} */ n) => withFileLock(path, async () => {
+            const ledger = readLedger(path);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            upsertWorkstream(ledger, { id: `w${n}`, title: `W${n}`, issues: [n] }, undefined, now);
+            writeLedger(path, ledger);
+        });
+        await Promise.all([1, 2, 3, 4, 5].map(slowWriter));
+        await updateLedgerFile(path, (ledger) => setOrchestrator(ledger, { action: "claim", sessionId: "s1" }, now));
+        const saved = readLedger(path);
+        assert.deepEqual(saved.workstreams.map((w) => w.id).sort(), ["w1", "w2", "w3", "w4", "w5"]);
+        assert.equal(saved.orchestrator?.sessionId, "s1");
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test("buildSnapshot puts issues first and links them to workstreams, sessions and PRs", () => {
     const ledger = empty();
     setOrchestrator(ledger, { action: "claim", sessionId: "boss", name: "Issue delivery" }, now);
     upsertWorkstream(ledger, { id: "a", title: "A", status: "active", sessionId: "s1", issues: [10], prs: [1, 3] }, undefined, now);
-    upsertWorkstream(ledger, { id: "b", title: "B", status: "blocked", next: "Waiting on the user", sessionId: "s2", issues: [11, 99] }, undefined, now);
+    upsertWorkstream(ledger, { id: "b", title: "B", status: "blocked", next: "Waiting on the user", sessionId: "s2", issues: [11, 99, 200, 300] }, undefined, now);
     /** @param {Partial<import("./board.mjs").PullRequestFacts>} f @param {number[]} closes */
     const gate = (f, closes = []) => ({ ...facts(f), ...assessPullRequest(facts(f)), closes });
     const issue = (/** @type {number} */ number) => ({ number, title: `I${number}`, url: `u${number}`, updatedAt: "", labels: [] });
@@ -132,17 +163,20 @@ test("buildSnapshot puts issues first and links them to workstreams, sessions an
         pullRequests: [gate({ number: 1, checks: "failing", failingChecks: ["build"] }), gate({ number: 2 }, [11]), gate({ number: 4 })],
         merged: [{ number: 3, title: "Done", url: "u3", mergedAt: "", commit: "abc1234" }],
         issues: [issue(10), issue(11), issue(12)],
+        openIssueCount: 120,
+        trackedIssues: [{ ...issue(99), state: /** @type {const} */ ("CLOSED") }, { ...issue(200), state: /** @type {const} */ ("OPEN") }],
     };
     const snap = buildSnapshot(repo, ledger, github, undefined, now);
 
     assert.equal(snap.orchestrator?.sessionUrl, "ghapp://sessions/boss");
-    assert.deepEqual(snap.counts, { active: 1, waiting: 0, blocked: 1, openPullRequests: 3, readyToMerge: 2, issuesInFlight: 2, openIssues: 3 });
+    assert.deepEqual(snap.counts, { active: 1, waiting: 0, blocked: 1, openPullRequests: 3, readyToMerge: 2, issuesInFlight: 3, openIssues: 120 });
+    assert.equal(snap.issuesTruncated, true);
     assert.deepEqual(snap.issuesInFlight.map((i) => [i.number, i.workstream?.sessionUrl, i.pullRequests.map((pr) => pr.number)]), [
-        [10, "ghapp://sessions/s1", [1]], [11, "ghapp://sessions/s2", [2]],
+        [10, "ghapp://sessions/s1", [1]], [11, "ghapp://sessions/s2", [2]], [200, "ghapp://sessions/s2", []],
     ]);
     assert.deepEqual(snap.backlog.map((i) => i.number), [12]);
     const b = snap.workstreams.find((item) => item.id === "b");
-    assert.deepEqual(b?.trackingIssues.map((i) => [i.number, i.state]), [[11, "open"], [99, "closed"]]);
+    assert.deepEqual(b?.trackingIssues.map((i) => [i.number, i.state]), [[11, "open"], [99, "closed"], [200, "open"], [300, "unknown"]]);
     const a = snap.workstreams.find((item) => item.id === "a");
     assert.deepEqual(a?.pullRequests.map((pr) => [pr.number, pr.state, pr.stage]), [[1, "open", 2], [3, "merged", 5]]);
     assert.equal(snap.pullRequests.find((pr) => pr.number === 2)?.sessionUrl, "ghapp://sessions/s2");

@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { createCanvas, joinSession } from "@microsoft/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
 import {
-    buildSnapshot, fetchGitHub, ledgerPath, readLedger, resolveRepository, setOrchestrator, upsertWorkstream, addEvent, writeLedger,
+    buildSnapshot, fetchGitHub, ledgerPath, readLedger, resolveRepository, setOrchestrator, upsertWorkstream, addEvent, updateLedgerFile,
 } from "./board.mjs";
 import { PAGE } from "./page.mjs";
 
@@ -38,10 +38,7 @@ function repository() {
 
 /** @param {(ledger: Ledger) => unknown} mutate */
 async function updateLedger(mutate) {
-    const path = ledgerPath(await repository());
-    const ledger = readLedger(path);
-    const result = mutate(ledger);
-    writeLedger(path, ledger);
+    const result = await updateLedgerFile(ledgerPath(await repository()), mutate);
     void broadcast();
     return result;
 }
@@ -51,7 +48,9 @@ async function loadGitHub(force) {
     if (!force && githubCache && Date.now() - githubCache.at < GITHUB_TTL_MS) return;
     githubInFlight ??= (async () => {
         try {
-            githubCache = { at: Date.now(), data: await fetchGitHub(await repository(), { cwd: cwd() }) };
+            const repo = await repository();
+            const tracked = readLedger(ledgerPath(repo)).workstreams.flatMap((item) => item.issues ?? []);
+            githubCache = { at: Date.now(), data: await fetchGitHub(repo, { cwd: cwd(), tracked }) };
         } catch (error) {
             githubCache = { at: Date.now(), data: githubCache?.data, error: error instanceof Error ? error.message : String(error) };
         } finally {

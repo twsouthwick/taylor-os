@@ -129,7 +129,7 @@ function el(tag, attrs, ...children) {
     if (value === undefined || value === null || value === false) continue;
     if (key === "class") node.className = value; else node.setAttribute(key, String(value));
   }
-  for (const child of children.flat()) if (child !== undefined && child !== null && child !== false) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  for (const child of children.flat(Infinity)) if (child !== undefined && child !== null && child !== false) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   return node;
 }
 function link(href, text, cls) {
@@ -185,7 +185,7 @@ function render(s) {
   const c = s.counts;
   document.getElementById("tiles").replaceChildren(
     ...[["Active", c.active, ""], ["Waiting", c.waiting, ""], ["Blocked", c.blocked, c.blocked ? "blocked" : ""],
-        ["Open PRs", c.openPullRequests, ""], ["Ready to merge", c.readyToMerge, c.readyToMerge ? "ready" : ""], ["Issues in flight", c.issuesInFlight, ""], ["Open issues", c.openIssues, ""]]
+        ["Open PRs", c.openPullRequests, ""], ["Ready to merge", c.readyToMerge, c.readyToMerge ? "ready" : ""], ["Issues in flight", c.issuesInFlight, ""], ["Open issues", c.openIssues + (s.issuesTruncated ? "+" : ""), ""]]
       .map(([label, value, cls]) => el("div", { class: "tile " + cls }, el("div", { class: "value" }, value), el("div", { class: "label" }, label))));
 
   document.getElementById("attention-section").replaceChildren(s.attention.length
@@ -231,7 +231,7 @@ function render(s) {
           el("td", {}, sessionButton(i.workstream && i.workstream.sessionUrl, (i.workstream && i.workstream.sessionName) || "Session"))))))
     : el("div", { class: "empty" }, "No issues are in flight."));
 
-  document.getElementById("issue-count").textContent = s.backlog.length;
+  document.getElementById("issue-count").textContent = s.backlog.length + (s.issuesTruncated ? " · only the 100 most recent of " + s.counts.openIssues + " open issues are listed" : "");
   document.getElementById("issues").replaceChildren(s.backlog.length
     ? el("table", {}, el("tbody", {}, s.backlog.map((i) => el("tr", {},
         el("td", { class: "num" }, link(i.url, "#" + i.number)),

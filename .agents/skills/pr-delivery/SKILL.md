@@ -46,7 +46,7 @@ Merge when **all** of these hold:
 
 Squash-merge pinned to the head you verified: `gh pr merge <n> --squash --match-head-commit <sha>`. GitHub auto-deletes the branch. If you delete one manually, check first that the remote head still equals the merged SHA.
 
-Then confirm the tracking issue closed, or close it with a comment if the PR only said `Part of`. Report the merge commit to the orchestrator.
+Then check the tracking issue. If the PR said `Closes #N`, confirm it closed. If it said `Part of #N`, leave the issue open and comment with what merged and what remains; close it only when its full scope is done. Report the merge commit to the orchestrator.
 
 ## Tips
 

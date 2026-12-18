@@ -54,7 +54,7 @@ Attach a session automation to the orchestrator with `save_session_automation`, 
    - Nudge a session that has been idle without finishing.
    - Reassign work whose session was archived: open a PR session for its PR, or start a new session.
 3. Update every changed workstream (`status`, `next`, `prs`) and log milestones with `note`.
-4. When a PR merges, set its workstream to `done`, make sure the issue closed, and start any work that was waiting on it.
+4. When a PR merges, start any work that was waiting on it. If the PR closed the issue's full scope, set the workstream to `done` and make sure the issue closed. If it was `Part of` the issue, keep the issue open with the remaining work noted on it, and keep the workstream active with an updated `next`.
 
 Only tell the user about milestones (merges), decisions only they can make, and blockers. Keep the board, not the chat, as the running status.
 
