@@ -13,59 +13,76 @@
 @inject IPaneFailures Failures
 @inject ILogger<NewsTab> Logger
 
-<section class="tab-section" aria-labelledby="news-heading">
-    <h2 id="news-heading">News subscriptions</h2>
+<section class="tab-section news-pane" aria-labelledby="news-heading">
+    <header class="news-header">
+        <div>
+            <h2 id="news-heading">News</h2>
+            <p class="news-subtitle">Stories from the feeds you follow, plus the subscriptions and sign-ins that feed them.</p>
+        </div>
+        @if (_owner is not null)
+        {
+            <button type="button" class="button-primary"
+                    disabled="@(_busy || ActiveRefresh is not null || _feeds?.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired) != true)"
+                    @onclick="RefreshAsync">Refresh feeds</button>
+        }
+    </header>
     @if (_status is not null)
     {
-        <p role="status">@_status</p>
+        <p class="news-notice" role="status">@_status</p>
     }
     @if (_error is not null)
     {
-        <p role="alert">@_error</p>
+        <p class="news-notice news-notice--error" role="alert">@_error</p>
     }
     @if (_owner is not null)
     {
-        <div class="detail-card">
-            <h3>News digest</h3>
-            <button type="button" disabled="@(_busy || ActiveRefresh is not null || _feeds?.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired) != true)"
-                    @onclick="RefreshAsync">Refresh feeds</button>
-            @if (ActiveRefresh is { } active)
-            {
-                <p role="status">Refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Workstreams for progress or to cancel.</p>
-            }
-            else if (LatestRefresh is { } latest)
-            {
-                <p>@latest.Message</p>
-            }
+        @if (ActiveRefresh is { } active)
+        {
+            <p class="news-refresh" role="status">Refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Workstreams for progress or to cancel.</p>
+        }
+        else if (LatestRefresh is { } latest)
+        {
+            <p class="news-refresh">@latest.Message</p>
+        }
 
+        <section class="news-block" aria-labelledby="news-stories-heading">
+            <div class="list-header">
+                <h3 id="news-stories-heading">Latest stories</h3>
+                @if (_digest is { Count: > 0 })
+                {
+                    <span class="pill">@_digest.Count</span>
+                }
+            </div>
             @if (_digest is { Count: > 0 })
             {
-                <ul class="detail-list">
+                <ul class="detail-list news-stories">
                     @foreach (var entry in _digest)
                     {
-                        <li @key="(entry.SubscriptionId, entry.Key)" class="detail-card">
+                        <li @key="(entry.SubscriptionId, entry.Key)" class="detail-card news-story">
+                            <span class="news-story-feed">@entry.FeedTitle</span>
                             @if (entry.Url is not null)
                             {
-                                <a href="@entry.Url" rel="noreferrer" target="_blank">@entry.Title</a>
+                                <a class="news-story-title" href="@entry.Url" rel="noreferrer" target="_blank">@entry.Title</a>
                             }
                             else
                             {
-                                <strong>@entry.Title</strong>
+                                <strong class="news-story-title">@entry.Title</strong>
                             }
-                            <span>@entry.FeedTitle</span>
-                            <span><strong>@entry.StatusLabel:</strong> @(entry.ArticleReason ?? "The article has not been checked yet.")</span>
                             @if (entry.Excerpt is not null)
                             {
-                                <span>Feed excerpt: @entry.Excerpt</span>
+                                <p class="news-excerpt">@entry.Excerpt</p>
                             }
-                            @if (entry.FromPrivateFeed)
-                            {
-                                <span>Private feed content stays local.</span>
-                            }
-                            else if (entry.ArticleCredentialOrigin is not null && !AllowsArticleText(entry))
-                            {
-                                <span>@(entry.Excerpt is null ? "No excerpt available for AI summaries." : "Feed excerpt only for AI summaries.")</span>
-                            }
+                            <div class="news-story-notes">
+                                <span><strong>@entry.StatusLabel:</strong> @(entry.ArticleReason ?? "The article has not been checked yet.")</span>
+                                @if (entry.FromPrivateFeed)
+                                {
+                                    <span>Private feed content stays local.</span>
+                                }
+                                else if (entry.ArticleCredentialOrigin is not null && !AllowsArticleText(entry))
+                                {
+                                    <span>@(entry.Excerpt is null ? "No excerpt available for AI summaries." : "Feed excerpt only for AI summaries.")</span>
+                                }
+                            </div>
                             @if (entry.ArticleStatus == ArticleAvailability.SignInRequired
                                 && PublisherFor(entry) is { } publisher)
                             {
@@ -85,22 +102,195 @@
             }
             else if (_digest is not null)
             {
-                <p>No saved news entries yet.</p>
+                <p class="news-empty">No saved news entries yet. Follow a feed below, then refresh.</p>
             }
-        </div>
+        </section>
+
+        <section class="news-block" aria-labelledby="news-feeds-heading">
+            <div class="list-header">
+                <h3 id="news-feeds-heading">Subscriptions</h3>
+                @if (_feeds is { Count: > 0 })
+                {
+                    <span class="pill">@_feeds.Count following</span>
+                }
+            </div>
+
+            <form class="news-add-form" @onsubmit="AddAsync" @onsubmit:preventDefault>
+                <label for="news-feed-url">Feed URL</label>
+                <div class="news-add-row">
+                    <input id="news-feed-url" type="url" @bind="_url" maxlength="2048" placeholder="https://example.com/feed.xml" required disabled="@_busy" />
+                    <button type="submit" class="button-primary" disabled="@_busy">Add feed</button>
+                </div>
+            </form>
+            <div class="news-secondary-actions">
+                <button type="button" disabled="@_busy" @onclick="() => StartCredential(null, NewsCredentialUse.Feed)">Add private feed</button>
+                <label class="news-import">Preview OPML import
+                    <InputFile @key="_fileInputKey" OnChange="PreviewAsync" accept=".opml,.xml" disabled="@(_busy || _preview is not null)" />
+                </label>
+            </div>
+            <p class="news-hint">OPML imports take up to 100 entries and 1 MiB. URLs with user information or query strings aren't imported.</p>
+
+            @if (_credentialUse is not null && _credentialSubscription is null)
+            {
+                @CredentialForm
+            }
+
+            @if (_preview is not null)
+            {
+                var newCount = _preview.Rows.Count(row => row.Disposition == ImportDisposition.New);
+                <div class="detail-card news-panel">
+                    <h4>OPML preview</h4>
+                    <p>@newCount new, @_preview.Rows.Count(row => row.Disposition == ImportDisposition.Duplicate) duplicate,
+                        @_preview.Rows.Count(row => row.Disposition == ImportDisposition.Rejected) rejected. Nothing has been saved.</p>
+                    <ul class="detail-list">
+                        @foreach (var row in _preview.Rows)
+                        {
+                            <li class="news-preview-row">
+                                <strong>Entry @row.Entry: @row.Disposition</strong> — @row.Reason
+                                @if (row.Url is not null)
+                                {
+                                    @if (row.Feed is { } validated)
+                                    {
+                                        <span>@validated.Metadata.Title</span>
+                                    }
+                                    <span class="feed-url">@row.Url</span>
+                                }
+                                @if (row.Group is not null)
+                                {
+                                    <span>Group: @row.Group</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                    <div class="mailbox-actions">
+                        <button type="button" class="button-primary" disabled="@(_busy || newCount == 0)" @onclick="ConfirmAsync">Confirm import</button>
+                        <button type="button" disabled="@_busy" @onclick="CancelPreview">Cancel import</button>
+                    </div>
+                </div>
+            }
+
+            @if (_feeds is null)
+            {
+                @if (_busy)
+                {
+                    <p class="news-empty">Loading subscriptions…</p>
+                }
+                else
+                {
+                    <button type="button" @onclick="() => RunAsync(ReloadAsync)">Retry loading subscriptions</button>
+                }
+            }
+            else if (_feeds.Count == 0)
+            {
+                <p class="news-empty">You don't follow any feeds yet.</p>
+            }
+            else
+            {
+                <ul class="detail-list news-feeds">
+                    @foreach (var feed in _feeds)
+                    {
+                        <li @key="feed.Id" class="detail-card news-feed">
+                            <div class="news-item-header">
+                                <strong>@feed.Title</strong>
+                                <span class="news-badge @FeedBadgeClass(feed)">@FeedStatus(feed)</span>
+                            </div>
+                            <div class="news-meta">
+                                <span>Last successful refresh: @RefreshTime(feed)</span>
+                                @if (feed.Group is not null)
+                                {
+                                    <span>Group: @feed.Group</span>
+                                }
+                                @if (feed.SiteUrl is not null)
+                                {
+                                    <a href="@feed.SiteUrl" rel="noreferrer" target="_blank">Visit site</a>
+                                }
+                            </div>
+                            @if (feed.RefreshError is not null)
+                            {
+                                <span class="news-error">Last refresh failed: @feed.RefreshError</span>
+                            }
+                            @if (_editing == feed.Id)
+                            {
+                                <form class="news-edit-form" @onsubmit="SaveEditAsync" @onsubmit:preventDefault>
+                                    <label>Name <input @bind="_title" maxlength="256" required disabled="@_busy" /></label>
+                                    <label>Group <input @bind="_group" maxlength="256" disabled="@_busy" /></label>
+                                    <label class="news-check"><input type="checkbox" @bind="_paused" disabled="@_busy" /> Paused</label>
+                                    <div class="mailbox-actions">
+                                        <button type="submit" class="button-primary" disabled="@_busy">Save changes</button>
+                                        <button type="button" disabled="@_busy" @onclick="() => _editing = null">Cancel edit</button>
+                                    </div>
+                                </form>
+                            }
+                            else if (_removing == feed.Id)
+                            {
+                                <div class="mailbox-actions news-confirm">
+                                    <span>Remove this feed from future digests?</span>
+                                    <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(feed.Id)">Confirm removal</button>
+                                    <button type="button" disabled="@_busy" @onclick="() => _removing = null">Cancel removal</button>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="mailbox-actions">
+                                    <button type="button" disabled="@_busy" @onclick="() => Edit(feed)">Edit subscription</button>
+                                    <button type="button" disabled="@_busy" @onclick="() => StartRemoval(feed.Id)">Remove feed</button>
+                                </div>
+                                <details class="news-access" open="@ShowAccess(feed)">
+                                    <summary>Access &amp; credentials</summary>
+                                    @foreach (var credentialUse in Enum.GetValues<NewsCredentialUse>())
+                                    {
+                                        var access = FindCredential(feed.Id, credentialUse);
+                                        var label = credentialUse == NewsCredentialUse.Feed ? "feed" : "article";
+                                        var reconnect = access is not null || (credentialUse == NewsCredentialUse.Feed && feed.FeedSignInRequired);
+                                        <div class="news-access-row">
+                                            <div class="mailbox-actions">
+                                                <span>@AccessLabel(credentialUse, access)</span>
+                                                <button type="button" disabled="@_busy" @onclick="() => StartCredential(feed, credentialUse)">
+                                                    @(reconnect ? $"Reconnect {label} access" : $"Add {label} credentials")
+                                                </button>
+                                                @if (access is not null && access.Status != NewsCredentialStatus.Revoked)
+                                                {
+                                                    <button type="button" disabled="@_busy" @onclick="() => RevokeAsync(access)">Revoke @label access</button>
+                                                }
+                                            </div>
+                                            @if (access is { Use: NewsCredentialUse.Article, Status: NewsCredentialStatus.Connected })
+                                            {
+                                                <p class="news-hint">AI summaries can send the authenticated article text from @access.Origin
+                                                    to GitHub Copilot's remote model. Credentials are never sent. Without your permission,
+                                                    only the feed excerpt is used; private feed content stays local.</p>
+                                                <button type="button" disabled="@_busy" @onclick="() => SetConsentAsync(access)">
+                                                    @(access.AllowRemoteArticleText ? "Use excerpts only" : "Allow full article text for AI summaries")
+                                                </button>
+                                            }
+                                        </div>
+                                    }
+                                    @if (_credentialUse is not null && _credentialSubscription == feed.Id)
+                                    {
+                                        @CredentialForm
+                                    }
+                                </details>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
 
         @if (_publishers.Count > 0)
         {
-            <div class="detail-card">
-                <h3>Publisher sign-in</h3>
-                <p>For supported publishers only. Sign-in opens a separate, isolated browser window where you complete every
+            <section class="news-block" aria-labelledby="news-publishers-heading">
+                <h3 id="news-publishers-heading">Publisher sign-in</h3>
+                <p class="news-hint">For supported publishers only. Sign-in opens a separate, isolated browser window where you complete every
                     step yourself, including MFA. Taylor OS doesn't fill in forms, solve CAPTCHAs or get around paywalls,
                     and other publishers stay excerpt-only.</p>
-                <ul class="detail-list">
+                <ul class="detail-list news-publishers">
                     @foreach (var publisher in _publishers)
                     {
-                        <li @key="publisher.Id">
-                            <strong>@publisher.Name</strong> <span class="feed-url">@publisher.Origin</span>
+                        <li @key="publisher.Id" class="detail-card news-publisher">
+                            <div class="news-item-header">
+                                <strong>@publisher.Name</strong>
+                                <span class="feed-url">@publisher.Origin</span>
+                            </div>
                             @if (publisher.AuthorizedApiUrl is not null)
                             {
                                 <span>@publisher.Name offers an authorized API. Use its token as article credentials for @publisher.Origin instead of signing in.</span>
@@ -110,7 +300,7 @@
                             {
                                 <span role="status">Finish signing in to @publisher.Name in the browser window, then choose Finish sign-in.</span>
                                 <div class="mailbox-actions">
-                                    <button type="button" disabled="@_busy" @onclick="() => FinishPublisherAsync(publisher)">Finish sign-in</button>
+                                    <button type="button" class="button-primary" disabled="@_busy" @onclick="() => FinishPublisherAsync(publisher)">Finish sign-in</button>
                                     <button type="button" disabled="@_busy" @onclick="() => CancelPublisherAsync(publisher)">Cancel sign-in</button>
                                 </div>
                             }
@@ -134,7 +324,7 @@
                                 </div>
                                 @if (publisher.Status == NewsCredentialStatus.Connected)
                                 {
-                                    <p>AI summaries can send article text read with your @publisher.Name session to GitHub Copilot's
+                                    <p class="news-hint">AI summaries can send article text read with your @publisher.Name session to GitHub Copilot's
                                         remote model. Your session is never sent. Without your permission, only the feed excerpt is used.</p>
                                     <button type="button" disabled="@_busy" @onclick="() => SetPublisherConsentAsync(publisher)">
                                         @(publisher.AllowRemoteArticleText ? "Use excerpts only" : "Allow full article text for AI summaries")
@@ -144,172 +334,7 @@
                         </li>
                     }
                 </ul>
-            </div>
-        }
-
-        <form @onsubmit="AddAsync" @onsubmit:preventDefault>
-            <label>Feed URL <input type="url" @bind="_url" maxlength="2048" placeholder="https://example.com/feed.xml" required disabled="@_busy" /></label>
-            <button type="submit" disabled="@_busy">Add feed</button>
-        </form>
-        <button type="button" disabled="@_busy" @onclick="() => StartCredential(null, NewsCredentialUse.Feed)">Add private feed</button>
-
-        @if (_credentialUse is { } use)
-        {
-            <form class="news-credential-form" @key="_credentialFormKey" @onsubmit="SaveCredentialAsync" @onsubmit:preventDefault>
-                <h3>@(use == NewsCredentialUse.Feed ? "Feed credentials" : "Article credentials")</h3>
-                <label>@(use == NewsCredentialUse.Feed ? "HTTPS feed URL" : "Exact HTTPS article origin")
-                    <input type="url" @bind="_credentialTarget" required maxlength="2048"
-                           readonly="@(_credentialTargetLocked)" placeholder="https://publisher.example" />
-                </label>
-                <p>Use a URL without credentials or a query string. Article access only applies to this feed's links on the origin you enter.</p>
-                <label>Authentication
-                    <select @bind="_credentialScheme" disabled="@_busy">
-                        <option value="@NewsCredentialScheme.Basic">Basic</option>
-                        <option value="@NewsCredentialScheme.Bearer">Bearer</option>
-                    </select>
-                </label>
-                @if (_credentialScheme == NewsCredentialScheme.Basic)
-                {
-                    <label>Username <input autocomplete="off" maxlength="256" required @onchange="CaptureUsername" /></label>
-                }
-                <label>@(_credentialScheme == NewsCredentialScheme.Basic ? "Password" : "Bearer token")
-                    <input type="password" autocomplete="new-password" maxlength="4096" required @onchange="CaptureSecret" />
-                </label>
-                <button type="submit" disabled="@_busy">Save credentials</button>
-                <button type="button" disabled="@_busy" @onclick="CloseCredential">Cancel</button>
-            </form>
-        }
-
-        <p>
-            <label>Preview OPML import
-                <InputFile @key="_fileInputKey" OnChange="PreviewAsync" accept=".opml,.xml" disabled="@(_busy || _preview is not null)" />
-            </label>
-        </p>
-        <p>Up to 100 entries and 1 MiB. URLs with user information or query strings aren't imported.</p>
-
-        @if (_preview is not null)
-        {
-            var newCount = _preview.Rows.Count(row => row.Disposition == ImportDisposition.New);
-            <div class="detail-card">
-                <h3>OPML preview</h3>
-                <p>@newCount new, @_preview.Rows.Count(row => row.Disposition == ImportDisposition.Duplicate) duplicate,
-                    @_preview.Rows.Count(row => row.Disposition == ImportDisposition.Rejected) rejected. Nothing has been saved.</p>
-                <ul class="detail-list">
-                    @foreach (var row in _preview.Rows)
-                    {
-                        <li>
-                            <strong>Entry @row.Entry: @row.Disposition</strong> — @row.Reason
-                            @if (row.Url is not null)
-                            {
-                                @if (row.Feed is { } validated)
-                                {
-                                    <span>@validated.Metadata.Title</span>
-                                }
-                                <span class="feed-url">@row.Url</span>
-                            }
-                            @if (row.Group is not null)
-                            {
-                                <span>Group: @row.Group</span>
-                            }
-                        </li>
-                    }
-                </ul>
-                <div class="mailbox-actions">
-                    <button type="button" disabled="@(_busy || newCount == 0)" @onclick="ConfirmAsync">Confirm import</button>
-                    <button type="button" disabled="@_busy" @onclick="CancelPreview">Cancel import</button>
-                </div>
-            </div>
-        }
-
-        @if (_feeds is null)
-        {
-            @if (_busy)
-            {
-                <p>Loading subscriptions…</p>
-            }
-            else
-            {
-                <button type="button" @onclick="() => RunAsync(ReloadAsync)">Retry loading subscriptions</button>
-            }
-        }
-        else if (_feeds.Count == 0)
-        {
-            <p>You don't follow any feeds yet.</p>
-        }
-        else
-        {
-            <ul class="detail-list">
-                @foreach (var feed in _feeds)
-                {
-                    <li @key="feed.Id" class="detail-card">
-                        <strong>@feed.Title</strong>
-                        @if (feed.SiteUrl is not null)
-                        {
-                            <a href="@feed.SiteUrl" rel="noreferrer" target="_blank">Visit site</a>
-                        }
-                        <span>@(feed.FeedSignInRequired ? "Sign-in required" : feed.IsPaused ? "Paused" : "Active") · Last successful refresh: @RefreshTime(feed)</span>
-                        @if (feed.RefreshError is not null)
-                        {
-                            <span>Last refresh failed: @feed.RefreshError</span>
-                        }
-                        @if (feed.Group is not null)
-                        {
-                            <span>Group: @feed.Group</span>
-                        }
-                        @if (_editing == feed.Id)
-                        {
-                            <form @onsubmit="SaveEditAsync" @onsubmit:preventDefault>
-                                <label>Name <input @bind="_title" maxlength="256" required disabled="@_busy" /></label>
-                                <label>Group <input @bind="_group" maxlength="256" disabled="@_busy" /></label>
-                                <label><input type="checkbox" @bind="_paused" disabled="@_busy" /> Paused</label>
-                                <button type="submit" disabled="@_busy">Save changes</button>
-                                <button type="button" disabled="@_busy" @onclick="() => _editing = null">Cancel edit</button>
-                            </form>
-                        }
-                        else if (_removing == feed.Id)
-                        {
-                            <div class="mailbox-actions">
-                                <span>Remove this feed from future digests?</span>
-                                <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(feed.Id)">Confirm removal</button>
-                                <button type="button" disabled="@_busy" @onclick="() => _removing = null">Cancel removal</button>
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="mailbox-actions">
-                                <button type="button" disabled="@_busy" @onclick="() => Edit(feed)">Edit subscription</button>
-                                <button type="button" disabled="@_busy" @onclick="() => StartRemoval(feed.Id)">Remove feed</button>
-                                @foreach (var credentialUse in Enum.GetValues<NewsCredentialUse>())
-                                {
-                                    var access = FindCredential(feed.Id, credentialUse);
-                                    var label = credentialUse == NewsCredentialUse.Feed ? "feed" : "article";
-                                    var reconnect = access is not null || (credentialUse == NewsCredentialUse.Feed && feed.FeedSignInRequired);
-                                    <button type="button" disabled="@_busy" @onclick="() => StartCredential(feed, credentialUse)">
-                                        @(reconnect ? $"Reconnect {label} access" : $"Add {label} credentials")
-                                    </button>
-                                    @if (access is not null)
-                                    {
-                                        <span>@label access to @access.Origin: @(access.Status == NewsCredentialStatus.SignInRequired ? "Sign-in required" : access.Status.ToString())</span>
-                                        @if (access.Status != NewsCredentialStatus.Revoked)
-                                        {
-                                            <button type="button" disabled="@_busy" @onclick="() => RevokeAsync(access)">Revoke @label access</button>
-                                        }
-                                        @if (access is { Use: NewsCredentialUse.Article, Status: NewsCredentialStatus.Connected })
-                                        {
-                                            <p>AI summaries can send the authenticated article text from @access.Origin
-                                                to GitHub Copilot's remote model. Credentials are never sent. Without your permission,
-                                                only the feed excerpt is used; private feed content stays local.</p>
-                                            <button type="button" disabled="@_busy" @onclick="() => SetConsentAsync(access)">
-                                                @(access.AllowRemoteArticleText ? "Use excerpts only" : "Allow full article text for AI summaries")
-                                            </button>
-                                        }
-                                    }
-                                }
-                            </div>
-                        }
-                    </li>
-                }
-            </ul>
+            </section>
         }
     }
 </section>
@@ -654,6 +679,49 @@
             _busy = false;
         }
     }
+
+    private static string FeedStatus(NewsSubscriptionView feed) =>
+        feed.FeedSignInRequired ? "Sign-in required" : feed.IsPaused ? "Paused" : "Active";
+
+    private static string FeedBadgeClass(NewsSubscriptionView feed) =>
+        feed.FeedSignInRequired ? "news-badge--warning" : feed.IsPaused ? "news-badge--muted" : "news-badge--success";
+
+    // Opens the access area when it needs attention or holds the form the user just opened.
+    private bool ShowAccess(NewsSubscriptionView feed) =>
+        feed.FeedSignInRequired
+        || (_credentialUse is not null && _credentialSubscription == feed.Id)
+        || _credentials.Any(access => access.SubscriptionId == feed.Id && access.Status != NewsCredentialStatus.Revoked);
+
+    private static string AccessLabel(NewsCredentialUse use, NewsCredentialView? access) => access is null
+        ? use == NewsCredentialUse.Feed ? "Feed: no credentials saved." : "Articles: excerpts only."
+        : $"{(use == NewsCredentialUse.Feed ? "Feed" : "Article")} access to {access.Origin}: "
+            + (access.Status == NewsCredentialStatus.SignInRequired ? "Sign-in required" : access.Status.ToString());
+
+    private RenderFragment CredentialForm => @<form class="detail-card news-panel news-credential-form" @key="_credentialFormKey" @onsubmit="SaveCredentialAsync" @onsubmit:preventDefault>
+        <h4>@(_credentialUse == NewsCredentialUse.Feed ? "Feed credentials" : "Article credentials")</h4>
+        <label>@(_credentialUse == NewsCredentialUse.Feed ? "HTTPS feed URL" : "Exact HTTPS article origin")
+            <input type="url" @bind="_credentialTarget" required maxlength="2048"
+                   readonly="@(_credentialTargetLocked)" placeholder="https://publisher.example" />
+        </label>
+        <p class="news-hint">Use a URL without credentials or a query string. Article access only applies to this feed's links on the origin you enter.</p>
+        <label>Authentication
+            <select @bind="_credentialScheme" disabled="@_busy">
+                <option value="@NewsCredentialScheme.Basic">Basic</option>
+                <option value="@NewsCredentialScheme.Bearer">Bearer</option>
+            </select>
+        </label>
+        @if (_credentialScheme == NewsCredentialScheme.Basic)
+        {
+            <label>Username <input autocomplete="off" maxlength="256" required @onchange="CaptureUsername" /></label>
+        }
+        <label>@(_credentialScheme == NewsCredentialScheme.Basic ? "Password" : "Bearer token")
+            <input type="password" autocomplete="new-password" maxlength="4096" required @onchange="CaptureSecret" />
+        </label>
+        <div class="mailbox-actions">
+            <button type="submit" class="button-primary" disabled="@_busy">Save credentials</button>
+            <button type="button" disabled="@_busy" @onclick="CloseCredential">Cancel</button>
+        </div>
+    </form>;
 
     private static string RefreshTime(NewsSubscriptionView feed) =>
         feed.LastSuccessfulRefreshAtUtc?.ToUniversalTime().ToString("u") ?? "Never";
