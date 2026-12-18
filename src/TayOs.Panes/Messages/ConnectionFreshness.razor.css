@@ -1,0 +1,15 @@
+.messages-freshness {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.messages-freshness li {
+    display: flex;
+    flex-direction: column;
+}

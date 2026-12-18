@@ -1,0 +1,65 @@
+<li class="action-item" data-state="@State" @key="Item.Key">
+    <span class="action-text">@Item.Action</span>
+    @if (Item.State != PaneActionItemState.Dismissed)
+    {
+        <span class="action-facts">@MessagesText.AskedOf(Item.AskedOf) · @if (Item.Due is { } due)
+            {
+                <time datetime="@MessagesText.DueDate(due)">@MessagesText.DueLabel(due)</time>
+            }
+            else
+            {
+                <span>No due date stated</span>
+            }
+        </span>
+    }
+    @if (ShowThread)
+    {
+        @if (CanOpen)
+        {
+            <button type="button" class="action-thread" @onclick="OnOpen">@MessagesText.Subject(Item.ThreadSubject)</button>
+        }
+        else
+        {
+            <span class="action-thread">@MessagesText.Subject(Item.ThreadSubject)</span>
+        }
+    }
+    <span class="action-buttons">
+        @switch (Item.State)
+        {
+            case PaneActionItemState.Done:
+                <button type="button" class="action-undo" disabled="@Saving" @onclick="() => OnStateChanged.InvokeAsync(PaneActionItemState.Open)">Mark not done</button>
+                break;
+            case PaneActionItemState.Dismissed:
+                <button type="button" class="action-restore" disabled="@Saving" @onclick="() => OnStateChanged.InvokeAsync(PaneActionItemState.Open)">Restore</button>
+                break;
+            default:
+                <button type="button" class="action-done" disabled="@Saving" @onclick="() => OnStateChanged.InvokeAsync(PaneActionItemState.Done)">Done</button>
+                <button type="button" class="action-dismiss" disabled="@Saving" @onclick="() => OnStateChanged.InvokeAsync(PaneActionItemState.Dismissed)">Dismiss</button>
+                break;
+        }
+    </span>
+</li>
+
+@code {
+    [Parameter, EditorRequired] public PaneActionItem Item { get; set; } = default!;
+
+    /// <summary>Whether a mark for this item is being saved.</summary>
+    [Parameter] public bool Saving { get; set; }
+
+    /// <summary>Whether to name the item's conversation, as in the full list.</summary>
+    [Parameter] public bool ShowThread { get; set; } = true;
+
+    /// <summary>Whether the item's conversation is synced and can be opened.</summary>
+    [Parameter] public bool CanOpen { get; set; }
+
+    [Parameter] public EventCallback OnOpen { get; set; }
+
+    [Parameter] public EventCallback<PaneActionItemState> OnStateChanged { get; set; }
+
+    private string State => Item.State switch
+    {
+        PaneActionItemState.Done => "done",
+        PaneActionItemState.Dismissed => "dismissed",
+        _ => "open"
+    };
+}

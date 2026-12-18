@@ -1,0 +1,15 @@
+<ul class="messages-freshness" aria-label="Last Inbox sync">
+    @foreach (var connection in Connections)
+    {
+        <li @key="connection.Alias">
+            <span>@MessagesText.Describe(connection)</span>
+            <span>@(connection.LastSyncedAtUtc is { } synced ? $"Synced {MessagesText.Ago(Now, synced)}" : "Not synced yet")</span>
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<PaneMessageConnection> Connections { get; set; } = [];
+
+    [Parameter, EditorRequired] public DateTimeOffset Now { get; set; }
+}

@@ -1,0 +1,45 @@
+.action-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding-block: 0.5rem;
+    border-block-end: 1px solid var(--line);
+}
+
+.action-item:last-child {
+    border-block-end: none;
+}
+
+.action-item[data-state=done] .action-text {
+    text-decoration: line-through;
+    color: var(--text-muted);
+}
+
+.action-text {
+    overflow-wrap: anywhere;
+}
+
+.action-facts {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.action-thread {
+    align-self: flex-start;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-weight: 400;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+
+span.action-thread {
+    color: var(--text-muted);
+}
+
+.action-buttons {
+    display: flex;
+    gap: 0.5rem;
+}

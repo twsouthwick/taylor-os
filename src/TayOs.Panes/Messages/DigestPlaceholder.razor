@@ -1,0 +1,30 @@
+@if (Failed)
+{
+    <PaneState State="digest-load-failed">The saved digest couldn't be loaded. Try again in a moment.</PaneState>
+}
+else if (Digest is { Topics.Count: 0 })
+{
+    <PaneState State="digest-empty">The last digest found no conversations in the last @MessagesText.Days(ActiveWithin).</PaneState>
+}
+else if (Digest is null && Loaded)
+{
+    <PaneState State="digest-none">No digest yet. Refresh digest to have Copilot summarize your recent conversations by topic.</PaneState>
+}
+else if (Digest is null)
+{
+    <PaneState Kind="PaneStateKind.Loading" State="digest-loading">Loading your digest…</PaneState>
+}
+
+@code {
+    /// <summary>The saved digest; this shows nothing when it has topics.</summary>
+    [Parameter] public PaneMessageDigest? Digest { get; set; }
+
+    [Parameter] public bool Loaded { get; set; }
+
+    [Parameter] public bool Failed { get; set; }
+
+    [Parameter] public TimeSpan ActiveWithin { get; set; }
+
+    /// <summary>Whether a digest with topics is available, so the caller shows it instead.</summary>
+    public static bool HasTopics(PaneMessageDigest? digest, bool failed) => !failed && digest is { Topics.Count: > 0 };
+}

@@ -1,0 +1,34 @@
+@if (Job is { } job)
+{
+    @switch (job.Status)
+    {
+        case WorkItemStatus.Queued:
+            <p class="digest-status" role="status" data-state="digest-queued">Queued for Copilot…@(KeptNote)</p>
+            break;
+        case WorkItemStatus.Running:
+            <p class="digest-status" role="status" data-state="digest-running">Building your digest with Copilot…@(KeptNote)</p>
+            break;
+        case WorkItemStatus.Reconnect:
+            <p class="digest-status digest-status--warning" role="status" data-state="digest-reconnect">@(job.Message) Reconnect your account in Accounts, then refresh the digest.@(KeptNote)</p>
+            break;
+        case WorkItemStatus.Failed or WorkItemStatus.Cancelled:
+            <p class="digest-status digest-status--warning" role="status" data-state="digest-failed">The digest wasn't refreshed. @(job.Message)@(KeptNote)</p>
+            break;
+    }
+}
+@if (Notice is not null)
+{
+    <p class="digest-status" role="status" data-state="digest-notice">@Notice</p>
+}
+
+@code {
+    /// <summary>The digest refresh to report, if any.</summary>
+    [Parameter] public WorkItemProgress? Job { get; set; }
+
+    [Parameter] public string? Notice { get; set; }
+
+    /// <summary>Whether a saved digest is shown while the refresh runs or after it fails.</summary>
+    [Parameter] public bool HasDigest { get; set; }
+
+    private string KeptNote => HasDigest ? " Your last digest is still shown." : "";
+}
