@@ -415,6 +415,13 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
         var senders = await mail.ListSendersAsync(test.Data.OwnerId, alias, null, 30, default);
         Assert.Equal(3, senders.Sum(s => s.Count));
+
+        // r1 is nearest to n1 but needs the owner, so the one result is the nearest eligible message instead.
+        await test.EmbedAsync(alias, ("n1", [1, 0, 0]), ("r1", [0.99f, 0.1f, 0]), ("n2", [0.9f, 0.4f, 0]), ("p1", [0, 1, 0]));
+        var similar = Assert.Single(await mail.FindSimilarAsync(test.Data.OwnerId, alias, null, "n1", 1, default));
+        Assert.Equal("n2", similar.MessageId);
+        Assert.InRange(similar.Similarity!.Value, 0.9, 1);
+        Assert.Empty(await mail.FindSimilarAsync(test.Data.OtherOwnerId, alias, null, "n1", 1, default));
         Assert.Empty((await mail.ListGroupAsync(test.Data.OtherOwnerId, alias, null, new CleanupAgentFilter(null, null, null), 50, default)).Messages);
         Assert.Empty(await mail.ListSendersAsync(test.Data.OtherOwnerId, alias, null, 30, default));
 
@@ -549,7 +556,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             return Assert.IsType<CleanupPlanView>(plan);
         }
 
-        public CleanupAgentStore AgentMail => new(Data.Scoped, new ProtectedCache(new EphemeralDataProtectionProvider()), Data.Embeddings);
+        public CleanupAgentStore AgentMail => new(Data.Scoped, new ProtectedCache(new EphemeralDataProtectionProvider()));
 
         /// <summary>Runs an agentic cleanup turn's save step under a real AgenticCleanupTurn job lease.</summary>
         public async Task<(CleanupPlanView Plan, int Dropped)> ProposeAsync(string alias, params CleanupProposalGroup[] groups)

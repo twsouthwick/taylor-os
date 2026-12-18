@@ -154,7 +154,7 @@ internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail
 
         public object Overview(IReadOnlyList<CleanupAgentSender> senders) => senders.Select(s => new
         {
-            sender = Clean(s.SenderKey, MaxSenderLength),
+            sender = SenderAddress(s.Sender),
             messages = s.Count,
             latestSubject = Clean(s.LatestSubject, MaxSubjectLength),
             oldest = s.OldestAtUtc.ToString("yyyy-MM-dd"),
@@ -310,7 +310,7 @@ internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail
         private object Describe(CleanupAgentMessage message) => new
         {
             id = RefFor(message.MessageId),
-            sender = Clean(SenderAddress(message.Sender), MaxSenderLength),
+            sender = SenderAddress(message.Sender),
             subject = Clean(message.Subject, MaxSubjectLength),
             received = message.ReceivedAtUtc.ToString("yyyy-MM-dd"),
             suggestion = message.Suggestion switch
@@ -335,9 +335,10 @@ internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail
             return reference;
         }
 
-        // Only the address, never a display name, which can carry arbitrary text.
+        // Only a parsed address, never a display name or an unparseable header, which can carry arbitrary text.
         private static string SenderAddress(string sender) =>
-            MailAddress.TryCreate(sender, out var address) ? address.Address.ToLowerInvariant() : CleanupGrouping.SenderKey(sender);
+            MailAddress.TryCreate(sender, out var address) && address.Address.Length <= MaxSenderLength
+                ? Clean(address.Address.ToLowerInvariant(), MaxSenderLength) : string.Empty;
 
         private static string Clean(string value, int maxLength) => CopilotReplies.Clean(value, maxLength);
     }
@@ -366,6 +367,16 @@ internal sealed class AgenticCleanupTurnJobHandler(IConnectedAccountStore accoun
         if (!grant.CleanupEnabled)
         {
             throw new JobFailedException("cleanup_not_enabled", "Enable cleanup for this account in Accounts before asking Copilot to clean up.");
+        }
+
+        // A retry after the preview was saved returns that preview rather than asking Copilot again, so the reply and
+        // the visible plan never disagree.
+        if (await plans.GetAsync(execution.OwnerId, execution.Id, ct) is { } recovered)
+        {
+            var note = new TabSummary($"{execution.Id}-reply", "Taylor OS",
+                "This request was interrupted after Copilot proposed a preview, so Copilot's reply isn't available. The preview is below.",
+                null, payload.Source);
+            return PreviewOutcome(payload, execution, note, recovered, dropped: 0, []);
         }
 
         var semantic = embeddings?.Cleanup;
@@ -398,7 +409,13 @@ internal sealed class AgenticCleanupTurnJobHandler(IConnectedAccountStore accoun
                 throw new OperationCanceledException("The cleanup turn was cancelled or lost its lease.");
         }
 
-        var detail = plan!.Included == 0
+        return PreviewOutcome(payload, execution, reply, plan!, dropped, activity);
+    }
+
+    private static JobOutcome PreviewOutcome(DashboardJobPayload payload, JobExecution execution, TabSummary reply, CleanupPlanView plan,
+        int dropped, IReadOnlyList<TabSummary> activity)
+    {
+        var detail = plan.Included == 0
             ? "Copilot's proposal had nothing that can still be cleaned up."
             : $"{plan.Included} messages in {plan.Groups.Count} groups."
               + (dropped > 0 ? $" {dropped} proposed messages were left out because they need you, are kept or changed." : "");

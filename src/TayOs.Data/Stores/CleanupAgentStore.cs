@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Pgvector.EntityFrameworkCore;
 using TayOs.Data;
 
 namespace TayOs.Services;
@@ -39,7 +40,7 @@ internal interface ICleanupAgentMail
         string messageId, int limit, CancellationToken ct);
 }
 
-internal sealed class CleanupAgentStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache, IMessageEmbeddingStore embeddings)
+internal sealed class CleanupAgentStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache)
     : ICleanupAgentMail
 {
     internal const int PreviewLength = 200;
@@ -48,16 +49,17 @@ internal sealed class CleanupAgentStore(OwnerScopedDbContextFactory contexts, Pr
         int limit, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        // One row per sender, with its latest subject picked in PostgreSQL so only the overview rows are read.
         var senders = await CleanupPlanStore.Eligible(db, alias, semantic)
             .GroupBy(m => m.SenderKey)
-            .Select(g => new { g.Key, Count = g.Count(), Sender = g.Max(m => m.Sender), Oldest = g.Min(m => m.ReceivedAtUtc), Newest = g.Max(m => m.ReceivedAtUtc) })
+            .Select(g => new
+            {
+                g.Key, Count = g.Count(), Sender = g.Max(m => m.Sender), Oldest = g.Min(m => m.ReceivedAtUtc),
+                Newest = g.Max(m => m.ReceivedAtUtc),
+                LatestSubject = g.OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Select(m => m.Subject).FirstOrDefault()
+            })
             .OrderByDescending(g => g.Count).ThenBy(g => g.Key).Take(limit).ToListAsync(ct);
-        var keys = senders.Select(s => s.Key).ToList();
-        var latest = (await CleanupPlanStore.Eligible(db, alias, semantic).Where(m => keys.Contains(m.SenderKey))
-                .Select(m => new { m.SenderKey, m.Subject, m.ReceivedAtUtc }).ToListAsync(ct))
-            .GroupBy(m => m.SenderKey, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.OrderByDescending(m => m.ReceivedAtUtc).First().Subject, StringComparer.Ordinal);
-        return senders.Select(s => new CleanupAgentSender(s.Key, s.Sender ?? "", s.Count, latest.GetValueOrDefault(s.Key) ?? "",
+        return senders.Select(s => new CleanupAgentSender(s.Key, s.Sender ?? "", s.Count, s.LatestSubject ?? "",
             s.Oldest, s.Newest)).ToList();
     }
 
@@ -89,22 +91,30 @@ internal sealed class CleanupAgentStore(OwnerScopedDbContextFactory contexts, Pr
     public async Task<IReadOnlyList<CleanupAgentMessage>> FindSimilarAsync(Guid ownerId, string alias, SemanticCleanupOptions? semantic,
         string messageId, int limit, CancellationToken ct)
     {
-        var similar = await embeddings.FindSimilarMessagesAsync(ownerId, alias, messageId, limit, ct);
-        if (similar.Count == 0)
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var messages = db.InboxMessages;
+        var source = await db.MessageEmbeddings.AsNoTracking()
+            .Where(e => e.MailboxAlias == alias && e.ProviderMessageId == messageId
+                && messages.Any(m => m.MailboxAlias == e.MailboxAlias && m.ProviderMessageId == e.ProviderMessageId
+                    && m.ContentVersion == e.ContentVersion))
+            .Select(e => new { e.Model, e.Dimensions, e.Vector }).SingleOrDefaultAsync(ct);
+        if (source is null)
         {
             return [];
         }
-        var ids = similar.Select(s => s.MessageId).ToList();
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var eligible = await CleanupPlanStore.Eligible(db, alias, semantic).Where(m => ids.Contains(m.ProviderMessageId))
-            .Select(m => new { m.ProviderMessageId, m.Suggestion, m.Preview })
-            .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
-        return similar.Where(s => eligible.ContainsKey(s.MessageId)).Select(s =>
-        {
-            var message = eligible[s.MessageId];
-            return new CleanupAgentMessage(s.MessageId, s.Sender, s.Subject, s.ReceivedAtUtc, message.Suggestion,
-                Preview(ownerId, alias, s.MessageId, message.Preview), s.Similarity);
-        }).ToList();
+
+        // Eligibility is part of the query, so the limit counts only mail a plan may include.
+        var rows = await db.MessageEmbeddings.AsNoTracking()
+            .Where(e => e.MailboxAlias == alias && e.ProviderMessageId != messageId && e.Model == source.Model
+                && e.Dimensions == source.Dimensions)
+            .Join(CleanupPlanStore.Eligible(db, alias, semantic),
+                e => new { e.MailboxAlias, e.ProviderMessageId, e.ContentVersion },
+                m => new { m.MailboxAlias, m.ProviderMessageId, m.ContentVersion },
+                (e, m) => new { Distance = e.Vector.CosineDistance(source.Vector), m.ProviderMessageId, m.Sender, m.Subject,
+                    m.ReceivedAtUtc, m.Suggestion, m.Preview })
+            .OrderBy(r => r.Distance).ThenBy(r => r.ProviderMessageId).Take(limit).ToListAsync(ct);
+        return rows.Select(r => new CleanupAgentMessage(r.ProviderMessageId, r.Sender, r.Subject, r.ReceivedAtUtc, r.Suggestion,
+            Preview(ownerId, alias, r.ProviderMessageId, r.Preview), Math.Clamp(1 - r.Distance, 0, 1))).ToList();
     }
 
     private string Preview(Guid ownerId, string alias, string messageId, string? stored) =>
