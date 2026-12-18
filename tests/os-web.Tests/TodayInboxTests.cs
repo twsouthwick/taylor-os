@@ -54,7 +54,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(TimeProvider.System);
         ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
         ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
-        ui.JSInterop.SetupModule("./_content/TayOs.Panes.Today/today.js").Setup<string>("getTimeZone").SetResult("UTC");
+        ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("UTC");
 
         var refreshCount = 0;
         var paneContext = new PaneViewContext([], null, default, default,

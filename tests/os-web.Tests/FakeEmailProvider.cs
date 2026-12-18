@@ -7,7 +7,7 @@ using TayOs.Services;
 
 namespace TayOs.Tests;
 
-internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvider
+internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvider, IGoogleCalendarProvider
 {
     private readonly Dictionary<EmailMailbox, Mailbox> _mailboxes = [];
     private readonly Dictionary<(Guid OwnerId, string Code), AuthCode> _codes = [];

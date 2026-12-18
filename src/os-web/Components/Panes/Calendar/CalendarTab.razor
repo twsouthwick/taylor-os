@@ -122,7 +122,8 @@
         var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
         try
         {
-            _choices = (await Calendars.ReadAsync(owner, CancellationToken.None))
+            // Only Outlook calendars can be changed; other connected calendars are read-only and appear in Today.
+            _choices = (await Calendars.ReadAsync(owner, CancellationToken.None)).Where(account => account.SupportsChanges)
                 .SelectMany(account => (account.Snapshot?.Calendars ?? []).Select(calendar =>
                     new Choice($"{account.Id}:{calendar.Id}", $"{account.Name} / {calendar.Name}", new(account.Id, calendar.Id))))
                 .ToArray();

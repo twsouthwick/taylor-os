@@ -155,6 +155,22 @@ public sealed class SyncCalendarJobHandlerTests
     }
 
     [Fact]
+    public async Task AGoogleGrantWithCalendarAccessIsReadByTheGoogleReaderOnly()
+    {
+        var test = new Harness(ConnectedAccountSettings.Google);
+        var calendars = new[] { new OutlookCalendar("primary", "Synthetic Google calendar", []) };
+        test.Google.ReadCalendarsAsync(test.Mailbox, test.Grant.Tokens, test.From, test.Until, default).Returns(calendars);
+
+        var outcome = await test.RunAsync();
+
+        Assert.Equal("Google calendars refreshed.", outcome.Message);
+        Assert.Empty(test.Outlook.ReceivedCalls());
+        await test.Store.Received(1).MarkSyncedAsync(test.Execution.Lease, test.Grant, default);
+        _ = test.Cache.Received(1).SetAsync(CacheFeature.Agenda, test.Scope, Arg.Any<string>(),
+            Arg.Is<CalendarSnapshot>(s => s.Calendars.SequenceEqual(calendars)), CalendarAgendaCache.TimeToLive, default);
+    }
+
+    [Fact]
     public async Task AConnectionWithoutCalendarAccessNeverReachesTheProvider()
     {
         var test = new Harness();
@@ -175,7 +191,10 @@ public sealed class SyncCalendarJobHandlerTests
         public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
         public ICalendarSyncStore Store { get; } = Substitute.For<ICalendarSyncStore>();
         public IConnectedAccountStore Accounts { get; } = Substitute.For<IConnectedAccountStore>();
-        public IOutlookCalendarProvider Provider { get; } = Substitute.For<IOutlookCalendarProvider>();
+        public IOutlookCalendarProvider Outlook { get; } = Substitute.For<IOutlookCalendarProvider>();
+        public IGoogleCalendarProvider Google { get; } = Substitute.For<IGoogleCalendarProvider>();
+        /// <summary>The reader for <see cref="Grant">'s provider.</summary>
+        public ICalendarReader Provider { get; }
         public ISharedCache Cache { get; } = Substitute.For<ISharedCache>();
         public CacheScope Scope { get; }
         public JobSnapshot Job { get; } = new() { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.SyncCalendar,
@@ -187,11 +206,12 @@ public sealed class SyncCalendarJobHandlerTests
         public DateTimeOffset Until { get; } = new(2026, 12, 26, 0, 0, 0, TimeSpan.Zero);
         public EmailMailbox Mailbox => new(Job.OwnerId, Grant.ProviderAccountId);
 
-        public Harness()
+        public Harness(string provider = ConnectedAccountSettings.Graph)
         {
+            Provider = provider == ConnectedAccountSettings.Google ? Google : Outlook;
             Execution = new(Job, Queue);
             var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddMinutes(2), "synthetic-client");
-            Grant = new(Job.ConnectionAlias!, ConnectedAccountSettings.Graph, "sample-outlook", Guid.NewGuid(), tokens, [],
+            Grant = new(Job.ConnectionAlias!, provider, "sample-account", Guid.NewGuid(), tokens, [],
                 Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar);
             Refreshed = tokens with { AccessToken = "synthetic-renewed", ExpiresAtUtc = Time.GetUtcNow().AddHours(1) };
             Accounts.GetGrantAsync(Job.OwnerId, Grant.ConnectionId, default).Returns(Grant);
@@ -199,7 +219,7 @@ public sealed class SyncCalendarJobHandlerTests
             Accounts.GetCacheScopeAsync(Job.OwnerId, Grant.ConnectionId, default).Returns(Scope);
             Store.MarkSyncedAsync(Execution.Lease, Grant, default).Returns(CalendarWriteResult.Saved);
             Store.SaveRefreshedGrantAsync(Execution.Lease, Grant, Refreshed, default).Returns(CalendarWriteResult.Saved);
-            _handler = new(Store, Accounts, Provider, new CalendarAgendaCache(Cache), Time, NullLogger<SyncCalendarJobHandler>.Instance);
+            _handler = new(Store, Accounts, Outlook, Google, new CalendarAgendaCache(Cache), Time, NullLogger<SyncCalendarJobHandler>.Instance);
         }
 
         public Task<JobOutcome> RunAsync(JobExecution? execution = null) =>

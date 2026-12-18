@@ -1,0 +1,20 @@
+<form class="account-action" method="post" action="@Action">
+    <AntiforgeryToken />
+    <button type="submit" class="@ButtonClass">@Label</button>
+</form>
+
+@code {
+    /// <summary>The endpoint the form posts to.</summary>
+    [Parameter, EditorRequired] public string Action { get; set; } = "";
+
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    [Parameter] public AccountActionKind Kind { get; set; }
+
+    private string? ButtonClass => Kind switch
+    {
+        AccountActionKind.Primary => "button-primary",
+        AccountActionKind.Danger => "account-action__danger",
+        _ => null,
+    };
+}

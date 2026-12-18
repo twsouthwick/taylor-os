@@ -8,12 +8,12 @@ using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Panes.Today.Tests;
+namespace TayOs.Panes.Tests.Today;
 
 [Trait("Category", "Unit")]
 public sealed class TodayTabTests
 {
-    private const string ModulePath = "./_content/TayOs.Panes.Today/today.js";
+    private const string ModulePath = "./_content/TayOs.Panes/today.js";
     private static readonly Guid OwnerId = Guid.NewGuid();
     // Monday 8:00 UTC, before working hours.
     private static readonly DateTimeOffset Now = new(2026, 3, 9, 8, 0, 0, TimeSpan.Zero);

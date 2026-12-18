@@ -1,0 +1,48 @@
+.account-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+.account-card__header {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+}
+
+.account-card__name {
+    overflow-wrap: anywhere;
+}
+
+.account-card__provider {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.account-card__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.account-card__notice {
+    margin: 0;
+    color: var(--warning);
+    font-size: 0.8125rem;
+}
+
+.account-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.account-card__remove {
+    display: flex;
+    margin-inline-start: auto;
+}

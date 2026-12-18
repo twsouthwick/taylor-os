@@ -45,6 +45,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         SyncCalendarJobHandler.Register(services);
         services.AddCalendarPaneInputs();
         services.AddSingleton<IOutlookCalendarProvider>(fake);
+        services.AddSingleton<IGoogleCalendarProvider>(fake);
         await using var provider = services.BuildServiceProvider();
         var orchestrator = new PostgresAgentOrchestrator(queue, provider.GetServices<JobHandlerRegistration>());
         var calendars = provider.GetRequiredService<ICalendarPaneSource>();
@@ -54,6 +55,9 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var secondAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "second-outlook");
         var otherAlias = await ConnectAsync(other, ConnectedAccountSettings.Graph, "outlook");
         var gmailAlias = await ConnectAsync(owner, ConnectedAccountSettings.Google, "gmail");
+        var googleOwner = await CreateOwnerAsync();
+        var googleAlias = await ConnectAsync(googleOwner, ConnectedAccountSettings.Google, "google-calendar", MailAndCalendar);
+        var googleMailbox = fake.Seed(googleOwner, "google-calendar", "Synthetic Google");
         var mailbox = fake.Seed(owner, "outlook", "Synthetic Outlook");
         var secondMailbox = fake.Seed(owner, "second-outlook", "Second Outlook");
         var otherMailbox = fake.Seed(other, "outlook", "Other Outlook");
@@ -62,12 +66,14 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         fake.SeedCalendars(mailbox, new OutlookCalendar("same-calendar-id", "Personal", [first]));
         fake.SeedCalendars(secondMailbox, new OutlookCalendar("same-calendar-id", "Work", [first with { Title = "Second account" }]));
         fake.SeedCalendars(otherMailbox, new OutlookCalendar("same-calendar-id", "Other personal", [first with { Title = "Other owner" }]));
+        fake.SeedCalendars(googleMailbox, new OutlookCalendar("primary", "Google primary", [first with { Title = "Google event" }]));
 
         // Every new connection with calendar access, and only those, is listed for its first calendar refresh.
         var firstSyncs = await queue.ListFirstCalendarSyncsAsync(default);
         Assert.Contains(firstSyncs, due => due.OwnerId == owner && due.Alias == graphAlias);
         Assert.Contains(firstSyncs, due => due.OwnerId == owner && due.Alias == secondAlias);
         Assert.Contains(firstSyncs, due => due.OwnerId == other && due.Alias == otherAlias);
+        Assert.Contains(firstSyncs, due => due.OwnerId == googleOwner && due.Alias == googleAlias);
         Assert.DoesNotContain(firstSyncs, due => due.Alias == gmailAlias);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
@@ -84,7 +90,15 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await RunNextAsync();
         await QueueAsync(other, otherAlias);
         await RunNextAsync();
-        Assert.DoesNotContain(await queue.ListFirstCalendarSyncsAsync(default), due => due.OwnerId == owner || due.OwnerId == other);
+        // A Gmail connection with calendar access syncs its Google calendars the same way, but can't be changed.
+        await QueueAsync(googleOwner, googleAlias);
+        await RunNextAsync();
+        var google = Assert.Single(await calendars.ReadAsync(googleOwner, default));
+        Assert.Equal("Google event", Assert.Single(Assert.Single(google.Included!.Calendars).Events).Title);
+        Assert.False(google.SupportsChanges);
+        Assert.True((await ReadCalendarAccountAsync(graphAlias)).SupportsChanges);
+        Assert.DoesNotContain(await queue.ListFirstCalendarSyncsAsync(default),
+            due => due.OwnerId == owner || due.OwnerId == other || due.OwnerId == googleOwner);
 
         var saved = await ReadCalendarAccountAsync(graphAlias);
         Assert.Equal(now, saved.SyncedAt);
@@ -100,7 +114,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             ui.Services.AddSingleton<TimeProvider>(clock);
             ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
             ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-            ui.JSInterop.SetupModule("./_content/TayOs.Panes.Today/today.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
+            ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
             var tab = ui.Render<TodayTab>(parameters =>
                 parameters.Add(component => component.Context, new PaneViewContext([], null, default, default)));
             // The zone shows in the command bar before the calendars finish loading, so wait for the agenda itself.
@@ -183,11 +197,11 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             return id;
         }
 
-        async Task<string> ConnectAsync(Guid id, string providerName, string subject)
+        async Task<string> ConnectAsync(Guid id, string providerName, string subject, ConnectedAccountCapabilities? capabilities = null)
         {
             Assert.Equal("connected", await connections.SaveAsync(id, providerName, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            capabilities: providerName == ConnectedAccountSettings.Graph ? MailAndCalendar : ConnectedAccountCapabilities.Mail));
+            capabilities: capabilities ?? (providerName == ConnectedAccountSettings.Graph ? MailAndCalendar : ConnectedAccountCapabilities.Mail)));
             return Assert.Single(await connections.ListAsync(id, default),
                 a => a.Provider == providerName && a.DisplayName == subject).Id;
         }

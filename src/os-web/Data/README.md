@@ -202,13 +202,15 @@ and personal accounts. Use delegated `Mail.Read`, `Calendars.Read` and `Calendar
 and offline consent scopes, not application permissions. Your tenant's consent policy may
 require an administrator to approve the app.
 
-In Google Cloud, enable the Gmail API, configure the OAuth consent screen and declared scopes,
+In Google Cloud, enable the Gmail API and the Google Calendar API, configure the OAuth consent screen and declared scopes,
 and choose Internal (eligible Workspace organizations only) or External. For External apps in
 Testing, add test users; refresh tokens generally expire after seven days with Gmail scopes.
 For public production use, `gmail.readonly` is a **restricted** scope: complete Google's
 [restricted-scope verification](https://developers.google.com/workspace/gmail/api/auth/scopes),
 including a security assessment when storing or transmitting restricted data as required by
-Google. No Google Calendar scope is requested.
+Google. Calendar sync also requests `calendar.readonly`, a **sensitive** scope: declare it on the consent
+screen, and complete Google's sensitive-scope verification for public production use. Taylor OS only reads
+Google calendars; it never imports into or clears them.
 
 Cleanup needs one more delegated scope, requested only when the owner chooses **Enable cleanup**
 for an account in Accounts: Outlook `Mail.ReadWrite`, Gmail `gmail.modify` (also restricted).
@@ -233,7 +235,7 @@ settings if the user wants to revoke access there too.
 Delegated scopes aren't fixed in the provider configuration. Each component that uses a connection
 declares what it needs with `AddConnectedAccountScopes` when it is registered: Inbox sync requires
 `Mail.Read` / `gmail.readonly`, calendar sync and calendar changes add optional `Calendars.Read` and
-`Calendars.ReadWrite`, and cleanup adds `Mail.ReadWrite` / `gmail.modify` for its explicit enable flow.
+`Calendars.ReadWrite` (Outlook) and `calendar.readonly` (Google), and cleanup adds `Mail.ReadWrite` / `gmail.modify` for its explicit enable flow.
 `ConnectedAccountScopes` combines them, so connecting an account requests every registered feature's
 scopes in one consent and a single connection enables mail and calendar. Required scopes must be
 granted; optional ones are not. Each connection records what its latest grant allows
@@ -242,7 +244,7 @@ without a capability's scopes (for example, a consent where the user unchecked c
 connection made before a component requested them) still connects mail, and Accounts shows
 **Reconnect to enable calendar** for it. Some consent prompts, such as Microsoft Entra's, can't be
 partly declined: declining returns no grant at all. For owners who can't grant calendar access,
-Accounts also offers **Connect Outlook (mail only)** and, on a connection without calendar,
+Accounts also offers **Connect Outlook (mail only)** / **Connect Gmail (mail only)** and, on a connection without calendar,
 **Reconnect mail only**. These request only the sign-in and required scopes and never enable calendar.
 When the upgrade adds capabilities, existing connections keep calendar only if their calendars had
 refreshed successfully (Outlook connections with a recorded calendar refresh); every other connection
@@ -252,7 +254,8 @@ first `SyncCalendar` job per grant revision for each connection with calendar ac
 refreshed its calendars, so a reconnect that newly grants calendar gets its own first refresh. The queue
 rechecks the revision and refresh state under the owner lock, and a calendar refresh for a connection
 that already has one queued or running returns that job instead of adding another. After the first
-refresh, Today keeps the agenda fresh. Only Outlook connections currently have calendar access.
+refresh, Today keeps the agenda fresh. Outlook and Gmail connections both get calendar access; only
+Outlook calendars can be changed from the Calendar pane.
 Reconnecting also expires that connection's unconfirmed and confirmed cleanup plans and drops a
 queued apply.
 
@@ -265,7 +268,8 @@ not delegated tokens, service instances, or circuit state. `SyncInbox` reads con
 read-only (see [Inbox sync](#inbox-sync)). `SyncCalendar` reads the calendar views of a connection with
 calendar access, writes the
 calendar window to the [shared cache](#shared-cache) and records the refresh time; events are never
-stored in PostgreSQL. Gmail does not have a calendar job. Calendar inclusion
+stored in PostgreSQL. Outlook and Google Calendar are read through the same contract: every calendar the
+account lists, expanded instances within the window, in UTC, with GET requests only. Calendar inclusion
 preferences and Inbox handled markers are local, owner-scoped state. `BuildCleanupPreview` and
 `ApplyCleanupPlan` are separate jobs; only a confirmed apply writes to a provider (see
 [Inbox cleanup](#inbox-cleanup)). `AgenticCleanupTurn` runs one cleanup chat turn whose only output is such a
