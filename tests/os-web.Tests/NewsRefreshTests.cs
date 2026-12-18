@@ -67,7 +67,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var logger = new RecordingWorkerLogger();
         await using var services = JobServices(factory, fetcher).AddSingleton<ILogger<JobWorker>>(logger).BuildServiceProvider();
         var settings = services.GetRequiredService<NewsCredentialStore>();
-        var subscriptions = new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory));
+        var subscriptions = new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System);
         Assert.True(await settings.SaveAsync(owner, null, new Uri(feedOrigin + "/feed"), NewsCredentialUse.Feed,
             feedOrigin, new(NewsCredentialScheme.Bearer, null, feedToken), default));
         var subscription = Assert.Single(await subscriptions.ListAsync(owner)).Id;
@@ -194,7 +194,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.Null(await db.NewsEntries.Where(entry => entry.Key == $"old-{NewsRefreshJobHandler.RetainedArticlesPerOwner - 1}")
                 .Select(entry => entry.ArticleText).SingleAsync());
             Assert.Equal("Previously fetched text", await otherDb.NewsEntries.Select(entry => entry.ArticleText).SingleAsync());
-            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts), fetcher).ReadDigestAsync(owner, default);
+            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher).ReadDigestAsync(owner, default);
             Assert.Equal("Full article", digest[0].StatusLabel);
             Assert.Equal("Feed teaser", digest[0].Excerpt);
         }
@@ -397,7 +397,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         try
         {
             await WaitAsync(orchestrator, owner, initial.Id, item => item.Status == WorkItemStatus.Completed);
-            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory)), fetcher);
+            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System), fetcher);
             var savedAt = Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc;
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
@@ -510,7 +510,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddSingleton<NewsFetchCancellation>();
         services.AddSingleton(fetcher);
         services.AddSingleton<IArticleReader, ArticleReader>();
-        services.AddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
+        NewsRefreshJobHandler.AddServices(services);
         services.AddSingleton<JobWorker>();
         services.Configure<JobRunnerOptions>(options =>
         {

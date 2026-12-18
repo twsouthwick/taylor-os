@@ -84,22 +84,13 @@ internal sealed class PlaywrightBrowserHost(BrowserUpstream upstream, IOptions<N
                 return;
             }
             var headers = (await request.HeadersArrayAsync()).Select(header => new BrowserHeader(header.Name, header.Value)).ToList();
-            UpstreamResponse response;
-            if (request.IsNavigationRequest)
-            {
-                response = await upstream.SendAsync(target!, request.Method, headers, body, CancellationToken.None);
-                if (BrowserUpstream.IsRedirect(response, target!, out var location))
-                {
-                    response = BrowserUpstream.AsNavigationRedirect(response, location!);
-                }
-            }
-            else
-            {
-                response = await upstream.SendFollowingAsync(target!, request.Method, headers, body, (next, method) =>
+            await upstream.ForwardAsync(target!, request.Method, headers, body, request.IsNavigationRequest, (next, method) =>
                     policy.Check(next.AbsoluteUri, method, topLevelNavigation: false, 0, out var allowed) == BrowserRequestDecision.Allowed
-                        ? allowed : null, CancellationToken.None);
-            }
-            await route.FulfillAsync(new RouteFulfillOptions { Status = response.Status, Headers = response.Headers, BodyBytes = response.Body });
+                        ? allowed : null,
+                response => route.FulfillAsync(new RouteFulfillOptions
+                {
+                    Status = response.Status, Headers = response.Headers, BodyBytes = response.Body
+                }), CancellationToken.None);
         }
         catch (BrowserRequestBlockedException ex)
         {

@@ -15,6 +15,8 @@ internal sealed class NewsBrowserWorkerOptions
     public string? Channel { get; set; }
     public int MaxWindows { get; set; } = 4;
     public TimeSpan WindowLifetime { get; set; } = TimeSpan.FromMinutes(15);
+    /// <summary>Routed requests in progress across all windows, each buffering up to 16 MiB until the browser has it.</summary>
+    public int MaxConcurrentRequests { get; set; } = BrowserUpstream.DefaultMaxConcurrentRequests;
 }
 
 internal interface IBrowserWindow : IAsyncDisposable
@@ -37,18 +39,30 @@ internal sealed class SignInWindows(IBrowserHost host, IOptions<NewsBrowserWorke
     ILogger<SignInWindows> logger) : IAsyncDisposable
 {
     private readonly ConcurrentDictionary<string, Window> _windows = new(StringComparer.Ordinal);
+    private int _reserved;
 
     internal int Count => _windows.Count;
 
     internal async Task<string?> StartAsync(NewsBrowserSignInRequest request, CancellationToken ct)
     {
-        if (_windows.Count >= options.Value.MaxWindows)
+        // Reserve a slot before opening, so concurrent starts can't all see space. The window holds it until disposed.
+        if (Interlocked.Increment(ref _reserved) > options.Value.MaxWindows)
         {
+            Interlocked.Decrement(ref _reserved);
             return null;
         }
+        IBrowserWindow browserWindow;
+        try
+        {
+            browserWindow = await host.OpenAsync(request, ct);
+        }
+        catch
+        {
+            Interlocked.Decrement(ref _reserved);
+            throw;
+        }
         var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        var browserWindow = await host.OpenAsync(request, ct);
-        var window = new Window(browserWindow, request.CookieHost);
+        var window = new Window(browserWindow, request.CookieHost, () => Interlocked.Decrement(ref _reserved));
         _windows[id] = window;
         window.Expiry = time.CreateTimer(_ => _ = CloseAsync(id, "expired"), null, options.Value.WindowLifetime, Timeout.InfiniteTimeSpan);
         browserWindow.Closed += () => _ = CloseAsync(id, "closed");
@@ -98,14 +112,20 @@ internal sealed class SignInWindows(IBrowserHost host, IOptions<NewsBrowserWorke
         }
     }
 
-    private sealed class Window(IBrowserWindow browser, string cookieHost) : IAsyncDisposable
+    private sealed class Window(IBrowserWindow browser, string cookieHost, Action release) : IAsyncDisposable
     {
+        private int _disposed;
+
         internal IBrowserWindow Browser => browser;
         internal string CookieHost => cookieHost;
         internal ITimer? Expiry { get; set; }
 
         public async ValueTask DisposeAsync()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
             Expiry?.Dispose();
             try
             {
@@ -114,6 +134,10 @@ internal sealed class SignInWindows(IBrowserHost host, IOptions<NewsBrowserWorke
             catch (Exception)
             {
                 // The window may already be gone.
+            }
+            finally
+            {
+                release();
             }
         }
     }

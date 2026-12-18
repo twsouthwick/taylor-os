@@ -60,20 +60,28 @@ Or use an installed browser with `NewsBrowser:Channel` set to `msedge` or `chrom
   only `TayOs.Core` (a build check enforces this). It accepts requests only with the shared key.
 - **Isolated window.** Each attempt is a fresh browser context with no profile, no permissions,
   downloads disabled, service workers blocked and WebSockets closed. It closes when you finish or
-  cancel, after 15 minutes, or when you close it. At most four windows are open at once.
+  cancel, after 15 minutes, or when you close it. At most four windows are open at once, and at most
+  eight requests across all windows are in progress at once (`NewsBrowser:MaxConcurrentRequests`).
 - **One outbound policy.** Every request the window makes is checked by `BrowserRequestPolicy` and
   sent by the worker itself through the same public-destination rules as the News fetcher: HTTPS
   only, public addresses only (checked when connecting), no proxy, bounded size, time and count.
   Top-level pages may only load the configured sign-in origins. Attachments are refused. Redirects
-  are checked hop by hop. The browser's own network stack points at an unreachable proxy, so
-  anything that escapes routing fails.
+  are checked hop by hop. A page redirect is sent back to the browser as a new navigation; after a
+  307 or 308 the window submits the same form fields to the new address, so the method and body are
+  kept (file uploads aren't). Other requests follow redirects in the worker, which sends cookies only
+  to the original origin and updates them from each hop's Set-Cookie. The browser's own network
+  stack points at an unreachable proxy, so anything that escapes routing fails.
 - **Encrypted per owner and publisher.** When you choose **Finish sign-in**, only cookies valid for
   the publisher's host are kept and saved in PostgreSQL, protected with Data Protection under a
   purpose bound to your owner id, the publisher id and its origin.
 - **Fail closed.** Articles are read with the session only on the publisher's exact origin, through
   the hardened `PublicHttpFetcher`. If the publisher asks for sign-in again, Taylor OS stops using
-  the session, deletes it, marks its articles **Reconnect** and keeps the excerpts. Signing out
-  deletes the session the same way.
+  the session, deletes it, marks its articles **Reconnect** and keeps the excerpts, in the same
+  transaction that saves the refresh. When every saved cookie has expired, AI summaries use excerpts
+  at once and the next refresh deletes the session, even if no article needs it. Signing out deletes
+  the session the same way, and an article read before you signed out or in again is discarded
+  rather than saved over that change. If a feed has its own article credentials for the publisher's
+  origin, those are used instead, and its articles reconnect those credentials.
 - **AI summaries.** Article text read with a publisher session is excluded from remote AI summaries
   until you choose **Allow full article text for AI summaries** for that publisher. Signing in again,
   expiry and sign-out reset that choice.

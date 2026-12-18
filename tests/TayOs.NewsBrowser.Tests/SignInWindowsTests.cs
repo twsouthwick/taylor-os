@@ -53,6 +53,28 @@ public sealed class SignInWindowsTests
     }
 
     [Fact]
+    public async Task ConcurrentStartsReserveCapacityBeforeOpeningAndReleaseItOnFailureOrClose()
+    {
+        var test = new Harness(maxWindows: 2);
+        var opening = new TaskCompletionSource();
+        test.Host.Opening = () => opening.Task;
+
+        var starts = Enumerable.Range(0, 3).Select(_ => test.Windows.StartAsync(Request, default)).ToArray();
+        // Both slots are reserved while their windows are still opening, so the third start is refused at once.
+        Assert.Null(await starts[2]);
+        opening.SetResult();
+        var ids = await Task.WhenAll(starts[..2]);
+        Assert.All(ids, Assert.NotNull);
+
+        test.Host.Opening = () => Task.FromException(new InvalidOperationException("synthetic launch failure"));
+        Assert.True(await test.Windows.CloseAsync(ids[0]!));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Windows.StartAsync(Request, default));
+        test.Host.Opening = null;
+        Assert.NotNull(await test.Windows.StartAsync(Request, default));
+        Assert.Null(await test.Windows.StartAsync(Request, default));
+    }
+
+    [Fact]
     public async Task ClosingTheWindowEndsTheAttempt()
     {
         var test = new Harness();
@@ -77,12 +99,21 @@ public sealed class SignInWindowsTests
     {
         public List<FakeWindow> Opened { get; } = [];
         public NewsPublisherCookie[] Cookies { get; set; } = [];
+        /// <summary>Runs before each window opens, so a test can hold opens in flight or make them fail.</summary>
+        public Func<Task>? Opening { get; set; }
 
-        public Task<IBrowserWindow> OpenAsync(NewsBrowserSignInRequest request, CancellationToken ct)
+        public async Task<IBrowserWindow> OpenAsync(NewsBrowserSignInRequest request, CancellationToken ct)
         {
+            if (Opening is { } opening)
+            {
+                await opening();
+            }
             var window = new FakeWindow(Cookies);
-            Opened.Add(window);
-            return Task.FromResult<IBrowserWindow>(window);
+            lock (Opened)
+            {
+                Opened.Add(window);
+            }
+            return window;
         }
     }
 

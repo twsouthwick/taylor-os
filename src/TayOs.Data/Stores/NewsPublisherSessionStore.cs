@@ -15,7 +15,8 @@ internal interface INewsPublisherSessions
 {
     Task<NewsPublisherFetchSession?> ReadForFetchAsync(Guid owner, string publisherId, string origin, CancellationToken ct);
     Task<bool> IsCurrentAsync(Guid owner, string publisherId, Guid revision, CancellationToken ct);
-    Task<bool> ExpireAsync(Guid owner, string publisherId, Guid revision, CancellationToken ct);
+    /// <summary>Expires the owner's sessions whose saved cookies have all expired, whether or not any article needs them.</summary>
+    Task<int> ExpireDueAsync(Guid owner, CancellationToken ct);
 }
 
 internal interface INewsPublisherSessionSettings
@@ -36,9 +37,14 @@ internal sealed class NewsPublisherSessionStore(OwnerScopedDbContextFactory cont
         PersistenceAccessException.TranslateAsync(async () =>
         {
             await using var db = await contexts.CreateDbContextAsync(owner, ct);
-            return await db.NewsPublisherSessions.AsNoTracking().OrderBy(row => row.PublisherId)
-                .Select(row => new NewsPublisherSessionView(row.PublisherId, row.Origin, row.Status, row.AllowRemoteArticleText))
+            var now = time.GetUtcNow();
+            var rows = await db.NewsPublisherSessions.AsNoTracking().OrderBy(row => row.PublisherId)
+                .Select(row => new { row.PublisherId, row.Origin, row.Status, row.AllowRemoteArticleText, row.ExpiresAtUtc })
                 .ToListAsync(ct);
+            // A session whose cookies have all expired is reported as needing sign-in before the next refresh expires it.
+            return rows.Select(row => row.Status == NewsCredentialStatus.Connected && row.ExpiresAtUtc <= now
+                ? new NewsPublisherSessionView(row.PublisherId, row.Origin, NewsCredentialStatus.SignInRequired, false)
+                : new NewsPublisherSessionView(row.PublisherId, row.Origin, row.Status, row.AllowRemoteArticleText)).ToList();
         });
 
     public Task<bool> SaveAsync(Guid owner, string publisherId, string origin, IReadOnlyList<NewsPublisherCookie> cookies,
@@ -61,9 +67,11 @@ internal sealed class NewsPublisherSessionStore(OwnerScopedDbContextFactory cont
         session.Revision = Guid.NewGuid();
         session.ExpiresAtUtc = cookies.All(cookie => cookie.ExpiresAtUtc is not null) ? cookies.Max(cookie => cookie.ExpiresAtUtc) : null;
         session.AllowRemoteArticleText = false;
-        // Recheck this publisher's articles on the next refresh, including ones that previously needed sign-in.
+        // Recheck this publisher's articles on the next refresh, including ones that previously needed sign-in or were
+        // read without the session and kept only their excerpt.
         await db.NewsEntries.Where(row => row.ArticlePublisherId == publisherId
-            || (row.ArticleStatus == ArticleAvailability.SignInRequired && row.Url!.StartsWith(origin + "/"))).ExecuteUpdateAsync(setters => setters
+            || ((row.ArticleStatus == ArticleAvailability.SignInRequired || row.ArticleStatus == ArticleAvailability.FeedExcerptOnly)
+                && row.Url!.StartsWith(origin + "/"))).ExecuteUpdateAsync(setters => setters
             .SetProperty(row => row.ArticleStatus, (ArticleAvailability?)null)
             .SetProperty(row => row.ArticleReason, (string?)null)
             .SetProperty(row => row.ArticleText, (string?)null)
@@ -130,27 +138,51 @@ internal sealed class NewsPublisherSessionStore(OwnerScopedDbContextFactory cont
     public async Task<bool> IsCurrentAsync(Guid owner, string publisherId, Guid revision, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        var now = time.GetUtcNow();
         return await db.NewsPublisherSessions.AnyAsync(row => row.PublisherId == publisherId && row.Revision == revision
-            && row.Status == NewsCredentialStatus.Connected && row.ProtectedState != null, ct);
+            && row.Status == NewsCredentialStatus.Connected && row.ProtectedState != null
+            && (row.ExpiresAtUtc == null || row.ExpiresAtUtc > now), ct);
     }
 
-    /// <summary>Marks the session that was used for a fetch as expired, unless the owner has since signed in again.</summary>
-    public Task<bool> ExpireAsync(Guid owner, string publisherId, Guid revision, CancellationToken ct) =>
-        ChangeAsync(owner, async db =>
+    /// <summary>
+    /// Marks the session that was used for a fetch as expired, unless the owner has since signed in again. Call it in the
+    /// caller's transaction, under the owner lock.
+    /// </summary>
+    internal static async Task<bool> ExpireAsync(TayOsDbContext db, string publisherId, Guid revision, string reason,
+        CancellationToken ct)
+    {
+        var expired = await db.NewsPublisherSessions
+            .Where(row => row.PublisherId == publisherId && row.Revision == revision && row.Status == NewsCredentialStatus.Connected)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(row => row.Status, NewsCredentialStatus.SignInRequired)
+                .SetProperty(row => row.ProtectedState, (byte[]?)null)
+                .SetProperty(row => row.AllowRemoteArticleText, false), ct);
+        if (expired == 0)
         {
-            var expired = await db.NewsPublisherSessions
-                .Where(row => row.PublisherId == publisherId && row.Revision == revision && row.Status == NewsCredentialStatus.Connected)
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(row => row.Status, NewsCredentialStatus.SignInRequired)
-                    .SetProperty(row => row.ProtectedState, (byte[]?)null)
-                    .SetProperty(row => row.AllowRemoteArticleText, false), ct);
-            if (expired == 0)
+            return false;
+        }
+        await RequireSignInAsync(db, publisherId, reason, ct);
+        return true;
+    }
+
+    public async Task<int> ExpireDueAsync(Guid owner, CancellationToken ct)
+    {
+        var count = 0;
+        await ChangeAsync(owner, async db =>
+        {
+            count = 0;
+            var now = time.GetUtcNow();
+            var due = await db.NewsPublisherSessions
+                .Where(row => row.Status == NewsCredentialStatus.Connected && row.ExpiresAtUtc <= now)
+                .Select(row => new { row.PublisherId, row.Revision }).ToListAsync(ct);
+            foreach (var session in due)
             {
-                return false;
+                count += await ExpireAsync(db, session.PublisherId, session.Revision, SignInReason, ct) ? 1 : 0;
             }
-            await RequireSignInAsync(db, publisherId, SignInReason, ct);
-            return true;
+            return count > 0;
         }, ct);
+        return count;
+    }
 
     private static Task<int> RequireSignInAsync(TayOsDbContext db, string publisherId, string reason, CancellationToken ct) =>
         db.NewsEntries.Where(row => row.ArticlePublisherId == publisherId).ExecuteUpdateAsync(setters => setters

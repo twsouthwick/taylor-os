@@ -28,7 +28,7 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var contexts = new OwnerScopedDbContextFactory(factory);
         var credentials = new NewsCredentialStore(contexts, new EphemeralDataProtectionProvider());
-        var subscriptions = new NewsSubscriptionStore(contexts);
+        var subscriptions = new NewsSubscriptionStore(contexts, TimeProvider.System);
 
         var uri = new Uri("https://feeds.example.test/fixture.xml");
         Assert.Equal(1, await subscriptions.InsertAsync(alice, [(new(uri.AbsoluteUri, new("Fixture", null)), null)], default));

@@ -106,10 +106,6 @@
                                 <span>@publisher.Name offers an authorized API. Use its token as article credentials for @publisher.Origin instead of signing in.</span>
                                 <a href="@publisher.AuthorizedApiUrl" rel="noreferrer" target="_blank">About the API</a>
                             }
-                            else if (!publisher.SignInAvailable)
-                            {
-                                <span>Sign-in is unavailable because the browser worker isn't running.</span>
-                            }
                             else if (publisher.SignInPending)
                             {
                                 <span role="status">Finish signing in to @publisher.Name in the browser window, then choose Finish sign-in.</span>
@@ -121,8 +117,16 @@
                             else
                             {
                                 <span>@PublisherStatus(publisher)</span>
+                                @if (!publisher.SignInAvailable)
+                                {
+                                    <span>Sign-in is unavailable because the browser worker isn't running.</span>
+                                }
                                 <div class="mailbox-actions">
-                                    <button type="button" disabled="@_busy" @onclick="() => StartPublisherAsync(publisher)">@SignInLabel(publisher)</button>
+                                    @* Only signing in needs the browser worker; a saved session can always be revoked. *@
+                                    @if (publisher.SignInAvailable)
+                                    {
+                                        <button type="button" disabled="@_busy" @onclick="() => StartPublisherAsync(publisher)">@SignInLabel(publisher)</button>
+                                    }
                                     @if (publisher.Status is NewsCredentialStatus.Connected or NewsCredentialStatus.SignInRequired)
                                     {
                                         <button type="button" disabled="@_busy" @onclick="() => SignOutPublisherAsync(publisher)">Sign out of @publisher.Name</button>
@@ -384,10 +388,17 @@
     private NewsCredentialView? FindCredential(Guid subscription, NewsCredentialUse use) =>
         _credentials.FirstOrDefault(access => access.SubscriptionId == subscription && access.Use == use);
 
-    private NewsPublisherView? PublisherFor(NewsDigestEntry entry) =>
-        _publishers.FirstOrDefault(publisher => publisher.AuthorizedApiUrl is null
-            && (publisher.Id == entry.ArticlePublisherId
-                || (entry.Url is not null && entry.Url.StartsWith(publisher.Origin + "/", StringComparison.Ordinal))));
+    /// <summary>
+    /// The publisher whose browser sign-in would restore this entry. Refresh reads an article with the feed's article
+    /// credentials when they cover its origin, so those entries reconnect their credentials instead.
+    /// </summary>
+    private NewsPublisherView? PublisherFor(NewsDigestEntry entry) => entry.ArticlePublisherId is { } publisherId
+        ? _publishers.FirstOrDefault(publisher => publisher.AuthorizedApiUrl is null && publisher.Id == publisherId)
+        : entry.ArticleCredentialOrigin is null && entry.Url is not null
+            ? _publishers.FirstOrDefault(publisher => publisher.AuthorizedApiUrl is null
+                && entry.Url.StartsWith(publisher.Origin + "/", StringComparison.Ordinal)
+                && FindCredential(entry.SubscriptionId, NewsCredentialUse.Article)?.Origin != publisher.Origin)
+            : null;
 
     private static string PublisherStatus(NewsPublisherView publisher) => publisher.Status switch
     {

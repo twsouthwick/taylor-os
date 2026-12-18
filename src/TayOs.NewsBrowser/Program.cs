@@ -22,10 +22,12 @@ namespace TayOs.NewsBrowser
         {
             services.TryAddSingleton(TimeProvider.System);
             services.AddOptions<NewsBrowserWorkerOptions>().BindConfiguration("NewsBrowser")
-                .Validate(options => options.MaxWindows > 0 && options.WindowLifetime > TimeSpan.Zero,
-                    "NewsBrowser requires a positive window limit and lifetime.");
+                .Validate(options => options.MaxWindows > 0 && options.WindowLifetime > TimeSpan.Zero
+                    && options.MaxConcurrentRequests > 0,
+                    "NewsBrowser requires a positive window limit, lifetime and request limit.");
             services.TryAddSingleton(services => new BrowserUpstream(new HttpMessageInvoker(BrowserUpstream.CreateHandler()),
-                services.GetRequiredService<TimeProvider>()));
+                services.GetRequiredService<TimeProvider>(),
+                services.GetRequiredService<IOptions<NewsBrowserWorkerOptions>>().Value.MaxConcurrentRequests));
             services.TryAddSingleton<IBrowserHost, PlaywrightBrowserHost>();
             services.TryAddSingleton<SignInWindows>();
             return services;

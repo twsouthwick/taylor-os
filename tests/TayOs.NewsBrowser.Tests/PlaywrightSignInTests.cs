@@ -38,11 +38,13 @@ public sealed class PlaywrightSignInTests
         }
         var cookies = await windows.FinishAsync(id!, timeout.Token);
 
-        Assert.Equal("private=blocked&download=blocked&socket=closed", report);
-        var cookie = Assert.Single(cookies!);
+        Assert.Equal("private=blocked&download=blocked&socket=closed&chain=ok", report);
+        var cookie = Assert.Single(cookies!, cookie => cookie.Name == "session");
         Assert.Equal(("session", "synthetic-session-value", "/"), (cookie.Name, cookie.Value, cookie.Path));
         Assert.True(cookie.Secure && cookie.HttpOnly);
-        Assert.Contains("POST publisher.example.test/session user=fixture", publisher.Seen);
+        // The sign-in form went through a 307, which kept its method and body and the cookie it set.
+        Assert.Contains("POST publisher.example.test/login user=fixture", publisher.Seen);
+        Assert.Contains("POST publisher.example.test/session user=fixture challenge", publisher.Seen);
         Assert.Contains("GET publisher.example.test/home", publisher.Seen);
         Assert.Contains("GET cdn.example.test/app.css", publisher.Seen);
         Assert.Contains("GET publisher.example.test/download", publisher.Seen);
@@ -69,15 +71,32 @@ public sealed class PlaywrightSignInTests
         {
             var url = request.RequestUri!;
             var body = request.Content is null ? "" : " " + await request.Content.ReadAsStringAsync(ct);
-            Seen.Enqueue($"{request.Method} {url.Host}{url.AbsolutePath}{body}");
+            var cookie = request.Headers.TryGetValues("Cookie", out var values) ? string.Join("; ", values) : "";
+            var challenged = cookie.Contains("challenge=synthetic-challenge", StringComparison.Ordinal);
+            Seen.Enqueue($"{request.Method} {url.Host}{url.AbsolutePath}{body}{(challenged && url.AbsolutePath == "/session" ? " challenge" : "")}");
             switch (url.AbsolutePath)
             {
                 case "/sign-in":
                     return Html("""
                         <link rel="stylesheet" href="https://cdn.example.test/app.css">
-                        <form method="post" action="/session"><input name="user" value="fixture"></form>
+                        <form method="post" action="/login"><input name="user" value="fixture"></form>
                         <script>document.forms[0].submit();</script>
                         """);
+                case "/login":
+                    var verify = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect) { Content = new StringContent("") };
+                    verify.Headers.Location = new Uri("/session", UriKind.Relative);
+                    verify.Headers.Add("Set-Cookie", "challenge=synthetic-challenge; Path=/; Secure; HttpOnly; SameSite=Lax");
+                    return verify;
+                case "/session" when !challenged:
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden);
+                case "/api/start":
+                    var step = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect) { Content = new StringContent("") };
+                    step.Headers.Location = new Uri("/api/step", UriKind.Relative);
+                    step.Headers.Add("Set-Cookie", "step=synthetic-step; Path=/api; Secure");
+                    return step;
+                case "/api/step":
+                    var ok = request.Method == HttpMethod.Post && body == " x" && cookie.Contains("step=synthetic-step", StringComparison.Ordinal);
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ok ? "ok" : "bad") };
                 case "/session":
                     var redirect = new HttpResponseMessage(HttpStatusCode.Found) { Content = new StringContent("") };
                     redirect.Headers.Location = new Uri("/home", UriKind.Relative);
@@ -98,7 +117,8 @@ public sealed class PlaywrightSignInTests
                           const privateAddress = await result(fetch("https://127.0.0.1/private", { mode: "no-cors" }));
                           const download = await result(fetch("/download"));
                           const ws = await socket();
-                          await fetch(`/report?private=${privateAddress}&download=${download}&socket=${ws}`);
+                          const chain = await fetch("/api/start", { method: "POST", body: "x" }).then(r => r.text(), () => "failed");
+                          await fetch(`/report?private=${privateAddress}&download=${download}&socket=${ws}&chain=${chain}`);
                           location.href = "https://elsewhere.example.test/";
                         })();
                         </script>
