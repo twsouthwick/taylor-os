@@ -1,0 +1,21 @@
+<TodayCard Title="Running" HeadingId="today-jobs-heading" Class="today-jobs" Count="@Active.Count">
+    @if (Active.Count == 0)
+    {
+        <p class="today-card__empty">No active jobs.</p>
+    }
+    else
+    {
+        <ul class="today-jobs__list">
+            @foreach (var item in Active)
+            {
+                <li @key="item.Id">@item.Title — @item.StatusLabel: @item.Message</li>
+            }
+        </ul>
+    }
+</TodayCard>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<WorkItemProgress> Jobs { get; set; } = [];
+
+    private IReadOnlyList<WorkItemProgress> Active => Jobs.Where(item => !item.IsTerminal).ToArray();
+}

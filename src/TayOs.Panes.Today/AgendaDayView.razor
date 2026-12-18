@@ -1,0 +1,45 @@
+<div class="agenda-day" data-date="@Day.Date.ToString("yyyy-MM-dd")">
+    <h4>@(Label is null ? "" : $"{Label}: ")@Day.Date.ToString("D")</h4>
+    @if (Day.Events.Length == 0)
+    {
+        <p class="agenda-day__empty">No saved events.</p>
+    }
+    else
+    {
+        <ul class="agenda-day__events">
+            @foreach (var entry in Day.Events)
+            {
+                <li class="agenda-event" data-declined="@(entry.Response == "declined" ? "true" : null)">
+                    <span class="agenda-event__time">@Time.EventTime(entry, Day.Date)</span>
+                    <span class="agenda-event__title">@entry.Title</span>
+                    @if (entry.Response == "declined")
+                    {
+                        <StatusChip>Declined</StatusChip>
+                    }
+                    @if (Conflicted.Contains(entry))
+                    {
+                        <StatusChip Tone="StatusTone.Warning">Overlap</StatusChip>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    @if (ShowFreeTime && Day.FreeTime.Length > 0)
+    {
+        <p class="agenda-day__free">Free: @string.Join(", ", Day.FreeTime.Select(slot => $"{Time.Format(slot.Start, "t")}–{Time.Format(slot.End, "t")}"))</p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TayOs.Services.AgendaDay Day { get; set; } = default!;
+
+    /// <summary>Optional prefix such as "Today".</summary>
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
+
+    /// <summary>Events that overlap another event.</summary>
+    [Parameter] public IReadOnlySet<CalendarEvent> Conflicted { get; set; } = new HashSet<CalendarEvent>();
+
+    [Parameter] public bool ShowFreeTime { get; set; }
+}

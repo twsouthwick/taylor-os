@@ -1,24 +1,24 @@
-.today-layout,
-.today-sidebar {
-    display: flex;
+.today-dashboard {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr);
     gap: 1rem;
+    align-items: start;
 }
 
-.today-layout {
-    flex-wrap: wrap;
-    align-items: flex-start;
-}
-
-.today-agenda {
-    flex: 2 1 27rem;
-}
-
-.today-sidebar {
-    flex: 1 1 20rem;
+.today-dashboard__side {
+    display: flex;
     flex-direction: column;
+    gap: 1rem;
     min-width: 0;
 }
 
-.calendar-inclusion {
-    display: block;
+.today-zone {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+@media (max-width: 56rem) {
+    .today-dashboard {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }

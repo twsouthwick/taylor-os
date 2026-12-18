@@ -1,8 +1,6 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
 @using Microsoft.JSInterop
-@using TayOs.Models
-@using TayOs.Services
 @inherits PaneComponent
 @implements IAsyncDisposable
 @inject ICalendarPaneSource CalendarStore
@@ -13,231 +11,60 @@
 @inject IJSRuntime JS
 @inject ILogger<TodayTab> Logger
 
-<div class="today-layout">
-    <section class="tab-section today-agenda">
-        <h2>Today</h2>
-        @if (_calendarError is not null)
+<PaneLayout Label="Today" class="today-pane">
+    <CommandBar>
+        <PaneCommandBar Title="Today" Badge="@State.Today?.ToString("ddd, MMM d")" Actions="CommandActions">
+            @if (State.Time.Zone is { } zone)
+            {
+                <span class="today-zone">Time zone: @zone.Id</span>
+            }
+        </PaneCommandBar>
+    </CommandBar>
+    <ChildContent>
+        @foreach (var notice in new[] { State.CalendarError, State.InboxError, State.Notice }.Where(notice => notice is not null))
         {
-            <p role="status">@_calendarError</p>
+            <PaneState Kind="PaneStateKind.Notice" State="notice">@notice</PaneState>
         }
-        @if (_action is not null)
+        @if (_showSources)
         {
-            <p role="status">@_action</p>
+            <TodaySources Accounts="State.Accounts" Inbox="State.Inbox" Jobs="Context.WorkItems" Busy="State.Working" Time="State.Time"
+                          OnRefreshCalendar="RefreshCalendarAsync" OnRefreshInbox="RefreshInboxAsync" OnIncludeChanged="SetIncludedAsync" />
         }
-        @if (_accounts is not null)
+        else
         {
-            <h3>Calendars</h3>
-            @if (_accounts.Length == 0)
-            {
-                <p>Connect an account with calendar access in Accounts to see your agenda.</p>
-            }
-            @foreach (var account in _accounts)
-            {
-                var job = LatestSync(JobKind.SyncCalendar, account.Id);
-                <fieldset @key="account.Id">
-                    <legend>@account.Name</legend>
-                    <p>@(account.SyncedAt is { } synced ? $"Last successful refresh: {Format(synced, "g")}" : "Not yet synced.")</p>
-                    @if (MissingAgendaStatus(account) is { } missing)
-                    {
-                        <p role="status">@missing</p>
-                    }
-                    @if (job is not null)
-                    {
-                        <p>@job.StatusLabel: @job.Message</p>
-                    }
-                    <button type="button" disabled="@(_working || job is { IsTerminal: false })"
-                            @onclick='() => QueueRefreshAsync(JobKind.SyncCalendar, account.Id, $"Refresh calendars: {account.Name}")'>Refresh calendars</button>
-                    @foreach (var calendar in account.Snapshot?.Calendars ?? [])
-                    {
-                        <label class="calendar-inclusion" @key="calendar.Id">
-                            <input type="checkbox" checked="@(!account.Excluded.Contains(calendar.Id))" disabled="@_working"
-                                   @onchange="args => SetIncludedAsync(account.Id, calendar.Id, args.Value is true)" />
-                            Include @calendar.Name
-                        </label>
-                    }
-                </fieldset>
-            }
-            @if (_accounts.Length > 0 && _zone is null)
-            {
-                <p>Waiting for your device's time zone.</p>
-            }
-            else if (_zone is not null && _accounts.Length > 0 && _accounts.All(account => account.Snapshot is null))
-            {
-                <h3>Seven-day agenda</h3>
-                <p>@(_accounts.Select(MissingAgendaStatus).FirstOrDefault(status => status is not null) ?? "Refresh calendars to see your agenda.")</p>
-            }
-            else if (_zone is not null && _accounts.Length > 0)
-            {
-                var agenda = CreateAgenda();
-                <h3>Seven-day agenda</h3>
-                <p>Time zone: @_zone.Id</p>
-                @for (var i = 0; i < agenda.Days.Length; i++)
-                {
-                    var day = agenda.Days[i];
-                    <h4>@(i == 0 ? "Today: " : i == 1 ? "Tomorrow: " : "")@day.Date.ToString("D")</h4>
-                    @if (day.Events.Length == 0)
-                    {
-                        <p>No saved events.</p>
-                    }
-                    else
-                    {
-                        <ul>
-                            @foreach (var entry in day.Events)
-                            {
-                                <li>@EventTime(entry, day.Date) — @entry.Title @(entry.Response == "declined" ? "(declined)" : "")</li>
-                            }
-                        </ul>
-                    }
-                }
-                <h3>Calendar conflicts</h3>
-                @if (agenda.Conflicts.Length == 0)
-                {
-                    <p>No overlaps in saved events.</p>
-                }
-                else
-                {
-                    <ul>
-                        @foreach (var conflict in agenda.Conflicts)
-                        {
-                            <li>@conflict.First.Title overlaps @conflict.Second.Title (@Format(conflict.Second.Start, "g")).</li>
-                        }
-                    </ul>
-                }
-                <h3>Working-hours free time</h3>
-                @if (!agenda.HasCoverage)
-                {
-                    <p>Free time requires a current seven-day snapshot and at least one included calendar.</p>
-                }
-                else if (!agenda.Days.Any(day => day.FreeTime.Length > 0))
-                {
-                    <p>No free time during working hours.</p>
-                }
-                else
-                {
-                    <p>Weekdays, 9:00 AM–5:00 PM. Based on saved timed events.</p>
-                    <ul>
-                        @foreach (var day in agenda.Days.Where(day => day.FreeTime.Length > 0))
-                        {
-                            <li>@day.Date.ToString("ddd, MMM d"): @string.Join(", ", day.FreeTime.Select(slot => $"{Format(slot.Start, "t")}–{Format(slot.End, "t")}"))</li>
-                        }
-                    </ul>
-                }
-            }
+            <div class="today-dashboard">
+                <TodayAgenda Agenda="@(State.AgendaPlaceholder(Context.WorkItems) is null ? State.CreateAgenda() : null)"
+                             Placeholder="@State.AgendaPlaceholder(Context.WorkItems)" Time="State.Time" />
+                <div class="today-dashboard__side">
+                    <TodayNeedsYou Inbox="State.Inbox" Busy="State.Working" Time="State.Time" OnMarkHandled="State.MarkHandledAsync" />
+                    <TodayActiveJobs Jobs="Context.WorkItems" />
+                </div>
+            </div>
         }
-    </section>
-
-    <div class="today-sidebar">
-        <section class="tab-section">
-            <h2>Needs you</h2>
-            @if (_inboxError is not null)
-            {
-                <p role="status">@_inboxError</p>
-            }
-            @if (_inbox is { } inbox)
-            {
-                @if (inbox.Mailboxes.Count == 0)
-                {
-                    <p>Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
-                }
-                else
-                {
-                    @if (inbox.NeedsYou.Messages.Count == 0)
-                    {
-                        <p>No saved Inbox messages are marked as needing your attention.</p>
-                    }
-                    else
-                    {
-                        <ul class="detail-list">
-                            @foreach (var message in inbox.NeedsYou.Messages)
-                            {
-                                <li @key="(message.MailboxAlias, message.MessageId)">
-                                    <div class="detail-card">
-                                        <strong>@(string.IsNullOrEmpty(message.Subject) ? "(No subject)" : message.Subject)</strong>
-                                        <span>@message.Sender · @inbox.Mailboxes.FirstOrDefault(mailbox => mailbox.Alias == message.MailboxAlias)?.DisplayName</span>
-                                        <span>@message.StatusLabel · @Format(message.ReceivedAtUtc, "g")</span>
-                                        <button type="button" disabled="@_working" @onclick="() => MarkHandledAsync(message)">Mark handled</button>
-                                    </div>
-                                </li>
-                            }
-                        </ul>
-                        @if (inbox.NeedsYou.HasMore)
-                        {
-                            <p>Showing @inbox.NeedsYou.Messages.Count of @inbox.NeedsYou.Total. See the rest in Mail.</p>
-                        }
-                    }
-                    <h3>Inbox refresh</h3>
-                    @foreach (var mailbox in inbox.Mailboxes)
-                    {
-                        var active = LatestSync(JobKind.SyncInbox, mailbox.Alias) is { IsTerminal: false };
-                        <fieldset @key="mailbox.Alias">
-                            <legend>@mailbox.DisplayName (@mailbox.ProviderLabel)</legend>
-                            <p>@(mailbox.LastSuccessAtUtc is { } synced ? $"Last successful Inbox refresh: {Format(synced, "g")}" : "Inbox not yet synced.")</p>
-                            @if (mailbox.LastError is { } error)
-                            {
-                                <p>@error @(mailbox.LastSuccessAtUtc is null ? "" : "Showing the last successful sync.")</p>
-                            }
-                            <button type="button" disabled="@(_working || active)"
-                                    @onclick='() => QueueRefreshAsync(JobKind.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}")'>
-                                @(active ? "Refreshing Inbox…" : "Refresh Inbox")
-                            </button>
-                        </fieldset>
-                    }
-                }
-            }
-        </section>
-
-        <section class="tab-section">
-            <h2>Active jobs</h2>
-            @if (Context.WorkItems.All(item => item.IsTerminal))
-            {
-                <p>No active jobs.</p>
-            }
-            else
-            {
-                <ul>
-                    @foreach (var item in Context.WorkItems.Where(item => !item.IsTerminal))
-                    {
-                        <li @key="item.Id">@item.Title — @item.StatusLabel: @item.Message</li>
-                    }
-                </ul>
-            }
-        </section>
-    </div>
-</div>
+    </ChildContent>
+</PaneLayout>
 
 @code {
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
-    private readonly CancellationTokenSource _lifetime = new();
-    private readonly HashSet<string> _autoRefreshed = [];
-    private CalendarAccount[]? _accounts;
-    private PaneInboxToday? _inbox;
-    private TimeZoneInfo? _zone;
-    private string? _calendarError;
-    private string? _inboxError;
-    private string? _action;
-    private bool _working;
-    private int _calendarLoadVersion;
-    private int _inboxLoadVersion;
+    private TodayPaneState State { get; set; } = default!;
+    private bool _showSources;
 
-    protected override async Task OnParametersSetAsync()
-    {
-        var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
-        await Task.WhenAll(LoadCalendarsAsync(owner), LoadInboxAsync(owner));
-    }
+    protected override void OnInitialized() =>
+        State = new TodayPaneState(CalendarStore, Inbox, Orchestrator, Failures, Clock, Logger, AuthenticationStateTask);
+
+    protected override Task OnParametersSetAsync() => State.LoadAsync(Context.WorkItems, JobsChangedAsync);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
         try
         {
-            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", _lifetime.Token, "./_content/TayOs.Panes.Today/today.js");
-            var id = await module.InvokeAsync<string>("getTimeZone", _lifetime.Token);
-            _zone = CalendarAgenda.FindZone(id) ?? TimeZoneInfo.Utc;
-            if (_zone.Id != id && _zone.Equals(TimeZoneInfo.Utc))
-            {
-                _action = "The device time zone was not recognized. Times are shown in UTC.";
-            }
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", State.Lifetime, "./_content/TayOs.Panes.Today/today.js");
+            var id = await module.InvokeAsync<string>("getTimeZone", State.Lifetime);
+            var zone = CalendarAgenda.FindZone(id) ?? TimeZoneInfo.Utc;
+            State.SetZone(zone, zone.Id != id && zone.Equals(TimeZoneInfo.Utc)
+                ? "The device time zone was not recognized. Times are shown in UTC." : null);
             StateHasChanged();
         }
         catch (JSDisconnectedException)
@@ -246,196 +73,27 @@
         catch (JSException ex)
         {
             Logger.LogWarning(ex, "Could not read the device time zone.");
-            _zone = TimeZoneInfo.Utc;
-            _action = "The device time zone was unavailable. Times are shown in UTC.";
+            State.SetZone(TimeZoneInfo.Utc, "The device time zone was unavailable. Times are shown in UTC.");
             StateHasChanged();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (State.Lifetime.IsCancellationRequested)
         {
         }
     }
 
-    private async Task LoadCalendarsAsync(Guid owner)
-    {
-        var version = ++_calendarLoadVersion;
-        try
-        {
-            var accounts = await CalendarStore.ReadAsync(owner, _lifetime.Token);
-            if (version == _calendarLoadVersion)
-            {
-                _accounts = accounts;
-                _calendarError = null;
-                await QueueDueRefreshesAsync(owner, accounts);
-            }
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (Failures.IsTransient(ex))
-        {
-            Logger.LogWarning(ex, "Could not load saved calendars.");
-            if (version == _calendarLoadVersion)
-            {
-                _calendarError = "Calendar data is temporarily unavailable. Previously loaded data, if any, is shown.";
-            }
-        }
-    }
+    private Task JobsChangedAsync() => Context.JobsChanged.InvokeAsync();
 
-    private async Task LoadInboxAsync(Guid owner)
-    {
-        var version = ++_inboxLoadVersion;
-        try
-        {
-            var inbox = await Inbox.GetTodayAsync(owner, _lifetime.Token);
-            if (version == _inboxLoadVersion)
-            {
-                _inbox = inbox;
-                _inboxError = null;
-            }
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (Failures.IsTransient(ex))
-        {
-            Logger.LogWarning(ex, "Could not load saved Inbox data for Today.");
-            if (version == _inboxLoadVersion)
-            {
-                _inboxError = "Inbox data is temporarily unavailable. Previously loaded mail, if any, is shown.";
-            }
-        }
-    }
+    private Task RefreshCalendarAsync(CalendarAccount account) =>
+        State.QueueRefreshAsync(JobKind.SyncCalendar, account.Id, $"Refresh calendars: {account.Name}", JobsChangedAsync);
 
-    private CalendarAgenda CreateAgenda() =>
-        CalendarAgenda.Create(_accounts!.Select(account => account.Included), Clock.GetUtcNow(), _zone!);
+    private Task RefreshInboxAsync(PaneInboxMailbox mailbox) =>
+        State.QueueRefreshAsync(JobKind.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}", JobsChangedAsync);
 
-    // The agenda lives only in the shared cache. After a miss (expired, evicted or Redis restarted) or once it is
-    // due, queue a background refresh with the source's refresh key. The key is shared across tabs and changes
-    // each refresh interval, so each tab queues at most once per interval and the queue coalesces the rest.
-    // Accounts that were never synced, or whose last refresh needs a reconnect, are skipped.
-    private async Task QueueDueRefreshesAsync(Guid owner, CalendarAccount[] accounts)
-    {
-        var queued = false;
-        foreach (var account in accounts)
-        {
-            if (account.RefreshKey is not { } key
-                || LatestSync(JobKind.SyncCalendar, account.Id) is { IsTerminal: false } or { Status: WorkItemStatus.Reconnect }
-                || !_autoRefreshed.Add(key))
-            {
-                continue;
-            }
-            try
-            {
-                await Orchestrator.QueueAsync(owner, new TabWorkRequest(key, "Today",
-                    $"Refresh calendars: {account.Name}", Kind: JobKind.SyncCalendar, ConnectionAlias: account.Id), _lifetime.Token);
-                queued = true;
-            }
-            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
-            {
-                _autoRefreshed.Remove(key);
-                Logger.LogWarning(ex, "Could not queue a background calendar refresh.");
-            }
-        }
-        if (queued)
-        {
-            await Context.JobsChanged.InvokeAsync();
-        }
-    }
+    private Task SetIncludedAsync((string Account, string Calendar, bool Included) change) =>
+        State.SetIncludedAsync(change.Account, change.Calendar, change.Included);
 
-    private string? MissingAgendaStatus(CalendarAccount account) =>
-        account.Snapshot is not null || account.SyncedAt is null ? null
-            : LatestSync(JobKind.SyncCalendar, account.Id) switch
-            {
-                { Status: WorkItemStatus.Reconnect } => "Reconnect this account in Accounts to see its agenda.",
-                { IsTerminal: true, Status: not WorkItemStatus.Completed } => "The agenda couldn't be refreshed. Refresh calendars to try again.",
-                _ => "Refreshing…",
-            };
+    private RenderFragment CommandActions => @<button type="button" class="today-sources-toggle" aria-pressed="@(_showSources ? "true" : "false")"
+                                                      @onclick="() => _showSources = !_showSources">@(_showSources ? "Back to Today" : "Sources")</button>;
 
-    private string Format(DateTimeOffset instant, string format) =>
-        _zone is null ? $"{instant.UtcDateTime.ToString(format)} UTC" : TimeZoneInfo.ConvertTime(instant, _zone).ToString(format);
-
-    private string EventTime(CalendarEvent entry, DateOnly date)
-    {
-        if (entry.AllDayStart is not null) return "All day";
-        var start = TimeZoneInfo.ConvertTime(entry.Start, _zone!);
-        var end = TimeZoneInfo.ConvertTime(entry.End, _zone!);
-        return $"{(DateOnly.FromDateTime(start.DateTime) == date ? start.ToString("t") : start.ToString("g"))}–"
-            + (DateOnly.FromDateTime(end.DateTime) == date ? end.ToString("t") : end.ToString("g"));
-    }
-
-    private WorkItemProgress? LatestSync(JobKind kind, string account) => Context.WorkItems
-        .Where(item => item.Kind == kind && item.ConnectionAlias == account)
-        .OrderBy(item => item.IsTerminal).ThenByDescending(item => item.UpdatedAt).FirstOrDefault();
-
-    private Task QueueRefreshAsync(JobKind kind, string account, string title) => RunAsync(async (owner, ct) =>
-    {
-        var job = await Orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
-            title, Kind: kind, ConnectionAlias: account), ct);
-        await Context.JobsChanged.InvokeAsync();
-        return $"{job.Title}: {job.StatusLabel}.";
-    });
-
-    private Task MarkHandledAsync(PaneInboxMessage message) => RunAsync(async (owner, ct) =>
-    {
-        var changed = await Inbox.SetHandledAsync(owner, message.MailboxAlias, message.MessageId, true, ct);
-        if (_inbox is { } inbox)
-        {
-            _inboxLoadVersion++;
-            var remaining = inbox.NeedsYou.Messages.Where(item =>
-                (item.MailboxAlias, item.MessageId) != (message.MailboxAlias, message.MessageId)).ToArray();
-            var removed = inbox.NeedsYou.Messages.Count - remaining.Length;
-            _inbox = inbox with { NeedsYou = inbox.NeedsYou with
-            {
-                Messages = remaining,
-                Total = Math.Max(0, inbox.NeedsYou.Total - removed)
-            } };
-        }
-        await LoadInboxAsync(owner);
-        return changed ? "Marked handled in Taylor OS. Your mailbox was not changed." : "That message is no longer in the saved Inbox.";
-    });
-
-    private Task SetIncludedAsync(string account, string calendar, bool included) => RunAsync(async (owner, ct) =>
-    {
-        var changed = await CalendarStore.SetIncludedAsync(owner, account, calendar, included, ct);
-        if (changed && _accounts?.SingleOrDefault(value => value.Id == account) is { } current)
-        {
-            // Ignore earlier in-flight reads that may still contain the previous setting.
-            _calendarLoadVersion++;
-            if (included) current.Excluded.Remove(calendar);
-            else current.Excluded.Add(calendar);
-        }
-        return changed ? "Calendar inclusion updated." : "This calendar is no longer available.";
-    });
-
-    private async Task RunAsync(Func<Guid, CancellationToken, Task<string>> action)
-    {
-        if (_working) return;
-        _working = true;
-        try
-        {
-            _action = await action(await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask), _lifetime.Token);
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
-        {
-            Logger.LogWarning(ex, "Could not confirm the Today action.");
-            _action = "The action could not be confirmed. Check Today or Workstreams before trying again.";
-        }
-        finally
-        {
-            _working = false;
-        }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _lifetime.CancelAsync();
-        _lifetime.Dispose();
-    }
+    public ValueTask DisposeAsync() => State?.DisposeAsync() ?? ValueTask.CompletedTask;
 }
