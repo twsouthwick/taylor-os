@@ -352,6 +352,10 @@ public sealed class NewsTabTests
         credentials.Access.Add(new(Daily.Id, NewsCredentialUse.Article, "https://publisher.example", NewsCredentialStatus.SignInRequired, false));
         await using var context = CreateContext(new FakeSubscriptions([Daily], [.. digest]), credentials: credentials);
         var tab = Render(context);
+        // A pending edit is left so reconnecting opens the access form.
+        await SelectFeed(tab, "Daily feed");
+        await tab.InvokeAsync(() => Button(tab, "Edit subscription").Click());
+        await Navigate(tab, "All stories");
 
         foreach (var story in new[] { "Expired token story", "Unchecked story" })
         {

@@ -94,6 +94,9 @@
     {
         _view = new(NewsViewKind.Subscriptions);
         _feed = feed.Id;
+        // The detail shows the edit form or removal confirmation instead of access, so leave those first.
+        State.CancelEdit();
+        State.CancelRemoval();
         State.StartCredential(feed, NewsCredentialUse.Article);
     }
 
