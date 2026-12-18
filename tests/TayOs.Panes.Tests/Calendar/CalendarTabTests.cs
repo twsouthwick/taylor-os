@@ -9,7 +9,7 @@ using TayOs.Components.Panes.Calendar;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Panes.Tests.Calendar;
 
 [Trait("Category", "Unit")]
 public sealed class CalendarTabTests
@@ -26,7 +26,7 @@ public sealed class CalendarTabTests
             new("gmail", "Personal", snapshot with { Calendars = [new("primary", "Google calendar", [])] }, [], null)
         ]);
         await using var ui = new BunitContext();
-        ui.Services.AddSharedPaneInputs();
+        ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
         ui.Services.AddSingleton(source);
         ui.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
         ui.Services.AddSingleton(TimeProvider.System);
