@@ -6,9 +6,10 @@ public interface IPaneFailures
     bool IsSavedDataUnavailable(Exception exception);
 }
 
-public sealed record AccountProvider(string Label, string ConnectAction);
+public sealed record AccountProvider(string Label, string ConnectAction, string? ConnectMailOnlyAction = null);
 public sealed record PaneAccount(string DisplayName, string ProviderLabel, string? ReconnectAction, string RemoveAction,
-    string? EnableCleanupAction = null, bool CleanupEnabled = false);
+    string? EnableCleanupAction = null, bool CleanupEnabled = false, bool CalendarEnabled = false,
+    string? EnableCalendarAction = null, string? ReconnectMailOnlyAction = null);
 
 public interface IAccountsPaneSource
 {

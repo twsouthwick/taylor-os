@@ -2,9 +2,9 @@ using Bunit;
 using TayOs.Components.Panes.Overview;
 using TayOs.Models;
 using Xunit;
-using static TayOs.Panes.Overview.Tests.OverviewTabTests;
+using static TayOs.Panes.Tests.Overview.OverviewTabTests;
 
-namespace TayOs.Panes.Overview.Tests;
+namespace TayOs.Panes.Tests.Overview;
 
 [Trait("Category", "Unit")]
 public sealed class OverviewComponentTests

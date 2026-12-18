@@ -281,7 +281,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
                 db.ConnectedAccounts.Add(new ConnectedAccount
                 {
                     OwnerId = test.OwnerId, ConnectionId = connection.Alias, Revision = connection.Revision,
-                    Provider = ConnectedAccountProviders.Graph, ProviderAccountId = connection.Alias, ProtectedTokens = [1]
+                    Provider = ConnectedAccountProviders.Graph, ProviderAccountId = connection.Alias, ProtectedTokens = [1],
+                    Capabilities = ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar
                 });
             }
             await db.SaveChangesAsync();

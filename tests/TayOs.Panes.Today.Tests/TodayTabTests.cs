@@ -154,7 +154,7 @@ public sealed class TodayTabTests
         var tab = Render(context, new PaneViewContext(
             [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Reconnect)], null, default, default));
 
-        Assert.Contains("Reconnect Outlook in Accounts", tab.Markup);
+        Assert.Contains("Reconnect this account in Accounts", tab.Markup);
         Assert.DoesNotContain("Refreshing…", tab.Markup);
         Assert.Empty(orchestrator.Requests);
     }

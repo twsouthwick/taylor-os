@@ -133,6 +133,20 @@ public sealed class SyncCalendarJobHandlerTests
         Assert.Empty(test.Cache.ReceivedCalls());
     }
 
+    [Fact]
+    public async Task AConnectionWithoutCalendarAccessNeverReachesTheProvider()
+    {
+        var test = new Harness();
+        test.Accounts.GetGrantAsync(test.Job.OwnerId, test.Grant.ConnectionId, default)
+            .Returns(test.Grant with { Capabilities = ConnectedAccountCapabilities.Mail });
+
+        var error = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync());
+
+        Assert.Equal("calendar_reconnect", error.ErrorCode);
+        Assert.Empty(test.Provider.ReceivedCalls());
+        Assert.Empty(test.Cache.ReceivedCalls());
+    }
+
     private sealed class Harness
     {
         private readonly SyncCalendarJobHandler _handler;
@@ -156,7 +170,8 @@ public sealed class SyncCalendarJobHandlerTests
         {
             Execution = new(Job, Queue);
             var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddMinutes(2), "synthetic-client");
-            Grant = new(Job.ConnectionAlias!, ConnectedAccountSettings.Graph, "sample-outlook", Guid.NewGuid(), tokens, []);
+            Grant = new(Job.ConnectionAlias!, ConnectedAccountSettings.Graph, "sample-outlook", Guid.NewGuid(), tokens, [],
+                Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar);
             Refreshed = tokens with { AccessToken = "synthetic-renewed", ExpiresAtUtc = Time.GetUtcNow().AddHours(1) };
             Accounts.GetGrantAsync(Job.OwnerId, Grant.ConnectionId, default).Returns(Grant);
             Scope = CacheScope.Connection(Job.OwnerId, Grant.ConnectionId, 3);
