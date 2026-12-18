@@ -16,7 +16,7 @@
     }
     @if (State.Plan(Mailbox.Alias) is { } plan)
     {
-        <CleanupPlanView Mailbox="Mailbox" Plan="plan" State="State" />
+        <CleanupPreview Mailbox="Mailbox" Plan="plan" State="State" />
     }
     @if (Mailbox.CleanupEnabled)
     {
