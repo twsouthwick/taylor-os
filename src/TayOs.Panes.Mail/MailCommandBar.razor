@@ -1,9 +1,5 @@
 @* The pane's command bar: its title, the "need you" count and, in folder views, the list filters. *@
-<header class="mail-toolbar">
-    <div class="mail-title">
-        <h2 id="inbox-heading">Inbox</h2>
-        <span class="pill">@NeedsYouCount need you</span>
-    </div>
+<PaneCommandBar Title="Inbox" Label="Inbox commands" Badge="@($"{NeedsYouCount} need you")">
     @if (ShowFilters)
     {
         <div class="inbox-filters" role="search" aria-label="Filter messages">
@@ -28,7 +24,7 @@
             <label class="unread-filter"><input type="checkbox" @bind="Filter.UnreadOnly" @bind:after="ChangedAsync" /> Unread only</label>
         </div>
     }
-</header>
+</PaneCommandBar>
 
 @code {
     [Parameter] public int NeedsYouCount { get; set; }

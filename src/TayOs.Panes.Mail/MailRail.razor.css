@@ -1,0 +1,7 @@
+.rail-about summary {
+    cursor: pointer;
+}
+
+.rail-about p {
+    margin: 0.5rem 0 0;
+}
