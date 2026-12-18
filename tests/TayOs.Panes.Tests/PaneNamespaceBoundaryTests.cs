@@ -2,6 +2,7 @@ using System.Reflection;
 using Microsoft.AspNetCore.Components.Rendering;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
@@ -55,11 +56,12 @@ public sealed class PaneNamespaceBoundaryTests
             .OfType<string>()
             .ToHashSet();
 
-        Assert.Superset(new HashSet<string> { "Accounts", "Mail", "Messages", "News", "Overview", "Today", "Workstreams" }, panes);
+        Assert.Superset(Panes.ToHashSet(StringComparer.Ordinal), panes);
     }
 
     [Theory]
     [InlineData("Accounts", typeof(AccountsPaneView), typeof(AccountsTab))]
+    [InlineData("Calendar", typeof(CalendarPaneView), typeof(CalendarTab))]
     [InlineData("Mail", typeof(MailPaneView), typeof(MailTab))]
     [InlineData("Messages", typeof(MessagesPaneView), typeof(MessagesTab))]
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
