@@ -10,11 +10,11 @@ using TayOs.Data;
 
 #nullable disable
 
-namespace TayOs.Persistence.Migrations;
+namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261218153615_AddAgenticCleanup")]
-partial class _20261218153615_AddAgenticCleanup
+[Migration("20261218180258_AddMessageActionItems")]
+partial class _20261218180258_AddMessageActionItems
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -55,38 +55,6 @@ partial class _20261218153615_AddAgenticCleanup
                     .HasDatabaseName("IX_app_users_Issuer_Subject");
 
                 b.ToTable("app_users");
-            });
-
-        modelBuilder.Entity("TayOs.Data.CleanupInstruction", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<Guid>("Id")
-                    .HasColumnType("uuid");
-
-                b.Property<DateTimeOffset>("CreatedAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<string>("MailboxAlias")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<string>("Name")
-                    .IsRequired()
-                    .HasMaxLength(80)
-                    .HasColumnType("character varying(80)");
-
-                b.Property<string>("Text")
-                    .IsRequired()
-                    .HasMaxLength(1000)
-                    .HasColumnType("character varying(1000)");
-
-                b.HasKey("OwnerId", "Id");
-
-                b.HasIndex("OwnerId", "MailboxAlias");
-
-                b.ToTable("cleanup_instructions");
             });
 
         modelBuilder.Entity("TayOs.Data.CleanupPlan", b =>
@@ -136,13 +104,6 @@ partial class _20261218153615_AddAgenticCleanup
 
                 b.Property<double?>("SimilarityThreshold")
                     .HasColumnType("double precision");
-
-                b.Property<string>("Source")
-                    .IsRequired()
-                    .ValueGeneratedOnAdd()
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)")
-                    .HasDefaultValue("Suggestions");
 
                 b.Property<string>("Status")
                     .IsRequired()
@@ -206,10 +167,6 @@ partial class _20261218153615_AddAgenticCleanup
                 b.Property<string>("OutcomeReason")
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
-
-                b.Property<string>("Reason")
-                    .HasMaxLength(200)
-                    .HasColumnType("character varying(200)");
 
                 b.Property<DateTimeOffset>("ReceivedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -680,6 +637,70 @@ partial class _20261218153615_AddAgenticCleanup
                 b.ToTable("mailbox_accounts");
             });
 
+        modelBuilder.Entity("TayOs.Data.MessageActionItemRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ItemKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<string>("Action")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("AskedOf")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)");
+
+                b.Property<DateOnly?>("DueDate")
+                    .HasColumnType("date");
+
+                b.Property<int>("Ordinal")
+                    .HasColumnType("integer");
+
+                b.Property<string>("ThreadKey")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .UseCollation("C");
+
+                b.HasKey("OwnerId", "ItemKey");
+
+                b.HasIndex("OwnerId", "ThreadKey");
+
+                b.ToTable("message_action_items");
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageActionItemStateRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ItemKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<DateTimeOffset?>("MissingSinceUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("State")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)");
+
+                b.Property<DateTimeOffset>("UpdatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("OwnerId", "ItemKey");
+
+                b.ToTable("message_action_item_states");
+            });
+
         modelBuilder.Entity("TayOs.Data.MessageDigestRecord", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -1144,20 +1165,6 @@ partial class _20261218153615_AddAgenticCleanup
                     .IsRequired();
             });
 
-        modelBuilder.Entity("TayOs.Data.CleanupInstruction", b =>
-            {
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-
-                b.HasOne("TayOs.Data.MailboxAccount", null)
-                    .WithMany()
-                    .HasForeignKey("OwnerId", "MailboxAlias")
-                    .OnDelete(DeleteBehavior.Cascade);
-            });
-
         modelBuilder.Entity("TayOs.Data.CleanupPlan", b =>
             {
                 b.HasOne("TayOs.Data.MailboxAccount", null)
@@ -1262,6 +1269,24 @@ partial class _20261218153615_AddAgenticCleanup
             });
 
         modelBuilder.Entity("TayOs.Data.MailboxAccount", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageActionItemRecord", b =>
+            {
+                b.HasOne("TayOs.Data.MessageDigestThreadRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "ThreadKey")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageActionItemStateRecord", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()

@@ -59,6 +59,10 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<MessageDigestThreadRecord> MessageDigestThreads => Set<MessageDigestThreadRecord>();
 
+    internal DbSet<MessageActionItemRecord> MessageActionItems => Set<MessageActionItemRecord>();
+
+    internal DbSet<MessageActionItemStateRecord> MessageActionItemStates => Set<MessageActionItemStateRecord>();
+
     internal DbSet<InboxKeepVector> InboxKeepVectors => Set<InboxKeepVector>();
 
     internal DbSet<CleanupInstruction> CleanupInstructions => Set<CleanupInstruction>();
@@ -424,6 +428,28 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(t => t.PromptVersion).HasMaxLength(32);
             entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(t => new { t.OwnerId, t.ConnectionAlias })
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MessageActionItemRecord>(entity =>
+        {
+            entity.ToTable("message_action_items");
+            entity.HasKey(i => new { i.OwnerId, i.ItemKey });
+            entity.HasQueryFilter(i => CurrentOwnerId == i.OwnerId);
+            entity.Property(i => i.ItemKey).HasMaxLength(64).UseCollation("C");
+            entity.Property(i => i.ThreadKey).HasMaxLength(256).UseCollation("C");
+            entity.Property(i => i.AskedOf).HasMaxLength(16);
+            entity.HasOne<MessageDigestThreadRecord>().WithMany().HasForeignKey(i => new { i.OwnerId, i.ThreadKey })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MessageActionItemStateRecord>(entity =>
+        {
+            entity.ToTable("message_action_item_states");
+            entity.HasKey(s => new { s.OwnerId, s.ItemKey });
+            entity.HasQueryFilter(s => CurrentOwnerId == s.OwnerId);
+            entity.Property(s => s.ItemKey).HasMaxLength(64).UseCollation("C");
+            entity.Property(s => s.State).HasMaxLength(16);
+            entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(s => s.OwnerId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

@@ -29,7 +29,8 @@ public static class CopilotDisclosure
         + "characters of the subject and up to 1,000 characters of each of the latest 3 synced previews and their times for "
         + "each new or changed conversation active in the last 7 days (up to 100 conversations), plus the saved summaries of unchanged "
         + "ones so it can group them. Sender names and addresses, recipients, attachments and message or thread IDs are "
-        + "never sent. Copilot can't use tools or change your mailbox.";
+        + "never sent. Copilot can't use tools or change your mailbox. The same request suggests action items, which "
+        + "are only suggestions.";
 
     public const string CleanupChat = "Ask Copilot sends GitHub Copilot, under this Taylor OS server's GitHub account, your request, "
         + "your earlier requests in this chat and your saved cleanup instructions. While it works, Copilot can use only three "

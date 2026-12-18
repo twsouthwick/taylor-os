@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218153615_AddAgenticCleanup : Migration
+public partial class _20261218182305_AddAgenticCleanup : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

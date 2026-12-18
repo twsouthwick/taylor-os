@@ -82,6 +82,92 @@ public sealed class MessageDigestStoreTests(PostgresFixture postgres)
         Assert.Null(await test.Digests.ReadAsync(test.OtherOwnerId, default));
     }
 
+    [PostgresFact]
+    public async Task ActionItemMarksAreOwnerScopedAndSurviveRefreshesByStableKey()
+    {
+        await using var test = await CreateAsync(postgres);
+        var work = await test.ConnectAsync(test.OwnerId, "graph", "alice-work");
+        var budget = Thread("mail.budget", work, "Dana needs budget approval.");
+        var dinner = Thread("mail.dinner", work, "Alex proposes dinner.");
+        var approve = Item(budget, "Approve the Q3 budget", ActionItemAssignee.Me, new DateOnly(2026, 12, 18));
+        var slides = Item(budget, "Send the slides", ActionItemAssignee.Other, null);
+        var reply = Item(dinner, "Reply about dinner", ActionItemAssignee.Unknown, null);
+        var digest = Digest([new DigestTopic("All", [budget.Key, dinner.Key])], budget, dinner) with { ActionItems = [approve, slides, reply] };
+        await WithDigestLeaseAsync(test, test.OwnerId, async lease =>
+        {
+            await test.Digests.SaveAsync(lease, digest, default);
+            await test.Digests.SaveAsync(lease, digest, default);
+        });
+
+        Assert.Equal([approve, slides, reply], (await test.Digests.ReadAsync(test.OwnerId, default))!.ActionItems);
+        await using (var db = await test.Scoped.CreateDbContextAsync(test.OwnerId))
+        {
+            var rows = await db.MessageActionItems.AsNoTracking().ToListAsync();
+            Assert.Equal(3, rows.Count);
+            Assert.All(rows, row => Assert.DoesNotContain(' ', row.Action));
+        }
+
+        Assert.True(await test.Digests.SetActionItemStateAsync(test.OwnerId, approve.Key, ActionItemState.Done, Generated, default));
+        Assert.True(await test.Digests.SetActionItemStateAsync(test.OwnerId, reply.Key, ActionItemState.Dismissed, Generated, default));
+        // Another owner can't mark or read this owner's items, and an unknown key isn't saved.
+        Assert.False(await test.Digests.SetActionItemStateAsync(test.OtherOwnerId, slides.Key, ActionItemState.Done, Generated, default));
+        Assert.False(await test.Digests.SetActionItemStateAsync(test.OwnerId, new string('f', 64), ActionItemState.Done, Generated, default));
+        Assert.Empty(await test.Digests.ReadActionItemStatesAsync(test.OtherOwnerId, default));
+
+        // A refresh that regenerates the same items keeps their marks; one that drops an item drops the item only.
+        await WithDigestLeaseAsync(test, test.OwnerId, lease => test.Digests.SaveAsync(lease,
+            Digest([new DigestTopic("All", [budget.Key, dinner.Key])], budget, dinner) with { ActionItems = [approve, reply] }, default));
+        Assert.Equal([approve.Key, reply.Key], (await test.Digests.ReadAsync(test.OwnerId, default))!.ActionItems.Select(item => item.Key));
+        var states = await test.Digests.ReadActionItemStatesAsync(test.OwnerId, default);
+        Assert.Equal([(approve.Key, ActionItemState.Done), (reply.Key, ActionItemState.Dismissed)],
+            states.OrderBy(pair => pair.Value).Select(pair => (pair.Key, pair.Value)));
+        Assert.False(await test.Digests.SetActionItemStateAsync(test.OwnerId, slides.Key, ActionItemState.Done, Generated, default));
+
+        // Reopening removes the mark.
+        Assert.True(await test.Digests.SetActionItemStateAsync(test.OwnerId, approve.Key, ActionItemState.Open, Generated, default));
+        Assert.Equal([reply.Key], (await test.Digests.ReadActionItemStatesAsync(test.OwnerId, default)).Keys);
+
+        // Removing the connection removes its items with their threads.
+        await test.Accounts.RemoveAsync(test.OwnerId, work, default);
+        Assert.Empty((await test.Digests.ReadAsync(test.OwnerId, default))!.ActionItems);
+    }
+
+    [PostgresFact]
+    public async Task AMarkIsForgottenOnlyAfterItsItemHasBeenMissingForTheRetentionPeriod()
+    {
+        await using var test = await CreateAsync(postgres);
+        var work = await test.ConnectAsync(test.OwnerId, "graph", "alice-work");
+        var budget = Thread("mail.budget", work, "Dana needs budget approval.");
+        var approve = Item(budget, "Approve the Q3 budget", ActionItemAssignee.Me, null);
+        var slides = Item(budget, "Send the slides", ActionItemAssignee.Other, null);
+        async Task RefreshAsync(DateTimeOffset at, params DigestActionItem[] items) =>
+            await WithDigestLeaseAsync(test, test.OwnerId, lease => test.Digests.SaveAsync(lease,
+                Digest([new DigestTopic("Work", [budget.Key])], budget) with { GeneratedAtUtc = at, ActionItems = items }, default));
+
+        await RefreshAsync(Generated, approve, slides);
+        // Both were marked well over the retention period before either goes missing.
+        var marked = Generated.AddDays(-60);
+        Assert.True(await test.Digests.SetActionItemStateAsync(test.OwnerId, approve.Key, ActionItemState.Done, marked, default));
+        Assert.True(await test.Digests.SetActionItemStateAsync(test.OwnerId, slides.Key, ActionItemState.Dismissed, marked, default));
+
+        // Both drop out; the clock starts at that refresh, not at the mark.
+        await RefreshAsync(Generated.AddDays(1));
+        Assert.Equal(2, (await test.Digests.ReadActionItemStatesAsync(test.OwnerId, default)).Count);
+
+        // One comes back within the period and keeps its mark; the other stays missing past it and is forgotten.
+        await RefreshAsync(Generated.AddDays(30), approve);
+        await RefreshAsync(Generated.AddDays(32), approve);
+        var states = await test.Digests.ReadActionItemStatesAsync(test.OwnerId, default);
+        Assert.Equal(ActionItemState.Done, Assert.Single(states, pair => pair.Key == approve.Key).Value);
+        Assert.DoesNotContain(slides.Key, states.Keys);
+
+        await RefreshAsync(Generated.AddDays(33), approve, slides);
+        Assert.Equal([approve.Key], (await test.Digests.ReadActionItemStatesAsync(test.OwnerId, default)).Keys);
+    }
+
+    private static DigestActionItem Item(DigestThread thread, string action, ActionItemAssignee askedOf, DateOnly? due) =>
+        new(DigestActionItem.KeyFor(thread.Key, action), thread.Key, action, askedOf, due);
+
     private static async Task<(JobSnapshot Job, JobLease Lease)> ClaimDigestAsync(InboxDataTest test, Guid ownerId)
     {
         var queued = await test.Queue.EnqueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "messages",
