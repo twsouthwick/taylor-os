@@ -10,7 +10,8 @@ public sealed record PaneInboxMailbox(string Alias, string DisplayName, string P
     DateTimeOffset? LastSuccessAtUtc, string? LastError, bool NeverSynced, bool SyncFailed);
 
 public sealed record PaneInboxMessage(string MailboxAlias, string MessageId, string Sender, string Subject,
-    DateTimeOffset ReceivedAtUtc, bool IsRead, DateTimeOffset? HandledAtUtc, string? Rationale, string StatusLabel);
+    DateTimeOffset ReceivedAtUtc, bool IsRead, DateTimeOffset? HandledAtUtc, string? Rationale, string StatusLabel,
+    int ThreadCount = 1);
 
 public sealed record PaneInboxPage(PaneInboxGroup Group, int Total, IReadOnlyList<PaneInboxMessage> Messages)
 {

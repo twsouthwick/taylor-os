@@ -14,17 +14,35 @@ public sealed class SummarizeMessagesJobHandlerTests
     private static readonly DashboardJobPayload Payload = new("mail", "Summarize Inbox", null);
 
     [Fact]
-    public async Task HighlightsAreJoinedIntoTheSummaryDescription()
+    public async Task RecommendationsBecomeSuggestedNextStepsWithTheirRationale()
     {
         var mail = new FakeMailContentSource().Add(Owner, new MailContent("a", "a@example.test", "Invoice", "Pay by Friday."));
-        var agent = new FakeAIAgent("""{"summary":"One invoice.","highlights":["Pay invoice","Reply to Sam"]}""");
+        var agent = new FakeAIAgent("""
+            {"summary":"One invoice.","recommendations":[{"action":"Pay invoice","rationale":"Due Friday."},{"action":"Reply to Sam","rationale":"Sam asked for a receipt."}]}
+            """);
 
         var outcome = await Handler(agent, mail).RunAsync(Payload, Execution(), default);
 
         var summary = Assert.Single(outcome.Result.Summaries);
-        Assert.Equal(("Summarize Inbox", "One invoice.", "Pay invoice · Reply to Sam", "mail"),
+        Assert.Equal(("Summarize Inbox", "One invoice.", null, "mail"),
             (summary.Title, summary.Value, summary.Description, summary.Source));
+        Assert.Equal([("Pay invoice", "Due Friday.", 1, "mail"), ("Reply to Sam", "Sam asked for a receipt.", 1, "mail")],
+            outcome.Result.Recommendations.Select(item => (item.Title, item.Description, item.Priority, item.Source)));
         Assert.Equal("Summarized 1 messages.", outcome.Message);
+    }
+
+    [Fact]
+    public async Task ASelectedThreadIsReadFromThePayload()
+    {
+        var mail = new FakeMailContentSource().Add(Owner,
+                new MailContent("a", "a@example.test", "Plan", "First."), new MailContent("b", "b@example.test", "Re: Plan", "Second."))
+            .Thread("plan", "a", "b");
+        var agent = new FakeAIAgent("""{"summary":"Plan agreed.","recommendations":[]}""");
+
+        var outcome = await Handler(agent, mail).RunAsync(Payload with { MessageId = "b", Thread = true }, Execution(), default);
+
+        Assert.Equal((Owner, "personal", "b", MailAgentRunner.MaxMessages), Assert.Single(mail.ThreadReads));
+        Assert.Equal("Summarized a thread of 2 messages.", outcome.Message);
     }
 
     [Fact]

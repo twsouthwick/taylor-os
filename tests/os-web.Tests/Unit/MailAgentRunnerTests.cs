@@ -48,14 +48,55 @@ public sealed class MailAgentRunnerTests
     }
 
     [Fact]
-    public async Task SummaryTextAndHighlightsAreTruncated()
+    public async Task SummaryAndRecommendationTextIsTruncated()
     {
         var mail = new FakeMailContentSource().Add(Owner, new MailContent("a", "a@example.test", "Subject", "Body"));
-        var agent = new FakeAIAgent($$"""{"summary":"{{new string('s', 2000)}}","highlights":["{{new string('h', 500)}}"]}""");
+        var agent = new FakeAIAgent($$"""
+            {"summary":"{{new string('s', 2000)}}","recommendations":[{"action":"{{new string('a', 500)}}","rationale":"Line one\n\tline {{new string('r', 500)}}"}]}
+            """);
 
-        var summary = await Runner(agent, mail).SummarizeAsync(Owner, "personal", null, default);
+        var summary = await Runner(agent, mail).SummarizeAsync(Owner, "personal", null, false, default);
 
-        Assert.Equal((1200, 200, 1), (summary.Summary.Length, Assert.Single(summary.Highlights).Length, summary.MessageCount));
+        var recommendation = Assert.Single(summary.Recommendations);
+        Assert.Equal((600, 150, 300, 1), (summary.Summary.Length, recommendation.Action.Length, recommendation.Rationale.Length,
+            summary.MessageCount));
+        Assert.StartsWith("Line one line r", recommendation.Rationale);
+    }
+
+    [Fact]
+    public async Task AThreadSendsOnlyThatThreadsMessagesOldestFirst()
+    {
+        var mail = new FakeMailContentSource().Add(Owner,
+                new MailContent("first", "a@example.test", "Re: Plan", "First body"),
+                new MailContent("other", "c@example.test", "Unrelated", "Other body"),
+                new MailContent("reply", "b@example.test", "Re: Plan", "Reply body"))
+            .Thread("plan", "first", "reply");
+        var agent = new FakeAIAgent("""{"summary":"Plan agreed.","recommendations":[{"action":"Confirm the date.","rationale":"Both asked."}]}""");
+
+        var summary = await Runner(agent, mail).SummarizeAsync(Owner, "personal", "reply", true, default);
+
+        Assert.Equal(2, summary.MessageCount);
+        Assert.Equal((Owner, "personal", "reply", MailAgentRunner.MaxMessages), Assert.Single(mail.ThreadReads));
+        Assert.Empty(mail.SingleReads);
+        var prompt = Assert.Single(Assert.Single(agent.Runs)).Text;
+        Assert.True(prompt.IndexOf("First body", StringComparison.Ordinal) < prompt.IndexOf("Reply body", StringComparison.Ordinal));
+        Assert.DoesNotContain("Other body", prompt);
+        Assert.DoesNotContain("b@example.test", prompt);
+    }
+
+    [Fact]
+    public async Task AnotherOwnersThreadIsNeverFoundOrSent()
+    {
+        var mail = new FakeMailContentSource()
+            .Add(Owner, new MailContent("mine", "a@example.test", "Mine", "My body"))
+            .Add(Guid.NewGuid(), new MailContent("theirs", "b@example.test", "Theirs", "Their secret body"));
+        var agent = new FakeAIAgent("""{"summary":"Should not run.","recommendations":[]}""");
+
+        var failure = await Assert.ThrowsAsync<JobFailedException>(
+            () => Runner(agent, mail).SummarizeAsync(Owner, "personal", "theirs", true, default));
+
+        Assert.Equal("message_not_found", failure.ErrorCode);
+        Assert.Empty(agent.Runs);
     }
 
     [Fact]
@@ -64,9 +105,9 @@ public sealed class MailAgentRunnerTests
         var mail = new FakeMailContentSource().Add(Owner,
             new MailContent("first", "a@example.test", "Other subject", "Other body"),
             new MailContent("chosen", "b@example.test", "Chosen subject", "Chosen body"));
-        var agent = new FakeAIAgent("""{"summary":"About the chosen message.","highlights":["One point."]}""");
+        var agent = new FakeAIAgent("""{"summary":"About the chosen message.","recommendations":[{"action":"Reply.","rationale":"They asked."}]}""");
 
-        var summary = await Runner(agent, mail).SummarizeAsync(Owner, "personal", "chosen", default);
+        var summary = await Runner(agent, mail).SummarizeAsync(Owner, "personal", "chosen", false, default);
 
         Assert.Equal(("About the chosen message.", 1), (summary.Summary, summary.MessageCount));
         Assert.Equal((Owner, "personal", "chosen"), Assert.Single(mail.SingleReads));
@@ -84,10 +125,10 @@ public sealed class MailAgentRunnerTests
         var mail = new FakeMailContentSource()
             .Add(Owner, new MailContent("mine", "a@example.test", "Mine", "My body"))
             .Add(otherOwner, new MailContent("theirs", "b@example.test", "Theirs", "Their secret body"));
-        var agent = new FakeAIAgent("""{"summary":"Should not run.","highlights":[]}""");
+        var agent = new FakeAIAgent("""{"summary":"Should not run.","recommendations":[]}""");
 
         var failure = await Assert.ThrowsAsync<JobFailedException>(
-            () => Runner(agent, mail).SummarizeAsync(Owner, "personal", "theirs", default));
+            () => Runner(agent, mail).SummarizeAsync(Owner, "personal", "theirs", false, default));
 
         Assert.Equal("message_not_found", failure.ErrorCode);
         Assert.Empty(agent.Runs);
@@ -96,11 +137,11 @@ public sealed class MailAgentRunnerTests
     [Fact]
     public async Task TheAgentIsDisposedAfterEachRun()
     {
-        var agent = new DisposableAgent("""{"summary":"Fine.","highlights":[]}""");
+        var agent = new DisposableAgent("""{"summary":"Fine.","recommendations":[]}""");
         var mail = new FakeMailContentSource().Add(Owner, new MailContent("a", "a@example.test", "Subject", "Body"));
 
         await new MailAgentRunner(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()), TimeProvider.System)
-            .SummarizeAsync(Owner, "personal", null, default);
+            .SummarizeAsync(Owner, "personal", null, false, default);
 
         Assert.True(agent.Disposed);
     }
