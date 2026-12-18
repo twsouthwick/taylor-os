@@ -584,14 +584,14 @@ policy, rate limit) haven't been seen live.
 
 ## Shared cache
 
-`ISharedCache` (`Services/SharedCache.cs`) caches content Taylor OS can fetch again from its source
+`ISharedCache` (`Services/SharedCache.cs`) caches short-lived diagnostics and content Taylor OS can fetch again from its source
 ([#99](https://github.com/twsouthwick/taylor-os/issues/99)). It wraps `HybridCache`; when the AppHost's
 `cache` reference supplies `ConnectionStrings:cache`, Aspire's Redis `IDistributedCache` is the
 second level with `RedisCacheOptions.InstanceName` set to `tayos:{environment}:` (the lowercased
 host environment name). Without that connection string the cache is in-process only. Features never
 write Redis or raw string keys directly.
 
-- **Features.** `CacheFeature` is a closed list (`mail-body`, `agenda`, `article`). Each has a format
+- **Features.** `CacheFeature` is a closed list (`mail-body`, `agenda`, `article`, `job-log`). Each has a format
   version, a maximum time to live and the scopes it allows. Add a feature there, and bump its format
   version when the cached shape changes so old entries become unreachable.
 - **Keys.** `tayos:{env}:v{format}:{feature}:{scope}:{ownerId}:{connectionId}:g{generation}:{sha256(identifier)}`.
@@ -617,6 +617,16 @@ write Redis or raw string keys directly.
 - **Never cache** credentials, cookies, authorization headers, `Set-Cookie` values or tokens, and
   never use the cache instead of PostgreSQL for jobs, sync cursors, classifications, embeddings,
   pending mailbox operations, tokens or Data Protection keys.
+
+### Workstreams job logs
+
+Each worker attempt gets its own `JobExecution.Log` (`ILogger`). Use it only for application-authored
+diagnostics safe to show in the owner's browser, such as stages and HTTP status codes. Never pass
+provider response bodies, credentials, exception messages, or user content to this logger. It does not
+capture general application logs. It buffers and publishes up to 40 recent entries per attempt to the
+encrypted owner cache, expiring one hour after the last write. Workstreams checks job ownership in
+PostgreSQL, shows up to three recent attempts, and updates through the dashboard job signals and polling.
+The durable job outcome is independent of the cache.
 
 ### Calendar agenda
 

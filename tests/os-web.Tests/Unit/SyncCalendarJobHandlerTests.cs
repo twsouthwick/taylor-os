@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -86,6 +87,26 @@ public sealed class SyncCalendarJobHandlerTests
         Assert.Empty(test.Store.ReceivedCalls());
         Assert.Empty(test.Cache.ReceivedCalls());
         await test.Accounts.DidNotReceiveWithAnyArgs().BumpCacheGenerationAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task AnHttpFailureLogsTheStatusWithoutTheProviderExceptionMessage()
+    {
+        var test = new Harness();
+        test.Provider.ReadCalendarsAsync(test.Mailbox, test.Grant.Tokens, test.From, test.Until, default)
+            .ThrowsAsync(new HttpRequestException("Private provider diagnostics.", null, HttpStatusCode.BadGateway));
+        var logs = new JobLogStore(test.Cache, test.Queue, new JobSignals(), test.Time, NullLogger<JobLogStore>.Instance);
+        var job = test.Job with { Attempts = 1 };
+
+        await using (var attempt = logs.StartAttempt(job, default))
+        {
+            var error = await Assert.ThrowsAsync<TransientJobException>(() => test.RunAsync(new(job, test.Queue, attempt)));
+            Assert.Equal("calendar_unavailable", error.ErrorCode);
+        }
+
+        await test.Cache.Received().SetAsync(CacheFeature.JobLog, CacheScope.Owner(job.OwnerId), Arg.Any<string>(),
+            Arg.Is<JobLogEntry[]>(entries => entries.Any(e => e.Message == "Microsoft returned HTTP 502.")
+                && entries.All(e => !e.Message.Contains("Private provider diagnostics."))), ct: default);
     }
 
     [Fact]

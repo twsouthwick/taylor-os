@@ -98,6 +98,36 @@ public sealed class TasksTabTests
     }
 
     [Fact]
+    public async Task SelectedJobShowsNewLogEntriesEvenWhenItsProgressHasNotChanged()
+    {
+        await using var ui = new BunitContext();
+        var running = Job("running", WorkItemStatus.Running);
+        var other = Job("other", WorkItemStatus.Failed);
+        var entries = new List<JobLogEntry> { new(running.UpdatedAt, 1, "Information", "Started.") };
+        var reads = new List<string>();
+        var context = new PaneViewContext([running, other], null, default, default, ReadJobLog: (id, _) =>
+        {
+            reads.Add(id);
+            return Task.FromResult<IReadOnlyList<JobLogEntry>?>(id == running.Id ? entries.ToArray() : []);
+        });
+        var rendered = ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Context, context));
+
+        Assert.Empty(reads);
+        await rendered.FindAll(".job-row")[0].ClickAsync(new());
+        Assert.Contains("Started.", rendered.Find("[role=log]").TextContent);
+
+        entries.Add(new(running.UpdatedAt, 1, "Warning", "Microsoft returned HTTP 503."));
+        rendered.Render(parameters => parameters.Add(tab => tab.Context, context with { WorkItems = [running, other] }));
+        Assert.Contains("Microsoft returned HTTP 503.", rendered.Find("[role=log]").TextContent);
+        Assert.All(reads, id => Assert.Equal(running.Id, id));
+
+        await rendered.FindAll(".job-row")[1].ClickAsync(new());
+        Assert.Equal(other.Id, reads[^1]);
+        Assert.Empty(rendered.FindAll("[role=log]"));
+        Assert.Contains("No recent log entries.", rendered.Find(".job-log").TextContent);
+    }
+
+    [Fact]
     public async Task CancelAndRetryInvokeTheSuppliedCallbacksWithTheirJob()
     {
         await using var ui = new BunitContext();

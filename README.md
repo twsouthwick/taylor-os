@@ -120,8 +120,9 @@ The dashboard tabs are **Overview**, **Mail**, **News**, **Workstreams**, and **
 **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. You can
 rename, group, pause, or remove subscriptions. Active feeds refresh in the background every 15
 minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Workstreams** shows
-progress and lets you cancel. The News digest shows saved feed excerpts and reports source errors
-separately, without clearing saved entries when a source fails.
+progress and lets you cancel. Select a job to follow its recent log as it runs. Logs expire from the
+cache one hour after the last entry for each attempt. The News digest shows saved feed excerpts and
+reports source errors separately, without clearing saved entries when a source fails.
 
 Choose **Add private feed** for a feed that needs HTTPS Basic or Bearer credentials. For subscriber
 articles, choose **Add article credentials** on the subscription and enter the publisher's exact
