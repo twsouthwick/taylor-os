@@ -47,6 +47,7 @@ public sealed class AutheliaDevelopmentTests
 
         var builder = await TestAppHost.CreateBuilderAsync(
             clientArgs.ToArray(), timeout.Token);
+        Assert.Equal("Testing", builder.Environment.EnvironmentName);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Parameters:authelia-password"] = passwordOverride,

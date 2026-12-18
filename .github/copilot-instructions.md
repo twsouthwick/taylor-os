@@ -10,6 +10,8 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 - `.github/extensions/taylor-os` is the Node-based Copilot extension that registers the Taylor OS canvas, mailbox tools, and workflows. It is distinct from the web app.
 
 ## Aspire rules
+
+- In agent worktrees, start the AppHost with `aspire start --isolated`, not plain `aspire start`, `dotnet run`, or the IDE `https` launch profile. This keeps worktree runs from taking the fixed local OAuth port (7097) or competing for the IDE profile's ports (17097, 21097, 22097).
 - Keep the app host in `src/TayOs.AppHost` and use it to register all runtime dependencies.
 - Prefer `builder.AddDotnetProject(...)`, `builder.AddContainer(...)`, and `WithReference(...)` patterns from Aspire rather than hardcoding local service URLs in application code.
 - Keep application projects focused on business logic and frameworks; do not couple them directly to local infrastructure setup or deployment topology.
