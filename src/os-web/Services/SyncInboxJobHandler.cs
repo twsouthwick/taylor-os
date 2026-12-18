@@ -211,7 +211,10 @@ internal sealed class InboxSyncOptions
     public TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(15);
 }
 
-/// <summary>Enqueues SyncInbox jobs for connected mailboxes that are due. It never reads mail itself.</summary>
+/// <summary>
+/// Enqueues SyncInbox jobs for connected mailboxes that are due, and the first SyncCalendar job for each account with
+/// calendar access. It never reads mail or calendars itself.
+/// </summary>
 internal sealed class InboxSyncScheduler(
     IInboxSyncScheduleStore schedule,
     IAgentOrchestratorService orchestrator,
@@ -236,6 +239,7 @@ internal sealed class InboxSyncScheduler(
                 try
                 {
                     await EnqueueDueAsync(stoppingToken);
+                    await EnqueueFirstCalendarSyncsAsync(stoppingToken);
                 }
                 catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
                 {
@@ -268,6 +272,29 @@ internal sealed class InboxSyncScheduler(
             catch (InvalidOperationException)
             {
                 // The account was removed after it was listed.
+            }
+        }
+        return queued;
+    }
+
+    /// <summary>
+    /// Queues the first calendar refresh for each newly connected (or newly calendar-enabled) account, so adding an
+    /// account starts both Inbox and calendar sync. Later refreshes follow Today's agenda refresh interval.
+    /// </summary>
+    public async Task<int> EnqueueFirstCalendarSyncsAsync(CancellationToken ct)
+    {
+        var queued = 0;
+        foreach (var (ownerId, alias) in await schedule.ListFirstCalendarSyncsAsync(ct))
+        {
+            try
+            {
+                await orchestrator.QueueAsync(ownerId, new TabWorkRequest($"calendar-first-sync:{alias}", "Today",
+                    "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: alias), ct);
+                queued++;
+            }
+            catch (InvalidOperationException)
+            {
+                // The account was removed, or lost calendar access, after it was listed.
             }
         }
         return queued;

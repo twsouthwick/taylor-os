@@ -37,6 +37,12 @@ internal interface IJobQueue
 internal interface IInboxSyncScheduleStore
 {
     Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct);
+
+    /// <summary>
+    /// Connections with calendar access that have never refreshed their calendars and have no calendar refresh
+    /// job yet, so connecting an account starts its first calendar sync without a separate step.
+    /// </summary>
+    Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListFirstCalendarSyncsAsync(CancellationToken ct);
 }
 
 internal interface INewsRefreshScheduleStore
@@ -88,6 +94,18 @@ internal sealed class PostgresJobQueue(
                 && (s.Status == InboxSyncStatus.Reconnect || s.LastAttemptAtUtc > dueBefore)))
             .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
                 && j.Kind == JobKind.SyncInbox && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)))
+            .Select(a => new { a.OwnerId, a.ConnectionId }).ToListAsync(ct);
+        return due.Select(a => (a.OwnerId, a.ConnectionId)).ToList();
+    }
+
+    public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListFirstCalendarSyncsAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        // Like ListDueAsync, this cross-owner read only identifies candidates; the queue rechecks ownership and access.
+        var due = await db.ConnectedAccounts.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => (a.Capabilities & ConnectedAccountCapabilities.Calendar) != 0 && a.CalendarSyncedAt == null)
+            .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
+                && j.Kind == JobKind.SyncCalendar))
             .Select(a => new { a.OwnerId, a.ConnectionId }).ToListAsync(ct);
         return due.Select(a => (a.OwnerId, a.ConnectionId)).ToList();
     }
@@ -182,9 +200,9 @@ internal sealed class PostgresJobQueue(
         }
 
         if (request.Kind == JobKind.SyncCalendar && !await db.ConnectedAccounts.AnyAsync(
-            a => a.ConnectionId == alias && a.Provider == ConnectedAccountProviders.Graph, ct))
+            a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Calendar) != 0, ct))
         {
-            throw new InvalidOperationException("Select an owned Outlook account to refresh its calendars.");
+            throw new InvalidOperationException("Select an owned account with calendar access to refresh its calendars.");
         }
 
         if (request.MessageId is { } messageId && (request.Kind != JobKind.SummarizeMessages

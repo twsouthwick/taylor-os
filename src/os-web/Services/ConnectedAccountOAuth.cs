@@ -250,7 +250,8 @@ internal sealed class ConnectedAccountOAuthHandler(
         var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.ClientId);
         // Only the explicit enable-cleanup flow turns cleanup on, and only when the provider granted its scope.
         var cleanup = properties.Items.ContainsKey(ConnectedAccountOAuth.CleanupKey);
-        var outcome = await store.SaveAsync(ownerId, registration.Provider, target, profile, tokens, ct, cleanup);
+        var outcome = await store.SaveAsync(ownerId, registration.Provider, target, profile, tokens, ct, cleanup,
+            GetCapabilities(json.RootElement, registration));
         if (cleanup && outcome == "reconnected")
         {
             outcome = "cleanup-enabled";
@@ -271,12 +272,28 @@ internal sealed class ConnectedAccountOAuthHandler(
     internal static bool HasRequiredScopes(JsonElement response, ConnectedAccountRegistration registration, bool cleanup)
     {
         string[] required = cleanup ? [.. registration.RequiredScopes, .. registration.CleanupScopeList] : registration.RequiredScopes;
-        if (!response.TryGetProperty("scope", out var value))
+        if (!response.TryGetProperty("scope", out _))
         {
             // OAuth allows omitting scope only when it matches the request, but the cleanup upgrade must show its write scope.
             return !cleanup;
         }
-        if (value.ValueKind != JsonValueKind.String)
+        return Grants(response, registration, required);
+    }
+
+    /// <summary>
+    /// What the grant lets Taylor OS read. Mail is required by <see cref="HasRequiredScopes"/>; calendar is added only
+    /// when the provider granted every calendar scope, so a partial consent still connects mail.
+    /// </summary>
+    internal static ConnectedAccountCapabilities GetCapabilities(JsonElement response, ConnectedAccountRegistration registration) =>
+        ConnectedAccountCapabilities.Mail
+        | (registration.CalendarScopeList.Length > 0
+            // An omitted scope means the request was granted as asked.
+            && (!response.TryGetProperty("scope", out _) || Grants(response, registration, registration.CalendarScopeList))
+            ? ConnectedAccountCapabilities.Calendar : ConnectedAccountCapabilities.None);
+
+    private static bool Grants(JsonElement response, ConnectedAccountRegistration registration, string[] required)
+    {
+        if (!response.TryGetProperty("scope", out var value) || value.ValueKind != JsonValueKind.String)
         {
             return false;
         }

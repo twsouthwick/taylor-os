@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218182305_AddAgenticCleanup";
+    public override string LastMigrationId => "20261218185939_AddConnectedAccountCapabilities";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -256,6 +256,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset?>("CalendarSyncedAt")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("Capabilities")
+                    .HasColumnType("integer");
 
                 b.Property<bool>("CleanupEnabled")
                     .HasColumnType("boolean");

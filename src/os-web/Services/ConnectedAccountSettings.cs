@@ -3,10 +3,17 @@ namespace TayOs.Services;
 internal sealed record ConnectedAccountRegistration(
     string Provider, string Label, string Origin, string ClientId, string ClientSecret,
     string AuthorizationEndpoint, string TokenEndpoint, string UserInfoEndpoint,
-    string[] Scopes, string[] RequiredScopes, string[]? CleanupScopes = null)
+    string[] Scopes, string[] RequiredScopes, string[]? CleanupScopes = null, string[]? CalendarScopes = null)
 {
     /// <summary>The extra scopes requested only when the owner explicitly enables cleanup for a connection.</summary>
     public string[] CleanupScopeList => CleanupScopes ?? [];
+
+    /// <summary>
+    /// The scopes that let Taylor OS read calendars. They are part of <see cref="Scopes"/>, so every connect and
+    /// reconnect asks for mail and calendar together. A grant without them still connects mail, and Accounts offers a
+    /// reconnect to enable calendar.
+    /// </summary>
+    public string[] CalendarScopeList => CalendarScopes ?? [];
 
     public string Scheme => $"ConnectedAccount-{Provider}";
     public string CallbackPath => $"/auth/accounts/{Provider}/callback";
@@ -72,9 +79,10 @@ internal sealed class ConnectedAccountSettings
             enabled.Add(new(Graph, "Outlook", origin!, graphClientId.ToString("D"), secret!,
                 endpoint + "/authorize", endpoint + "/token", "https://graph.microsoft.com/oidc/userinfo",
                 ["openid", "profile", "email", "offline_access", "Mail.Read", "Calendars.ReadWrite"],
-                ["Mail.Read", "Calendars.ReadWrite"],
+                ["Mail.Read"],
                 // Moving mail needs Mail.ReadWrite; Taylor OS never sends (Mail.Send) or permanently deletes with it.
-                ["Mail.ReadWrite"]));
+                ["Mail.ReadWrite"],
+                ["Calendars.ReadWrite"]));
         }
 
         void AddGoogle()

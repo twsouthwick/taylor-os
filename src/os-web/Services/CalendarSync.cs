@@ -26,7 +26,8 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         {
             var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
             var account = await accounts.GetGrantAsync(execution.OwnerId, alias, ct);
-            if (account?.Provider != ConnectedAccountSettings.Graph)
+            if (account?.Provider != ConnectedAccountSettings.Graph
+                || !account.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar))
             {
                 throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
             }

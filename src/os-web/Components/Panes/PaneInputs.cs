@@ -137,13 +137,19 @@ internal static class PaneInputRegistration
                 $"{ConnectedAccountOAuth.RoutePrefix}/{provider.Provider}/connect")).ToArray();
 
         public async Task<PaneAccount[]> ListAsync(Guid ownerId, CancellationToken ct) =>
-            (await store.ListAsync(ownerId, ct))
-                .Select(account => new PaneAccount(account.DisplayName, ConnectedAccountSettings.Label(account.Provider),
-                    settings.Find(account.Provider) is null ? null : $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider}/reconnect/{account.Id}",
+            (await store.ListAsync(ownerId, ct)).Select(account =>
+            {
+                var registration = settings.Find(account.Provider);
+                var reconnect = registration is null ? null : $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider}/reconnect/{account.Id}";
+                var calendar = account.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar);
+                return new PaneAccount(account.DisplayName, ConnectedAccountSettings.Label(account.Provider), reconnect,
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Id}",
-                    settings.Find(account.Provider) is { CleanupScopeList.Length: > 0 }
+                    registration is { CleanupScopeList.Length: > 0 }
                         ? $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider}/enable-cleanup/{account.Id}" : null,
-                    account.CleanupEnabled)).ToArray();
+                    account.CleanupEnabled, calendar,
+                    // A reconnect requests mail and calendar together, so it is how an older grant gains calendar.
+                    !calendar && registration is { CalendarScopeList.Length: > 0 } ? reconnect : null);
+            }).ToArray();
     }
 
     private sealed class CalendarPaneSource(CalendarStore store, CalendarAgendaCache agenda, TimeProvider clock) : ICalendarPaneSource

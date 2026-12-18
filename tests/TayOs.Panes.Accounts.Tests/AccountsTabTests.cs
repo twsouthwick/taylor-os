@@ -57,13 +57,13 @@ public sealed class AccountsTabTests
             card =>
             {
                 Assert.Equal("Personal mail", card.QuerySelector("strong")?.TextContent);
-                Assert.Equal("Gmail", card.QuerySelector("span")?.TextContent);
+                Assert.Equal("Gmail · Mail", card.QuerySelector("span")?.TextContent);
                 Assert.Equal(2, card.QuerySelectorAll("form").Length);
             },
             card =>
             {
                 Assert.Equal("Work mail", card.QuerySelector("strong")?.TextContent);
-                Assert.Equal("Outlook", card.QuerySelector("span")?.TextContent);
+                Assert.Equal("Outlook · Mail", card.QuerySelector("span")?.TextContent);
                 Assert.Single(card.QuerySelectorAll("form"));
             });
         AssertPost(tab, "/fake/reconnect/personal", "Reconnect");
@@ -88,8 +88,31 @@ public sealed class AccountsTabTests
         Assert.Contains("gmail.modify", tab.Find(".cleanup-scope").TextContent);
         AssertPost(tab, "/fake/enable-cleanup/personal", "Enable cleanup");
         Assert.Empty(tab.FindAll("form[action='/fake/enable-cleanup/work']"));
-        Assert.Equal("Outlook · Cleanup on", tab.FindAll(".detail-card")[1].QuerySelector("span")?.TextContent);
+        Assert.Equal("Outlook · Mail · Cleanup on", tab.FindAll(".detail-card")[1].QuerySelector("span")?.TextContent);
         Assert.Contains("never sends or permanently deletes mail", tab.Find("[role=status]").TextContent);
+    }
+
+    [Fact]
+    public async Task AnAccountWithoutCalendarAccessOffersOneReconnectThatEnablesCalendar()
+    {
+        var source = new FakeAccounts([],
+            [
+                new("Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal",
+                    EnableCalendarAction: "/fake/enable-calendar/personal"),
+                new("Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work", CalendarEnabled: true)
+            ]);
+        await using var component = CreateContext(source);
+
+        var tab = Render(component);
+
+        var cards = tab.FindAll(".detail-card");
+        Assert.Equal("Gmail · Mail", cards[0].QuerySelector("span")?.TextContent);
+        Assert.Contains("Calendar isn't enabled", cards[0].QuerySelector("[role=status]")?.TextContent);
+        AssertPost(tab, "/fake/enable-calendar/personal", "Reconnect to enable calendar");
+        Assert.Empty(tab.FindAll("form[action='/fake/reconnect/personal']"));
+        Assert.Equal("Outlook · Mail and calendar", cards[1].QuerySelector("span")?.TextContent);
+        Assert.Null(cards[1].QuerySelector("[role=status]"));
+        AssertPost(tab, "/fake/reconnect/work", "Reconnect");
     }
 
     [Theory]

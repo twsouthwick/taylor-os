@@ -6,7 +6,17 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed record ConnectedAccountInfo(string Id, string Provider, string DisplayName, bool CleanupEnabled = false);
+internal sealed record ConnectedAccountInfo(string Id, string Provider, string DisplayName, bool CleanupEnabled = false,
+    ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail);
+
+/// <summary>What a connection's grant lets Taylor OS read. Stored as an integer; never renumber.</summary>
+[Flags]
+internal enum ConnectedAccountCapabilities
+{
+    None = 0,
+    Mail = 1,
+    Calendar = 2,
+}
 internal sealed record ReconnectTarget(string Id, Guid Revision);
 internal sealed record DelegatedTokens(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAtUtc, string ClientId)
 {
@@ -25,7 +35,8 @@ internal interface IConnectedAccountStore
     Task<ConnectedAccountInfo[]> ListAsync(Guid ownerId, CancellationToken ct);
     Task<ReconnectTarget?> GetReconnectTargetAsync(Guid ownerId, string provider, string id, CancellationToken ct);
     Task<string> SaveAsync(Guid ownerId, string provider, ReconnectTarget? target,
-        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false);
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false,
+        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail);
     Task<string?> RemoveAsync(Guid ownerId, string id, CancellationToken ct);
     Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct);
     Task<CacheScope?> GetCacheScopeAsync(Guid ownerId, string connectionId, CancellationToken ct);
@@ -41,7 +52,7 @@ internal sealed class ConnectedAccountStore(
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         return await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName)
             .ThenBy(a => a.ConnectionId)
-            .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!, a.CleanupEnabled))
+            .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!, a.CleanupEnabled, a.Capabilities))
             .ToArrayAsync(ct);
     }
 
@@ -54,10 +65,12 @@ internal sealed class ConnectedAccountStore(
 
     /// <summary>
     /// Saves a new or renewed grant. <paramref name="cleanupEnabled"/> records whether this grant includes the extra
-    /// scope for confirmed cleanup; a reconnect without it turns cleanup off again.
+    /// scope for confirmed cleanup; a reconnect without it turns cleanup off again. <paramref name="capabilities"/>
+    /// records what the grant can read, replacing what an earlier grant allowed.
     /// </summary>
     public async Task<string> SaveAsync(Guid ownerId, string provider, ReconnectTarget? target,
-        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false)
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false,
+        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -88,7 +101,7 @@ internal sealed class ConnectedAccountStore(
             db.ConnectedAccounts.Add(new ConnectedAccount
             {
                 OwnerId = ownerId, Provider = provider, ProviderAccountId = profile.Id, ConnectionId = connectionId,
-                Revision = Guid.NewGuid(), ProtectedTokens = ciphertext, CleanupEnabled = cleanupEnabled,
+                Revision = Guid.NewGuid(), ProtectedTokens = ciphertext, CleanupEnabled = cleanupEnabled, Capabilities = capabilities,
                 Mailbox = new MailboxAccount
                 {
                     OwnerId = ownerId, Provider = provider, Alias = connectionId, DisplayName = profile.DisplayName,
@@ -101,6 +114,7 @@ internal sealed class ConnectedAccountStore(
             account.Revision = Guid.NewGuid();
             account.ProtectedTokens = ciphertext;
             account.CleanupEnabled = cleanupEnabled;
+            account.Capabilities = capabilities;
             await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
             account.Mailbox.DisplayName = profile.DisplayName;
 
@@ -212,7 +226,7 @@ internal sealed class ConnectedAccountStore(
                 TokenProtector(ownerId, account.Provider, account.ProviderAccountId).Unprotect(account.ProtectedTokens));
             return tokens is null ? null
                 : new MailboxGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens,
-                    account.ProtectedTokens, account.CleanupEnabled);
+                    account.ProtectedTokens, account.CleanupEnabled, account.Capabilities);
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {
@@ -242,7 +256,7 @@ internal sealed class ConnectedAccountStore(
 
 internal sealed record MailboxGrant(
     string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens,
-    bool CleanupEnabled = false)
+    bool CleanupEnabled = false, ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail)
 {
     public override string ToString() => $"{nameof(MailboxGrant)} {{ {Provider} }}";
 }

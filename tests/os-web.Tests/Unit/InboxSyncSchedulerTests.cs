@@ -56,6 +56,19 @@ public sealed class InboxSyncSchedulerTests
     }
 
     [Fact]
+    public async Task EachNewCalendarConnectionGetsOneFirstRefreshAndRemovedOnesAreSkipped()
+    {
+        _schedule.ListFirstCalendarSyncsAsync(default).ReturnsForAnyArgs([(Alice, "removed"), (Bob, "bob-gmail")]);
+        _orchestrator.QueueAsync(Alice, Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("The selected connection does not belong to this owner."));
+
+        Assert.Equal(1, await Scheduler().EnqueueFirstCalendarSyncsAsync(default));
+
+        await _orchestrator.Received(1).QueueAsync(Bob, Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.SyncCalendar
+            && r.ConnectionAlias == "bob-gmail" && r.Id == "calendar-first-sync:bob-gmail"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task TheBackgroundLoopRunsImmediatelyThenEveryMinuteAndSurvivesTransientFailures()
     {
         var calls = new SemaphoreSlim(0);
