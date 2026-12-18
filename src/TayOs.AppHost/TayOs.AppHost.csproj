@@ -23,4 +23,8 @@
   <ItemGroup>
     <None Update="Authelia\development.yml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="Properties\" />
+  </ItemGroup>
 </Project>
