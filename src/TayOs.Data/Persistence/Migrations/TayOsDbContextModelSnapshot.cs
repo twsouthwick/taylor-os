@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218051818_RemoveOutlookCalendarSnapshots";
+    public override string LastMigrationId => "20261218054754_AddSemanticCleanup";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -100,6 +100,13 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)");
 
+                b.Property<string>("SemanticModel")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<double?>("SimilarityThreshold")
+                    .HasColumnType("double precision");
+
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasMaxLength(32)
@@ -139,6 +146,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("ContentVersion")
                     .HasColumnType("integer");
 
+                b.Property<bool>("Declined")
+                    .HasColumnType("boolean");
+
                 b.Property<string>("DestinationId")
                     .IsRequired()
                     .HasMaxLength(64)
@@ -173,6 +183,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)")
                     .UseCollation("C");
+
+                b.Property<double?>("Similarity")
+                    .HasColumnType("double precision");
 
                 b.Property<string>("Subject")
                     .IsRequired()
@@ -257,6 +270,45 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("FriendlyName");
 
                 b.ToTable("data_protection_keys");
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxKeepVector", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("SenderKey")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .UseCollation("C");
+
+                b.Property<string>("ProviderMessageId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<int>("Dimensions")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset>("LearnedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Model")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<Vector>("Vector")
+                    .IsRequired()
+                    .HasColumnType("vector");
+
+                b.HasKey("OwnerId", "MailboxAlias", "SenderKey", "ProviderMessageId");
+
+                b.ToTable("inbox_keep_vectors");
             });
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
@@ -998,6 +1050,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxKeepVector", b =>
+            {
+                b.HasOne("TayOs.Data.InboxSenderPreference", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias", "SenderKey")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

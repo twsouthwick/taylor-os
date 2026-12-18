@@ -35,7 +35,7 @@ internal static class WebHostingExtensions
             builder.AddNewsBrowser(web);
         }
 
-        foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS" })
+        foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS", "EMBEDDINGS_SIMILARITY_THRESHOLD" })
         {
             if (Environment.GetEnvironmentVariable(name) is { } value)
             {

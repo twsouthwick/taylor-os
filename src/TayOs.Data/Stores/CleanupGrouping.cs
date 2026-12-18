@@ -85,6 +85,99 @@ internal static partial class CleanupGrouping
 
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
+    /// <summary>Cosine similarity of two same-sized vectors, or null when they can't be compared.</summary>
+    internal static double? CosineSimilarity(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+    {
+        if (a.Length == 0 || a.Length != b.Length)
+        {
+            return null;
+        }
+        double dot = 0, normA = 0, normB = 0;
+        for (var i = 0; i < a.Length; i++)
+        {
+            dot += a[i] * (double)b[i];
+            normA += a[i] * (double)a[i];
+            normB += b[i] * (double)b[i];
+        }
+        return normA == 0 || normB == 0 ? null : dot / (Math.Sqrt(normA) * Math.Sqrt(normB));
+    }
+
+    /// <summary>
+    /// Joins exact-pattern groups whose mail is similar in meaning. Larger groups anchor first; a group joins the first
+    /// anchor with the same destination where any of its vectors is at least <paramref name="threshold"/> similar to one
+    /// of the anchor's own items, so matches never chain through another joined group. Joined items take the anchor's
+    /// group key and record that similarity. Items without a vector keep their exact group.
+    /// </summary>
+    internal static void JoinSimilarGroups(IReadOnlyList<CleanupPlanItem> items, IReadOnlyDictionary<string, float[]> vectors,
+        double threshold)
+    {
+        var groups = items.GroupBy(i => i.GroupKey, StringComparer.Ordinal)
+            .Select(g => g.ToList())
+            .OrderByDescending(g => g.Count).ThenBy(g => g[0].GroupKey, StringComparer.Ordinal)
+            .ToList();
+        List<List<CleanupPlanItem>> anchors = [];
+        foreach (var group in groups)
+        {
+            var joined = false;
+            foreach (var anchor in anchors.Where(a => a[0].DestinationId == group[0].DestinationId))
+            {
+                if (BestSimilarity(group, anchor, vectors) is { } similarity && similarity >= threshold)
+                {
+                    foreach (var item in group)
+                    {
+                        item.GroupKey = anchor[0].GroupKey;
+                        item.Similarity = Math.Round(similarity, 4);
+                    }
+                    joined = true;
+                    break;
+                }
+            }
+            if (!joined)
+            {
+                anchors.Add(group);
+            }
+        }
+    }
+
+    private static double? BestSimilarity(List<CleanupPlanItem> group, List<CleanupPlanItem> anchor, IReadOnlyDictionary<string, float[]> vectors)
+    {
+        double? best = null;
+        foreach (var item in group)
+        {
+            if (!vectors.TryGetValue(item.ProviderMessageId, out var vector))
+            {
+                continue;
+            }
+            foreach (var other in anchor)
+            {
+                if (vectors.TryGetValue(other.ProviderMessageId, out var otherVector)
+                    && CosineSimilarity(vector, otherVector) is { } similarity && (best is null || similarity > best))
+                {
+                    best = similarity;
+                }
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// The item a group is named after: its newest exact-pattern item, or its newest item when only mail that joined by
+    /// meaning remains.
+    /// </summary>
+    internal static CleanupPlanItem Anchor(IEnumerable<CleanupPlanItem> items) =>
+        items.OrderBy(i => i.Similarity is not null).ThenByDescending(i => i.ReceivedAtUtc)
+            .ThenBy(i => i.ProviderMessageId, StringComparer.Ordinal).First();
+
+    /// <summary>Why a group's items matched. Mentions no message content, so it's safe to show beside untrusted text.</summary>
+    internal static string MatchReason(int exact, int similar, double? minSimilarity)
+    {
+        var percent = $"at least {Math.Floor((minSimilarity ?? 0) * 100):0}% similar";
+        return similar == 0 ? "Same sender, subject pattern and destination."
+            : exact == 0 ? $"Similar in meaning to mail grouped here ({percent})."
+            : $"{exact} {(exact == 1 ? "shares" : "share")} the sender and subject pattern; {similar} more "
+              + $"{(similar == 1 ? "is" : "are")} similar in meaning ({percent}).";
+    }
+
     [GeneratedRegex(@"<([^<>]*)>\s*$")]
     private static partial Regex AngleAddress();
 

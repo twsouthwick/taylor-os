@@ -10,11 +10,15 @@ internal sealed record EmbeddingMessage(string ProviderMessageId, int ContentVer
 
 internal sealed record EmbeddingPage(string LastMessageId, IReadOnlyList<EmbeddingMessage> Pending);
 
+/// <summary>A message near another in the same mailbox. Sender and subject are untrusted provider text.</summary>
+internal sealed record SimilarMessage(string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc, double Similarity);
+
 internal interface IMessageEmbeddingStore
 {
     Task<EmbeddingPage?> ReadPageAsync(Guid ownerId, string alias, string? after, string model, int? dimensions, CancellationToken ct);
     Task<int> SavePageAsync(JobLease lease, string alias, string model, int? dimensions,
         IReadOnlyList<EmbeddingMessage> pending, IReadOnlyList<ReadOnlyMemory<float>> vectors, CancellationToken ct);
+    Task<IReadOnlyList<SimilarMessage>> FindSimilarMessagesAsync(Guid ownerId, string alias, string messageId, int limit, CancellationToken ct);
 }
 
 internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache) : IMessageEmbeddingStore
@@ -110,6 +114,46 @@ internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts
         return count;
     }
 
+    /// <summary>
+    /// The closest messages to one message in the same owner's mailbox, nearest first, with their cosine similarity.
+    /// Only vectors of the source's model and size, and of each message's current content, are compared.
+    /// </summary>
+    public async Task<IReadOnlyList<SimilarMessage>> FindSimilarMessagesAsync(Guid ownerId, string alias, string messageId, int limit,
+        CancellationToken ct)
+    {
+        var ids = await FindSimilarAsync(ownerId, alias, messageId, limit, ct);
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var source = await Current(db, alias).SingleOrDefaultAsync(e => e.ProviderMessageId == messageId, ct);
+        if (source is null)
+        {
+            return [];
+        }
+        var rows = await db.MessageEmbeddings.AsNoTracking()
+            .Where(e => e.MailboxAlias == alias && ids.Contains(e.ProviderMessageId)
+                && e.Model == source.Model && e.Dimensions == source.Dimensions)
+            .Join(db.InboxMessages.Where(m => m.MailboxAlias == alias), e => new { e.MailboxAlias, e.ProviderMessageId, e.ContentVersion },
+                m => new { m.MailboxAlias, m.ProviderMessageId, m.ContentVersion },
+                (e, m) => new { m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc, e.Vector })
+            .ToListAsync(ct);
+        var order = ids.Select((id, index) => (id, index)).ToDictionary(x => x.id, x => x.index, StringComparer.Ordinal);
+        var sourceVector = source.Vector.ToArray();
+        return rows.Select(r => CleanupGrouping.CosineSimilarity(sourceVector, r.Vector.ToArray()) is { } similarity
+                ? new SimilarMessage(r.ProviderMessageId, r.Sender, r.Subject, r.ReceivedAtUtc, similarity) : null)
+            .OfType<SimilarMessage>().OrderBy(m => order[m.MessageId]).ToList();
+    }
+
+    private static IQueryable<MessageEmbedding> Current(TayOsDbContext db, string alias)
+    {
+        var messages = db.InboxMessages;
+        return db.MessageEmbeddings.AsNoTracking().Where(e => e.MailboxAlias == alias
+            && messages.Any(m => m.MailboxAlias == e.MailboxAlias && m.ProviderMessageId == e.ProviderMessageId
+                && m.ContentVersion == e.ContentVersion));
+    }
+
     public async Task<IReadOnlyList<string>> FindSimilarAsync(Guid ownerId, string alias, string messageId, int limit,
         CancellationToken ct)
     {
@@ -120,8 +164,8 @@ internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts
             throw new ArgumentOutOfRangeException(nameof(limit));
         }
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var source = await db.MessageEmbeddings.AsNoTracking().SingleOrDefaultAsync(e =>
-            e.MailboxAlias == alias && e.ProviderMessageId == messageId, ct);
+        // Only vectors of each message's current content are compared, so a sync never leaves stale matches.
+        var source = await Current(db, alias).SingleOrDefaultAsync(e => e.ProviderMessageId == messageId, ct);
         if (source is null)
         {
             return [];
@@ -129,16 +173,17 @@ internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts
         if (source.Dimensions == 1536)
         {
             return await db.MessageEmbeddings.FromSql($"""
-                SELECT * FROM message_embeddings
-                WHERE "OwnerId" = {ownerId} AND "MailboxAlias" = {alias}
-                  AND "Model" = {source.Model} AND "Dimensions" = 1536 AND "ProviderMessageId" <> {messageId}
-                ORDER BY ("Vector"::vector(1536)) <=> {source.Vector}
+                SELECT e.* FROM message_embeddings e
+                WHERE e."OwnerId" = {ownerId} AND e."MailboxAlias" = {alias}
+                  AND e."Model" = {source.Model} AND e."Dimensions" = 1536 AND e."ProviderMessageId" <> {messageId}
+                  AND EXISTS (SELECT 1 FROM inbox_messages m WHERE m."OwnerId" = e."OwnerId" AND m."MailboxAlias" = e."MailboxAlias"
+                      AND m."ProviderMessageId" = e."ProviderMessageId" AND m."ContentVersion" = e."ContentVersion")
+                ORDER BY (e."Vector"::vector(1536)) <=> {source.Vector}
                 LIMIT {limit}
                 """).Select(e => e.ProviderMessageId).ToListAsync(ct);
         }
-        return await db.MessageEmbeddings.AsNoTracking()
-            .Where(e => e.MailboxAlias == alias && e.ProviderMessageId != messageId
-                && e.Model == source.Model && e.Dimensions == source.Dimensions)
+        return await Current(db, alias)
+            .Where(e => e.ProviderMessageId != messageId && e.Model == source.Model && e.Dimensions == source.Dimensions)
             .OrderBy(e => e.Vector.CosineDistance(source.Vector)).Take(limit)
             .Select(e => e.ProviderMessageId).ToListAsync(ct);
     }
