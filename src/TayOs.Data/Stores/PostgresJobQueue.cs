@@ -148,10 +148,17 @@ internal sealed class PostgresJobQueue(
         if (request.Kind == JobKind.ApplyCleanupPlan)
         {
             var preview = await db.Jobs.SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
-                && j.Kind == JobKind.BuildCleanupPreview && j.Status == WorkItemStatus.Completed, ct)
+                && (j.Kind == JobKind.BuildCleanupPreview || j.Kind == JobKind.AgenticCleanupTurn) && j.Status == WorkItemStatus.Completed, ct)
                 ?? throw new InvalidOperationException("Confirm a completed cleanup preview before queueing cleanup.");
             alias = preview.ConnectionAlias;
             key = $"confirm:{preview.Id:N}";
+        }
+
+        if ((request.Kind == JobKind.AgenticCleanupTurn) != (request.CleanupChat is not null)
+            || request.CleanupChat is { IsValid: false })
+        {
+            throw new InvalidOperationException(
+                $"Ask for cleanup in at most {CleanupChatTurn.MaxMessageLength} characters, with at most {CleanupChatTurn.MaxHistory} earlier requests.");
         }
 
         if (request.Kind == JobKind.RefreshNews && alias is not null)
@@ -238,7 +245,8 @@ internal sealed class PostgresJobQueue(
                 request.MessageId, request.Thread)
             {
                 CalendarChange = request.Kind == JobKind.PreviewCalendarChanges ? request.CalendarChange : null,
-                CalendarPreviewId = calendarPlan?.PreviewId
+                CalendarPreviewId = calendarPlan?.PreviewId,
+                CleanupChat = request.CleanupChat
             });
         }
 

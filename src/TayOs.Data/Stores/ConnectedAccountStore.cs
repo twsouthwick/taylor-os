@@ -107,7 +107,8 @@ internal sealed class ConnectedAccountStore(
             // Confirmation and retry share this owner lock with the job queue. Old previews (including in-flight
             // previews) and confirmed cleanup that hasn't started cannot be reused. A running or finished apply stays
             // in Activity; it stops before its next write because the grant revision changed.
-            await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId && (j.Kind == JobKind.BuildCleanupPreview
+            await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId
+                && (j.Kind == JobKind.BuildCleanupPreview || j.Kind == JobKind.AgenticCleanupTurn
                 || (j.Kind == JobKind.ApplyCleanupPlan && j.Status == WorkItemStatus.Queued))).ExecuteDeleteAsync(ct);
             await db.CleanupPlans.Where(p => p.MailboxAlias == account.ConnectionId
                     && (p.Status == CleanupPlanStatus.Prepared || p.Status == CleanupPlanStatus.Confirmed))

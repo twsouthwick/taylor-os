@@ -57,6 +57,8 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<InboxKeepVector> InboxKeepVectors => Set<InboxKeepVector>();
 
+    internal DbSet<CleanupInstruction> CleanupInstructions => Set<CleanupInstruction>();
+
     internal DbSet<NewsSubscription> NewsSubscriptions => Set<NewsSubscription>();
 
     internal DbSet<NewsEntry> NewsEntries => Set<NewsEntry>();
@@ -348,6 +350,8 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(p => p.MailboxAlias).HasMaxLength(64);
             entity.Property(p => p.Provider).HasMaxLength(32);
             entity.Property(p => p.Status).HasConversion<string>().HasMaxLength(32);
+            entity.Property(p => p.Source).HasConversion<string>().HasMaxLength(32).HasDefaultValue(CleanupPlanSource.Suggestions)
+                .HasSentinel((CleanupPlanSource)(-1));
             entity.Property(p => p.Digest).HasMaxLength(64);
             entity.Property(p => p.SemanticModel).HasMaxLength(256);
             entity.HasIndex(p => new { p.OwnerId, p.MailboxAlias, p.CreatedAtUtc });
@@ -373,6 +377,21 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(i => i.Subject).HasMaxLength(512);
             entity.Property(i => i.Outcome).HasConversion<string>().HasMaxLength(32);
             entity.Property(i => i.OutcomeReason).HasMaxLength(256);
+            entity.Property(i => i.Reason).HasMaxLength(200);
+        });
+
+        modelBuilder.Entity<CleanupInstruction>(entity =>
+        {
+            entity.ToTable("cleanup_instructions");
+            entity.HasKey(i => new { i.OwnerId, i.Id });
+            entity.HasQueryFilter(i => CurrentOwnerId == i.OwnerId);
+            entity.Property(i => i.MailboxAlias).HasMaxLength(64);
+            entity.Property(i => i.Name).HasMaxLength(CleanupInstruction.MaxNameLength).IsRequired();
+            entity.Property(i => i.Text).HasMaxLength(CleanupInstruction.MaxTextLength).IsRequired();
+            entity.HasIndex(i => new { i.OwnerId, i.MailboxAlias });
+            entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(i => i.OwnerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(i => new { i.OwnerId, i.MailboxAlias })
+                .IsRequired(false).OnDelete(DeleteBehavior.Cascade);
         });
     }
 
