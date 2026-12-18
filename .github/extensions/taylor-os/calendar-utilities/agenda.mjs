@@ -8,7 +8,7 @@ import { calendars, readAgenda } from "./calendar.mjs";
 /** @type {WeakMap<import("./store.mjs").Store, ReturnType<typeof agenda>>} */
 const refreshes = new WeakMap();
 
-/** @param {import("./store.mjs").Store} store @param {ReturnType<import("./accounts.mjs").createCalendarAccounts>} accounts */
+/** @param {import("./store.mjs").Store} store @param {ReturnType<typeof import("./accounts.mjs").createCalendarAccounts>} accounts */
 export function refreshAgenda(store, accounts) {
     const active = refreshes.get(store);
     if (active) return active;
@@ -40,7 +40,7 @@ function overlaps(event, { date, nextDate, start, end }) {
 
 /**
  * @param {import("./store.mjs").Store} store
- * @param {ReturnType<import("./accounts.mjs").createCalendarAccounts>} accounts
+ * @param {ReturnType<typeof import("./accounts.mjs").createCalendarAccounts>} accounts
  * @param {boolean} refresh
  * @param {Date} [now]
  */

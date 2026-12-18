@@ -32,7 +32,7 @@ function stringInput(input, key) {
 
 /**
  * Classifies Inbox items using workflow-owned subagents, leaving the foreground chat available.
- * @param {ReturnType<import("../work-queue.mjs").createWorkQueue>} workQueue
+ * @param {ReturnType<typeof import("../work-queue.mjs").createWorkQueue>} workQueue
  * @param {() => Pick<import("./mail.mjs").Mail, "inboxAnalysisSnapshot" | "loadInboxAnalysis" | "saveInboxAnalysis">} [getMail]
  */
 export function createInboxClassificationWorkflow(workQueue, getMail = () => services().mail) {
@@ -347,7 +347,7 @@ export const canvasTools = [
 ];
 
 /**
- * @param {{workQueue: ReturnType<import("../work-queue.mjs").createWorkQueue>,
+ * @param {{workQueue: ReturnType<typeof import("../work-queue.mjs").createWorkQueue>,
  *   startInboxClassification: (alias: string) => Promise<unknown>,
  *   resumeInboxClassification?: (alias: string, workItemId: string) => Promise<unknown>,
  *   reportRecoveryError?: (error: unknown) => void, getServices?: typeof services}} options

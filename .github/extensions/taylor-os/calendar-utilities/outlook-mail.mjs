@@ -36,7 +36,7 @@ function graphPath(link) {
 
 /**
  * @param {{
- *   accounts: ReturnType<import("./accounts.mjs").createMailboxAccounts>,
+ *   accounts: ReturnType<typeof import("./accounts.mjs").createMailboxAccounts>,
  *   graph?: (account: OutlookMailbox, path: string, options?: RequestInit) => Promise<any>,
  *   execute?: ExecuteCleanup, mapFolders?: LoadFolders
  * }} options
