@@ -10,59 +10,47 @@
 @inject TimeProvider Time
 @inject ILogger<MailTab> Logger
 
-@* Composes the Mail pane: command bar, navigation rail and the open view. State and actions live in the state classes. *@
-<section class="tab-section mail-pane" aria-labelledby="inbox-heading">
-    <MailCommandBar NeedsYouCount="_inbox.Overview.NeedsYouTotal" ShowFilters="@(_view == MailView.Inbox && _inbox.HasMailboxes)"
-                    Mailboxes="_inbox.Overview.Mailboxes" Filter="_inbox.Filter" OnFilterChanged="ApplyFiltersAsync" />
+@* Composes the Mail pane on the shared pane layout: command bar, navigation rail, the open view and, for a folder, the
+   reading pane. State and actions live in the state classes. *@
+<PaneLayout class="mail-pane" Label="Mail" CommandBar="CommandBar" Rail="Rail" Detail="@(ShowsFolder ? Detail : null)">
     @if (_inbox.Message is not null)
     {
-        <p role="status" class="mail-status">@_inbox.Message</p>
+        <PaneState Kind="PaneStateKind.Notice" State="inbox-status">@_inbox.Message</PaneState>
     }
-
-    <div class="mail-layout">
-        <MailRail Overview="_inbox.Overview" ShowFolders="_inbox.HasMailboxes" View="_view" Folder="_inbox.Folder"
-                  OnOpenFolder="OpenFolder" OnShowView="ShowView" Mailboxes="@(_inbox.HasMailboxes ? MailboxCards : null)" />
-
-        @switch (_view)
-        {
-            case MailView.Cleanup:
-                <CleanupView Mailboxes="_inbox.Overview.Mailboxes" State="_cleanup" SimilarityEnabled="Inbox.SimilarityEnabled" />
-                break;
-            case MailView.Settings:
-                <SettingsView Selection="_selection" />
-                break;
-            default:
-                @if (_session.OwnerId is null)
-                {
-                    <div class="mail-content"><p>@_selection.StatusMessage</p></div>
-                }
-                else if (!_inbox.Loaded)
-                {
-                    <div class="mail-content"><p class="inbox-loading">Loading saved Inbox…</p></div>
-                }
-                else if (_inbox.Unavailable)
-                {
-                    <div class="mail-content"><p role="status">Saved Inbox data is temporarily unavailable.</p></div>
-                }
-                else if (!_inbox.HasMailboxes)
-                {
-                    <div class="mail-content"><p>Connect an Outlook or Gmail account in Accounts to sync your Inbox.</p></div>
-                }
-                else
-                {
-                    var selected = _inbox.Selected;
-                    <div class="mail-content inbox-view">
-                        <MessageList @key="_inbox.Folder" @ref="_list" Group="_inbox.Folder" Title="@MailInboxState.FolderTitle(_inbox.Folder)"
-                                     Total="_inbox.Overview.Group(_inbox.Folder).Total" ItemsProvider="_inbox.ProvideMessagesAsync"
-                                     SelectedKey="_inbox.SelectedKey" Now="Time.GetUtcNow()" OnSelect="_inbox.Select" />
-                        <ReadingPane Group="@(selected?.Group ?? _inbox.Folder)" Message="selected?.Message" Actions="_actions" />
-                    </div>
-                }
-                break;
-        }
-    </div>
-</section>
-
+    @switch (_view)
+    {
+        case MailView.Cleanup:
+            <CleanupView Mailboxes="_inbox.Overview.Mailboxes" State="_cleanup" SimilarityEnabled="Inbox.SimilarityEnabled" />
+            break;
+        case MailView.Settings:
+            <SettingsView Selection="_selection" />
+            break;
+        default:
+            @if (_session.OwnerId is null)
+            {
+                <PaneState State="signed-out">@_selection.StatusMessage</PaneState>
+            }
+            else if (!_inbox.Loaded)
+            {
+                <PaneState Kind="PaneStateKind.Loading" State="loading">Loading saved Inbox…</PaneState>
+            }
+            else if (_inbox.Unavailable)
+            {
+                <PaneState Kind="PaneStateKind.Notice" State="unavailable">Saved Inbox data is temporarily unavailable.</PaneState>
+            }
+            else if (!_inbox.HasMailboxes)
+            {
+                <PaneState State="no-mailboxes">Connect an Outlook or Gmail account in Accounts to sync your Inbox.</PaneState>
+            }
+            else
+            {
+                <MessageList @key="_inbox.Folder" @ref="_list" Group="_inbox.Folder" Title="@MailInboxState.FolderTitle(_inbox.Folder)"
+                             Total="_inbox.Overview.Group(_inbox.Folder).Total" ItemsProvider="_inbox.ProvideMessagesAsync"
+                             SelectedKey="_inbox.SelectedKey" Now="Time.GetUtcNow()" OnSelect="_inbox.Select" />
+            }
+            break;
+    }
+</PaneLayout>
 @code {
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
@@ -75,6 +63,20 @@
     private MailView _view = MailView.Inbox;
     private MessageList? _list;
     private string? _jobFingerprint;
+
+    private bool ShowsFolder => _view == MailView.Inbox && _inbox.HasMailboxes;
+
+    private RenderFragment CommandBar => @<MailCommandBar NeedsYouCount="_inbox.Overview.NeedsYouTotal" ShowFilters="ShowsFolder"
+        Mailboxes="_inbox.Overview.Mailboxes" Filter="_inbox.Filter" OnFilterChanged="ApplyFiltersAsync" />;
+
+    private RenderFragment Rail => @<MailRail Overview="_inbox.Overview" ShowFolders="_inbox.HasMailboxes" View="_view" Folder="_inbox.Folder"
+        OnOpenFolder="OpenFolder" OnShowView="ShowView" Mailboxes="@(_inbox.HasMailboxes ? MailboxCards : null)" />;
+
+    private RenderFragment Detail => __builder =>
+    {
+        var selected = _inbox.Selected;
+        <ReadingPane Group="@(selected?.Group ?? _inbox.Folder)" Message="selected?.Message" Actions="_actions" />
+    };
 
     private RenderFragment MailboxCards => @<text>
         @foreach (var mailbox in _inbox.Overview.Mailboxes)

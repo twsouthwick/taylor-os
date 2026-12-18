@@ -1,0 +1,16 @@
+.generated-summary {
+    margin: 0.25rem 0;
+}
+
+.generated-note {
+    color: var(--text-muted);
+}
+
+.sync-error {
+    color: var(--danger);
+}
+.mailbox-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}

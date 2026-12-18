@@ -1,0 +1,9 @@
+.cleanup-view {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.cleanup-view h3 {
+    margin: 0;
+}
