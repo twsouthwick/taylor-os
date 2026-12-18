@@ -225,9 +225,7 @@ internal sealed class PostgresJobQueue(
         }
 
         // One digest refresh at a time: a request while one is queued or running is acknowledged as that job.
-        if (request.Kind == JobKind.DigestMessages && await db.Jobs.Where(j => j.Kind == JobKind.DigestMessages
-                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
-            .OrderByDescending(j => j.Sequence).FirstOrDefaultAsync(ct) is { } activeDigest)
+        if (request.Kind == JobKind.DigestMessages && await ActiveDigestAsync(db, ct) is { } activeDigest)
         {
             return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeDigest, ct);
         }
@@ -271,6 +269,11 @@ internal sealed class PostgresJobQueue(
         signals.Publish(ownerId, wakeWorker: true);
         return job;
     }
+
+    private static Task<Job?> ActiveDigestAsync(TayOsDbContext db, CancellationToken ct) =>
+        db.Jobs.Where(j => j.Kind == JobKind.DigestMessages
+                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
+            .OrderByDescending(j => j.Sequence).FirstOrDefaultAsync(ct)!;
 
     // A repeated confirmation returns the original apply job only for the exact preview it confirmed.
     private static async Task RequireConfirmedDigestAsync(TayOsDbContext db, TabWorkRequest request, Job job, CancellationToken ct)
@@ -320,6 +323,12 @@ internal sealed class PostgresJobQueue(
         if (original.Kind == JobKind.RefreshNews && await ExistingNewsRefresh(db, null, ct) is { } refresh)
         {
             return (await AcknowledgeAsAsync(db, transaction, ownerId, key, refresh, ct)).ToSnapshot();
+        }
+
+        // As in EnqueueAsync, retrying a digest while one is queued or running is acknowledged as that job.
+        if (original.Kind == JobKind.DigestMessages && await ActiveDigestAsync(db, ct) is { } activeDigest)
+        {
+            return (await AcknowledgeAsAsync(db, transaction, ownerId, key, activeDigest, ct)).ToSnapshot();
         }
 
         var job = NewJob(ownerId, original.Kind, original.ConnectionAlias, key, original.ReplaySafe,

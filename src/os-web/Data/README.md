@@ -361,9 +361,11 @@ connection's display name and last successful Inbox sync.
 
 **Refresh digest** in the Messages tab queues a `DigestMessages` job
 ([#166](https://github.com/twsouthwick/taylor-os/issues/166)). It runs through the Copilot job handler
-pattern below and covers every one of the owner's threads from `IMessageThreadSource` with activity in the
-last 7 days (no count cap, Needs-you first), across every connection, so the job has no connection alias. It runs on its
-own `:messages` lane, and a refresh requested while one is queued or running is acknowledged as that job.
+pattern below and reads every one of the owner's threads from `IMessageThreadSource` with activity in the
+last 7 days, across every connection, so the job has no connection alias. To bound the prompt it sends at most
+100 of them (Needs-you first, then the most recent); the saved digest records how many were left out, and the
+Messages tab and the job's message say so. It runs on its
+own `:messages` lane, and a refresh or retry requested while one is queued or running is acknowledged as that job.
 Refresh is manual only.
 
 - **What's sent.** Each thread gets a per-job ref (`t1`, `t2`, ...), never its key or provider ids. A new

@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261218054333_AddMessageDigest")]
-partial class _20261218054333_AddMessageDigest
+[Migration("20261218152701_AddMessageDigest")]
+partial class _20261218152701_AddMessageDigest
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -98,6 +98,13 @@ partial class _20261218054333_AddMessageDigest
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)");
 
+                b.Property<string>("SemanticModel")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<double?>("SimilarityThreshold")
+                    .HasColumnType("double precision");
+
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasMaxLength(32)
@@ -137,6 +144,9 @@ partial class _20261218054333_AddMessageDigest
                 b.Property<int>("ContentVersion")
                     .HasColumnType("integer");
 
+                b.Property<bool>("Declined")
+                    .HasColumnType("boolean");
+
                 b.Property<string>("DestinationId")
                     .IsRequired()
                     .HasMaxLength(64)
@@ -171,6 +181,9 @@ partial class _20261218054333_AddMessageDigest
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)")
                     .UseCollation("C");
+
+                b.Property<double?>("Similarity")
+                    .HasColumnType("double precision");
 
                 b.Property<string>("Subject")
                     .IsRequired()
@@ -255,6 +268,45 @@ partial class _20261218054333_AddMessageDigest
                 b.HasKey("FriendlyName");
 
                 b.ToTable("data_protection_keys");
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxKeepVector", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("SenderKey")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .UseCollation("C");
+
+                b.Property<string>("ProviderMessageId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<int>("Dimensions")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset>("LearnedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Model")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<Vector>("Vector")
+                    .IsRequired()
+                    .HasColumnType("vector");
+
+                b.HasKey("OwnerId", "MailboxAlias", "SenderKey", "ProviderMessageId");
+
+                b.ToTable("inbox_keep_vectors");
             });
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
@@ -600,6 +652,9 @@ partial class _20261218054333_AddMessageDigest
                     .IsRequired()
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
+
+                b.Property<int>("OmittedThreads")
+                    .HasColumnType("integer");
 
                 b.Property<string>("PromptVersion")
                     .IsRequired()
@@ -1080,6 +1135,15 @@ partial class _20261218054333_AddMessageDigest
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxKeepVector", b =>
+            {
+                b.HasOne("TayOs.Data.InboxSenderPreference", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias", "SenderKey")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

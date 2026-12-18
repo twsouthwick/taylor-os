@@ -220,12 +220,12 @@ public sealed class DigestMessagesJobHandlerTests
     }
 
     [Fact]
-    public async Task EveryQualifyingThreadIsDigestedWithoutACap()
+    public async Task TheWholeWindowIsReadButAtMostTheLimitIsSentAndTheRestCounted()
     {
-        var threads = Enumerable.Range(1, MessageThreadLimits.MaxThreads + 20)
+        var threads = Enumerable.Range(1, DigestMessagesJobHandler.MaxThreads + 20)
             .Select(i => Thread($"mail.work.t{i}", $"Thread {i}", needsYou: false, hoursAgo: 1, ("Dana", $"Note {i}.")))
             .ToArray();
-        var refs = Enumerable.Range(1, threads.Length).Select(i => $"t{i}").ToList();
+        var refs = Enumerable.Range(1, DigestMessagesJobHandler.MaxThreads).Select(i => $"t{i}").ToList();
         var agent = new FakeAIAgent(JsonSerializer.Serialize(new
         {
             summaries = refs.Select(r => new { thread = r, summary = $"Summary {r}." }),
@@ -233,10 +233,14 @@ public sealed class DigestMessagesJobHandlerTests
         }));
         var test = new Harness(agent, new FakeThreadSource().Add(Owner, threads));
 
-        await test.Handler.RunAsync(Payload, Execution(Owner), default);
+        var outcome = await test.Handler.RunAsync(Payload, Execution(Owner), default);
 
         Assert.Null(Assert.Single(test.Source.Queries).MaxThreads);
-        Assert.Equal(threads.Select(thread => thread.Key), Assert.Single(test.Store.Saves).Digest.Threads.Select(thread => thread.Key));
+        Assert.DoesNotContain($"\"t{DigestMessagesJobHandler.MaxThreads + 1}\"", Prompt(agent));
+        var saved = Assert.Single(test.Store.Saves).Digest;
+        Assert.Equal(threads.Take(DigestMessagesJobHandler.MaxThreads).Select(thread => thread.Key), saved.Threads.Select(thread => thread.Key));
+        Assert.Equal(20, saved.OmittedThreads);
+        Assert.Contains("Left out 20 older conversations", outcome.Message);
     }
 
     [Fact]

@@ -12,9 +12,12 @@ internal sealed record DigestThread(string Key, string ConnectionAlias, string S
 /// <summary>A model-proposed topic and the keys of the threads in it, in display order.</summary>
 internal sealed record DigestTopic(string Title, IReadOnlyList<string> ThreadKeys);
 
-/// <summary>An owner's validated digest, with the model and prompt version that produced it.</summary>
+/// <summary>
+/// An owner's validated digest, with the model and prompt version that produced it. <paramref name="OmittedThreads"/>
+/// counts qualifying threads left out to keep the prompt bounded.
+/// </summary>
 internal sealed record MessageDigest(Guid JobId, string Model, string PromptVersion, DateTimeOffset GeneratedAtUtc,
-    IReadOnlyList<DigestTopic> Topics, IReadOnlyList<DigestThread> Threads);
+    IReadOnlyList<DigestTopic> Topics, IReadOnlyList<DigestThread> Threads, int OmittedThreads = 0);
 
 internal interface IMessageDigestStore
 {
@@ -34,14 +37,19 @@ internal sealed class MessageDigestStore(OwnerScopedDbContextFactory contexts, P
     public async Task<MessageDigest?> ReadAsync(Guid ownerId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        // The record and its thread rows come from one snapshot, so a concurrent save is never seen half-applied.
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var record = await db.MessageDigests.AsNoTracking().SingleOrDefaultAsync(ct);
         if (record is null)
         {
             return null;
         }
 
+        var rows = await db.MessageDigestThreads.AsNoTracking().OrderBy(t => t.ThreadKey).ToListAsync(ct);
+        await transaction.CommitAsync(ct);
+
         var threads = new List<DigestThread>();
-        foreach (var row in await db.MessageDigestThreads.AsNoTracking().OrderBy(t => t.ThreadKey).ToListAsync(ct))
+        foreach (var row in rows)
         {
             // A thread whose text can't be decrypted (for example after a key ring change) is left out.
             if (ProtectedCache.TryUnprotect(cache.ForMessageDigest(ownerId, "subject", row.ThreadKey), row.Subject, out var subject)
@@ -63,7 +71,8 @@ internal sealed class MessageDigestStore(OwnerScopedDbContextFactory contexts, P
             .Select(topic => new DigestTopic(topic.Title, topic.Keys.Where(present.Contains).ToArray()))
             .Where(topic => topic.ThreadKeys.Count > 0)
             .ToArray();
-        return new MessageDigest(record.JobId, record.Model, record.PromptVersion, record.GeneratedAtUtc, topics, threads);
+        return new MessageDigest(record.JobId, record.Model, record.PromptVersion, record.GeneratedAtUtc, topics, threads,
+            record.OmittedThreads);
     }
 
     public async Task SaveAsync(JobLease lease, MessageDigest digest, CancellationToken ct)
@@ -125,6 +134,7 @@ internal sealed class MessageDigestStore(OwnerScopedDbContextFactory contexts, P
         record.PromptVersion = digest.PromptVersion;
         record.GeneratedAtUtc = digest.GeneratedAtUtc;
         record.Topics = cache.ForMessageDigest(ownerId, "topics").Protect(JsonSerializer.Serialize(topics));
+        record.OmittedThreads = digest.OmittedThreads;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
     }

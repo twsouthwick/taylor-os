@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218054333_AddMessageDigest : Migration
+public partial class _20261218152701_AddMessageDigest : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -47,7 +47,8 @@ public partial class _20261218054333_AddMessageDigest : Migration
                 Model = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 PromptVersion = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false),
                 GeneratedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
-                Topics = table.Column<string>(type: "text", nullable: false)
+                Topics = table.Column<string>(type: "text", nullable: false),
+                OmittedThreads = table.Column<int>(type: "integer", nullable: false)
             },
             constraints: table =>
             {

@@ -80,7 +80,7 @@ internal static class PaneInputRegistration
             var threads = digest.Threads.ToDictionary(thread => thread.Key, StringComparer.Ordinal);
             return new PaneMessageDigest(digest.GeneratedAtUtc, digest.Topics.Select(topic => new PaneDigestTopic(topic.Title,
                 topic.ThreadKeys.Select(key => threads[key]).Select(thread => new PaneDigestThread(thread.Key, thread.Subject,
-                    thread.Summary, thread.NeedsYou, thread.LatestActivityUtc)).ToArray())).ToArray());
+                    thread.Summary, thread.NeedsYou, thread.LatestActivityUtc)).ToArray())).ToArray(), digest.OmittedThreads);
         }
     }
 

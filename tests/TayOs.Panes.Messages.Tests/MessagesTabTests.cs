@@ -248,6 +248,57 @@ public sealed class MessagesTabTests
         Assert.Equal(status is WorkItemStatus.Queued or WorkItemStatus.Running, tab.Find("button.refresh-digest").HasAttribute("disabled"));
     }
 
+    [Fact]
+    public async Task TheQueuedRefreshIsForgottenOnceTheJobsListHasSeenIt()
+    {
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(null), orchestrator);
+        var tab = Render(context);
+        await tab.Find("button.refresh-digest").ClickAsync(new());
+        var queued = orchestrator.Queued!;
+        tab.Render(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([queued with { Status = WorkItemStatus.Completed, UpdatedAt = Now.AddSeconds(5) }], null, default, default)));
+
+        // The job later falls out of the recent jobs list.
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+
+        Assert.Empty(tab.FindAll("[data-state=digest-queued]"));
+        Assert.False(tab.Find("button.refresh-digest").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task AFailedDigestReadIsRetriedOnTheNextUpdateAndKeepsTheLastDigest()
+    {
+        var digest = new FakeDigest(SavedDigest);
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = Render(context);
+        var completed = Job("digest", JobKind.DigestMessages, WorkItemStatus.Completed) with { ConnectionAlias = null };
+
+        digest.Failure = new TimeoutException();
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([completed], null, default, default)));
+        Assert.Equal(2, digest.RequestedOwners.Count);
+        Assert.Equal(2, tab.FindAll(".digest-thread").Count);
+        Assert.Empty(tab.FindAll("[data-state=digest-load-failed]"));
+
+        digest.Failure = null;
+        digest.Result = SavedDigest with { Topics = [SavedDigest.Topics[0]] };
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([completed], null, default, default)));
+
+        Assert.Equal(3, digest.RequestedOwners.Count);
+        Assert.Single(tab.FindAll(".digest-thread"));
+    }
+
+    [Fact]
+    public async Task ConversationsLeftOutOfTheDigestAreCounted()
+    {
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest with { OmittedThreads = 12 }));
+
+        var tab = Render(context);
+
+        Assert.Equal("12 conversations aren't in this digest. A digest covers your most important and most recent conversations, up to a limit.",
+            Text(tab.Find("[data-state=digest-omitted]")));
+    }
+
     private static WorkItemProgress Job(string id, JobKind kind, WorkItemStatus status) =>
         new(id, "Mail", id, status, 0, "", Now, [], [], kind, "work");
 
@@ -287,12 +338,13 @@ public sealed class MessagesTabTests
     private sealed class FakeDigest(PaneMessageDigest? result) : IMessagesPaneDigest
     {
         public PaneMessageDigest? Result { get; set; } = result;
+        public Exception? Failure { get; set; }
         public List<Guid> RequestedOwners { get; } = [];
 
         public Task<PaneMessageDigest?> ReadAsync(Guid ownerId, CancellationToken ct)
         {
             RequestedOwners.Add(ownerId);
-            return Task.FromResult(Result);
+            return Failure is not null ? Task.FromException<PaneMessageDigest?>(Failure) : Task.FromResult(Result);
         }
     }
 

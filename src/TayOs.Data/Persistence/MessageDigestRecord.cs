@@ -14,6 +14,9 @@ internal sealed class MessageDigestRecord
     public string PromptVersion { get; set; } = null!;
     public DateTimeOffset GeneratedAtUtc { get; set; }
     public string Topics { get; set; } = null!;
+
+    /// <summary>Qualifying threads left out because the digest sends at most a bounded number to Copilot.</summary>
+    public int OmittedThreads { get; set; }
 }
 
 /// <summary>

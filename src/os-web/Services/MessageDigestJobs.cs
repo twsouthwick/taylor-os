@@ -19,6 +19,8 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
     /// <summary>Changes whenever the instructions, schema or what is sent changes, so every thread is summarized again.</summary>
     internal const string PromptVersion = "messages-digest.v1";
     internal const string DefaultModel = "copilot-default";
+    /// <summary>The most threads one digest sends to Copilot, which bounds the prompt (about 4 KB per thread at most).</summary>
+    internal const int MaxThreads = MessageThreadLimits.MaxThreads;
     internal const int MaxMessagesPerThread = 3;
     internal const int MaxTopics = 8;
     private const int MaxSubjectLength = MessageThreadLimits.MaxSubjectLength;
@@ -59,10 +61,11 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
             ? previous.Threads.ToDictionary(thread => thread.Key, StringComparer.Ordinal)
             : new Dictionary<string, DigestThread>(StringComparer.Ordinal);
 
-        // Every one of the job owner's threads in the window is included; their keys never leave this job.
+        // Every one of the job owner's threads in the window is read; their keys never leave this job. At most MaxThreads
+        // (Needs-you first, as the source orders them) are sent so the prompt stays bounded, and the rest are counted.
         var list = await source.ListRecentThreadsAsync(ownerId,
             new MessageThreadQuery(MessageThreadLimits.DefaultActiveWithin, MaxThreads: null), cancellationToken);
-        var input = list.Threads.Select((thread, index) =>
+        var input = list.Threads.Take(MaxThreads).Select((thread, index) =>
         {
             var hash = ContentHash(thread);
             var saved = reusable.GetValueOrDefault(thread.Key);
@@ -92,12 +95,15 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
 
         var threads = input.Select(item => new DigestThread(item.Thread.Key, item.Thread.Connection.Alias,
             Subject(item.Thread), item.Thread.NeedsYou, item.Thread.LatestActivity, item.Hash, summaries[item.Thread.Key])).ToList();
-        var digest = new MessageDigest(execution.Id, model, PromptVersion, timeProvider.GetUtcNow(), Rank(topics, threads), threads);
+        var omitted = list.Threads.Count - input.Count;
+        var digest = new MessageDigest(execution.Id, model, PromptVersion, timeProvider.GetUtcNow(), Rank(topics, threads), threads,
+            omitted);
         await store.SaveAsync(execution.Lease, digest, cancellationToken);
 
         var message = input.Count == 0 ? "No conversations to digest."
             : $"Digested {Count(input.Count, "conversation")} in {Count(digest.Topics.Count, "topic")}; "
-              + (summarized == 0 ? "none had changed." : $"summarized {summarized} new or changed.");
+              + (summarized == 0 ? "none had changed." : $"summarized {summarized} new or changed.")
+              + (omitted == 0 ? "" : $" Left out {Count(omitted, "older conversation")} over the limit of {MaxThreads}.");
         var summary = new TabSummary($"{execution.Id}-digest", payload.Title, message, Source: payload.Source);
         return new JobOutcome(new JobResult([summary], [], 1, 0), message);
     }

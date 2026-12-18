@@ -64,6 +64,28 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task RetryingAFailedDigestWhileAnotherIsActiveIsAcknowledgedAsThatJob()
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        var queue = test.CreateQueue(3);
+        var failed = await queue.EnqueueAsync(test.OwnerId, Digest("failed"), replaySafe: true, default);
+        var claim = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        Assert.Equal(failed.Id, claim.Id);
+        Assert.True(await queue.FinishAsync(claim, WorkItemStatus.Failed, "Copilot failed.", "error", null, TimeSpan.Zero, default));
+        var active = await queue.EnqueueAsync(test.OwnerId, Digest("active"), replaySafe: true, default);
+
+        Assert.Equal(active.Id, (await queue.RetryAsync(test.OwnerId, failed.Id, default))?.Id);
+        Assert.Equal(active.Id, (await queue.RetryAsync(test.OwnerId, failed.Id, default))?.Id);
+
+        // Once nothing is active, the same retry key still returns that job rather than starting another.
+        var running = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        Assert.True(await queue.FinishAsync(running, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.Equal(active.Id, (await queue.RetryAsync(test.OwnerId, failed.Id, default))?.Id);
+
+        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: JobKind.DigestMessages);
+    }
+
+    [PostgresFact]
     public async Task LockedLaneHeadIsSkippedWithoutOvertakingIt()
     {
         await using var test = await JobTest.CreateAsync(postgres);
