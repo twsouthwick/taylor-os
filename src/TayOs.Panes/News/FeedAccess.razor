@@ -1,0 +1,52 @@
+<details class="news-access" open="@Open">
+    <summary>Access &amp; credentials</summary>
+    @foreach (var use in Enum.GetValues<NewsCredentialUse>())
+    {
+        var access = use == NewsCredentialUse.Feed ? FeedCredential : ArticleCredential;
+        var label = use == NewsCredentialUse.Feed ? "feed" : "article";
+        var reconnect = access is not null || (use == NewsCredentialUse.Feed && Feed.FeedSignInRequired);
+        <div class="news-access-row" @key="use">
+            <div class="news-access-actions">
+                <span>@NewsLabels.AccessLabel(use, access)</span>
+                <button type="button" disabled="@Busy" @onclick="() => OnStartCredential.InvokeAsync(use)">
+                    @(reconnect ? $"Reconnect {label} access" : $"Add {label} credentials")
+                </button>
+                @if (access is not null && access.Status != NewsCredentialStatus.Revoked)
+                {
+                    <button type="button" disabled="@Busy" @onclick="() => OnRevoke.InvokeAsync(access)">Revoke @label access</button>
+                }
+            </div>
+            @if (access is { Use: NewsCredentialUse.Article, Status: NewsCredentialStatus.Connected })
+            {
+                <p class="news-hint">AI summaries can send the authenticated article text from @access.Origin
+                    to GitHub Copilot's remote model. Credentials are never sent. Without your permission,
+                    only the feed excerpt is used; private feed content stays local.</p>
+                <button type="button" disabled="@Busy" @onclick="() => OnConsent.InvokeAsync(access)">
+                    @(access.AllowRemoteArticleText ? "Use excerpts only" : "Allow full article text for AI summaries")
+                </button>
+            }
+        </div>
+    }
+    @CredentialForm
+</details>
+
+@code {
+    [Parameter, EditorRequired] public NewsSubscriptionView Feed { get; set; } = default!;
+
+    [Parameter] public NewsCredentialView? FeedCredential { get; set; }
+
+    [Parameter] public NewsCredentialView? ArticleCredential { get; set; }
+
+    [Parameter] public bool Open { get; set; }
+
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>The credential form when it is open for this feed.</summary>
+    [Parameter] public RenderFragment? CredentialForm { get; set; }
+
+    [Parameter] public EventCallback<NewsCredentialUse> OnStartCredential { get; set; }
+
+    [Parameter] public EventCallback<NewsCredentialView> OnRevoke { get; set; }
+
+    [Parameter] public EventCallback<NewsCredentialView> OnConsent { get; set; }
+}

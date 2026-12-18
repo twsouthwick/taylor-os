@@ -438,8 +438,10 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             await WaitAsync(orchestrator, owner, failed.Id, item => item.Status == WorkItemStatus.Failed);
             var failedPane = pane with { WorkItems = await orchestrator.GetAllAsync(owner) };
             news.Render(parameters => parameters.Add(p => p.Context, failedPane));
-            news.WaitForAssertion(() => Assert.Contains("Last refresh failed: The feed server returned HTTP 404.", news.Markup));
             Assert.Contains("Saved headline", news.Markup);
+            news.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Subscriptions")).Click();
+            news.Find(".feed-row").Click();
+            news.WaitForAssertion(() => Assert.Contains("Last refresh failed: The feed server returned HTTP 404.", news.Markup));
             Assert.DoesNotContain("No new or updated news", news.Markup);
             Assert.Equal(savedAt, Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc);
             Assert.True(await subscriptions.RemoveAsync(owner, subscriptionId));
