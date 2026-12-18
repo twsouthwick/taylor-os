@@ -8,7 +8,8 @@ public sealed record PaneViewContext(
     string? AccountsOutcome,
     EventCallback<WorkItemProgress> Cancel,
     EventCallback<WorkItemProgress> Retry,
-    EventCallback JobsChanged = default);
+    EventCallback JobsChanged = default,
+    Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? ReadJobLog = null);
 
 public abstract class PaneComponent : ComponentBase
 {

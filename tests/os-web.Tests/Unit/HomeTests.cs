@@ -6,6 +6,7 @@ using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Pages;
 using TayOs.Components.Panes;
+using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using Xunit;
@@ -27,6 +28,9 @@ public sealed class HomeTests
         ui.Services.AddSingleton(orchestrator);
         ui.Services.AddSingleton<TimeProvider>(time);
         ui.Services.AddSingleton<JobSignals>();
+        ui.Services.AddSingleton(Substitute.For<ISharedCache>());
+        ui.Services.AddSingleton(Substitute.For<IJobQueue>());
+        ui.Services.AddSingleton<JobLogStore>();
         ui.Services.AddSingleton(new PaneViewManager([]));
         var home = ui.Render<Home>();
         await orchestrator.Received(2).GetAllAsync(owner, Arg.Any<CancellationToken>());

@@ -8,18 +8,14 @@ COPY src/os-web/os-web.csproj src/os-web/
 COPY src/TayOs.Core/TayOs.Core.csproj src/TayOs.Core/
 COPY src/TayOs.Data/TayOs.Data.csproj src/TayOs.Data/
 COPY src/TayOs.Panes/TayOs.Panes.csproj src/TayOs.Panes/
-COPY src/TayOs.Panes.Overview/TayOs.Panes.Overview.csproj src/TayOs.Panes.Overview/
 COPY src/TayOs.Panes.Accounts/TayOs.Panes.Accounts.csproj src/TayOs.Panes.Accounts/
-COPY src/TayOs.Panes.Mail/TayOs.Panes.Mail.csproj src/TayOs.Panes.Mail/
 COPY src/TayOs.Panes.Today/TayOs.Panes.Today.csproj src/TayOs.Panes.Today/
 RUN dotnet restore src/os-web/os-web.csproj
 COPY src/os-web/ src/os-web/
 COPY src/TayOs.Core/ src/TayOs.Core/
 COPY src/TayOs.Data/ src/TayOs.Data/
 COPY src/TayOs.Panes/ src/TayOs.Panes/
-COPY src/TayOs.Panes.Overview/ src/TayOs.Panes.Overview/
 COPY src/TayOs.Panes.Accounts/ src/TayOs.Panes.Accounts/
-COPY src/TayOs.Panes.Mail/ src/TayOs.Panes.Mail/
 COPY src/TayOs.Panes.Today/ src/TayOs.Panes.Today/
 RUN dotnet publish src/os-web/os-web.csproj --no-restore -c Release -o /app -p:UseAppHost=false
 

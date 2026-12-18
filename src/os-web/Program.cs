@@ -66,6 +66,7 @@ builder.Services.AddTayOsCopilotJobs();
 // Agentic cleanup (#72): each chat turn is one Copilot session with read-only, owner- and connection-scoped tools. Its
 // only output is a cleanup preview the owner reviews and confirms through the #61 Apply flow.
 builder.Services.AddTayOsAgenticCleanup();
+builder.Services.AddSingleton<JobLogStore>();
 builder.Services.AddHostedService<JobWorker>();
 builder.Services.TryAddSingleton<InboxStore>();
 builder.Services.TryAddSingleton<IInboxStore>(services => services.GetRequiredService<InboxStore>());

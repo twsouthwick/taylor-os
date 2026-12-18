@@ -13,9 +13,9 @@ PostgreSQL or the Aspire AppHost.
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
-| `TayOs.Panes.Tests` | Shared pane composition, identity and namespace boundaries, plus tests for colocated panes such as Workstreams. | Nothing. |
+| `TayOs.Panes.Tests` | Shared pane composition, identity and namespace boundaries, plus tests for colocated panes such as Mail, Overview and Workstreams. | Nothing. |
 | `TayOs.NewsBrowser.Tests` | The News sign-in worker: request policy, upstream client, sign-in windows and keyed endpoints. The `Integration` test drives headless Chromium against a synthetic publisher, with every response served by a fake upstream. | Unit tests: nothing. Integration test: Playwright Chromium (`playwright.ps1 install chromium`). |
-| `TayOs.Panes.<Pane>.Tests` | Component tests for the matching Overview, Accounts, Mail, News or Today RCL, using fake pane inputs. | Nothing. |
+| `TayOs.Panes.<Pane>.Tests` | Component tests for the matching Accounts or Today RCL, using fake pane inputs. | Nothing. |
 
 ## Conventions
 
@@ -60,8 +60,9 @@ dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~
 dotnet test tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj
 dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
 dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.News'
+dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.Mail'
 dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.Messages'
-dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.Workstreams'
+dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.Overview|FullyQualifiedName~TayOs.Panes.Tests.Workstreams'
 ```
 
 ## Aspire end-to-end set
@@ -251,8 +252,8 @@ dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~A
 ```
 
 Aspire starts its own disposable PostgreSQL and pinned Authelia container for this test.
-The AppHost uses the same `AddAutheliaSignIn` registration as local development, including its
-HTTPS setup: Authelia serves Aspire's developer certificate and the web clients trust it through
+The AppHost uses the same `AddAuthelia()` resource and `WithReference(authelia)` wiring as local
+development: Authelia serves Aspire's developer certificate and the web clients trust it through
 `WithDeveloperCertificateTrust`. The test replaces the default user with two synthetic users, and
 `--TaylorOsTestOidc:Enabled=true` adds a second web client to check wrong-issuer rejection.
 No external database, Graph credentials, public DNS, or custom certificates are needed. The test

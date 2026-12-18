@@ -1,0 +1,202 @@
+using Bunit;
+using TayOs.Components.Panes.News;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.News;
+using Xunit;
+
+namespace TayOs.Panes.Tests.News;
+
+[Trait("Category", "Unit")]
+public sealed class NewsComponentTests
+{
+    private static readonly NewsSubscriptionView Daily = new(Guid.NewGuid(), "https://feeds.example/daily.xml", "Daily feed",
+        "https://publisher.example/", "Reading", false, null, null, 3);
+    private static readonly NewsSubscriptionView Other = Daily with { Id = Guid.NewGuid(), Title = "Other feed" };
+    private static readonly NewsDigestEntry Story = new(Daily.Id, "a", "Story", Daily.Title, "https://publisher.example/a",
+        "Excerpt", ArticleAvailability.SignInRequired, "Sign in.");
+
+    [Fact]
+    public async Task RailCountsStoriesPerFeedAndHidesEmptyFeedsAndPublishers()
+    {
+        await using var ui = new BunitContext();
+        NewsView? chosen = null;
+
+        var rail = ui.Render<NewsRail>(parameters => parameters
+            .Add(r => r.Feeds, [Daily, Other])
+            .Add(r => r.Digest, [Story])
+            .Add(r => r.View, NewsView.AllStories)
+            .Add(r => r.ViewChanged, view => chosen = view));
+
+        Assert.Equal(["All stories", "Daily feed", "Subscriptions"],
+            rail.FindAll(".pane-rail-item__text").Select(text => text.TextContent));
+        Assert.Equal(["1", "1", "2"], rail.FindAll(".pane-rail-item__count").Select(count => count.TextContent));
+        Assert.Equal("All stories", rail.Find("[aria-current=page] .pane-rail-item__text").TextContent);
+
+        await rail.InvokeAsync(() => rail.FindAll(".pane-rail-item")[1].Click());
+        Assert.Equal(new NewsView(NewsViewKind.Stories, Daily.Id), chosen);
+    }
+
+    [Fact]
+    public async Task StoryRowIsOneSelectableButton()
+    {
+        await using var ui = new BunitContext();
+        var selected = 0;
+
+        var row = ui.Render<StoryRow>(parameters => parameters
+            .Add(r => r.Entry, Story).Add(r => r.Selected, true).Add(r => r.OnSelected, () => selected++));
+
+        Assert.Equal("true", row.Find("button.story-row").GetAttribute("aria-current"));
+        Assert.Equal(("Daily feed", "Story"), (row.Find(".story-row__feed").TextContent, row.Find(".story-row__title").TextContent));
+        Assert.Contains("status-chip--warning", row.Find(".status-chip").ClassList);
+        await row.InvokeAsync(() => row.Find("button").Click());
+        Assert.Equal(1, selected);
+    }
+
+    [Fact]
+    public async Task StoryListShowsAnEmptyStateAndReportsSelection()
+    {
+        await using var ui = new BunitContext();
+        NewsDigestEntry? selected = null;
+
+        var empty = ui.Render<StoryList>(parameters => parameters.Add(l => l.Entries, []).Add(l => l.EmptyText, "Nothing yet."));
+        Assert.Equal("Nothing yet.", empty.Find("[data-state]").TextContent.Trim());
+
+        var list = ui.Render<StoryList>(parameters => parameters
+            .Add(l => l.Entries, [Story]).Add(l => l.Selected, (Daily.Id, "a")).Add(l => l.OnSelected, entry => selected = entry));
+        Assert.Equal("true", list.Find(".story-row").GetAttribute("aria-current"));
+        await list.InvokeAsync(() => list.Find(".story-row").Click());
+        Assert.Same(Story, selected);
+    }
+
+    [Fact]
+    public async Task StoryDetailOffersPublisherSignInOrArticleReconnect()
+    {
+        await using var ui = new BunitContext();
+        var publisher = new NewsPublisherView("p", "Fixture News", "https://publisher.example", null, null, false, false, true);
+        NewsPublisherView? signIn = null;
+
+        var detail = ui.Render<StoryDetail>(parameters => parameters
+            .Add(d => d.Entry, Story).Add(d => d.Access, new StoryAccess(false, publisher, null))
+            .Add(d => d.OnSignIn, value => signIn = value));
+
+        Assert.Equal("Story", detail.Find("h3").TextContent);
+        Assert.Equal(["Open article", "Reconnect Fixture News"],
+            detail.FindAll("[role=toolbar] a, [role=toolbar] button").Select(action => action.TextContent.Trim()));
+        await detail.InvokeAsync(() => detail.Find("[role=toolbar] button").Click());
+        Assert.Same(publisher, signIn);
+
+        detail.Render(parameters => parameters.Add(d => d.Access, new StoryAccess(false, null, Daily)));
+        Assert.Equal("Reconnect article access", detail.Find("[role=toolbar] button").TextContent);
+
+        detail.Render(parameters => parameters.Add(d => d.Entry, null));
+        Assert.Contains("Select a story to read it.", detail.Markup);
+    }
+
+    [Fact]
+    public async Task FeedListMarksTheSelectedFeedAndShowsFailures()
+    {
+        await using var ui = new BunitContext();
+        NewsSubscriptionView? selected = null;
+
+        var list = ui.Render<FeedList>(parameters => parameters
+            .Add(l => l.Feeds, [Daily, Other with { RefreshError = "HTTP 500" }]).Add(l => l.Selected, Daily.Id)
+            .Add(l => l.OnSelected, feed => selected = feed));
+
+        var rows = list.FindAll(".feed-row");
+        Assert.Equal("true", rows[0].GetAttribute("aria-current"));
+        Assert.Equal("Reading", rows[0].QuerySelector(".feed-row__group")!.TextContent);
+        Assert.Equal("Last refresh failed", rows[1].QuerySelector(".feed-row__error")!.TextContent);
+        await list.InvokeAsync(() => list.FindAll(".feed-row")[1].Click());
+        Assert.Equal(Other.Id, selected!.Id);
+    }
+
+    [Fact]
+    public async Task FeedDetailSwapsActionsForTheEditFormAndRemovalConfirmation()
+    {
+        await using var ui = new BunitContext();
+
+        var detail = ui.Render<FeedDetail>(parameters => parameters
+            .Add(d => d.Feed, Daily)
+            .Add(d => d.EditForm, "<form class=\"edit\"></form>")
+            .Add(d => d.Access, "<div class=\"access\"></div>"));
+
+        Assert.Equal(["Edit subscription", "Remove feed"], detail.FindAll("[role=toolbar] button").Select(b => b.TextContent));
+        Assert.Single(detail.FindAll(".access"));
+
+        detail.Render(parameters => parameters.Add(d => d.Editing, true));
+        Assert.Empty(detail.FindAll("[role=toolbar]"));
+        Assert.Single(detail.FindAll(".edit"));
+        Assert.Empty(detail.FindAll(".access"));
+
+        detail.Render(parameters => parameters.Add(d => d.Editing, false).Add(d => d.Removing, true));
+        Assert.Contains("Remove this feed from future digests?", detail.Find("[role=group]").TextContent);
+        Assert.Empty(detail.FindAll(".access"));
+    }
+
+    [Fact]
+    public async Task FeedEditFormSubmitsTheVersionItOpenedWith()
+    {
+        await using var ui = new BunitContext();
+        FeedEdit? saved = null;
+
+        var form = ui.Render<FeedEditForm>(parameters => parameters.Add(f => f.Feed, Daily).Add(f => f.OnSave, edit => saved = edit));
+        form.Render(parameters => parameters.Add(f => f.Feed, Daily with { Version = 9 }));
+        await form.InvokeAsync(() => form.Find("input[type=checkbox]").Change(true));
+        await form.InvokeAsync(() => form.Find("form").Submit());
+
+        Assert.Equal(new FeedEdit(Daily.Version, Daily.Title, Daily.Group, true), saved);
+    }
+
+    [Fact]
+    public async Task CredentialFormNeverRendersTheSecretAndSubmitsTheChosenScheme()
+    {
+        await using var ui = new BunitContext();
+        CredentialSubmission? saved = null;
+
+        var form = ui.Render<CredentialForm>(parameters => parameters
+            .Add(f => f.Use, NewsCredentialUse.Feed).Add(f => f.Target, Daily.FeedUrl).Add(f => f.TargetLocked, true)
+            .Add(f => f.OnSave, submission => saved = submission));
+
+        Assert.Equal("Feed credentials", form.Find("h4").TextContent);
+        Assert.True(form.Find("input[type=url]").HasAttribute("readonly"));
+        await form.InvokeAsync(() => form.Find("input[autocomplete=off]").Change("alice"));
+        await form.InvokeAsync(() => form.Find("input[type=password]").Change("synthetic-secret"));
+        await form.InvokeAsync(() => form.Find("form").Submit());
+
+        Assert.DoesNotContain("synthetic-secret", form.Markup);
+        Assert.Equal(Daily.FeedUrl, saved!.Target);
+        Assert.Equal(new NewsCredentialInput(NewsCredentialScheme.Basic, "alice", "synthetic-secret"), saved.Input);
+    }
+
+    [Fact]
+    public async Task FeedAccessOffersConsentOnlyForConnectedArticleCredentials()
+    {
+        await using var ui = new BunitContext();
+        var article = new NewsCredentialView(Daily.Id, NewsCredentialUse.Article, "https://publisher.example", NewsCredentialStatus.Connected, false);
+        NewsCredentialView? consent = null;
+
+        var access = ui.Render<FeedAccess>(parameters => parameters
+            .Add(a => a.Feed, Daily).Add(a => a.ArticleCredential, article).Add(a => a.OnConsent, value => consent = value));
+
+        Assert.Equal(["Add feed credentials", "Reconnect article access", "Revoke article access", "Allow full article text for AI summaries"],
+            access.FindAll("button").Select(button => button.TextContent.Trim()));
+        await access.InvokeAsync(() => access.FindAll("button")[3].Click());
+        Assert.Same(article, consent);
+    }
+
+    [Fact]
+    public async Task PublisherCardShowsPendingSignInSteps()
+    {
+        await using var ui = new BunitContext();
+        var finished = 0;
+        var publisher = new NewsPublisherView("p", "Fixture News", "https://publisher.example", null, null, false, true, true);
+
+        var card = ui.Render<PublisherCard>(parameters => parameters.Add(c => c.Publisher, publisher).Add(c => c.OnFinish, () => finished++));
+
+        Assert.Contains("Finish signing in to Fixture News", card.Find("[role=status]").TextContent);
+        Assert.Equal(["Finish sign-in", "Cancel sign-in"], card.FindAll("button").Select(button => button.TextContent));
+        await card.InvokeAsync(() => card.Find("button").Click());
+        Assert.Equal(1, finished);
+    }
+}

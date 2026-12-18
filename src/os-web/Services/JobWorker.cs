@@ -11,7 +11,8 @@ internal sealed class JobWorker(
     IEnumerable<JobHandlerRegistration> handlers,
     IOptions<JobRunnerOptions> options,
     TimeProvider time,
-    ILogger<JobWorker> logger) : BackgroundService
+    ILogger<JobWorker> logger,
+    JobLogStore? jobLogs = null) : BackgroundService
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly IReadOnlyDictionary<JobKind, JobHandlerRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
@@ -107,6 +108,7 @@ internal sealed class JobWorker(
             JobResult? result = null;
             var backoff = TimeSpan.Zero;
             var requireCancellation = false;
+            await using var log = jobLogs?.StartAttempt(job, stoppingToken);
 
             try
             {
@@ -114,7 +116,9 @@ internal sealed class JobWorker(
                 await using (var scope = scopes.CreateAsyncScope())
                 {
                     var handler = _handlers[job.Kind];
-                    outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new JobExecution(job, queue), execution.Token);
+                    var jobExecution = new JobExecution(job, queue, log);
+                    jobExecution.Log.LogInformation("Started.");
+                    outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, jobExecution, execution.Token);
                 }
                 result = outcome.Result;
                 status = result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed;
@@ -158,10 +162,37 @@ internal sealed class JobWorker(
             }
             catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
             {
+                log?.LogError("Unexpected failure ({ExceptionType}).", exception.GetType().Name);
                 logger.LogError("Job {JobId} failed with {ExceptionType}.", job.Id, exception.GetType().Name);
             }
 
             stoppingToken.ThrowIfCancellationRequested();
+            if (log is not null)
+            {
+                if (requireCancellation || execution.IsCancellationRequested)
+                {
+                    log.LogInformation("Execution stopped.");
+                }
+                else
+                {
+                    switch (status)
+                    {
+                        case WorkItemStatus.Completed:
+                            log.LogInformation("Completed.");
+                            break;
+                        case WorkItemStatus.Queued:
+                            log.LogWarning("Temporary failure. Retrying in {RetrySeconds:0} seconds.", backoff.TotalSeconds);
+                            break;
+                        case WorkItemStatus.Reconnect:
+                            log.LogWarning("Account reconnection required.");
+                            break;
+                        default:
+                            log.LogError("Failed. See the job outcome for details.");
+                            break;
+                    }
+                }
+                await log.DisposeAsync();
+            }
             if (!await queue.FinishAsync(job, status, message, error, result, backoff, stoppingToken,
                     requireCancellation || execution.IsCancellationRequested))
             {

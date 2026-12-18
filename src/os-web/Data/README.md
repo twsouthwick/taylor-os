@@ -45,12 +45,29 @@ The News pane checks RSS 2.0 and Atom over HTTP(S) without using cookies, creden
 proxy. RSS needs a channel title, link and description; Atom needs a feed title, id and valid updated
 time. A feed with no items is still valid. The body is decoded using its byte order mark, then the
 HTTP `charset`, then the XML declaration (RFC 7303), and a body that can't be decompressed is
-rejected for that feed only. It rejects non-public addresses during connection setup (including on redirects), follows at
+rejected for that feed only. By default it rejects non-public addresses during connection setup (including on redirects), follows at
 most three redirects, and caps each fetch at 10 seconds and 1 MiB. OPML is limited to 1 MiB, 100 feed
 entries and 32 XML levels. XML DTDs and external entities are disabled. The preview has no writes;
 confirmation atomically inserts only still-new approved entries. The nearest enclosing OPML folder
 supplies the optional group. Only the URL is read from feed outlines; embedded user information and
 query strings are rejected rather than risk importing credentials.
+
+For a private LAN feed, an operator can allow one exact URL for one dashboard owner. Set these
+environment variables on the **web app** (or the equivalent `News:InternalFeeds` configuration)
+and restart it:
+
+```text
+News__InternalFeeds__0__OwnerId=<OwnerId from the owner's row in app_users>
+News__InternalFeeds__0__Url=http://rss.home.arpa:8080/feed.xml
+News__InternalFeeds__0__Address=192.168.10.20
+```
+
+Add that exact URL in News or import it via OPML. The app connects directly to the configured
+private IPv4 address using the URL's port and hostname; the app must be able to reach it, and
+HTTPS still requires a trusted certificate for that hostname. Use the final feed URL, without
+credentials or a query string. The opt-in fetches only that URL, without following redirects
+or requesting `robots.txt`. Article downloads and publisher sign-in still require public
+destinations. Remove the entry and restart the app to revoke future private fetches.
 
 Manual and scheduled `RefreshNews` jobs snapshot only the owner's active subscription IDs.
 The scheduler checks every minute, queues at most once per owner per interval (15 minutes by
@@ -584,14 +601,14 @@ policy, rate limit) haven't been seen live.
 
 ## Shared cache
 
-`ISharedCache` (`Services/SharedCache.cs`) caches content Taylor OS can fetch again from its source
+`ISharedCache` (`Services/SharedCache.cs`) caches short-lived diagnostics and content Taylor OS can fetch again from its source
 ([#99](https://github.com/twsouthwick/taylor-os/issues/99)). It wraps `HybridCache`; when the AppHost's
 `cache` reference supplies `ConnectionStrings:cache`, Aspire's Redis `IDistributedCache` is the
 second level with `RedisCacheOptions.InstanceName` set to `tayos:{environment}:` (the lowercased
 host environment name). Without that connection string the cache is in-process only. Features never
 write Redis or raw string keys directly.
 
-- **Features.** `CacheFeature` is a closed list (`mail-body`, `agenda`, `article`). Each has a format
+- **Features.** `CacheFeature` is a closed list (`mail-body`, `agenda`, `article`, `job-log`). Each has a format
   version, a maximum time to live and the scopes it allows. Add a feature there, and bump its format
   version when the cached shape changes so old entries become unreachable.
 - **Keys.** `tayos:{env}:v{format}:{feature}:{scope}:{ownerId}:{connectionId}:g{generation}:{sha256(identifier)}`.
@@ -617,6 +634,16 @@ write Redis or raw string keys directly.
 - **Never cache** credentials, cookies, authorization headers, `Set-Cookie` values or tokens, and
   never use the cache instead of PostgreSQL for jobs, sync cursors, classifications, embeddings,
   pending mailbox operations, tokens or Data Protection keys.
+
+### Workstreams job logs
+
+Each worker attempt gets its own `JobExecution.Log` (`ILogger`). Use it only for application-authored
+diagnostics safe to show in the owner's browser, such as stages and HTTP status codes. Never pass
+provider response bodies, credentials, exception messages, or user content to this logger. It does not
+capture general application logs. It buffers and publishes up to 40 recent entries per attempt to the
+encrypted owner cache, expiring one hour after the last write. Workstreams checks job ownership in
+PostgreSQL, shows up to three recent attempts, and updates through the dashboard job signals and polling.
+The durable job outcome is independent of the cache.
 
 ### Calendar agenda
 

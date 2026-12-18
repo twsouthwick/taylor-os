@@ -35,8 +35,6 @@ public sealed class PaneNamespaceBoundaryTests
     [
         typeof(IPaneView).Assembly,
         typeof(AccountsPaneView).Assembly,
-        typeof(MailPaneView).Assembly,
-        typeof(OverviewPaneView).Assembly,
         typeof(TodayPaneView).Assembly,
     ];
 
@@ -63,8 +61,10 @@ public sealed class PaneNamespaceBoundaryTests
     }
 
     [Theory]
+    [InlineData("Mail", typeof(MailPaneView), typeof(MailTab))]
     [InlineData("Messages", typeof(MessagesPaneView), typeof(MessagesTab))]
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
+    [InlineData("Overview", typeof(OverviewPaneView), typeof(OverviewTab))]
     [InlineData("Workstreams", typeof(TasksPaneView), typeof(TasksTab))]
     public void ColocatedPanesAreScannedFromTheSharedPaneAssembly(string pane, Type descriptor, Type component)
     {

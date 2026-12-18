@@ -13,193 +13,197 @@
 @inject IJSRuntime JS
 @inject ILogger<TodayTab> Logger
 
-<section class="tab-section">
-    <h2>Today</h2>
-    @if (_calendarError is not null)
-    {
-        <p role="status">@_calendarError</p>
-    }
-    @if (_action is not null)
-    {
-        <p role="status">@_action</p>
-    }
-    @if (_accounts is not null)
-    {
-        <h3>Calendars</h3>
-        @if (_accounts.Length == 0)
+<div class="today-layout">
+    <section class="tab-section today-agenda">
+        <h2>Today</h2>
+        @if (_calendarError is not null)
         {
-            <p>Connect an account with calendar access in Accounts to see your agenda.</p>
+            <p role="status">@_calendarError</p>
         }
-        @foreach (var account in _accounts)
+        @if (_action is not null)
         {
-            var job = LatestSync(JobKind.SyncCalendar, account.Id);
-            <fieldset @key="account.Id">
-                <legend>@account.Name</legend>
-                <p>@(account.SyncedAt is { } synced ? $"Last successful refresh: {Format(synced, "g")}" : "Not yet synced.")</p>
-                @if (MissingAgendaStatus(account) is { } missing)
-                {
-                    <p role="status">@missing</p>
-                }
-                @if (job is not null)
-                {
-                    <p>@job.StatusLabel: @job.Message</p>
-                }
-                <button type="button" disabled="@(_working || job is { IsTerminal: false })"
-                        @onclick='() => QueueRefreshAsync(JobKind.SyncCalendar, account.Id, $"Refresh calendars: {account.Name}")'>Refresh calendars</button>
-                @foreach (var calendar in account.Snapshot?.Calendars ?? [])
-                {
-                    <label class="calendar-inclusion" @key="calendar.Id">
-                        <input type="checkbox" checked="@(!account.Excluded.Contains(calendar.Id))" disabled="@_working"
-                               @onchange="args => SetIncludedAsync(account.Id, calendar.Id, args.Value is true)" />
-                        Include @calendar.Name
-                    </label>
-                }
-            </fieldset>
+            <p role="status">@_action</p>
         }
-        @if (_accounts.Length > 0 && _zone is null)
+        @if (_accounts is not null)
         {
-            <p>Waiting for your device's time zone.</p>
-        }
-        else if (_zone is not null && _accounts.Length > 0 && _accounts.All(account => account.Snapshot is null))
-        {
-            <h3>Seven-day agenda</h3>
-            <p>@(_accounts.Select(MissingAgendaStatus).FirstOrDefault(status => status is not null) ?? "Refresh calendars to see your agenda.")</p>
-        }
-        else if (_zone is not null && _accounts.Length > 0)
-        {
-            var agenda = CreateAgenda();
-            <h3>Seven-day agenda</h3>
-            <p>Time zone: @_zone.Id</p>
-            @for (var i = 0; i < agenda.Days.Length; i++)
+            <h3>Calendars</h3>
+            @if (_accounts.Length == 0)
             {
-                var day = agenda.Days[i];
-                <h4>@(i == 0 ? "Today: " : i == 1 ? "Tomorrow: " : "")@day.Date.ToString("D")</h4>
-                @if (day.Events.Length == 0)
+                <p>Connect an account with calendar access in Accounts to see your agenda.</p>
+            }
+            @foreach (var account in _accounts)
+            {
+                var job = LatestSync(JobKind.SyncCalendar, account.Id);
+                <fieldset @key="account.Id">
+                    <legend>@account.Name</legend>
+                    <p>@(account.SyncedAt is { } synced ? $"Last successful refresh: {Format(synced, "g")}" : "Not yet synced.")</p>
+                    @if (MissingAgendaStatus(account) is { } missing)
+                    {
+                        <p role="status">@missing</p>
+                    }
+                    @if (job is not null)
+                    {
+                        <p>@job.StatusLabel: @job.Message</p>
+                    }
+                    <button type="button" disabled="@(_working || job is { IsTerminal: false })"
+                            @onclick='() => QueueRefreshAsync(JobKind.SyncCalendar, account.Id, $"Refresh calendars: {account.Name}")'>Refresh calendars</button>
+                    @foreach (var calendar in account.Snapshot?.Calendars ?? [])
+                    {
+                        <label class="calendar-inclusion" @key="calendar.Id">
+                            <input type="checkbox" checked="@(!account.Excluded.Contains(calendar.Id))" disabled="@_working"
+                                   @onchange="args => SetIncludedAsync(account.Id, calendar.Id, args.Value is true)" />
+                            Include @calendar.Name
+                        </label>
+                    }
+                </fieldset>
+            }
+            @if (_accounts.Length > 0 && _zone is null)
+            {
+                <p>Waiting for your device's time zone.</p>
+            }
+            else if (_zone is not null && _accounts.Length > 0 && _accounts.All(account => account.Snapshot is null))
+            {
+                <h3>Seven-day agenda</h3>
+                <p>@(_accounts.Select(MissingAgendaStatus).FirstOrDefault(status => status is not null) ?? "Refresh calendars to see your agenda.")</p>
+            }
+            else if (_zone is not null && _accounts.Length > 0)
+            {
+                var agenda = CreateAgenda();
+                <h3>Seven-day agenda</h3>
+                <p>Time zone: @_zone.Id</p>
+                @for (var i = 0; i < agenda.Days.Length; i++)
                 {
-                    <p>No saved events.</p>
+                    var day = agenda.Days[i];
+                    <h4>@(i == 0 ? "Today: " : i == 1 ? "Tomorrow: " : "")@day.Date.ToString("D")</h4>
+                    @if (day.Events.Length == 0)
+                    {
+                        <p>No saved events.</p>
+                    }
+                    else
+                    {
+                        <ul>
+                            @foreach (var entry in day.Events)
+                            {
+                                <li>@EventTime(entry, day.Date) — @entry.Title @(entry.Response == "declined" ? "(declined)" : "")</li>
+                            }
+                        </ul>
+                    }
+                }
+                <h3>Calendar conflicts</h3>
+                @if (agenda.Conflicts.Length == 0)
+                {
+                    <p>No overlaps in saved events.</p>
                 }
                 else
                 {
                     <ul>
-                        @foreach (var entry in day.Events)
+                        @foreach (var conflict in agenda.Conflicts)
                         {
-                            <li>@EventTime(entry, day.Date) — @entry.Title @(entry.Response == "declined" ? "(declined)" : "")</li>
+                            <li>@conflict.First.Title overlaps @conflict.Second.Title (@Format(conflict.Second.Start, "g")).</li>
+                        }
+                    </ul>
+                }
+                <h3>Working-hours free time</h3>
+                @if (!agenda.HasCoverage)
+                {
+                    <p>Free time requires a current seven-day snapshot and at least one included calendar.</p>
+                }
+                else if (!agenda.Days.Any(day => day.FreeTime.Length > 0))
+                {
+                    <p>No free time during working hours.</p>
+                }
+                else
+                {
+                    <p>Weekdays, 9:00 AM–5:00 PM. Based on saved timed events.</p>
+                    <ul>
+                        @foreach (var day in agenda.Days.Where(day => day.FreeTime.Length > 0))
+                        {
+                            <li>@day.Date.ToString("ddd, MMM d"): @string.Join(", ", day.FreeTime.Select(slot => $"{Format(slot.Start, "t")}–{Format(slot.End, "t")}"))</li>
                         }
                     </ul>
                 }
             }
-            <h3>Calendar conflicts</h3>
-            @if (agenda.Conflicts.Length == 0)
-            {
-                <p>No overlaps in saved events.</p>
-            }
-            else
-            {
-                <ul>
-                    @foreach (var conflict in agenda.Conflicts)
-                    {
-                        <li>@conflict.First.Title overlaps @conflict.Second.Title (@Format(conflict.Second.Start, "g")).</li>
-                    }
-                </ul>
-            }
-            <h3>Working-hours free time</h3>
-            @if (!agenda.HasCoverage)
-            {
-                <p>Free time requires a current seven-day snapshot and at least one included calendar.</p>
-            }
-            else if (!agenda.Days.Any(day => day.FreeTime.Length > 0))
-            {
-                <p>No free time during working hours.</p>
-            }
-            else
-            {
-                <p>Weekdays, 9:00 AM–5:00 PM. Based on saved timed events.</p>
-                <ul>
-                    @foreach (var day in agenda.Days.Where(day => day.FreeTime.Length > 0))
-                    {
-                        <li>@day.Date.ToString("ddd, MMM d"): @string.Join(", ", day.FreeTime.Select(slot => $"{Format(slot.Start, "t")}–{Format(slot.End, "t")}"))</li>
-                    }
-                </ul>
-            }
         }
-    }
-</section>
+    </section>
 
-<section class="tab-section">
-    <h2>Needs you</h2>
-    @if (_inboxError is not null)
-    {
-        <p role="status">@_inboxError</p>
-    }
-    @if (_inbox is { } inbox)
-    {
-        @if (inbox.Mailboxes.Count == 0)
-        {
-            <p>Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
-        }
-        else
-        {
-            @if (inbox.NeedsYou.Messages.Count == 0)
+    <div class="today-sidebar">
+        <section class="tab-section">
+            <h2>Needs you</h2>
+            @if (_inboxError is not null)
             {
-                <p>No saved Inbox messages are marked as needing your attention.</p>
+                <p role="status">@_inboxError</p>
             }
-            else
+            @if (_inbox is { } inbox)
             {
-                <ul class="detail-list">
-                    @foreach (var message in inbox.NeedsYou.Messages)
-                    {
-                        <li @key="(message.MailboxAlias, message.MessageId)">
-                            <div class="detail-card">
-                                <strong>@(string.IsNullOrEmpty(message.Subject) ? "(No subject)" : message.Subject)</strong>
-                                <span>@message.Sender · @inbox.Mailboxes.FirstOrDefault(mailbox => mailbox.Alias == message.MailboxAlias)?.DisplayName</span>
-                                <span>@message.StatusLabel · @Format(message.ReceivedAtUtc, "g")</span>
-                                <button type="button" disabled="@_working" @onclick="() => MarkHandledAsync(message)">Mark handled</button>
-                            </div>
-                        </li>
-                    }
-                </ul>
-                @if (inbox.NeedsYou.HasMore)
+                @if (inbox.Mailboxes.Count == 0)
                 {
-                    <p>Showing @inbox.NeedsYou.Messages.Count of @inbox.NeedsYou.Total. See the rest in Mail.</p>
+                    <p>Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
+                }
+                else
+                {
+                    @if (inbox.NeedsYou.Messages.Count == 0)
+                    {
+                        <p>No saved Inbox messages are marked as needing your attention.</p>
+                    }
+                    else
+                    {
+                        <ul class="detail-list">
+                            @foreach (var message in inbox.NeedsYou.Messages)
+                            {
+                                <li @key="(message.MailboxAlias, message.MessageId)">
+                                    <div class="detail-card">
+                                        <strong>@(string.IsNullOrEmpty(message.Subject) ? "(No subject)" : message.Subject)</strong>
+                                        <span>@message.Sender · @inbox.Mailboxes.FirstOrDefault(mailbox => mailbox.Alias == message.MailboxAlias)?.DisplayName</span>
+                                        <span>@message.StatusLabel · @Format(message.ReceivedAtUtc, "g")</span>
+                                        <button type="button" disabled="@_working" @onclick="() => MarkHandledAsync(message)">Mark handled</button>
+                                    </div>
+                                </li>
+                            }
+                        </ul>
+                        @if (inbox.NeedsYou.HasMore)
+                        {
+                            <p>Showing @inbox.NeedsYou.Messages.Count of @inbox.NeedsYou.Total. See the rest in Mail.</p>
+                        }
+                    }
+                    <h3>Inbox refresh</h3>
+                    @foreach (var mailbox in inbox.Mailboxes)
+                    {
+                        var active = LatestSync(JobKind.SyncInbox, mailbox.Alias) is { IsTerminal: false };
+                        <fieldset @key="mailbox.Alias">
+                            <legend>@mailbox.DisplayName (@mailbox.ProviderLabel)</legend>
+                            <p>@(mailbox.LastSuccessAtUtc is { } synced ? $"Last successful Inbox refresh: {Format(synced, "g")}" : "Inbox not yet synced.")</p>
+                            @if (mailbox.LastError is { } error)
+                            {
+                                <p>@error @(mailbox.LastSuccessAtUtc is null ? "" : "Showing the last successful sync.")</p>
+                            }
+                            <button type="button" disabled="@(_working || active)"
+                                    @onclick='() => QueueRefreshAsync(JobKind.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}")'>
+                                @(active ? "Refreshing Inbox…" : "Refresh Inbox")
+                            </button>
+                        </fieldset>
+                    }
                 }
             }
-            <h3>Inbox refresh</h3>
-            @foreach (var mailbox in inbox.Mailboxes)
-            {
-                var active = LatestSync(JobKind.SyncInbox, mailbox.Alias) is { IsTerminal: false };
-                <fieldset @key="mailbox.Alias">
-                    <legend>@mailbox.DisplayName (@mailbox.ProviderLabel)</legend>
-                    <p>@(mailbox.LastSuccessAtUtc is { } synced ? $"Last successful Inbox refresh: {Format(synced, "g")}" : "Inbox not yet synced.")</p>
-                    @if (mailbox.LastError is { } error)
-                    {
-                        <p>@error @(mailbox.LastSuccessAtUtc is null ? "" : "Showing the last successful sync.")</p>
-                    }
-                    <button type="button" disabled="@(_working || active)"
-                            @onclick='() => QueueRefreshAsync(JobKind.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}")'>
-                        @(active ? "Refreshing Inbox…" : "Refresh Inbox")
-                    </button>
-                </fieldset>
-            }
-        }
-    }
-</section>
+        </section>
 
-<section class="tab-section">
-    <h2>Active jobs</h2>
-    @if (Context.WorkItems.All(item => item.IsTerminal))
-    {
-        <p>No active jobs.</p>
-    }
-    else
-    {
-        <ul>
-            @foreach (var item in Context.WorkItems.Where(item => !item.IsTerminal))
+        <section class="tab-section">
+            <h2>Active jobs</h2>
+            @if (Context.WorkItems.All(item => item.IsTerminal))
             {
-                <li @key="item.Id">@item.Title — @item.StatusLabel: @item.Message</li>
+                <p>No active jobs.</p>
             }
-        </ul>
-    }
-</section>
+            else
+            {
+                <ul>
+                    @foreach (var item in Context.WorkItems.Where(item => !item.IsTerminal))
+                    {
+                        <li @key="item.Id">@item.Title — @item.StatusLabel: @item.Message</li>
+                    }
+                </ul>
+            }
+        </section>
+    </div>
+</div>
 
 @code {
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;

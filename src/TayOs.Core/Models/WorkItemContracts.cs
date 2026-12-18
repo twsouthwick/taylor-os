@@ -1,5 +1,7 @@
 namespace TayOs.Models;
 
+public sealed record JobLogEntry(DateTimeOffset Timestamp, int Attempt, string Level, string Message);
+
 public enum WorkItemStatus
 {
     Queued,

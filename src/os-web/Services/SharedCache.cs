@@ -19,6 +19,7 @@ public enum CacheFeature
     MailBody = 1,
     Agenda = 2,
     Article = 3,
+    JobLog = 4,
 }
 
 internal sealed record CacheFeaturePolicy(string Name, int FormatVersion, TimeSpan MaxTimeToLive, CacheScopeKind[] AllowedScopes);
@@ -33,6 +34,7 @@ internal static class SharedCacheFeatures
         [CacheFeature.Agenda] = new("agenda", 1, TimeSpan.FromHours(1), [CacheScopeKind.Connection]),
         // Public pages may be shared; pages fetched with credentials are owner and credential scoped (#94).
         [CacheFeature.Article] = new("article", 1, TimeSpan.FromHours(6), [CacheScopeKind.Public, CacheScopeKind.Credential]),
+        [CacheFeature.JobLog] = new("job-log", 1, TimeSpan.FromHours(1), [CacheScopeKind.Owner]),
     };
 
     public static CacheFeaturePolicy Get(CacheFeature feature) =>
@@ -87,7 +89,7 @@ internal static class SharedCacheKeys
 }
 
 /// <summary>
-/// Owner-scoped cache for content that can be fetched again from its source. Values are JSON serialized,
+/// Shared cache for refetchable content and short-lived diagnostics. Values are JSON serialized,
 /// encrypted with Data Protection unless the scope is public, and always expire. Never cache credentials,
 /// cookies, authorization headers, <c>Set-Cookie</c> values or tokens, and never use the cache instead of
 /// PostgreSQL for durable state (jobs, cursors, classifications, embeddings, pending operations, tokens, keys).
@@ -116,7 +118,8 @@ public interface ISharedCache
     ValueTask RemoveAsync(CacheFeature feature, CacheScope scope, string identifier, CancellationToken ct = default);
 }
 
-internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProvider protection, ILogger<SharedCache> logger) : ISharedCache
+internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProvider protection, ILogger<SharedCache> logger,
+    IDistributedCache? distributedCache = null) : ISharedCache
 {
     public async ValueTask<T> GetOrCreateAsync<T>(CacheFeature feature, CacheScope scope, string identifier,
         Func<CancellationToken, ValueTask<T>> factory, TimeSpan? timeToLive = null, CancellationToken ct = default)
@@ -156,7 +159,8 @@ internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProv
     {
         var key = SharedCacheKeys.Build(feature, scope, identifier);
         var policy = SharedCacheFeatures.Get(feature);
-        var payload = await cache.GetOrCreateAsync(key, static _ => ValueTask.FromResult<byte[]>(null!), ReadOnly, cancellationToken: ct);
+        var payload = await cache.GetOrCreateAsync(key, static _ => ValueTask.FromResult<byte[]>(null!),
+            feature == CacheFeature.JobLog && distributedCache is not null ? DistributedReadOnly : ReadOnly, cancellationToken: ct);
         if (payload is null)
         {
             return null;
@@ -189,6 +193,12 @@ internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProv
     {
         Flags = HybridCacheEntryFlags.DisableUnderlyingData | HybridCacheEntryFlags.DisableLocalCacheWrite
             | HybridCacheEntryFlags.DisableDistributedCacheWrite,
+    };
+
+    // Live logs can change on another replica between reads.
+    private static readonly HybridCacheEntryOptions DistributedReadOnly = new()
+    {
+        Flags = ReadOnly.Flags | HybridCacheEntryFlags.DisableLocalCacheRead
     };
 
     private static HybridCacheEntryOptions EntryOptions(CacheFeaturePolicy policy, TimeSpan? timeToLive)

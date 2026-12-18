@@ -134,7 +134,8 @@ internal sealed class NewsRefreshJobHandler(
                 }
                 credential = RequestCredential(execution.OwnerId, id, previous.CredentialRevision, NewsCredentialUse.Feed, feedOrigin, input);
             }
-            response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(previous.FeedUrl), ct, validators, credential);
+            response = await fetcher.FetchSubscriptionAsync(execution.OwnerId, PublicHttpFetcher.ParseUrl(previous.FeedUrl),
+                ct, validators, credential);
             if (!response.NotModified)
             {
                 if (await ArticleReader.IsFeedLoginAsync(response, ct))

@@ -1,0 +1,26 @@
+@if (Status is not null)
+{
+    <p class="news-notice" role="status">@Status</p>
+}
+@if (Error is not null)
+{
+    <p class="news-notice news-notice--error" role="alert">@Error</p>
+}
+@if (ActiveRefresh is { } active)
+{
+    <p class="news-refresh" role="status">Refresh @active.StatusLabel.ToLowerInvariant(): @active.Message See Workstreams for progress or to cancel.</p>
+}
+else if (LatestRefresh is { } latest)
+{
+    <p class="news-refresh">@latest.Message</p>
+}
+
+@code {
+    [Parameter] public string? Status { get; set; }
+
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public WorkItemProgress? ActiveRefresh { get; set; }
+
+    [Parameter] public WorkItemProgress? LatestRefresh { get; set; }
+}
