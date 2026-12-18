@@ -61,7 +61,8 @@ public sealed class PaneViewCompositionTests
             .Add(component => component.WorkItems, paneContext.WorkItems));
 
         Assert.Contains("Test job", tab.Markup);
-        await tab.FindAll("button")
+        await tab.Find(".job-row").ClickAsync(new MouseEventArgs());
+        await tab.FindAll(".pane-detail__actions button")
             .Single(button => button.TextContent.Trim() == "Cancel")
             .ClickAsync(new MouseEventArgs());
 

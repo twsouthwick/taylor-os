@@ -1,0 +1,17 @@
+<PaneRail Label="Job filters">
+    <PaneRailSection Title="Show">
+        @foreach (var filter in JobFilters.Ordered)
+        {
+            <PaneRailItem @key="filter" Text="@filter.Label()" Count="@Items.Count(item => filter.Matches(item))"
+                          Selected="@(filter == Filter)" OnSelected="() => FilterChanged.InvokeAsync(filter)" />
+        }
+    </PaneRailSection>
+</PaneRail>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<WorkItemProgress> Items { get; set; } = [];
+
+    [Parameter] public JobFilter Filter { get; set; }
+
+    [Parameter] public EventCallback<JobFilter> FilterChanged { get; set; }
+}
