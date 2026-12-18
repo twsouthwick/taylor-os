@@ -75,4 +75,10 @@ internal sealed class MessageActionItemStateRecord
     /// <summary><c>done</c> or <c>dismissed</c>.</summary>
     public string State { get; set; } = null!;
     public DateTimeOffset UpdatedAtUtc { get; set; }
+
+    /// <summary>
+    /// When a refresh first left the item out, or null while it's in the digest. The mark is forgotten once the item has
+    /// been missing for the retention period, so an item that comes back sooner keeps its mark.
+    /// </summary>
+    public DateTimeOffset? MissingSinceUtc { get; set; }
 }

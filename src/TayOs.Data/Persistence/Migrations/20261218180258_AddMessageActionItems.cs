@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218154141_AddMessageActionItems : Migration
+public partial class _20261218180258_AddMessageActionItems : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -18,7 +18,8 @@ public partial class _20261218154141_AddMessageActionItems : Migration
                 OwnerId = table.Column<Guid>(type: "uuid", nullable: false),
                 ItemKey = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false, collation: "C"),
                 State = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: false),
-                UpdatedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
+                UpdatedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                MissingSinceUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true)
             },
             constraints: table =>
             {

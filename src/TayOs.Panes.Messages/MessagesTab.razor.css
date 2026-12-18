@@ -169,3 +169,7 @@
     display: flex;
     gap: 0.5rem;
 }
+
+.older-threads-heading {
+    margin-block: 1.25rem 0.5rem;
+}

@@ -212,16 +212,31 @@ internal sealed class MessageDigestStore(OwnerScopedDbContextFactory contexts, P
             row.Ordinal = ordinal;
         }
 
-        // Marks on items that are gone are kept for a while, in case the item comes back, then forgotten.
-        var forgetBefore = digest.GeneratedAtUtc - StateRetention;
-        var stale = await db.MessageActionItemStates.Where(state => state.UpdatedAtUtc < forgetBefore).ToListAsync(ct);
-        db.MessageActionItemStates.RemoveRange(stale.Where(state => !items.ContainsKey(state.ItemKey)));
+        // A mark on an item this refresh left out is kept for a while, in case the item comes back, then forgotten.
+        var marks = await db.MessageActionItemStates.ToListAsync(ct);
+        db.MessageActionItemStates.RemoveRange(marks.Where(mark => !KeepMark(mark, items.ContainsKey(mark.ItemKey), digest.GeneratedAtUtc)));
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
     }
 
-    /// <summary>How long a done or dismissed mark outlives its item.</summary>
+    /// <summary>How long a done or dismissed mark outlives its item, counted from the first refresh that left it out.</summary>
     internal static readonly TimeSpan StateRetention = TimeSpan.FromDays(30);
+
+    /// <summary>
+    /// Tracks whether <paramref name="mark"/>'s item is in a refresh made at <paramref name="at"/>. False when the item has
+    /// been missing for longer than <see cref="StateRetention"/> and the mark should be forgotten.
+    /// </summary>
+    internal static bool KeepMark(MessageActionItemStateRecord mark, bool present, DateTimeOffset at)
+    {
+        if (present)
+        {
+            mark.MissingSinceUtc = null;
+            return true;
+        }
+
+        mark.MissingSinceUtc ??= at;
+        return at - mark.MissingSinceUtc <= StateRetention;
+    }
 
     public async Task<IReadOnlyDictionary<string, ActionItemState>> ReadActionItemStatesAsync(Guid ownerId, CancellationToken ct)
     {
@@ -267,6 +282,7 @@ internal sealed class MessageDigestStore(OwnerScopedDbContextFactory contexts, P
 
             row.State = state == ActionItemState.Done ? "done" : "dismissed";
             row.UpdatedAtUtc = at;
+            row.MissingSinceUtc = null;
         }
 
         await db.SaveChangesAsync(ct);

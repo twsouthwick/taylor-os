@@ -61,11 +61,27 @@ internal static class PaneInputRegistration
                     connection.Source, connection.State, mailbox?.LastSuccessAtUtc);
             }).ToArray();
             // Only counts leave this adapter; message previews stay out of the pane.
-            var recent = list.Threads.Select(thread => new PaneMessageThread(thread.Key, thread.Connection.Alias,
-                thread.Connection.Source, thread.Subject, thread.Participants.Count, thread.Messages.Count,
-                thread.LatestActivity, thread.NeedsYou)).ToArray();
-            return new PaneMessages(connections, recent);
+            return new PaneMessages(connections, list.Threads.Select(ToPane).ToArray());
         }
+
+        public async Task<IReadOnlyList<PaneMessageThread>> ReadThreadsAsync(Guid ownerId, IReadOnlyCollection<string> keys,
+            CancellationToken ct)
+        {
+            if (keys.Count == 0)
+            {
+                return [];
+            }
+
+            // One read of the longest window finds digest threads that have dropped out of the recent list.
+            var wanted = keys.ToHashSet(StringComparer.Ordinal);
+            var list = await threads.ListRecentThreadsAsync(ownerId,
+                new MessageThreadQuery(MessageThreadLimits.MaxActiveWithin, MaxThreads: null), ct);
+            return list.Threads.Where(thread => wanted.Contains(thread.Key)).Select(ToPane).ToArray();
+        }
+
+        private static PaneMessageThread ToPane(MessageThread thread) => new(thread.Key, thread.Connection.Alias,
+            thread.Connection.Source, thread.Subject, thread.Participants.Count, thread.Messages.Count,
+            thread.LatestActivity, thread.NeedsYou);
     }
 
     private sealed class MessagesPaneDigest(IMessageDigestStore store, TimeProvider clock) : IMessagesPaneDigest

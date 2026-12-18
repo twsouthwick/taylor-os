@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.Options;
 using TayOs.Models;
@@ -27,8 +26,6 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
     internal const int MaxMessagesPerThread = 3;
     internal const int MaxTopics = 8;
     internal const int MaxActionsPerThread = 5;
-    /// <summary>How far a stated due date may fall before the thread's first sent message or after its last.</summary>
-    internal static readonly TimeSpan MaxDueBefore = TimeSpan.FromDays(31), MaxDueAfter = TimeSpan.FromDays(366);
     private const int MaxSubjectLength = MessageThreadLimits.MaxSubjectLength;
     private const int MaxTextLength = MessageThreadLimits.MaxTextLength;
     private const int MaxSummaryLength = 300;
@@ -49,7 +46,8 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
         do. Give at most 5 per thread and none for any other thread; an empty list is fine. "askedOf" is "me" when
         the user, who received these messages, is asked, "other" when someone else is, and "unknown" when the
         messages don't say. Set "due" only when a message states when the action is due, and copy the words that
-        state it, exactly as written, into "dueText". Otherwise set both to null. Never guess or infer a date.
+        state it, exactly as written, into "dueText". Otherwise set both to null. Never guess or infer a date. A due
+        date is kept only when Taylor OS can match those words to it.
         Only use thread refs you were given. Summaries and actions say what was asked or decided; never say an action
         was taken.
         """, CopilotReplies.Schema("""
@@ -70,11 +68,6 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
               "due":{"type":["string","null"]},
               "dueText":{"type":["string","null"]}}}}}}
         """));
-
-    /// <summary>A due date's quote must name a day, date or time, not just any words from the thread.</summary>
-    private static readonly Regex StatesWhen = new(
-        @"\b\d{1,4}([/.-]\d{1,2}([/.-]\d{2,4})?)?(st|nd|rd|th|am|pm)?\b|\b(today|tonight|tomorrow|eod|eow|eom|end of|week|weekend|month|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken)
     {
@@ -142,7 +135,7 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
     /// <summary>
     /// Accepts the reply only when it summarizes exactly the threads marked for summarizing and puts every sent thread in
     /// exactly one titled topic, and when every action item cites a thread it summarizes. Any unknown, missing or
-    /// repeated reference, and any due date the thread doesn't state, fails closed.
+    /// repeated reference fails closed. A due date that can't be verified is dropped, never saved.
     /// </summary>
     private static (IReadOnlyList<DigestTopic> Topics, Dictionary<string, string> Summaries, IReadOnlyList<DigestActionItem> Actions)
         Validate(AgentResponse? reply, IReadOnlyList<InputThread> input)
@@ -205,9 +198,9 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
                 throw CopilotReplies.InvalidOutput();
             }
 
-            // The same action twice in one thread is one item; each copy is still validated.
+            // The same action twice in one thread is one item.
             var key = DigestActionItem.KeyFor(thread.Thread.Key, text);
-            var due = StatedDue(entry, thread.Thread);
+            var due = StatedDue(entry.Due, entry.DueText, thread.Thread);
             if (keys.Add(key))
             {
                 actions.Add(new DigestActionItem(key, thread.Thread.Key, text, askedOf, due));
@@ -218,29 +211,29 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
     }
 
     /// <summary>
-    /// A due date is accepted only when it is a calendar date, its quote appears word for word in what was sent for the
-    /// thread and names a day, date or time, and the date falls near the thread's messages. A quote without a date, or
-    /// anything else, fails closed.
+    /// Keeps a due date only when it's a calendar date and its quote appears word for word in what was sent for the thread
+    /// and, read relative to the day that message was sent, states that date (see <see cref="StatedDates"/>). Any other
+    /// due date, including one whose quote states no date or a different one, is dropped and the item kept without it.
+    /// Message times come from the synced copy, never the clock.
     /// </summary>
-    private static DateOnly? StatedDue(ActionEntry entry, MessageThread thread)
+    internal static DateOnly? StatedDue(string? dueValue, string? dueText, MessageThread thread)
     {
-        if (entry.Due is null)
+        var quote = CopilotReplies.Clean(dueText ?? string.Empty, MaxTextLength);
+        if (dueValue is null || quote.Length == 0
+            || !DateOnly.TryParseExact(dueValue, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var due))
         {
-            return string.IsNullOrWhiteSpace(entry.DueText) ? null : throw CopilotReplies.InvalidOutput();
+            return null;
         }
 
-        var quote = CopilotReplies.Clean(entry.DueText ?? string.Empty, MaxTextLength);
         var sent = Sent(thread).ToList();
-        if (!DateOnly.TryParseExact(entry.Due, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var due)
-            || quote.Length < 3 || !StatesWhen.IsMatch(quote) || sent.Count == 0
-            || !sent.Select(message => message.Text).Prepend(Subject(thread)).Any(text => text.Contains(quote, StringComparison.OrdinalIgnoreCase)))
+        var sentAt = sent.Where(message => message.Text.Contains(quote, StringComparison.OrdinalIgnoreCase))
+            .Select(message => message.SentAt).ToList();
+        if (sent.Count > 0 && Subject(thread).Contains(quote, StringComparison.OrdinalIgnoreCase))
         {
-            throw CopilotReplies.InvalidOutput();
+            sentAt.Add(sent[0].SentAt);
         }
 
-        var earliest = DateOnly.FromDateTime((sent.Min(message => message.SentAt) - MaxDueBefore).UtcDateTime);
-        var latest = DateOnly.FromDateTime((sent.Max(message => message.SentAt) + MaxDueAfter).UtcDateTime);
-        return due >= earliest && due <= latest ? due : throw CopilotReplies.InvalidOutput();
+        return sentAt.Any(at => StatedDates.Resolve(quote, DateOnly.FromDateTime(at.UtcDateTime)).Contains(due)) ? due : null;
     }
 
     /// <summary>Needs-you conversations come first, inside each topic and across topics, then the most recent.</summary>

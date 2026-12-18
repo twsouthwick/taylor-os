@@ -22,6 +22,12 @@ public interface IMessagesPaneSource
     TimeSpan ActiveWithin { get; }
 
     Task<PaneMessages> ListRecentAsync(Guid ownerId, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the listed conversations, for digest threads that aren't among the recent ones listed (a digest covers more
+    /// threads than the list shows). Keys that aren't the owner's synced conversations are left out.
+    /// </summary>
+    Task<IReadOnlyList<PaneMessageThread>> ReadThreadsAsync(Guid ownerId, IReadOnlyCollection<string> keys, CancellationToken ct);
 }
 
 /// <summary>A generated summary of one conversation. Subject and summary are untrusted and shown apart from messages.</summary>

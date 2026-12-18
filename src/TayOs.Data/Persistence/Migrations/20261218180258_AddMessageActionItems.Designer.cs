@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261218154141_AddMessageActionItems")]
-partial class _20261218154141_AddMessageActionItems
+[Migration("20261218180258_AddMessageActionItems")]
+partial class _20261218180258_AddMessageActionItems
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -684,6 +684,9 @@ partial class _20261218154141_AddMessageActionItems
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)")
                     .UseCollation("C");
+
+                b.Property<DateTimeOffset?>("MissingSinceUtc")
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("State")
                     .IsRequired()

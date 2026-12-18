@@ -58,21 +58,18 @@
             <ul class="thread-list">
                 @foreach (var thread in Ordered(messages.Threads))
                 {
-                    var connection = messages.Connections.FirstOrDefault(item => item.Alias == thread.ConnectionAlias);
-                    <li class="thread-card" id="@ThreadAnchor(thread.Key)" @key="thread.Key">
-                        <div class="thread-heading">
-                            <strong>@(string.IsNullOrWhiteSpace(thread.Subject) ? "(No subject)" : thread.Subject)</strong>
-                            @if (thread.NeedsYou)
-                            {
-                                <span class="needs-you">Needs you</span>
-                            }
-                        </div>
-                        <span class="thread-source">@thread.Source@(connection is null ? "" : $" · {connection.DisplayName}")</span>
-                        <span class="thread-facts">
-                            @Count(thread.ParticipantCount, "participant") · @Count(thread.MessageCount, "message") ·
-                            <time datetime="@thread.LatestActivity.ToString("o")">@Ago(thread.LatestActivity)</time>
-                        </span>
-                    </li>
+                    @Card(thread, messages)
+                }
+            </ul>
+        }
+
+        @if (_digestCards.Count > 0)
+        {
+            <h3 class="older-threads-heading">Older conversations in your digest</h3>
+            <ul class="thread-list older-threads">
+                @foreach (var thread in Ordered(_digestCards))
+                {
+                    @Card(thread, messages)
                 }
             </ul>
         }
@@ -148,7 +145,7 @@
                                                 <span>No due date stated</span>
                                             }
                                         </span>
-                                        <a href="#@Uri.EscapeDataString(ThreadAnchor(item.ThreadKey))">@(string.IsNullOrWhiteSpace(item.ThreadSubject) ? "(No subject)" : item.ThreadSubject)</a>
+                                        <a href="@ThreadHref(item.ThreadKey)">@(string.IsNullOrWhiteSpace(item.ThreadSubject) ? "(No subject)" : item.ThreadSubject)</a>
                                         <span class="action-buttons">
                                             @if (item.State == PaneActionItemState.Done)
                                             {
@@ -173,6 +170,7 @@
                                     {
                                         <li class="action-item" data-state="dismissed" @key="item.Key">
                                             <span class="action-text">@item.Action</span>
+                                            <a href="@ThreadHref(item.ThreadKey)">@(string.IsNullOrWhiteSpace(item.ThreadSubject) ? "(No subject)" : item.ThreadSubject)</a>
                                             <span class="action-buttons">
                                                 <button type="button" class="action-restore" disabled="@_savingActions.Contains(item.Key)" @onclick="() => SetActionStateAsync(item, PaneActionItemState.Open)">Restore</button>
                                             </span>
@@ -200,8 +198,8 @@
                             <ul>
                                 @foreach (var thread in topic.Threads)
                                 {
-                                    <li class="digest-thread" @key="thread.Key">
-                                        <a href="#@Uri.EscapeDataString(ThreadAnchor(thread.Key))">@(string.IsNullOrWhiteSpace(thread.Subject) ? "(No subject)" : thread.Subject)</a>
+                                    <li class="digest-thread" id="@DigestAnchor(thread.Key)" @key="thread.Key">
+                                        <a href="@ThreadHref(thread.Key)">@(string.IsNullOrWhiteSpace(thread.Subject) ? "(No subject)" : thread.Subject)</a>
                                         @if (thread.NeedsYou)
                                         {
                                             <span class="needs-you">Needs you</span>
@@ -244,6 +242,9 @@
     private string? _digestFingerprint;
     private int _digestVersion;
     private readonly HashSet<string> _savingActions = new(StringComparer.Ordinal);
+    private IReadOnlyList<PaneMessageThread> _digestCards = [];
+    private IReadOnlySet<string> _digestCardKeys = new HashSet<string>();
+    private int _digestCardsVersion;
     private string? _actionNotice;
 
     protected override async Task OnInitializedAsync()
@@ -337,6 +338,7 @@
                 _digest = digest;
                 _digestFailed = false;
                 _digestLoaded = true;
+                await LoadDigestCardsAsync();
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -357,6 +359,75 @@
 
     /// <summary>The thread card's element id, which digest summaries link to.</summary>
     private static string ThreadAnchor(string key) => $"thread-{key}";
+
+    /// <summary>The digest entry's element id, which links fall back to when a thread has no card.</summary>
+    private static string DigestAnchor(string key) => $"digest-thread-{key}";
+
+    /// <summary>Links to the thread's card, or to its digest entry when the conversation is no longer synced.</summary>
+    private string ThreadHref(string key) => "#" + Uri.EscapeDataString(HasCard(key) ? ThreadAnchor(key) : DigestAnchor(key));
+
+    private bool HasCard(string key) => _messages?.Threads.Any(thread => thread.Key == key) == true
+        || _digestCards.Any(thread => thread.Key == key);
+
+    private RenderFragment Card(PaneMessageThread thread, PaneMessages messages) => __builder =>
+    {
+        var connection = messages.Connections.FirstOrDefault(item => item.Alias == thread.ConnectionAlias);
+        <li class="thread-card" id="@ThreadAnchor(thread.Key)" @key="thread.Key">
+            <div class="thread-heading">
+                <strong>@(string.IsNullOrWhiteSpace(thread.Subject) ? "(No subject)" : thread.Subject)</strong>
+                @if (thread.NeedsYou)
+                {
+                    <span class="needs-you">Needs you</span>
+                }
+            </div>
+            <span class="thread-source">@thread.Source@(connection is null ? "" : $" · {connection.DisplayName}")</span>
+            <span class="thread-facts">
+                @Count(thread.ParticipantCount, "participant") · @Count(thread.MessageCount, "message") ·
+                <time datetime="@thread.LatestActivity.ToString("o")">@Ago(thread.LatestActivity)</time>
+            </span>
+        </li>
+    };
+
+    /// <summary>
+    /// Loads cards for digest threads that aren't in the recent list, so every summary and action item links to its
+    /// conversation. A digest covers more threads than the list shows, and threads age out of the list's window.
+    /// </summary>
+    private async Task LoadDigestCardsAsync()
+    {
+        if (_messages is not { } messages || _digest is not { } digest)
+        {
+            return;
+        }
+
+        var listed = messages.Threads.Select(thread => thread.Key).ToHashSet(StringComparer.Ordinal);
+        var missing = digest.Topics.SelectMany(topic => topic.Threads).Select(thread => thread.Key)
+            .Concat(digest.ActionItems.Select(item => item.ThreadKey))
+            .Where(key => !listed.Contains(key)).ToHashSet(StringComparer.Ordinal);
+        if (missing.SetEquals(_digestCardKeys))
+        {
+            return;
+        }
+
+        var version = ++_digestCardsVersion;
+        try
+        {
+            var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+            IReadOnlyList<PaneMessageThread> cards = missing.Count == 0 ? [] : await Source.ReadThreadsAsync(owner, missing, _lifetime.Token);
+            if (version == _digestCardsVersion)
+            {
+                _digestCardKeys = missing;
+                _digestCards = cards.Where(card => missing.Contains(card.Key) && !listed.Contains(card.Key)).ToArray();
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception) || Failures.IsSavedDataUnavailable(exception))
+        {
+            // Links fall back to the digest entries; the next reload tries again.
+            Logger.LogWarning("Could not load conversations for the Messages digest.");
+        }
+    }
 
     /// <summary>Saves a done, dismissed or reopened mark in Taylor OS only; nothing is sent or written to a provider.</summary>
     private async Task SetActionStateAsync(PaneActionItem item, PaneActionItemState state)
@@ -439,6 +510,7 @@
             {
                 _messages = messages;
                 _failed = false;
+                await LoadDigestCardsAsync();
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)

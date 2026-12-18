@@ -392,19 +392,24 @@ Refresh is manual only.
 - **Action items** ([#167](https://github.com/twsouthwick/taylor-os/issues/167)). The same reply and schema carry
   `actions:[{thread, action, askedOf, due, dueText}]`, so a refresh makes no second Copilot call. Only threads sent with
   their previews (`summarize: true`) may have items, at most 5 each; `InputReferences.AllWithin` checks every ref.
-  `askedOf` is `me`, `other` or `unknown`. A `due` date (`YYYY-MM-DD`) is accepted only when `dueText` appears word for
-  word in that thread's sent subject or previews, names a day, date or time, and the date falls between 31 days before
-  the thread's first sent message and a year after its last. An unknown, missing or non-summarized ref, an empty
-  action, an unknown `askedOf`, a date without a quote (or a quote without a date) or an invented date fails the whole
-  reply closed. Unchanged threads keep their saved items. `message_action_items` stores each item (protected text,
+  `askedOf` is `me`, `other` or `unknown`. An unknown, missing or non-summarized ref, an empty action or an unknown
+  `askedOf` fails the whole reply closed. A `due` date (`YYYY-MM-DD`) is kept only when `dueText` appears word for word
+  in that thread's sent subject or previews and, read relative to the UTC day that message was sent, states that date
+  (`StatedDates`): an ISO or numeric date (either day-month order), a month name with a day, a weekday, today, tonight,
+  tomorrow, or the end of the day, week or month. Any other due date, such as one whose quote is a bare number or names
+  a different day, is dropped and the item kept without it. Message times come from the synced copy, never the clock.
+  Unchanged threads keep their saved items. `message_action_items` stores each item (protected text,
   assignee and due date) under its thread, so it goes when the thread or connection does. Its key is a SHA-256 of the
   thread key and the normalized action, so the same suggestion keeps its key across refreshes.
-  `message_action_item_states` keeps the owner's **Done** and **Dismissed** marks by that key; a mark outlives its item
-  for 30 days in case it comes back. Marks are Taylor OS state only: nothing is sent and no provider, calendar or task
-  data is written. The Messages tab shows **Action items** above the summaries, labeled as generated suggestions,
-  with due dates first (soonest first) and then the most recent conversations; done items follow open ones and
-  dismissed items are tucked away with **Restore**. Each item links to its thread's card. Action items appear only in
-  the Messages tab, not Today or Overview.
+  `message_action_item_states` keeps the owner's **Done** and **Dismissed** marks by that key. When a refresh first
+  leaves an item out, its mark records that time, and the mark is forgotten only once the item has been missing for 30
+  days, so an item that comes back sooner keeps its mark. Marks are Taylor OS state only: nothing is sent and no
+  provider, calendar or task data is written. The Messages tab shows **Action items** above the summaries, labeled as
+  generated suggestions, with due dates first (soonest first) and then the most recent conversations; done items
+  follow open ones and dismissed items are tucked away with **Restore**. Every item, dismissed or not, links to its
+  thread's card. Digest threads that aren't among the recent conversations listed (the list shows 50, the digest up to
+  100) get cards under **Older conversations in your digest**; a thread no longer synced links to its digest entry.
+  Action items appear only in the Messages tab, not Today or Overview.
 
 ## Copilot job handlers
 

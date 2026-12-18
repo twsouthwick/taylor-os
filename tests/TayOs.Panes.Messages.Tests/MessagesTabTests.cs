@@ -313,7 +313,9 @@ public sealed class MessagesTabTests
     [Fact]
     public async Task ActionItemsAreShownAboveTheSummariesByDueDateThenRecencyAndLabeledAsGenerated()
     {
-        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(DigestWithActions));
+        var source = new FakeSource(OneThread);
+        source.Older.Add(new("mail.work.old", "work", MessageSourceKind.Outlook, "Old thread", 2, 2, Now.AddDays(-9), false));
+        await using var context = CreateContext(source, new FakeDigest(DigestWithActions));
 
         var tab = Render(context);
 
@@ -340,8 +342,42 @@ public sealed class MessagesTabTests
             {
                 Assert.Equal("Who it's asked of isn't stated · No due date stated", Text(item.QuerySelector(".action-facts")!));
                 Assert.Equal("(No subject)", item.QuerySelector("a")?.TextContent);
+                // A conversation that's no longer synced links to its digest entry instead.
+                Assert.Equal("#digest-thread-mail.home.dinner", item.QuerySelector("a")?.GetAttribute("href"));
             },
             item => Assert.Equal("#thread-mail.work.old", item.QuerySelector("a")?.GetAttribute("href")));
+        // Every link resolves to an element on the page.
+        Assert.All(tab.FindAll(".action-item a, .digest-thread a"),
+            link => Assert.NotNull(tab.Find($"[id='{Uri.UnescapeDataString(link.GetAttribute("href")![1..])}']")));
+        // A digest thread outside the recent list gets its own card.
+        Assert.Equal(["mail.home.dinner", "mail.work.old"], Assert.Single(source.ReadKeys));
+        Assert.Equal("thread-mail.work.old", Assert.Single(tab.FindAll(".older-threads .thread-card")).Id);
+    }
+
+    [Fact]
+    public async Task DigestThreadsBeyondTheRecentListGetCardsSoTheirLinksResolve()
+    {
+        // The recent list shows at most 50 conversations; the digest covers up to 100.
+        var recent = Enumerable.Range(1, 50).Select(i => new PaneMessageThread($"mail.work.r{i}", "work", MessageSourceKind.Outlook,
+            $"Recent {i}", 1, 1, Now.AddMinutes(-i), false)).ToArray();
+        var beyond = new PaneMessageThread("mail.work.r51", "work", MessageSourceKind.Outlook, "Recent 51", 3, 4, Now.AddHours(-2), false);
+        var source = new FakeSource(new(OneThread.Connections, recent));
+        source.Older.Add(beyond);
+        await using var context = CreateContext(source, new FakeDigest(new(Now, [new("Work", [
+            new(recent[0].Key, "Recent 1", "First.", false, recent[0].LatestActivity),
+            new(beyond.Key, "Recent 51", "Fifty-first.", false, beyond.LatestActivity)])])
+        {
+            ActionItems = [new("a51", beyond.Key, "Recent 51", "Reply to the fifty-first", PaneActionAssignee.Me, null, beyond.LatestActivity)]
+        }));
+
+        var tab = Render(context);
+
+        Assert.Equal([beyond.Key], Assert.Single(source.ReadKeys));
+        var card = tab.Find(".older-threads .thread-card");
+        Assert.Equal(("thread-mail.work.r51", "3 participants · 4 messages · 2 hours ago"), (card.Id, Text(card.QuerySelector(".thread-facts")!)));
+        Assert.Equal("#thread-mail.work.r51", tab.Find(".action-item a").GetAttribute("href"));
+        Assert.Equal(["#thread-mail.work.r1", "#thread-mail.work.r51"], tab.FindAll(".digest-thread a").Select(link => link.GetAttribute("href")!));
+        Assert.Equal(50, tab.FindAll(".thread-list:not(.older-threads) .thread-card").Count);
     }
 
     [Fact]
@@ -369,6 +405,9 @@ public sealed class MessagesTabTests
         var dismissed = tab.Find(".dismissed-actions");
         Assert.Equal("1 dismissed item", dismissed.QuerySelector("summary")?.TextContent);
         Assert.Equal("Approve the Q3 budget", dismissed.QuerySelector(".action-text")?.TextContent);
+        // A dismissed item still links to its thread.
+        Assert.Equal(("#thread-mail.work.budget", "Budget review"),
+            (dismissed.QuerySelector("a")?.GetAttribute("href"), dismissed.QuerySelector("a")?.TextContent));
 
         await tab.Find(".dismissed-actions button.action-restore").ClickAsync(new());
         Assert.Equal(("a-soon", PaneActionItemState.Open), (digest.Marks[^1].Key, digest.Marks[^1].State));
@@ -459,10 +498,20 @@ public sealed class MessagesTabTests
         public List<Guid> RequestedOwners { get; } = [];
         public TimeSpan ActiveWithin => MessageThreadLimits.DefaultActiveWithin;
 
+        public List<PaneMessageThread> Older { get; } = [];
+        public List<IReadOnlyCollection<string>> ReadKeys { get; } = [];
+
         public Task<PaneMessages> ListRecentAsync(Guid ownerId, CancellationToken ct)
         {
             RequestedOwners.Add(ownerId);
             return Failure is not null ? Task.FromException<PaneMessages>(Failure) : Task.FromResult(Result);
+        }
+
+        public Task<IReadOnlyList<PaneMessageThread>> ReadThreadsAsync(Guid ownerId, IReadOnlyCollection<string> keys, CancellationToken ct)
+        {
+            Assert.Equal(OwnerId, ownerId);
+            ReadKeys.Add([.. keys.Order(StringComparer.Ordinal)]);
+            return Task.FromResult<IReadOnlyList<PaneMessageThread>>([.. Older.Where(thread => keys.Contains(thread.Key))]);
         }
     }
 

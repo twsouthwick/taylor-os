@@ -132,6 +132,39 @@ public sealed class MessageDigestStoreTests(PostgresFixture postgres)
         Assert.Empty((await test.Digests.ReadAsync(test.OwnerId, default))!.ActionItems);
     }
 
+    [PostgresFact]
+    public async Task AMarkIsForgottenOnlyAfterItsItemHasBeenMissingForTheRetentionPeriod()
+    {
+        await using var test = await CreateAsync(postgres);
+        var work = await test.ConnectAsync(test.OwnerId, "graph", "alice-work");
+        var budget = Thread("mail.budget", work, "Dana needs budget approval.");
+        var approve = Item(budget, "Approve the Q3 budget", ActionItemAssignee.Me, null);
+        var slides = Item(budget, "Send the slides", ActionItemAssignee.Other, null);
+        async Task RefreshAsync(DateTimeOffset at, params DigestActionItem[] items) =>
+            await WithDigestLeaseAsync(test, test.OwnerId, lease => test.Digests.SaveAsync(lease,
+                Digest([new DigestTopic("Work", [budget.Key])], budget) with { GeneratedAtUtc = at, ActionItems = items }, default));
+
+        await RefreshAsync(Generated, approve, slides);
+        // Both were marked well over the retention period before either goes missing.
+        var marked = Generated.AddDays(-60);
+        Assert.True(await test.Digests.SetActionItemStateAsync(test.OwnerId, approve.Key, ActionItemState.Done, marked, default));
+        Assert.True(await test.Digests.SetActionItemStateAsync(test.OwnerId, slides.Key, ActionItemState.Dismissed, marked, default));
+
+        // Both drop out; the clock starts at that refresh, not at the mark.
+        await RefreshAsync(Generated.AddDays(1));
+        Assert.Equal(2, (await test.Digests.ReadActionItemStatesAsync(test.OwnerId, default)).Count);
+
+        // One comes back within the period and keeps its mark; the other stays missing past it and is forgotten.
+        await RefreshAsync(Generated.AddDays(30), approve);
+        await RefreshAsync(Generated.AddDays(32), approve);
+        var states = await test.Digests.ReadActionItemStatesAsync(test.OwnerId, default);
+        Assert.Equal(ActionItemState.Done, Assert.Single(states, pair => pair.Key == approve.Key).Value);
+        Assert.DoesNotContain(slides.Key, states.Keys);
+
+        await RefreshAsync(Generated.AddDays(33), approve, slides);
+        Assert.Equal([approve.Key], (await test.Digests.ReadActionItemStatesAsync(test.OwnerId, default)).Keys);
+    }
+
     private static DigestActionItem Item(DigestThread thread, string action, ActionItemAssignee askedOf, DateOnly? due) =>
         new(DigestActionItem.KeyFor(thread.Key, action), thread.Key, action, askedOf, due);
 
