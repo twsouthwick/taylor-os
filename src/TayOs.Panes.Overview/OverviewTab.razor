@@ -1,79 +1,33 @@
-@using TayOs.Models
 @inherits PaneComponent
 
-<section class="tab-section">
-    <div class="summary-grid">
-        @foreach (var card in SummaryCards)
-        {
-            <article class="summary-card @card.Status">
-                <span class="label">@card.Label</span>
-                <strong>@card.Value</strong>
-                <small>@card.Detail</small>
-            </article>
-        }
-    </div>
-
-    <div class="panel-grid">
-        <article class="panel">
-            <h2>Operational health</h2>
-            <ul class="status-list">
-                @foreach (var status in WorkStatusRows)
-                {
-                    <li>
-                        <span>@status.Label</span>
-                        @if (status.ShowProgressBar)
-                        {
-                            <div class="progress-bar"><span style="width: @(status.Value)%"></span></div>
-                        }
-                        else
-                        {
-                            <strong>@status.Value%</strong>
-                        }
-                    </li>
-                }
-            </ul>
-        </article>
-
-        <article class="panel">
-            <h2>Recommended actions</h2>
-            <ul class="action-list">
-                @foreach (var recommendation in Recommendations)
-                {
-                    <li>@recommendation</li>
-                }
-            </ul>
-        </article>
-    </div>
-</section>
+<PaneLayout Label="Overview">
+    <CommandBar>
+        <PaneCommandBar Title="Overview" Badge="@AttentionBadge" />
+    </CommandBar>
+    <ChildContent>
+        <div class="summary-grid">
+            @foreach (var metric in _summary.Metrics)
+            {
+                <OverviewMetric @key="metric.Status" Metric="metric" />
+            }
+        </div>
+        <BacklogMeter Percent="_summary.BacklogPercent" />
+        <div class="panel-grid">
+            <AttentionList Items="_summary.Attention" OnRetry="Context.Retry" />
+            <RecommendationList Items="_summary.Recommendations" />
+        </div>
+    </ChildContent>
+</PaneLayout>
 
 @code {
-    private IReadOnlyList<WorkItemProgress> WorkItems => Context.WorkItems;
+    private OverviewSummary _summary = OverviewSummary.From([]);
 
-    private IReadOnlyList<SummaryCard> SummaryCards { get; set; } = Array.Empty<SummaryCard>();
-    private IReadOnlyList<StatusRow> WorkStatusRows { get; set; } = Array.Empty<StatusRow>();
-    private IReadOnlyList<string> Recommendations { get; set; } = Array.Empty<string>();
-
-    protected override void OnParametersSet()
+    private string? AttentionBadge => _summary.Attention.Count switch
     {
-        SummaryCards = new[]
-        {
-            new SummaryCard("Queued", WorkItems.Count(x => x.Status == WorkItemStatus.Queued).ToString(), "Waiting to run", "queued"),
-            new SummaryCard("Running", WorkItems.Count(x => x.Status == WorkItemStatus.Running).ToString(), "Active now", "running"),
-            new SummaryCard("Completed", WorkItems.Count(x => x.Status == WorkItemStatus.Completed).ToString(), "Recent jobs", "completed")
-        };
+        0 => null,
+        1 => "1 needs attention",
+        var count => $"{count} need attention",
+    };
 
-        WorkStatusRows = new[]
-        {
-            new StatusRow("Queue backlog", Math.Clamp(WorkItems.Count(x => x.Status == WorkItemStatus.Queued) * 25, 0, 100), false)
-        };
-
-        Recommendations = WorkItems
-            .SelectMany(item => item.Recommendations)
-            .Select(item => item.Title)
-            .Take(3)
-            .ToList();
-    }
-
-    private sealed record SummaryCard(string Label, string Value, string Detail, string Status);
-    private sealed record StatusRow(string Label, int Value, bool ShowProgressBar);
+    protected override void OnParametersSet() => _summary = OverviewSummary.From(Context.WorkItems);
 }
