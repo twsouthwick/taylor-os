@@ -7,7 +7,11 @@ internal sealed record JobResult(
     IReadOnlyList<TabSummary> Summaries,
     IReadOnlyList<RecommendationItem> Recommendations,
     int SuccessfulSteps,
-    int FailedSteps);
+    int FailedSteps)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CalendarChangePlan? CalendarPlan { get; init; }
+}
 
 // Only these server-created values are persisted. Do not put delegated credentials in job payloads.
 // MessageId selects one synced Inbox message of the job's connection; it is checked against the owner's Inbox and is
@@ -15,4 +19,10 @@ internal sealed record JobResult(
 // thread and is likewise omitted when false.
 internal sealed record DashboardJobPayload(string Source, string Title, string? Description,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MessageId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Thread = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Thread = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CalendarChangeRequest? CalendarChange { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? CalendarPreviewId { get; init; }
+}

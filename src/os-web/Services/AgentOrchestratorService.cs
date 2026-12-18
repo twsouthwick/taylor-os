@@ -46,6 +46,7 @@ internal sealed class PostgresAgentOrchestrator(
 
     private WorkItemProgress ToProgress(JobSnapshot job)
     {
+        DashboardJobPayload? payload = null;
         var (source, title) = job.Kind == JobKind.RefreshNews
             ? (NewsRefreshRequest.Source, NewsRefreshRequest.Title)
             : DashboardLabels();
@@ -53,11 +54,15 @@ internal sealed class PostgresAgentOrchestrator(
         var message = queue.TryReadResult(job, out var result) ? job.Message : $"{job.Message} {UnreadableResultMessage}";
         return new WorkItemProgress(job.Id.ToString(), source, title, job.Status, job.Progress, message,
             job.UpdatedAt, result?.Summaries ?? [], result?.Recommendations ?? [], job.Kind, job.ConnectionAlias,
-            job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0);
+            job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0)
+        {
+            CalendarPreviewExpires = result?.CalendarPlan is { Changes.Actions.Length: > 0 } plan ? plan.Expires : null,
+            ConfirmedCalendarPreviewId = payload?.CalendarPreviewId
+        };
 
         (string Source, string Title) DashboardLabels()
         {
-            var payload = JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)
+            payload = JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)
                 ?? throw new JsonException($"Job {job.Id} has no dashboard payload.");
             return (payload.Source, payload.Title);
         }

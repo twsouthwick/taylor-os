@@ -18,6 +18,15 @@ apply per Outlook account and update the agenda immediately. Conflicts and weekd
 time use timed events from included calendars. **Mark handled** removes a message from Needs you
 in Taylor OS only. Today doesn't book or change events or write to your mailbox.
 
+Open **Calendar** after refreshing Outlook in Today to preview an import or clear. The date
+range is UTC, includes From, excludes Until, and defaults to 366 days when Until is blank.
+Import copies appointments, not attendees, and can include entire recurring series beyond the
+selected dates. Repeating an import reconciles its tagged copies; an optional removal setting
+only removes verified copies. Clear removes appointments starting in the range and leaves meetings
+alone. Review the exact changes and apply within 15 minutes. An apply is a separate job: cancelling
+stops further requests, and Jobs distinguishes applied, failed, unconfirmed, and untouched changes.
+Always create a fresh preview after a partial or unconfirmed result.
+
 Use **Theme** in the header to choose **System** (follows your device), **Paper** (light blue and
 white), **Midnight** (dark navy), or **Sage** (warm white and soft green). Taylor OS remembers the
 choice in your browser.
