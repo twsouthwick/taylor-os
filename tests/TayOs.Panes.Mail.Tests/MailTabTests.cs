@@ -189,14 +189,22 @@ public sealed class MailTabTests
     [Fact]
     public async Task CleanupStaysOffUntilTheAccountExplicitlyEnablesIt()
     {
-        var cleanup = new FakeCleanup();
+        var cleanup = new FakeCleanup
+        {
+            Plan = Plan(PaneCleanupStatus.Prepared,
+                new PaneCleanupGroup("g1", "news@example.test", "Weekly digest", "Move to Archive", 3, false, 0, 0, 0, 0)),
+            Preferences = [new PaneSenderPreference("promo@example.test", true, false, 0, 0)]
+        };
         await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([Gmail], [], 0)), cleanup: cleanup);
 
         var tab = Render(context);
 
         Assert.Contains("Cleanup is off", tab.Find(".cleanup-mailbox").TextContent);
         Assert.Empty(tab.FindAll("button.prepare-cleanup"));
-        Assert.Empty(cleanup.Calls);
+        Assert.Empty(tab.FindAll("button.review-cleanup"));
+        // Keep rules are Taylor OS state, so they can still be forgotten or reset while cleanup is off.
+        await tab.InvokeAsync(() => tab.Find("button.reset-preferences").Click());
+        Assert.Equal(["reset gmail-1"], cleanup.Calls);
     }
 
     [Fact]
@@ -290,7 +298,9 @@ public sealed class MailTabTests
 
         var tab = Render(context);
 
-        Assert.Contains("2 moved, 1 skipped, 0 failed, 1 unknown", tab.Find(".cleanup-results").TextContent);
+        var results = tab.Find(".cleanup-results").TextContent;
+        Assert.Contains("news@example.test · Weekly digest · Move to Archive", results);
+        Assert.Contains("2 moved, 1 skipped, 0 failed, 1 unknown", results);
         Assert.Empty(tab.FindAll("button.review-cleanup"));
     }
 

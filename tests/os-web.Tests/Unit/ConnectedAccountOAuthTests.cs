@@ -137,6 +137,9 @@ public sealed class ConnectedAccountOAuthTests
         var readOnly = await test.BeginAsync(owner, path, scopes);
         Assert.Equal("/?accounts=failed", await owner.CallbackAsync(test.Authorize(readOnly, mailbox, "read-only",
             scope: string.Join(' ', test.Registration.Scopes))));
+        // A callback that omits the scope list can't show the write scope either.
+        var implicitScope = await test.BeginAsync(owner, path, scopes);
+        Assert.Equal("/?accounts=failed", await owner.CallbackAsync(test.Authorize(implicitScope, mailbox, "implicit")));
         await store.DidNotReceiveWithAnyArgs().SaveAsync(default, default!, default, default!, default!, default, default);
 
         var start = await test.BeginAsync(owner, path, scopes);

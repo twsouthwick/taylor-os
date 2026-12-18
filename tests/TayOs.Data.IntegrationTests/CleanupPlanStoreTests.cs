@@ -78,7 +78,13 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         await test.FinishAsync(jobs[0], WorkItemStatus.Completed);
         var replay = await test.ConfirmAsync(plan.Id, changed.Digest);
         Assert.Equal((jobs[0].Id, WorkItemStatus.Completed), (replay.Id, replay.Status));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.ConfirmAsync(plan.Id, plan.Digest));
         Assert.Null(await test.Data.Queue.ClaimAsync(default));
+
+        // That job ended without applying, so the plan is finalized rather than shown as still running.
+        var orphaned = Assert.IsType<CleanupPlanView>(await test.Store.GetLatestAsync(test.Data.OwnerId, alias, default));
+        Assert.Equal(CleanupPlanStatus.Applied, orphaned.Status);
+        Assert.All(orphaned.Groups.Where(g => !g.Excluded), g => Assert.Equal((0, g.Count), (g.Moved, g.Skipped)));
     }
 
     [PostgresFact]
@@ -153,6 +159,33 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task KeepingASenderDropsAllItsGroupsAndEachWriteRechecksTheMessage()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        await test.SeedStandardInboxAsync(alias, (Message("n3", "Event invite") with { Sender = "News <news@example.test>" }, MailSuggestion.Delete));
+        var plan = await test.BuildAsync(alias);
+        Assert.Equal(2, plan.Groups.Count(g => g.Sender.Contains("news@", StringComparison.Ordinal)));
+
+        var archive = plan.Groups.Single(g => g.DestinationId == CleanupGrouping.GmailArchive);
+        var kept = Assert.IsType<CleanupPlanView>(await test.Store.ExcludeGroupAsync(test.Data.OwnerId, plan.Id, archive.Key, true, default));
+        Assert.All(kept.Groups.Where(g => g.Sender.Contains("news@", StringComparison.Ordinal)), g => Assert.True(g.Excluded));
+        Assert.Equal(1, kept.Included);
+
+        await test.ConfirmAsync(plan.Id, kept.Digest);
+        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
+        var start = await test.Store.BeginApplyAsync(test.Data.OwnerId, job.Id, lease, default);
+        Assert.Equal("p1", Assert.Single(start.Items!).MessageId);
+
+        // The owner handles p1 after the run started; its write is skipped at the last check.
+        Assert.True(await test.Data.Inbox.SetHandledAsync(test.Data.OwnerId, alias, "p1", true, default));
+        Assert.Equal(CleanupStartResult.Skipped, await test.Store.MarkAttemptingAsync(test.Data.OwnerId, plan.Id, "p1", lease, default));
+        var finished = Assert.IsType<CleanupPlanView>(await test.Store.FinishApplyAsync(test.Data.OwnerId, plan.Id, "Stopped.", default));
+        var promo = finished.Groups.Single(g => !g.Excluded);
+        Assert.Equal((0, 1, 0, 0), (promo.Moved, promo.Skipped, promo.Failed, promo.Unknown));
+    }
+
+    [PostgresFact]
     public async Task KeepAndLearnedRulesArePerMailboxAndCanBeForgottenOrReset()
     {
         await using var test = await CleanupTest.CreateAsync(postgres);
@@ -213,19 +246,20 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         /// Two newsletter issues that share a sender and normalized subject, a promotion, and three messages cleanup must
         /// leave alone: one that needs the owner, one already handled and one from a sender the owner keeps.
         /// </summary>
-        public async Task SeedStandardInboxAsync(string alias)
+        public async Task SeedStandardInboxAsync(string alias, params (InboxMessage Message, MailSuggestion Suggestion)[] extra)
         {
-            await Data.SeedAsync(Data.OwnerId, alias,
+            await Data.SeedAsync(Data.OwnerId, alias, [
                 Message("n1", "Re: Weekly digest 12") with { Sender = "News <news@example.test>" },
                 Message("n2", "Weekly digest 13") with { Sender = "News <NEWS@example.test>" },
                 Message("p1", "Sale ends today"),
                 Message("r1", "Can you review this?") with { Sender = "News <news@example.test>" },
                 Message("h1", "Old newsletter"),
-                Message("k1", "Family photos"));
-            await Data.ClassifyAsync(Data.OwnerId, alias, ("n1", MailCategory.None, MailSuggestion.Archive),
+                Message("k1", "Family photos"),
+                .. extra.Select(e => e.Message)]);
+            await Data.ClassifyAsync(Data.OwnerId, alias, [("n1", MailCategory.None, MailSuggestion.Archive),
                 ("n2", MailCategory.None, MailSuggestion.Archive), ("p1", MailCategory.None, MailSuggestion.Delete),
                 ("r1", MailCategory.Reply, MailSuggestion.Archive), ("h1", MailCategory.None, MailSuggestion.Archive),
-                ("k1", MailCategory.None, MailSuggestion.Delete));
+                ("k1", MailCategory.None, MailSuggestion.Delete), .. extra.Select(e => (e.Message.Id, MailCategory.None, e.Suggestion))]);
             Assert.True(await Data.Inbox.SetHandledAsync(Data.OwnerId, alias, "h1", true, default));
             Assert.True(await Store.KeepSenderAsync(Data.OwnerId, alias, "k1", default));
         }

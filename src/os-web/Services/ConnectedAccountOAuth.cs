@@ -273,7 +273,8 @@ internal sealed class ConnectedAccountOAuthHandler(
         string[] required = cleanup ? [.. registration.RequiredScopes, .. registration.CleanupScopeList] : registration.RequiredScopes;
         if (!response.TryGetProperty("scope", out var value))
         {
-            return true; // OAuth allows omitting scope only when it matches the request.
+            // OAuth allows omitting scope only when it matches the request, but the cleanup upgrade must show its write scope.
+            return !cleanup;
         }
         if (value.ValueKind != JsonValueKind.String)
         {

@@ -1,3 +1,4 @@
+using TayOs.Models;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 
@@ -16,7 +17,7 @@ internal sealed record SenderPreferenceView(string SenderKey, bool KeepAlways, b
 
 internal enum CleanupBuildResult { Saved, ConnectionChanged, CleanupNotEnabled, CancelRequested, LeaseLost }
 
-internal enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, CancelRequested, LeaseLost }
+internal enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, CancelRequested, LeaseLost, Skipped }
 
 /// <summary>One message an ApplyCleanupPlan job may move after revalidation.</summary>
 internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey);
@@ -118,7 +119,54 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         var plan = await db.CleanupPlans.AsNoTracking().Include(p => p.Items)
             .Where(p => p.MailboxAlias == alias).OrderByDescending(p => p.CreatedAtUtc).FirstOrDefaultAsync(ct);
+        if (plan is not null && await IsOrphanedAsync(db, plan, ct))
+        {
+            return await FinalizeOrphanedAsync(ownerId, plan.Id, ct);
+        }
         return plan is null ? null : View(plan, time.GetUtcNow());
+    }
+
+    /// <summary>The plan by id, finalizing it first if its apply job ended without finishing it.</summary>
+    public async Task<CleanupPlanView?> GetAsync(Guid ownerId, Guid planId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var plan = await db.CleanupPlans.AsNoTracking().Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId, ct);
+        if (plan is not null && await IsOrphanedAsync(db, plan, ct))
+        {
+            return await FinalizeOrphanedAsync(ownerId, plan.Id, ct);
+        }
+        return plan is null ? null : View(plan, time.GetUtcNow());
+    }
+
+    // A confirmed or applying plan whose apply job was cancelled, recovered after losing its worker, or removed.
+    private static async Task<bool> IsOrphanedAsync(TayOsDbContext db, CleanupPlan plan, CancellationToken ct) =>
+        plan.Status is CleanupPlanStatus.Confirmed or CleanupPlanStatus.Applying
+        && !await db.Jobs.AnyAsync(j => j.Id == plan.ApplyJobId
+            && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running), ct);
+
+    // In-flight attempts stay unknown; untouched items are recorded as skipped.
+    private async Task<CleanupPlanView?> FinalizeOrphanedAsync(Guid ownerId, Guid planId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        var plan = await db.CleanupPlans.Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId, ct);
+        if (plan is null)
+        {
+            return null;
+        }
+        if (await IsOrphanedAsync(db, plan, ct))
+        {
+            plan.Status = CleanupPlanStatus.Applied;
+            foreach (var item in plan.Items.Where(i => !i.Excluded && i.Outcome is null))
+            {
+                item.Outcome = CleanupItemOutcome.Skipped;
+                item.OutcomeReason = "Cleanup stopped before this message.";
+            }
+            await db.SaveChangesAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+        return View(plan, time.GetUtcNow());
     }
 
     /// <summary>
@@ -148,6 +196,14 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             var preference = await PreferenceAsync(db, ownerId, plan.MailboxAlias, sender, now, ct);
             preference.DeclinedCleanups++;
             preference.KeepAlways |= keepSender;
+            if (preference.KeepAlways || preference.IsLearnedKeep)
+            {
+                // A kept sender's other groups leave the preview too, so the owner never confirms mail that apply would skip.
+                foreach (var item in plan.Items.Where(i => i.SenderKey == sender))
+                {
+                    item.Excluded = true;
+                }
+            }
         }
         plan.Digest = CleanupGrouping.Digest(plan.Id, plan.GrantRevision, plan.Items);
         await db.SaveChangesAsync(ct);
@@ -292,14 +348,8 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         foreach (var item in included)
         {
             current.TryGetValue(item.ProviderMessageId, out var message);
-            var reason = message is null ? "No longer in the synced Inbox."
-                : message.ContentVersion != item.ContentVersion ? "Changed since the preview."
-                : message.HandledAtUtc is not null ? "Marked handled after the preview."
-                : message.Attention != MailCategory.None ? "Now needs you."
-                : message.Suggestion is not { } suggestion || CleanupGrouping.Destination(plan.Provider, suggestion) != item.DestinationId
-                    ? "The suggestion changed since the preview."
-                : message.Kept ? "You chose to keep this sender."
-                : null;
+            var reason = message is null ? IneligibleReason(plan.Provider, item, null)
+                : IneligibleReason(plan.Provider, item, new(message.ContentVersion, message.HandledAtUtc, message.Attention, message.Suggestion, message.Kept));
             if (reason is null)
             {
                 eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey));
@@ -320,12 +370,13 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
     /// Records that one provider write is about to start, only while this job still holds its lease and the grant
     /// the plan was confirmed for is current. An attempt left in this state after a failure reads as unknown.
     /// </summary>
-    public async Task<CleanupStartResult> MarkAttemptingAsync(Guid ownerId, Guid planId, string messageId, JobLease lease, CancellationToken ct)
+    public async Task<CleanupStartResult> MarkAttemptingAsync(Guid ownerId, Guid planId, string messageId, JobLease lease, CancellationToken ct,
+        bool retry = false)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
-        var plan = await db.CleanupPlans.SingleOrDefaultAsync(p => p.Id == planId && p.ApplyJobId == lease.JobId, ct);
+        var plan = await db.CleanupPlans.AsNoTracking().SingleOrDefaultAsync(p => p.Id == planId && p.ApplyJobId == lease.JobId, ct);
         if (plan is null || plan.Status != CleanupPlanStatus.Applying)
         {
             return CleanupStartResult.NotConfirmed;
@@ -340,12 +391,50 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             case JobLeaseState.CancelRequested: return CleanupStartResult.CancelRequested;
         }
 
-        var updated = await db.CleanupPlanItems
-            .Where(i => i.PlanId == planId && i.ProviderMessageId == messageId && !i.Excluded && i.Outcome == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(i => i.Outcome, CleanupItemOutcome.Attempting), ct);
+        // A retry reauthorizes the same attempt after a rejected token; otherwise the item must be untouched.
+        var expected = retry ? CleanupItemOutcome.Attempting : (CleanupItemOutcome?)null;
+        var item = await db.CleanupPlanItems
+            .SingleOrDefaultAsync(i => i.PlanId == planId && i.ProviderMessageId == messageId && !i.Excluded && i.Outcome == expected, ct);
+        if (item is null)
+        {
+            return CleanupStartResult.NotConfirmed;
+        }
+
+        // Recheck the message now, not only when the run started: the owner may have changed it during earlier moves.
+        var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
+        var current = await db.InboxMessages.AsNoTracking()
+            .Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId)
+            .Select(m => new MessageState(m.ContentVersion, m.HandledAtUtc, m.Attention, m.Suggestion,
+                keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey)))
+            .SingleOrDefaultAsync(ct);
+        if (IneligibleReason(plan.Provider, item, current) is { } reason)
+        {
+            // A retry already sent a rejected request; that attempt made no change, so it's skipped as well.
+            item.Outcome = CleanupItemOutcome.Skipped;
+            item.OutcomeReason = reason;
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return CleanupStartResult.Skipped;
+        }
+
+        item.Outcome = CleanupItemOutcome.Attempting;
+        await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return updated == 1 ? CleanupStartResult.Started : CleanupStartResult.NotConfirmed;
+        return CleanupStartResult.Started;
     }
+
+    private sealed record MessageState(int ContentVersion, DateTimeOffset? HandledAtUtc, MailCategory? Attention,
+        MailSuggestion? Suggestion, bool Kept);
+
+    private static string? IneligibleReason(string provider, CleanupPlanItem item, MessageState? message) =>
+        message is null ? "No longer in the synced Inbox."
+        : message.ContentVersion != item.ContentVersion ? "Changed since the preview."
+        : message.HandledAtUtc is not null ? "Marked handled after the preview."
+        : message.Attention != MailCategory.None ? "Now needs you."
+        : message.Suggestion is not { } suggestion || CleanupGrouping.Destination(provider, suggestion) != item.DestinationId
+            ? "The suggestion changed since the preview."
+        : message.Kept ? "You chose to keep this sender."
+        : null;
 
     /// <summary>
     /// Records a provider write's outcome. A moved message leaves the local Inbox copy right away; the next sync

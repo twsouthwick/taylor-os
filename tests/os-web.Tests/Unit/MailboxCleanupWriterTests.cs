@@ -10,23 +10,39 @@ public sealed class MailboxCleanupWriterTests
 {
     [Theory]
     [InlineData(ConnectedAccountProviders.Graph, CleanupGrouping.OutlookArchive,
-        "https://graph.microsoft.com/v1.0/me/messages/id%2F1/move", "{\"destinationId\":\"archive\"}")]
+        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"destinationId\":\"archive\"}")]
     [InlineData(ConnectedAccountProviders.Graph, CleanupGrouping.OutlookDeletedItems,
-        "https://graph.microsoft.com/v1.0/me/messages/id%2F1/move", "{\"destinationId\":\"deleteditems\"}")]
+        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"destinationId\":\"deleteditems\"}")]
     [InlineData(ConnectedAccountProviders.Google, CleanupGrouping.GmailArchive,
         "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1/modify", "{\"removeLabelIds\":[\"INBOX\"]}")]
     [InlineData(ConnectedAccountProviders.Google, CleanupGrouping.GmailTrash,
         "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1/trash", "")]
     public async Task EachDestinationIsASingleRecoverablePost(string provider, string destination, string url, string body)
     {
-        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
 
         Assert.Equal(CleanupWriteResult.Moved, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport), provider,
             "synthetic-token", "id/1", destination, default));
 
-        var (method, uri, auth, content) = Assert.Single(transport.Requests);
+        var (method, uri, auth, content) = transport.Requests[^1];
         Assert.Equal((HttpMethod.Post, url, "Bearer synthetic-token", body), (method, uri, auth, content));
+        // Only Trash reads the message's labels first; nothing else is sent.
+        Assert.All(transport.Requests[..^1], r => Assert.Equal((HttpMethod.Get,
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1?format=minimal"), (r.Method, r.Uri)));
+        Assert.Equal(destination == CleanupGrouping.GmailTrash ? 2 : 1, transport.Requests.Count);
     }
+
+    [Fact]
+    public async Task GmailMailNoLongerInTheInboxIsNotTrashed()
+    {
+        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"labelIds\":[\"CATEGORY_UPDATES\"]}") });
+
+        Assert.Equal(CleanupWriteResult.NotInInbox, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
+            ConnectedAccountProviders.Google, "synthetic-token", "id", CleanupGrouping.GmailTrash, default));
+        Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
+    }
+
+    private const string InInbox = "{\"labelIds\":[\"INBOX\",\"UNREAD\"]}";
 
     [Theory]
     [InlineData(ConnectedAccountProviders.Graph, CleanupGrouping.GmailTrash)]
@@ -50,13 +66,15 @@ public sealed class MailboxCleanupWriterTests
     [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"rateLimitExceeded\"}]}}", "Throttled")]
     [InlineData(HttpStatusCode.TooManyRequests, "", "Throttled")]
     [InlineData(HttpStatusCode.GatewayTimeout, "", "Unknown")]
+    [InlineData(HttpStatusCode.InternalServerError, "", "Unknown")]
+    [InlineData(HttpStatusCode.BadGateway, "", "Unknown")]
     [InlineData(HttpStatusCode.BadRequest, "", "Failed")]
     public async Task ProviderResponsesMapToOutcomes(HttpStatusCode status, string body, string expected)
     {
         var transport = new Transport(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
 
         Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport), ConnectedAccountProviders.Google,
-            "synthetic-token", "id", CleanupGrouping.GmailTrash, default));
+            "synthetic-token", "id", CleanupGrouping.GmailArchive, default));
     }
 
     [Fact]

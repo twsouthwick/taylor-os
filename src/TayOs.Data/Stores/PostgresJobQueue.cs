@@ -164,6 +164,7 @@ internal sealed class PostgresJobQueue(
                 throw new InvalidOperationException("The request ID already belongs to a different job.");
             }
 
+            await RequireConfirmedDigestAsync(db, request, existing, ct);
             return existing;
         }
 
@@ -174,6 +175,7 @@ internal sealed class PostgresJobQueue(
                 throw new InvalidOperationException("The request ID already belongs to a different job.");
             }
 
+            await RequireConfirmedDigestAsync(db, request, aliased, ct);
             return aliased;
         }
 
@@ -207,6 +209,16 @@ internal sealed class PostgresJobQueue(
         await transaction.CommitAsync(ct);
         signals.Publish(ownerId, wakeWorker: true);
         return job;
+    }
+
+    // A repeated confirmation returns the original apply job only for the exact preview it confirmed.
+    private static async Task RequireConfirmedDigestAsync(TayOsDbContext db, TabWorkRequest request, Job job, CancellationToken ct)
+    {
+        if (request.Kind == JobKind.ApplyCleanupPlan && !await db.CleanupPlans.AnyAsync(p => p.Id == request.PreviewJobId
+                && p.ApplyJobId == job.Id && p.Digest == request.ConfirmationDigest, ct))
+        {
+            throw new InvalidOperationException("The preview changed after you reviewed it. Review it again before applying.");
+        }
     }
 
     public async Task<JobSnapshot?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct)

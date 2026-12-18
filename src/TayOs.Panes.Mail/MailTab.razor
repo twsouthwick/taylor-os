@@ -204,11 +204,12 @@
                             @(IsActive(mailbox.Alias, JobKind.BuildCleanupPreview) ? "Preparing preview…" : "Prepare cleanup preview")
                         </button>
                     </div>
-                    @if (plan is not null)
-                    {
-                        @RenderPlan(mailbox, plan)
-                    }
-                    @if (_preferences.GetValueOrDefault(mailbox.Alias) is { Count: > 0 } preferences)
+                }
+                @if (plan is not null)
+                {
+                    @RenderPlan(mailbox, plan)
+                }
+                @if (_preferences.GetValueOrDefault(mailbox.Alias) is { Count: > 0 } preferences)
                     {
                         <div class="sender-preferences">
                             <strong>Kept and learned senders</strong>
@@ -225,7 +226,6 @@
                             <button class="reset-preferences" @onclick="() => ResetPreferencesAsync(mailbox)">Reset all for this mailbox</button>
                         </div>
                     }
-                }
             </div>
         }
         @if (_cleanupMessage is not null)
@@ -501,12 +501,7 @@
     {
         foreach (var mailbox in _overview.Mailboxes)
         {
-            if (!mailbox.CleanupEnabled)
-            {
-                _plans.Remove(mailbox.Alias);
-                _preferences.Remove(mailbox.Alias);
-                continue;
-            }
+            // Keep rules and saved results are Taylor OS state, shown even while cleanup is off.
             _plans[mailbox.Alias] = await Cleanup.GetLatestPlanAsync(ownerId, mailbox.Alias, CancellationToken.None);
             _preferences[mailbox.Alias] = await Cleanup.ListPreferencesAsync(ownerId, mailbox.Alias, CancellationToken.None);
         }
@@ -540,7 +535,11 @@
                             </li>
                         }
                     </ul>
-                    @if (_confirming == plan.Id)
+                    @if (!mailbox.CleanupEnabled)
+                    {
+                        <span>Enable cleanup in Accounts to apply a preview.</span>
+                    }
+                    else if (_confirming == plan.Id)
                     {
                         <div class="detail-card cleanup-confirm" role="alertdialog" aria-label="Confirm cleanup">
                             <strong>Move @plan.Included messages in @mailbox.DisplayName?</strong>
@@ -574,7 +573,7 @@
                         @foreach (var group in plan.IncludedGroups)
                         {
                             <li @key="group.Key">
-                                <span>@(string.IsNullOrEmpty(group.Sender) ? "(unknown sender)" : group.Sender) · @group.Destination</span>
+                                <span>@(string.IsNullOrEmpty(group.Sender) ? "(unknown sender)" : group.Sender) · @(string.IsNullOrEmpty(group.Subject) ? "(no subject)" : group.Subject) · @group.Destination</span>
                                 <span>@group.Moved moved, @group.Skipped skipped, @group.Failed failed@(group.Unknown > 0 ? $", {group.Unknown} unknown" : "")</span>
                             </li>
                         }

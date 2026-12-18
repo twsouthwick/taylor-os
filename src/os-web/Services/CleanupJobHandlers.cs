@@ -89,22 +89,12 @@ internal sealed class ApplyCleanupPlanJobHandler(
             for (var index = 0; index < items.Count && stop is null; index++)
             {
                 var item = items[index];
-                var mark = await plans.MarkAttemptingAsync(ownerId, start.PlanId, item.MessageId, execution.Lease, ct);
-                if (mark == CleanupStartResult.ConnectionChanged)
+                var (outcome, reason, halt) = await MoveAsync(tokens!, client, start, item, execution.Lease, ct);
+                if (outcome is null)
                 {
-                    stop = "The account changed during cleanup. Prepare a new preview.";
-                    break;
-                }
-                if (mark is CleanupStartResult.CancelRequested or CleanupStartResult.LeaseLost)
-                {
-                    throw new OperationCanceledException("The cleanup was cancelled or lost its lease.");
-                }
-                if (mark != CleanupStartResult.Started)
-                {
+                    stop = halt;
                     continue;
                 }
-
-                var (outcome, reason, halt) = await MoveAsync(tokens!, client, start.Provider, item, ct);
                 switch (outcome)
                 {
                     case CleanupItemOutcome.Moved: moved++; break;
@@ -112,13 +102,15 @@ internal sealed class ApplyCleanupPlanJobHandler(
                     case CleanupItemOutcome.Failed: failed++; break;
                     default: unknown++; break;
                 }
-                if (outcome != CleanupItemOutcome.Attempting)
+                if (outcome is not (CleanupItemOutcome.Attempting or CleanupItemOutcome.Skipped) || reason is not null)
                 {
-                    await plans.RecordOutcomeAsync(ownerId, start.PlanId, item.MessageId, outcome, reason, CancellationToken.None);
+                    await plans.RecordOutcomeAsync(ownerId, start.PlanId, item.MessageId, outcome.Value, reason, CancellationToken.None);
                 }
                 stop = halt;
+                // Each checkpoint carries per-group results, so Workstreams shows what moved even if the run is interrupted.
+                var progress = await plans.GetAsync(ownerId, start.PlanId, ct);
                 await execution.ReportAsync(execution.Checkpoint + 1, Math.Min(95, (index + 1) * 95 / items.Count),
-                    $"Moved {moved} of {items.Count}.", new JobResult([], [], moved, failed + unknown), ct);
+                    $"Moved {moved} of {items.Count}.", new JobResult(Summaries(execution, payload, progress), [], moved, failed + unknown), ct);
             }
             finished = true;
         }
@@ -128,20 +120,33 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 finished ? stop ?? "Not attempted." : "Cleanup stopped before this message.", CancellationToken.None);
         }
 
-        var view = await plans.GetLatestAsync(ownerId, alias, CancellationToken.None);
-        var summaries = view?.Id == start.PlanId
-            ? view.Groups.Where(g => !g.Excluded).Select(g => new TabSummary($"{execution.Id}-{g.Key}", g.Sender,
-                $"{CleanupGrouping.DestinationLabel(g.DestinationId)}: {g.Moved} moved, {g.Skipped} skipped, {g.Failed} failed"
-                + (g.Unknown > 0 ? $", {g.Unknown} unknown" : ""), null, payload.Source)).ToList()
-            : [];
-        var message = $"Moved {moved}, skipped {skipped}, failed {failed}" + (unknown > 0 ? $", {unknown} unknown" : "")
-            + ". Nothing was sent or permanently deleted." + (stop is null ? "" : $" {stop}");
-        return new JobOutcome(new JobResult(summaries, [], moved, failed + unknown), message);
+        // Totals come from the finished plan, which also records what an early stop left untouched.
+        var view = await plans.GetAsync(ownerId, start.PlanId, CancellationToken.None);
+        var included = view?.Groups.Where(g => !g.Excluded).ToList() ?? [];
+        moved = included.Sum(g => g.Moved);
+        skipped = included.Sum(g => g.Skipped);
+        failed = included.Sum(g => g.Failed);
+        unknown = included.Sum(g => g.Unknown);
+        var counts = $"Moved {moved}, skipped {skipped}, failed {failed}" + (unknown > 0 ? $", {unknown} unknown" : "") + ".";
+        var message = stop is null
+            ? $"{counts} Nothing was sent or permanently deleted."
+            : $"Cleanup stopped early: {stop} {counts} Nothing was sent or permanently deleted.";
+        // An early stop is an interruption, so the job never reads as a complete apply.
+        var failedSteps = failed + unknown + (stop is null ? 0 : 1);
+        return new JobOutcome(new JobResult(Summaries(execution, payload, view), [], moved, failedSteps), message);
     }
 
-    // Returns the item's outcome, and a reason to stop the run when the rest can't safely continue. Attempting means unknown.
-    private async Task<(CleanupItemOutcome Outcome, string? Reason, string? Halt)> MoveAsync(DelegatedAccessTokens tokens,
-        HttpClient client, string provider, CleanupApplyItem item, CancellationToken ct)
+    private static List<TabSummary> Summaries(JobExecution execution, DashboardJobPayload payload, CleanupPlanView? plan) =>
+        plan?.Groups.Where(g => !g.Excluded).Select(g => new TabSummary($"{execution.Id}-{g.Key}", g.Sender,
+            $"{(string.IsNullOrEmpty(g.Sender) ? "(unknown sender)" : g.Sender)} · {(string.IsNullOrEmpty(g.Subject) ? "(no subject)" : g.Subject)}"
+            + $" → {CleanupGrouping.DestinationLabel(g.DestinationId)}: {g.Moved} moved, {g.Skipped} skipped, {g.Failed} failed"
+            + (g.Unknown > 0 ? $", {g.Unknown} unknown" : ""), null, payload.Source)).ToList() ?? [];
+
+    // Returns the item's outcome (null when it was no longer attemptable), and a reason to stop the run when the rest can't
+    // safely continue. Attempting means unknown. Each POST is authorized right before it is sent: after any token renewal,
+    // the grant, lease and message are rechecked, so a reconnect or owner change during renewal stops the write.
+    private async Task<(CleanupItemOutcome? Outcome, string? Reason, string? Halt)> MoveAsync(DelegatedAccessTokens tokens,
+        HttpClient client, CleanupApplyStart start, CleanupApplyItem item, JobLease lease, CancellationToken ct)
     {
         string token;
         try
@@ -152,8 +157,12 @@ internal sealed class ApplyCleanupPlanJobHandler(
         {
             return RenewalFailed(ex);
         }
+        if (await AuthorizeAsync(start, item, lease, retry: false, ct) is { } denied)
+        {
+            return denied;
+        }
 
-        var result = await writer.MoveAsync(client, provider, token, item.MessageId, item.DestinationId, ct);
+        var result = await writer.MoveAsync(client, start.Provider, token, item.MessageId, item.DestinationId, ct);
         if (result == CleanupWriteResult.ReconnectRequired && tokens.CanRetryRejected)
         {
             // A rejected token made no change, so one retry with a refreshed token is safe.
@@ -165,12 +174,16 @@ internal sealed class ApplyCleanupPlanJobHandler(
             {
                 return RenewalFailed(ex);
             }
-            result = await writer.MoveAsync(client, provider, token, item.MessageId, item.DestinationId, ct);
+            if (await AuthorizeAsync(start, item, lease, retry: true, ct) is { } deniedRetry)
+            {
+                return deniedRetry;
+            }
+            result = await writer.MoveAsync(client, start.Provider, token, item.MessageId, item.DestinationId, ct);
         }
         return result switch
         {
             CleanupWriteResult.Moved => (CleanupItemOutcome.Moved, null, null),
-            CleanupWriteResult.NotFound => (CleanupItemOutcome.Skipped, "No longer in the mailbox.", null),
+            CleanupWriteResult.NotFound or CleanupWriteResult.NotInInbox => (CleanupItemOutcome.Skipped, "No longer in the mailbox's Inbox.", null),
             CleanupWriteResult.Failed => (CleanupItemOutcome.Failed, "The provider rejected the move.", null),
             CleanupWriteResult.Throttled => (CleanupItemOutcome.Failed, "The provider asked Taylor OS to slow down.",
                 "The provider asked Taylor OS to slow down. Prepare a new preview later."),
@@ -178,6 +191,26 @@ internal sealed class ApplyCleanupPlanJobHandler(
             _ => (CleanupItemOutcome.Attempting, null,
                 "The provider didn't confirm a move. Check the mailbox before preparing a new preview.")
         };
+    }
+
+    // Null when the write may proceed. A skipped item is already recorded by the store.
+    private async Task<(CleanupItemOutcome?, string?, string?)?> AuthorizeAsync(CleanupApplyStart start, CleanupApplyItem item,
+        JobLease lease, bool retry, CancellationToken ct)
+    {
+        switch (await plans.MarkAttemptingAsync(lease.OwnerId, start.PlanId, item.MessageId, lease, ct, retry))
+        {
+            case CleanupStartResult.Started:
+                return null;
+            case CleanupStartResult.Skipped:
+                return (CleanupItemOutcome.Skipped, null, null);
+            case CleanupStartResult.ConnectionChanged:
+                return (retry ? CleanupItemOutcome.Failed : null, retry ? "The account changed during cleanup." : null,
+                    "The account changed during cleanup. Prepare a new preview.");
+            case CleanupStartResult.CancelRequested or CleanupStartResult.LeaseLost:
+                throw new OperationCanceledException("The cleanup was cancelled or lost its lease.");
+            default:
+                return (null, null, null);
+        }
     }
 
     private const string ReconnectHalt = "Reconnect the account and enable cleanup again in Accounts.";
