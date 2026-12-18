@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218052717_AddMessageDigest : Migration
+public partial class _20261218054333_AddMessageDigest : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

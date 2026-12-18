@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218052717_AddMessageDigest";
+    public override string LastMigrationId => "20261218054333_AddMessageDigest";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -197,9 +197,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(255)
                     .HasColumnType("character varying(255)")
                     .UseCollation("C");
-
-                b.Property<string>("CalendarSnapshot")
-                    .HasColumnType("jsonb");
 
                 b.Property<DateTimeOffset?>("CalendarSyncedAt")
                     .HasColumnType("timestamp with time zone");

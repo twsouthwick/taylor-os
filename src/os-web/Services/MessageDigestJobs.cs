@@ -19,7 +19,6 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
     /// <summary>Changes whenever the instructions, schema or what is sent changes, so every thread is summarized again.</summary>
     internal const string PromptVersion = "messages-digest.v1";
     internal const string DefaultModel = "copilot-default";
-    internal const int MaxThreads = MessageThreadLimits.DefaultMaxThreads;
     internal const int MaxMessagesPerThread = 3;
     internal const int MaxTopics = 8;
     private const int MaxSubjectLength = MessageThreadLimits.MaxSubjectLength;
@@ -60,10 +59,10 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, IMessageThr
             ? previous.Threads.ToDictionary(thread => thread.Key, StringComparer.Ordinal)
             : new Dictionary<string, DigestThread>(StringComparer.Ordinal);
 
-        // Only the job owner's threads are read; their keys never leave this job.
+        // Every one of the job owner's threads in the window is included; their keys never leave this job.
         var list = await source.ListRecentThreadsAsync(ownerId,
-            new MessageThreadQuery(MessageThreadLimits.DefaultActiveWithin, MaxThreads), cancellationToken);
-        var input = list.Threads.Take(MaxThreads).Select((thread, index) =>
+            new MessageThreadQuery(MessageThreadLimits.DefaultActiveWithin, MaxThreads: null), cancellationToken);
+        var input = list.Threads.Select((thread, index) =>
         {
             var hash = ContentHash(thread);
             var saved = reusable.GetValueOrDefault(thread.Key);

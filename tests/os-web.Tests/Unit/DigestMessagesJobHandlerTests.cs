@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
@@ -219,6 +220,26 @@ public sealed class DigestMessagesJobHandlerTests
     }
 
     [Fact]
+    public async Task EveryQualifyingThreadIsDigestedWithoutACap()
+    {
+        var threads = Enumerable.Range(1, MessageThreadLimits.MaxThreads + 20)
+            .Select(i => Thread($"mail.work.t{i}", $"Thread {i}", needsYou: false, hoursAgo: 1, ("Dana", $"Note {i}.")))
+            .ToArray();
+        var refs = Enumerable.Range(1, threads.Length).Select(i => $"t{i}").ToList();
+        var agent = new FakeAIAgent(JsonSerializer.Serialize(new
+        {
+            summaries = refs.Select(r => new { thread = r, summary = $"Summary {r}." }),
+            topics = new[] { new { title = "Work", threads = refs } }
+        }));
+        var test = new Harness(agent, new FakeThreadSource().Add(Owner, threads));
+
+        await test.Handler.RunAsync(Payload, Execution(Owner), default);
+
+        Assert.Null(Assert.Single(test.Source.Queries).MaxThreads);
+        Assert.Equal(threads.Select(thread => thread.Key), Assert.Single(test.Store.Saves).Digest.Threads.Select(thread => thread.Key));
+    }
+
+    [Fact]
     public async Task NoRecentConversationsSavesAnEmptyDigestWithoutCopilot()
     {
         var test = new Harness(new FakeAIAgent(), new FakeThreadSource());
@@ -278,6 +299,8 @@ public sealed class DigestMessagesJobHandlerTests
 
         public List<Guid> Reads { get; } = [];
 
+        public List<MessageThreadQuery> Queries { get; } = [];
+
         public FakeThreadSource Add(Guid owner, params MessageThread[] threads)
         {
             _threads[owner] = [.. threads];
@@ -287,8 +310,9 @@ public sealed class DigestMessagesJobHandlerTests
         public Task<MessageThreadList> ListRecentThreadsAsync(Guid ownerId, MessageThreadQuery query, CancellationToken cancellationToken)
         {
             Reads.Add(ownerId);
+            Queries.Add(query);
             var threads = _threads.GetValueOrDefault(ownerId) ?? [];
-            return Task.FromResult(new MessageThreadList(threads.Take(query.MaxThreads).ToList(),
+            return Task.FromResult(new MessageThreadList(threads.Take(query.MaxThreads ?? int.MaxValue).ToList(),
                 threads.Select(thread => thread.Connection).Distinct().ToList()));
         }
 

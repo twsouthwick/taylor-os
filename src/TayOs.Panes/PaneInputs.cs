@@ -27,7 +27,7 @@ public static class CopilotDisclosure
 
     public const string MessagesDigest = "Refresh digest sends GitHub Copilot, under this Taylor OS server's GitHub account, up to 200 "
         + "characters of the subject and up to 1,000 characters of each of the latest 3 synced previews and their times for "
-        + "each new or changed conversation active in the last 7 days (at most 50), plus the saved summaries of unchanged "
+        + "each new or changed conversation active in the last 7 days, plus the saved summaries of unchanged "
         + "ones so it can group them. Sender names and addresses, recipients, attachments and message or thread IDs are "
         + "never sent. Copilot can't use tools or change your mailbox.";
 }

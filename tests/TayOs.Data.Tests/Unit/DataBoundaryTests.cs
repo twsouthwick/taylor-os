@@ -47,7 +47,8 @@ public sealed class DataBoundaryTests
                 "20261218002334_AddInboxConversations",
                 "20261218004708_AddNewsPublisherSessions",
                 "20261218013936_AddInboxCleanup",
-                "20261218052717_AddMessageDigest"
+                "20261218051818_RemoveOutlookCalendarSnapshots",
+                "20261218054333_AddMessageDigest"
             ],
             context.Database.GetMigrations());
     }
