@@ -404,7 +404,8 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         var mail = test.AgentMail;
 
         var all = await mail.ListGroupAsync(test.Data.OwnerId, alias, null, new CleanupAgentFilter(null, null, null), 50, default);
-        Assert.Equal((3, new[] { "n1", "n2", "p1" }), (all.Total, all.Messages.Select(m => m.MessageId).Order().ToArray()));
+        Assert.Equal(3, all.Total);
+        Assert.Equal(["n1", "n2", "p1"], all.Messages.Select(m => m.MessageId).Order());
         Assert.All(all.Messages, m => Assert.True(m.Preview.Length <= CleanupAgentStore.PreviewLength));
 
         var news = await mail.ListGroupAsync(test.Data.OwnerId, alias, null, new CleanupAgentFilter("news@example.test", "digest", null), 50, default);
@@ -436,7 +437,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(test.Data.OwnerId, null, "Bank", "Keep my bank's mail.", default)).Result);
         test.Clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal(CleanupInstructionSaveResult.Saved,
-            (await store.SaveAsync(test.Data.OwnerId, alias, "News", "Archive newsletters\u0007 after a week.", default)).Result);
+            (await store.SaveAsync(test.Data.OwnerId, alias, "News", "Archive newsletters\u0007after a week.", default)).Result);
         Assert.Equal(CleanupInstructionSaveResult.Invalid, (await store.SaveAsync(test.Data.OwnerId, alias, "Empty", "  ", default)).Result);
         Assert.Equal(CleanupInstructionSaveResult.MailboxNotFound, (await store.SaveAsync(test.Data.OtherOwnerId, alias, "X", "Y", default)).Result);
 
