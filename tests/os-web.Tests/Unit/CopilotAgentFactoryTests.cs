@@ -1,6 +1,5 @@
 // Asserts the evaluation-only Copilot SDK session settings Taylor OS relies on.
 #pragma warning disable MCPSDK001
-using System.Collections;
 using Microsoft.Copilot;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -72,33 +71,15 @@ public sealed class CopilotAgentFactoryTests
     }
 
     [Fact]
-    public void TheRuntimeGetsNoAmbientGitHubCredential()
+    public async Task TheRuntimeIsInProcessAndAuthenticatesOnlyWithTheConfiguredToken()
     {
-        var environment = new Hashtable
-        {
-            ["PATH"] = "/synthetic/bin",
-            ["GH_TOKEN"] = "ambient",
-            ["GITHUB_TOKEN"] = "ambient",
-            ["COPILOT_GITHUB_TOKEN"] = "ambient",
-            ["GH_ENTERPRISE_TOKEN"] = "ambient"
-        };
+        const string token = "synthetic-token";
+        await using var factory = Factory(token);
+        var client = factory.CreateClientOptions(token);
 
-        var allowed = CopilotAgentFactory.RuntimeEnvironment(environment);
-
-        Assert.Equal(new Dictionary<string, string> { ["PATH"] = "/synthetic/bin", ["COPILOT_TELEMETRY_DISABLED"] = "true" }, allowed);
-    }
-
-    [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public void WindowsVariableNamesMatchInAnyCase(bool ignoreCase, bool expectSystemRoot)
-    {
-        var environment = new Hashtable { ["SYSTEMROOT"] = @"C:\Windows", ["github_token"] = "ambient" };
-
-        var allowed = CopilotAgentFactory.RuntimeEnvironment(environment, ignoreCase);
-
-        Assert.Equal(expectSystemRoot, allowed.TryGetValue("SystemRoot", out var root) && root == @"C:\Windows");
-        Assert.DoesNotContain("ambient", allowed.Values);
+        Assert.IsType<InProcessRuntimeConnection>(client.Runtime);
+        Assert.Equal(token, client.GitHub!.Token);
+        Assert.False(client.GitHub.UseLoggedInUser);
     }
 
     private static CopilotAgentFactory Factory(string? token) =>

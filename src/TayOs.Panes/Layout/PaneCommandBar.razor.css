@@ -1,0 +1,33 @@
+.pane-command-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1rem;
+    padding-block-end: 0.75rem;
+    border-block-end: 1px solid var(--line);
+}
+
+.pane-command-bar__title {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-inline-end: auto;
+}
+
+.pane-command-bar__badge {
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.pane-command-bar__filters,
+.pane-command-bar__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}

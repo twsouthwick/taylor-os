@@ -283,16 +283,18 @@ public sealed class CopilotJobHandlerTests
         Assert.True(resource.Disposed);
     }
 
-    [Fact]
-    public async Task FailedRuntimeStartDisposesTheClientAndReportsUnavailable()
+    [Theory]
+    [InlineData("In-process FFI runtime library not found at 'synthetic'.", CopilotFailure.RuntimeMissing)]
+    [InlineData("The in-process runtime connection failed to receive a frame.", CopilotFailure.Unavailable)]
+    public async Task FailedRuntimeStartDisposesTheClientAndClassifiesTheFailure(string message, CopilotFailure expected)
     {
         var resource = new TrackedResource();
 
         var thrown = await Assert.ThrowsAsync<CopilotServiceException>(() =>
             CopilotAgentFactory.StartOrDisposeAsync(resource,
-                (_, _) => Task.FromException(new InvalidOperationException("no runtime")), default));
+                (_, _) => Task.FromException(new InvalidOperationException(message)), default));
 
-        Assert.Equal(CopilotFailure.Unavailable, thrown.Failure);
+        Assert.Equal(expected, thrown.Failure);
         Assert.True(resource.Disposed);
     }
 
@@ -332,6 +334,7 @@ public sealed class CopilotJobHandlerTests
     [InlineData(CopilotFailure.RateLimited, typeof(TransientJobException), "copilot_rate_limited")]
     [InlineData(CopilotFailure.Blocked, typeof(JobFailedException), "copilot_blocked")]
     [InlineData(CopilotFailure.ContextLimit, typeof(JobFailedException), "copilot_context_limit")]
+    [InlineData(CopilotFailure.RuntimeMissing, typeof(JobFailedException), "copilot_runtime_missing")]
     [InlineData(CopilotFailure.Unavailable, typeof(TransientJobException), "copilot_unavailable")]
     public async Task CopilotFailuresMapToDurableJobStates(CopilotFailure failure, Type expected, string errorCode)
     {

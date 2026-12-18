@@ -13,7 +13,7 @@ PostgreSQL or the Aspire AppHost.
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
-| `TayOs.Panes.Tests` | Shared pane composition and identity. | Nothing. |
+| `TayOs.Panes.Tests` | Shared pane composition and identity, and that no concrete pane namespace uses a sibling pane's namespace. | Nothing. |
 | `TayOs.NewsBrowser.Tests` | The News sign-in worker: request policy, upstream client, sign-in windows and keyed endpoints. The `Integration` test drives headless Chromium against a synthetic publisher, with every response served by a fake upstream. | Unit tests: nothing. Integration test: Playwright Chromium (`playwright.ps1 install chromium`). |
 | `TayOs.Panes.<Pane>.Tests` | Component tests for the matching Overview, Workstreams, Accounts, Mail, News or Today RCL, using fake pane inputs. | Nothing. |
 
@@ -143,8 +143,8 @@ Tests must not contact real providers or use real accounts.
   and `CopilotAgentTests` cover the empty tool allowlist, the mapping of SDK session errors to
   `CopilotFailure`, and fail-closed tool attempts through a scripted turn runner.
   `CopilotAgentFactoryTests` check the session options (no tools, deny-all hooks), that agents need a
-  valid configured `COPILOT_GITHUB_TOKEN` and the runtime environment allowlist (matched ignoring case
-  on Windows), without starting a runtime. `CopilotTokenSourceTests` cover the AppHost's token
+  valid configured `COPILOT_GITHUB_TOKEN`, and that the factory selects in-process hosting with
+  explicit authentication, without starting a runtime. `CopilotTokenSourceTests` cover the AppHost's token
   order (parameter, `COPILOT_GITHUB_TOKEN`, then `gh auth token` for local runs only) with a scripted
   gh; `TestAppHost` sets `Copilot:UseGitHubCliToken=false`, so AppHost tests never read a gh token.
   `CopilotLiveTests` call the real runtime with synthetic mail and are skipped unless

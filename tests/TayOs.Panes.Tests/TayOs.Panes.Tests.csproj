@@ -14,4 +14,14 @@
     <ProjectReference Include="..\..\src\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Panes\TayOs.Panes.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Scanned by PaneNamespaceBoundaryTests. Add each new pane library here. -->
+    <ProjectReference Include="..\..\src\TayOs.Panes.Accounts\TayOs.Panes.Accounts.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Panes.Mail\TayOs.Panes.Mail.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Panes.Messages\TayOs.Panes.Messages.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Panes.News\TayOs.Panes.News.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Panes.Overview\TayOs.Panes.Overview.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Panes.Today\TayOs.Panes.Today.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.Panes.Workstreams\TayOs.Panes.Workstreams.csproj" />
+  </ItemGroup>
 </Project>

@@ -1,0 +1,24 @@
+.pane-rail-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.45rem 0.6rem;
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-muted);
+    text-align: start;
+}
+
+.pane-rail-item--selected {
+    border-inline-start: 3px solid var(--accent);
+    padding-inline-start: calc(0.6rem - 2px);
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.pane-rail-item__count {
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}

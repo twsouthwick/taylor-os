@@ -1,4 +1,3 @@
-using System.Collections;
 using Microsoft.Agents.AI;
 using Microsoft.Copilot;
 using Microsoft.Copilot.Rpc;
@@ -77,14 +76,6 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
     : IAgentFactory, IAsyncDisposable
 {
     private static readonly TimeSpan AbortTimeout = TimeSpan.FromSeconds(5);
-
-    // Passed to the runtime process so it can run; anything else, including GH_TOKEN, GITHUB_TOKEN and other ambient
-    // GitHub credentials, is withheld.
-    private static readonly string[] RuntimeEnvironmentAllowlist =
-    [
-        "PATH", "SystemRoot", "windir", "SystemDrive", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
-        "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"
-    ];
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile CopilotClient? _client;
@@ -193,31 +184,13 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
             ? token
             : throw new AiProviderNotConfiguredException("Copilot");
 
-    /// <summary>The runtime process environment: only what it needs to run, never an ambient GitHub credential.</summary>
-    internal static Dictionary<string, string> RuntimeEnvironment(IDictionary environment) =>
-        RuntimeEnvironment(environment, OperatingSystem.IsWindows());
-
-    /// <remarks>
-    /// Windows variable names are case-insensitive and processes may see them in any case (for example
-    /// <c>SYSTEMROOT</c>); without <c>SystemRoot</c> the runtime can't resolve DNS, so names match ignoring case there.
-    /// </remarks>
-    internal static Dictionary<string, string> RuntimeEnvironment(IDictionary environment, bool ignoreCase)
+    internal CopilotClientOptions CreateClientOptions(string token) => new()
     {
-        var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var allowed = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (DictionaryEntry entry in environment)
-        {
-            if (entry is { Key: string name, Value: string value }
-                && RuntimeEnvironmentAllowlist.FirstOrDefault(allowedName => allowedName.Equals(name, comparison)) is { } canonical)
-            {
-                allowed[canonical] = value;
-            }
-        }
-
-        // Disables Copilot-owned telemetry for this process, so mail jobs send nothing beyond the request itself.
-        allowed["COPILOT_TELEMETRY_DISABLED"] = "true";
-        return allowed;
-    }
+        Mode = CopilotClientMode.Empty,
+        Runtime = RuntimeConnection.ForInProcess(
+            baseDirectory: options.Value.BaseDirectory ?? Path.Combine(Path.GetTempPath(), "tayos-copilot")),
+        GitHub = new ClientGitHubOptions { Token = token, UseLoggedInUser = false }
+    };
 
     private async ValueTask<CopilotClient> GetClientAsync(string token, CancellationToken cancellationToken)
     {
@@ -231,16 +204,9 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         {
             if (_client is null)
             {
-                // A spawned runtime isolates a native runtime crash from the web host.
-                var client = new CopilotClient(new CopilotClientOptions
-                {
-                    Mode = CopilotClientMode.Empty,
-                    Runtime = RuntimeConnection.ForSpawnedStdio(
-                        environment: RuntimeEnvironment(Environment.GetEnvironmentVariables()),
-                        baseDirectory: options.Value.BaseDirectory ?? Path.Combine(Path.GetTempPath(), "tayos-copilot")),
-                    // Only the configured token; the runtime never uses a stored sign-in or ambient GitHub credential.
-                    GitHub = new ClientGitHubOptions { Token = token, UseLoggedInUser = false }
-                });
+                // In-process hosting has no per-client environment; the SDK reads this before native startup.
+                Environment.SetEnvironmentVariable("COPILOT_TELEMETRY_DISABLED", "true");
+                var client = new CopilotClient(CreateClientOptions(token));
                 _client = await StartOrDisposeAsync(client, static async (c, ct) =>
                 {
                     await c.StartAsync(ct);
@@ -268,8 +234,7 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
 
     /// <summary>
     /// Starts <paramref name="resource"/> and disposes it if starting fails for any reason, including
-    /// cancellation. Cancellation and <see cref="CopilotServiceException"/> are rethrown unchanged; other failures become
-    /// <see cref="CopilotFailure.Unavailable"/>.
+    /// cancellation. Cancellation and already-classified failures are rethrown unchanged.
     /// </summary>
     internal static async Task<T> StartOrDisposeAsync<T>(T resource, Func<T, CancellationToken, Task> start,
         CancellationToken cancellationToken) where T : IAsyncDisposable
@@ -287,9 +252,17 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         catch (Exception exception)
         {
             await resource.DisposeAsync();
-            throw new CopilotServiceException(CopilotFailure.Unavailable, exception);
+            throw new CopilotServiceException(
+                IsMissingRuntime(exception) ? CopilotFailure.RuntimeMissing : CopilotFailure.Unavailable, exception);
         }
     }
+
+    // The pinned SDK reports its missing in-process library as InvalidOperationException rather than DllNotFoundException.
+    private static bool IsMissingRuntime(Exception exception) =>
+        exception is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException
+        || (exception is InvalidOperationException { Message: var message }
+            && (message.StartsWith("FFI runtime library not found", StringComparison.Ordinal)
+                || message.StartsWith("In-process FFI runtime library not found", StringComparison.Ordinal)));
 
     public async ValueTask DisposeAsync()
     {

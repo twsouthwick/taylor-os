@@ -1,0 +1,7 @@
+<span class="status-chip status-chip--@Tone.ToString().ToLowerInvariant()">@ChildContent</span>
+
+@code {
+    [Parameter] public StatusTone Tone { get; set; } = StatusTone.Neutral;
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}
