@@ -87,6 +87,10 @@ form controls and check text, controls, and focus contrast on every surface.
 aspire start
 ```
 
+For Visual Studio debugging, select `TayOs.AppHost` and its `https` launch profile. It loads
+the AppHost's Development user secrets and opens the Aspire dashboard at `https://localhost:17097`.
+Use `aspire start --isolated` in worktrees so they can run alongside the IDE without competing for ports.
+
 Aspire starts PostgreSQL, Redis (`cache`), Authelia and the web app and prints the dashboard URL. Open the **HTTPS**
 `os-web` endpoint and sign in as `developer`. Aspire generates the password on first run and saves it
 in the AppHost's .NET user secrets. Find `Parameters:authelia-password` with
