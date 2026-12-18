@@ -28,7 +28,7 @@ internal static class WebHostingExtensions
 
         web.WithReference(builder.AddMicrosoftClient("graph"))
             .WithReference(builder.AddGoogleClient("google"))
-            .WithConnectedAccountOrigin();
+            .WithConnectedAccountOrigin(isRunMode ? web.GetEndpoint("https", KnownNetworkIdentifiers.LocalhostNetwork) : null);
 
         if (isRunMode)
         {

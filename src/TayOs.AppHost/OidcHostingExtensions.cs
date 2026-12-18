@@ -37,12 +37,22 @@ internal static class OidcHostingExtensions
         return project;
     }
 
-    public static IResourceBuilder<T> WithConnectedAccountOrigin<T>(this IResourceBuilder<T> project)
+    /// <param name="localOrigin">
+    /// The dashboard's own HTTPS endpoint, used in local runs when no origin is configured. A configured parameter or
+    /// environment variable always wins.
+    /// </param>
+    public static IResourceBuilder<T> WithConnectedAccountOrigin<T>(
+        this IResourceBuilder<T> project, EndpointReference? localOrigin = null)
         where T : IResourceWithEnvironment
     {
         const string variable = "TAYOS_CONNECTED_ACCOUNTS_ORIGIN";
         var origin = project.ApplicationBuilder.AddConfiguredParameter("connected-accounts-origin", variable, secret: false);
-        return origin is null ? project : project.WithEnvironment(variable, origin);
+        if (origin is not null)
+        {
+            return project.WithEnvironment(variable, origin);
+        }
+
+        return localOrigin is null ? project : project.WithEnvironment(variable, localOrigin);
     }
 
     private static IResourceBuilder<OidcClientResource>? AddOidcClient(
