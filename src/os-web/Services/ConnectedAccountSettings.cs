@@ -71,8 +71,8 @@ internal sealed class ConnectedAccountSettings
             var endpoint = $"{EntraHost}/{tenantId}/oauth2/v2.0";
             enabled.Add(new(Graph, "Outlook", origin!, graphClientId.ToString("D"), secret!,
                 endpoint + "/authorize", endpoint + "/token", "https://graph.microsoft.com/oidc/userinfo",
-                ["openid", "profile", "email", "offline_access", "Mail.Read", "Calendars.Read"],
-                ["Mail.Read", "Calendars.Read"],
+                ["openid", "profile", "email", "offline_access", "Mail.Read", "Calendars.ReadWrite"],
+                ["Mail.Read", "Calendars.ReadWrite"],
                 // Moving mail needs Mail.ReadWrite; Taylor OS never sends (Mail.Send) or permanently deletes with it.
                 ["Mail.ReadWrite"]));
         }

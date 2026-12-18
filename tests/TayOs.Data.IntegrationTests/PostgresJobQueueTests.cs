@@ -218,6 +218,68 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.False(await db.Jobs.IgnoreQueryFilters().AnyAsync(j => j.Kind == JobKind.ApplyCleanupPlan));
     }
 
+    [PostgresFact]
+    public async Task CalendarConfirmationBindsBothConnectionsAndCanOnlyBeConsumedOnce()
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        var scopes = new OwnerScopedDbContextFactory(test.Factory);
+        var source = new CalendarConnection("personal", Guid.NewGuid(), 0);
+        var destination = new CalendarConnection("workiq", Guid.NewGuid(), 0);
+        await using (var db = await scopes.CreateDbContextAsync(test.OwnerId))
+        {
+            foreach (var connection in new[] { source, destination })
+            {
+                db.ConnectedAccounts.Add(new ConnectedAccount
+                {
+                    OwnerId = test.OwnerId, ConnectionId = connection.Alias, Revision = connection.Revision,
+                    Provider = ConnectedAccountProviders.Graph, ProviderAccountId = connection.Alias, ProtectedTokens = [1]
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var request = new CalendarChangeRequest(new(destination.Alias, "destination-calendar"), new(2026, 10, 1),
+            new(2026, 11, 1), new(source.Alias, "source-calendar"));
+        var queue = test.Queue;
+        var confirmExpired = await CompletePreviewAsync(source, TimeSpan.FromMinutes(-1));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId, confirmExpired, false, default));
+        var confirm = await CompletePreviewAsync(source, TimeSpan.FromMinutes(15));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OtherOwnerId, confirm, false, default));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId,
+            confirm with { ConnectionAlias = source.Alias }, false, default));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId,
+            confirm with { CalendarChange = request with { Until = new(2026, 12, 1) } }, false, default));
+
+        await using (var db = await scopes.CreateDbContextAsync(test.OwnerId))
+        {
+            db.ConnectionCacheGenerations.Add(new ConnectionCacheGeneration { OwnerId = test.OwnerId, ConnectionId = source.Alias, Generation = 1 });
+            await db.SaveChangesAsync();
+        }
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId, confirm, false, default));
+
+        var fresh = await CompletePreviewAsync(source with { Generation = 1 }, TimeSpan.FromMinutes(15));
+        var apply = await queue.EnqueueAsync(test.OwnerId, fresh, replaySafe: true, default);
+        Assert.False(apply.ReplaySafe);
+        Assert.Equal("Untouched", Assert.Single(queue.ReadResult(apply)!.Summaries).Value);
+        Assert.True(await queue.CancelAsync(test.OwnerId, apply.Id, default));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId, fresh with { Id = "again" }, false, default));
+        Assert.Null(await queue.RetryAsync(test.OwnerId, apply.Id, default));
+
+        async Task<TabWorkRequest> CompletePreviewAsync(CalendarConnection sourceScope, TimeSpan expiration)
+        {
+            var pending = await queue.EnqueueAsync(test.OwnerId,
+                new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: JobKind.PreviewCalendarChanges,
+                    ConnectionAlias: destination.Alias) { CalendarChange = request }, replaySafe: true, default);
+            var running = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+            Assert.Equal(pending.Id, running.Id);
+            var plan = new CalendarChangePlan(test.OwnerId, pending.Id, TimeProvider.System.GetUtcNow() + expiration, request,
+                destination, sourceScope, new("Destination", "Source", [new("event", "Add", "Synthetic", "October")], []));
+            Assert.True(await queue.FinishAsync(running, WorkItemStatus.Completed, "Preview saved", null,
+                Partial with { CalendarPlan = plan }, TimeSpan.Zero, default));
+            return new("confirm", "Calendar", "Apply", Kind: JobKind.ApplyCalendarChanges, PreviewJobId: pending.Id);
+        }
+    }
+
     private static readonly JobResult Partial = new([new("sample", "Read", "Read sample")], [], 1, 0);
 
     private static Task ExpireAsync(TayOsDbContext db, Guid id) =>

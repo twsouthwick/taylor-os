@@ -26,6 +26,8 @@ internal interface IJobQueue
     Task<JobSnapshot?> ClaimAsync(CancellationToken ct);
     Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct);
     Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
+    Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
+        CheckpointAsync(job, checkpoint, progress, message, result, ct);
     Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error,
         JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false);
     JobResult? ReadResult(JobSnapshot job);
@@ -114,6 +116,35 @@ internal sealed class PostgresJobQueue(
 
         var alias = request.ConnectionAlias;
         var key = $"request:{request.Id}";
+        CalendarChangePlan? calendarPlan = null;
+        if (request.Kind == JobKind.PreviewCalendarChanges)
+        {
+            var change = request.CalendarChange ?? throw new CalendarChangeRejectedException("Select calendars and a UTC date range.");
+            ValidateCalendarChange(change);
+            if (alias != change.Destination.Connection || await CalendarChangeSafety.ReadAsync(db, alias, ct) is null
+                || change.Source is { } source && await CalendarChangeSafety.ReadAsync(db, source.Connection, ct) is null)
+            {
+                throw new CalendarChangeRejectedException("Select Outlook calendars from your own connections.");
+            }
+        }
+        else if (request.Kind == JobKind.ApplyCalendarChanges)
+        {
+            var preview = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
+                && j.Kind == JobKind.PreviewCalendarChanges && j.Status == WorkItemStatus.Completed, ct);
+            if (preview is null || !cache.TryReadJobResult(preview.ToSnapshot(), out var review)
+                || review?.CalendarPlan is not { } plan || plan.Owner != ownerId || plan.PreviewId != preview.Id
+                || plan.Changes.Actions.Length == 0 || plan.Destination.Alias != preview.ConnectionAlias
+                || plan.Request.Destination.Connection != plan.Destination.Alias || plan.Request.Source?.Connection != plan.Source?.Alias
+                || request.CalendarChange is not null || alias is not null && alias != plan.Destination.Alias
+                || plan.Expires <= await DatabaseTimeAsync(db, ct) || !await CalendarChangeSafety.IsCurrentAsync(db, plan, ct))
+            {
+                throw new CalendarChangeRejectedException("Confirm a current Outlook calendar preview. Create a fresh preview if it expired or the connection changed.");
+            }
+            calendarPlan = plan;
+            alias = plan.Destination.Alias;
+            key = $"calendar-confirm:{preview.Id:N}";
+            replaySafe = false;
+        }
         if (request.Kind == JobKind.ApplyCleanupPlan)
         {
             var preview = await db.Jobs.SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
@@ -159,9 +190,18 @@ internal sealed class PostgresJobQueue(
         var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct);
         if (existing is not null)
         {
+            if (calendarPlan is not null)
+            {
+                throw new CalendarChangeRejectedException("That calendar preview was already used. Create a fresh preview.");
+            }
             if (existing.Kind != request.Kind || existing.ConnectionAlias != alias)
             {
                 throw new InvalidOperationException("The request ID already belongs to a different job.");
+            }
+            if (request.Kind == JobKind.PreviewCalendarChanges
+                && JsonSerializer.Deserialize<DashboardJobPayload>(existing.Payload)?.CalendarChange != request.CalendarChange)
+            {
+                throw new CalendarChangeRejectedException("The request ID already belongs to a different calendar selection.");
             }
 
             await RequireConfirmedDigestAsync(db, request, existing, ct);
@@ -195,7 +235,11 @@ internal sealed class PostgresJobQueue(
         else
         {
             payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description,
-                request.MessageId, request.Thread));
+                request.MessageId, request.Thread)
+            {
+                CalendarChange = request.Kind == JobKind.PreviewCalendarChanges ? request.CalendarChange : null,
+                CalendarPreviewId = calendarPlan?.PreviewId
+            });
         }
 
         var job = NewJob(ownerId, request.Kind, alias, key, replaySafe, payload, await DatabaseTimeAsync(db, ct));
@@ -203,6 +247,10 @@ internal sealed class PostgresJobQueue(
         {
             // The owner confirms the exact, unexpired preview they reviewed; it binds this one apply job.
             await CleanupPlanStore.ConfirmAsync(db, request.PreviewJobId!.Value, request.ConfirmationDigest, job.Id, _time.GetUtcNow(), ct);
+        }
+        if (calendarPlan is not null)
+        {
+            job.Result = cache.SealJobResult(ownerId, job.ExecutionId, JsonSerializer.Serialize(calendarPlan.InitialApplyResult()));
         }
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);
@@ -219,6 +267,20 @@ internal sealed class PostgresJobQueue(
         {
             throw new InvalidOperationException("The preview changed after you reviewed it. Review it again before applying.");
         }
+    }
+
+    private static void ValidateCalendarChange(CalendarChangeRequest change)
+    {
+        _ = change.GetWindow();
+        if (!Valid(change.Destination) || change.Source is { } source && !Valid(source)
+            || change.Source == change.Destination || change.Source is null && change.RemoveMissing)
+        {
+            throw new CalendarChangeRejectedException("Select a destination and, for import, a different source calendar.");
+        }
+
+        static bool Valid(CalendarSelection? selection) =>
+            selection is not null && !string.IsNullOrWhiteSpace(selection.Connection) && selection.Connection.Length <= 120
+            && !string.IsNullOrWhiteSpace(selection.CalendarId) && selection.CalendarId.Length <= 1024;
     }
 
     public async Task<JobSnapshot?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct)
@@ -346,13 +408,22 @@ internal sealed class PostgresJobQueue(
         var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE jobs SET "LeaseUntil" = clock_timestamp() + {_options.LeaseDuration}
             WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
-              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp() AND NOT "CancelRequested"
+              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
+              AND (NOT "CancelRequested" OR {job.Kind == JobKind.ApplyCalendarChanges})
             """, ct);
         await transaction.CommitAsync(ct);
         return updated != 0;
     }
 
-    public async Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct)
+    public Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
+        CheckpointCoreAsync(job, checkpoint, progress, message, result, allowAfterCancellation: false, ct);
+
+    public Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
+        CheckpointCoreAsync(job, checkpoint, progress, message, result,
+            allowAfterCancellation: job.Kind == JobKind.ApplyCalendarChanges, ct);
+
+    private async Task<bool> CheckpointCoreAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result,
+        bool allowAfterCancellation, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
         var updated = await db.Database.ExecuteSqlAsync($"""
@@ -360,7 +431,8 @@ internal sealed class PostgresJobQueue(
                             "Result" = CAST({cache.SealJobResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result))} AS jsonb),
                             "UpdatedAt" = clock_timestamp()
             WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
-              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp() AND NOT "CancelRequested"
+              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
+              AND (NOT "CancelRequested" OR {allowAfterCancellation})
             """, ct);
         if (updated != 0)
         {

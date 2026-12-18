@@ -150,9 +150,10 @@ from arbitrary clients. Exclude callback query strings from proxy and ingress lo
 In Entra, match the authority to the registration's supported account types: a tenant GUID for
 that organization's tenant, `organizations` for work/school accounts across tenants,
 `consumers` for personal Microsoft accounts, or `common` for a registration allowing both work/school
-and personal accounts. Use delegated `Mail.Read` and `Calendars.Read` plus the OpenID profile
+and personal accounts. Use delegated `Mail.Read` and `Calendars.ReadWrite` plus the OpenID profile
 and offline consent scopes, not application permissions. Your tenant's consent policy may
-require an administrator to approve the app.
+require an administrator to approve the app. Reconnect existing Outlook accounts to grant
+calendar write access before confirming calendar changes.
 
 In Google Cloud, enable the Gmail API, configure the OAuth consent screen and declared scopes,
 and choose Internal (eligible Workspace organizations only) or External. For External apps in
@@ -294,11 +295,13 @@ returns that same job, and an apply job only runs the plan bound to it, once.
 
 `ApplyCleanupPlan` is not replay-safe. Before any write it revalidates each item against the synced
 Inbox and skips anything missing, changed, handled, now needing the owner, suggested differently or from
-a kept sender. Before each move it records the attempt under the job lease and the current grant; then it
-sends one allowlisted request: Graph `POST /me/messages/{id}/move` to `archive` or `deleteditems`, or Gmail
-`messages/{id}/modify` (remove `INBOX`) or `messages/{id}/trash`. It never sends mail or permanently
+a kept sender. Before each move, after any token renewal, it rechecks the message, the job lease and the current grant
+and records the attempt; then it
+sends one allowlisted request: Graph `POST /me/mailFolders/inbox/messages/{id}/move` to `archive` or
+`deleteditems` (mail already filed elsewhere isn't found), or Gmail `messages/{id}/modify` (remove `INBOX`)
+or `messages/{id}/trash` after a read confirms the message still has the `INBOX` label. It never sends mail or permanently
 deletes. A moved message leaves the local Inbox copy. Throttling, a rejected grant, a reconnect, cancellation
-or an ambiguous response stops the run; the remaining items are recorded as skipped and an interrupted
+or an ambiguous response (a timeout or server error) stops the run; the remaining items are recorded as skipped and an interrupted
 attempt as unknown, so the job ends as a partial failure. Results per group (moved, skipped, failed,
 unknown) appear in Mail and Workstreams.
 
@@ -306,6 +309,29 @@ Keep rules are per mailbox in `inbox_sender_preferences`. **Always keep sender**
 out of Suggested cleanup and previews. Skipping a sender's group twice teaches Taylor OS to keep it, and
 each applied move counts an approval. Left alone messages say why they were left alone. **Forget** clears
 one sender and **Reset all for this mailbox** clears the mailbox's rules; neither changes provider mail.
+
+### Message threads
+
+`IMessageThreadSource` (`TayOs.Core`) is a source-neutral, read-only view of the owner's
+conversation threads, so the chat digest ([#20](https://github.com/twsouthwick/taylor-os/issues/20))
+and future channels share one contract. It lists recent threads and reads one by key. Each thread
+has a source kind, the owner-scoped connection alias and its state (`Connected`, `NeedsReconnect`
+or `Disconnected`), an opaque key, the latest subject and activity, whether it needs you, minimized
+participant names (display name, else the sender's domain; never an address) and up to 20 of its
+latest messages, oldest first, with previews bounded to 1,000 characters.
+
+The first adapter, `InboxMessageThreadSource` (`TayOs.Data`), reads the owner's synced Outlook and
+Gmail Inbox copy. Messages that share a `ConversationId` form a thread, and a message without one is
+its own thread. Each thread keeps the thread summary's shape and limit (the latest 20 synced messages
+of the thread, oldest first), and one owner-scoped query reads the previews for every listed thread.
+It adds no sync, provider scopes, provider writes or body storage; only
+the synced previews are read. By default it lists threads with activity in the last 7 days
+(including single-message threads), at most 50, Needs-you threads first and then the most recent.
+The window is capped at 30 days and the count at 100. A key is `mail.<alias>.<hash>`, where the hash
+is a SHA-256 of the owner, alias and provider thread (or message) id. It stays the same across syncs,
+never reveals the provider id, and a key from another owner or connection reads as not found. Threads
+from a connection that needs reconnecting keep that state. Removing a connection deletes its synced
+copy, so its threads are no longer listed.
 
 ## Copilot job handlers
 

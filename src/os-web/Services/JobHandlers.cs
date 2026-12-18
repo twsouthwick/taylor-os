@@ -23,7 +23,14 @@ internal sealed class JobExecution(JobSnapshot job, IJobQueue queue)
     public int Progress { get; private set; } = job.Progress;
     public JobResult? PartialResult { get; } = job.Result is null ? null : queue.ReadResult(job);
 
-    public async Task ReportAsync(int checkpoint, int progress, string message, JobResult partialResult, CancellationToken cancellationToken)
+    public Task ReportAsync(int checkpoint, int progress, string message, JobResult partialResult, CancellationToken cancellationToken) =>
+        ReportCoreAsync(checkpoint, progress, message, partialResult, false, cancellationToken);
+
+    internal Task ReportCalendarReceiptAsync(int checkpoint, int progress, string message, JobResult partialResult) =>
+        ReportCoreAsync(checkpoint, progress, message, partialResult, true, CancellationToken.None);
+
+    private async Task ReportCoreAsync(int checkpoint, int progress, string message, JobResult partialResult,
+        bool calendarReceipt, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (checkpoint <= Checkpoint || progress < Progress || progress >= 100)
@@ -32,7 +39,10 @@ internal sealed class JobExecution(JobSnapshot job, IJobQueue queue)
                 "The checkpoint must advance and progress cannot decrease or reach 100.");
         }
 
-        if (!await queue.CheckpointAsync(job, checkpoint, progress, message, partialResult, cancellationToken))
+        var saved = calendarReceipt
+            ? await queue.CheckpointCalendarReceiptAsync(job, checkpoint, progress, message, partialResult, cancellationToken)
+            : await queue.CheckpointAsync(job, checkpoint, progress, message, partialResult, cancellationToken);
+        if (!saved)
         {
             throw new OperationCanceledException("The job was cancelled or its lease was lost.", cancellationToken);
         }
