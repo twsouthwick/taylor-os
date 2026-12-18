@@ -118,7 +118,8 @@ internal sealed class NewsRequestCredential
     }
 }
 
-internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProvider, TimeSpan? minimumSpacing = null) : IDisposable
+internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProvider, TimeSpan? minimumSpacing = null,
+    InternalFeeds? internalFeeds = null) : IDisposable
 {
     internal const string Crawler = "TaylorOS";
     internal const int MaxBytes = 1024 * 1024;
@@ -183,8 +184,15 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
         return normalized;
     }
 
-    internal async Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct, FeedValidators? validators = null,
-        NewsRequestCredential? credential = null)
+    internal Task<FeedResponse> FetchSubscriptionAsync(Guid ownerId, Uri uri, CancellationToken ct,
+        FeedValidators? validators = null, NewsRequestCredential? credential = null) =>
+        FetchAsync(uri, ct, validators, credential, ownerId);
+
+    internal Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct, FeedValidators? validators = null,
+        NewsRequestCredential? credential = null) => FetchAsync(uri, ct, validators, credential, null);
+
+    private async Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct, FeedValidators? validators,
+        NewsRequestCredential? credential, Guid? subscriptionOwner)
     {
         using var deadline = new CancellationTokenSource(Timeout, timeProvider);
         using var request = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
@@ -194,6 +202,11 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             await _requests.WaitAsync(request.Token);
             entered = true;
             uri = ParseUrl(uri.AbsoluteUri);
+            var internalClient = subscriptionOwner is Guid ownerId ? internalFeeds?.Find(ownerId, uri) : null;
+            if (internalClient is not null && credential is not null)
+            {
+                throw new FeedInputException("Configured internal feeds do not support publisher credentials.");
+            }
             if (credential is not null && !credential.Matches(uri))
             {
                 throw new FeedInputException("The requested URL does not match the saved HTTPS origin.");
@@ -202,7 +215,8 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             {
                 throw new FeedInputException("Credential data cannot appear in the request URL.");
             }
-            return await FetchCoreAsync(uri, credential is null ? validators : null, robots: false, request.Token, credential);
+            return await FetchCoreAsync(uri, credential is null ? validators : null, robots: false, request.Token,
+                credential, internalClient);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -230,7 +244,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
     }
 
     private async Task<FeedResponse> FetchCoreAsync(Uri uri, FeedValidators? validators, bool robots, CancellationToken ct,
-        NewsRequestCredential? credential = null)
+        NewsRequestCredential? credential = null, HttpClient? internalClient = null)
     {
         var canonical = uri;
         var permanent = true;
@@ -238,8 +252,9 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
         for (var redirects = 0; ; redirects++)
         {
             var origin = uri.GetLeftPart(UriPartial.Authority);
+            var backoffKey = (origin, internalClient);
             var slot = _origins[(int)((uint)StringComparer.Ordinal.GetHashCode(origin) % (uint)_origins.Length)];
-            var policy = robots ? RobotsPolicy.AllowAll : await GetRobotsAsync(uri, origin, slot, ct);
+            var policy = robots || internalClient is not null ? RobotsPolicy.AllowAll : await GetRobotsAsync(uri, origin, slot, ct);
             if (!policy.Allows(uri.PathAndQuery))
             {
                 throw new FeedInputException("The publisher's robots.txt disallows this URL.");
@@ -259,7 +274,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             }
 
             await slot.WaitForTurnAsync(Max(_spacing, policy.Delay), timeProvider, ct);
-            if (_backoffs.TryGetValue(origin, out _))
+            if (_backoffs.TryGetValue(backoffKey, out _))
             {
                 throw new FeedInputException("The publisher requested a pause before more requests.", transient: true);
             }
@@ -268,7 +283,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
                 throw new FeedInputException("The saved access changed before fetching could finish.");
             }
             ct.ThrowIfCancellationRequested();
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await (internalClient ?? client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if ((int)response.StatusCode is 429 or 503 && response.Headers.RetryAfter is { } retry)
             {
                 var now = timeProvider.GetUtcNow();
@@ -276,12 +291,16 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
                 if (delay > TimeSpan.Zero)
                 {
                     var until = delay > DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + delay;
-                    _backoffs.Set(origin, true, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpiration = until });
+                    _backoffs.Set(backoffKey, true, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpiration = until });
                 }
             }
             var status = (int)response.StatusCode;
             if (status is 301 or 302 or 303 or 307 or 308)
             {
+                if (internalClient is not null)
+                {
+                    throw new FeedInputException("Configured internal feeds cannot redirect. Configure the final feed URL.");
+                }
                 if (redirects == MaxRedirects)
                 {
                     throw new FeedInputException("The feed URL has too many redirects.");

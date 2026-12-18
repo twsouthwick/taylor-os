@@ -45,12 +45,29 @@ The News pane checks RSS 2.0 and Atom over HTTP(S) without using cookies, creden
 proxy. RSS needs a channel title, link and description; Atom needs a feed title, id and valid updated
 time. A feed with no items is still valid. The body is decoded using its byte order mark, then the
 HTTP `charset`, then the XML declaration (RFC 7303), and a body that can't be decompressed is
-rejected for that feed only. It rejects non-public addresses during connection setup (including on redirects), follows at
+rejected for that feed only. By default it rejects non-public addresses during connection setup (including on redirects), follows at
 most three redirects, and caps each fetch at 10 seconds and 1 MiB. OPML is limited to 1 MiB, 100 feed
 entries and 32 XML levels. XML DTDs and external entities are disabled. The preview has no writes;
 confirmation atomically inserts only still-new approved entries. The nearest enclosing OPML folder
 supplies the optional group. Only the URL is read from feed outlines; embedded user information and
 query strings are rejected rather than risk importing credentials.
+
+For a private LAN feed, an operator can allow one exact URL for one dashboard owner. Set these
+environment variables on the **web app** (or the equivalent `News:InternalFeeds` configuration)
+and restart it:
+
+```text
+News__InternalFeeds__0__OwnerId=<OwnerId from the owner's row in app_users>
+News__InternalFeeds__0__Url=http://rss.home.arpa:8080/feed.xml
+News__InternalFeeds__0__Address=192.168.10.20
+```
+
+Add that exact URL in News or import it via OPML. The app connects directly to the configured
+private IPv4 address using the URL's port and hostname; the app must be able to reach it, and
+HTTPS still requires a trusted certificate for that hostname. Use the final feed URL, without
+credentials or a query string. The opt-in fetches only that URL, without following redirects
+or requesting `robots.txt`. Article downloads and publisher sign-in still require public
+destinations. Remove the entry and restart the app to revoke future private fetches.
 
 Manual and scheduled `RefreshNews` jobs snapshot only the owner's active subscription IDs.
 The scheduler checks every minute, queues at most once per owner per interval (15 minutes by

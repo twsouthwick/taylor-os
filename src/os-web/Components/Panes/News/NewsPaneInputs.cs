@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Services.News;
 
@@ -22,8 +23,12 @@ internal static class NewsPaneInputs
             NewsBrowserClient.AddNewsBrowser(services);
         }
         services.TryAddSingleton<INewsPublisherSignIn, NewsPublisherSignIn>();
+        services.AddOptions<InternalFeedsOptions>().BindConfiguration("News")
+            .Validate(InternalFeeds.IsValid, "News:InternalFeeds requires an owner ID, a unique feed hostname URL without a query, and a private LAN address.")
+            .ValidateOnStart();
+        services.TryAddSingleton(sp => new InternalFeeds(sp.GetRequiredService<IOptions<InternalFeedsOptions>>().Value));
         services.TryAddSingleton(sp => new PublicHttpFetcher(new HttpClient(PublicHttpFetcher.CreateHandler()),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(), internalFeeds: sp.GetRequiredService<InternalFeeds>()));
         services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
         services.TryAddScoped<INewsCredentialSettings, NewsCredentialSettings>();
         return services;

@@ -17,7 +17,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
             return false;
         }
 
-        var feed = await ValidateAsync(uri, ct);
+        var feed = await ValidateAsync(owner, uri, ct);
         return await store.InsertAsync(owner, [(feed, null)], ct) == 1;
     }
 
@@ -25,11 +25,11 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
     {
         var document = await PublicHttpFetcher.ReadBoundedAsync(opml, "The OPML file exceeds 1 MiB.", ct,
             INewsSubscriptionStore.MaxOpmlBytes);
-        var rows = await PreviewRowsAsync(document, (urls, token) => store.ExistingAsync(owner, urls, token), ct);
+        var rows = await PreviewRowsAsync(owner, document, (urls, token) => store.ExistingAsync(owner, urls, token), ct);
         return new NewsImportPreview(owner, rows);
     }
 
-    internal async Task<IReadOnlyList<ImportRow>> PreviewRowsAsync(byte[] document,
+    internal async Task<IReadOnlyList<ImportRow>> PreviewRowsAsync(Guid owner, byte[] document,
         Func<string[], CancellationToken, Task<HashSet<string>>> existingUrls, CancellationToken ct)
     {
         var entries = FeedXml.ReadOpml(document);
@@ -63,7 +63,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
             {
                 try
                 {
-                    results[url] = (await ValidateAsync(new Uri(url), token), null);
+                    results[url] = (await ValidateAsync(owner, new Uri(url), token), null);
                 }
                 catch (FeedInputException ex)
                 {
@@ -142,9 +142,9 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
 
     public Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default) => store.RemoveAsync(owner, id, ct);
 
-    private async Task<ValidatedFeed> ValidateAsync(Uri uri, CancellationToken ct)
+    private async Task<ValidatedFeed> ValidateAsync(Guid owner, Uri uri, CancellationToken ct)
     {
-        var response = await fetcher.FetchAsync(uri, ct);
+        var response = await fetcher.FetchSubscriptionAsync(owner, uri, ct);
         if (response.Partial)
         {
             throw new FeedInputException("The feed response was incomplete.");
