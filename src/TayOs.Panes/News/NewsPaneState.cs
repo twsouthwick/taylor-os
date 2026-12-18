@@ -28,6 +28,7 @@ public sealed class NewsPaneState(
     public List<NewsDigestEntry>? Digest { get; private set; }
     public List<NewsCredentialView> Credentials { get; private set; } = [];
     public List<NewsPublisherView> Publishers { get; private set; } = [];
+    public List<NewsOpmlListView> OpmlLists { get; private set; } = [];
     public NewsImportPreview? Preview { get; private set; }
     public string? Status { get; private set; }
     public string? Error { get; private set; }
@@ -36,6 +37,9 @@ public sealed class NewsPaneState(
     /// <summary>The feed being edited or confirmed for removal.</summary>
     public Guid? Editing { get; private set; }
     public Guid? Removing { get; private set; }
+
+    /// <summary>The followed OPML list awaiting unfollow confirmation.</summary>
+    public Guid? Unfollowing { get; private set; }
 
     /// <summary>The open credential form: its feed (none for a new private feed) and use.</summary>
     public Guid? CredentialSubscription { get; private set; }
@@ -47,13 +51,19 @@ public sealed class NewsPaneState(
     /// <summary>Change to reset a form's typed values, such as a password or the feed URL.</summary>
     public int CredentialFormKey { get; private set; }
     public int AddFormKey { get; private set; }
+    public int OpmlFormKey { get; private set; }
     public int FileInputKey { get; private set; }
 
     private IEnumerable<WorkItemProgress> RefreshJobs => _workItems.Where(job => job.Kind == JobKind.RefreshNews);
     public WorkItemProgress? ActiveRefresh => RefreshJobs.FirstOrDefault(job => !job.IsTerminal);
     public WorkItemProgress? LatestRefresh => RefreshJobs.MaxBy(job => job.UpdatedAt);
 
-    public bool CanRefresh => !Busy && ActiveRefresh is null && Feeds?.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired) == true;
+    public bool CanRefresh => !Busy && ActiveRefresh is null && Feeds is not null
+        && (Feeds.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired) || OpmlLists.Count != 0);
+
+    /// <summary>The title of the followed OPML list that added this feed, if any.</summary>
+    public string? ListTitle(NewsSubscriptionView feed) => feed.OpmlListId is { } id
+        ? OpmlLists.FirstOrDefault(list => list.Id == id)?.Title ?? "a followed OPML list" : null;
 
     public async Task InitializeAsync(ClaimsPrincipal user, IReadOnlyList<WorkItemProgress> workItems)
     {
@@ -135,6 +145,37 @@ public sealed class NewsPaneState(
         var added = await subscriptions.AddAsync(owner, url, ct);
         Status = added ? "Feed added." : "You already follow this feed.";
         AddFormKey++;
+        await ReloadAsync(owner, ct);
+    });
+
+    public Task FollowOpmlAsync(string url) => RunAsync(async (owner, ct) =>
+    {
+        var followed = await subscriptions.FollowOpmlAsync(owner, url, ct);
+        OpmlFormKey++;
+        if (followed)
+        {
+            var job = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
+                NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews), ct);
+            Status = job.IsTerminal
+                ? "Following the list. Its feeds will be added on the next refresh."
+                : "Following the list. Its feeds will be added when news refreshes; see Workstreams for details.";
+        }
+        else
+        {
+            Status = "You already follow this list.";
+        }
+        await ReloadAsync(owner, ct);
+    });
+
+    public void StartUnfollow(NewsOpmlListView list) => Unfollowing = list.Id;
+
+    public void CancelUnfollow() => Unfollowing = null;
+
+    public Task UnfollowOpmlAsync(NewsOpmlListView list) => RunAsync(async (owner, ct) =>
+    {
+        var removed = await subscriptions.UnfollowOpmlAsync(owner, list.Id, ct);
+        Unfollowing = null;
+        Status = removed ? "List unfollowed, with the feeds it added. Saved stories are kept." : "You no longer follow this list.";
         await ReloadAsync(owner, ct);
     });
 
@@ -315,6 +356,7 @@ public sealed class NewsPaneState(
         var feeds = await subscriptions.ListAsync(owner, ct);
         Credentials = await credentials.ListAsync(owner, ct);
         Publishers = await publisherSignIn.ListAsync(owner, ct);
+        OpmlLists = await subscriptions.ListOpmlAsync(owner, ct);
         if (Digest is null || ActiveRefresh is null)
         {
             Digest = await subscriptions.ReadDigestAsync(owner, ct);

@@ -24,9 +24,14 @@ public sealed record FeedMetadata(string Title, string? SiteUrl);
 /// <param name="Url">The subscription URL: the requested address, or its permanent-redirect target.</param>
 public sealed record ValidatedFeed(string Url, FeedMetadata Metadata);
 
+/// <param name="OpmlListId">Set when a followed OPML list added this feed; the list adds and removes it.</param>
 public sealed record NewsSubscriptionView(Guid Id, string FeedUrl, string Title, string? SiteUrl, string? Group,
     bool IsPaused, DateTimeOffset? LastSuccessfulRefreshAtUtc, string? RefreshError, uint Version,
-    bool FeedSignInRequired = false);
+    bool FeedSignInRequired = false, Guid? OpmlListId = null);
+
+/// <summary>An OPML list followed by URL. Each news refresh re-reads it and follows the feeds it lists.</summary>
+public sealed record NewsOpmlListView(Guid Id, string Url, string Title, DateTimeOffset? LastSuccessfulSyncAtUtc,
+    string? SyncError);
 
 public sealed record NewsDigestEntry(Guid SubscriptionId, string Key, string Title, string FeedTitle, string? Url,
     string? Excerpt, ArticleAvailability? ArticleStatus, string? ArticleReason, string? ArticleCredentialOrigin = null,

@@ -10,6 +10,7 @@ internal static class NewsPaneInputs
     internal static IServiceCollection AddNewsPaneInputs(this IServiceCollection services)
     {
         services.TryAddSingleton<NewsSubscriptionStore>();
+        services.TryAddSingleton<NewsOpmlListStore>();
         services.TryAddSingleton<NewsCredentialStore>();
         services.TryAddSingleton<INewsFetchCredentials>(sp => sp.GetRequiredService<NewsCredentialStore>());
         services.TryAddSingleton<NewsFetchCancellation>();

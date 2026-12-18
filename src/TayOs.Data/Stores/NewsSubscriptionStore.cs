@@ -11,7 +11,7 @@ internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts
         WithDatabaseAsync(owner, ct, db => db.NewsSubscriptions.AsNoTracking().OrderBy(feed => feed.Group).ThenBy(feed => feed.Title)
             .ThenBy(feed => feed.Id).Select(feed => new NewsSubscriptionView(feed.Id, feed.FeedUrl, feed.Title, feed.SiteUrl,
                 feed.Group, feed.IsPaused, feed.LastSuccessfulRefreshAtUtc, feed.RefreshError, feed.Version,
-                feed.FeedSignInRequired)).ToListAsync(ct));
+                feed.FeedSignInRequired, feed.OpmlListId)).ToListAsync(ct));
 
     public Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct) =>
         WithDatabaseAsync(owner, ct, db => db.NewsEntries.AsNoTracking().OrderByDescending(entry => entry.FirstSeenAtUtc)
@@ -86,8 +86,8 @@ internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts
 
     public Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default) => WithDatabaseAsync(owner, ct, async db =>
     {
-        // Digests are historical snapshots, not owned children of a subscription.
-        return await db.NewsSubscriptions.Where(feed => feed.Id == id).ExecuteDeleteAsync(ct) == 1;
+        // Digests are historical snapshots, not owned children of a subscription. A list's feeds leave with the list.
+        return await db.NewsSubscriptions.Where(feed => feed.Id == id && feed.OpmlListId == null).ExecuteDeleteAsync(ct) == 1;
     });
 
     public Task<HashSet<string>> ExistingAsync(Guid owner, string[] urls, CancellationToken ct) =>

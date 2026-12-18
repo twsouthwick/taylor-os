@@ -119,6 +119,9 @@
                            OnAddPrivate="() => State.StartCredential(null, NewsCredentialUse.Feed)" OnPreview="State.PreviewAsync">
             <AddForm><AddFeedForm @key="State.AddFormKey" Busy="State.Busy" OnAdd="State.AddAsync" /></AddForm>
         </SubscriptionTools>
+        <OpmlLists @key="State.OpmlFormKey" Lists="State.OpmlLists" Busy="State.Busy" Unfollowing="State.Unfollowing"
+                   OnFollow="State.FollowOpmlAsync" OnStartUnfollow="State.StartUnfollow"
+                   OnConfirmUnfollow="State.UnfollowOpmlAsync" OnCancelUnfollow="State.CancelUnfollow" />
         @if (State.CredentialUse is not null && State.CredentialSubscription is null)
         {
             @CredentialFormView
@@ -131,6 +134,7 @@
     </text>;
 
     private RenderFragment FeedDetailView => @<FeedDetail Feed="SelectedFeed" Busy="State.Busy"
+        ListTitle="@(SelectedFeed is { } listed ? State.ListTitle(listed) : null)"
         Editing="@(SelectedFeed is { } editing && State.Editing == editing.Id)"
         Removing="@(SelectedFeed is { } removing && State.Removing == removing.Id)"
         OnEdit="() => State.StartEdit(SelectedFeed!.Id)" OnStartRemoval="() => State.StartRemoval(SelectedFeed!.Id)"

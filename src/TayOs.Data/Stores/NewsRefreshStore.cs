@@ -3,7 +3,8 @@ using TayOs.Data;
 
 namespace TayOs.Services.News;
 
-internal sealed record NewsRefreshPayload(Guid[] SubscriptionIds);
+/// <param name="OpmlListIds">Followed OPML lists to read first; null in jobs queued before lists existed.</param>
+internal sealed record NewsRefreshPayload(Guid[] SubscriptionIds, Guid[]? OpmlListIds = null);
 internal sealed record NewsRefreshOutcome(int Changed, string? Error, bool ErrorIsTransient);
 internal sealed record ArticleCandidate(string Key, string? Url, string? Excerpt);
 internal sealed record NewsRefreshState(string FeedUrl, string? ValidatorUrl, string? ETag, DateTimeOffset? LastModified,

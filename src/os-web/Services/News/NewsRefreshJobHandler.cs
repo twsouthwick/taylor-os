@@ -14,7 +14,8 @@ internal sealed class NewsRefreshJobHandler(
     INewsFetchCredentials credentials,
     NewsFetchCancellation cancellation,
     NewsPublisherCatalog publishers,
-    INewsPublisherSessions publisherSessions) : IJobHandler<NewsRefreshPayload>
+    INewsPublisherSessions publisherSessions,
+    NewsOpmlSync? opmlSync = null) : IJobHandler<NewsRefreshPayload>
 {
     internal const int RetainedArticlesPerOwner = NewsRefreshStore.RetainedArticlesPerOwner;
 
@@ -28,6 +29,9 @@ internal sealed class NewsRefreshJobHandler(
         services.TryAddSingleton<NewsPublisherCatalog>();
         services.TryAddSingleton<NewsPublisherSessionStore>();
         services.TryAddSingleton<INewsPublisherSessions>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
+        services.TryAddSingleton<NewsOpmlListStore>();
+        services.TryAddSingleton<INewsOpmlSyncStore>(sp => sp.GetRequiredService<NewsOpmlListStore>());
+        services.TryAddSingleton<NewsOpmlSync>();
         services.TryAddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
     }
 
@@ -40,9 +44,28 @@ internal sealed class NewsRefreshJobHandler(
         {
             // Expire lapsed sessions even when no article needs them, so consent and saved text don't outlive them.
             await publisherSessions.ExpireDueAsync(execution.OwnerId, ct);
-            for (var index = 0; index < payload.SubscriptionIds.Length; index++)
+            var ids = payload.SubscriptionIds;
+            var lists = opmlSync is null ? [] : payload.OpmlListIds ?? [];
+            if (lists.Length != 0)
             {
-                var outcome = await RefreshAsync(payload.SubscriptionIds[index], execution, ct);
+                // Read the lists first so feeds they add are refreshed in this run and feeds they drop are skipped.
+                var listed = new List<Guid>();
+                foreach (var list in lists)
+                {
+                    var (feeds, error, transient) = await opmlSync!.SyncAsync(list, execution, ct);
+                    listed.AddRange(feeds);
+                    retry |= transient;
+                    result = error is null
+                        ? result with { SuccessfulSteps = result.SuccessfulSteps + 1 }
+                        : result with { FailedSteps = result.FailedSteps + 1 };
+                }
+                ids = ids.Concat(listed).Distinct().ToArray();
+                await execution.ReportAsync(execution.Checkpoint + 1, Math.Max(execution.Progress, 10),
+                    $"Checked {lists.Length} OPML {(lists.Length == 1 ? "list" : "lists")}; {result.FailedSteps} failed.", result, ct);
+            }
+            for (var index = 0; index < ids.Length; index++)
+            {
+                var outcome = await RefreshAsync(ids[index], execution, ct);
                 if (outcome is not null)
                 {
                     if (outcome.Error is null)
@@ -58,8 +81,8 @@ internal sealed class NewsRefreshJobHandler(
                 }
 
                 await execution.ReportAsync(execution.Checkpoint + 1,
-                    Math.Max(execution.Progress, (int)((index + 1L) * 90 / payload.SubscriptionIds.Length)),
-                    $"Checked {index + 1} of {payload.SubscriptionIds.Length} feeds; {result.FailedSteps} failed.", result, ct);
+                    Math.Max(execution.Progress, (int)((index + 1L) * 90 / ids.Length)),
+                    $"Checked {index + 1} of {ids.Length} feeds; {result.FailedSteps} failed.", result, ct);
             }
         }
         catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !ct.IsCancellationRequested)

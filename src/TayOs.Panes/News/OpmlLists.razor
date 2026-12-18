@@ -1,0 +1,66 @@
+<section class="news-opml" aria-label="Followed OPML lists">
+    <form class="news-opml-form" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+        <label for="news-opml-url">OPML list URL</label>
+        <div class="news-opml-row">
+            <input id="news-opml-url" type="url" @bind="_url" maxlength="2048" placeholder="https://example.com/reading-list.opml"
+                   required disabled="@Busy" />
+            <button type="submit" disabled="@Busy">Follow list</button>
+        </div>
+        <p class="news-opml-hint">Each refresh re-reads a followed list: feeds added to it are followed, and feeds removed from it are unfollowed.</p>
+    </form>
+    @if (Lists.Count != 0)
+    {
+        <ul class="news-opml-lists">
+            @foreach (var list in Lists)
+            {
+                <li @key="list.Id" class="news-opml-list">
+                    <span class="news-opml-heading">
+                        <strong>@list.Title</strong>
+                        <span class="news-opml-url">@list.Url</span>
+                    </span>
+                    <span class="news-opml-meta">
+                        Last successful sync: @(list.LastSuccessfulSyncAtUtc?.ToUniversalTime().ToString("u") ?? "Never")
+                    </span>
+                    @if (list.SyncError is not null)
+                    {
+                        <span class="news-opml-error">Last sync: @list.SyncError</span>
+                    }
+                    @if (Unfollowing == list.Id)
+                    {
+                        <span class="news-opml-confirm" role="group" aria-label="Confirm unfollowing the list">
+                            <span>Unfollow this list and the feeds it added? Saved stories are kept.</span>
+                            <button type="button" disabled="@Busy" @onclick="() => OnConfirmUnfollow.InvokeAsync(list)">Confirm unfollow</button>
+                            <button type="button" disabled="@Busy" @onclick="OnCancelUnfollow">Cancel unfollow</button>
+                        </span>
+                    }
+                    else
+                    {
+                        <span><button type="button" disabled="@Busy" @onclick="() => OnStartUnfollow.InvokeAsync(list)">Unfollow list</button></span>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    private string _url = "";
+
+    [Parameter, EditorRequired] public IReadOnlyList<NewsOpmlListView> Lists { get; set; } = [];
+
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>The list awaiting unfollow confirmation, if any.</summary>
+    [Parameter] public Guid? Unfollowing { get; set; }
+
+    /// <summary>Receives the list URL to follow. Re-key this component after a successful follow to clear it.</summary>
+    [Parameter] public EventCallback<string> OnFollow { get; set; }
+
+    [Parameter] public EventCallback<NewsOpmlListView> OnStartUnfollow { get; set; }
+
+    [Parameter] public EventCallback<NewsOpmlListView> OnConfirmUnfollow { get; set; }
+
+    [Parameter] public EventCallback OnCancelUnfollow { get; set; }
+
+    private Task SubmitAsync() => OnFollow.InvokeAsync(_url);
+}

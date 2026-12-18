@@ -106,6 +106,45 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task FollowingAnOpmlListQueuesARefreshAndListFeedsPointBackToTheList()
+    {
+        var store = new FakeSubscriptions([], []);
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(store, orchestrator);
+        var tab = Render(context);
+        await Navigate(tab, "Subscriptions");
+        Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
+
+        await tab.InvokeAsync(() => tab.Find("#news-opml-url").Change("https://lists.example/reading.opml"));
+        await tab.InvokeAsync(() => tab.Find(".news-opml-form").Submit());
+
+        Assert.Equal([(OwnerId, "https://lists.example/reading.opml")], store.Followed);
+        Assert.Equal(JobKind.RefreshNews, Assert.Single(orchestrator.Requests).Request.Kind);
+        Assert.Contains("Following the list.", tab.Find("[role=status]").TextContent);
+        Assert.False(Button(tab, "Refresh feeds").HasAttribute("disabled"));
+        Assert.Contains("Reading list", tab.Find(".news-opml-list").TextContent);
+        Assert.Equal("", tab.Find("#news-opml-url").GetAttribute("value") ?? "");
+
+        var list = Assert.Single(store.Lists);
+        store.Feeds.Add(Daily with { Id = Guid.NewGuid(), Title = "Listed feed", OpmlListId = list.Id });
+        await tab.InvokeAsync(() => Button(tab, "Unfollow list").Click());
+        await tab.InvokeAsync(() => Button(tab, "Cancel unfollow").Click());
+        await tab.InvokeAsync(() => tab.Find("#news-opml-url").Change("https://lists.example/reading.opml"));
+        await tab.InvokeAsync(() => tab.Find(".news-opml-form").Submit());
+        Assert.Contains("You already follow this list.", tab.Find("[role=status]").TextContent);
+        await SelectFeed(tab, "Listed feed");
+        Assert.Contains("From list: Reading list", Text(tab));
+        Assert.Contains("remove it from that list or unfollow the list", Text(tab));
+        Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() == "Remove feed");
+
+        await tab.InvokeAsync(() => Button(tab, "Unfollow list").Click());
+        await tab.InvokeAsync(() => Button(tab, "Confirm unfollow").Click());
+        Assert.Empty(store.Lists);
+        Assert.Contains("List unfollowed", tab.Find("[role=status]").TextContent);
+        Assert.DoesNotContain("Listed feed", Text(tab));
+    }
+
+    [Fact]
     public async Task RefreshIsDisabledWithoutAnActiveFeed()
     {
         await using var context = CreateContext(new FakeSubscriptions([Paused], []));
@@ -481,6 +520,7 @@ public sealed class NewsTabTests
 
     private sealed class FakeSubscriptions(List<NewsSubscriptionView> feeds, List<NewsDigestEntry> digest) : INewsSubscriptionStore
     {
+        public List<NewsSubscriptionView> Feeds => feeds;
         public List<Guid> Owners { get; } = [];
         public List<Guid> Listed { get; } = [];
         public List<(Guid, string)> Added { get; } = [];
@@ -549,6 +589,29 @@ public sealed class NewsTabTests
         {
             Removed.Add((owner, id));
             return Task.FromResult(feeds.RemoveAll(feed => feed.Id == id) == 1);
+        }
+
+        public List<NewsOpmlListView> Lists { get; } = [];
+        public List<(Guid, string)> Followed { get; } = [];
+
+        public Task<List<NewsOpmlListView>> ListOpmlAsync(Guid owner, CancellationToken ct = default) =>
+            Task.FromResult(Lists.ToList());
+
+        public Task<bool> FollowOpmlAsync(Guid owner, string url, CancellationToken ct = default)
+        {
+            Followed.Add((owner, url));
+            if (Lists.Any(list => list.Url == url))
+            {
+                return Task.FromResult(false);
+            }
+            Lists.Add(new(Guid.NewGuid(), url, "Reading list", null, null));
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> UnfollowOpmlAsync(Guid owner, Guid id, CancellationToken ct = default)
+        {
+            feeds.RemoveAll(feed => feed.OpmlListId == id);
+            return Task.FromResult(Lists.RemoveAll(list => list.Id == id) == 1);
         }
     }
 

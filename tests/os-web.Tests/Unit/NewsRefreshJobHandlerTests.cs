@@ -380,7 +380,7 @@ public sealed class NewsRefreshJobHandlerTests
 
     private const string PublisherOrigin = "https://publisher.example.test";
 
-    private static NewsPublisherCatalog Catalog() => new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions
+    internal static NewsPublisherCatalog Catalog() => new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions
     {
         Publishers = [new() { Id = "fixture-news", Name = "Fixture News", Origin = PublisherOrigin, SignInUrl = PublisherOrigin + "/sign-in" }]
     }));

@@ -117,6 +117,83 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         }
     }
 
+    [PostgresFact]
+    public async Task FollowedOpmlListKeepsItsFeedsInSyncWithoutTouchingDirectFeeds()
+    {
+        const string listUrl = "https://lists.example/reading.opml";
+        const string direct = "https://direct.example/feed";
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        var other = await CreateOwnerAsync(factory, "other");
+        string[] listed = ["https://first.example/feed", direct];
+        var listIsValid = true;
+        using var fetcher = NewsFeedTests.FakeFetcher(uri => uri.AbsoluteUri != listUrl ? Rss(uri.Host, "Excerpt")
+            : new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(!listIsValid ? "<html>maintenance</html>" : $"""
+                    <opml version="2.0"><head><title>Reading list</title></head><body>
+                    {string.Concat(listed.Select(url => $"<outline xmlUrl=\"{url}\"/>"))}
+                    </body></opml>
+                    """)
+            });
+        await using var services = JobServices(factory, fetcher).BuildServiceProvider();
+        var contexts = new OwnerScopedDbContextFactory(factory);
+        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher,
+            new NewsOpmlListStore(contexts, TimeProvider.System));
+        Assert.True(await subscriptions.AddAsync(owner, direct));
+        Assert.True(await subscriptions.FollowOpmlAsync(owner, listUrl));
+        Assert.False(await subscriptions.FollowOpmlAsync(owner, listUrl));
+        Assert.Empty(await subscriptions.ListOpmlAsync(other));
+        var list = Assert.Single(await subscriptions.ListOpmlAsync(owner));
+        Assert.Equal("Reading list", list.Title);
+
+        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            await RefreshAsync("first");
+            var feeds = await subscriptions.ListAsync(owner);
+            Assert.Null(Assert.Single(feeds, feed => feed.FeedUrl == direct).OpmlListId);
+            var first = Assert.Single(feeds, feed => feed.FeedUrl == listed[0]);
+            Assert.Equal((list.Id, "Reading list"), (first.OpmlListId, first.Group));
+            Assert.NotNull(first.LastSuccessfulRefreshAtUtc);
+            Assert.False(await subscriptions.RemoveAsync(owner, first.Id));
+            Assert.Equal(NewsEditResult.Updated,
+                await subscriptions.EditAsync(owner, first.Id, first.Version, "My first feed", "Mine", false));
+
+            await RefreshAsync("unchanged");
+            var edited = Assert.Single(await subscriptions.ListAsync(owner), feed => feed.Id == first.Id);
+            Assert.Equal(("My first feed", "Mine"), (edited.Title, edited.Group));
+
+            listed = ["https://second.example/feed", direct];
+            await RefreshAsync("changed");
+            feeds = await subscriptions.ListAsync(owner);
+            Assert.Equal([direct, "https://second.example/feed"], feeds.Select(feed => feed.FeedUrl).Order());
+            Assert.Contains(await subscriptions.ReadDigestAsync(owner, default), entry => entry.SubscriptionId == first.Id);
+
+            listIsValid = false;
+            await RefreshAsync("broken");
+            Assert.Equal(2, (await subscriptions.ListAsync(owner)).Count);
+            Assert.NotNull(Assert.Single(await subscriptions.ListOpmlAsync(owner)).SyncError);
+
+            Assert.True(await subscriptions.UnfollowOpmlAsync(owner, list.Id));
+            Assert.Equal(direct, Assert.Single(await subscriptions.ListAsync(owner)).FeedUrl);
+            Assert.Contains(await subscriptions.ReadDigestAsync(owner, default), entry => entry.SubscriptionId == first.Id);
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+
+        async Task RefreshAsync(string run)
+        {
+            var job = await orchestrator.QueueAsync(owner, Request(run));
+            await WaitAsync(orchestrator, owner, job.Id, item => item.IsTerminal);
+        }
+    }
+
     private sealed class RecordingWorkerLogger : ILogger<JobWorker>
     {
         internal ConcurrentQueue<string> Messages { get; } = new();
@@ -194,7 +271,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.Null(await db.NewsEntries.Where(entry => entry.Key == $"old-{NewsRefreshJobHandler.RetainedArticlesPerOwner - 1}")
                 .Select(entry => entry.ArticleText).SingleAsync());
             Assert.Equal("Previously fetched text", await otherDb.NewsEntries.Select(entry => entry.ArticleText).SingleAsync());
-            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher).ReadDigestAsync(owner, default);
+            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher, new NewsOpmlListStore(contexts, TimeProvider.System)).ReadDigestAsync(owner, default);
             Assert.Equal("Full article", digest[0].StatusLabel);
             Assert.Equal("Feed teaser", digest[0].Excerpt);
         }
@@ -397,7 +474,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         try
         {
             await WaitAsync(orchestrator, owner, initial.Id, item => item.Status == WorkItemStatus.Completed);
-            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System), fetcher);
+            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System), fetcher,
+            new NewsOpmlListStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System));
             var savedAt = Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc;
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();

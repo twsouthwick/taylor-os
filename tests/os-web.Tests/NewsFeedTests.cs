@@ -177,7 +177,7 @@ public sealed class NewsFeedTests
         using var fetcher = FakeFetcher(url => url.Host == "corrupt.example"
             ? Ok(new StreamContent(Decompressing(encoding, garbage)))
             : Ok(new StringContent(Rss)));
-        var service = new NewsSubscriptions(null!, fetcher);
+        var service = new NewsSubscriptions(null!, fetcher, null!);
         const string opml = """
             <opml version="2.0"><body>
                 <outline xmlUrl="https://corrupt.example/feed"/>
@@ -210,7 +210,7 @@ public sealed class NewsFeedTests
         // Permanent hops after a temporary one don't move the subscription away from the requested URL.
         Assert.Equal("https://mixed.example/feed", (await fetcher.FetchAsync(new Uri("https://mixed.example/feed"), default)).CanonicalUrl.AbsoluteUri);
 
-        var service = new NewsSubscriptions(null!, fetcher);
+        var service = new NewsSubscriptions(null!, fetcher, null!);
         const string opml = """
             <opml version="2.0"><body>
                 <outline xmlUrl="https://old.example/feed"/>
@@ -328,7 +328,7 @@ public sealed class NewsFeedTests
             (_, _) => new([IPAddress.Parse("192.168.10.20")]),
             (_, _) => throw new InvalidOperationException("The public transport must not dial the private address."), ct);
         using var fetcher = new PublicHttpFetcher(new HttpClient(publicHandler), TimeProvider.System, TimeSpan.Zero, feeds);
-        var subscriptions = new NewsSubscriptions(null!, fetcher);
+        var subscriptions = new NewsSubscriptions(null!, fetcher, null!);
 
         var rows = await subscriptions.PreviewRowsAsync(owner,
             Xml($"""<opml version="2.0"><body><outline xmlUrl="{url}"/></body></opml>"""),
@@ -440,7 +440,7 @@ public sealed class NewsFeedTests
             requests.Add(url.Host);
             return Ok(new StringContent(url.Host == "bad.example" ? "<html/>" : Rss));
         });
-        var service = new NewsSubscriptions(null!, fetcher);
+        var service = new NewsSubscriptions(null!, fetcher, null!);
 
         var rows = await service.PreviewRowsAsync(Guid.NewGuid(), Xml(opml), (_, _) => Task.FromResult(
             new HashSet<string>(StringComparer.Ordinal) { "https://existing.example/feed" }), default);
@@ -482,7 +482,7 @@ public sealed class NewsFeedTests
     private static async Task AssertInvalidOpml(byte[] document, string reason)
     {
         using var fetcher = FakeFetcher(_ => throw new InvalidOperationException("Invalid OPML must not fetch feeds."));
-        var service = new NewsSubscriptions(null!, fetcher);
+        var service = new NewsSubscriptions(null!, fetcher, null!);
         var error = await Assert.ThrowsAsync<FeedInputException>(() => service.PreviewRowsAsync(Guid.NewGuid(), document,
             (_, _) => throw new InvalidOperationException("Invalid OPML must not query subscriptions."), default));
         Assert.Contains(reason, error.Message);

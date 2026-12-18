@@ -3,7 +3,8 @@ using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
 
-internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpFetcher fetcher) : INewsSubscriptionStore
+internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpFetcher fetcher, NewsOpmlListStore lists)
+    : INewsSubscriptionStore
 {
     public Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default) => store.ListAsync(owner, ct);
 
@@ -142,15 +143,24 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
 
     public Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default) => store.RemoveAsync(owner, id, ct);
 
-    private async Task<ValidatedFeed> ValidateAsync(Guid owner, Uri uri, CancellationToken ct)
+    public Task<List<NewsOpmlListView>> ListOpmlAsync(Guid owner, CancellationToken ct = default) => lists.ListAsync(owner, ct);
+
+    public async Task<bool> FollowOpmlAsync(Guid owner, string url, CancellationToken ct = default)
     {
-        var response = await fetcher.FetchSubscriptionAsync(owner, uri, ct);
-        if (response.Partial)
+        var uri = PublicHttpFetcher.ParseUrl(url);
+        if (await lists.ExistsAsync(owner, uri.AbsoluteUri, ct))
         {
-            throw new FeedInputException("The feed response was incomplete.");
+            return false;
         }
-        return new ValidatedFeed(response.CanonicalUrl.AbsoluteUri,
-            FeedXml.ReadFeed(response.Body, response.FinalUrl, response.Charset));
+
+        var (response, title, _) = await NewsOpmlSync.FetchAsync(fetcher, owner, uri, ct);
+        var canonical = response.CanonicalUrl.AbsoluteUri;
+        return await lists.InsertAsync(owner, canonical, title ?? response.CanonicalUrl.Host, ct);
     }
+
+    public Task<bool> UnfollowOpmlAsync(Guid owner, Guid id, CancellationToken ct = default) => lists.RemoveAsync(owner, id, ct);
+
+    private Task<ValidatedFeed> ValidateAsync(Guid owner, Uri uri, CancellationToken ct) =>
+        NewsOpmlSync.ValidateFeedAsync(fetcher, owner, uri, ct);
 
 }

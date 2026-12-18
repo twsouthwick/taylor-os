@@ -171,17 +171,21 @@ internal static partial class FeedXml
         return string.IsNullOrEmpty(value) ? throw new FeedInputException(reason) : value;
     }
 
-    internal static IReadOnlyList<OpmlEntry> ReadOpml(byte[] xml)
+    internal static IReadOnlyList<OpmlEntry> ReadOpml(byte[] xml) => ReadOpmlDocument(xml).Entries;
+
+    /// <summary>Reads an OPML document's optional head title and its feed entries.</summary>
+    internal static (string? Title, IReadOnlyList<OpmlEntry> Entries) ReadOpmlDocument(byte[] xml, string? charset = null)
     {
-        var root = ReadRoot(xml);
+        var root = ReadRoot(xml, charset);
         if (root.Name != "opml" || root.Element("body") is not XElement body)
         {
             throw new FeedInputException("Choose an OPML document with a body.");
         }
 
+        var title = Whitespace().Replace(root.Element("head")?.Element("title")?.Value ?? "", " ").Trim();
         var entries = new List<OpmlEntry>();
         Visit(body, null);
-        return entries;
+        return (title.Length == 0 ? null : Limit(title, 256), entries);
 
         void Visit(XElement container, string? group)
         {
