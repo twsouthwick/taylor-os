@@ -22,7 +22,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
-| `tests/TayOs.Panes.Tests` | Database-free composition and rendering tests using synthetic pane descriptors and inputs. |
+| `tests/TayOs.Panes.Tests` | Database-free composition and rendering tests using synthetic pane descriptors and inputs, plus the pane namespace boundary test. It scans `TayOs.Panes` and every pane library (signatures, attributes and resolved IL, including generated Razor code) and fails, naming the source and target types, when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Overview.Tests` | bUnit tests that render the Overview pane from synthetic work items. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Workstreams.Tests` | bUnit tests that render the Workstreams pane from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Accounts.Tests` | bUnit tests for connected and disconnected states, account actions, and antiforgery form fields using fake pane inputs. No Aspire, database or credentials. |
@@ -42,9 +42,25 @@ For installing and running Taylor OS, see [README.md](README.md).
 
 1. Put the component and descriptor in `src/TayOs.Panes.<Pane>` and its tests in `tests/TayOs.Panes.<Pane>.Tests`. Use `PaneComponent` for the shared `Context` and `PaneView<TComponent>` for the descriptor with its stable ID, title and icon. A pane project may reference only Core and `TayOs.Panes`; use shared input interfaces rather than importing another pane, the host or Data.
 2. Reference the RCL from `src/os-web/os-web.csproj` and register `.AddPaneView<TPane>()` in [`PaneViewExtensions`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order is tab order: Today, Calendar, Overview, Mail, News, Messages, Workstreams, Accounts. No route or `Home.razor` changes are needed.
-3. Implement production input adapters in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call the pane's `Add<Pane>PaneInputs()` extension alongside its descriptor in [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Keep owner IDs explicit, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`. For a new RCL, also add the project to `taylor-os.slnx`, the production `Dockerfile` and the container workflow's path filter.
+3. Implement production input adapters in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call the pane's `Add<Pane>PaneInputs()` extension alongside its descriptor in [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Keep owner IDs explicit, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`. For a new RCL, also add the project to `taylor-os.slnx`, the production `Dockerfile` and the container workflow's path filter, and add it as a project reference of `tests/TayOs.Panes.Tests` and its name to the pane list in `PaneNamespaceBoundaryTests`.
 
-The shared library has no Razor assets. Pane libraries such as `TayOs.Panes.Overview`, `TayOs.Panes.Accounts`, `TayOs.Panes.Mail`, `TayOs.Panes.News`, `TayOs.Panes.Messages` and `TayOs.Panes.Today` ship their scoped CSS as static
+### Pane layout components
+
+Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace `TayOs.Components.Panes.Layout`), so every pane looks and behaves the same:
+
+| Component | Use |
+|---|---|
+| `PaneLayout` | Shell with `CommandBar`, `Rail`, main content and `Detail` slots. The detail pane stacks below the main content under 64rem, and the rail stacks above it under 48rem. |
+| `PaneCommandBar` | `role="toolbar"` header with a title, an optional badge, filters (child content) and `Actions`. |
+| `PaneRail`, `PaneRailSection`, `PaneRailItem` | Navigation between views or filters, with `aria-current`, counts and an optional footer. |
+| `PaneDetail` | Detail or reading pane for the selected item, with a placeholder when nothing is selected and an actions toolbar. |
+| `PaneState` | Empty, loading, notice and error messages with the right ARIA role, a `data-state` value and an optional retry action. |
+| `CopilotOutput` | Container that marks content as generated by Copilot. |
+| `StatusChip`, `StatusTones` | Status pills, plus one tone per job status. |
+
+Keep components small and single-purpose. The pane component composes the layout and owns state. Presentational child components (rows, lists and details) take only parameters and `EventCallback`s. Put data loading and view logic in injected services or plain state classes, not in large `@code` blocks. Use CSS isolation per component and `Virtualize` for long lists. Cover each component's structure with bUnit tests.
+
+`TayOs.Panes` ships the layout components' scoped CSS. Pane libraries such as `TayOs.Panes.Overview`, `TayOs.Panes.Accounts`, `TayOs.Panes.Mail`, `TayOs.Panes.News`, `TayOs.Panes.Messages` and `TayOs.Panes.Today` ship their scoped CSS as static
 web assets, which the host's `TayOs.styles.css` bundle imports from `_content/`. The host still serves
 `TayOs.styles.css` (including the dashboard shell styles), and [`App.razor`](src/os-web/Components/App.razor) loads it alongside the host's `theme.js` and `themes.css`. The Today pane's `today.js` module is an RCL static web asset served at `_content/TayOs.Panes.Today/today.js`.
 

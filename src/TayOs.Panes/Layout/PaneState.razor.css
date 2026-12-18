@@ -1,0 +1,25 @@
+.pane-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    color: var(--text-muted);
+}
+
+.pane-state--empty {
+    border-style: dashed;
+}
+
+.pane-state--notice {
+    border-inline-start: 3px solid var(--warning);
+    background: var(--surface-muted);
+    color: var(--text);
+}
+
+.pane-state--error {
+    border-inline-start: 3px solid var(--danger);
+    color: var(--danger);
+}

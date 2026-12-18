@@ -1,0 +1,72 @@
+.pane-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "bar" "main";
+    gap: 1rem;
+    min-width: 0;
+    padding: clamp(1rem, 2.5vw, 1.5rem);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: 0 2px 6px var(--shadow);
+    overflow-wrap: anywhere;
+}
+
+.pane-layout--rail {
+    grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr);
+    grid-template-areas: "bar bar" "rail main";
+}
+
+.pane-layout--detail {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-areas: "bar bar" "main detail";
+}
+
+.pane-layout--rail.pane-layout--detail {
+    grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-areas: "bar bar bar" "rail main detail";
+}
+
+.pane-layout__bar {
+    grid-area: bar;
+    min-width: 0;
+}
+
+.pane-layout__rail {
+    grid-area: rail;
+    min-width: 0;
+}
+
+.pane-layout__main {
+    grid-area: main;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.pane-layout__detail {
+    grid-area: detail;
+    min-width: 0;
+}
+
+@media (max-width: 64rem) {
+    .pane-layout--detail {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "bar" "main" "detail";
+    }
+
+    .pane-layout--rail.pane-layout--detail {
+        grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr);
+        grid-template-areas: "bar bar" "rail main" "rail detail";
+    }
+}
+
+@media (max-width: 48rem) {
+    .pane-layout--rail,
+    .pane-layout--detail,
+    .pane-layout--rail.pane-layout--detail {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "bar" "rail" "main" "detail";
+    }
+}

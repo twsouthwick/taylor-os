@@ -1,0 +1,30 @@
+<div class="pane-state pane-state--@Kind.ToString().ToLowerInvariant()" role="@Role" data-state="@State">
+    <p>@ChildContent</p>
+    @if (ActionText is not null)
+    {
+        <button type="button" disabled="@ActionDisabled" @onclick="OnAction">@ActionText</button>
+    }
+</div>
+
+@code {
+    [Parameter] public PaneStateKind Kind { get; set; } = PaneStateKind.Empty;
+
+    /// <summary>Value of the <c>data-state</c> attribute, such as <c>load-failed</c>.</summary>
+    [Parameter] public string? State { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Optional button text, such as "Try again".</summary>
+    [Parameter] public string? ActionText { get; set; }
+
+    [Parameter] public bool ActionDisabled { get; set; }
+
+    [Parameter] public EventCallback OnAction { get; set; }
+
+    private string? Role => Kind switch
+    {
+        PaneStateKind.Error => "alert",
+        PaneStateKind.Loading or PaneStateKind.Notice => "status",
+        _ => null,
+    };
+}

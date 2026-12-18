@@ -1,0 +1,17 @@
+<nav class="pane-rail" aria-label="@Label">
+    @ChildContent
+    @if (Footer is not null)
+    {
+        <div class="pane-rail__footer">@Footer</div>
+    }
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    /// <summary>One or more <see cref="PaneRailSection"/>s.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Small print such as sync freshness or disclosures.</summary>
+    [Parameter] public RenderFragment? Footer { get; set; }
+}

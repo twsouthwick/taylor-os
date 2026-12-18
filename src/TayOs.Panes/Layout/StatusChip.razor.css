@@ -1,0 +1,27 @@
+.status-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.5rem;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.status-chip--accent {
+    color: var(--accent);
+}
+
+.status-chip--success {
+    color: var(--success);
+}
+
+.status-chip--warning {
+    color: var(--warning);
+}
+
+.status-chip--danger {
+    color: var(--danger);
+}

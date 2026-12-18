@@ -1,0 +1,23 @@
+.pane-rail-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.pane-rail-section__title {
+    padding-inline: 0.6rem;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.pane-rail-section__items {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
