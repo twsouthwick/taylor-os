@@ -160,11 +160,23 @@ internal static partial class CleanupGrouping
         return best;
     }
 
+    /// <summary>
+    /// The item a group is named after: its newest exact-pattern item, or its newest item when only mail that joined by
+    /// meaning remains.
+    /// </summary>
+    internal static CleanupPlanItem Anchor(IEnumerable<CleanupPlanItem> items) =>
+        items.OrderBy(i => i.Similarity is not null).ThenByDescending(i => i.ReceivedAtUtc)
+            .ThenBy(i => i.ProviderMessageId, StringComparer.Ordinal).First();
+
     /// <summary>Why a group's items matched. Mentions no message content, so it's safe to show beside untrusted text.</summary>
-    internal static string MatchReason(int exact, int similar, double? minSimilarity) => similar == 0
-        ? "Same sender, subject pattern and destination."
-        : $"{exact} {(exact == 1 ? "shares" : "share")} the sender and subject pattern; {similar} more "
-          + $"{(similar == 1 ? "is" : "are")} similar in meaning (at least {Math.Floor((minSimilarity ?? 0) * 100):0}% similar).";
+    internal static string MatchReason(int exact, int similar, double? minSimilarity)
+    {
+        var percent = $"at least {Math.Floor((minSimilarity ?? 0) * 100):0}% similar";
+        return similar == 0 ? "Same sender, subject pattern and destination."
+            : exact == 0 ? $"Similar in meaning to mail grouped here ({percent})."
+            : $"{exact} {(exact == 1 ? "shares" : "share")} the sender and subject pattern; {similar} more "
+              + $"{(similar == 1 ? "is" : "are")} similar in meaning ({percent}).";
+    }
 
     [GeneratedRegex(@"<([^<>]*)>\s*$")]
     private static partial Regex AngleAddress();

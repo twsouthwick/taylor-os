@@ -65,6 +65,9 @@ internal sealed class CleanupPlanItem
     /// </summary>
     public double? Similarity { get; set; }
     public bool Excluded { get; set; }
+
+    /// <summary>The owner explicitly skipped this item. Unlike automatic exclusions, it counts as a decline.</summary>
+    public bool Declined { get; set; }
     public CleanupItemOutcome? Outcome { get; set; }
     public string? OutcomeReason { get; set; }
 }

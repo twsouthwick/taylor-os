@@ -115,6 +115,12 @@ public sealed class CleanupGroupingTests
 
         Assert.Equal(anchor.Sender, group.Sender);
         Assert.Equal(CleanupGrouping.MatchReason(1, 1, 0.92), group.MatchReason);
+
+        // Once the anchor is protected, the group counts, names and explains only what's still selected.
+        anchor.Excluded = true;
+        group = Assert.Single(CleanupPlanStore.View(plan, DateTimeOffset.UnixEpoch).Groups);
+        Assert.Equal((1, false, joined.Sender), (group.Count, group.Excluded, group.Sender));
+        Assert.Equal("Similar in meaning to mail grouped here (at least 92% similar).", group.MatchReason);
     }
 
     private static CleanupPlanItem Grouped(string id, string groupKey, string destination) => new()

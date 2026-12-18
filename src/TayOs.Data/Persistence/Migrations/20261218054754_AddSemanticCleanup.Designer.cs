@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261218053537_AddSemanticCleanup")]
-partial class _20261218053537_AddSemanticCleanup
+[Migration("20261218054754_AddSemanticCleanup")]
+partial class _20261218054754_AddSemanticCleanup
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -143,6 +143,9 @@ partial class _20261218053537_AddSemanticCleanup
 
                 b.Property<int>("ContentVersion")
                     .HasColumnType("integer");
+
+                b.Property<bool>("Declined")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("DestinationId")
                     .IsRequired()

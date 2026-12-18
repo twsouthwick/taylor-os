@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218053537_AddSemanticCleanup";
+    public override string LastMigrationId => "20261218054754_AddSemanticCleanup";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -145,6 +145,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int>("ContentVersion")
                     .HasColumnType("integer");
+
+                b.Property<bool>("Declined")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("DestinationId")
                     .IsRequired()

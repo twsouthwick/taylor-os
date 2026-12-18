@@ -7,7 +7,7 @@ using Pgvector;
 namespace TayOs.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218053537_AddSemanticCleanup : Migration
+public partial class _20261218054754_AddSemanticCleanup : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -24,6 +24,13 @@ public partial class _20261218053537_AddSemanticCleanup : Migration
             table: "cleanup_plans",
             type: "double precision",
             nullable: true);
+
+        migrationBuilder.AddColumn<bool>(
+            name: "Declined",
+            table: "cleanup_plan_items",
+            type: "boolean",
+            nullable: false,
+            defaultValue: false);
 
         migrationBuilder.AddColumn<double>(
             name: "Similarity",
@@ -69,6 +76,10 @@ public partial class _20261218053537_AddSemanticCleanup : Migration
         migrationBuilder.DropColumn(
             name: "SimilarityThreshold",
             table: "cleanup_plans");
+
+        migrationBuilder.DropColumn(
+            name: "Declined",
+            table: "cleanup_plan_items");
 
         migrationBuilder.DropColumn(
             name: "Similarity",

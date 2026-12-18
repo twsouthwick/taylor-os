@@ -285,12 +285,10 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.Equal(2, await test.CountKeepVectorsAsync(alias, "news@example.test"));
 
         // Exact patterns alone still suggest b1; meaning protects it as a close neighbour of the kept newsletter.
-        Assert.Contains((await test.BuildAsync(alias)).Groups, g => g.Sender.Contains("b1@", StringComparison.Ordinal));
-        var protectedPlan = await test.BuildAsync(alias, Semantic);
-        Assert.DoesNotContain(protectedPlan.Groups, g => g.Sender.Contains("b1@", StringComparison.Ordinal));
-        Assert.Contains(protectedPlan.Groups, g => g.Sender.Contains("p1@", StringComparison.Ordinal));
+        Assert.Contains("b1", await test.IncludedAsync(await test.BuildAsync(alias)));
+        Assert.Equal(["p1"], await test.IncludedAsync(await test.BuildAsync(alias, Semantic)));
         // Learning is per mailbox and per owner.
-        Assert.Contains((await test.BuildAsync(other, Semantic)).Groups, g => g.Sender.Contains("b1@", StringComparison.Ordinal));
+        Assert.Contains("b1", await test.IncludedAsync(await test.BuildAsync(other, Semantic)));
         await using (var db = await test.Data.Scoped.CreateDbContextAsync(test.Data.OtherOwnerId))
         {
             Assert.False(await db.InboxKeepVectors.AnyAsync());
@@ -298,7 +296,46 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
         Assert.True(await test.Store.ForgetSenderAsync(test.Data.OwnerId, alias, "news@example.test", default));
         Assert.Equal(0, await test.CountKeepVectorsAsync(alias, "news@example.test"));
-        Assert.Contains((await test.BuildAsync(alias, Semantic)).Groups, g => g.Sender.Contains("b1@", StringComparison.Ordinal));
+        Assert.Contains("b1", await test.IncludedAsync(await test.BuildAsync(alias, Semantic)));
+    }
+
+    [PostgresFact]
+    public async Task AlwaysKeepOnASemanticGroupKeepsOnlyTheShownSender()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        await test.SeedStandardInboxAsync(alias, (Message("b1", "Your bulletin"), MailSuggestion.Archive));
+        await test.EmbedAsync(alias, ("n1", [1, 0, 0]), ("n2", [1, 0.05f, 0]), ("b1", [0.98f, 0.1f, 0]), ("p1", [0, 1, 0]));
+        var plan = await test.BuildAsync(alias, Semantic);
+        var news = plan.Groups.Single(g => g.DestinationId == CleanupGrouping.GmailArchive);
+        Assert.Equal((3, "News <news@example.test>"), (news.Count, news.Sender));
+
+        await test.Store.ExcludeGroupAsync(test.Data.OwnerId, plan.Id, news.Key, true, default);
+
+        var preferences = await test.Store.ListPreferencesAsync(test.Data.OwnerId, alias, default);
+        Assert.True(preferences.Single(p => p.SenderKey == "news@example.test").KeepAlways);
+        var b1 = preferences.Single(p => p.SenderKey == "b1@example.test");
+        Assert.Equal((false, 1), (b1.KeepAlways, b1.Declined));
+    }
+
+    [PostgresFact]
+    public async Task AutomaticProtectionInAPreviewIsNotADecline()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        await test.SeedStandardInboxAsync(alias, (Message("b1", "Your bulletin"), MailSuggestion.Archive),
+            (Message("b2", "Unrelated news") with { Sender = "Sender b1 <b1@example.test>" }, MailSuggestion.Delete));
+        await test.EmbedAsync(alias, ("n1", [1, 0, 0]), ("n2", [0, 0, 1]), ("b1", [0.98f, 0.1f, 0]), ("b2", [0, 1, 0]), ("p1", [0, 0.2f, 1]));
+        var plan = await test.BuildAsync(alias, Semantic);
+
+        // Keeping the newsletter protects b1 as its neighbour; that's not the owner skipping b1's sender.
+        Assert.True(await test.Store.KeepSenderAsync(test.Data.OwnerId, alias, "n1", default));
+        Assert.DoesNotContain("b1", await test.IncludedAsync(plan));
+        var b2 = plan.Groups.Single(g => g.Subject == "Unrelated news");
+        await test.Store.ExcludeGroupAsync(test.Data.OwnerId, plan.Id, b2.Key, false, default);
+
+        Assert.Equal(1, (await test.Store.ListPreferencesAsync(test.Data.OwnerId, alias, default))
+            .Single(p => p.SenderKey == "b1@example.test").Declined);
     }
 
     [PostgresFact]
@@ -385,6 +422,13 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
                 });
             }
             await db.SaveChangesAsync();
+        }
+
+        public async Task<List<string>> IncludedAsync(CleanupPlanView plan)
+        {
+            await using var db = await Data.Scoped.CreateDbContextAsync(Data.OwnerId);
+            return await db.CleanupPlanItems.Where(i => i.PlanId == plan.Id && !i.Excluded)
+                .OrderBy(i => i.ProviderMessageId).Select(i => i.ProviderMessageId).ToListAsync();
         }
 
         public async Task<int> CountKeepVectorsAsync(string alias, string sender)

@@ -321,7 +321,7 @@ cosine-similar to an item of the larger, anchoring group; joins never chain thro
 group shows why it matched, and joined items record their similarity in `cleanup_plan_items`. The plan records
 its model and threshold, so apply rechecks with the same settings.
 
-Skipping a group or **Always keep sender** copies the current embeddings of that sender's mail into
+On a semantic group, **Always keep sender** keeps only the sender the group is named after; other senders in it count a skip. Only explicit skips count as declines, never automatic protection. Skipping a group or **Always keep sender** copies the current embeddings of that sender's mail into
 `inbox_keep_vectors` (at most 20 per sender, newest first). While the sender is kept or learned, a semantic preview
 also leaves out mail in the same owner's mailbox that is that close to any of those vectors, removes it from an
 open preview, and apply skips it as similar to mail the owner keeps. Vectors cascade with their sender preference, so

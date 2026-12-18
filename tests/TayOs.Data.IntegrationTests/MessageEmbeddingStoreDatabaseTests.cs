@@ -40,6 +40,10 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
 
         // Only changed content is embedded again.
         await test.ApplyAsync(test.OwnerId, alias, new([Message("a", "Revised invoice")], [], false, "cursor-2", false));
+        // Until it's embedded again, a's old vector neither searches nor matches.
+        Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
+        Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "b", 10, default));
+        Assert.Empty(await test.Embeddings.FindSimilarMessagesAsync(test.OwnerId, alias, "b", 10, default));
         Assert.Equal(1, await EmbedAsync(test, test.OwnerId, alias, "model-2", 1536));
         Assert.Equal(1, (await ReadAsync(test, test.OwnerId)).Single(e => e.ProviderMessageId == "a").ContentVersion);
 

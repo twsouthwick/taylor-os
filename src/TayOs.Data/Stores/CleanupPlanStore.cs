@@ -236,11 +236,19 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         }
 
         // A sender already skipped in this preview has already declined in this review.
-        var declined = plan.Items.Where(i => i.Excluded).Select(i => i.SenderKey).ToHashSet(StringComparer.Ordinal);
+        // Automatic exclusions (kept senders, protected neighbours) aren't declines.
+        var declined = plan.Items.Where(i => i.Declined).Select(i => i.SenderKey).ToHashSet(StringComparer.Ordinal);
         var group = plan.Items.Where(i => i.GroupKey == groupKey && !i.Excluded).ToList();
+        if (group.Count == 0)
+        {
+            return View(plan, now);
+        }
+        // Always keep applies only to the sender the owner was shown; a semantic group can hold other senders.
+        var shownSender = CleanupGrouping.Anchor(group).SenderKey;
         foreach (var item in group)
         {
             item.Excluded = true;
+            item.Declined = true;
         }
         foreach (var senderItems in group.Where(i => i.SenderKey.Length > 0).GroupBy(i => i.SenderKey, StringComparer.Ordinal))
         {
@@ -250,7 +258,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             {
                 preference.DeclinedCleanups++;
             }
-            preference.KeepAlways |= keepSender;
+            preference.KeepAlways |= keepSender && sender == shownSender;
             await LearnVectorsAsync(db, ownerId, plan.MailboxAlias, sender, senderItems.Select(i => (i.ProviderMessageId, i.ContentVersion)), now, ct);
             if (preference.KeepAlways || preference.IsLearnedKeep)
             {
@@ -659,14 +667,14 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         var groups = plan.Items.GroupBy(i => i.GroupKey, StringComparer.Ordinal)
             .Select(g =>
             {
-                // The group is named after its exact-pattern anchor, not mail that joined it by meaning.
-                var newest = g.OrderBy(i => i.Similarity is not null).ThenByDescending(i => i.ReceivedAtUtc)
-                    .ThenBy(i => i.ProviderMessageId, StringComparer.Ordinal).First();
-                var similar = g.Where(i => i.Similarity is not null).ToList();
-                return new CleanupGroupView(g.Key, newest.Sender, newest.Subject, newest.DestinationId, g.Count(), g.All(i => i.Excluded),
+                // Count, name and explain only what's still selected; a fully skipped group describes what was skipped.
+                var shown = g.Any(i => !i.Excluded) ? g.Where(i => !i.Excluded).ToList() : g.ToList();
+                var anchor = CleanupGrouping.Anchor(shown);
+                var similar = shown.Where(i => i.Similarity is not null).ToList();
+                return new CleanupGroupView(g.Key, anchor.Sender, anchor.Subject, anchor.DestinationId, shown.Count, g.All(i => i.Excluded),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Moved), g.Count(i => i.Outcome == CleanupItemOutcome.Skipped),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Failed), g.Count(i => i.Outcome == CleanupItemOutcome.Attempting),
-                    CleanupGrouping.MatchReason(g.Count() - similar.Count, similar.Count, similar.Count == 0 ? null : similar.Min(i => i.Similarity)));
+                    CleanupGrouping.MatchReason(shown.Count - similar.Count, similar.Count, similar.Count == 0 ? null : similar.Min(i => i.Similarity)));
             })
             .OrderBy(g => g.Excluded).ThenByDescending(g => g.Count).ThenBy(g => g.Sender, StringComparer.OrdinalIgnoreCase)
             .ThenBy(g => g.Key, StringComparer.Ordinal)
