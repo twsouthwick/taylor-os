@@ -28,7 +28,6 @@ internal static class WebHostingExtensions
 
         web.WithReference(builder.AddMicrosoftClient("graph"))
             .WithReference(builder.AddGoogleClient("google"))
-            .WithReference(builder.AddGitHubAppClient("github-app"))
             .WithConnectedAccountOrigin();
 
         foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS" })
@@ -42,6 +41,16 @@ internal static class WebHostingExtensions
         if (Environment.GetEnvironmentVariable("EMBEDDINGS_KEY") is { } key)
         {
             web.WithEnvironment("EMBEDDINGS_KEY", builder.AddParameter("embeddings-key", () => key, secret: true));
+        }
+
+        // The one GitHub token Copilot jobs run under. Without it, Copilot jobs report that Copilot isn't configured.
+        if (builder.Configuration["Parameters:copilot-github-token"] is not null)
+        {
+            web.WithEnvironment("COPILOT_GITHUB_TOKEN", builder.AddParameter("copilot-github-token", secret: true));
+        }
+        else if (Environment.GetEnvironmentVariable("COPILOT_GITHUB_TOKEN") is { } copilotToken)
+        {
+            web.WithEnvironment("COPILOT_GITHUB_TOKEN", builder.AddParameter("copilot-github-token", () => copilotToken, secret: true));
         }
 
         IResourceBuilder<DotnetProjectResource> AddWebProject(string name, bool excludeLaunchProfile) =>

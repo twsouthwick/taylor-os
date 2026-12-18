@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217235105_AddGitHubAuthorizations";
+    public override string LastMigrationId => "20261217232556_AddNewsCredentials";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -132,37 +132,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("FriendlyName");
 
                 b.ToTable("data_protection_keys");
-            });
-
-        modelBuilder.Entity("TayOs.Data.GitHubAuthorizationRecord", b =>
-            {
-                b.Property<Guid>("OwnerId")
-                    .HasColumnType("uuid");
-
-                b.Property<DateTimeOffset>("ConnectedAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<long>("GitHubUserId")
-                    .HasColumnType("bigint");
-
-                b.Property<string>("Login")
-                    .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<byte[]>("ProtectedTokens")
-                    .IsRequired()
-                    .HasColumnType("bytea");
-
-                b.Property<DateTimeOffset?>("ReconnectRequiredAtUtc")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<Guid>("Revision")
-                    .HasColumnType("uuid");
-
-                b.HasKey("OwnerId");
-
-                b.ToTable("github_authorizations");
             });
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
@@ -801,15 +770,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
-
-        modelBuilder.Entity("TayOs.Data.GitHubAuthorizationRecord", b =>
-            {
-                b.HasOne("TayOs.Data.OwnerRecord", null)
-                    .WithOne()
-                    .HasForeignKey("TayOs.Data.GitHubAuthorizationRecord", "OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

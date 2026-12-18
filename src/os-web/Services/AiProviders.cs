@@ -23,16 +23,9 @@ public interface IAgentFactory
 public sealed class AiProviderNotConfiguredException(string provider)
     : InvalidOperationException($"{provider} is not configured for Taylor OS.");
 
-/// <summary>
-/// The owner has no usable GitHub authorization for Copilot. Raised before any Copilot runtime starts, and
-/// never answered with a service, maintainer or ambient credential instead.
-/// </summary>
-public sealed class GitHubAuthorizationRequiredException()
-    : InvalidOperationException("Connect GitHub with a Copilot-enabled account to run Copilot jobs.");
-
 public enum CopilotFailure
 {
-    /// <summary>Authentication failed, or the account has no Copilot entitlement.</summary>
+    /// <summary>The configured GitHub token was rejected, or its account has no Copilot entitlement.</summary>
     Entitlement,
     Quota,
     RateLimited,

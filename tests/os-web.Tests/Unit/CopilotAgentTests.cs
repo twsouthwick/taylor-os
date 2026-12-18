@@ -46,35 +46,6 @@ public sealed class CopilotAgentTests
     }
 
     [Fact]
-    public async Task AnEntitlementFailureMarksTheAuthorizationForReconnect()
-    {
-        var state = new CopilotSessionErrors();
-        state.Observe(CopilotSessionErrorsTests.Error("authentication", 401));
-        var rejected = 0;
-        var agent = new CopilotAgent("synthetic", (_, _) => Task.FromException<CopilotTurn>(new InvalidOperationException()), state,
-            _ =>
-            {
-                rejected++;
-                return ValueTask.CompletedTask;
-            });
-
-        var failure = await Assert.ThrowsAsync<CopilotServiceException>(() => agent.RunAsync("Synthetic subject"));
-
-        Assert.Equal(CopilotFailure.Entitlement, failure.Failure);
-        Assert.Equal(1, rejected);
-    }
-
-    [Fact]
-    public async Task AMissingAuthorizationFromTheTokenProviderIsReportedAsSuch()
-    {
-        var state = new CopilotSessionErrors();
-        state.RecordFailure(new GitHubAuthorizationRequiredException());
-        var agent = Agent((_, _) => Task.FromException<CopilotTurn>(new InvalidOperationException("Session rejected.")), state);
-
-        await Assert.ThrowsAsync<GitHubAuthorizationRequiredException>(() => agent.RunAsync("Synthetic subject"));
-    }
-
-    [Fact]
     public async Task CancellationIsNotTranslated()
     {
         var agent = Agent(async (_, ct) =>

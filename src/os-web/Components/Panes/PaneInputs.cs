@@ -25,7 +25,6 @@ internal static class PaneInputRegistration
         services.TryAddScoped<News.INewsSubscriptionStore, News.NewsSubscriptions>();
         services.TryAddScoped<News.INewsCredentialSettings, News.NewsCredentialSettings>();
         services.TryAddSingleton<IAccountsPaneSource, AccountsPaneSource>();
-        services.TryAddSingleton<ICopilotAuthorizationPaneSource, CopilotAuthorizationPaneSource>();
         services.TryAddSingleton<ICalendarPaneSource, CalendarPaneSource>();
         return services;
     }
@@ -47,18 +46,6 @@ internal static class PaneInputRegistration
                 .Select(account => new PaneAccount(account.DisplayName, ConnectedAccountSettings.Label(account.Provider),
                     settings.Find(account.Provider) is null ? null : $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider}/reconnect/{account.Id}",
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Id}")).ToArray();
-    }
-
-    private sealed class CopilotAuthorizationPaneSource(GitHubAppSettings settings, IGitHubAuthorizationStore store)
-        : ICopilotAuthorizationPaneSource
-    {
-        public string ConnectAction => $"{GitHubAuthorizationOAuth.RoutePrefix}/connect";
-        public string DisconnectAction => $"{GitHubAuthorizationOAuth.RoutePrefix}/disconnect";
-
-        public async Task<PaneCopilotAuthorization> GetAsync(Guid ownerId, CancellationToken ct) =>
-            await store.GetStatusAsync(ownerId, ct) is { } status
-                ? new(settings.Registration is not null, status.Login, status.ReconnectRequired)
-                : new(settings.Registration is not null, null, false);
     }
 
     private sealed class CalendarPaneSource(CalendarStore store) : ICalendarPaneSource

@@ -4,7 +4,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
-using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -304,7 +303,7 @@ public sealed class CopilotJobHandlerTests
     }
 
     [Theory]
-    [InlineData(CopilotFailure.Entitlement, typeof(JobReconnectException), "copilot_entitlement")]
+    [InlineData(CopilotFailure.Entitlement, typeof(JobFailedException), "copilot_entitlement")]
     [InlineData(CopilotFailure.Quota, typeof(JobFailedException), "copilot_quota")]
     [InlineData(CopilotFailure.RateLimited, typeof(TransientJobException), "copilot_rate_limited")]
     [InlineData(CopilotFailure.Blocked, typeof(JobFailedException), "copilot_blocked")]
@@ -325,7 +324,7 @@ public sealed class CopilotJobHandlerTests
     }
 
     [Fact]
-    public async Task ProductionDefaultsAskTheOwnerToConnectGitHubWithoutStartingCopilot()
+    public async Task WithoutAConfiguredGitHubTokenJobsFailWithoutStartingCopilot()
     {
         await using var services = new ServiceCollection()
             .AddLogging()
@@ -336,7 +335,7 @@ public sealed class CopilotJobHandlerTests
 
         var factory = services.GetRequiredService<IAgentFactory>();
         Assert.IsType<CopilotAgentFactory>(factory);
-        await Assert.ThrowsAsync<GitHubAuthorizationRequiredException>(async () =>
+        await Assert.ThrowsAsync<AiProviderNotConfiguredException>(async () =>
             await factory.CreateAsync(Owner, new AgentRequest("test", "Synthetic."), default));
 
         var registrations = services.GetServices<JobHandlerRegistration>().ToDictionary(registration => registration.Kind);
@@ -344,30 +343,25 @@ public sealed class CopilotJobHandlerTests
         Assert.True(registrations[JobKind.SummarizeMessages].ReplaySafe);
 
         await using var scope = services.CreateAsyncScope();
-        var reconnect = await Assert.ThrowsAsync<JobReconnectException>(() => registrations[JobKind.ClassifyMessages]
+        var failed = await Assert.ThrowsAsync<JobFailedException>(() => registrations[JobKind.ClassifyMessages]
             .RunAsync(scope.ServiceProvider, """{"Source":"mail","Title":"Classify","Description":null}""",
                 Execution(Owner, JobKind.ClassifyMessages), default));
-        Assert.Equal("github_authorization", reconnect.ErrorCode);
-        Assert.Contains("Connect GitHub", reconnect.UserMessage);
+        Assert.Equal("copilot_not_configured", failed.ErrorCode);
     }
 
     [Fact]
-    public async Task GitHubAuthorizationExpiringNowFailsBeforeCopilotStarts()
+    public void TheGitHubTokenComesFromTheEnvironmentVariable()
     {
-        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
-        var authorization = Substitute.For<IGitHubAuthorizationProvider>();
-        authorization.GetAsync(Owner, Arg.Any<CancellationToken>())
-            .Returns(new GitHubAuthorization("test-only", time.GetUtcNow().AddMinutes(1)));
-        var factory = new CopilotAgentFactory(authorization, Options.Create(new CopilotOptions()), time);
-        await using (factory)
-        {
-            // The grant is checked against the injected clock, so expiry is exact rather than wall-clock dependent.
-            time.Advance(TimeSpan.FromMinutes(1));
-            await Assert.ThrowsAsync<GitHubAuthorizationRequiredException>(async () =>
-                await factory.CreateAsync(Owner, new AgentRequest("test", "Synthetic."), default));
-        }
+        using var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["COPILOT_GITHUB_TOKEN"] = "synthetic-token" }).Build())
+            .AddTayOsCopilot()
+            .BuildServiceProvider();
 
-        await authorization.Received(1).GetAsync(Owner, Arg.Any<CancellationToken>());
+        var options = services.GetRequiredService<IOptions<CopilotOptions>>().Value;
+
+        Assert.Equal("synthetic-token", CopilotAgentFactory.ConfiguredToken(options));
+        Assert.DoesNotContain("synthetic-token", options.ToString());
     }
 
     private static JobExecution Execution(Guid ownerId, JobKind kind) =>

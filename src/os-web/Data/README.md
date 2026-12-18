@@ -135,8 +135,6 @@ names to check, not their values. Existing connections can still be removed.
 | `GRAPH_CLIENT_SECRET` | `graph-client-secret` | Hosted Entra web application's confidential client secret **value** from the deployment secret manager |
 | `GOOGLE_CLIENT_ID` | `google-client-id` | Google OAuth **Web application** client ID |
 | `GOOGLE_CLIENT_SECRET` | `google-client-secret` | Hosted Google web application's confidential client secret from the deployment secret manager |
-| `GITHUB_APP_CLIENT_ID` | `github-app-client-id` | Client ID of the Taylor OS GitHub App users authorize for Copilot (see [GitHub App for Copilot](#github-app-for-copilot)) |
-| `GITHUB_APP_CLIENT_SECRET` | `github-app-client-secret` | That GitHub App's client secret from the deployment secret manager |
 
 Register the following exact redirect URIs, replacing `https://dashboard.example` with the
 configured origin. The application rejects a different scheme, host, port or callback path.
@@ -268,22 +266,18 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   tools), a deny-all permission handler and pre-tool-use hook, repository and host hooks, skills,
   extensions, host git, custom instructions, config discovery, embeddings retrieval and the
   cross-session store off, and the job's strict JSON `ResponseSchema`. A timeout or cancellation
-  aborts the run. One `Copilot:RunTimeout` deadline (default two minutes) covers authorization,
+  aborts the run. One `Copilot:RunTimeout` deadline (default two minutes) covers
   runtime start-up, the mail read and the run, so a stalled step can't keep the job's lease alive;
   a runtime that fails or is cancelled while starting is disposed.
-- **Authorization.** Each user connects their own GitHub account on **Accounts** through the Taylor
-  OS GitHub App ([#56](https://github.com/twsouthwick/taylor-os/issues/56)); there's no PAT
-  field, shared token or demo fallback. The session's `GitHub.TokenProvider` asks
-  `StoredGitHubAuthorizationProvider` for the job owner's token, for `github.com` only, every time
-  the runtime needs one. Tokens with less than two hours left are refreshed first. GitHub refresh
-  tokens are single-use, so each owner's read, exchange and save run under a PostgreSQL advisory
-  lock shared by all replicas, and every save rotates the grant revision so a rejection of the
-  replaced token can't flag the new one. A refused refresh, an expired refresh token, a grant from another GitHub App
-  registration or a Copilot entitlement error flags the grant **Reconnect required**; if GitHub is
-  unreachable, a token with at least 65 minutes left is still used, otherwise the job retries.
-  Without a usable grant, the session is cancelled and the job ends in **Reconnect** with
-  "Connect GitHub with a Copilot-enabled account". Without a configured GitHub App, the
-  `UnconfiguredGitHubAuthorizationProvider` does the same before the runtime starts.- **Mail input.** `IMailContentSource` reads the owner's messages. The web app uses the synced
+- **Authorization.** All Copilot jobs run under one GitHub token configured for the server:
+  `COPILOT_GITHUB_TOKEN` (AppHost secret parameter `copilot-github-token`). Use a token for an
+  account with Copilot access, such as a fine-grained personal access token with the **Copilot
+  Requests** permission. Usage counts against that account, not the signed-in user. The token is
+  passed only to the spawned runtime as its GitHub credential; it never appears in job payloads,
+  logs or the dashboard. Without it, jobs fail with "Copilot isn't configured" before the runtime
+  starts; if GitHub rejects it or it has no Copilot access, jobs fail with `copilot_entitlement`
+  and ask the operator to update it. There's no fallback to dummy output or ambient credentials.
+- **Mail input.** `IMailContentSource` reads the owner's messages. The web app uses the synced
   Inbox copy (`InboxStore`); without that registration the default `UnconnectedMailContentSource`
   ends jobs in Reconnect. Mail text
   is untrusted: handlers send at most 20 messages with per-job ids (`m1`, `m2`, ...), the host of
@@ -296,8 +290,9 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   properties, ids or categories, missing or duplicate entries, an empty summary, more than five
   highlights, or any tool call fail closed with `invalid_ai_output` or `ai_tool_blocked`, and
   nothing is saved. Over-long text fields are trimmed.
-- **Failure mapping.** Missing or expired authorization or Copilot entitlement goes to
-  Reconnect; quota, policy blocks and oversized input fail with an actionable message; rate
+- **Failure mapping.** A missing token, a rejected token or one without Copilot access, quota,
+  policy blocks and oversized input fail with an actionable message; mailbox authorization
+  failures go to Reconnect; rate
   limits, timeouts and an unavailable runtime retry as transient failures. Job cancellation
   cancels the agent run. Messages and logs never include tokens, prompts or mail text.
 
@@ -306,25 +301,11 @@ Framework `Microsoft.Agents.AI` 1.29.0. The SDK's build step that downloads the 
 runtime is off by default (`CopilotSkipCliDownload`), so CI never fetches or calls Copilot. Build
 or publish with `-p:CopilotSkipCliDownload=false` (or point `COPILOT_CLI_PATH` at an installed
 runtime) wherever real Copilot jobs should run; without a runtime, jobs fail closed as
-unavailable. Token providers, permission decisions, structured output and some session options are
+unavailable. Permission decisions, structured output and some session options are
 SDK evaluation APIs (`MCPSDK001`), suppressed for `CopilotAgents.cs` only. Structured output isn't
 treated as validation: replies are still validated as described above. Error mapping relies on the
 SDK's `session.error` categories and hasn't been validated against the live service.
 
-### GitHub App for Copilot
-
-Create a GitHub App (Settings → Developer settings → GitHub Apps) with **Expire user
-authorization tokens** on, **Request user authorization (OAuth) during installation** off, the
-callback URL `https://<TAYOS_CONNECTED_ACCOUNTS_ORIGIN>/auth/github/callback`, and no repository
-or organization permissions. Set `GITHUB_APP_CLIENT_ID` and the `GITHUB_APP_CLIENT_SECRET`
-parameter in the AppHost; without both (and a valid origin), **Accounts** says Copilot isn't
-configured and jobs end in Reconnect. Connect and Reconnect run PKCE with `prompt=select_account`,
-read the GitHub user ID and login from `GET /user`, and store the grant in `github_authorizations`
-(one row per owner, protected with ASP.NET Core Data Protection under a purpose bound to the owner
-and GitHub user, and deleted with the owner). Connect, reconnect and disconnect are POSTs that check
-the origin and antiforgery token. Disconnecting deletes only Taylor OS's copy; the user revokes the
-app on GitHub under **Settings → Applications → Authorized GitHub Apps**. Tokens never appear in
-job payloads, logs, the dashboard or the circuit.
 ## Shared cache
 
 `ISharedCache` (`Services/SharedCache.cs`) caches content Taylor OS can fetch again from its source

@@ -19,13 +19,6 @@ internal static class OidcHostingExtensions
             ("client-id", "GOOGLE_CLIENT_ID", false),
             ("client-secret", "GOOGLE_CLIENT_SECRET", true));
 
-    /// <summary>The GitHub App each user authorizes so Copilot runs under their own GitHub account (#56).</summary>
-    public static IResourceBuilder<OidcClientResource>? AddGitHubAppClient(
-        this IDistributedApplicationBuilder builder, string name) =>
-        builder.AddOidcClient(name,
-            ("client-id", "GITHUB_APP_CLIENT_ID", false),
-            ("client-secret", "GITHUB_APP_CLIENT_SECRET", true));
-
     public static IResourceBuilder<T> WithReference<T>(
         this IResourceBuilder<T> project, IResourceBuilder<OidcClientResource>? client)
         where T : IResourceWithEnvironment

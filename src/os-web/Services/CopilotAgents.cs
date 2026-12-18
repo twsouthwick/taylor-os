@@ -6,8 +6,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
-// SDK 2.0 marks the session token provider (the only per-session token refresh), permission decisions, structured
-// output and the extension switch as evaluation APIs. They are pinned with the exact SDK version and covered by tests.
+// SDK 2.0 marks permission decisions, structured output and the extension switch as evaluation APIs. They are pinned with the exact SDK version and covered by tests.
 #pragma warning disable MCPSDK001
 
 namespace TayOs.Services;
@@ -22,36 +21,14 @@ public sealed class CopilotOptions
 
     /// <summary>Runtime state directory required by empty mode. Defaults to a per-host temporary folder.</summary>
     public string? BaseDirectory { get; set; }
-}
 
-/// <summary>A per-user GitHub token for Copilot. It is never persisted in job payloads or logged.</summary>
-public sealed record GitHubAuthorization(string AccessToken, DateTimeOffset ExpiresAt)
-{
-    public override string ToString() => $"GitHubAuthorization {{ ExpiresAt = {ExpiresAt} }}";
-}
+    /// <summary>
+    /// The one GitHub token Copilot jobs run under, from the <c>COPILOT_GITHUB_TOKEN</c> environment variable (an AppHost
+    /// secret parameter). It belongs to the server's operator, not the signed-in user, and is never logged or put in jobs.
+    /// </summary>
+    public string? GitHubToken { get; set; }
 
-/// <summary>
-/// Supplies the signed-in owner's own GitHub authorization for Copilot (#56). Implementations must throw
-/// <see cref="GitHubAuthorizationRequiredException"/> when the owner hasn't connected GitHub or the grant can't be
-/// renewed; they must never return a shared, maintainer or ambient credential. A returned authorization stays valid
-/// for at least <see cref="CopilotAgentFactory.MinimumTokenLifetime"/>.
-/// </summary>
-public interface IGitHubAuthorizationProvider
-{
-    ValueTask<GitHubAuthorization> GetAsync(Guid ownerId, CancellationToken cancellationToken);
-
-    /// <summary>Copilot rejected <paramref name="authorization"/>, so the owner must reconnect GitHub.</summary>
-    ValueTask RejectAsync(Guid ownerId, GitHubAuthorization authorization, CancellationToken cancellationToken);
-}
-
-/// <summary>Used when the GitHub App isn't configured: every Copilot job asks the owner to connect GitHub.</summary>
-internal sealed class UnconfiguredGitHubAuthorizationProvider : IGitHubAuthorizationProvider
-{
-    public ValueTask<GitHubAuthorization> GetAsync(Guid ownerId, CancellationToken cancellationToken) =>
-        throw new GitHubAuthorizationRequiredException();
-
-    public ValueTask RejectAsync(Guid ownerId, GitHubAuthorization authorization, CancellationToken cancellationToken) =>
-        ValueTask.CompletedTask;
+    public override string ToString() => nameof(CopilotOptions);
 }
 
 /// <summary>
@@ -75,17 +52,12 @@ internal delegate Task<CopilotTurn> CopilotTurnRunner(string prompt, Cancellatio
 /// <summary>
 /// Creates owner-scoped <see cref="AIAgent"/>s backed by the Copilot SDK (v2). This is the only type that touches
 /// Copilot SDK configuration. Each turn runs in its own session with empty mode, the <see cref="CopilotToolPolicy"/>
-/// allowlist, the owner's own GitHub authorization (renewed per session through a token provider), a strict
+/// allowlist, the server's configured GitHub token (<see cref="CopilotOptions.GitHubToken"/>), a strict
 /// response schema and the caller's cancellation.
 /// </summary>
-internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authorization, IOptions<CopilotOptions> options,
-    TimeProvider time)
+internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, TimeProvider time)
     : IAgentFactory, IAsyncDisposable
 {
-    /// <summary>The Copilot runtime requires more than an hour to remain on a token after it validates it.</summary>
-    internal static readonly TimeSpan MinimumTokenLifetime = TimeSpan.FromMinutes(65);
-
-    private const string GitHubHost = "github.com";
     private static readonly TimeSpan AbortTimeout = TimeSpan.FromSeconds(5);
 
     // Passed to the runtime process so it can run; anything else, including GH_TOKEN, GITHUB_TOKEN and other ambient
@@ -101,18 +73,17 @@ internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authoriza
 
     public async ValueTask<AIAgent> CreateAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken)
     {
-        // Fail before starting the runtime when the owner has no usable GitHub authorization.
-        EnsureUsable(await authorization.GetAsync(ownerId, cancellationToken));
-        var client = await GetClientAsync(cancellationToken);
+        // Fail before starting the runtime when the server has no GitHub token for Copilot.
+        var token = ConfiguredToken(options.Value);
+        var client = await GetClientAsync(token, cancellationToken);
         var state = new CopilotSessionErrors();
-        return new CopilotAgent(request.Name, (prompt, ct) => RunTurnAsync(client, ownerId, request, state, prompt, ct), state,
-            ct => state.Authorization is { } rejected ? authorization.RejectAsync(ownerId, rejected, ct) : ValueTask.CompletedTask);
+        return new CopilotAgent(request.Name, (prompt, ct) => RunTurnAsync(client, request, state, prompt, ct), state);
     }
 
-    private async Task<CopilotTurn> RunTurnAsync(CopilotClient client, Guid ownerId, AgentRequest request,
+    private async Task<CopilotTurn> RunTurnAsync(CopilotClient client, AgentRequest request,
         CopilotSessionErrors state, string prompt, CancellationToken cancellationToken)
     {
-        await using var session = await client.CreateSessionAsync(CreateSessionOptions(ownerId, request, state, cancellationToken),
+        await using var session = await client.CreateSessionAsync(CreateSessionOptions(request, state),
             cancellationToken);
         try
         {
@@ -142,8 +113,7 @@ internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authoriza
     }
 
     /// <summary>The complete Copilot session configuration. Everything not needed for a tool-free JSON reply is off.</summary>
-    internal CreateSessionOptions CreateSessionOptions(Guid ownerId, AgentRequest request, CopilotSessionErrors state,
-        CancellationToken cancellationToken) => new()
+    internal CreateSessionOptions CreateSessionOptions(AgentRequest request, CopilotSessionErrors state) => new()
     {
         Model = options.Value.Model,
         SystemMessage = new SystemMessageConfig { Mode = SystemMessageMode.Append, Content = request.Instructions },
@@ -184,62 +154,16 @@ internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authoriza
         Git = new SessionGitOptions { EnableHostGitOperations = false },
         Instructions = new CreateSessionInstructionOptions { SkipCustomInstructions = true },
         State = new SessionStateOptions { SkipEmbeddingRetrieval = true, EnableCrossSessionStore = false },
-        GitHub = new SessionGitHubOptions
-        {
-            TelemetryEnabled = false,
-            TokenProvider = args => ProvideTokenAsync(ownerId, args.Host, state, cancellationToken)
-        },
+        GitHub = new SessionGitHubOptions { TelemetryEnabled = false },
+
         Events = new SessionEventOptions { Streaming = false, OnEvent = state.Observe }
     };
 
-    /// <summary>
-    /// Hands the runtime the owner's own token, renewed when needed, for github.com only. Failures reject the session
-    /// rather than letting the runtime fall back to another credential.
-    /// </summary>
-    internal async Task<GitHubTokenProviderResult> ProvideTokenAsync(Guid ownerId, string? host, CopilotSessionErrors state,
-        CancellationToken cancellationToken)
-    {
-        if (!IsGitHubHost(host))
-        {
-            state.RecordFailure(new GitHubAuthorizationRequiredException());
-            return GitHubTokenProviderResult.Cancel();
-        }
-
-        try
-        {
-            var grant = EnsureUsable(await authorization.GetAsync(ownerId, cancellationToken));
-            state.Authorization = grant;
-            return GitHubTokenProviderResult.FromToken(new GitHubToken
-            {
-                AccessToken = grant.AccessToken,
-                ExpiresIn = (int)Math.Min(int.MaxValue, (grant.ExpiresAt - time.GetUtcNow()).TotalSeconds)
-            });
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            state.RecordFailure(exception);
-            return GitHubTokenProviderResult.Cancel();
-        }
-    }
-
-    private GitHubAuthorization EnsureUsable(GitHubAuthorization grant) =>
-        string.IsNullOrWhiteSpace(grant.AccessToken) || grant.ExpiresAt - time.GetUtcNow() < MinimumTokenLifetime
-            ? throw new GitHubAuthorizationRequiredException()
-            : grant;
-
-    internal static bool IsGitHubHost(string? host)
-    {
-        if (string.IsNullOrEmpty(host))
-        {
-            return false;
-        }
-
-        var name = Uri.TryCreate(host, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
-            && uri.AbsolutePath is "" or "/" && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo)
-            ? uri.Host
-            : host;
-        return string.Equals(name, GitHubHost, StringComparison.OrdinalIgnoreCase);
-    }
+    /// <summary>The configured token, or <see cref="AiProviderNotConfiguredException"/> when Copilot isn't configured.</summary>
+    internal static string ConfiguredToken(CopilotOptions options) =>
+        options.GitHubToken is { Length: > 0 and <= 1024 } token && token.All(c => c is > ' ' and <= '~')
+            ? token
+            : throw new AiProviderNotConfiguredException("Copilot");
 
     /// <summary>The runtime process environment: only what it needs to run, never an ambient GitHub credential.</summary>
     internal static Dictionary<string, string> RuntimeEnvironment(IDictionary environment)
@@ -258,7 +182,7 @@ internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authoriza
         return allowed;
     }
 
-    private async ValueTask<CopilotClient> GetClientAsync(CancellationToken cancellationToken)
+    private async ValueTask<CopilotClient> GetClientAsync(string token, CancellationToken cancellationToken)
     {
         if (_client is { } existing)
         {
@@ -277,7 +201,8 @@ internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authoriza
                     Runtime = RuntimeConnection.ForSpawnedStdio(
                         environment: RuntimeEnvironment(Environment.GetEnvironmentVariables()),
                         baseDirectory: options.Value.BaseDirectory ?? Path.Combine(Path.GetTempPath(), "tayos-copilot")),
-                    GitHub = new ClientGitHubOptions { UseLoggedInUser = false }
+                    // Only the configured token; the runtime never uses a stored sign-in or ambient GitHub credential.
+                    GitHub = new ClientGitHubOptions { Token = token, UseLoggedInUser = false }
                 });
                 _client = await StartOrDisposeAsync(client, static (c, ct) => c.StartAsync(ct), cancellationToken);
             }
@@ -326,23 +251,14 @@ internal sealed class CopilotAgentFactory(IGitHubAuthorizationProvider authoriza
 }
 
 /// <summary>
-/// Records what one Copilot session reported without message text: its latest structured error, denied tool attempts,
-/// a token-provider failure and the last authorization handed to the runtime.
+/// Records what one Copilot session reported without message text: its latest structured error and denied tool attempts.
 /// </summary>
 internal sealed class CopilotSessionErrors
 {
     private volatile SessionErrorData? _error;
-    private volatile Exception? _failure;
     private volatile bool _toolAttempted;
-    private volatile GitHubAuthorization? _authorization;
 
     public bool ToolAttempted => _toolAttempted;
-
-    public GitHubAuthorization? Authorization
-    {
-        get => _authorization;
-        set => _authorization = value;
-    }
 
     public void Observe(SessionEvent sessionEvent)
     {
@@ -354,16 +270,8 @@ internal sealed class CopilotSessionErrors
 
     public void RecordToolAttempt() => _toolAttempted = true;
 
-    public void RecordFailure(Exception exception) => _failure = exception;
-
     public Exception Translate(Exception exception)
     {
-        // A token-provider failure explains why the runtime rejected the session, so it wins.
-        if (_failure is GitHubAuthorizationRequiredException or CopilotServiceException)
-        {
-            return _failure;
-        }
-
         var failure = (_error?.ErrorType, _error?.StatusCode) switch
         {
             ("authentication" or "authorization", _) or (_, 401 or 403) => CopilotFailure.Entitlement,
@@ -382,8 +290,7 @@ internal sealed class CopilotSessionErrors
 /// The <see cref="AIAgent"/> over one Copilot turn. It translates SDK failures into provider-neutral exceptions and fails
 /// closed when the model tried to use a tool, even if the attempt was denied.
 /// </summary>
-internal sealed class CopilotAgent(string name, CopilotTurnRunner runTurn, CopilotSessionErrors state,
-    Func<CancellationToken, ValueTask>? onAuthorizationRejected = null) : AIAgent
+internal sealed class CopilotAgent(string name, CopilotTurnRunner runTurn, CopilotSessionErrors state) : AIAgent
 {
     public override string? Name => name;
 
@@ -409,13 +316,7 @@ internal sealed class CopilotAgent(string name, CopilotTurnRunner runTurn, Copil
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            var translated = state.Translate(exception);
-            if (translated is CopilotServiceException { Failure: CopilotFailure.Entitlement } && onAuthorizationRejected is not null)
-            {
-                await onAuthorizationRejected(CancellationToken.None);
-            }
-
-            throw translated;
+            throw state.Translate(exception);
         }
 
         // A denied tool call still means the model tried to act, so the job fails closed.
@@ -433,19 +334,21 @@ internal sealed class CopilotAgent(string name, CopilotTurnRunner runTurn, Copil
 
 public static class CopilotServiceCollectionExtensions
 {
+    internal const string GitHubTokenVariable = "COPILOT_GITHUB_TOKEN";
     /// <summary>
-    /// Registers the Copilot-backed <see cref="IAgentFactory"/>. The authorization provider comes from the GitHub
-    /// App registration (<see cref="GitHubAuthorizationOAuth"/>); without one, Copilot jobs end in Reconnect with a
-    /// "connect GitHub" message. Test fakes registered earlier take precedence.
+    /// Registers the Copilot-backed <see cref="IAgentFactory"/>. Copilot jobs run under the server's one GitHub token from
+    /// <c>COPILOT_GITHUB_TOKEN</c>; without it they fail with a "Copilot isn't configured" message. Test fakes registered
+    /// earlier take precedence.
     /// </summary>
     public static IServiceCollection AddTayOsCopilot(this IServiceCollection services)
     {
         services.AddOptions<CopilotOptions>()
             .BindConfiguration("Copilot")
+            .Configure<IConfiguration>((options, configuration) =>
+                options.GitHubToken ??= configuration[GitHubTokenVariable] is { Length: > 0 } token ? token : null)
             .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton<IGitHubAuthorizationProvider, UnconfiguredGitHubAuthorizationProvider>();
         services.TryAddSingleton<IAgentFactory, CopilotAgentFactory>();
         return services;
     }

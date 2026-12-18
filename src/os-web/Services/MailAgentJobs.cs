@@ -380,19 +380,16 @@ internal static class CopilotJobFailures
 
     public static JobFailureException Map(Exception exception) => exception switch
     {
-        GitHubAuthorizationRequiredException => new JobReconnectException(
-            "Connect GitHub with a Copilot-enabled account to run Copilot jobs.", "github_authorization"),
         AiProviderNotConfiguredException => new JobFailedException("copilot_not_configured",
             "Copilot isn't configured for this Taylor OS server."),
         AgentToolUseException => new JobFailedException("ai_tool_blocked",
             "Copilot tried to use a tool, which Taylor OS doesn't allow. Nothing was changed or saved."),
         CopilotServiceException { Failure: var failure } => failure switch
         {
-            CopilotFailure.Entitlement => new JobReconnectException(
-                "Your GitHub authorization expired or doesn't include Copilot. Reconnect GitHub with a Copilot-enabled account.",
-                "copilot_entitlement"),
+            CopilotFailure.Entitlement => new JobFailedException("copilot_entitlement",
+                "The server's GitHub token for Copilot was rejected or doesn't include Copilot. Ask the operator to update COPILOT_GITHUB_TOKEN."),
             CopilotFailure.Quota => new JobFailedException("copilot_quota",
-                "Your Copilot usage quota is used up. Try again after it resets or check your Copilot plan."),
+                "The Copilot usage quota is used up. Try again after it resets or check the Copilot plan."),
             CopilotFailure.RateLimited => new TransientJobException("Copilot is rate limiting requests.", "copilot_rate_limited"),
             CopilotFailure.Blocked => new JobFailedException("copilot_blocked",
                 "Copilot declined this request under its content or organization policy. Nothing was saved."),

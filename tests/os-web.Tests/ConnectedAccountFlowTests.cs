@@ -62,7 +62,6 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         component.Services.AddSingleton(store);
         component.Services.AddPaneInputs();
         component.Services.AddSingleton(settings);
-        component.Services.AddSingleton<ICopilotAuthorizationPaneSource, UnconfiguredCopilot>();
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
@@ -75,13 +74,6 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
             Assert.Equal(3, tab.FindAll("input[name='__RequestVerificationToken']").Count);
             Assert.Contains("revoke consent", tab.Find("[role=status]").TextContent, StringComparison.OrdinalIgnoreCase);
         });
-    }
-
-    private sealed class UnconfiguredCopilot : ICopilotAuthorizationPaneSource
-    {
-        public string ConnectAction => "/auth/github/connect";
-        public string DisconnectAction => "/auth/github/disconnect";
-        public Task<PaneCopilotAuthorization> GetAsync(Guid ownerId, CancellationToken ct) => Task.FromResult(new PaneCopilotAuthorization(false, null, false));
     }
 
     private sealed class StubAntiforgeryState : AntiforgeryStateProvider
