@@ -47,20 +47,15 @@ internal static class PaneInputRegistration
         return services;
     }
 
-    private sealed class MessagesPaneSource(IMessageThreadSource threads, InboxStore inbox) : IMessagesPaneSource
+    private sealed class MessagesPaneSource(IMessageThreadSource threads) : IMessagesPaneSource
     {
         public TimeSpan ActiveWithin => MessageThreadLimits.DefaultActiveWithin;
 
         public async Task<PaneMessages> ListRecentAsync(Guid ownerId, CancellationToken ct)
         {
             var list = await threads.ListRecentThreadsAsync(ownerId, new MessageThreadQuery(ActiveWithin), ct);
-            var mailboxes = (await inbox.ListMailboxesAsync(ownerId, ct)).ToDictionary(mailbox => mailbox.Alias, StringComparer.Ordinal);
-            var connections = list.Connections.Select(connection =>
-            {
-                var mailbox = mailboxes.GetValueOrDefault(connection.Alias);
-                return new PaneMessageConnection(connection.Alias, mailbox?.DisplayName ?? "Connected account",
-                    connection.Source, connection.State, mailbox?.LastSuccessAtUtc);
-            }).ToArray();
+            var connections = list.Connections.Select(connection => new PaneMessageConnection(connection.Alias,
+                connection.DisplayName, connection.Source, connection.State, connection.LastSyncedAtUtc)).ToArray();
             // Only counts leave this adapter; message previews stay out of the pane.
             return new PaneMessages(connections, list.Threads.Select(ToPane).ToArray());
         }

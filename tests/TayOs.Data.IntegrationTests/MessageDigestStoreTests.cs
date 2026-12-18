@@ -67,19 +67,81 @@ public sealed class MessageDigestStoreTests(PostgresFixture postgres)
     {
         await using var test = await CreateAsync(postgres);
         var work = await test.ConnectAsync(test.OwnerId, "graph", "alice-work");
+        var chat = await test.ConnectAsync(test.OtherOwnerId, "test-chat", "bob-room");
         var thread = Thread("mail.budget", work, "Budget.");
         var digest = Digest([new DigestTopic("Work", [thread.Key])], thread);
+        var privateThread = Thread("synthetic:release", chat, "Bob's release plan.");
+        var privateItem = Item(privateThread, "Send the release checklist", ActionItemAssignee.Me, null);
+        var privateDigest = Digest([new DigestTopic("Release", [privateThread.Key])], privateThread) with { ActionItems = [privateItem] };
+        var bobsLease = await WithDigestLeaseAsync(test, test.OtherOwnerId, lease => test.Digests.SaveAsync(lease, privateDigest, default));
         var (_, lease) = await ClaimDigestAsync(test, test.OwnerId);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             test.Digests.SaveAsync(lease with { OwnerId = test.OtherOwnerId }, digest, default));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             test.Digests.SaveAsync(lease with { Token = Guid.NewGuid() }, digest, default));
+
+        // Even a valid job for Alice cannot save threads or action items under Bob's connection.
+        await test.Digests.SaveAsync(lease, privateDigest, default);
+        var alices = Assert.IsType<MessageDigest>(await test.Digests.ReadAsync(test.OwnerId, default));
+        Assert.Equal(lease.JobId, alices.JobId);
+        Assert.Empty(alices.Topics);
+        Assert.Empty(alices.Threads);
+        Assert.Empty(alices.ActionItems);
+
         Assert.True(await test.Queue.CancelAsync(test.OwnerId, lease.JobId, default));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => test.Digests.SaveAsync(lease, digest, default));
 
-        Assert.Null(await test.Digests.ReadAsync(test.OwnerId, default));
-        Assert.Null(await test.Digests.ReadAsync(test.OtherOwnerId, default));
+        Assert.Empty((await test.Digests.ReadAsync(test.OwnerId, default))!.Threads);
+        var bobs = Assert.IsType<MessageDigest>(await test.Digests.ReadAsync(test.OtherOwnerId, default));
+        Assert.Equal(bobsLease.JobId, bobs.JobId);
+        Assert.Equal(privateThread, Assert.Single(bobs.Threads));
+        Assert.Equal(privateItem, Assert.Single(bobs.ActionItems));
+    }
+
+    [PostgresFact]
+    public async Task TwoOwnersKeepSeparateDigestsAndMarksEvenWithCollidingKeys()
+    {
+        await using var test = await CreateAsync(postgres);
+        var alice = test.OwnerId;
+        var bob = test.OtherOwnerId;
+        // The current digest schema uses the existing owner/connection registry even for the test source.
+        var aliceAlias = await test.ConnectAsync(alice, "test-chat", "alice-room");
+        var bobAlias = await test.ConnectAsync(bob, "test-chat", "bob-room");
+        const string sharedKey = "synthetic:collision";
+        var aliceThread = Thread("synthetic:alice", aliceAlias, "Alice's notes.") with { Key = sharedKey };
+        var bobThread = Thread("synthetic:bob", bobAlias, "Bob's notes.") with { Key = sharedKey };
+        var aliceItem = Item(aliceThread, "Post the checklist", ActionItemAssignee.Me, new DateOnly(2026, 12, 18));
+        var bobItem = Item(bobThread, aliceItem.Action, ActionItemAssignee.Other, null);
+        var bobOnly = Item(bobThread, "Book Bob's room", ActionItemAssignee.Me, null);
+
+        await WithDigestLeaseAsync(test, alice, lease => test.Digests.SaveAsync(lease,
+            Digest([new DigestTopic("Alice's release", [sharedKey])], aliceThread) with { ActionItems = [aliceItem] }, default));
+        await WithDigestLeaseAsync(test, bob, lease => test.Digests.SaveAsync(lease,
+            Digest([new DigestTopic("Bob's release", [sharedKey])], bobThread) with { ActionItems = [bobItem, bobOnly] }, default));
+
+        Assert.True(await test.Digests.SetActionItemStateAsync(alice, aliceItem.Key, ActionItemState.Done, Generated, default));
+        Assert.True(await test.Digests.SetActionItemStateAsync(bob, bobItem.Key, ActionItemState.Dismissed, Generated, default));
+        Assert.False(await test.Digests.SetActionItemStateAsync(alice, bobOnly.Key, ActionItemState.Done, Generated, default));
+        Assert.False(await test.Digests.SetActionItemStateAsync(alice, bobOnly.Key, ActionItemState.Dismissed, Generated, default));
+
+        var alices = Assert.IsType<MessageDigest>(await test.Digests.ReadAsync(alice, default));
+        Assert.Equal("Alice's release", Assert.Single(alices.Topics).Title);
+        Assert.Equal(aliceThread, Assert.Single(alices.Threads));
+        Assert.Equal(aliceItem, Assert.Single(alices.ActionItems));
+        var bobs = Assert.IsType<MessageDigest>(await test.Digests.ReadAsync(bob, default));
+        Assert.Equal("Bob's release", Assert.Single(bobs.Topics).Title);
+        Assert.Equal(bobThread, Assert.Single(bobs.Threads));
+        Assert.Equal([bobItem, bobOnly], bobs.ActionItems);
+
+        Assert.Equal(KeyValuePair.Create(aliceItem.Key, ActionItemState.Done),
+            Assert.Single(await test.Digests.ReadActionItemStatesAsync(alice, default)));
+        Assert.Equal(KeyValuePair.Create(bobItem.Key, ActionItemState.Dismissed),
+            Assert.Single(await test.Digests.ReadActionItemStatesAsync(bob, default)));
+
+        Assert.True(await test.Digests.SetActionItemStateAsync(alice, aliceItem.Key, ActionItemState.Open, Generated, default));
+        Assert.Empty(await test.Digests.ReadActionItemStatesAsync(alice, default));
+        Assert.Equal(ActionItemState.Dismissed, (await test.Digests.ReadActionItemStatesAsync(bob, default))[bobItem.Key]);
     }
 
     [PostgresFact]

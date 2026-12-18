@@ -71,7 +71,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, TimeProv
                 connections[connection.Alias] = new MessageConnection(connection.Alias, source,
                     !connection.IsConnected ? MessageConnectionState.Disconnected
                     : connection.NeedsReconnect ? MessageConnectionState.NeedsReconnect
-                    : MessageConnectionState.Connected);
+                    : MessageConnectionState.Connected, connection.DisplayName ?? "Connected account", connection.LastSyncedAtUtc);
             }
         }
         return connections;

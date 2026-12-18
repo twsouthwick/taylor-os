@@ -1,0 +1,104 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Bunit;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Messages;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tests.Fakes;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class MessagesPaneSourceTests
+{
+    private static readonly Guid Alice = Guid.NewGuid();
+    private static readonly Guid Bob = Guid.NewGuid();
+    private static readonly DateTimeOffset Now = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+    private static readonly MessageConnection Chat = new("planning", new MessageSourceKind("Test chat"),
+        MessageConnectionState.Connected, "Release room", Now.AddMinutes(-3));
+
+    [Fact]
+    public async Task ASecondSourceKindFlowsFromTheThreadListThroughTheDigestAndActionItems()
+    {
+        var chat = Thread("synthetic:release", Chat, "Release checklist", "Please post the checklist by Friday.", needsYou: true);
+        var mail = Thread("mail.work.release", new("work", MessageSourceKind.Outlook, MessageConnectionState.Connected, "Work"),
+            "Release schedule", "The release is on track.");
+        var agent = new FakeAIAgent("""
+            {"summaries":[{"thread":"t1","summary":"A checklist is requested."},{"thread":"t2","summary":"The release is on track."}],
+             "topics":[{"title":"Release","threads":["t1","t2"]}],
+             "actions":[{"thread":"t1","action":"Post the checklist","askedOf":"me","due":"2026-12-18","dueText":"by Friday"}]}
+            """);
+        var store = Substitute.For<IMessageDigestStore>();
+        MessageDigest? saved = null;
+        store.SaveAsync(Arg.Is<JobLease>(lease => lease.OwnerId == Alice), Arg.Any<MessageDigest>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                saved = call.Arg<MessageDigest>();
+                return Task.CompletedTask;
+            });
+        store.ReadAsync(Alice, Arg.Any<CancellationToken>()).Returns(_ => saved);
+        store.ReadActionItemStatesAsync(Alice, Arg.Any<CancellationToken>()).Returns(new Dictionary<string, ActionItemState>());
+
+        await using var ui = new BunitContext();
+        ui.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, Alice.ToString()));
+        ui.Services.AddLogging()
+            .AddSingleton<IConfiguration>(new ConfigurationManager())
+            .AddSingleton<TimeProvider>(new FakeTimeProvider(Now))
+            .AddSingleton<IAgentFactory>(new FakeAgentFactory(agent))
+            .AddSingleton<IMessageThreadSource>(new FakeThreadSource().Add(Alice, chat, mail))
+            .AddSingleton<IMessageDigestStore>(store)
+            .AddSingleton(Substitute.For<IAgentOrchestratorService>())
+            .AddPaneInputs()
+            .AddTayOsCopilotJobs();
+        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Alice, Kind = JobKind.DigestMessages };
+        await using var scope = ui.Services.CreateAsyncScope();
+        var registration = ui.Services.GetServices<JobHandlerRegistration>().Single(handler => handler.Kind == job.Kind);
+        await registration.RunAsync(scope.ServiceProvider, JsonSerializer.Serialize(new DashboardJobPayload("messages", "Refresh", null)),
+            new JobExecution(job, Substitute.For<IJobQueue>()), default);
+
+        var tab = ui.Render<MessagesTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+
+        Assert.Equal(["Release checklist", "Release schedule"],
+            tab.FindAll(".thread-card strong").Select(element => element.TextContent).Order(StringComparer.Ordinal));
+        Assert.Contains("Release room (Test chat)", tab.Find(".messages-freshness").TextContent);
+        Assert.Contains("Synced 3 minutes ago", tab.Find(".messages-freshness").TextContent);
+        Assert.Equal("Release", tab.Find(".digest-topic h4").TextContent);
+        Assert.Equal(["A checklist is requested.", "The release is on track."],
+            tab.FindAll(".digest-summary").Select(element => element.TextContent));
+        var item = tab.Find(".action-item");
+        Assert.Equal("Post the checklist", item.QuerySelector(".action-text")?.TextContent);
+        Assert.Equal("2026-12-18", item.QuerySelector("time")?.GetAttribute("datetime"));
+        var cardId = "thread-" + chat.Key;
+        Assert.Equal("Release checklist", tab.Find($"[id='{cardId}'] strong").TextContent);
+        Assert.All(new[] { item.QuerySelector("a"), tab.Find(".digest-thread a") },
+            link => Assert.Equal("#" + Uri.EscapeDataString(cardId), link?.GetAttribute("href")));
+        Assert.Single(agent.Runs);
+    }
+
+    [Fact]
+    public async Task LookingUpGuessedKeysOnlyReturnsTheCallersThreads()
+    {
+        // Both owners use the same connection alias; the keys are opaque and owner-specific.
+        var mine = Thread("synthetic:alice", Chat, "Alice release", "Alice's notes.");
+        var theirs = Thread("synthetic:bob", Chat, "Bob release", "Bob's notes.");
+        await using var services = new ServiceCollection()
+            .AddSingleton<IMessageThreadSource>(new FakeThreadSource().Add(Alice, mine).Add(Bob, theirs))
+            .AddPaneInputs()
+            .BuildServiceProvider();
+        var input = services.GetRequiredService<IMessagesPaneSource>();
+        var keys = new[] { mine.Key, theirs.Key };
+
+        Assert.Equal(mine.Key, Assert.Single(await input.ReadThreadsAsync(Alice, keys, default)).Key);
+        Assert.Equal(theirs.Key, Assert.Single(await input.ReadThreadsAsync(Bob, keys, default)).Key);
+    }
+
+    private static MessageThread Thread(string key, MessageConnection connection, string subject, string text, bool needsYou = false) =>
+        new(key, connection, subject, Now.AddHours(-1), needsYou, ["Dana"], [new("Dana", Now.AddHours(-1), text)]);
+}

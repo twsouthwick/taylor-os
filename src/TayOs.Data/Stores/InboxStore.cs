@@ -101,7 +101,8 @@ internal interface IInboxStore
 }
 
 /// <summary>A mailbox that synced threads can come from, with what Taylor OS knows about its connection.</summary>
-internal sealed record InboxThreadConnection(string Alias, string Provider, bool IsConnected, bool NeedsReconnect);
+internal sealed record InboxThreadConnection(string Alias, string Provider, bool IsConnected, bool NeedsReconnect,
+    string? DisplayName, DateTimeOffset? LastSyncedAtUtc);
 
 /// <summary>One synced Inbox message's thread facts. No preview text; that is read with <see cref="IInboxThreadIndex.ReadPreviewsAsync"/>.</summary>
 internal sealed record InboxThreadMessage(
@@ -171,31 +172,6 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         var mailboxes = await ReadMailboxesAsync(db, ct);
         var needsYou = await ReadGroupAsync(ownerId, db, db.InboxMessages.AsNoTracking(), InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
         return new InboxToday(mailboxes, needsYou);
-    }
-
-    /// <summary>
-    /// Lists every saved mailbox with its Inbox sync state, including one whose grant is gone, so its saved threads keep
-    /// their name and freshness. Mail and Today list only connected accounts.
-    /// </summary>
-    public async Task<IReadOnlyList<InboxMailboxView>> ListMailboxesAsync(Guid ownerId, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var mailboxes = await db.MailboxAccounts.AsNoTracking()
-            .OrderBy(a => a.Alias)
-            .Select(a => new
-            {
-                a.Alias,
-                Provider = db.ConnectedAccounts.Where(c => c.ConnectionId == a.Alias).Select(c => c.Provider).FirstOrDefault() ?? a.Provider,
-                a.DisplayName
-            })
-            .ToListAsync(ct);
-        var states = await db.InboxSyncStates.AsNoTracking().ToDictionaryAsync(s => s.MailboxAlias, ct);
-        return mailboxes.Select(a =>
-        {
-            states.TryGetValue(a.Alias, out var state);
-            return new InboxMailboxView(a.Alias, a.Provider, a.DisplayName ?? "Connected account",
-                state?.Status ?? InboxSyncStatus.NeverSynced, state?.LastSuccessAtUtc, state?.LastAttemptAtUtc, state?.LastError);
-        }).ToList();
     }
 
     private static async Task<IReadOnlyList<InboxMailboxView>> ReadMailboxesAsync(TayOsDbContext db, CancellationToken ct)
@@ -491,7 +467,9 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             .Select(a => new InboxThreadConnection(a.Alias,
                 db.ConnectedAccounts.Where(c => c.ConnectionId == a.Alias).Select(c => c.Provider).FirstOrDefault() ?? a.Provider,
                 db.ConnectedAccounts.Any(c => c.ConnectionId == a.Alias),
-                db.InboxSyncStates.Any(s => s.MailboxAlias == a.Alias && s.Status == InboxSyncStatus.Reconnect)))
+                db.InboxSyncStates.Any(s => s.MailboxAlias == a.Alias && s.Status == InboxSyncStatus.Reconnect),
+                a.DisplayName,
+                db.InboxSyncStates.Where(s => s.MailboxAlias == a.Alias).Select(s => s.LastSuccessAtUtc).FirstOrDefault()))
             .ToListAsync(ct);
     }
 
