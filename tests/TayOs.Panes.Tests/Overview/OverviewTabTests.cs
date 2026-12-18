@@ -6,7 +6,7 @@ using TayOs.Components.Panes.Overview;
 using TayOs.Models;
 using Xunit;
 
-namespace TayOs.Panes.Overview.Tests;
+namespace TayOs.Panes.Tests.Overview;
 
 [Trait("Category", "Unit")]
 public sealed class OverviewTabTests
