@@ -7,16 +7,41 @@
     <RootNamespace>TayOs</RootNamespace>
     <AssemblyName>TayOs</AssemblyName>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <!-- The Copilot SDK downloads its native runtime at build time. It stays off by default so CI and
+         local builds never fetch or call Copilot; build or publish with -p:CopilotSkipCliDownload=false
+         (or set COPILOT_CLI_PATH) wherever real Copilot jobs should run. Without it, jobs fail closed. -->
+    <CopilotSkipCliDownload Condition="'$(CopilotSkipCliDownload)' == ''">true</CopilotSkipCliDownload>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Graph" Version="6.5.0" />
-    <PackageReference Include="Azure.Identity" Version="1.14.2" />
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0">
-      <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    </PackageReference>
+    <PackageReference Include="AngleSharp" Version="1.10.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
+    <!-- Pin OIDC's transitive cryptography dependency to the patched .NET 10 release (GHSA-jhxf-6qff-p2jg). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <!-- Microsoft Agent Framework: AIAgent and IEmbeddingGenerator seams. Job handlers depend only on these (#79). -->
+    <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
+    <!-- Copilot SDK v2, pinned exactly to a stable release (#56). Taylor OS adapts it to AIAgent itself. -->
+    <PackageReference Include="Microsoft.Copilot.SDK" Version="[2.0.15]" />
+    <!-- Shared owner-scoped cache (#99): HybridCache with Aspire's Redis distributed cache as L2. -->
+    <PackageReference Include="Aspire.StackExchange.Redis.DistributedCaching" Version="17.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="11.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="os-web.Tests" />
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
+    <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
+    <ProjectReference Include="..\TayOs.Panes.Overview\TayOs.Panes.Overview.csproj" />
+    <ProjectReference Include="..\TayOs.Panes.Workstreams\TayOs.Panes.Workstreams.csproj" />
+    <ProjectReference Include="..\TayOs.Panes.Accounts\TayOs.Panes.Accounts.csproj" />
+    <ProjectReference Include="..\TayOs.Panes.Mail\TayOs.Panes.Mail.csproj" />
+    <ProjectReference Include="..\TayOs.Panes.News\TayOs.Panes.News.csproj" />
+    <ProjectReference Include="..\TayOs.Panes.Today\TayOs.Panes.Today.csproj" />
   </ItemGroup>
 
 </Project>

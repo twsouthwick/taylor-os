@@ -1,0 +1,120 @@
+using System.Net.Http;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tests.Fakes;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class EmbeddingRegistrationTests
+{
+    private const string Key = "private-test-value";
+
+    [Theory]
+    [InlineData("EMBEDDINGS_ENDPOINT", "http://embeddings.example.test/v1", "must be HTTPS or loopback HTTP")]
+    [InlineData("EMBEDDINGS_ENDPOINT", "https://user:secret@embeddings.example.test/v1", "without credentials")]
+    [InlineData("EMBEDDINGS_ENDPOINT", "https://embeddings.example.test/v1?api-key=x", "without credentials or a query")]
+    [InlineData("EMBEDDINGS_ENDPOINT", "https://embeddings.example.test/v1#fragment", "must be HTTPS")]
+    [InlineData("EMBEDDINGS_ENDPOINT", "/v1/embeddings", "must be HTTPS")]
+    [InlineData("EMBEDDINGS_DIMENSIONS", "0", "between 1 and 2000")]
+    [InlineData("EMBEDDINGS_DIMENSIONS", "2001", "between 1 and 2000")]
+    [InlineData("EMBEDDINGS_DIMENSIONS", "eight", "between 1 and 2000")]
+    public void InvalidSettingsDisableEmbeddingsWithADiagnosticThatOmitsTheKey(string name, string value, string reason)
+    {
+        var services = new ServiceCollection();
+
+        var diagnostic = services.AddTayOsEmbeddings(Configuration((name, value)));
+
+        Assert.Contains(reason, diagnostic);
+        Assert.DoesNotContain(Key, diagnostic);
+        Assert.Empty(services);
+    }
+
+    [Fact]
+    public void OverlongModelNamesAreRejected()
+    {
+        var services = new ServiceCollection();
+
+        var diagnostic = services.AddTayOsEmbeddings(Configuration(("EMBEDDINGS_MODEL", new string('m', 257))));
+
+        Assert.Contains("EMBEDDINGS_MODEL exceeds 256 characters", diagnostic);
+        Assert.Empty(services);
+    }
+
+    [Fact]
+    public void LoopbackHttpIsAllowedAndDimensionsAreOptional()
+    {
+        var services = new ServiceCollection();
+
+        Assert.Null(services.AddTayOsEmbeddings(Configuration(("EMBEDDINGS_ENDPOINT", "http://127.0.0.1:5005/v1/embeddings"))));
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(new EmbeddingSettings("http://127.0.0.1:5005/v1/embeddings", "synthetic", Key, null),
+            provider.GetRequiredService<EmbeddingSettings>());
+        Assert.DoesNotContain(Key, provider.GetRequiredService<EmbeddingSettings>().ToString());
+    }
+
+    [Fact]
+    public void TheEndpointClientNeverFollowsRedirectsAndBoundsResponses()
+    {
+        var services = new ServiceCollection();
+        Assert.Null(services.AddTayOsEmbeddings(Configuration()));
+        using var provider = services.BuildServiceProvider();
+
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(EndpointEmbeddingGenerator));
+        var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(nameof(EndpointEmbeddingGenerator));
+
+        Assert.Equal(TimeSpan.FromSeconds(30), client.Timeout);
+        Assert.Equal(2 * 1024 * 1024, client.MaxResponseContentBufferSize);
+        Assert.False(Assert.IsType<SocketsHttpHandler>(PrimaryHandler(handler)).AllowAutoRedirect);
+    }
+
+    [Fact]
+    public void AnEarlierRegisteredGeneratorTakesPrecedence()
+    {
+        var fake = new DeterministicEmbeddingGenerator();
+        var services = new ServiceCollection()
+            .AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(fake)
+            .AddSingleton(Substitute.For<IMessageEmbeddingStore>());
+
+        Assert.Null(services.AddTayOsEmbeddings(Configuration()));
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        Assert.Same(fake, provider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<EmbedMessagesJobHandler>());
+        var registration = Assert.Single(provider.GetServices<JobHandlerRegistration>());
+        Assert.Equal(JobKind.EmbedMessages, registration.Kind);
+    }
+
+    private static IConfiguration Configuration(params (string Name, string Value)[] overrides)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["EMBEDDINGS_ENDPOINT"] = "https://embeddings.example.test/v1/embeddings",
+            ["EMBEDDINGS_MODEL"] = "synthetic",
+            ["EMBEDDINGS_KEY"] = Key
+        };
+        foreach (var (name, value) in overrides)
+        {
+            values[name] = value;
+        }
+
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    }
+
+    private static HttpMessageHandler PrimaryHandler(HttpMessageHandler handler)
+    {
+        while (handler is DelegatingHandler delegating)
+        {
+            handler = delegating.InnerHandler!;
+        }
+
+        return handler;
+    }
+}

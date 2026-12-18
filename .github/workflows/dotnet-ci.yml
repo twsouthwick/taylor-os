@@ -23,7 +23,7 @@ jobs:
     name: .NET build and test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -61,6 +61,22 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Install Aspire CLI
+        if: steps.changes.outputs.dotnet == 'true'
+        run: |
+          dotnet tool install Aspire.Cli --version 17.0.2 --tool-path "$RUNNER_TEMP/aspire"
+          echo "$RUNNER_TEMP/aspire" >> "$GITHUB_PATH"
+
+      - name: Trust the ASP.NET Core developer certificate
+        if: steps.changes.outputs.dotnet == 'true'
+        # Aspire serves AppHost HTTPS endpoints with the trusted developer certificate; OpenSSL finds it via SSL_CERT_DIR.
+        # Exit code 4 means only some clients (such as browsers) were configured; the Authelia test fails if
+        # Aspire finds no trusted certificate.
+        run: |
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
+          echo "SSL_CERT_DIR=$SSL_CERT_DIR" >> "$GITHUB_ENV"
+          dotnet dev-certs https --trust || [ $? -eq 4 ]
+
       - uses: actions/cache@v6
         if: steps.changes.outputs.dotnet == 'true'
         with:
@@ -75,6 +91,15 @@ jobs:
       - name: Build
         if: steps.changes.outputs.dotnet == 'true'
         run: dotnet build taylor-os.slnx --no-restore --configuration Release -p:TreatWarningsAsErrors=true
+
+      - name: Check for pending EF model changes
+        if: steps.changes.outputs.dotnet == 'true'
+        env:
+          # The design-time factory needs a connection string, but this command does not connect.
+          TAYOS_DESIGN_CONNECTION_STRING: Host=127.0.0.1;Database=taylordb
+        run: |
+          dotnet tool restore
+          dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data --configuration Release --no-build
 
       - name: Discover test projects
         id: discover
@@ -108,13 +133,45 @@ jobs:
         run: |
           while IFS= read -r project; do
             [ -n "$project" ] || continue
-            dotnet test "$project" --configuration Release \
-              -p:TreatWarningsAsErrors=true \
-              -p:WarningsNotAsErrors=NU1900 \
+            dotnet test "$project" --configuration Release --no-build \
+              --filter 'Database!=Postgres' \
               --logger "trx;LogFileName=$(basename "$project" .csproj).trx" \
               --results-directory "$RUNNER_TEMP/TestResults/$project" \
               --collect "XPlat Code Coverage"
           done <<< "$TEST_PROJECTS"
+
+      - name: Test PostgreSQL via AppHost
+        if: (success() || failure()) && steps.discover.outputs.found == 'true'
+        env:
+          TEST_PROJECTS: ${{ steps.discover.outputs.projects }}
+        shell: bash
+        run: |
+          results="$RUNNER_TEMP/TestResults/Postgres"
+          status=0
+          while IFS= read -r project; do
+            [ -n "$project" ] || continue
+            dotnet test "$project" --configuration Release --no-build \
+              --filter 'Database=Postgres' \
+              --logger 'trx;LogFileName=postgres.trx' \
+              --results-directory "$results/$project" \
+              --collect "XPlat Code Coverage" || status=$?
+          done <<< "$TEST_PROJECTS"
+          python3 - "$results" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          total = executed = passed = 0
+          for result in Path(sys.argv[1]).rglob("postgres.trx"):
+              counters = ET.parse(result).find("./{*}ResultSummary/{*}Counters").attrib
+              total += int(counters["total"])
+              executed += int(counters["executed"])
+              passed += int(counters["passed"])
+          skipped = total - executed
+          print(f"PostgreSQL: {executed} executed, {passed} passed, {skipped} skipped ({total} discovered).")
+          sys.exit(executed < 56 or skipped != 0 or passed != executed)
+          PY
+          exit "$status"
 
       - name: Upload test results
         if: always() && steps.discover.outputs.found == 'true'

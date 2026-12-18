@@ -1,0 +1,18 @@
+using System.Text.Json.Serialization;
+using TayOs.Models;
+
+namespace TayOs.Services;
+
+internal sealed record JobResult(
+    IReadOnlyList<TabSummary> Summaries,
+    IReadOnlyList<RecommendationItem> Recommendations,
+    int SuccessfulSteps,
+    int FailedSteps);
+
+// Only these server-created values are persisted. Do not put delegated credentials in job payloads.
+// MessageId selects one synced Inbox message of the job's connection; it is checked against the owner's Inbox and is
+// omitted when unset, so other dashboard jobs keep their payload shape. Thread widens a selected message to its synced
+// thread and is likewise omitted when false.
+internal sealed record DashboardJobPayload(string Source, string Title, string? Description,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MessageId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Thread = false);

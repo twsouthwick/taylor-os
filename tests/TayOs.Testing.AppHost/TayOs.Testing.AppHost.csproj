@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="AppHostCollection.cs" />
+    <ProjectReference Include="..\..\src\TayOs.Data\TayOs.Data.csproj" />
+    <ProjectReference Include="..\..\src\TayOs.AppHost\TayOs.AppHost.csproj" />
+    <PackageReference Include="Aspire.Hosting.Testing" Version="17.0.2" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
+    <InternalsVisibleTo Include="os-web.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,7 @@
+@inject NavigationManager Navigation
+@inject TayOs.Services.OidcSignIn SignInSettings
+
+@code {
+    protected override void OnInitialized() =>
+        Navigation.NavigateTo(SignInSettings.ChallengePath.TrimStart('/'), forceLoad: true, replace: true);
+}

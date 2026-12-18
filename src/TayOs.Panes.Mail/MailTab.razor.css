@@ -1,0 +1,27 @@
+/* Outranks the shell's muted `.detail-card span` color. */
+.detail-card.inbox-mailbox span.sync-error,
+.detail-card.message-summary span.sync-error {
+    color: var(--danger);
+}
+
+/* Copilot output is set apart from the raw message so it can't be mistaken for the sender's text. */
+.detail-card.copilot-generated {
+    border-inline-start: 3px solid var(--accent);
+    background: var(--accent-soft);
+}
+
+.detail-card.copilot-generated span.generated-label {
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.generated-summary {
+    margin: 0.25rem 0;
+}
+
+.generated-recommendations {
+    margin: 0.25rem 0;
+    padding-inline-start: 1.25rem;
+}

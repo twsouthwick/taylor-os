@@ -1,0 +1,124 @@
+using System.Text.Json;
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Services;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Integration")]
+public sealed class AutheliaDevelopmentTests
+{
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AppHostWiresLocalOidcAndOptionalConnectedAccountClients(bool configureClients, bool overrideUser)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var passwordOverride = Guid.NewGuid().ToString("N");
+        var clientSecretOverride = Guid.NewGuid().ToString("N");
+        const string accountsOrigin = "https://dashboard.example.test";
+        const string microsoftClientId = "5fbae74a-af4a-4a65-a481-941aaf461bf8";
+        const string googleClientId = "synthetic.apps.googleusercontent.com";
+        var clientArgs = new List<string> { "--Authelia:Port=18443" };
+        if (overrideUser)
+        {
+            clientArgs.AddRange([
+                "--Authelia:Users:0:Username=alice",
+                "--Authelia:Users:0:DisplayName=Alice Fixture",
+                "--Authelia:Users:0:Email=alice@example.test"
+            ]);
+        }
+
+        if (configureClients)
+        {
+            clientArgs.AddRange([
+                $"--Parameters:connected-accounts-origin={accountsOrigin}",
+                $"--Parameters:graph-client-id={microsoftClientId}",
+                "--Parameters:graph-client-secret=synthetic-graph-secret",
+                "--Parameters:graph-tenant-id=common",
+                $"--Parameters:google-client-id={googleClientId}",
+                "--Parameters:google-client-secret=synthetic-google-secret"]);
+        }
+
+        var builder = await TestAppHost.CreateBuilderAsync(
+            clientArgs.ToArray(), timeout.Token);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Parameters:authelia-password"] = passwordOverride,
+            ["Parameters:authelia-client-secret"] = clientSecretOverride,
+            ["Parameters:postgres-password"] = Guid.NewGuid().ToString("N")
+        });
+        await using var app = await builder.BuildAsync(timeout.Token);
+
+        var authelia = Assert.IsType<ContainerResource>(Assert.Single(builder.Resources, r => r.Name == "authelia"));
+        var web = Assert.Single(builder.Resources, r => r.Name == "os-web");
+        Assert.DoesNotContain(builder.Resources, r => r.Name == "os-web-wrong-issuer");
+        var autheliaWait = Assert.Single(web.Annotations.OfType<WaitAnnotation>(), wait => wait.Resource == authelia);
+        Assert.Equal(WaitType.WaitUntilStarted, autheliaWait.WaitType);
+        var authEndpoint = Assert.Single(authelia.Annotations.OfType<EndpointAnnotation>());
+        Assert.Equal(18443, authEndpoint.Port);
+        authEndpoint.AllocatedEndpoint = new AllocatedEndpoint(authEndpoint, "localhost", 18443, "9091");
+        var webEndpoint = Assert.Single(web.Annotations.OfType<EndpointAnnotation>());
+        Assert.Equal("https", webEndpoint.UriScheme);
+        webEndpoint.AllocatedEndpoint = new AllocatedEndpoint(webEndpoint, "localhost", 19443, "19444");
+        var postgres = Assert.Single(builder.Resources, r => r.Name == "postgres");
+        var dbEndpoint = Assert.Single(postgres.Annotations.OfType<EndpointAnnotation>());
+        dbEndpoint.AllocatedEndpoint = new AllocatedEndpoint(dbEndpoint, "localhost", 15432, "5432");
+
+        var password = Assert.IsType<ParameterResource>(Assert.Single(builder.Resources, r => r.Name == "authelia-password"));
+        Assert.True(password.Secret);
+        Assert.Equal(passwordOverride, await password.GetValueAsync(timeout.Token));
+
+        var configFiles = Assert.Single(authelia.Annotations.OfType<ContainerFileSystemCallbackAnnotation>(),
+            annotation => annotation.DestinationPath == "/config");
+        var files = await configFiles.Callback(new() { Services = app.Services, Model = authelia }, timeout.Token);
+        var usersFile = Assert.Single(files.OfType<ContainerFile>(), file => file.Name == "users.yml");
+        using var userDatabase = JsonDocument.Parse(Assert.IsType<string>(usersFile.Contents));
+        var user = Assert.Single(userDatabase.RootElement.GetProperty("users").EnumerateObject());
+        Assert.Equal(overrideUser ? "alice" : "developer", user.Name);
+        Assert.Equal(overrideUser ? "alice@example.test" : "developer@example.test", user.Value.GetProperty("email").GetString());
+
+        var execution = app.Services.GetRequiredService<DistributedApplicationExecutionContext>();
+        var authEnvironment = await GetEnvironmentAsync(authelia);
+        var webEnvironment = await GetEnvironmentAsync(web);
+        Assert.Equal("https://127.0.0.1:18443", authEnvironment["LOCAL_ISSUER"]);
+        Assert.Equal("https://localhost:19443/signin-oidc", authEnvironment["LOCAL_CALLBACK"]);
+        Assert.Equal(authEnvironment["LOCAL_ISSUER"], webEnvironment["TAYOS_OIDC_AUTHORITY"]);
+        Assert.Equal(authEnvironment["LOCAL_ISSUER"], webEnvironment["TAYOS_OIDC_ISSUER"]);
+        Assert.Equal(clientSecretOverride, webEnvironment["TAYOS_OIDC_CLIENT_SECRET"]);
+
+        if (configureClients)
+        {
+            var settings = new ConnectedAccountSettings(webEnvironment.GetValueOrDefault);
+            Assert.Empty(settings.Diagnostics);
+            var microsoft = Assert.Single(settings.Enabled, r => r.Provider == ConnectedAccountSettings.Graph);
+            var google = Assert.Single(settings.Enabled, r => r.Provider == ConnectedAccountSettings.Google);
+            Assert.Equal(microsoftClientId, microsoft.ClientId);
+            Assert.Equal(googleClientId, google.ClientId);
+            Assert.Equal(accountsOrigin + "/auth/accounts/graph/callback", microsoft.CallbackUrl);
+            Assert.Equal(accountsOrigin + "/auth/accounts/google/callback", google.CallbackUrl);
+            Assert.Equal("https://login.microsoftonline.com/common/oauth2/v2.0/token", microsoft.TokenEndpoint);
+            Assert.Equal("synthetic-graph-secret", microsoft.ClientSecret);
+            Assert.Equal("synthetic-google-secret", google.ClientSecret);
+            foreach (var name in new[] { "graph-client-secret", "google-client-secret" })
+            {
+                var parameter = Assert.Single(builder.Resources.OfType<ParameterResource>(), r => r.Name == name);
+                Assert.True(parameter.Secret);
+            }
+        }
+
+        async Task<Dictionary<string, string>> GetEnvironmentAsync(IResource resource)
+        {
+            var result = await ExecutionConfigurationBuilder.Create(resource)
+                .WithEnvironmentVariablesConfig()
+                .BuildAsync(execution, cancellationToken: timeout.Token);
+            Assert.Null(result.Exception);
+            return result.EnvironmentVariables.ToDictionary();
+        }
+    }
+}

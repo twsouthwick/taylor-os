@@ -1,0 +1,125 @@
+using System.Net;
+using System.Text.Json;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class GraphCalendarProviderTests
+{
+    private const string ClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
+    private static readonly DateTimeOffset Start = new(2026, 3, 9, 0, 0, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData("accepted", "declined", true)]
+    [InlineData("declined", "accepted", false)]
+    [InlineData("notResponded", "declined", true)]
+    public void GraphUsesTheCalendarsResponseNotAnotherAttendees(string own, string other, bool blocksTime)
+    {
+        using var doc = JsonDocument.Parse($$$"""
+            {"id":"event","iCalUId":"meeting","subject":"Meeting","isAllDay":false,"isCancelled":false,"showAs":"busy",
+            "start":{"dateTime":"2026-03-09T10:00:00.0000000","timeZone":"UTC"},
+            "end":{"dateTime":"2026-03-09T11:00:00.0000000","timeZone":"UTC"},
+            "responseStatus":{"response":"{{{own}}}"},"attendees":[{"status":{"response":"{{{other}}}"}}]}
+            """);
+        var entry = GraphCalendarProvider.ParseEvent(doc.RootElement);
+        Assert.Equal(blocksTime, entry.BlocksTime);
+        Assert.Equal(Start.AddHours(10), entry.Start);
+    }
+
+    [Theory]
+    [InlineData("08:00:00", "07:00:00")]
+    [InlineData("00:00:00", "00:00:00")]
+    public async Task ReadsCalendarViewAndPreservesAllDayDatesAcrossAClockChange(string startTime, string endTime)
+    {
+        var paths = new List<string>();
+        using var client = new HttpClient(new StubTransport(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("graph.microsoft.com", request.RequestUri!.Host);
+            Assert.Equal("synthetic-access", request.Headers.Authorization?.Parameter);
+            Assert.Equal("outlook.timezone=\"UTC\"", Assert.Single(request.Headers.GetValues("Prefer")));
+            paths.Add(request.RequestUri.PathAndQuery);
+            return paths.Count switch
+            {
+                1 => """{"value":[{"id":"cal","name":"Personal"}]}""",
+                2 => """{"value":[],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendars/cal/calendarView?$skiptoken=page2"}""",
+                3 => $$"""
+                     {"value":[{"id":"all-day","iCalUId":"uid","subject":"Holiday","isAllDay":true,"isCancelled":false,"showAs":"free",
+                     "start":{"dateTime":"2026-03-08T{{startTime}}","timeZone":"UTC"},"end":{"dateTime":"2026-03-09T{{endTime}}","timeZone":"UTC"},
+                     "originalStartTimeZone":"Pacific Standard Time"}]}
+                     """,
+                _ => throw new InvalidOperationException("Unexpected provider request.")
+            };
+        }));
+        var calendar = Assert.Single(await ReadAsync(client));
+        Assert.Equal("Personal", calendar.Name);
+        Assert.StartsWith("/v1.0/me/calendars?", paths[0]);
+        Assert.StartsWith("/v1.0/me/calendars/cal/calendarView?startDateTime=", paths[1]);
+        Assert.Contains("&endDateTime=", paths[1]);
+        Assert.Equal("/v1.0/me/calendars/cal/calendarView?$skiptoken=page2", paths[2]);
+        var entry = Assert.Single(calendar.Events);
+        Assert.Equal(new DateOnly(2026, 3, 8), entry.AllDayStart);
+        Assert.Equal(new DateOnly(2026, 3, 9), entry.AllDayEnd);
+    }
+
+    [Theory]
+    [InlineData("https://outside.example/v1.0/me/calendars")]
+    [InlineData("https://graph.microsoft.com/v1.0/me/messages")]
+    public async Task RejectsContinuationsOutsideTheCalendarCollection(string nextLink)
+    {
+        var requests = 0;
+        using var client = new HttpClient(new StubTransport(_ =>
+        {
+            requests++;
+            return $$"""{"value":[],"@odata.nextLink":"{{nextLink}}"}""";
+        }));
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => ReadAsync(client));
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task RefreshPassesTheConfiguredGrantAndClockToTheRefresherAndPropagatesFailure()
+    {
+        using var client = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
+        using var cancellation = new CancellationTokenSource();
+        var refresher = Substitute.For<IDelegatedTokenRefresher>();
+        var provider = new GraphCalendarProvider(client, Settings(), refresher, new FakeTimeProvider(Start));
+        var grant = new DelegatedTokens("synthetic-access", "synthetic-refresh", Start, ClientId);
+        var error = new EmailProviderException(EmailProviderFailure.Transient);
+        refresher.RefreshAsync(client, Arg.Is<ConnectedAccountRegistration>(registration => registration.ClientId == ClientId),
+            grant, Start, cancellation.Token).ThrowsAsync(error);
+
+        var failure = await Assert.ThrowsAsync<EmailProviderException>(() =>
+            provider.RefreshGrantAsync(new(Guid.NewGuid(), "synthetic-account"), grant, cancellation.Token));
+
+        Assert.Same(error, failure);
+    }
+
+    private static Task<OutlookCalendar[]> ReadAsync(HttpClient client)
+    {
+        var provider = new GraphCalendarProvider(client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
+            new FakeTimeProvider(Start));
+        return provider.ReadCalendarsAsync(new(Guid.NewGuid(), "synthetic-account"),
+            new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), default);
+    }
+
+    private static ConnectedAccountSettings Settings() => new(key => key switch
+    {
+        "GRAPH_CLIENT_ID" => ClientId,
+        "GRAPH_CLIENT_SECRET" => "synthetic-secret",
+        "GRAPH_TENANT_ID" => "common",
+        "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
+        _ => null
+    });
+
+    private sealed class StubTransport(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(respond(request)) });
+    }
+}

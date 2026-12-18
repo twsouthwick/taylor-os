@@ -1,0 +1,49 @@
+@using TayOs.Models
+@inherits PaneComponent
+
+<section class="tab-section">
+    <div class="list-header">
+        <h2>Active and recent jobs</h2>
+        <span class="pill">@WorkItems.Count(x => !x.IsTerminal) in flight</span>
+    </div>
+
+    <ul class="detail-list">
+        @foreach (var item in WorkItems)
+        {
+            <li @key="item.Id">
+                <div class="detail-card">
+                    <strong>@item.Title</strong>
+                    <span>@item.Source · @item.PercentComplete% complete</span>
+                    <span>@item.Message</span>
+                    @if (item.SuccessfulSteps + item.FailedSteps > 0)
+                    {
+                        <span>@item.SuccessfulSteps succeeded · @item.FailedSteps failed</span>
+                    }
+                    @foreach (var summary in item.Summaries)
+                    {
+                        <span>@summary.Value</span>
+                    }
+                    @foreach (var recommendation in item.Recommendations)
+                    {
+                        <span>@recommendation.Title: @recommendation.Description</span>
+                    }
+                    @if (item.CanCancel)
+                    {
+                        <button @onclick="() => Cancel.InvokeAsync(item)">Cancel</button>
+                    }
+                    @if (item.CanRetry)
+                    {
+                        <button @onclick="() => Retry.InvokeAsync(item)">Retry</button>
+                    }
+                </div>
+                <span>@item.StatusLabel</span>
+            </li>
+        }
+    </ul>
+</section>
+
+@code {
+    private IReadOnlyList<WorkItemProgress> WorkItems => Context.WorkItems;
+    private EventCallback<WorkItemProgress> Cancel => Context.Cancel;
+    private EventCallback<WorkItemProgress> Retry => Context.Retry;
+}

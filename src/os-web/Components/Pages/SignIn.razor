@@ -1,0 +1,20 @@
+@page "/sign-in"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@using TayOs.Services
+@inject OidcSignIn SignInSettings
+
+<PageTitle>Sign in</PageTitle>
+
+<main class="sign-in-card">
+    <h1>Sign in</h1>
+    @if (SignInSettings.Enabled)
+    {
+        <p>Access your agenda, inbox, and jobs in Taylor OS.</p>
+        <a class="button-primary" href="auth/sign-in" data-enhance-nav="false">Continue to sign in</a>
+    }
+    else
+    {
+        <p>Sign-in is unavailable because Taylor OS has no valid OIDC configuration.</p>
+    }
+</main>

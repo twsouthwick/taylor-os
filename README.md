@@ -1,0 +1,215 @@
+# Taylor OS
+
+Taylor OS is a personal dashboard for mail, news subscriptions, and the work you hand off to
+agents. Each person signs in with their own account and sees only their own data.
+
+This guide covers self-hosting the web dashboard with Docker, using
+[Authelia](https://www.authelia.com/) for sign-in and [Caddy](https://caddyserver.com/) for HTTPS.
+To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
+
+> [!NOTE]
+> Taylor OS is early. The dashboard keeps a read-only copy of connected Inboxes; Copilot
+> classification and cleanup are not live yet, and nothing changes your mailbox.
+
+Open **Today** for the next seven days in your device's time zone, mail that needs your attention,
+and active jobs. Refresh Outlook calendars or Outlook and Gmail Inboxes through Jobs. Each account
+shows its last successful refresh, and a failed refresh keeps that snapshot. Calendar checkboxes
+apply per Outlook account and update the agenda immediately. Conflicts and weekday 9 AM–5 PM free
+time use timed events from included calendars. **Mark handled** removes a message from Needs you
+in Taylor OS only. Today doesn't book or change events or write to your mailbox.
+
+Use **Theme** in the header to choose **System** (follows your device), **Paper** (light blue and
+white), **Midnight** (dark navy), or **Sage** (warm white and soft green). Taylor OS remembers the
+choice in your browser.
+
+## What you need
+
+- A Linux server (or any machine) with [Docker Engine and Docker Compose](https://docs.docker.com/engine/install/).
+- `openssl`, `bash` and `git`.
+- Two DNS names that point at the server, under one parent domain. For example,
+  `taylor.example.com` for Taylor OS and `auth.example.com` for sign-in.
+- Ports 80 and 443 reachable from the internet, so Caddy can get certificates from
+  Let's Encrypt.
+
+The stack runs five containers: Caddy (HTTPS), Authelia (sign-in), PostgreSQL (data), Redis (cache)
+and Taylor OS. Only Caddy is exposed.
+
+## Set up
+
+1. Get the deployment files.
+
+   ```bash
+   git clone https://github.com/twsouthwick/taylor-os.git
+   cd taylor-os/deploy
+   ```
+
+2. Generate secrets. This creates `.env` and a `secrets/` folder. Re-running it keeps existing
+   values.
+
+   ```bash
+   ./init-secrets.sh
+   ```
+
+3. Edit `.env` and set your host names:
+
+   ```ini
+   TAYLOR_HOST=taylor.example.com
+   AUTH_HOST=auth.example.com
+   COOKIE_DOMAIN=example.com
+   ```
+
+4. Add yourself as a user. Copy the example file, then replace its name, email and password hash:
+
+   ```bash
+   cp authelia/users_database.example.yml authelia/users_database.yml
+   docker run --rm docker.io/authelia/authelia:4.39.15 \
+     authelia crypto hash generate argon2 --password 'choose-a-strong-password'
+   ```
+
+   Use the value after `Digest:` as `password`. Add one entry per person.
+
+5. Start Taylor OS.
+
+   ```bash
+   docker compose up -d
+   ```
+
+6. Open `https://taylor.example.com` and select **Sign in**.
+
+### Set up two-factor sign-in
+
+Authelia requires a second factor (an authenticator app or security key) for Taylor OS. The first
+time you sign in, Authelia asks you to register one and sends a one-time code to confirm it's you.
+Out of the box, codes are written to a file instead of emailed:
+
+```bash
+docker compose exec authelia cat /config/notification.txt
+```
+
+To email codes instead, configure
+[SMTP in Authelia](https://www.authelia.com/configuration/notifications/smtp/) in
+`authelia/configuration.yml`.
+
+## Everyday use
+
+| Task | Command (from `deploy/`) |
+|---|---|
+| Update to the latest version | `docker compose pull && docker compose up -d` |
+| See logs | `docker compose logs -f taylor-os` |
+| Stop | `docker compose down` |
+| Add a user | Add them to `authelia/users_database.yml`, then `docker compose restart authelia` |
+| Remove a user | Delete their entry or set `disabled: true`, then run `docker compose restart authelia taylor-os` |
+
+Restarting Taylor OS revokes its locally stored sign-in sessions, which signs out **everyone**.
+
+Taylor OS applies database updates automatically when it starts. To pin a version, set
+`TAYLOR_OS_IMAGE` in `.env`, for example `ghcr.io/twsouthwick/taylor-os:1.2.0`.
+
+The dashboard tabs are **Overview**, **Mail**, **News**, **Workstreams**, and **Accounts**. In
+**News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. You can
+rename, group, pause, or remove subscriptions. Active feeds refresh in the background every 15
+minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Workstreams** shows
+progress and lets you cancel. The News digest shows saved feed excerpts and reports source errors
+separately, without clearing saved entries when a source fails.
+
+Choose **Add private feed** for a feed that needs HTTPS Basic or Bearer credentials. For subscriber
+articles, choose **Add article credentials** on the subscription and enter the publisher's exact
+HTTPS origin. Feed and article access are separate. If access expires, use **Reconnect**; **Revoke**
+deletes the saved credential and stops fetching with it. News uses labeled excerpts when full
+articles are unavailable. Authenticated article text is excluded from remote AI summaries by
+default, and content from private feeds stays local.
+
+### Back up
+
+Back up these together:
+
+- `deploy/.env` and `deploy/secrets/`. Keep them private.
+- `deploy/authelia/` (users, two-factor registrations and sign-in history).
+- The PostgreSQL database:
+  `docker compose exec postgres pg_dump -U taylor taylordb > taylordb.sql`
+
+`secrets/dataprotection.pfx` encrypts Taylor OS's sign-in and stored keys. If you lose it, everyone
+is signed out and previously protected data can't be read.
+
+Redis needs no backup. It holds only cached copies that Taylor OS fetches again when they're gone.
+
+### Cache (Redis)
+
+Taylor OS keeps short-lived copies of content it can fetch again (such as calendar agendas and email
+bodies) in Redis, so it doesn't refetch them on every view. Jobs, sync state, classifications,
+embeddings, pending mailbox operations, tokens and keys always stay in PostgreSQL. Credentials,
+cookies and authorization headers are never cached.
+
+- **Provisioning.** The compose file runs a dedicated `redis` container on the internal Docker
+  network, with no published port, no persistence (`--save ""`, `--appendonly no`) and no data volume.
+  Don't share it with other applications. Taylor OS works without it: if Redis is down or drops an
+  entry, Taylor OS fetches from the source again and logs a warning (then skips Redis for 30 seconds).
+- **Access control.** `init-secrets.sh` generates `REDIS_PASSWORD` in `.env` and
+  `secrets/redis-users.acl`. The default user is disabled. Taylor OS signs in as `tayos`, which can
+  only use keys under `tayos:*` and can't run admin or dangerous commands (`FLUSHALL`, `FLUSHDB`,
+  `CONFIG`, `KEYS` and others). Don't rely on Redis database numbers for separation.
+- **Sizing and memory limit.** `REDIS_MAXMEMORY` (default `256mb`) caps the cache, and
+  `REDIS_MEM_LIMIT` (default `384m`) caps the container with headroom for Redis itself. 256 MB holds
+  thousands of email bodies and agendas, which is plenty for a household. Raise both together, and
+  keep `REDIS_MEM_LIMIT` at least 1.5 times `REDIS_MAXMEMORY`.
+- **Eviction.** `allkeys-lru`: when the cache is full, Redis drops the least recently used entries.
+  Every entry also has a time to live (at most 15 minutes for email bodies, an hour for agendas and
+  six hours for public web pages).
+- **Encryption.** Private content is encrypted with Taylor OS's Data Protection keys before it reaches
+  Redis, so a Redis dump alone is unreadable. Someone with both the key ring and
+  `secrets/dataprotection.pfx`, or control of the running app, can still read it. If Redis runs on
+  another machine or network, enable TLS (`ssl=true` in the connection string) and keep the ACL user.
+
+## Configuration
+
+The compose file sets these for you. Change them only if you run Taylor OS differently.
+
+| Setting | What it does |
+|---|---|
+| `ConnectionStrings__taylordb` | PostgreSQL connection string. |
+| `ConnectionStrings__cache` | Optional Redis connection string for the [cache](#cache-redis). Without it, Taylor OS caches in memory only. |
+| `TAYOS_OIDC_AUTHORITY` | Sign-in provider URL. Must use `https`. |
+| `TAYOS_OIDC_ISSUER` | Issuer the provider puts in its tokens. Usually the same as the authority. |
+| `TAYOS_OIDC_CLIENT_ID`, `TAYOS_OIDC_CLIENT_SECRET` | Taylor OS's client registration with the provider. |
+| `DataProtection__CertificatePath`, `DataProtection__CertificatePassword` | Certificate (PFX with an RSA key) that encrypts stored keys. Required. |
+| `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | Trusts the `X-Forwarded-Proto` header from the reverse proxy. Only enable it when Taylor OS can't be reached except through the proxy. |
+| `AllowedHosts` | Host names Taylor OS answers to. |
+
+Opening a protected page while signed out starts sign-in with your configured provider
+automatically. If no provider is configured, Taylor OS shows a sign-in unavailable message.
+
+Users are identified by the provider's issuer and subject, not their email address. Changing a
+user's email keeps their data. Changing `AUTH_HOST` (the issuer) or resetting Authelia's database in
+`authelia/db.sqlite3` gives everyone a new identity with empty data.
+
+### Use your own reverse proxy or sign-in provider
+
+Taylor OS works with any OpenID Connect provider that supports the authorization code flow with
+PKCE. Register a confidential client with:
+
+- Redirect URI `https://<taylor host>/signin-oidc`
+- Scopes `openid`, `email` and `profile`
+- Client authentication `client_secret_post`
+- The `email` claim included in the ID token
+
+Then set the `TAYOS_OIDC_*` values above. Taylor OS listens on HTTP port 8080 inside the container;
+your proxy must terminate HTTPS, pass the original `Host` header, set `X-Forwarded-Proto`, and
+support WebSockets. Taylor OS must be able to reach the provider's HTTPS URL and trust its
+certificate.
+
+## Troubleshooting
+
+- **"Sign-in is unavailable because Taylor OS has no valid OIDC configuration."** One of the
+  `TAYOS_OIDC_*` values is missing or isn't an `https` URL. Check `docker compose logs taylor-os`.
+- **"Taylor OS could not verify this sign-in."** The issuer or client doesn't match. Make sure
+  `AUTH_HOST` hasn't changed since you ran `init-secrets.sh`, and that the Authelia logs show no
+  client errors.
+- **Authelia won't start.** Run `docker compose logs authelia`. A missing
+  `authelia/users_database.yml` is the most common cause.
+- **Taylor OS exits at startup about `DataProtection:CertificatePath`.** The certificate isn't
+  mounted or the password in `.env` doesn't match. Re-run `./init-secrets.sh`.
+
+## Copilot CLI extension
+
+This repository also contains a Copilot CLI extension with mail, calendar and cleanup tools. It runs
+separately from the dashboard. See [.github/extensions/taylor-os/README.md](.github/extensions/taylor-os/README.md).

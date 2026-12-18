@@ -1,0 +1,46 @@
+server:
+  address: 'tcp://0.0.0.0:9091/'
+authentication_backend:
+  password_reset:
+    disable: true
+  file:
+    path: '/config/users.yml'
+access_control:
+  default_policy: 'one_factor'
+session:
+  secret: '{{ secret "/config/session-secret" }}'
+  cookies:
+    - domain: '127.0.0.1'
+      authelia_url: '{{ mustEnv "LOCAL_ISSUER" }}'
+storage:
+  encryption_key: '{{ secret "/config/storage-key" }}'
+  local:
+    path: '/tmp/taylor-os-authelia.sqlite3'
+notifier:
+  filesystem:
+    filename: '/tmp/taylor-os-notifications.txt'
+identity_providers:
+  oidc:
+    hmac_secret: '{{ secret "/config/oidc-hmac-secret" }}'
+    jwks:
+      - key: {{ secret "/config/signing-key.pem" | mindent 10 "|" | msquote }}
+    claims_policies:
+      local:
+        id_token: ['email']
+    clients:
+      - client_id: 'taylor-os-local'
+        client_secret: '{{ secret "/config/client-digest" }}'
+        authorization_policy: 'one_factor'
+        claims_policy: 'local'
+        consent_mode: 'implicit'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        redirect_uris:
+          - '{{ mustEnv "LOCAL_CALLBACK" }}'
+          {{ if env "LOCAL_WRONG_ISSUER_CALLBACK" }}
+          - '{{ mustEnv "LOCAL_WRONG_ISSUER_CALLBACK" }}'
+          {{ end }}
+        scopes: ['openid', 'email', 'profile']
+        grant_types: ['authorization_code']
+        response_types: ['code']
+        token_endpoint_auth_method: 'client_secret_post'

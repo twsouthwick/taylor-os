@@ -1,0 +1,47 @@
+using TayOs.Services;
+
+namespace TayOs.Data;
+
+/// <summary>
+/// Local, owner-scoped copy of one Inbox message. Provider text is untrusted data. Classification
+/// and <see cref="HandledAtUtc"/> are Taylor OS state only and are never written to the provider.
+/// </summary>
+internal sealed class InboxMessageRecord
+{
+    public Guid OwnerId { get; set; }
+    public string MailboxAlias { get; set; } = null!;
+    public string ProviderMessageId { get; set; } = null!;
+    public string Sender { get; set; } = "";
+    public string Subject { get; set; } = "";
+    public string? Preview { get; set; }
+    public DateTimeOffset ReceivedAtUtc { get; set; }
+    public bool IsRead { get; set; }
+    public DateTimeOffset FirstSeenAtUtc { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+    public DateTimeOffset? HandledAtUtc { get; set; }
+
+    /// <summary>The provider's thread id (Graph conversationId, Gmail threadId); null until a sync supplies one.</summary>
+    public string? ConversationId { get; set; }
+
+    /// <summary>Changes whenever the classified content changes, so stale classifications are not saved.</summary>
+    public int ContentVersion { get; set; }
+    public MailCategory? Attention { get; set; }
+    public MailSuggestion? Suggestion { get; set; }
+    public string? ClassificationRationale { get; set; }
+    public DateTimeOffset? ClassifiedAtUtc { get; set; }
+}
+
+internal enum InboxSyncStatus { NeverSynced, Succeeded, Failed, Reconnect, Cancelled }
+
+/// <summary>Per-mailbox sync cursor and freshness. A failed refresh never clears the last good snapshot.</summary>
+internal sealed class InboxSyncState
+{
+    public Guid OwnerId { get; set; }
+    public string MailboxAlias { get; set; } = null!;
+    public string? Cursor { get; set; }
+    public InboxSyncStatus Status { get; set; }
+    public DateTimeOffset? LastAttemptAtUtc { get; set; }
+    public DateTimeOffset? LastSuccessAtUtc { get; set; }
+    public string? LastError { get; set; }
+    public int CursorResets { get; set; }
+}

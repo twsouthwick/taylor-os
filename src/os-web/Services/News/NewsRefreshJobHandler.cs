@@ -1,0 +1,217 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text.Json;
+using TayOs.Data;
+
+namespace TayOs.Services.News;
+
+internal sealed class NewsRefreshJobHandler(
+    INewsRefreshStore store,
+    PublicHttpFetcher fetcher,
+    IArticleReader articleReader,
+    ILogger<NewsRefreshJobHandler> logger,
+    INewsFetchCredentials credentials,
+    NewsFetchCancellation cancellation) : IJobHandler<NewsRefreshPayload>
+{
+    internal const int RetainedArticlesPerOwner = NewsRefreshStore.RetainedArticlesPerOwner;
+
+    public async Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobExecution execution, CancellationToken ct)
+    {
+        var result = new JobResult([], [], 0, 0);
+        var changed = 0;
+        var retry = false;
+        try
+        {
+            for (var index = 0; index < payload.SubscriptionIds.Length; index++)
+            {
+                var outcome = await RefreshAsync(payload.SubscriptionIds[index], execution, ct);
+                if (outcome is not null)
+                {
+                    if (outcome.Error is null)
+                    {
+                        changed += outcome.Changed;
+                        result = result with { SuccessfulSteps = result.SuccessfulSteps + 1 };
+                    }
+                    else
+                    {
+                        retry |= outcome.ErrorIsTransient;
+                        result = result with { FailedSteps = result.FailedSteps + 1 };
+                    }
+                }
+
+                await execution.ReportAsync(execution.Checkpoint + 1,
+                    Math.Max(execution.Progress, (int)((index + 1L) * 90 / payload.SubscriptionIds.Length)),
+                    $"Checked {index + 1} of {payload.SubscriptionIds.Length} feeds; {result.FailedSteps} failed.", result, ct);
+            }
+        }
+        catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("News job {JobId} hit a temporary database failure: {ExceptionType}.", execution.Id, ex.GetType().Name);
+            throw new TransientJobException("Could not save refreshed news.", "database_unavailable");
+        }
+
+        if (retry)
+        {
+            throw new TransientJobException("Some news sources were temporarily unavailable. See News for source errors.", "news_unavailable");
+        }
+
+        var message = (result.FailedSteps, result.SuccessfulSteps, changed) switch
+        {
+            (1, _, _) => "One news source failed. See News for details.",
+            (> 1, _, _) => $"{result.FailedSteps} news sources failed. See News for details.",
+            (_, 0, _) => "No active feeds to refresh.",
+            (_, _, 0) => "No new or updated news.",
+            (_, _, 1) => "1 new or updated news entry.",
+            _ => $"{changed} new or updated news entries."
+        };
+        return new JobOutcome(result, message);
+    }
+
+    private async Task<NewsRefreshOutcome?> RefreshAsync(Guid id, JobExecution execution, CancellationToken ct)
+    {
+        using var active = cancellation.Track(execution.OwnerId, id, ct);
+        try
+        {
+            return await RefreshCoreAsync(id, execution, active.Source.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && active.Source.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private async Task<NewsRefreshOutcome?> RefreshCoreAsync(Guid id, JobExecution execution, CancellationToken ct)
+    {
+        var previous = await store.ReadAsync(execution.OwnerId, id, ct);
+        if (previous is null || previous.FeedSignInRequired)
+        {
+            return null;
+        }
+
+        // A crash between saving the feed and reporting progress must not repeat a committed success.
+        if (previous.LastRefreshExecutionId == execution.ExecutionId
+            && (previous.RefreshError is null || (!previous.RefreshErrorIsTransient && previous.LastRefreshJobId == execution.Id)))
+        {
+            return new NewsRefreshOutcome(previous.LastRefreshChangedEntries, previous.RefreshError, previous.RefreshErrorIsTransient);
+        }
+
+        FeedResponse? response = null;
+        string? documentHash = null;
+        IReadOnlyCollection<FeedItem>? items = null;
+        FeedInputException? error = null;
+        var feedSignInRequired = false;
+        var feedOrigin = previous.FeedAccess?.Origin;
+        try
+        {
+            var validators = previous.ValidatorUrl is { } url && previous.DocumentHash is not null
+                ? new FeedValidators(url, previous.ETag, previous.LastModified) : null;
+            NewsRequestCredential? credential = null;
+            if (feedOrigin is not null)
+            {
+                var input = await credentials.ReadForFetchAsync(execution.OwnerId, id, previous.CredentialRevision,
+                    NewsCredentialUse.Feed, feedOrigin, ct);
+                if (input is null)
+                {
+                    throw new FeedInputException(NewsCredentialStore.SignInReason, status: 401);
+                }
+                credential = RequestCredential(execution.OwnerId, id, previous.CredentialRevision, NewsCredentialUse.Feed, feedOrigin, input);
+            }
+            response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(previous.FeedUrl), ct, validators, credential);
+            if (!response.NotModified)
+            {
+                if (await ArticleReader.IsFeedLoginAsync(response, ct))
+                {
+                    throw new FeedInputException(NewsCredentialStore.SignInReason, status: 401);
+                }
+                if (response.Partial)
+                {
+                    throw new FeedInputException("The feed response was incomplete.");
+                }
+                documentHash = HashDocument(response);
+                if (documentHash != previous.DocumentHash)
+                {
+                    items = FeedXml.ReadItems(response.Body, response.FinalUrl, response.Charset, credential);
+                }
+            }
+        }
+        catch (FeedInputException ex) when (ex.Status is 401 or 403)
+        {
+            feedSignInRequired = true;
+            error = new FeedInputException(NewsCredentialStore.SignInReason);
+        }
+        catch (FeedInputException ex)
+        {
+            error = ex;
+        }
+
+        var (articles, expiredOrigin) = error is null
+            ? await ReadArticlesAsync(execution.OwnerId, id, items, previous, ct) : (null, null);
+        var access = previous.CredentialRevision != Guid.Empty || feedSignInRequired
+            ? new NewsRefreshAccess(previous.CredentialRevision, feedSignInRequired, feedOrigin, expiredOrigin) : null;
+        return await store.SaveAsync(execution.Lease, execution.ExecutionId, id, response?.Validators,
+            documentHash, items, articles, error?.Message, error?.IsTransient ?? false, ct, access);
+    }
+
+    private async Task<(IReadOnlyDictionary<string, SourceArticle> Articles, string? ExpiredOrigin)> ReadArticlesAsync(Guid owner,
+        Guid subscription, IReadOnlyCollection<FeedItem>? items, NewsRefreshState state, CancellationToken ct)
+    {
+        var candidates = await store.ReadCandidatesAsync(owner, subscription, items, ct);
+        if (state.ArticleAccess is { } access)
+        {
+            var results = new Dictionary<string, SourceArticle>();
+            var blocked = access.Status != NewsCredentialStatus.Connected;
+            string? expired = null;
+            foreach (var candidate in candidates)
+            {
+                if (!Uri.TryCreate(candidate.Url, UriKind.Absolute, out var uri)
+                    || uri.GetLeftPart(UriPartial.Authority) != access.Origin)
+                {
+                    results[candidate.Key] = await articleReader.ReadAsync(candidate.Url, candidate.Excerpt, ct);
+                    continue;
+                }
+
+                NewsCredentialInput? input = null;
+                if (!blocked)
+                {
+                    input = await credentials.ReadForFetchAsync(owner, subscription, state.CredentialRevision,
+                        NewsCredentialUse.Article, access.Origin, ct);
+                }
+                var article = input is null
+                    ? new SourceArticle(ArticleAvailability.SignInRequired,
+                        access.Status == NewsCredentialStatus.Revoked ? NewsCredentialStore.RevokedReason : NewsCredentialStore.SignInReason, null)
+                    : await articleReader.ReadAsync(candidate.Url, candidate.Excerpt,
+                        RequestCredential(owner, subscription, state.CredentialRevision, NewsCredentialUse.Article, access.Origin, input), ct);
+                if (!blocked && article.Availability == ArticleAvailability.SignInRequired)
+                {
+                    blocked = true;
+                    expired = access.Origin;
+                }
+                results[candidate.Key] = article with { CredentialOrigin = access.Origin };
+            }
+            return (results, expired);
+        }
+
+        var articles = new ConcurrentDictionary<string, SourceArticle>();
+        await Parallel.ForEachAsync(candidates, new ParallelOptions
+        {
+            MaxDegreeOfParallelism = PublicHttpFetcher.MaxConcurrent,
+            CancellationToken = ct
+        }, async (candidate, token) =>
+        {
+            articles[candidate.Key] = await articleReader.ReadAsync(candidate.Url, candidate.Excerpt, token);
+        });
+        return (articles, null);
+    }
+
+    private NewsRequestCredential RequestCredential(Guid owner, Guid subscription, Guid revision, NewsCredentialUse use,
+        string origin, NewsCredentialInput input) => new(origin, input,
+        ct => credentials.IsCurrentAsync(owner, subscription, revision, use, origin, ct));
+
+    private static string HashDocument(FeedResponse response)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { response.FinalUrl, response.Charset }));
+        hash.AppendData(response.Body);
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+}

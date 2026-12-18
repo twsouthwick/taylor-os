@@ -1,0 +1,144 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class SyncCalendarJobHandlerTests
+{
+    [Fact]
+    public async Task RefreshesAnExpiringGrantAndSavesTheSnapshotForTheSameOwnerAndLease()
+    {
+        var test = new Harness();
+        test.Time.Advance(TimeSpan.FromMinutes(1));
+        var calendars = new[] { new OutlookCalendar("sample", "Synthetic calendar", []) };
+        test.Provider.RefreshGrantAsync(test.Mailbox, test.Grant.Tokens, default).Returns(test.Refreshed);
+        test.Provider.ReadCalendarsAsync(test.Mailbox, test.Refreshed, test.From, test.Until, default).Returns(calendars);
+
+        var outcome = await test.RunAsync();
+
+        Assert.Equal(1, outcome.Result.SuccessfulSteps);
+        Received.InOrder(() =>
+        {
+            _ = test.Accounts.GetGrantAsync(test.Job.OwnerId, test.Grant.ConnectionId, default);
+            _ = test.Provider.RefreshGrantAsync(test.Mailbox, test.Grant.Tokens, default);
+            _ = test.Store.SaveRefreshedGrantAsync(test.Execution.Lease, test.Grant, test.Refreshed, default);
+            _ = test.Provider.ReadCalendarsAsync(test.Mailbox, test.Refreshed, test.From, test.Until, default);
+            _ = test.Store.SaveSnapshotAsync(test.Execution.Lease, test.Grant, new(test.From, test.Until, calendars), default);
+        });
+    }
+
+    [Fact]
+    public async Task AGrantOrConnectionThatDoesNotBelongToTheOwnerNeverReachesOutlook()
+    {
+        var test = new Harness();
+        var other = new JobExecution(test.Job with { OwnerId = Guid.NewGuid() }, test.Queue);
+        test.Accounts.GetGrantAsync(other.OwnerId, test.Grant.ConnectionId, default).Returns((MailboxGrant?)null);
+
+        var reconnect = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync(other));
+
+        Assert.Equal("calendar_reconnect", reconnect.ErrorCode);
+        Assert.Empty(test.Provider.ReceivedCalls());
+        Assert.Empty(test.Store.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task ARejectedValidGrantRefreshesOnceThenRequiresReconnectWithoutOverwritingEvents()
+    {
+        var test = new Harness();
+        test.Provider.RefreshGrantAsync(test.Mailbox, test.Grant.Tokens, default).Returns(test.Refreshed);
+        test.Provider.ReadCalendarsAsync(test.Mailbox, Arg.Any<DelegatedTokens>(), test.From, test.Until, default)
+            .ThrowsAsync(new EmailProviderException(EmailProviderFailure.ReconnectRequired));
+
+        var error = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync());
+
+        Assert.Equal("calendar_reconnect", error.ErrorCode);
+        await test.Provider.Received(1).RefreshGrantAsync(test.Mailbox, test.Grant.Tokens, default);
+        await test.Provider.Received(1).ReadCalendarsAsync(test.Mailbox, test.Refreshed, test.From, test.Until, default);
+        await test.Store.DidNotReceiveWithAnyArgs().SaveSnapshotAsync(default, default!, default!, default);
+    }
+
+    [Theory]
+    [InlineData(nameof(EmailProviderFailure.Throttled), "calendar_throttled")]
+    [InlineData(nameof(EmailProviderFailure.Transient), "calendar_unavailable")]
+    public async Task TemporaryProviderFailuresRetryWithoutOverwritingEvents(string failure, string code)
+    {
+        var test = new Harness();
+        test.Provider.ReadCalendarsAsync(test.Mailbox, test.Grant.Tokens, test.From, test.Until, default)
+            .ThrowsAsync(new EmailProviderException(Enum.Parse<EmailProviderFailure>(failure)));
+
+        var error = await Assert.ThrowsAsync<TransientJobException>(() => test.RunAsync());
+
+        Assert.Equal(code, error.ErrorCode);
+        Assert.Empty(test.Store.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task AGrantChangedDuringRefreshRetriesBeforeReadingOrSavingEvents()
+    {
+        var test = new Harness();
+        test.Time.Advance(TimeSpan.FromMinutes(1));
+        test.Provider.RefreshGrantAsync(test.Mailbox, test.Grant.Tokens, default).Returns(test.Refreshed);
+        test.Store.SaveRefreshedGrantAsync(test.Execution.Lease, test.Grant, test.Refreshed, default)
+            .Returns(CalendarWriteResult.GrantChanged);
+
+        var error = await Assert.ThrowsAsync<TransientJobException>(() => test.RunAsync());
+
+        Assert.Equal("calendar_grant_changed", error.ErrorCode);
+        await test.Provider.DidNotReceiveWithAnyArgs().ReadCalendarsAsync(default!, default!, default, default, default);
+        await test.Store.DidNotReceiveWithAnyArgs().SaveSnapshotAsync(default, default!, default!, default);
+    }
+
+    [Fact]
+    public async Task AReplacedConnectionRequiresANewJobAndALostLeaseStopsTheAttempt()
+    {
+        var test = new Harness();
+        test.Store.SaveSnapshotAsync(test.Execution.Lease, test.Grant, Arg.Any<CalendarSnapshot>(), default)
+            .Returns(CalendarWriteResult.ConnectionChanged, CalendarWriteResult.LeaseLost);
+        test.Provider.ReadCalendarsAsync(test.Mailbox, test.Grant.Tokens, test.From, test.Until, default)
+            .Returns(Array.Empty<OutlookCalendar>());
+
+        var replaced = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync());
+        Assert.Equal("calendar_connection_changed", replaced.ErrorCode);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => test.RunAsync());
+    }
+
+    private sealed class Harness
+    {
+        private readonly SyncCalendarJobHandler _handler;
+        public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
+        public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
+        public ICalendarSyncStore Store { get; } = Substitute.For<ICalendarSyncStore>();
+        public IConnectedAccountStore Accounts { get; } = Substitute.For<IConnectedAccountStore>();
+        public IOutlookCalendarProvider Provider { get; } = Substitute.For<IOutlookCalendarProvider>();
+        public JobSnapshot Job { get; } = new() { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.SyncCalendar,
+            LeaseToken = Guid.NewGuid(), ConnectionAlias = "synthetic-outlook" };
+        public JobExecution Execution { get; }
+        public MailboxGrant Grant { get; }
+        public DelegatedTokens Refreshed { get; }
+        public DateTimeOffset From { get; } = new(2026, 12, 15, 0, 0, 0, TimeSpan.Zero);
+        public DateTimeOffset Until { get; } = new(2026, 12, 26, 0, 0, 0, TimeSpan.Zero);
+        public EmailMailbox Mailbox => new(Job.OwnerId, Grant.ProviderAccountId);
+
+        public Harness()
+        {
+            Execution = new(Job, Queue);
+            var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddMinutes(2), "synthetic-client");
+            Grant = new(Job.ConnectionAlias!, ConnectedAccountSettings.Graph, "sample-outlook", Guid.NewGuid(), tokens, []);
+            Refreshed = tokens with { AccessToken = "synthetic-renewed", ExpiresAtUtc = Time.GetUtcNow().AddHours(1) };
+            Accounts.GetGrantAsync(Job.OwnerId, Grant.ConnectionId, default).Returns(Grant);
+            Store.SaveSnapshotAsync(Execution.Lease, Grant, Arg.Any<CalendarSnapshot>(), default).Returns(CalendarWriteResult.Saved);
+            Store.SaveRefreshedGrantAsync(Execution.Lease, Grant, Refreshed, default).Returns(CalendarWriteResult.Saved);
+            _handler = new(Store, Accounts, Provider, Time, NullLogger<SyncCalendarJobHandler>.Instance);
+        }
+
+        public Task<JobOutcome> RunAsync(JobExecution? execution = null) =>
+            _handler.RunAsync(new("Today", "Refresh calendar", null), execution ?? Execution, default);
+    }
+}

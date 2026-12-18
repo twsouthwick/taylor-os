@@ -1,0 +1,150 @@
+using System.Security.Claims;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Today;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Collection(AppHostCollection.Name)]
+public sealed class CalendarSyncTests(PostgresFixture postgres)
+{
+    [PostgresFact]
+    public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var contexts = new OwnerScopedDbContextFactory(factory);
+        var signals = new JobSignals();
+        var fake = new FakeEmailProvider();
+        var clock = new TestClock();
+        var protection = new EphemeralDataProtectionProvider();
+        var cache = new ProtectedCache(protection);
+        var connections = new ConnectedAccountStore(contexts, protection, clock, signals);
+        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) }), signals, cache);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(contexts);
+        services.AddSingleton<IConnectedAccountStore>(connections);
+        services.AddSingleton<IDataProtectionProvider>(protection);
+        services.AddSingleton<TimeProvider>(clock);
+        SyncCalendarJobHandler.Register(services);
+        services.AddSingleton<IOutlookCalendarProvider>(fake);
+        await using var provider = services.BuildServiceProvider();
+        var orchestrator = new PostgresAgentOrchestrator(queue, provider.GetServices<JobHandlerRegistration>());
+        var store = provider.GetRequiredService<CalendarStore>();
+        var owner = await CreateOwnerAsync();
+        var other = await CreateOwnerAsync();
+        var graphAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "outlook");
+        var secondAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "second-outlook");
+        var otherAlias = await ConnectAsync(other, ConnectedAccountSettings.Graph, "outlook");
+        var gmailAlias = await ConnectAsync(owner, ConnectedAccountSettings.Google, "gmail");
+        var mailbox = fake.Seed(owner, "outlook", "Synthetic Outlook");
+        var secondMailbox = fake.Seed(owner, "second-outlook", "Second Outlook");
+        var otherMailbox = fake.Seed(other, "outlook", "Other Outlook");
+        var now = clock.GetUtcNow();
+        var first = new CalendarEvent("first", null, "First", now.AddHours(1), now.AddHours(2), null, null, "busy", "accepted", false);
+        fake.SeedCalendars(mailbox, new OutlookCalendar("same-calendar-id", "Personal", [first]));
+        fake.SeedCalendars(secondMailbox, new OutlookCalendar("same-calendar-id", "Work", [first with { Title = "Second account" }]));
+        fake.SeedCalendars(otherMailbox, new OutlookCalendar("same-calendar-id", "Other personal", [first with { Title = "Other owner" }]));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
+        await QueueAsync(owner, graphAlias);
+        await RunNextAsync();
+        await QueueAsync(owner, secondAlias);
+        await RunNextAsync();
+        await QueueAsync(other, otherAlias);
+        await RunNextAsync();
+
+        var saved = await ReadCalendarAccountAsync(graphAlias);
+        Assert.Equal(now, saved.SyncedAt);
+        Assert.Equal(first, Assert.Single(Assert.Single(saved.Included!.Calendars).Events));
+        Assert.False(await store.SetIncludedAsync(other, graphAlias, "same-calendar-id", false, default));
+        await using (var ui = new BunitContext())
+        {
+            ui.Services.AddSingleton(store);
+            ui.Services.AddPaneInputs();
+            ui.Services.AddSingleton(new InboxStore(contexts, clock, cache));
+            ui.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
+            ui.Services.AddSingleton<TimeProvider>(clock);
+            ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
+            ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+            ui.JSInterop.SetupModule("./_content/TayOs.Panes.Today/today.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
+            var tab = ui.Render<TodayTab>(parameters =>
+                parameters.Add(component => component.Context, new PaneViewContext([], null, default, default)));
+            tab.WaitForAssertion(() => Assert.Contains("Time zone: America/Los_Angeles", tab.Markup));
+            Assert.Contains("First", tab.Markup);
+            Assert.Contains("Second account", tab.Markup);
+            Assert.DoesNotContain("Other owner", tab.Markup);
+            var personal = Assert.Single(tab.FindAll("label.calendar-inclusion"),
+                label => label.TextContent.Contains("Include Personal", StringComparison.Ordinal));
+            await personal.QuerySelector("input")!.ChangeAsync(new ChangeEventArgs { Value = false });
+            Assert.DoesNotContain("First", tab.Markup);
+            Assert.Contains("Second account", tab.Markup);
+        }
+        Assert.Empty((await ReadCalendarAccountAsync(graphAlias)).Included!.Calendars);
+        Assert.Single((await ReadCalendarAccountAsync(secondAlias)).Included!.Calendars);
+        Assert.Single(Assert.Single(await store.ReadAsync(other, default)).Included!.Calendars);
+
+        clock.Now = now.AddHours(1);
+        fake.SetCalendarFailure(mailbox, EmailProviderFailure.Transient);
+        await QueueAsync(owner, graphAlias);
+        var failure = await Assert.ThrowsAsync<TransientJobException>(RunNextAsync);
+        Assert.Equal("calendar_unavailable", failure.ErrorCode);
+        var stillSaved = await ReadCalendarAccountAsync(graphAlias);
+        Assert.Equal(now, stillSaved.SyncedAt);
+        Assert.Equal(first, Assert.Single(Assert.Single(stillSaved.Snapshot!.Calendars).Events));
+        Assert.Empty(stillSaved.Included!.Calendars);
+        Assert.Equal("Other owner", Assert.Single(Assert.Single(Assert.Single(await store.ReadAsync(other, default))
+            .Snapshot!.Calendars).Events).Title);
+
+        async Task<CalendarAccount> ReadCalendarAccountAsync(string alias) =>
+            Assert.Single(await store.ReadAsync(owner, default), account => account.Id == alias);
+
+        async Task<Guid> CreateOwnerAsync()
+        {
+            var id = Guid.NewGuid();
+            await using var db = contexts.CreateDbContext(id);
+            db.Owners.Add(new OwnerRecord { Id = id });
+            await db.SaveChangesAsync();
+            return id;
+        }
+
+        async Task<string> ConnectAsync(Guid id, string providerName, string subject)
+        {
+            Assert.Equal("connected", await connections.SaveAsync(id, providerName, null, new(subject, subject),
+                new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
+            return Assert.Single(await connections.ListAsync(id, default),
+                a => a.Provider == providerName && a.DisplayName == subject).Id;
+        }
+
+        Task<WorkItemProgress> QueueAsync(Guid id, string alias) => orchestrator.QueueAsync(id,
+            new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: JobKind.SyncCalendar, ConnectionAlias: alias));
+
+        async Task RunNextAsync()
+        {
+            var job = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+            await using var scope = provider.CreateAsyncScope();
+            var handler = Assert.Single(scope.ServiceProvider.GetServices<JobHandlerRegistration>());
+            var outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new JobExecution(job, queue), default);
+            Assert.True(await queue.FinishAsync(job, WorkItemStatus.Completed, outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
+        }
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 3, 9, 9, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}

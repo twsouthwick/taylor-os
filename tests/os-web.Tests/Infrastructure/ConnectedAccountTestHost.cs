@@ -1,0 +1,245 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components.Server;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Net.Http.Headers;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Tests.Infrastructure;
+
+internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAccountSettings settings, bool inMemory) : IAsyncDisposable
+{
+    private const string Origin = "https://accounts.example.test";
+
+    public ConnectedAccountRegistration Registration { get; } = Assert.Single(settings.Enabled);
+    public ConnectedAccountSettings Settings => settings;
+    public OwnerSessions Sessions => app.Services.GetRequiredService<OwnerSessions>();
+    public FakeEmailProvider Provider => (FakeEmailProvider)app.Services.GetRequiredKeyedService<IEmailProvider>(Registration.Provider);
+
+    public static async Task<ConnectedAccountTestHost> StartAsync(IConnectedAccountStore store, TimeProvider time,
+        string provider = "google", bool inMemory = true)
+    {
+        var variables = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = Origin
+        };
+        if (provider == "graph")
+        {
+            variables["GRAPH_CLIENT_ID"] = "5fbae74a-af4a-4a65-a481-941aaf461bf8";
+            variables["GRAPH_TENANT_ID"] = "common";
+            variables["GRAPH_CLIENT_SECRET"] = "synthetic";
+        }
+        else
+        {
+            variables["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com";
+            variables["GOOGLE_CLIENT_SECRET"] = "synthetic";
+        }
+
+        var settings = new ConnectedAccountSettings(variables.GetValueOrDefault);
+        var registration = Assert.Single(settings.Enabled);
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        if (inMemory)
+        {
+            builder.WebHost.UseTestServer();
+        }
+        else
+        {
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+        }
+
+        builder.Services.AddOptions<CircuitOptions>();
+        builder.Services.AddSingleton(time);
+        builder.Services.AddSingleton<OwnerSessions>();
+        builder.Services.AddSingleton(store);
+        builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
+        builder.Services.AddKeyedSingleton<IEmailProvider, FakeEmailProvider>(registration.Provider);
+        builder.Services.AddAuthentication(OidcSignIn.CookieScheme).AddCookie();
+        builder.Services.AddOptions<CookieAuthenticationOptions>(OidcSignIn.CookieScheme)
+            .Configure<OwnerSessions>((options, sessions) =>
+            {
+                options.SessionStore = sessions;
+                options.TimeProvider = time;
+            });
+        builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
+            policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
+        builder.Services.AddAntiforgery();
+        ConnectedAccountOAuth.AddConnectedAccounts(builder.Services, settings);
+        builder.Services.RemoveAll<ConnectedAccountStore>();
+        builder.Services.Configure<OAuthOptions>(registration.Scheme, options => options.TimeProvider = time);
+
+        var app = builder.Build();
+        try
+        {
+            if (!inMemory)
+            {
+                // Use the canonical HTTPS origin at the middleware boundary without any external DNS or certificate.
+                app.Use((HttpContext context, RequestDelegate next) =>
+                {
+                    context.Request.Scheme = "https";
+                    return next(context);
+                });
+            }
+
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.UseAntiforgery();
+            ConnectedAccountOAuth.MapConnectedAccounts(app);
+            app.MapGet("/test/sign-in/{owner:guid}", async (Guid owner, HttpContext context) =>
+            {
+                var identity = new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, owner.ToString())], OidcSignIn.CookieScheme);
+                await context.SignInAsync(new ClaimsPrincipal(identity));
+            });
+            app.MapGet("/test/session", (HttpContext context, IAntiforgery antiforgery) => new BrowserSession(
+                OwnerIdentity.GetOwnerId(context.User)!.Value, OwnerSessions.GetSessionId(context.User)!,
+                antiforgery.GetAndStoreTokens(context).RequestToken!))
+                .RequireAuthorization(OwnerIdentity.Policy);
+            await app.StartAsync();
+            return new ConnectedAccountTestHost(app, settings, inMemory);
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
+        }
+    }
+
+    public async Task<Browser> SignInAsync(Guid owner)
+    {
+        var client = inMemory ? app.GetTestClient() : new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false
+        });
+        client.BaseAddress = new Uri(inMemory ? Origin : app.Urls.Single());
+        var browser = new Browser(client);
+        try
+        {
+            using var signedIn = await browser.SendAsync(HttpMethod.Get, $"/test/sign-in/{owner}");
+            signedIn.EnsureSuccessStatusCode();
+            browser.Session = await browser.ReadSessionAsync();
+            return browser;
+        }
+        catch
+        {
+            browser.Dispose();
+            throw;
+        }
+    }
+
+    public async Task<Challenge> BeginAsync(Browser browser, string path)
+    {
+        using var result = await browser.PostAsync(path);
+        Assert.Equal(HttpStatusCode.Redirect, result.StatusCode);
+        var correlation = Assert.Single(result.Headers.GetValues(HeaderNames.SetCookie).Select(value => SetCookieHeaderValue.Parse(value)),
+            cookie => cookie.Name.StartsWith("__Secure-TaylorOs-account-", StringComparison.Ordinal));
+        Assert.True(correlation.Secure && correlation.HttpOnly);
+        Assert.Equal(Microsoft.Net.Http.Headers.SameSiteMode.Lax, correlation.SameSite);
+        Assert.Equal("no-store", result.Headers.CacheControl?.ToString());
+        Assert.Equal("no-referrer", Assert.Single(result.Headers.GetValues("Referrer-Policy")));
+        var location = Assert.IsType<Uri>(result.Headers.Location);
+        var query = QueryHelpers.ParseQuery(location.Query);
+        Assert.Equal(Registration.AuthorizationEndpoint, location.GetLeftPart(UriPartial.Path));
+        Assert.Equal(Registration.CallbackUrl, query["redirect_uri"].ToString());
+        Assert.Equal("S256", query["code_challenge_method"].ToString());
+        Assert.Equal("code", query["response_type"].ToString());
+        Assert.Equal(Registration.Scopes.Order(), query["scope"].ToString().Split(' ').Order());
+        if (Registration.Provider == "google")
+        {
+            Assert.Equal("offline", query["access_type"].ToString());
+        }
+        Assert.False(query.ContainsKey("client_secret"));
+        return new Challenge(Registration.CallbackPath, query["state"].ToString(), query["code_challenge"].ToString());
+    }
+
+    public string Authorize(Challenge challenge, EmailMailbox mailbox, string code, string? scope = null)
+    {
+        Provider.Authorize(code, mailbox, challenge.PkceChallenge, scope);
+        return challenge.CallbackUrl(code);
+    }
+
+    public ValueTask DisposeAsync() => app.DisposeAsync();
+
+    internal sealed record Challenge(string Path, string State, string PkceChallenge)
+    {
+        public string CallbackUrl(string code, string? state = null) =>
+            QueryHelpers.AddQueryString(Path, new Dictionary<string, string?> { ["state"] = state ?? State, ["code"] = code });
+    }
+
+    internal sealed record BrowserSession(Guid OwnerId, string SessionId, string AntiforgeryToken);
+}
+
+internal sealed class Browser(HttpClient client) : IDisposable
+{
+    private readonly Dictionary<string, string> _cookies = [];
+    public ConnectedAccountTestHost.BrowserSession Session { get; set; } = null!;
+
+    public async Task<ConnectedAccountTestHost.BrowserSession> ReadSessionAsync()
+    {
+        using var response = await SendAsync(HttpMethod.Get, "/test/session");
+        response.EnsureSuccessStatusCode();
+        return Assert.IsType<ConnectedAccountTestHost.BrowserSession>(
+            await response.Content.ReadFromJsonAsync<ConnectedAccountTestHost.BrowserSession>());
+    }
+
+    public Task<HttpResponseMessage> PostAsync(string path, bool includeAntiforgery = true, string host = "accounts.example.test") =>
+        SendAsync(HttpMethod.Post, path, includeAntiforgery
+            ? new FormUrlEncodedContent([new("__RequestVerificationToken", Session.AntiforgeryToken)]) : null, host);
+
+    public async Task<string?> CallbackAsync(string path, string host = "accounts.example.test", bool includeCorrelation = true)
+    {
+        using var response = await SendAsync(HttpMethod.Get, path, host: host, includeCorrelation: includeCorrelation);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+        Assert.DoesNotContain(response.Headers.TryGetValues(HeaderNames.SetCookie, out var values) ? values : [],
+            value => value.StartsWith(".AspNetCore.Cookies=", StringComparison.Ordinal));
+        return response.Headers.Location?.OriginalString;
+    }
+
+    public void CopyCorrelationTo(Browser target)
+    {
+        foreach (var cookie in _cookies.Where(c => IsCorrelation(c.Key)))
+        {
+            target._cookies[cookie.Key] = cookie.Value;
+        }
+    }
+
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? body = null,
+        string host = "accounts.example.test", bool includeCorrelation = true)
+    {
+        using var request = new HttpRequestMessage(method, path) { Content = body };
+        request.Headers.Host = host;
+        request.Headers.TryAddWithoutValidation(HeaderNames.Cookie, string.Join("; ", _cookies
+            .Where(c => includeCorrelation || !IsCorrelation(c.Key)).Select(c => $"{c.Key}={c.Value}")));
+        var response = await client.SendAsync(request);
+        if (response.Headers.TryGetValues(HeaderNames.SetCookie, out var values))
+        {
+            foreach (var cookie in SetCookieHeaderValue.ParseList(values.ToArray()))
+            {
+                var name = cookie.Name.ToString();
+                if (cookie.Value.HasValue && cookie.Value.Length > 0)
+                    _cookies[name] = cookie.Value.ToString();
+                else
+                    _cookies.Remove(name);
+            }
+        }
+        return response;
+    }
+
+    private static bool IsCorrelation(string name) => name.StartsWith("__Secure-TaylorOs-account-", StringComparison.Ordinal);
+    public void Dispose() => client.Dispose();
+}

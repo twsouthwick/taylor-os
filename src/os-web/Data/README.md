@@ -1,0 +1,428 @@
+# Web database migrations
+
+[`TayOs.Data`](../../TayOs.Data) owns the EF model, migrations, owner-scoped stores, durable queue and
+protected persistence. `os-web` composes those services, runs startup migrations before serving
+requests, and activates the job worker and schedulers. Provider implementations (including shared
+Redis/HybridCache, RSS and Graph) stay in the host; `TayOs.AppHost` supplies resources and connection
+references. Neither the pane libraries nor Core should reference Data.
+
+The web app applies EF Core migrations from `src/TayOs.Data/Persistence/Migrations` at
+startup under a PostgreSQL advisory lock that also
+covers baseline inspection and reset, serializing concurrent startups. Runtime database
+configuration comes from Aspire's `taylordb` reference; migration tooling uses
+`TAYOS_DESIGN_CONNECTION_STRING` only to construct the design-time provider.
+
+The migration bootstrap recognizes the exact legacy `EnsureCreated` table shape. If it finds that
+schema without migration history, it discards the old global mailbox selections and prepared
+approvals before applying the owner-scoped schema. Partial or mixed baselines are rejected before
+any tables are dropped. Legacy records have no trustworthy owner and must not be adopted.
+The web app never reads or migrates the canvas DPAPI/SQLite database. Reconnect in the web
+Accounts tab: hosted connections never import old device-code or MSAL caches. A mailbox choice
+explicitly saved in the web app is restored for that owner on the next sign-in.
+
+The Inbox embedding migration requires PostgreSQL with pgvector installed (the AppHost and
+self-hosted Compose use `pgvector/pgvector:pg18`). It creates the `vector` extension,
+owner/connection/message-keyed rows that cascade with Inbox messages, and a partial HNSW
+cosine index for 1536-dimensional vectors. Other dimensions use exact search. A configured
+embedding model and its dimensions are stored with each row; changing either triggers
+regeneration on the next sync. Without `EMBEDDINGS_DIMENSIONS`, unchanged messages are also
+regenerated so a provider-side dimension change cannot leave stale vectors. See
+[embedding configuration](../../../DEVELOPER.md#run-locally).
+
+## News subscriptions
+
+`news_subscriptions` stores feed URLs, display names, site links, optional groups, pause state,
+the last successful refresh, HTTP validators, content hash and latest source error per owner.
+The database enforces one subscription per normalized URL per owner.
+A URL that reaches its feed through only permanent (301/308) redirects is saved under its
+final address, so the old and new addresses don't create duplicate subscriptions; a temporary redirect
+keeps the requested URL. Edits carry the row's `xmin` version and are rejected rather than applied
+over a change made elsewhere. Initial URL validation is not a refresh. Removing a subscription takes
+it out of the live list that future digest jobs will use; saved digests must not depend on
+subscription rows.
+
+The News pane checks RSS 2.0 and Atom over HTTP(S) without using cookies, credentials, or the system
+proxy. RSS needs a channel title, link and description; Atom needs a feed title, id and valid updated
+time. A feed with no items is still valid. The body is decoded using its byte order mark, then the
+HTTP `charset`, then the XML declaration (RFC 7303), and a body that can't be decompressed is
+rejected for that feed only. It rejects non-public addresses during connection setup (including on redirects), follows at
+most three redirects, and caps each fetch at 10 seconds and 1 MiB. OPML is limited to 1 MiB, 100 feed
+entries and 32 XML levels. XML DTDs and external entities are disabled. The preview has no writes;
+confirmation atomically inserts only still-new approved entries. The nearest enclosing OPML folder
+supplies the optional group. Only the URL is read from feed outlines; embedded user information and
+query strings are rejected rather than risk importing credentials.
+
+Manual and scheduled `RefreshNews` jobs snapshot only the owner's active subscription IDs.
+The scheduler checks every minute, queues at most once per owner per interval (15 minutes by
+default), and coalesces with queued, running, or backing-off refreshes. Set
+`NewsRefresh:ScheduleEnabled` to `false` for manual-only refresh or `NewsRefresh:Interval` to
+change the cadence. A request or retry that coalesces into an existing refresh is recorded in
+`job_request_aliases`, so replaying it returns that job instead of queueing another. Temporary
+source failures use the job worker's bounded backoff; successful
+feeds are not fetched again when an attempt resumes.
+
+Each successful feed transaction preserves unchanged entries. It uses ETag/Last-Modified only at
+the URL that supplied them, skips unchanged documents by hash, and upserts `news_entries` by RSS
+GUID or Atom ID within a subscription. RSS items without a GUID can use a valid article link,
+including its fragment, as their identity; items without a stable identity are skipped. A failed source does not replace its
+saved entries, and the digest shows the most recently collected entries even after unsubscribe.
+Excerpts come from feeds only and are stored as plain text, up to 1,024 characters. Refreshes
+check up to 12 unchecked or changed article links per feed at a time; later refreshes drain
+the backlog even on a 304 and can retry temporary failures after an hour. Only the entry
+link is fetched. The HTML parser does not execute scripts, load resources, or follow
+in-page links. It records the retrieval status and reason,
+including when a publisher gate or an incomplete page left only the feed excerpt.
+
+The shared outbound fetcher checks robots.txt for `TaylorOS` at every destination origin,
+including redirects. It uses four global concurrent operations per process, at least one
+second between requests per origin (or a longer publisher delay), honors publisher backoff,
+and uses a 10-second total deadline, three redirects per fetch, and 1 MiB per response.
+Public crawl rules and rate
+limits are process-wide rather than owner-scoped. Application errors don't include request
+URLs. No cookies or publisher credentials are sent.
+
+At most 100 readable articles, of up to 32,768 characters each, are retained per owner,
+keeping the newest digest entries first. The digest shows the status, reason and feed
+excerpt, not the stored full text. Future summarizers can use the source-neutral article contract to prefer retained
+full text over the excerpt; this refresh does not invoke an AI summarizer.
+
+## Dashboard sign-in
+
+Configure the web process with these environment variables; app settings files and user secrets
+are not read for app sign-in:
+
+| Variable | Value |
+|---|---|
+| `TAYOS_OIDC_AUTHORITY` | HTTPS base URL for the provider's OpenID Connect discovery |
+| `TAYOS_OIDC_ISSUER` | Exact `issuer` from discovery for the allowed tenant, including any path or trailing slash |
+| `TAYOS_OIDC_CLIENT_ID` | Confidential web application's client ID and expected ID-token audience |
+| `TAYOS_OIDC_CLIENT_SECRET` | Client credential injected by the deployment's secret manager |
+
+Serve Taylor OS over HTTPS and register `https://<dashboard-host>/signin-oidc` as the callback.
+Use a tenant-specific issuer, not a wildcard or a multi-tenant discovery placeholder. The app
+uses the authorization code flow with PKCE and a secure, HTTP-only session cookie and never
+stores tokens from app sign-in. If any OIDC setting is absent or invalid, the app starts with sign-in
+and data surfaces disabled. The database and Data Protection prerequisites still apply.
+
+The `app_users` migration adds a unique `(issuer, subject)` identity mapped to a new owner on
+first sign-in. It does not attach existing rows to new users. Email, when present in the ID token,
+is display metadata only. Browser reconnects require the same signed-in owner and a circuit
+known to that server; if the server no longer recognizes the circuit, reload the dashboard.
+
+Browser requests to the dashboard's live connection (`/_blazor`) must come from the dashboard's
+own origin. If a reverse proxy changes the scheme, host, or port the app sees, set the optional
+`TAYOS_DASHBOARD_ORIGINS` environment variable to a comma-separated list of the public HTTPS
+origins, such as `https://dashboard.example`. Requests from any other origin, including a
+`null` origin, are rejected with `403 Forbidden`.
+
+## Connected Outlook and Gmail accounts
+
+The **Accounts** tab uses separate confidential web OAuth registrations, independent of dashboard
+sign-in. For a standalone web process, use the environment variables below (not web appsettings,
+client-side configuration, web project user secrets, or the Accounts UI). With Aspire, set the
+corresponding `Parameters:<name>` keys on the **AppHost** (use AppHost user secrets locally for
+client secrets). Aspire falls back to the corresponding environment variable from its process
+when an AppHost parameter is not set. Neither registration is required to start. Partial or invalid
+configuration disables only that provider's Connect and Reconnect actions and logs the variable
+names to check, not their values. Existing connections can still be removed.
+
+| Variable | AppHost parameter name | Value |
+|---|---|---|
+| `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | `connected-accounts-origin` | Exact public HTTPS dashboard origin, including a non-default port if used; no subpath, query or fragment (e.g. `https://dashboard.example`) |
+| `GRAPH_CLIENT_ID` | `graph-client-id` | Microsoft Entra application (client) ID |
+| `GRAPH_TENANT_ID` | `graph-tenant-id` | Tenant GUID, `organizations`, `consumers`, or `common` |
+| `GRAPH_AUTHORITY` | `graph-authority` | Alternative to `GRAPH_TENANT_ID`: `https://login.microsoftonline.com/<tenant>` in the public Microsoft cloud. If both are set, they must agree. |
+| `GRAPH_CLIENT_SECRET` | `graph-client-secret` | Hosted Entra web application's confidential client secret **value** from the deployment secret manager |
+| `GOOGLE_CLIENT_ID` | `google-client-id` | Google OAuth **Web application** client ID |
+| `GOOGLE_CLIENT_SECRET` | `google-client-secret` | Hosted Google web application's confidential client secret from the deployment secret manager |
+
+Register the following exact redirect URIs, replacing `https://dashboard.example` with the
+configured origin. The application rejects a different scheme, host, port or callback path.
+Direct HTTPS works; if TLS is terminated upstream, ensure a trusted hosting/proxy configuration
+restores the original HTTPS scheme and host in ASP.NET Core. Do not trust forwarded headers
+from arbitrary clients. Exclude callback query strings from proxy and ingress logs.
+
+| Registration | Redirect URI |
+|---|---|
+| Entra (**Web**, not SPA or public client) | `https://dashboard.example/auth/accounts/graph/callback` |
+| Google (**Authorized redirect URIs**) | `https://dashboard.example/auth/accounts/google/callback` |
+
+In Entra, match the authority to the registration's supported account types: a tenant GUID for
+that organization's tenant, `organizations` for work/school accounts across tenants,
+`consumers` for personal Microsoft accounts, or `common` for a registration allowing both work/school
+and personal accounts. Use delegated `Mail.Read` and `Calendars.Read` plus the OpenID profile
+and offline consent scopes, not application permissions. Your tenant's consent policy may
+require an administrator to approve the app.
+
+In Google Cloud, enable the Gmail API, configure the OAuth consent screen and declared scopes,
+and choose Internal (eligible Workspace organizations only) or External. For External apps in
+Testing, add test users; refresh tokens generally expire after seven days with Gmail scopes.
+For public production use, `gmail.readonly` is a **restricted** scope: complete Google's
+[restricted-scope verification](https://developers.google.com/workspace/gmail/api/auth/scopes),
+including a security assessment when storing or transmitting restricted data as required by
+Google. No Google Calendar or mailbox write scope is requested.
+
+Consent uses authorization code + S256 PKCE, protected short-lived state, a correlation cookie,
+and the same Taylor OS session on return. A stable subject from the provider's UserInfo API,
+not email or display name, identifies a connection within the owner and provider. Microsoft
+subjects are app-specific, so changing the Entra registration may require removing and adding
+the old connections. Access/refresh tokens are encrypted in PostgreSQL with the key ring described
+below; configure a managed certificate to keep them readable across restarts. A reconnect
+must choose the original account and invalidates outstanding previews for just that connection.
+Each preview records the connection revision and takes the owner lock when it is prepared and
+confirmed. A preview from before a reconnect, including one that raced it, can't be confirmed.
+Remove deletes the local connection and associated state without updating mail or calendar
+objects or revoking the grant remotely. The Accounts tab links to the provider's consent
+settings if the user wants to revoke access there too. Connecting an account enables read-only
+Inbox sync (see [Inbox sync](#inbox-sync)). Outlook also enables read-only calendar sync in Today.
+
+## Dashboard jobs
+
+The dashboard uses the server-mapped `taylor-os-owner-id` claim to enqueue and observe jobs.
+It does not seed jobs at sign-in. Mailbox jobs reference an owner-scoped connection alias;
+deleting that connection removes its jobs. Payloads contain only server-created job input,
+not delegated tokens, service instances, or circuit state. `SyncInbox` reads connected Inboxes
+read-only (see [Inbox sync](#inbox-sync)). `SyncCalendar` reads Outlook calendar views and atomically
+replaces an account's last successful snapshot; Gmail does not have a calendar job. Calendar inclusion
+preferences and Inbox handled markers are local, owner-scoped state. Cleanup preview and confirmed cleanup are synthetic;
+confirmation enqueues one dry run per completed preview and never writes to a provider. Classify
+and Summarize run Copilot job handlers (see [Copilot job handlers](#copilot-job-handlers)).
+
+`JobRunner:MaxConcurrency` defaults to 1. Set it consistently across replicas; PostgreSQL
+enforces the cap across active leases and only lets the oldest unfinished job in each owner
+and connection lane run. A delayed retry blocks that lane. `JobRunner:PollInterval` defaults
+to one second, `JobRunner:LeaseDuration` to 30 seconds, `JobRunner:MaxAttempts` to three, and
+`JobRunner:RetryDelay` to five seconds (doubled on each transient retry, up to five minutes).
+The in-process signal only wakes the worker and owner-matched dashboard subscribers;
+both can catch up by reading PostgreSQL.
+
+Handlers run in a new DI scope and should checkpoint completed steps along with their
+partial results. Copilot handlers get an `AIAgent` from `IAgentFactory` in that scope and
+pass the job cancellation token to agent calls ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
+Check cancellation before each provider call. If recovery is safe,
+resume from the persisted checkpoint and use the stable `ExecutionId` plus step identity
+for downstream idempotency. A lease fences database updates, not remote calls. Only opt into replay for
+reads and operations proven idempotent or safely checkpointed; otherwise expiry or an
+ambiguous write requires reconciliation or a new preview. Authentication failures show
+Reconnect rather than retrying automatically. Cancellation and failure retain saved
+partial outcomes; a manual safe retry appends a new job at the end of the lane.
+
+## Inbox sync
+
+`SyncInbox` jobs read one owner's connected Inbox with Microsoft Graph message delta
+(`Mail.Read`) or Gmail history (`gmail.readonly`) and store a local copy in `inbox_messages`,
+with the cursor and freshness in `inbox_sync_states`. Both tables are keyed and filtered by
+owner and cascade with the connection. The adapters only send GET requests to the mail APIs;
+the only other call is the OAuth refresh-token grant, used before the access token expires and
+at most once per sync when the provider rejects a token mid-read (a second rejection shows
+Reconnect). Each response body is buffered within the 30-second client timeout and a 16 MB limit.
+Taylor OS never moves, flags, labels, or marks mail.
+
+All pages of a refresh are read first and applied in one transaction with the new cursor, so a
+failed or cancelled refresh, including one whose changes can't be saved, keeps the last good
+snapshot and cursor and records only the
+failure. A temporary database failure is retried by the job queue. An owner's cancellation is
+recorded as **Cancelled**. Every write takes the owner lock that reconnect uses and this attempt's
+job lease, and checks the grant revision it read with: a sync whose lease was lost, or whose grant
+was replaced by a reconnect, can't change messages, the cursor or the status. Sender, subject,
+preview and rationale text are trimmed to the stored limits by code point, with control and format
+characters (including supplementary ones such as tag characters) replaced. If the provider rejects a saved cursor, or a backlog is too large to apply at once, the
+job takes one new snapshot (Outlook covers the last 30 days; Gmail keeps the 500 most recent Inbox
+messages) that replaces the old one only if it completes. Provider
+throttling and outages retry with the job backoff; a rejected grant shows Reconnect and pauses
+scheduled sync until the account is reconnected.
+
+`InboxSyncScheduler` only enqueues jobs: every `InboxSync:Interval` (default 15 minutes, at
+least one minute) it queues one idempotent job for each connection that has no active sync and
+no attempt within the interval. Set `InboxSync:ScheduleEnabled` to `false` to sync only on demand.
+
+The Mail tab groups saved messages into **Needs you**, **Suggested cleanup**, and **Left alone**
+with search, mailbox, unread and sort controls. Filters and sorting run in the database before
+each group is limited to 50 messages, and **Show more** pages through older ones. A failed load
+is retried on the next dashboard poll. **Mark handled** and **Undo** change only Taylor
+OS state. Message text is untrusted provider data and is rendered as text.
+
+**Classify with Copilot** queues `ClassifyMessages` for a synced mailbox. The
+[Copilot handler](#copilot-job-handlers) reads up to 20 unhandled messages from the local copy
+(unclassified first) through `InboxStore` and saves each category, cleanup suggestion and
+reason back to it. Each message ID it reads binds the mailbox and content version, so a result
+for content that changed meanwhile is dropped. Classification never reaches the provider.
+
+Each saved message also keeps the provider's thread id (`ConversationId`: Graph `conversationId`,
+Gmail `threadId`). **Summarize with Copilot** on a message queues `SummarizeMessages` for just
+that message; **Summarize thread (N)** appears when more than one synced Inbox message shares its
+thread and queues the same job with `Thread` set, which reads the latest 20 of them, oldest first.
+Only messages in the synced Inbox copy are part of a thread (sent replies aren't synced). The
+queue only accepts a message ID from the owner's own synced Inbox for that connection. Only a
+thread summary tells Copilot its messages are in order; other summaries make no ordering claim. The
+`AddInboxConversations` migration clears saved Outlook sync cursors, because Graph delta links keep the
+`$select` they were created with (Gmail reads `threadId` with each message, so its cursors stay); the
+next Outlook sync takes one new snapshot that fills in thread ids
+and keeps handled state and classifications for messages it still lists. The result shows inline
+in a card labelled **Generated by Copilot**, separate from the raw message, with Queued, running,
+failure and Reconnect states, the summary and each suggested next step with its rationale. The
+suggestions are never applied.
+
+## Copilot job handlers
+
+Classify (`ClassifyMessages`) and summarize (`SummarizeMessages`) run only as `IJobHandler`
+implementations inside the durable job worker; Razor components only queue jobs. Handlers
+depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session types
+([#79](https://github.com/twsouthwick/taylor-os/issues/79), [#53](https://github.com/twsouthwick/taylor-os/issues/53)).
+
+- **One factory.** `CopilotAgentFactory` (`IAgentFactory`, registered by `AddTayOsCopilotJobs()`)
+  is the only code that touches the Copilot SDK. It wraps Copilot SDK 2.0 (`Microsoft.Copilot.SDK`)
+  in Taylor OS's own `CopilotAgent : AIAgent`, because the Agent Framework Copilot adapter only
+  targets the legacy 1.x package. One `CopilotClient` runs in empty mode (`CopilotClientMode.Empty`,
+  `UseLoggedInUser = false`) with a spawned runtime whose environment is an allowlist (`PATH`,
+  temp, locale and proxy settings) plus `COPILOT_TELEMETRY_DISABLED=true`, so `GH_TOKEN`,
+  `GITHUB_TOKEN` and other ambient credentials never reach it. Each turn gets a new session with
+  no available tools (`CopilotToolPolicy`: no shell, filesystem, MCP, GitHub CLI or provider-write
+  tools), a deny-all permission handler and pre-tool-use hook, repository and host hooks, skills,
+  extensions, host git, custom instructions, config discovery, embeddings retrieval and the
+  cross-session store off, and the job's strict JSON `ResponseSchema`. A timeout or cancellation
+  aborts the run. One `Copilot:RunTimeout` deadline (default two minutes) covers
+  runtime start-up, the mail read and the run, so a stalled step can't keep the job's lease alive;
+  a runtime that fails or is cancelled while starting is disposed.
+- **Authorization.** All Copilot jobs run under one GitHub token configured for the server:
+  `COPILOT_GITHUB_TOKEN` (AppHost secret parameter `copilot-github-token`). Use a token for an
+  account with Copilot access, such as a fine-grained personal access token with the **Copilot
+  Requests** permission. Usage counts against that account, not the signed-in user. The token is
+  passed only to the spawned runtime as its GitHub credential; it never appears in job payloads,
+  logs or the dashboard. Without it, jobs fail with "Copilot isn't configured" before the runtime
+  starts; if GitHub rejects it or it has no Copilot access, jobs fail with `copilot_entitlement`
+  and ask the operator to update it. There's no fallback to dummy output or ambient credentials.
+- **Mail input.** `IMailContentSource` reads the owner's messages. The web app uses the synced
+  Inbox copy (`InboxStore`); without that registration the default `UnconnectedMailContentSource`
+  ends jobs in Reconnect. Mail text
+  is untrusted: handlers send at most 20 messages (the latest unhandled ones, one selected message,
+  or the latest 20 of a selected message's synced thread) with per-job ids (`m1`, `m2`, ...), the host of
+  the parsed sender address (empty when it doesn't parse; display names and comments are never
+  sent), and subject and body trimmed to 200 and 1,000 characters. Provider message and thread ids
+  are never sent. Mail provider failures map to
+  Reconnect (`mailbox_reconnect`) or an automatic retry (`mailbox_throttled`, `mailbox_unavailable`).
+- **Validation.** Replies must be one JSON object. Classification must return exactly one
+  defined category (`reply`, `take_action`, `verify`, `read`, `none`) per sent id, and any
+  cleanup suggestion must be `keep`, `archive` or `delete` (a missing one means `keep`). A summary
+  must be non-empty and have at most three recommendations, each with a non-empty `action` and
+  `rationale`. Unknown
+  properties, ids or categories, missing or duplicate entries, an empty summary, a recommendation
+  without an action or rationale, more than three recommendations, or any tool call fail closed with
+  `invalid_ai_output` or `ai_tool_blocked`, and nothing is saved. Over-long text fields are trimmed
+  (summary 600 characters, action 150, rationale 300).
+- **Failure mapping.** A missing token, a rejected token or one without Copilot access, quota,
+  policy blocks and oversized input fail with an actionable message; mailbox authorization
+  failures go to Reconnect; rate
+  limits, timeouts and an unavailable runtime retry as transient failures. Job cancellation
+  cancels the agent run. Messages and logs never include tokens, prompts or mail text.
+
+Package versions: `Microsoft.Copilot.SDK` is pinned to exactly 2.0.15, with Microsoft Agent
+Framework `Microsoft.Agents.AI` 1.29.0. The SDK's build step that downloads the native Copilot
+runtime is off by default (`CopilotSkipCliDownload`), so CI never fetches or calls Copilot. Build
+or publish with `-p:CopilotSkipCliDownload=false` (or point `COPILOT_CLI_PATH` at an installed
+runtime) wherever real Copilot jobs should run; without a runtime, jobs fail closed as
+unavailable. Permission decisions, structured output and some session options are
+SDK evaluation APIs (`MCPSDK001`), suppressed for `CopilotAgents.cs` only. Structured output isn't
+treated as validation: replies are still validated as described above. Error mapping relies on the
+SDK's `session.error` categories and hasn't been validated against the live service.
+
+## Shared cache
+
+`ISharedCache` (`Services/SharedCache.cs`) caches content Taylor OS can fetch again from its source
+([#99](https://github.com/twsouthwick/taylor-os/issues/99)). It wraps `HybridCache`; when the AppHost's
+`cache` reference supplies `ConnectionStrings:cache`, Aspire's Redis `IDistributedCache` is the
+second level with `RedisCacheOptions.InstanceName` set to `tayos:{environment}:` (the lowercased
+host environment name). Without that connection string the cache is in-process only. Features never
+write Redis or raw string keys directly.
+
+- **Features.** `CacheFeature` is a closed list (`mail-body`, `agenda`, `article`). Each has a format
+  version, a maximum time to live and the scopes it allows. Add a feature there, and bump its format
+  version when the cached shape changes so old entries become unreachable.
+- **Keys.** `tayos:{env}:v{format}:{feature}:{scope}:{ownerId}:{connectionId}:g{generation}:{sha256(identifier)}`.
+  Every key needs a `CacheScope`: `Public`, `Owner(ownerId)`, or `Connection`/`Credential(ownerId, id, generation)`.
+  `default(CacheScope)` is rejected. Identifiers (URLs, message IDs, addresses) are SHA-256 hashed;
+  connection and credential IDs must be 1-64 ASCII letters, digits, `-` or `_`.
+- **Generations.** `connection_cache_generations` holds a durable counter for each owner's connection.
+  Reconnecting, a rejected or revoked grant (Inbox sync ending in Reconnect) and disconnecting all
+  increment it, so earlier entries become unreachable without scanning Redis; their TTLs remove them.
+  The counter is kept apart from the connection, so a disconnect's bump survives the deletion. After a
+  disconnect, `ConnectedAccountStore.GetCacheScopeAsync` returns null and nothing can be cached for
+  the connection. Get the scope from that method; background jobs pass the owner ID from the job,
+  never a `ClaimsPrincipal`.
+- **Encryption.** Non-public values are JSON serialized and protected with
+  `CreateProtector("TaylorOS.Cache.v1", feature, ownerId.ToString("N"), connectionOrCredentialId)` from the
+  same key ring as connected-account tokens. A value that fails to decrypt (another owner, feature or
+  connection, tampering, or an old shape) is a miss: the entry is replaced from the source. Public
+  values (unauthenticated article pages only) are not encrypted.
+- **Lifetime and concurrency.** Every entry expires; a caller may shorten the feature's TTL but not
+  extend it. Concurrent requests for the same key in one process run the fetch once.
+- **Failure.** Redis errors are logged and treated as misses or skipped writes, then Redis is skipped
+  for 30 seconds. Features must stay correct with an empty cache.
+- **Never cache** credentials, cookies, authorization headers, `Set-Cookie` values or tokens, and
+  never use the cache instead of PostgreSQL for jobs, sync cursors, classifications, embeddings,
+  pending mailbox operations, tokens or Data Protection keys.
+
+The calendar agenda (#64) and full email bodies (#72) are the first planned uses; neither is wired yet.
+Hosting guidance (ACL, memory and eviction) is in the [README](../../../README.md#cache-redis).
+
+## Data Protection keys
+
+Outside Development, startup requires `DataProtection:CertificatePath` (environment variable
+`DataProtection__CertificatePath`) pointing to an independently managed PKCS#12/PFX certificate
+with an RSA private key. Set `DataProtection__CertificatePassword` from protected configuration if
+the file requires a password. Keep the PFX outside PostgreSQL and out of source control, and give
+each web replica access to the same certificate. Retain the certificate for as long as its
+protected payloads must be readable. With a certificate, the PostgreSQL key ring stores only
+wrapped key material. Development without a configured certificate uses ASP.NET Core's default
+per-user key ring (on Windows, DPAPI-protected files under `%LOCALAPPDATA%\ASP.NET\DataProtection-Keys`),
+so tokens and cache payloads survive web restarts on the same machine and user account. Those keys
+never go into PostgreSQL. Moving the database to another machine or user without a managed
+certificate makes its protected payloads unreadable.
+
+If a saved payload can't be decrypted (for example after the key ring was replaced), the dashboard
+degrades per item instead of failing: a job shows that its saved result can't be read, an Inbox
+suggestion shows "Explanation unavailable.", and an unreadable Inbox cursor or snippet causes a
+full refresh that replaces it only after the fenced write succeeds. Workers never resume a job
+whose checkpoint can't be read; that job fails instead.
+
+Inbox cursors, message snippets and classification rationales, and durable job results (including
+checkpoints and summaries) are encrypted before being written to PostgreSQL. Their Data
+Protection purposes are separate from OAuth credentials and bind ciphertext to its owner and
+mailbox/message or execution. Search and sort metadata (including sender and subject), typed
+suggestions, statuses and pgvector values stay queryable in PostgreSQL. Use encrypted storage
+and backups for the entire database.
+
+**Upgrading an existing web database:** stop older replicas and take an encrypted database
+backup before deploying `ProtectDashboardCacheAndRetainHistory`. Start the new web process
+with its Data Protection key ring configured. The migration marks existing payloads and records
+a pending backfill only when such payloads exist. While holding the same bootstrap lock as
+migrations, startup walks each table once in primary-key order and encrypts 256 rows per
+statement, without dropping saved preferences, suggestions, job history or Inbox cursors. It then
+deletes the pending marker, so later startups skip the backfill with a single lookup. An
+interrupted run resumes where it left off on the next start. Startup refuses to serve data until
+the backfill finishes. An EF-only schema
+update does not do the backfill. Restore the pre-upgrade backup to roll back; older binaries
+cannot read the protected format.
+
+## Retention and deletion
+
+- Prepared mailbox approvals cannot be confirmed after five minutes. Startup and hourly
+  maintenance delete expired rows, including already consumed previews.
+- Jobs retain results and checkpoints for 30 days after completion, cancellation or terminal
+  failure, including when a job ends in Reconnect. Retention never deletes queued or running work.
+- Inbox data and suggestions remain while the local snapshot contains the message. An Inbox
+  removal event or a successful replacement snapshot deletes the corresponding messages and
+  their embeddings. A failed refresh leaves the last good snapshot intact.
+- Removing a web connection deletes its local credentials, Inbox and sync state, suggestions,
+  embeddings, approvals and jobs in PostgreSQL, without deleting another owner's data or changing
+  the provider mailbox. Deletion covers the live database; deployment-managed backups follow their
+  own retention policy.
+
+The [persistence integration tests](../../../tests/os-web.Tests/README.md) exercise fresh and legacy
+migrations, restart, cross-owner access, retention and deletion using synthetic data on
+disposable loopback PostgreSQL with pgvector.
+
+From the repository root, run `dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj` for
+database-free persistence tests. Run `dotnet test taylor-os.slnx --filter 'Database=Postgres'`
+to include both the Data integration project and the host's PostgreSQL wiring tests; they use
+the shared `tests/TayOs.Testing.AppHost` fixture, not a configured database.

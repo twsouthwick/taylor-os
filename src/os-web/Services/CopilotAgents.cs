@@ -1,0 +1,355 @@
+using System.Collections;
+using Microsoft.Agents.AI;
+using Microsoft.Copilot;
+using Microsoft.Copilot.Rpc;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+// SDK 2.0 marks permission decisions, structured output and the extension switch as evaluation APIs. They are pinned with the exact SDK version and covered by tests.
+#pragma warning disable MCPSDK001
+
+namespace TayOs.Services;
+
+public sealed class CopilotOptions
+{
+    /// <summary>Optional model override. When unset, the Copilot runtime default applies.</summary>
+    public string? Model { get; set; }
+
+    /// <summary>Upper bound for one Copilot turn. A timeout is retried like other transient failures.</summary>
+    public TimeSpan RunTimeout { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>Runtime state directory required by empty mode. Defaults to a per-host temporary folder.</summary>
+    public string? BaseDirectory { get; set; }
+
+    /// <summary>
+    /// The one GitHub token Copilot jobs run under, from the <c>COPILOT_GITHUB_TOKEN</c> environment variable (an AppHost
+    /// secret parameter). It belongs to the server's operator, not the signed-in user, and is never logged or put in jobs.
+    /// </summary>
+    public string? GitHubToken { get; set; }
+
+    public override string ToString() => nameof(CopilotOptions);
+}
+
+/// <summary>
+/// The host-owned tool allowlist for Copilot sessions. Mail jobs send structured input and need no tools,
+/// so the list is empty: no shell, filesystem, MCP, GitHub CLI or provider-write tools are ever exposed.
+/// </summary>
+internal static class CopilotToolPolicy
+{
+    public static IReadOnlyList<string> AllowedTools { get; } = [];
+
+    public static bool IsAllowed(string? toolName) =>
+        toolName is not null && AllowedTools.Contains(toolName, StringComparer.Ordinal);
+}
+
+/// <summary>The final reply of one Copilot turn.</summary>
+internal sealed record CopilotTurn(string? Text, bool RequestedTools);
+
+/// <summary>Runs one Copilot turn for <paramref name="prompt"/>; the Copilot SDK session lives only for that turn.</summary>
+internal delegate Task<CopilotTurn> CopilotTurnRunner(string prompt, CancellationToken cancellationToken);
+
+/// <summary>
+/// Creates owner-scoped <see cref="AIAgent"/>s backed by the Copilot SDK (v2). This is the only type that touches
+/// Copilot SDK configuration. Each turn runs in its own session with empty mode, the <see cref="CopilotToolPolicy"/>
+/// allowlist, the server's configured GitHub token (<see cref="CopilotOptions.GitHubToken"/>), a strict
+/// response schema and the caller's cancellation.
+/// </summary>
+internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, TimeProvider time)
+    : IAgentFactory, IAsyncDisposable
+{
+    private static readonly TimeSpan AbortTimeout = TimeSpan.FromSeconds(5);
+
+    // Passed to the runtime process so it can run; anything else, including GH_TOKEN, GITHUB_TOKEN and other ambient
+    // GitHub credentials, is withheld.
+    private static readonly string[] RuntimeEnvironmentAllowlist =
+    [
+        "PATH", "SystemRoot", "windir", "SystemDrive", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
+        "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"
+    ];
+
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private volatile CopilotClient? _client;
+
+    public async ValueTask<AIAgent> CreateAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken)
+    {
+        // Fail before starting the runtime when the server has no GitHub token for Copilot.
+        var token = ConfiguredToken(options.Value);
+        var client = await GetClientAsync(token, cancellationToken);
+        var state = new CopilotSessionErrors();
+        return new CopilotAgent(request.Name, (prompt, ct) => RunTurnAsync(client, request, state, prompt, ct), state);
+    }
+
+    private async Task<CopilotTurn> RunTurnAsync(CopilotClient client, AgentRequest request,
+        CopilotSessionErrors state, string prompt, CancellationToken cancellationToken)
+    {
+        await using var session = await client.CreateSessionAsync(CreateSessionOptions(request, state),
+            cancellationToken);
+        try
+        {
+            var reply = await session.SendAndWaitAsync(
+                new MessageOptions { Prompt = prompt, ResponseSchema = request.ResponseSchema }, options.Value.RunTimeout,
+                cancellationToken);
+            return new CopilotTurn(reply?.Data.Content, reply?.Data.ToolRequests?.Any() == true);
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or TimeoutException)
+        {
+            // Waiting stops on cancellation or timeout, but the runtime keeps working until it is aborted.
+            await AbortQuietlyAsync(session);
+            throw;
+        }
+    }
+
+    private async Task AbortQuietlyAsync(CopilotSession session)
+    {
+        try
+        {
+            await session.AbortAsync(CancellationToken.None).WaitAsync(AbortTimeout, time);
+        }
+        catch (Exception)
+        {
+            // The session is disposed next; a failed abort leaves nothing for this job to clean up.
+        }
+    }
+
+    /// <summary>The complete Copilot session configuration. Everything not needed for a tool-free JSON reply is off.</summary>
+    internal CreateSessionOptions CreateSessionOptions(AgentRequest request, CopilotSessionErrors state) => new()
+    {
+        Model = options.Value.Model,
+        SystemMessage = new SystemMessageConfig { Mode = SystemMessageMode.Append, Content = request.Instructions },
+        EnableConfigDiscovery = false,
+        Tools = new SessionToolOptions { AvailableTools = [.. CopilotToolPolicy.AllowedTools] },
+        Permissions = new SessionPermissionOptions
+        {
+            OnRequest = (_, _) =>
+            {
+                state.RecordToolAttempt();
+                return Task.FromResult(PermissionDecision.Reject("Taylor OS does not allow Copilot tools."));
+            }
+        },
+        Hooks = new SessionHookOptions
+        {
+            EnableRepositoryHooks = false,
+            EnableHostHooks = false,
+            Handlers = new SessionHooks
+            {
+                OnPreToolUse = (input, _) =>
+                {
+                    var allowed = CopilotToolPolicy.IsAllowed(input.ToolName);
+                    if (!allowed)
+                    {
+                        state.RecordToolAttempt();
+                    }
+
+                    return Task.FromResult<PreToolUseHookOutput?>(new PreToolUseHookOutput
+                    {
+                        PermissionDecision = allowed ? "allow" : "deny",
+                        PermissionDecisionReason = "Taylor OS only allows host-owned tools."
+                    });
+                }
+            }
+        },
+        Skills = new SessionSkillOptions { Enabled = false },
+        Extensions = new SessionExtensionOptions { Enabled = false },
+        Git = new SessionGitOptions { EnableHostGitOperations = false },
+        Instructions = new CreateSessionInstructionOptions { SkipCustomInstructions = true },
+        State = new SessionStateOptions { SkipEmbeddingRetrieval = true, EnableCrossSessionStore = false },
+        GitHub = new SessionGitHubOptions { TelemetryEnabled = false },
+
+        Events = new SessionEventOptions { Streaming = false, OnEvent = state.Observe }
+    };
+
+    /// <summary>The configured token, or <see cref="AiProviderNotConfiguredException"/> when Copilot isn't configured.</summary>
+    internal static string ConfiguredToken(CopilotOptions options) =>
+        options.GitHubToken is { Length: > 0 and <= 1024 } token && token.All(c => c is > ' ' and <= '~')
+            ? token
+            : throw new AiProviderNotConfiguredException("Copilot");
+
+    /// <summary>The runtime process environment: only what it needs to run, never an ambient GitHub credential.</summary>
+    internal static Dictionary<string, string> RuntimeEnvironment(IDictionary environment)
+    {
+        var allowed = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in RuntimeEnvironmentAllowlist)
+        {
+            if (environment[name] is string value)
+            {
+                allowed[name] = value;
+            }
+        }
+
+        // Disables Copilot-owned telemetry for this process, so mail jobs send nothing beyond the request itself.
+        allowed["COPILOT_TELEMETRY_DISABLED"] = "true";
+        return allowed;
+    }
+
+    private async ValueTask<CopilotClient> GetClientAsync(string token, CancellationToken cancellationToken)
+    {
+        if (_client is { } existing)
+        {
+            return existing;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_client is null)
+            {
+                // A spawned runtime isolates a native runtime crash from the web host.
+                var client = new CopilotClient(new CopilotClientOptions
+                {
+                    Mode = CopilotClientMode.Empty,
+                    Runtime = RuntimeConnection.ForSpawnedStdio(
+                        environment: RuntimeEnvironment(Environment.GetEnvironmentVariables()),
+                        baseDirectory: options.Value.BaseDirectory ?? Path.Combine(Path.GetTempPath(), "tayos-copilot")),
+                    // Only the configured token; the runtime never uses a stored sign-in or ambient GitHub credential.
+                    GitHub = new ClientGitHubOptions { Token = token, UseLoggedInUser = false }
+                });
+                _client = await StartOrDisposeAsync(client, static (c, ct) => c.StartAsync(ct), cancellationToken);
+            }
+
+            return _client;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Starts <paramref name="resource"/> and disposes it if starting fails for any reason, including
+    /// cancellation. Cancellation is rethrown unchanged; other failures become <see cref="CopilotFailure.Unavailable"/>.
+    /// </summary>
+    internal static async Task<T> StartOrDisposeAsync<T>(T resource, Func<T, CancellationToken, Task> start,
+        CancellationToken cancellationToken) where T : IAsyncDisposable
+    {
+        try
+        {
+            await start(resource, cancellationToken);
+            return resource;
+        }
+        catch (OperationCanceledException)
+        {
+            await resource.DisposeAsync();
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await resource.DisposeAsync();
+            throw new CopilotServiceException(CopilotFailure.Unavailable, exception);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_client is not null)
+        {
+            await _client.DisposeAsync();
+        }
+
+        _gate.Dispose();
+    }
+}
+
+/// <summary>
+/// Records what one Copilot session reported without message text: its latest structured error and denied tool attempts.
+/// </summary>
+internal sealed class CopilotSessionErrors
+{
+    private volatile SessionErrorData? _error;
+    private volatile bool _toolAttempted;
+
+    public bool ToolAttempted => _toolAttempted;
+
+    public void Observe(SessionEvent sessionEvent)
+    {
+        if (sessionEvent is SessionErrorEvent error)
+        {
+            _error = error.Data;
+        }
+    }
+
+    public void RecordToolAttempt() => _toolAttempted = true;
+
+    public Exception Translate(Exception exception)
+    {
+        var failure = (_error?.ErrorType, _error?.StatusCode) switch
+        {
+            ("authentication" or "authorization", _) or (_, 401 or 403) => CopilotFailure.Entitlement,
+            ("quota", _) => CopilotFailure.Quota,
+            ("rate_limit", _) or (_, 429) => CopilotFailure.RateLimited,
+            ("policy", _) => CopilotFailure.Blocked,
+            ("context_limit", _) => CopilotFailure.ContextLimit,
+            _ when exception is TimeoutException => CopilotFailure.Timeout,
+            _ => CopilotFailure.Unavailable
+        };
+        return new CopilotServiceException(failure, exception);
+    }
+}
+
+/// <summary>
+/// The <see cref="AIAgent"/> over one Copilot turn. It translates SDK failures into provider-neutral exceptions and fails
+/// closed when the model tried to use a tool, even if the attempt was denied.
+/// </summary>
+internal sealed class CopilotAgent(string name, CopilotTurnRunner runTurn, CopilotSessionErrors state) : AIAgent
+{
+    public override string? Name => name;
+
+    protected override ValueTask<AgentSession> CreateSessionCoreAsync(CancellationToken cancellationToken) =>
+        ValueTask.FromResult<AgentSession>(new TurnSession());
+
+    protected override ValueTask<System.Text.Json.JsonElement> SerializeSessionCoreAsync(AgentSession session,
+        System.Text.Json.JsonSerializerOptions? jsonSerializerOptions = null, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Taylor OS Copilot sessions last one turn and are never persisted.");
+
+    protected override ValueTask<AgentSession> DeserializeSessionCoreAsync(System.Text.Json.JsonElement serializedState,
+        System.Text.Json.JsonSerializerOptions? jsonSerializerOptions = null, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Taylor OS Copilot sessions last one turn and are never persisted.");
+
+    protected override async Task<AgentResponse> RunCoreAsync(IEnumerable<ChatMessage> messages,
+        AgentSession? session = null, AgentRunOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        var prompt = string.Join("\n", messages.Where(message => message.Role == ChatRole.User).Select(message => message.Text));
+        CopilotTurn turn;
+        try
+        {
+            turn = await runTurn(prompt, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            throw state.Translate(exception);
+        }
+
+        // A denied tool call still means the model tried to act, so the job fails closed.
+        return state.ToolAttempted || turn.RequestedTools
+            ? throw new AgentToolUseException()
+            : new AgentResponse(new ChatMessage(ChatRole.Assistant, turn.Text ?? string.Empty));
+    }
+
+    protected override IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(IEnumerable<ChatMessage> messages,
+        AgentSession? session = null, AgentRunOptions? options = null, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Taylor OS Copilot jobs validate complete responses only.");
+
+    private sealed class TurnSession : AgentSession;
+}
+
+public static class CopilotServiceCollectionExtensions
+{
+    internal const string GitHubTokenVariable = "COPILOT_GITHUB_TOKEN";
+    /// <summary>
+    /// Registers the Copilot-backed <see cref="IAgentFactory"/>. Copilot jobs run under the server's one GitHub token from
+    /// <c>COPILOT_GITHUB_TOKEN</c>; without it they fail with a "Copilot isn't configured" message. Test fakes registered
+    /// earlier take precedence.
+    /// </summary>
+    public static IServiceCollection AddTayOsCopilot(this IServiceCollection services)
+    {
+        services.AddOptions<CopilotOptions>()
+            .BindConfiguration("Copilot")
+            .Configure<IConfiguration>((options, configuration) =>
+                options.GitHubToken ??= configuration[GitHubTokenVariable] is { Length: > 0 } token ? token : null)
+            .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IAgentFactory, CopilotAgentFactory>();
+        return services;
+    }
+}
