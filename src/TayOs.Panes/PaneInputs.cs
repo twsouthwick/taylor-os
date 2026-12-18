@@ -19,9 +19,10 @@ public interface IAccountsPaneSource
 public static class CopilotDisclosure
 {
     public const string MailData = "Classify and Summarize send GitHub Copilot, under this Taylor OS server's GitHub account, the sender's domain and "
-        + "up to 200 characters of the subject and 1,000 of the synced preview for up to 20 unhandled messages, or only the "
-        + "message you select. Sender names and addresses, recipients and attachments are never sent. Copilot can't use tools "
-        + "or change your mailbox, and its results are only suggestions.";
+        + "up to 200 characters of the subject and 1,000 of the synced preview for up to 20 unhandled messages, only the "
+        + "message you select, or up to 20 of the latest synced Inbox messages in its thread. Sender names and addresses, "
+        + "recipients, attachments and message IDs are never sent. Copilot can't use tools or change your mailbox, and its "
+        + "summaries and recommendations are only suggestions.";
 }
 
 public sealed record MailboxSelection(string Alias, string Status);

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261217235620_AddNewsPublisherSessions : Migration
+public partial class _20261218004708_AddNewsPublisherSessions : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

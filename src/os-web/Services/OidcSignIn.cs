@@ -18,6 +18,8 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
         IsHttpsUrl(authority) && IsHttpsUrl(issuer) && issuer!.Length <= 512
         && !string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(clientSecret);
 
+    public string ChallengePath => Enabled ? "/auth/sign-in" : "/sign-in";
+
     private bool HasSettings => authority is not null || issuer is not null || clientId is not null || clientSecret is not null;
     private string? Issuer => issuer;
 
@@ -39,7 +41,7 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             .RequireAssertion(context => OwnerIdentity.GetOwnerId(context.User) is not null));
         var auth = builder.Services.AddAuthentication(CookieScheme).AddCookie(options =>
         {
-            options.LoginPath = "/sign-in";
+            options.LoginPath = settings.ChallengePath;
             options.Cookie.Name = "__Host-TaylorOs";
             options.Cookie.Path = "/";
             options.Cookie.HttpOnly = true;

@@ -53,7 +53,7 @@ internal static class GraphInboxReader
 {
     internal const string Origin = "https://graph.microsoft.com/";
     internal const string DeltaUrl =
-        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$select=subject,from,receivedDateTime,isRead,bodyPreview";
+        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$select=subject,from,receivedDateTime,isRead,bodyPreview,conversationId";
 
     /// <summary>A snapshot covers this window so a large Inbox still finishes; the delta link then tracks later changes.</summary>
     internal static readonly TimeSpan SnapshotWindow = TimeSpan.FromDays(30);
@@ -118,7 +118,8 @@ internal static class GraphInboxReader
                         DateTimeOffset.TryParse(OAuthEmailProvider.ReadString(item, "receivedDateTime"), CultureInfo.InvariantCulture,
                             DateTimeStyles.AssumeUniversal, out var received) ? received : DateTimeOffset.UnixEpoch,
                         item.TryGetProperty("isRead", out var read) && read.ValueKind == JsonValueKind.True,
-                        InboxText.Clean(OAuthEmailProvider.ReadString(item, "bodyPreview"), 1024)));
+                        InboxText.Clean(OAuthEmailProvider.ReadString(item, "bodyPreview"), 1024),
+                        ThreadId(OAuthEmailProvider.ReadString(item, "conversationId"))));
                 }
             }
 
@@ -133,6 +134,9 @@ internal static class GraphInboxReader
             throw new EmailProviderException(EmailProviderFailure.Transient);
         }
     }
+
+    /// <summary>Keeps a provider thread id only when it fits the stored column; anything else means no thread.</summary>
+    private static string? ThreadId(string? value) => value is { Length: > 0 and <= 512 } ? value : null;
 
     private static string Sender(JsonElement item)
     {
@@ -294,7 +298,8 @@ internal static class GmailInboxReader
             CultureInfo.InvariantCulture, out var ms) ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : DateTimeOffset.UnixEpoch;
         return new InboxMessage(id, InboxText.Clean(from, 256), InboxText.Clean(subject, 512), received,
             !labels.Contains("UNREAD"),
-            InboxText.Clean(WebUtility.HtmlDecode(OAuthEmailProvider.ReadString(root, "snippet")), 1024));
+            InboxText.Clean(WebUtility.HtmlDecode(OAuthEmailProvider.ReadString(root, "snippet")), 1024),
+            OAuthEmailProvider.ReadString(root, "threadId") is { } threadId && IsToken(threadId) ? threadId : null);
     }
 
     private static async Task<JsonDocument?> GetAsync(HttpClient client, InboxReadRequest request, string path, CancellationToken ct,

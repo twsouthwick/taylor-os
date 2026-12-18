@@ -149,6 +149,11 @@ internal sealed class PostgresJobQueue(
             throw new InvalidOperationException("Select a message from this owner's synced Inbox to summarize.");
         }
 
+        if (request.Thread && request.MessageId is null)
+        {
+            throw new InvalidOperationException("Select a message to summarize its thread.");
+        }
+
         var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct);
         if (existing is not null)
         {
@@ -186,7 +191,7 @@ internal sealed class PostgresJobQueue(
         else
         {
             payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description,
-                request.MessageId));
+                request.MessageId, request.Thread));
         }
 
         var job = NewJob(ownerId, request.Kind, alias, key, replaySafe, payload, await DatabaseTimeAsync(db, ct));

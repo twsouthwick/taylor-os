@@ -283,9 +283,11 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(m => m.ProviderMessageId).HasMaxLength(512).UseCollation("C");
             entity.Property(m => m.Sender).HasMaxLength(256);
             entity.Property(m => m.Subject).HasMaxLength(512);
+            entity.Property(m => m.ConversationId).HasMaxLength(512).UseCollation("C");
             entity.Property(m => m.Attention).HasConversion<string>().HasMaxLength(32);
             entity.Property(m => m.Suggestion).HasConversion<string>().HasMaxLength(32);
             entity.HasIndex(m => new { m.OwnerId, m.ReceivedAtUtc });
+            entity.HasIndex(m => new { m.OwnerId, m.MailboxAlias, m.ConversationId });
             entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(m => new { m.OwnerId, m.MailboxAlias })
                 .OnDelete(DeleteBehavior.Cascade);
         });

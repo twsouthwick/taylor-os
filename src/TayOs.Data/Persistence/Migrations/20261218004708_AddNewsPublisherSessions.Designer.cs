@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261217235620_AddNewsPublisherSessions")]
-partial class _20261217235620_AddNewsPublisherSessions
+[Migration("20261218004708_AddNewsPublisherSessions")]
+partial class _20261218004708_AddNewsPublisherSessions
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -159,6 +159,11 @@ partial class _20261217235620_AddNewsPublisherSessions
                 b.Property<int>("ContentVersion")
                     .HasColumnType("integer");
 
+                b.Property<string>("ConversationId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
                 b.Property<DateTimeOffset>("FirstSeenAtUtc")
                     .HasColumnType("timestamp with time zone");
 
@@ -194,6 +199,8 @@ partial class _20261217235620_AddNewsPublisherSessions
                 b.HasKey("OwnerId", "MailboxAlias", "ProviderMessageId");
 
                 b.HasIndex("OwnerId", "ReceivedAtUtc");
+
+                b.HasIndex("OwnerId", "MailboxAlias", "ConversationId");
 
                 b.ToTable("inbox_messages");
             });

@@ -112,6 +112,32 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task AThreadIsReadOwnerScopedNewestCappedAndOldestFirst()
+    {
+        await using var test = await CreateAsync(postgres);
+        var alias = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
+        var bobAlias = await test.ConnectAsync(test.OtherOwnerId, "graph", "bob-outlook");
+        InboxMessage At(string id, string subject, int minutes, string? thread) =>
+            Message(id, subject) with { ReceivedAt = Received.AddMinutes(minutes), ConversationId = thread };
+        await test.SeedAsync(test.OwnerId, alias, At("t1", "Plan", 1, "conv"), At("t2", "Re: Plan", 2, "conv"),
+            At("t3", "Re: Plan", 3, "conv"), At("solo", "Solo", 4, null), At("other", "Other", 5, "other-conv"));
+        await test.SeedAsync(test.OtherOwnerId, bobAlias, At("b1", "Bob's reply", 6, "conv"));
+
+        var thread = Assert.IsAssignableFrom<IReadOnlyList<MailContent>>(await test.Inbox.ReadThreadAsync(test.OwnerId, alias, "t1", 2, default));
+        Assert.Equal(["Re: Plan", "Re: Plan"], thread.Select(m => m.Subject));
+        Assert.EndsWith(":t3", thread[1].Id);
+        Assert.Equal(["Solo"], (await test.Inbox.ReadThreadAsync(test.OwnerId, alias, "solo", 20, default))!.Select(m => m.Subject));
+        Assert.Null(await test.Inbox.ReadThreadAsync(test.OwnerId, bobAlias, "b1", 20, default));
+
+        var counts = (await test.Inbox.GetOverviewAsync(test.OwnerId, default)).Messages.ToDictionary(m => m.MessageId, m => m.ThreadCount);
+        Assert.Equal((3, 1, 1), (counts["t2"], counts["solo"], counts["other"]));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(test.OwnerId,
+            new TabWorkRequest("thread", "mail", "Summarize thread", Kind: JobKind.SummarizeMessages, ConnectionAlias: alias,
+                Thread: true), replaySafe: true, default));
+    }
+
+    [PostgresFact]
     public async Task InboxWritesRequireTheOwnersCurrentGrantAndAHeldLease()
     {
         await using var test = await CreateAsync(postgres);

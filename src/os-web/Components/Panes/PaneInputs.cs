@@ -138,5 +138,5 @@ internal static class PaneInputRegistration
     private static PaneInboxPage ToPanePage(InboxGroupPage page, PaneInboxGroup group) =>
         new(group, page.Total, page.Messages.Select(message => new PaneInboxMessage(message.MailboxAlias, message.MessageId,
             message.Sender, message.Subject, message.ReceivedAtUtc, message.IsRead, message.HandledAtUtc,
-            message.Rationale, message.StatusLabel)).ToArray());
+            message.Rationale, message.StatusLabel, message.ThreadCount)).ToArray());
 }

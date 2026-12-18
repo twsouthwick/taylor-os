@@ -82,8 +82,10 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         Assert.Equal(issuer.GetLeftPart(UriPartial.Authority), discovery.Issuer);
         using (var dashboard = await anonymous.GetAsync(web, cancellation))
         {
-            Assert.Equal(HttpStatusCode.Redirect, dashboard.StatusCode);
-            Assert.Equal("/sign-in", new Uri(web, dashboard.Headers.Location!).AbsolutePath);
+            var challengeUrl = Redirect(dashboard, web);
+            Assert.Equal("/auth/sign-in", challengeUrl.AbsolutePath);
+            using var challenge = await anonymous.GetAsync(challengeUrl, cancellation);
+            Assert.Equal(discovery.AuthorizationEndpoint, Redirect(challenge, web).GetLeftPart(UriPartial.Path));
         }
 
         using (var negotiate = await anonymous.PostAsync(new Uri(web, "/_blazor/negotiate?negotiateVersion=1"), null, cancellation))
