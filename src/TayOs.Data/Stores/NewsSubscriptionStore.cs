@@ -3,7 +3,7 @@ using TayOs.Data;
 
 namespace TayOs.Services.News;
 
-internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts)
+internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts, TimeProvider time)
 {
     internal sealed record ModelArticleInput(string Key, string Text, string Label);
 
@@ -19,21 +19,26 @@ internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts
             .ThenBy(entry => entry.SubscriptionId).ThenBy(entry => entry.Key).Take(50)
             .Select(entry => new NewsDigestEntry(entry.SubscriptionId, entry.Key, entry.Title, entry.FeedTitle,
                 entry.Url, entry.Excerpt, entry.ArticleStatus, entry.ArticleReason,
-                entry.ArticleCredentialOrigin, entry.FromPrivateFeed)).ToListAsync(ct));
+                entry.ArticleCredentialOrigin, entry.FromPrivateFeed, entry.ArticlePublisherId)).ToListAsync(ct));
 
     // Call at model dispatch, not at queue time: consent is not carried in the job payload.
     internal Task<ModelArticleInput?> ReadModelInputAsync(Guid owner, Guid subscription, string key, CancellationToken ct) =>
         WithDatabaseAsync(owner, ct, async db =>
         {
+            var now = time.GetUtcNow();
             var source = await db.NewsEntries
                 .Where(entry => entry.SubscriptionId == subscription && entry.Key == key && !entry.FromPrivateFeed)
                 .Select(entry => new
                 {
                     entry.Excerpt,
                     Text = entry.ArticleCredentialOrigin == null
-                        || db.NewsCredentials.Any(row => row.SubscriptionId == subscription
+                        || (entry.ArticlePublisherId == null && db.NewsCredentials.Any(row => row.SubscriptionId == subscription
                             && row.Use == NewsCredentialUse.Article && row.Origin == entry.ArticleCredentialOrigin
-                            && row.Status == NewsCredentialStatus.Connected && row.AllowRemoteArticleText)
+                            && row.Status == NewsCredentialStatus.Connected && row.AllowRemoteArticleText))
+                        || (entry.ArticlePublisherId != null && db.NewsPublisherSessions.Any(row =>
+                            row.PublisherId == entry.ArticlePublisherId && row.Origin == entry.ArticleCredentialOrigin
+                            && row.Status == NewsCredentialStatus.Connected && row.AllowRemoteArticleText
+                            && (row.ExpiresAtUtc == null || row.ExpiresAtUtc > now)))
                         ? entry.ArticleText : null
                 }).SingleOrDefaultAsync(ct);
             return source switch

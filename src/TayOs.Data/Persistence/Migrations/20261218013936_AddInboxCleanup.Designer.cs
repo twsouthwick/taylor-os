@@ -677,6 +677,11 @@ partial class _20261218013936_AddInboxCleanup
                 b.Property<DateTimeOffset?>("ArticlePublishedAtUtc")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<string>("ArticlePublisherId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
                 b.Property<string>("ArticleReason")
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
@@ -740,6 +745,42 @@ partial class _20261218013936_AddInboxCleanup
                     .HasFilter("\"ArticleStatus\" IS NULL OR \"ArticleRetryAtUtc\" IS NOT NULL");
 
                 b.ToTable("news_entries");
+            });
+
+        modelBuilder.Entity("TayOs.Data.NewsPublisherSession", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("PublisherId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<bool>("AllowRemoteArticleText")
+                    .HasColumnType("boolean");
+
+                b.Property<DateTimeOffset?>("ExpiresAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Origin")
+                    .IsRequired()
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)")
+                    .UseCollation("C");
+
+                b.Property<byte[]>("ProtectedState")
+                    .HasColumnType("bytea");
+
+                b.Property<Guid>("Revision")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("Status")
+                    .HasColumnType("integer");
+
+                b.HasKey("OwnerId", "PublisherId");
+
+                b.ToTable("news_publisher_sessions");
             });
 
         modelBuilder.Entity("TayOs.Data.NewsSubscription", b =>
@@ -1046,6 +1087,15 @@ partial class _20261218013936_AddInboxCleanup
             });
 
         modelBuilder.Entity("TayOs.Data.NewsEntry", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.NewsPublisherSession", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()

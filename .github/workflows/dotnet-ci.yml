@@ -92,6 +92,14 @@ jobs:
         if: steps.changes.outputs.dotnet == 'true'
         run: dotnet build taylor-os.slnx --no-restore --configuration Release -p:TreatWarningsAsErrors=true
 
+      - name: Install the sign-in browser for its tests
+        if: steps.changes.outputs.dotnet == 'true'
+        # The News sign-in worker tests drive headless Chromium against synthetic publishers only. Ubuntu's AppArmor
+        # blocks the unprivileged user namespaces Chromium's sandbox needs; the worker keeps its sandbox on.
+        run: |
+          pwsh artifacts/bin/TayOs.NewsBrowser.Tests/release/playwright.ps1 install --with-deps chromium
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
       - name: Check for pending EF model changes
         if: steps.changes.outputs.dotnet == 'true'
         env:

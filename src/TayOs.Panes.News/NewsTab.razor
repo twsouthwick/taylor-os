@@ -8,6 +8,7 @@
 @implements IDisposable
 @inject INewsSubscriptionStore Subscriptions
 @inject INewsCredentialSettings Credentials
+@inject INewsPublisherSignIn PublisherSignIn
 @inject IAgentOrchestratorService Orchestrator
 @inject IPaneFailures Failures
 @inject ILogger<NewsTab> Logger
@@ -66,6 +67,14 @@
                                 <span>@(entry.Excerpt is null ? "No excerpt available for AI summaries." : "Feed excerpt only for AI summaries.")</span>
                             }
                             @if (entry.ArticleStatus == ArticleAvailability.SignInRequired
+                                && PublisherFor(entry) is { } publisher)
+                            {
+                                @if (publisher is { SignInAvailable: true, SignInPending: false })
+                                {
+                                    <button type="button" disabled="@_busy" @onclick="() => StartPublisherAsync(publisher)">Reconnect @publisher.Name</button>
+                                }
+                            }
+                            else if (entry.ArticleStatus == ArticleAvailability.SignInRequired
                                 && _feeds?.FirstOrDefault(feed => feed.Id == entry.SubscriptionId) is { FeedSignInRequired: false } source)
                             {
                                 <button type="button" disabled="@_busy" @onclick="() => StartCredential(source, NewsCredentialUse.Article)">Reconnect article access</button>
@@ -79,6 +88,64 @@
                 <p>No saved news entries yet.</p>
             }
         </div>
+
+        @if (_publishers.Count > 0)
+        {
+            <div class="detail-card">
+                <h3>Publisher sign-in</h3>
+                <p>For supported publishers only. Sign-in opens a separate, isolated browser window where you complete every
+                    step yourself, including MFA. Taylor OS doesn't fill in forms, solve CAPTCHAs or get around paywalls,
+                    and other publishers stay excerpt-only.</p>
+                <ul class="detail-list">
+                    @foreach (var publisher in _publishers)
+                    {
+                        <li @key="publisher.Id">
+                            <strong>@publisher.Name</strong> <span class="feed-url">@publisher.Origin</span>
+                            @if (publisher.AuthorizedApiUrl is not null)
+                            {
+                                <span>@publisher.Name offers an authorized API. Use its token as article credentials for @publisher.Origin instead of signing in.</span>
+                                <a href="@publisher.AuthorizedApiUrl" rel="noreferrer" target="_blank">About the API</a>
+                            }
+                            else if (publisher.SignInPending)
+                            {
+                                <span role="status">Finish signing in to @publisher.Name in the browser window, then choose Finish sign-in.</span>
+                                <div class="mailbox-actions">
+                                    <button type="button" disabled="@_busy" @onclick="() => FinishPublisherAsync(publisher)">Finish sign-in</button>
+                                    <button type="button" disabled="@_busy" @onclick="() => CancelPublisherAsync(publisher)">Cancel sign-in</button>
+                                </div>
+                            }
+                            else
+                            {
+                                <span>@PublisherStatus(publisher)</span>
+                                @if (!publisher.SignInAvailable)
+                                {
+                                    <span>Sign-in is unavailable because the browser worker isn't running.</span>
+                                }
+                                <div class="mailbox-actions">
+                                    @* Only signing in needs the browser worker; a saved session can always be revoked. *@
+                                    @if (publisher.SignInAvailable)
+                                    {
+                                        <button type="button" disabled="@_busy" @onclick="() => StartPublisherAsync(publisher)">@SignInLabel(publisher)</button>
+                                    }
+                                    @if (publisher.Status is NewsCredentialStatus.Connected or NewsCredentialStatus.SignInRequired)
+                                    {
+                                        <button type="button" disabled="@_busy" @onclick="() => SignOutPublisherAsync(publisher)">Sign out of @publisher.Name</button>
+                                    }
+                                </div>
+                                @if (publisher.Status == NewsCredentialStatus.Connected)
+                                {
+                                    <p>AI summaries can send article text read with your @publisher.Name session to GitHub Copilot's
+                                        remote model. Your session is never sent. Without your permission, only the feed excerpt is used.</p>
+                                    <button type="button" disabled="@_busy" @onclick="() => SetPublisherConsentAsync(publisher)">
+                                        @(publisher.AllowRemoteArticleText ? "Use excerpts only" : "Allow full article text for AI summaries")
+                                    </button>
+                                }
+                            }
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
 
         <form @onsubmit="AddAsync" @onsubmit:preventDefault>
             <label>Feed URL <input type="url" @bind="_url" maxlength="2048" placeholder="https://example.com/feed.xml" required disabled="@_busy" /></label>
@@ -254,6 +321,7 @@
     private List<NewsSubscriptionView>? _feeds;
     private List<NewsDigestEntry>? _digest;
     private List<NewsCredentialView> _credentials = [];
+    private List<NewsPublisherView> _publishers = [];
     private Guid? _credentialSubscription;
     private NewsCredentialUse? _credentialUse;
     private NewsCredentialScheme _credentialScheme;
@@ -308,6 +376,7 @@
         var fingerprint = RefreshFingerprint();
         var feeds = await Subscriptions.ListAsync(owner, ct);
         _credentials = await Credentials.ListAsync(owner, ct);
+        _publishers = await PublisherSignIn.ListAsync(owner, ct);
         if (_digest is null || ActiveRefresh is null)
         {
             _digest = await Subscriptions.ReadDigestAsync(owner, ct);
@@ -319,8 +388,83 @@
     private NewsCredentialView? FindCredential(Guid subscription, NewsCredentialUse use) =>
         _credentials.FirstOrDefault(access => access.SubscriptionId == subscription && access.Use == use);
 
-    private bool AllowsArticleText(NewsDigestEntry entry) =>
-        FindCredential(entry.SubscriptionId, NewsCredentialUse.Article) is
+    /// <summary>
+    /// The publisher whose browser sign-in would restore this entry. Refresh reads an article with the feed's article
+    /// credentials when they cover its origin, so those entries reconnect their credentials instead.
+    /// </summary>
+    private NewsPublisherView? PublisherFor(NewsDigestEntry entry) => entry.ArticlePublisherId is { } publisherId
+        ? _publishers.FirstOrDefault(publisher => publisher.AuthorizedApiUrl is null && publisher.Id == publisherId)
+        : entry.ArticleCredentialOrigin is null && entry.Url is not null
+            ? _publishers.FirstOrDefault(publisher => publisher.AuthorizedApiUrl is null
+                && entry.Url.StartsWith(publisher.Origin + "/", StringComparison.Ordinal)
+                && FindCredential(entry.SubscriptionId, NewsCredentialUse.Article)?.Origin != publisher.Origin)
+            : null;
+
+    private static string PublisherStatus(NewsPublisherView publisher) => publisher.Status switch
+    {
+        NewsCredentialStatus.Connected => "Signed in. Full articles are read with your session.",
+        NewsCredentialStatus.SignInRequired => "Sign-in required. Your session expired or no longer has access; the digest uses excerpts.",
+        NewsCredentialStatus.Revoked => "Signed out. The digest uses excerpts.",
+        _ => "Not signed in. The digest uses excerpts."
+    };
+
+    private static string SignInLabel(NewsPublisherView publisher) => publisher.Status switch
+    {
+        NewsCredentialStatus.SignInRequired => $"Reconnect {publisher.Name}",
+        NewsCredentialStatus.Connected => "Sign in again",
+        _ => $"Sign in to {publisher.Name}"
+    };
+
+    private Task StartPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
+    {
+        await PublisherSignIn.StartAsync(owner, publisher.Id, ct);
+        _status = $"A sign-in window for {publisher.Name} opened. Complete every step there, then choose Finish sign-in.";
+        _publishers = await PublisherSignIn.ListAsync(owner, ct);
+    });
+
+    private Task FinishPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
+    {
+        try
+        {
+            await PublisherSignIn.FinishAsync(owner, publisher.Id, ct);
+            _status = $"Signed in to {publisher.Name}. Refresh feeds to read full articles.";
+            _digest = null;
+            await ReloadAsync(owner, ct);
+        }
+        finally
+        {
+            _publishers = await PublisherSignIn.ListAsync(owner, ct);
+        }
+    });
+
+    private Task CancelPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
+    {
+        await PublisherSignIn.CancelAsync(owner, publisher.Id, ct);
+        _status = "Sign-in canceled. Nothing was saved.";
+        _publishers = await PublisherSignIn.ListAsync(owner, ct);
+    });
+
+    private Task SignOutPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
+    {
+        var signedOut = await PublisherSignIn.SignOutAsync(owner, publisher.Id, ct);
+        _status = signedOut ? $"Signed out of {publisher.Name} and the saved session deleted." : "This sign-in has already changed.";
+        _digest = null;
+        await ReloadAsync(owner, ct);
+    });
+
+    private Task SetPublisherConsentAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
+    {
+        var allow = !publisher.AllowRemoteArticleText;
+        var saved = await PublisherSignIn.SetConsentAsync(owner, publisher.Id, allow, ct);
+        _status = !saved ? "This sign-in has already changed." : allow
+            ? "Full article text is allowed for AI summaries." : "AI summaries will use excerpts only.";
+        await ReloadAsync(owner, ct);
+    });
+
+    private bool AllowsArticleText(NewsDigestEntry entry) => entry.ArticlePublisherId is { } publisherId
+        ? _publishers.Any(publisher => publisher.Id == publisherId
+            && publisher is { Status: NewsCredentialStatus.Connected, AllowRemoteArticleText: true })
+        : FindCredential(entry.SubscriptionId, NewsCredentialUse.Article) is
             { Status: NewsCredentialStatus.Connected, AllowRemoteArticleText: true } access
         && access.Origin == entry.ArticleCredentialOrigin;
 
