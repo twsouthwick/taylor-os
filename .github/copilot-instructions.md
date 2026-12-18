@@ -41,16 +41,16 @@ This repository combines a .NET 11 Blazor dashboard app with a separate Node-bas
 
 ## Adding a dashboard pane
 
-Each pane is a Razor Class Library, `src/TayOs.Panes.<Pane>`, with bUnit tests in `tests/TayOs.Panes.<Pane>.Tests`. The Calendar pane hasn't moved yet and is still in `src/os-web/Components/Panes/Calendar`. [DEVELOPER.md](../DEVELOPER.md#dashboard-panes) is the full guide.
+All dashboard panes live in the `TayOs.Panes` Razor Class Library, with one folder per pane under `src/TayOs.Panes/` and matching bUnit test folders under `tests/TayOs.Panes.Tests/`. [DEVELOPER.md](../DEVELOPER.md#dashboard-panes) is the full guide.
 
-1. Put the component and descriptor in the pane's library. The component uses `@inherits PaneComponent` and reads dashboard state and callbacks from the shared `Context` parameter. The descriptor inherits `PaneView<YourComponent>` and implements `IPaneView`, with a unique, stable `Id`, a `Title` and an `Icon`. No route or `Home.razor` change is needed.
-2. A pane library may reference only `TayOs.Core` and `TayOs.Panes`; a build check in its project file enforces this. Put pane input contracts in `src/TayOs.Panes` and use them, rather than importing another pane, the host or `TayOs.Data`.
-3. Reference the library from `src/os-web/os-web.csproj` and add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/Panes/PaneViewExtensions.cs`. Registration order is tab order. Implement production input adapters in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call the pane's `Add<Pane>PaneInputs()` extension alongside its descriptor.
-4. For a new library, add it and its test project to `taylor-os.slnx`, and add the library to the production `Dockerfile` and the path filter in `.github/workflows/container.yml`. Reference it from `tests/TayOs.Panes.Tests` and add its pane name to `PaneNamespaceBoundaryTests`, which fails when one concrete pane namespace uses another; the root `TayOs.Components.Panes` namespace and `Layout` stay shared.
+1. Put the component and descriptor in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. The component uses `@inherits PaneComponent` and reads dashboard state and callbacks from the shared `Context` parameter. The descriptor inherits `PaneView<YourComponent>`, with a unique, stable `Id`, a `Title` and an `Icon`.
+2. Put pane-specific input contracts in the pane folder and shared inputs in the root `TayOs.Components.Panes` namespace. Do not depend on another pane's namespace; the root namespace and `Layout` stay shared. A build check restricts `TayOs.Panes` to Core and the .NET and ASP.NET Core shared frameworks.
+3. Add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/Panes/PaneViewExtensions.cs`. Registration order is tab order. If production input adapters are needed, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. No route, `Home.razor`, project, solution or container changes are needed just to add a pane.
+4. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Update the pane list and colocation theory in `tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs`, and update the host's `PaneViewRegistrationTests` for tab registration and order.
 
-`IPaneView.RegisterServices` is for services that a pane library can construct itself. Use `TryAddSingleton`, `TryAddScoped` or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections. Register host-owned services and persistence in `os-web` and runtime resources in `src/TayOs.AppHost`, not in pane libraries.
+`IPaneView.RegisterServices` is for services that `TayOs.Panes` can construct itself. Use `TryAddSingleton`, `TryAddScoped` or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections. Register host-owned services and persistence in `os-web` and runtime resources in `src/TayOs.AppHost`.
 
-Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and run the pane's tests with `dotnet test tests/TayOs.Panes.<Pane>.Tests/TayOs.Panes.<Pane>.Tests.csproj --nologo`. For changes to pane registration or tab order, run `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
+Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and run the pane's tests with `dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.<Pane>' --nologo` (replace `<Pane>` with the pane's namespace segment). For changes to pane registration or tab order, run `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
 
 ## Key conventions
 - Use `WorkItemProgress` and the orchestrator layer for async work rather than embedding transient state directly in a Razor component.
@@ -74,7 +74,7 @@ Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and ru
 
 ## Current topology
 - `src/os-web` is the web application host.
-- `src/TayOs.Core`, `src/TayOs.Data`, `src/TayOs.Panes` and the `src/TayOs.Panes.<Pane>` libraries hold the shared contracts, PostgreSQL persistence, shared pane infrastructure and individual panes. See [DEVELOPER.md](../DEVELOPER.md) for what each project owns.
+- `src/TayOs.Core` holds shared contracts, `src/TayOs.Data` owns PostgreSQL persistence, and `src/TayOs.Panes` contains all dashboard panes and their shared infrastructure. See [DEVELOPER.md](../DEVELOPER.md) for what each project owns.
 - `src/TayOs.AppHost` orchestrates the app and can grow to include other services as needed.
 - `.github/extensions/taylor-os` holds the canvas, CLI extension logic, and tests, separate from the dashboard runtime.
 - `.github/extensions/delivery-board` holds the delivery board canvas and the orchestration tools.

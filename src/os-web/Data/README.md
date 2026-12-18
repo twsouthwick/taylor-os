@@ -4,7 +4,7 @@
 protected persistence. `os-web` composes those services, runs startup migrations before serving
 requests, and activates the job worker and schedulers. Provider implementations (including shared
 Redis/HybridCache, RSS and Graph) stay in the host; `TayOs.AppHost` supplies resources and connection
-references. Neither the pane libraries nor Core should reference Data.
+references. Neither `TayOs.Panes` nor Core should reference Data.
 
 The web app applies EF Core migrations from `src/TayOs.Data/Persistence/Migrations` at
 startup under a PostgreSQL advisory lock that also
