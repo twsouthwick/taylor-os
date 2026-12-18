@@ -1,0 +1,46 @@
+.agenda-day {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding-block: 0.5rem;
+    border-block-end: 1px solid var(--line);
+}
+
+.agenda-day h4 {
+    margin: 0;
+    font-size: 0.9375rem;
+}
+
+.agenda-day__events {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.agenda-event {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.agenda-event[data-declined] .agenda-event__title {
+    color: var(--text-muted);
+    text-decoration: line-through;
+}
+
+.agenda-event__time {
+    min-width: 8rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.agenda-day__empty,
+.agenda-day__free {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}

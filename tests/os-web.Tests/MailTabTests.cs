@@ -43,7 +43,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
         var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext()));
-        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll(".inbox-loading")));
+        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll("[data-state=loading]")));
 
         // Find and click on the renderer's dispatcher so a concurrent re-render cannot replace the handler.
         async Task<Task> Click(string text)
@@ -54,7 +54,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         }
 
         // Mailbox selection and its jobs are in the Settings view.
-        await tab.InvokeAsync(() => tab.Find(".mail-rail button[data-view=Settings]").Click());
+        await tab.InvokeAsync(() => RailItem(tab, "Settings").Click());
         var stale = await Click("Sync and classify");
         var staleRequest = await orchestrator.Requests.Reader.ReadAsync();
         Assert.Equal("workiq", staleRequest.Request.ConnectionAlias);
@@ -97,10 +97,10 @@ public sealed class MailTabTests(PostgresFixture postgres)
         var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext()));
 
         // The message list shows one folder at a time; the rail counts every folder.
-        Task OpenFolder(InboxGroup group) => tab.Find($".mail-rail button[data-folder={group}]").ClickAsync(new MouseEventArgs());
+        Task OpenFolder(InboxGroup group) => ClickAsync(tab, () => RailItem(tab, FolderTitle(group)));
         string List(InboxGroup group) => tab.Find($".message-list[data-group={group}]").TextContent;
-        int Total() => tab.FindAll(".mail-rail .rail-count").Sum(count => int.Parse(count.TextContent));
-        AngleSharp.Dom.IElement Action(string text) => tab.FindAll(".reading-pane button").Single(b => b.TextContent.Trim() == text);
+        int Total() => tab.FindAll(".pane-rail .pane-rail-item__count").Sum(count => int.Parse(count.TextContent));
+        AngleSharp.Dom.IElement Action(string text) => tab.FindAll(".pane-detail__actions button").Single(b => b.TextContent.Trim() == text);
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", List(InboxGroup.NeedsYou)));
         Assert.Contains("Take action", List(InboxGroup.NeedsYou));
         Assert.Contains("Synced just now", tab.Find(".inbox-mailbox").TextContent);
@@ -111,14 +111,14 @@ public sealed class MailTabTests(PostgresFixture postgres)
 
         await OpenFolder(InboxGroup.NeedsYou);
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", List(InboxGroup.NeedsYou)));
-        await tab.FindAll(".message-row").Single(row => row.TextContent.Contains("Contract to sign")).ClickAsync(new MouseEventArgs());
-        await Action("Mark handled").ClickAsync(new MouseEventArgs());
+        await ClickAsync(tab, () => tab.FindAll(".message-row").Single(row => row.TextContent.Contains("Contract to sign")));
+        await ClickAsync(tab, () => Action("Mark handled"));
         tab.WaitForAssertion(() => Assert.DoesNotContain("Contract to sign", List(InboxGroup.NeedsYou)));
         Assert.Contains("Your mailbox was not changed", tab.Find("[role=status]").TextContent);
 
         // The reading pane follows the handled message to Left alone, where it can be undone.
-        tab.WaitForAssertion(() => Assert.Contains("Left alone · Handled", tab.Find(".reading-pane .message-status").TextContent));
-        await Action("Undo").ClickAsync(new MouseEventArgs());
+        tab.WaitForAssertion(() => Assert.Contains("Left alone · Handled", tab.Find(".pane-detail__meta .status-chip").TextContent));
+        await ClickAsync(tab, () => Action("Undo"));
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", List(InboxGroup.NeedsYou)));
 
         await tab.Find("input[type=search]").InputAsync(new ChangeEventArgs { Value = "lunch" });
@@ -157,8 +157,8 @@ public sealed class MailTabTests(PostgresFixture postgres)
         // The dashboard polls again with the same (empty) job list after the database recovers.
         tab.Render(parameters => parameters.Add(p => p.Context, paneContext));
         // The unclassified message is in Left alone.
-        tab.WaitForAssertion(() => Assert.Equal("1", tab.Find(".mail-rail button[data-folder=LeftAlone] .rail-count").TextContent));
-        await tab.Find(".mail-rail button[data-folder=LeftAlone]").ClickAsync(new MouseEventArgs());
+        tab.WaitForAssertion(() => Assert.Equal("1", RailItem(tab, "Left alone").QuerySelector(".pane-rail-item__count")!.TextContent));
+        await ClickAsync(tab, () => RailItem(tab, "Left alone"));
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", tab.Find(".message-list").TextContent));
         Assert.DoesNotContain("could not be refreshed", tab.Markup);
         Assert.NotEmpty(tab.FindAll(".inbox-mailbox button"));
@@ -199,6 +199,32 @@ public sealed class MailTabTests(PostgresFixture postgres)
             Request.Id, Request.Source, Request.Title, WorkItemStatus.Queued, 0, "Queued", DateTimeOffset.UtcNow, [], [],
             Request.Kind, Request.ConnectionAlias));
     }
+
+    // Background loads re-render the pane and retire event handlers, so find the element again if a click lands on a retired one.
+    private static async Task ClickAsync(IRenderedComponent<MailTab> tab, Func<AngleSharp.Dom.IElement> find)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await tab.InvokeAsync(() => find().ClickAsync(new MouseEventArgs()));
+                return;
+            }
+            catch (Bunit.Rendering.UnknownEventHandlerIdException) when (attempt < 5)
+            {
+            }
+        }
+    }
+
+    private static AngleSharp.Dom.IElement RailItem(IRenderedComponent<MailTab> tab, string text) =>
+        tab.FindAll(".pane-rail .pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")!.TextContent == text);
+
+    private static string FolderTitle(InboxGroup group) => group switch
+    {
+        InboxGroup.NeedsYou => "Needs you",
+        InboxGroup.SuggestedCleanup => "Suggested cleanup",
+        _ => "Left alone"
+    };
 
     private static PaneViewContext EmptyPaneContext(IReadOnlyList<WorkItemProgress>? workItems = null) =>
         new(workItems ?? [], null, default, default);

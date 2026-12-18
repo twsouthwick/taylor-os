@@ -1,0 +1,14 @@
+.job-log {
+    margin-block-start: 1rem;
+}
+
+.job-log ol {
+    max-block-size: 18rem;
+    overflow-y: auto;
+    padding-inline-start: 1.75rem;
+    overflow-wrap: anywhere;
+}
+
+.job-log li {
+    margin-block-end: .35rem;
+}

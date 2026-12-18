@@ -1,0 +1,31 @@
+.today-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+.today-card h3 {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin: 0;
+    font-size: 1rem;
+}
+
+.today-card__count {
+    padding: 0 0.45rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.8125rem;
+}
+
+.today-card ::deep .today-card__empty {
+    margin: 0;
+    color: var(--text-muted);
+}

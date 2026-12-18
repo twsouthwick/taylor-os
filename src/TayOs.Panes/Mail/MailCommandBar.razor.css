@@ -1,0 +1,13 @@
+.inbox-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+}
+
+.inbox-filters label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}

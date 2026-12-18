@@ -68,13 +68,16 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         {
             Assert.Contains("Gmail needs a reply", tab.Markup);
             Assert.Contains("Outlook needs action", tab.Markup);
-            Assert.Contains("Last successful Inbox refresh:", tab.Markup);
-            Assert.Contains("Showing the last successful sync.", tab.Markup);
+            Assert.Contains("An Inbox couldn't be refreshed. See Sources for details.", tab.Markup);
         });
         Assert.DoesNotContain("Unclassified mail", tab.Markup);
         Assert.DoesNotContain("Other owner's mail", tab.Markup);
         Assert.DoesNotContain("bob-gmail", tab.Markup);
         Assert.DoesNotContain("Private job", tab.Markup);
+        await tab.Find(".today-sources-toggle").ClickAsync(new MouseEventArgs());
+        Assert.Contains("Last successful Inbox refresh:", tab.Markup);
+        Assert.Contains("Showing the last successful sync.", tab.Markup);
+        Assert.DoesNotContain("bob-gmail", tab.Markup);
         Assert.Single(tab.FindAll("button"), button => button.TextContent.Trim() == "Refresh calendars");
 
         var gmailAccount = Assert.Single(tab.FindAll("fieldset"), account => account.TextContent.Contains("alice-gmail", StringComparison.Ordinal));
@@ -87,6 +90,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         tab.Render(parameters => parameters
             .Add(component => component.Tabs, paneViews.Compose(paneContext))
             .Add(component => component.WorkItems, paneContext.WorkItems));
+        await tab.Find(".today-sources-toggle").ClickAsync(new MouseEventArgs());
         tab.WaitForAssertion(() => Assert.Contains($"{refresh.Title} — Queued: {refresh.Message}", tab.FindAll("li").Select(li => li.TextContent)));
 
         var gmailMessage = Assert.Single(tab.FindAll("li"), row => row.TextContent.Contains("Gmail needs a reply", StringComparison.Ordinal));

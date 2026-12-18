@@ -1,0 +1,18 @@
+<form class="news-add-form" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+    <label for="news-feed-url">Feed URL</label>
+    <div class="news-add-row">
+        <input id="news-feed-url" type="url" @bind="_url" maxlength="2048" placeholder="https://example.com/feed.xml" required disabled="@Busy" />
+        <button type="submit" class="button-primary" disabled="@Busy">Add feed</button>
+    </div>
+</form>
+
+@code {
+    private string _url = "";
+
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Receives the URL to follow. Re-key this form after a successful add to clear it.</summary>
+    [Parameter] public EventCallback<string> OnAdd { get; set; }
+
+    private Task SubmitAsync() => OnAdd.InvokeAsync(_url);
+}

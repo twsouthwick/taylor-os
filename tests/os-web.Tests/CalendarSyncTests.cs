@@ -117,13 +117,17 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             ui.JSInterop.SetupModule("./_content/TayOs.Panes.Today/today.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
             var tab = ui.Render<TodayTab>(parameters =>
                 parameters.Add(component => component.Context, new PaneViewContext([], null, default, default)));
-            tab.WaitForAssertion(() => Assert.Contains("Time zone: America/Los_Angeles", tab.Markup));
+            // The zone shows in the command bar before the calendars finish loading, so wait for the agenda itself.
+            tab.WaitForAssertion(() => Assert.NotEmpty(tab.FindAll(".agenda-event")));
+            Assert.Contains("Time zone: America/Los_Angeles", tab.Markup);
             Assert.Contains("First", tab.Markup);
             Assert.Contains("Second account", tab.Markup);
             Assert.DoesNotContain("Other owner", tab.Markup);
+            await tab.Find(".today-sources-toggle").ClickAsync(new());
             var personal = Assert.Single(tab.FindAll("label.calendar-inclusion"),
                 label => label.TextContent.Contains("Include Personal", StringComparison.Ordinal));
             await personal.QuerySelector("input")!.ChangeAsync(new ChangeEventArgs { Value = false });
+            await tab.Find(".today-sources-toggle").ClickAsync(new());
             Assert.DoesNotContain("First", tab.Markup);
             Assert.Contains("Second account", tab.Markup);
         }

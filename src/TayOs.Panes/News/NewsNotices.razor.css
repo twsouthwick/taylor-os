@@ -1,0 +1,16 @@
+.news-notice {
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--accent);
+    border-radius: var(--radius-small);
+    background: var(--surface-muted);
+}
+
+.news-notice--error {
+    border-inline-start-color: var(--danger);
+}
+
+.news-refresh {
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}

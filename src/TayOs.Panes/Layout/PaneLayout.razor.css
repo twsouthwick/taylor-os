@@ -4,11 +4,10 @@
     grid-template-areas: "bar" "main";
     gap: 1rem;
     min-width: 0;
-    padding: clamp(1rem, 2.5vw, 1.5rem);
+    padding: var(--panel-padding);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
-    box-shadow: 0 2px 6px var(--shadow);
     overflow-wrap: anywhere;
 }
 
@@ -55,7 +54,9 @@
         grid-template-columns: minmax(0, 1fr);
         grid-template-areas: "bar" "main" "detail";
     }
+}
 
+@media (max-width: 72rem) {
     .pane-layout--rail.pane-layout--detail {
         grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr);
         grid-template-areas: "bar bar" "rail main" "rail detail";
@@ -64,9 +65,12 @@
 
 @media (max-width: 48rem) {
     .pane-layout--rail,
-    .pane-layout--detail,
     .pane-layout--rail.pane-layout--detail {
         grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "bar" "rail" "main";
+    }
+
+    .pane-layout--rail.pane-layout--detail {
         grid-template-areas: "bar" "rail" "main" "detail";
     }
 }

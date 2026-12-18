@@ -8,6 +8,7 @@
 @implements IAsyncDisposable
 @inject IAgentOrchestratorService Orchestrator
 @inject JobSignals JobSignals
+@inject JobLogStore JobLogs
 @inject TimeProvider Time
 @inject ILogger<Home> Logger
 @inject PaneViewManager PaneViews
@@ -40,7 +41,8 @@
         AccountsOutcome,
         EventCallback.Factory.Create<WorkItemProgress>(this, CancelAsync),
         EventCallback.Factory.Create<WorkItemProgress>(this, RetryAsync),
-        EventCallback.Factory.Create(this, () => RefreshAsync(_lifetime.Token))));
+        EventCallback.Factory.Create(this, () => RefreshAsync(_lifetime.Token)),
+        ReadJobLogAsync));
 
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<WorkItemProgress> _workItems = [];
@@ -105,6 +107,24 @@
 
     private Task CancelAsync(WorkItemProgress item) => RunJobActionAsync(async (ownerId, ct) =>
         await Orchestrator.CancelAsync(ownerId, item.Id, ct) ? "Cancellation requested." : "This job is no longer cancellable.");
+
+    private async Task<IReadOnlyList<JobLogEntry>?> ReadJobLogAsync(string id, CancellationToken ct)
+    {
+        if (_ownerId is not Guid ownerId)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await JobLogs.ReadAsync(ownerId, id, ct);
+        }
+        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        {
+            Logger.LogWarning("Could not load job logs ({ExceptionType}).", exception.GetType().Name);
+            return null;
+        }
+    }
 
     private Task RetryAsync(WorkItemProgress item) => RunJobActionAsync(async (ownerId, ct) =>
         await Orchestrator.RetryAsync(ownerId, item.Id, ct) is not null ? "Retry is recorded in Workstreams." : "This job cannot be retried.");

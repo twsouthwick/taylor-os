@@ -1,0 +1,11 @@
+.news-excerpt {
+    white-space: pre-line;
+}
+
+.news-story-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}

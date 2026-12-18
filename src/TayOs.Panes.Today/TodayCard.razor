@@ -1,0 +1,22 @@
+<section class="today-card @Class" aria-labelledby="@HeadingId">
+    <h3 id="@HeadingId">@Title @if (Count is > 0)
+        {
+            <span class="today-card__count">@Count</span>
+        }
+    </h3>
+    @ChildContent
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    /// <summary>Id of the heading, unique in the pane.</summary>
+    [Parameter, EditorRequired] public string HeadingId { get; set; } = "";
+
+    /// <summary>Optional count shown after the title; zero hides it.</summary>
+    [Parameter] public int? Count { get; set; }
+
+    [Parameter] public string? Class { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

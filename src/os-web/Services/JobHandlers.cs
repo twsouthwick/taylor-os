@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using TayOs.Data;
 using TayOs.Models;
 
@@ -11,7 +12,7 @@ internal interface IJobHandler<TPayload>
     Task<JobOutcome> RunAsync(TPayload payload, JobExecution execution, CancellationToken cancellationToken);
 }
 
-internal sealed class JobExecution(JobSnapshot job, IJobQueue queue)
+internal sealed class JobExecution(JobSnapshot job, IJobQueue queue, ILogger? log = null)
 {
     public Guid Id => job.Id;
     public Guid ExecutionId => job.ExecutionId;
@@ -22,6 +23,8 @@ internal sealed class JobExecution(JobSnapshot job, IJobQueue queue)
     public int Checkpoint { get; private set; } = job.Checkpoint;
     public int Progress { get; private set; } = job.Progress;
     public JobResult? PartialResult { get; } = job.Result is null ? null : queue.ReadResult(job);
+
+    public ILogger Log { get; } = log ?? NullLogger.Instance;
 
     public Task ReportAsync(int checkpoint, int progress, string message, JobResult partialResult, CancellationToken cancellationToken) =>
         ReportCoreAsync(checkpoint, progress, message, partialResult, false, cancellationToken);
@@ -49,6 +52,7 @@ internal sealed class JobExecution(JobSnapshot job, IJobQueue queue)
 
         Checkpoint = checkpoint;
         Progress = progress;
+        Log.LogInformation("Checkpoint {Checkpoint} saved ({Progress}% complete).", checkpoint, progress);
     }
 }
 

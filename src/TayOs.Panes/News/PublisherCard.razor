@@ -1,0 +1,62 @@
+<li class="news-publisher">
+    <div class="news-publisher__header">
+        <strong>@Publisher.Name</strong>
+        <span class="feed-url">@Publisher.Origin</span>
+    </div>
+    @if (Publisher.AuthorizedApiUrl is not null)
+    {
+        <span>@Publisher.Name offers an authorized API. Use its token as article credentials for @Publisher.Origin instead of signing in.</span>
+        <a href="@Publisher.AuthorizedApiUrl" rel="noreferrer" target="_blank">About the API</a>
+    }
+    else if (Publisher.SignInPending)
+    {
+        <span role="status">Finish signing in to @Publisher.Name in the browser window, then choose Finish sign-in.</span>
+        <div class="news-actions">
+            <button type="button" class="button-primary" disabled="@Busy" @onclick="OnFinish">Finish sign-in</button>
+            <button type="button" disabled="@Busy" @onclick="OnCancel">Cancel sign-in</button>
+        </div>
+    }
+    else
+    {
+        <span>@NewsLabels.PublisherStatus(Publisher)</span>
+        @if (!Publisher.SignInAvailable)
+        {
+            <span>Sign-in is unavailable because the browser worker isn't running.</span>
+        }
+        <div class="news-actions">
+            @* Only signing in needs the browser worker; a saved session can always be revoked. *@
+            @if (Publisher.SignInAvailable)
+            {
+                <button type="button" disabled="@Busy" @onclick="OnStart">@NewsLabels.SignInLabel(Publisher)</button>
+            }
+            @if (Publisher.Status is NewsCredentialStatus.Connected or NewsCredentialStatus.SignInRequired)
+            {
+                <button type="button" disabled="@Busy" @onclick="OnSignOut">Sign out of @Publisher.Name</button>
+            }
+        </div>
+        @if (Publisher.Status == NewsCredentialStatus.Connected)
+        {
+            <p class="news-hint">AI summaries can send article text read with your @Publisher.Name session to GitHub Copilot's
+                remote model. Your session is never sent. Without your permission, only the feed excerpt is used.</p>
+            <button type="button" disabled="@Busy" @onclick="OnConsent">
+                @(Publisher.AllowRemoteArticleText ? "Use excerpts only" : "Allow full article text for AI summaries")
+            </button>
+        }
+    }
+</li>
+
+@code {
+    [Parameter, EditorRequired] public NewsPublisherView Publisher { get; set; } = default!;
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter] public EventCallback OnStart { get; set; }
+
+    [Parameter] public EventCallback OnFinish { get; set; }
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    [Parameter] public EventCallback OnSignOut { get; set; }
+
+    [Parameter] public EventCallback OnConsent { get; set; }
+}

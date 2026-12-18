@@ -1,0 +1,172 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.Logging
+@inherits PaneComponent
+@implements IDisposable
+@inject IAgentOrchestratorService Orchestrator
+@inject IMailboxSelection SelectionStore
+@inject IMailPaneInbox Inbox
+@inject IMailPaneCleanup Cleanup
+@inject IPaneFailures Failures
+@inject TimeProvider Time
+@inject ILogger<MailTab> Logger
+
+@* Composes the Mail pane on the shared pane layout: command bar, navigation rail, the open view and, for a folder, the
+   reading pane. State and actions live in the state classes. *@
+<PaneLayout class="mail-pane" Label="Mail" CommandBar="CommandBar" Rail="Rail" Detail="@(ShowsFolder ? Detail : null)">
+    @if (_inbox.Message is not null)
+    {
+        <PaneState Kind="PaneStateKind.Notice" State="inbox-status">@_inbox.Message</PaneState>
+    }
+    @switch (_view)
+    {
+        case MailView.Cleanup:
+            <CleanupView Mailboxes="_inbox.Overview.Mailboxes" State="_cleanup" SimilarityEnabled="Inbox.SimilarityEnabled" />
+            break;
+        case MailView.Settings:
+            <SettingsView Selection="_selection" />
+            break;
+        default:
+            @if (_session.OwnerId is null)
+            {
+                <PaneState State="signed-out">@_selection.StatusMessage</PaneState>
+            }
+            else if (!_inbox.Loaded)
+            {
+                <PaneState Kind="PaneStateKind.Loading" State="loading">Loading saved Inbox…</PaneState>
+            }
+            else if (_inbox.Unavailable)
+            {
+                <PaneState Kind="PaneStateKind.Notice" State="unavailable">Saved Inbox data is temporarily unavailable.</PaneState>
+            }
+            else if (!_inbox.HasMailboxes)
+            {
+                <PaneState State="no-mailboxes">Connect an Outlook or Gmail account in Accounts to sync your Inbox.</PaneState>
+            }
+            else
+            {
+                <MessageList @key="_inbox.Folder" @ref="_list" Group="_inbox.Folder" Title="@MailInboxState.FolderTitle(_inbox.Folder)"
+                             Total="_inbox.Overview.Group(_inbox.Folder).Total" ItemsProvider="_inbox.ProvideMessagesAsync"
+                             SelectedKey="_inbox.SelectedKey" Now="Time.GetUtcNow()" OnSelect="_inbox.Select" />
+            }
+            break;
+    }
+</PaneLayout>
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private MailPaneSession _session = default!;
+    private MailInboxState _inbox = default!;
+    private MailMessageActions _actions = default!;
+    private MailCleanupState _cleanup = default!;
+    private MailProviderSelection _selection = default!;
+    private MailView _view = MailView.Inbox;
+    private MessageList? _list;
+    private string? _jobFingerprint;
+
+    private bool ShowsFolder => _view == MailView.Inbox && _inbox.HasMailboxes;
+
+    private RenderFragment CommandBar => @<MailCommandBar NeedsYouCount="_inbox.Overview.NeedsYouTotal" ShowFilters="ShowsFolder"
+        Mailboxes="_inbox.Overview.Mailboxes" Filter="_inbox.Filter" OnFilterChanged="ApplyFiltersAsync" />;
+
+    private RenderFragment Rail => @<MailRail Overview="_inbox.Overview" ShowFolders="_inbox.HasMailboxes" View="_view" Folder="_inbox.Folder"
+        OnOpenFolder="OpenFolder" OnShowView="ShowView" Mailboxes="@(_inbox.HasMailboxes ? MailboxCards : null)" />;
+
+    private RenderFragment Detail => __builder =>
+    {
+        var selected = _inbox.Selected;
+        <ReadingPane Group="@(selected?.Group ?? _inbox.Folder)" Message="selected?.Message" Actions="_actions" />
+    };
+
+    private RenderFragment MailboxCards => @<text>
+        @foreach (var mailbox in _inbox.Overview.Mailboxes)
+        {
+            <MailboxCard @key="mailbox.Alias" Mailbox="mailbox" Freshness="@MailFormat.Freshness(mailbox, Time.GetUtcNow())"
+                         Syncing="_session.IsActive(mailbox.Alias, JobKind.SyncInbox)" Classifying="_session.IsActive(mailbox.Alias, JobKind.ClassifyMessages)"
+                         RequestPending="_session.Busy.Contains(mailbox.Alias)"
+                         OnSync="() => _inbox.QueueMailboxJobAsync(mailbox, JobKind.SyncInbox)"
+                         OnClassify="() => _inbox.QueueMailboxJobAsync(mailbox, JobKind.ClassifyMessages)" />
+        }
+    </text>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authenticationState = await AuthenticationStateTask;
+        _session = new MailPaneSession(Orchestrator, Inbox, Cleanup, Failures, Time, Logger,
+            OwnerIdentity.GetOwnerId(authenticationState.User), () => OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask))
+        {
+            WorkItems = Context.WorkItems,
+            ReloadAsync = ReloadAsync
+        };
+        _cleanup = new MailCleanupState(_session);
+        _inbox = new MailInboxState(_session, _cleanup.LoadAsync);
+        _actions = new MailMessageActions(_session, _inbox);
+        _selection = new MailProviderSelection(_session, SelectionStore);
+        _session.Changed += OnStateChanged;
+
+        _selection.Load();
+        if (_session.OwnerId is null)
+        {
+            _inbox.Loaded = true;
+            return;
+        }
+        await _inbox.LoadAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _session.WorkItems = Context.WorkItems;
+        // Reload saved Inbox data when an Inbox or cleanup job for this owner changes state.
+        var fingerprint = string.Join("|", Context.WorkItems
+            .Where(item => item.Kind is JobKind.SyncInbox or JobKind.ClassifyMessages or JobKind.BuildCleanupPreview or JobKind.ApplyCleanupPlan
+                or JobKind.AgenticCleanupTurn)
+            .Select(item => $"{item.Id}:{item.Status}:{item.UpdatedAt.UtcTicks}"));
+        // A failed load is retried on every later poll, even when the job list hasn't changed.
+        if (_session.OwnerId is not null && _jobFingerprint is not null && (fingerprint != _jobFingerprint || _inbox.LoadFailed))
+        {
+            await ReloadAsync();
+        }
+        _jobFingerprint = fingerprint;
+    }
+
+    private async Task ReloadAsync()
+    {
+        await _inbox.LoadAsync();
+        if (_view == MailView.Inbox && _list is not null)
+        {
+            await _list.RefreshAsync();
+        }
+        _session.NotifyChanged();
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        await _inbox.ApplyFiltersAsync();
+        if (_list is not null)
+        {
+            await _list.RefreshAsync();
+        }
+    }
+
+    private void OpenFolder(PaneInboxGroup group)
+    {
+        if (_view != MailView.Inbox)
+        {
+            _inbox.ClearSelection();
+        }
+        _view = MailView.Inbox;
+        _inbox.OpenFolder(group);
+    }
+
+    private void ShowView(MailView view) => _view = view;
+
+    private void OnStateChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (_session is not null)
+        {
+            _session.Changed -= OnStateChanged;
+        }
+    }
+}
