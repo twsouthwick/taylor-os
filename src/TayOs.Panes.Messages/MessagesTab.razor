@@ -1,0 +1,177 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.Logging
+@using TayOs.Models
+@using TayOs.Services
+@inherits PaneComponent
+@implements IDisposable
+@inject IMessagesPaneSource Source
+@inject IPaneFailures Failures
+@inject TimeProvider Clock
+@inject ILogger<MessagesTab> Logger
+
+<section class="tab-section">
+    <h2>Messages</h2>
+    <p>Recent conversations from your synced Inbox mail. Taylor OS reads its saved copy and doesn't change your mailbox.</p>
+
+    @if (_failed)
+    {
+        <p role="status" data-state="load-failed">Conversations couldn't be loaded. Try again in a moment.</p>
+        <button type="button" disabled="@_loading" @onclick="RetryAsync">Try again</button>
+    }
+    else if (_messages is not { } messages)
+    {
+        <p role="status" data-state="loading">Loading conversations…</p>
+    }
+    else if (messages.Connections.Count == 0)
+    {
+        <p data-state="no-account">Connect Outlook or Gmail in Accounts to see your recent conversations.</p>
+    }
+    else
+    {
+        @foreach (var connection in messages.Connections.Where(connection => connection.State != MessageConnectionState.Connected))
+        {
+            <p role="status" class="messages-reconnect" data-state="reconnect" @key="connection.Alias">
+                @Describe(connection) @(connection.State == MessageConnectionState.Disconnected ? "is no longer connected" : "needs reconnecting").
+                Reconnect it in Accounts. Conversations from its last sync are still shown.
+            </p>
+        }
+
+        <ul class="messages-freshness" aria-label="Last Inbox sync">
+            @foreach (var connection in messages.Connections)
+            {
+                <li @key="connection.Alias">
+                    <span>@Describe(connection)</span>
+                    <span>@(connection.LastSyncedAtUtc is { } synced ? $"Synced {Ago(synced)}" : "Not synced yet")</span>
+                </li>
+            }
+        </ul>
+
+        @if (messages.Threads.Count == 0)
+        {
+            <p data-state="empty">No conversations in the last @Days(Source.ActiveWithin).</p>
+        }
+        else
+        {
+            <ul class="thread-list">
+                @foreach (var thread in Ordered(messages.Threads))
+                {
+                    var connection = messages.Connections.FirstOrDefault(item => item.Alias == thread.ConnectionAlias);
+                    <li class="thread-card" @key="thread.Key">
+                        <div class="thread-heading">
+                            <strong>@(string.IsNullOrWhiteSpace(thread.Subject) ? "(No subject)" : thread.Subject)</strong>
+                            @if (thread.NeedsYou)
+                            {
+                                <span class="needs-you">Needs you</span>
+                            }
+                        </div>
+                        <span class="thread-source">@thread.Source@(connection is null ? "" : $" · {connection.DisplayName}")</span>
+                        <span class="thread-facts">
+                            @Count(thread.ParticipantCount, "participant") · @Count(thread.MessageCount, "message") ·
+                            <time datetime="@thread.LatestActivity.ToString("o")">@Ago(thread.LatestActivity)</time>
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+    }
+</section>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private PaneMessages? _messages;
+    private bool _failed;
+    private bool _loading;
+    private string? _jobsFingerprint;
+    private int _loadVersion;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _jobsFingerprint = JobsFingerprint();
+        await LoadAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Reload the saved conversations when an Inbox sync or classification job changes state.
+        var fingerprint = JobsFingerprint();
+        if (fingerprint != _jobsFingerprint)
+        {
+            _jobsFingerprint = fingerprint;
+            await LoadAsync();
+        }
+    }
+
+    private string JobsFingerprint() => string.Join("|", Context.WorkItems
+        .Where(item => item.Kind is JobKind.SyncInbox or JobKind.ClassifyMessages)
+        .Select(item => $"{item.Id}:{item.Status}:{item.UpdatedAt.UtcTicks}"));
+
+    private async Task RetryAsync()
+    {
+        if (!_loading)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_loadVersion;
+        _loading = true;
+        try
+        {
+            var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+            var messages = await Source.ListRecentAsync(owner, _lifetime.Token);
+            // A later reload supersedes this one.
+            if (version == _loadVersion)
+            {
+                _messages = messages;
+                _failed = false;
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception) || Failures.IsSavedDataUnavailable(exception))
+        {
+            Logger.LogWarning("Could not load recent conversations.");
+            if (version == _loadVersion)
+            {
+                _failed = true;
+            }
+        }
+        finally
+        {
+            if (version == _loadVersion)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private static IEnumerable<PaneMessageThread> Ordered(IEnumerable<PaneMessageThread> threads) => threads
+        .OrderByDescending(thread => thread.LatestActivity)
+        .ThenBy(thread => thread.Key, StringComparer.Ordinal);
+
+    private static string Describe(PaneMessageConnection connection) => $"{connection.DisplayName} ({connection.Source})";
+
+    private static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
+    private static string Days(TimeSpan window) => Count(Math.Max(1, (int)Math.Round(window.TotalDays)), "day");
+
+    private string Ago(DateTimeOffset instant)
+    {
+        var elapsed = Clock.GetUtcNow() - instant;
+        return elapsed < TimeSpan.FromMinutes(1) ? "just now"
+            : elapsed < TimeSpan.FromHours(1) ? $"{Count((int)elapsed.TotalMinutes, "minute")} ago"
+            : elapsed < TimeSpan.FromDays(1) ? $"{Count((int)elapsed.TotalHours, "hour")} ago"
+            : $"{Count((int)elapsed.TotalDays, "day")} ago";
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

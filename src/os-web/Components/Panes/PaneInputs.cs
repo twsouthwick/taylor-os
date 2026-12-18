@@ -39,7 +39,30 @@ internal static class PaneInputRegistration
         services.TryAddScoped<News.INewsCredentialSettings, News.NewsCredentialSettings>();
         services.TryAddSingleton<IAccountsPaneSource, AccountsPaneSource>();
         services.TryAddSingleton<ICalendarPaneSource, CalendarPaneSource>();
+        services.TryAddSingleton<IMessagesPaneSource, MessagesPaneSource>();
         return services;
+    }
+
+    private sealed class MessagesPaneSource(IMessageThreadSource threads, InboxStore inbox) : IMessagesPaneSource
+    {
+        public TimeSpan ActiveWithin => MessageThreadLimits.DefaultActiveWithin;
+
+        public async Task<PaneMessages> ListRecentAsync(Guid ownerId, CancellationToken ct)
+        {
+            var list = await threads.ListRecentThreadsAsync(ownerId, new MessageThreadQuery(ActiveWithin), ct);
+            var mailboxes = (await inbox.ListMailboxesAsync(ownerId, ct)).ToDictionary(mailbox => mailbox.Alias, StringComparer.Ordinal);
+            var connections = list.Connections.Select(connection =>
+            {
+                var mailbox = mailboxes.GetValueOrDefault(connection.Alias);
+                return new PaneMessageConnection(connection.Alias, mailbox?.DisplayName ?? "Connected account",
+                    connection.Source, connection.State, mailbox?.LastSuccessAtUtc);
+            }).ToArray();
+            // Only counts leave this adapter; message previews stay out of the pane.
+            var recent = list.Threads.Select(thread => new PaneMessageThread(thread.Key, thread.Connection.Alias,
+                thread.Connection.Source, thread.Subject, thread.Participants.Count, thread.Messages.Count,
+                thread.LatestActivity, thread.NeedsYou)).ToArray();
+            return new PaneMessages(connections, recent);
+        }
     }
 
     private sealed class PaneFailures : IPaneFailures
