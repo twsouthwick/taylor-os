@@ -7,8 +7,14 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     IOutlookCalendarProvider provider, CalendarAgendaCache agenda, TimeProvider clock, ILogger<SyncCalendarJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
+    /// <summary>Calendar sync reads calendars. It is optional at connect: a grant without it still connects mail.</summary>
+    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) =>
+        services.AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
+            ConnectedAccountScopeUse.Optional, "Calendars.Read");
+
     public static void Register(IServiceCollection services)
     {
+        AddConnectedAccountScopes(services);
         services.AddSingleton<CalendarStore>();
         services.AddSingleton<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.AddSingleton<CalendarAgendaCache>();

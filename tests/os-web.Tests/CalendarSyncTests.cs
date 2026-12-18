@@ -65,20 +65,26 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
 
         // Every new connection with calendar access, and only those, is listed for its first calendar refresh.
         var firstSyncs = await queue.ListFirstCalendarSyncsAsync(default);
-        Assert.Contains((owner, graphAlias), firstSyncs);
-        Assert.Contains((owner, secondAlias), firstSyncs);
-        Assert.Contains((other, otherAlias), firstSyncs);
-        Assert.DoesNotContain((owner, gmailAlias), firstSyncs);
+        Assert.Contains(firstSyncs, due => due.OwnerId == owner && due.Alias == graphAlias);
+        Assert.Contains(firstSyncs, due => due.OwnerId == owner && due.Alias == secondAlias);
+        Assert.Contains(firstSyncs, due => due.OwnerId == other && due.Alias == otherAlias);
+        Assert.DoesNotContain(firstSyncs, due => due.Alias == gmailAlias);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
-        await QueueAsync(owner, graphAlias);
+        // A first refresh for an outdated grant revision is rejected, and refreshes of one connection share a job.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orchestrator.QueueAsync(owner, new("stale-first-sync", "Today",
+            "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = Guid.NewGuid() }));
+        var due = Assert.Single(firstSyncs, due => due.Alias == graphAlias);
+        var firstRefresh = await orchestrator.QueueAsync(owner, new(PostgresJobQueue.FirstCalendarSyncRequestId(due.Alias, due.Revision),
+            "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = due.Revision });
+        Assert.Equal(firstRefresh.Id, (await QueueAsync(owner, graphAlias)).Id);
         await RunNextAsync();
         await QueueAsync(owner, secondAlias);
         await RunNextAsync();
         await QueueAsync(other, otherAlias);
         await RunNextAsync();
-        Assert.Empty((await queue.ListFirstCalendarSyncsAsync(default)).Where(due => due.OwnerId == owner || due.OwnerId == other));
+        Assert.DoesNotContain(await queue.ListFirstCalendarSyncsAsync(default), due => due.OwnerId == owner || due.OwnerId == other);
 
         var saved = await ReadCalendarAccountAsync(graphAlias);
         Assert.Equal(now, saved.SyncedAt);

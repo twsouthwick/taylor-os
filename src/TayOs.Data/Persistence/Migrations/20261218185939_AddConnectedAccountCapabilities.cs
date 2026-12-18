@@ -17,10 +17,12 @@ public partial class _20261218185939_AddConnectedAccountCapabilities : Migration
             nullable: false,
             defaultValue: 0);
 
-        // Every earlier connection had to grant mail. Outlook connections also had to grant calendar access, so they
-        // keep calendar; Gmail connections never requested it and get Accounts' reconnect-to-enable-calendar path.
+        // Every earlier connection had to grant mail. Calendar access is kept only where existing data proves it: an Outlook
+        // connection whose calendars refreshed successfully. Other Outlook grants (some predate Calendars.ReadWrite) and
+        // all Gmail grants start mail-only, and Accounts offers a reconnect to enable calendar.
         migrationBuilder.Sql("""
-            UPDATE connected_accounts SET "Capabilities" = CASE WHEN "Provider" = 'graph' THEN 3 ELSE 1 END;
+            UPDATE connected_accounts
+            SET "Capabilities" = CASE WHEN "Provider" = 'graph' AND "CalendarSyncedAt" IS NOT NULL THEN 3 ELSE 1 END;
             """);
     }
 

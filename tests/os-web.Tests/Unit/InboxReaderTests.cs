@@ -176,7 +176,7 @@ public sealed class InboxReaderTests
     public async Task RefreshUsesTheRefreshGrantAndMapsRejectionToReconnect()
     {
         var registration = new ConnectedAccountRegistration("google", "Gmail", "https://app.example.test", "client", "secret",
-            "https://auth.invalid/authorize", "https://auth.invalid/token", "https://auth.invalid/userinfo", [], []);
+            "https://auth.invalid/authorize", "https://auth.invalid/token", "https://auth.invalid/userinfo", []);
         var tokens = new DelegatedTokens("old-access", "old-refresh", DateTimeOffset.UnixEpoch, "client");
         var transport = new Transport(request =>
         {

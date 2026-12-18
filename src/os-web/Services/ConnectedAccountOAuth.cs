@@ -20,6 +20,7 @@ internal static class ConnectedAccountOAuth
     internal const string RevisionKey = "revision";
     internal const string OutcomeKey = "outcome";
     internal const string CleanupKey = "cleanup";
+    internal const string MailOnlyKey = "mail-only";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
 
     public static void AddConnectedAccounts(this WebApplicationBuilder builder) =>
@@ -28,6 +29,8 @@ internal static class ConnectedAccountOAuth
     internal static void AddConnectedAccounts(IServiceCollection services, ConnectedAccountSettings settings)
     {
         services.AddSingleton(settings);
+        services.AddOptions<ConnectedAccountScopeOptions>();
+        services.TryAddSingleton<ConnectedAccountScopes>();
         services.TryAddSingleton<ConnectedAccountStore>();
         services.TryAddSingleton<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
         var auth = services.AddAuthentication();
@@ -89,12 +92,17 @@ internal static class ConnectedAccountOAuth
 
         var routes = app.MapGroup(RoutePrefix).RequireAuthorization(OwnerIdentity.Policy);
         routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, null, false, context, antiforgery, store, settings, time));
+            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, false, false, context, antiforgery, store, settings, scopes, time));
         routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, id, false, context, antiforgery, store, settings, time));
+            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, false, false, context, antiforgery, store, settings, scopes, time));
         // The only way to grant the extra scope for confirmed cleanup: an explicit, per-connection reconnect.
         routes.MapPost("/{provider}/enable-cleanup/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, id, true, context, antiforgery, store, settings, time));
+            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, true, false, context, antiforgery, store, settings, scopes, time));
+        // A declined combined consent returns no grant at all, so owners who can't grant calendar access still connect mail.
+        routes.MapPost("/{provider}/connect-mail", (string provider, HttpContext context, IAntiforgery antiforgery,
+            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, false, true, context, antiforgery, store, settings, scopes, time));
+        routes.MapPost("/{provider}/reconnect-mail/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
+            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, false, true, context, antiforgery, store, settings, scopes, time));
         routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery, IConnectedAccountStore store) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
@@ -108,11 +116,11 @@ internal static class ConnectedAccountOAuth
         });
     }
 
-    private static async Task<IResult> BeginAsync(string provider, Guid? id, bool cleanup, HttpContext context, IAntiforgery antiforgery,
-        IConnectedAccountStore store, ConnectedAccountSettings settings, TimeProvider time)
+    private static async Task<IResult> BeginAsync(string provider, Guid? id, bool cleanup, bool mailOnly, HttpContext context, IAntiforgery antiforgery,
+        IConnectedAccountStore store, ConnectedAccountSettings settings, ConnectedAccountScopes scopes, TimeProvider time)
     {
         var registration = settings.Find(provider);
-        if (registration is null || (cleanup && registration.CleanupScopeList.Length == 0))
+        if (registration is null || (cleanup && scopes.Cleanup(provider).Length == 0) || (mailOnly && !scopes.HasOptional(provider)))
         {
             return Results.NotFound();
         }
@@ -127,11 +135,19 @@ internal static class ConnectedAccountOAuth
             return Results.Forbid();
         }
 
-        var properties = new OAuthChallengeProperties { RedirectUri = AccountsUrl("failed"), IssuedUtc = time.GetUtcNow() };
+        // Every connect and reconnect asks for the scopes of all registered features together, so one consent enables them.
+        var properties = new OAuthChallengeProperties
+        {
+            RedirectUri = AccountsUrl("failed"), IssuedUtc = time.GetUtcNow(), Scope = Requested(scopes, registration, mailOnly)
+        };
         if (cleanup)
         {
             properties.Items.Add(CleanupKey, "true");
-            properties.Scope = [.. registration.Scopes, .. registration.CleanupScopeList];
+            properties.Scope = [.. scopes.Requested(registration), .. scopes.Cleanup(provider)];
+        }
+        if (mailOnly)
+        {
+            properties.Items.Add(MailOnlyKey, "true");
         }
         properties.Items.Add(OwnerKey, ownerId.ToString("N"));
         properties.Items.Add(SessionKey, sessionId);
@@ -150,6 +166,9 @@ internal static class ConnectedAccountOAuth
         return Results.Challenge(properties, [registration.Scheme]);
     }
 
+    internal static string[] Requested(ConnectedAccountScopes scopes, ConnectedAccountRegistration registration, bool mailOnly) =>
+        mailOnly ? scopes.RequiredOnly(registration) : scopes.Requested(registration);
+
     private static string AccountsUrl(string outcome) => $"/?accounts={outcome}";
 
     private static void ReturnToAccounts(HttpContext context, string outcome) =>
@@ -164,7 +183,7 @@ internal static class ConnectedAccountOAuth
 
 internal sealed class ConnectedAccountOAuthHandler(
     IOptionsMonitor<OAuthOptions> options, ILoggerFactory logger, UrlEncoder encoder,
-    ConnectedAccountSettings settings, IConnectedAccountStore store, OwnerSessions sessions)
+    ConnectedAccountSettings settings, ConnectedAccountScopes scopes, IConnectedAccountStore store, OwnerSessions sessions)
     : OAuthHandler<OAuthOptions>(options, logger, encoder)
 {
     private ConnectedAccountRegistration Registration => settings.Enabled.Single(p => p.Scheme == Scheme.Name);
@@ -231,7 +250,7 @@ internal sealed class ConnectedAccountOAuthHandler(
         if (string.IsNullOrWhiteSpace(access) || access.Any(c => c is <= ' ' or > '~')
             || string.IsNullOrWhiteSpace(refresh) || !string.Equals(response.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)
             || !int.TryParse(response.ExpiresIn, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) || seconds <= 0
-            || response.Response is not { } json || !HasRequiredScopes(json.RootElement, registration,
+            || response.Response is not { } json || !scopes.HasRequiredScopes(json.RootElement, registration,
                 properties.Items.ContainsKey(ConnectedAccountOAuth.CleanupKey)))
         {
             throw new AuthenticationFailureException("The provider did not return the required delegated grant.");
@@ -251,7 +270,8 @@ internal sealed class ConnectedAccountOAuthHandler(
         // Only the explicit enable-cleanup flow turns cleanup on, and only when the provider granted its scope.
         var cleanup = properties.Items.ContainsKey(ConnectedAccountOAuth.CleanupKey);
         var outcome = await store.SaveAsync(ownerId, registration.Provider, target, profile, tokens, ct, cleanup,
-            GetCapabilities(json.RootElement, registration));
+            scopes.GetCapabilities(json.RootElement, registration.Provider, ConnectedAccountOAuth.Requested(scopes, registration,
+                properties.Items.ContainsKey(ConnectedAccountOAuth.MailOnlyKey))));
         if (cleanup && outcome == "reconnected")
         {
             outcome = "cleanup-enabled";
@@ -268,38 +288,4 @@ internal sealed class ConnectedAccountOAuthHandler(
 
     private static Guid GetOwnerId(AuthenticationProperties properties) =>
         Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.OwnerKey)!, "N");
-
-    internal static bool HasRequiredScopes(JsonElement response, ConnectedAccountRegistration registration, bool cleanup)
-    {
-        string[] required = cleanup ? [.. registration.RequiredScopes, .. registration.CleanupScopeList] : registration.RequiredScopes;
-        if (!response.TryGetProperty("scope", out _))
-        {
-            // OAuth allows omitting scope only when it matches the request, but the cleanup upgrade must show its write scope.
-            return !cleanup;
-        }
-        return Grants(response, registration, required);
-    }
-
-    /// <summary>
-    /// What the grant lets Taylor OS read. Mail is required by <see cref="HasRequiredScopes"/>; calendar is added only
-    /// when the provider granted every calendar scope, so a partial consent still connects mail.
-    /// </summary>
-    internal static ConnectedAccountCapabilities GetCapabilities(JsonElement response, ConnectedAccountRegistration registration) =>
-        ConnectedAccountCapabilities.Mail
-        | (registration.CalendarScopeList.Length > 0
-            // An omitted scope means the request was granted as asked.
-            && (!response.TryGetProperty("scope", out _) || Grants(response, registration, registration.CalendarScopeList))
-            ? ConnectedAccountCapabilities.Calendar : ConnectedAccountCapabilities.None);
-
-    private static bool Grants(JsonElement response, ConnectedAccountRegistration registration, string[] required)
-    {
-        if (!response.TryGetProperty("scope", out var value) || value.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-        var granted = value.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return required.All(scope => granted.Contains(scope, StringComparer.Ordinal)
-            || (registration.Provider == ConnectedAccountSettings.Graph
-                && granted.Contains($"https://graph.microsoft.com/{scope}", StringComparer.Ordinal)));
-    }
 }

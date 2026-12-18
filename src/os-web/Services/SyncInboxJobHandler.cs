@@ -25,6 +25,13 @@ internal sealed class SyncInboxJobHandler(
     internal const int MaxPages = 200;
     internal const long MaxResponseBytes = 16 * 1024 * 1024;
 
+    /// <summary>Inbox sync reads mail, so every connection must grant it.</summary>
+    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
+        .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
+            ConnectedAccountScopeUse.Required, "Mail.Read")
+        .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Mail,
+            ConnectedAccountScopeUse.Required, "https://www.googleapis.com/auth/gmail.readonly");
+
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
         var ownerId = execution.OwnerId;
@@ -284,17 +291,20 @@ internal sealed class InboxSyncScheduler(
     public async Task<int> EnqueueFirstCalendarSyncsAsync(CancellationToken ct)
     {
         var queued = 0;
-        foreach (var (ownerId, alias) in await schedule.ListFirstCalendarSyncsAsync(ct))
+        foreach (var (ownerId, alias, revision) in await schedule.ListFirstCalendarSyncsAsync(ct))
         {
             try
             {
-                await orchestrator.QueueAsync(ownerId, new TabWorkRequest($"calendar-first-sync:{alias}", "Today",
-                    "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: alias), ct);
+                await orchestrator.QueueAsync(ownerId, new TabWorkRequest(PostgresJobQueue.FirstCalendarSyncRequestId(alias, revision),
+                    "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: alias)
+                {
+                    FirstCalendarSyncRevision = revision
+                }, ct);
                 queued++;
             }
             catch (InvalidOperationException)
             {
-                // The account was removed, or lost calendar access, after it was listed.
+                // The account was removed, lost calendar access, reconnected or refreshed after it was listed.
             }
         }
         return queued;

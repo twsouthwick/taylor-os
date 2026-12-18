@@ -98,7 +98,7 @@ public sealed class AccountsTabTests
         var source = new FakeAccounts([],
             [
                 new("Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal",
-                    EnableCalendarAction: "/fake/enable-calendar/personal"),
+                    EnableCalendarAction: "/fake/enable-calendar/personal", ReconnectMailOnlyAction: "/fake/reconnect-mail/personal"),
                 new("Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work", CalendarEnabled: true)
             ]);
         await using var component = CreateContext(source);
@@ -109,10 +109,27 @@ public sealed class AccountsTabTests
         Assert.Equal("Gmail · Mail", cards[0].QuerySelector("span")?.TextContent);
         Assert.Contains("Calendar isn't enabled", cards[0].QuerySelector("[role=status]")?.TextContent);
         AssertPost(tab, "/fake/enable-calendar/personal", "Reconnect to enable calendar");
+        // Owners who can't grant calendar access can still renew mail.
+        AssertPost(tab, "/fake/reconnect-mail/personal", "Reconnect mail only");
         Assert.Empty(tab.FindAll("form[action='/fake/reconnect/personal']"));
         Assert.Equal("Outlook · Mail and calendar", cards[1].QuerySelector("span")?.TextContent);
         Assert.Null(cards[1].QuerySelector("[role=status]"));
         AssertPost(tab, "/fake/reconnect/work", "Reconnect");
+        Assert.Empty(cards[1].QuerySelectorAll("form[action*='reconnect-mail']"));
+    }
+
+    [Fact]
+    public async Task ProvidersWithOptionalScopesOfferAMailOnlyConnection()
+    {
+        await using var component = CreateContext(new FakeAccounts(
+            [new("Outlook", "/fake/connect/graph", "/fake/connect-mail/graph"), new("Gmail", "/fake/connect/google")], []));
+
+        var tab = Render(component);
+
+        AssertPost(tab, "/fake/connect/graph", "Connect Outlook");
+        AssertPost(tab, "/fake/connect-mail/graph", "Connect Outlook (mail only)");
+        AssertPost(tab, "/fake/connect/google", "Connect Gmail");
+        Assert.DoesNotContain("Connect Gmail (mail only)", tab.Markup);
     }
 
     [Theory]

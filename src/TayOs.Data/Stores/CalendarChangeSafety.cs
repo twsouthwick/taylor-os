@@ -20,7 +20,8 @@ internal sealed class CalendarChangeSafety(OwnerScopedDbContextFactory contexts,
 
     internal static Task<CalendarConnection?> ReadAsync(TayOsDbContext db, string alias, CancellationToken ct) =>
         db.ConnectedAccounts.Where(account => account.ConnectionId == alias
-            && account.Provider == ConnectedAccountProviders.Graph)
+            && account.Provider == ConnectedAccountProviders.Graph
+            && (account.Capabilities & ConnectedAccountCapabilities.Calendar) != 0)
             .Select(account => new CalendarConnection(account.ConnectionId, account.Revision,
                 db.ConnectionCacheGenerations.Where(generation => generation.ConnectionId == account.ConnectionId)
                     .Select(generation => (long?)generation.Generation).SingleOrDefault() ?? 0))

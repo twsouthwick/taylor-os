@@ -308,6 +308,51 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task UpgradeKeepsCalendarOnlyForConnectionsThatProvedCalendarAccess()
+    {
+        await using var testDatabase = await postgres.CreateEmptyAsync();
+        var dbFactory = testDatabase.CreateContextFactory();
+        await using (var before = dbFactory.CreateDbContext())
+        {
+            await before.GetService<IMigrator>().MigrateAsync("20261218182305_AddAgenticCleanup");
+        }
+
+        var owner = await new AppUserStore(dbFactory, TimeProvider.System).ResolveAsync("https://identity.example.test", "alice", null, default);
+        var contexts = new OwnerScopedDbContextFactory(dbFactory);
+        var time = DateTimeOffset.UtcNow;
+        await using (var before = contexts.CreateDbContext(owner))
+        {
+            foreach (var (alias, provider, synced) in new[]
+            {
+                ("synced-outlook", "graph", (DateTimeOffset?)time), ("unsynced-outlook", "graph", null), ("gmail", "google", null)
+            })
+            {
+                // The current model has columns this migration adds, so seed the old tables directly.
+                await before.Database.ExecuteSqlAsync($"""
+                    INSERT INTO mailbox_accounts ("OwnerId", "Alias", "Provider", "DisplayName", "CreatedAtUtc", "IsSelected")
+                    VALUES ({owner}, {alias}, {provider}, {alias}, {time}, false)
+                    """);
+                await before.Database.ExecuteSqlAsync($"""
+                    INSERT INTO connected_accounts ("OwnerId", "Provider", "ProviderAccountId", "ConnectionId", "Revision",
+                        "ProtectedTokens", "CleanupEnabled", "CalendarSyncedAt")
+                    VALUES ({owner}, {provider}, {alias}, {alias}, {Guid.NewGuid()}, {new byte[] { 1 }}, false, {synced})
+                    """);
+            }
+        }
+
+        await using (var after = dbFactory.CreateDbContext())
+        {
+            await after.Database.MigrateAsync();
+        }
+
+        await using var db = contexts.CreateDbContext(owner);
+        var capabilities = await db.ConnectedAccounts.ToDictionaryAsync(a => a.ConnectionId, a => a.Capabilities);
+        Assert.Equal(ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar, capabilities["synced-outlook"]);
+        Assert.Equal(ConnectedAccountCapabilities.Mail, capabilities["unsynced-outlook"]);
+        Assert.Equal(ConnectedAccountCapabilities.Mail, capabilities["gmail"]);
+    }
+
+    [PostgresFact]
     public async Task UpgradeSealsExistingPayloadsAndRestoresOwnerStateAcrossInstances()
     {
         await using var testDatabase = await postgres.CreateEmptyAsync();

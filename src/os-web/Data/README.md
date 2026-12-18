@@ -164,7 +164,7 @@ so update the Google registration if you change `Web:HttpsPort`.
 In Entra, match the authority to the registration's supported account types: a tenant GUID for
 that organization's tenant, `organizations` for work/school accounts across tenants,
 `consumers` for personal Microsoft accounts, or `common` for a registration allowing both work/school
-and personal accounts. Use delegated `Mail.Read` and `Calendars.ReadWrite` plus the OpenID profile
+and personal accounts. Use delegated `Mail.Read`, `Calendars.Read` and `Calendars.ReadWrite` plus the OpenID profile
 and offline consent scopes, not application permissions. Your tenant's consent policy may
 require an administrator to approve the app.
 
@@ -196,15 +196,29 @@ Remove deletes the local connection and associated state without updating mail o
 objects or revoking the grant remotely. The Accounts tab links to the provider's consent
 settings if the user wants to revoke access there too.
 
-Connecting an account requests its mail and calendar scopes in one consent, so a single connection
-enables both. Mail scopes are required; calendar scopes are not. Each connection records what its
-latest grant allows (`connected_accounts.Capabilities`: mail, calendar or both), and every reconnect
-replaces it. A grant without the calendar scopes (for example, a consent where the user unchecked
-calendar access, or a connection made before the provider requested them) still connects mail, and
-Accounts shows **Reconnect to enable calendar** for it. Mail sync starts with the next
-[Inbox sync](#inbox-sync) schedule pass. The same scheduler queues one first `SyncCalendar` job for
-each connection with calendar access that has never refreshed its calendars; after that, Today keeps
-the agenda fresh. Only Outlook connections currently have calendar access.
+Delegated scopes aren't fixed in the provider configuration. Each component that uses a connection
+declares what it needs with `AddConnectedAccountScopes` when it is registered: Inbox sync requires
+`Mail.Read` / `gmail.readonly`, calendar sync and calendar changes add optional `Calendars.Read` and
+`Calendars.ReadWrite`, and cleanup adds `Mail.ReadWrite` / `gmail.modify` for its explicit enable flow.
+`ConnectedAccountScopes` combines them, so connecting an account requests every registered feature's
+scopes in one consent and a single connection enables mail and calendar. Required scopes must be
+granted; optional ones are not. Each connection records what its latest grant allows
+(`connected_accounts.Capabilities`: mail, calendar or both), and every reconnect replaces it. A grant
+without a capability's scopes (for example, a consent where the user unchecked calendar access, or a
+connection made before a component requested them) still connects mail, and Accounts shows
+**Reconnect to enable calendar** for it. Some consent prompts, such as Microsoft Entra's, can't be
+partly declined: declining returns no grant at all. For owners who can't grant calendar access,
+Accounts also offers **Connect Outlook (mail only)** and, on a connection without calendar,
+**Reconnect mail only**. These request only the sign-in and required scopes and never enable calendar.
+When the upgrade adds capabilities, existing connections keep calendar only if their calendars had
+refreshed successfully (Outlook connections with a recorded calendar refresh); every other connection
+starts mail-only and shows the reconnect.
+Mail sync starts with the next [Inbox sync](#inbox-sync) schedule pass. The same scheduler queues one
+first `SyncCalendar` job per grant revision for each connection with calendar access that has never
+refreshed its calendars, so a reconnect that newly grants calendar gets its own first refresh. The queue
+rechecks the revision and refresh state under the owner lock, and a calendar refresh for a connection
+that already has one queued or running returns that job instead of adding another. After the first
+refresh, Today keeps the agenda fresh. Only Outlook connections currently have calendar access.
 Reconnecting also expires that connection's unconfirmed and confirmed cleanup plans and drops a
 queued apply.
 

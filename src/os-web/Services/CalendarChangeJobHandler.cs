@@ -10,8 +10,17 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
 {
     private static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(15);
 
+    /// <summary>
+    /// Confirmed imports and clears write Outlook events. Like calendar sync, this is optional at connect: a grant without
+    /// it still connects mail, and Accounts offers a reconnect to enable calendar.
+    /// </summary>
+    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) =>
+        services.AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
+            ConnectedAccountScopeUse.Optional, "Calendars.ReadWrite");
+
     public static void Register(IServiceCollection services)
     {
+        AddConnectedAccountScopes(services);
         services.AddSingleton<ICalendarChangeSafety, CalendarChangeSafety>();
         services.AddHttpClient<IOutlookCalendarChanges, GraphCalendarChanges>(client => client.Timeout = TimeSpan.FromSeconds(25))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
@@ -191,7 +200,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         {
             throw Stale();
         }
-        if (grant.Provider != ConnectedAccountProviders.Graph
+        if (grant.Provider != ConnectedAccountProviders.Graph || !grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar)
             || settings.Find(ConnectedAccountSettings.Graph)?.ClientId != grant.Tokens.ClientId)
         {
             throw Reconnect();
