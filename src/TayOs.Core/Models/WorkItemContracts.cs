@@ -23,6 +23,7 @@ public enum JobKind
     RefreshNews,
     PreviewCalendarChanges,
     ApplyCalendarChanges,
+    DigestMessages,
     AgenticCleanupTurn
 }
 

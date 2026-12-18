@@ -55,6 +55,10 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<InboxSenderPreference> InboxSenderPreferences => Set<InboxSenderPreference>();
 
+    internal DbSet<MessageDigestRecord> MessageDigests => Set<MessageDigestRecord>();
+
+    internal DbSet<MessageDigestThreadRecord> MessageDigestThreads => Set<MessageDigestThreadRecord>();
+
     internal DbSet<InboxKeepVector> InboxKeepVectors => Set<InboxKeepVector>();
 
     internal DbSet<CleanupInstruction> CleanupInstructions => Set<CleanupInstruction>();
@@ -87,6 +91,7 @@ public sealed class TayOsDbContext : DbContext
         ConfigureMailbox(modelBuilder);
         ConfigureJobs(modelBuilder);
         ConfigureInbox(modelBuilder);
+        ConfigureMessageDigest(modelBuilder);
         ConfigureNews(modelBuilder);
         modelBuilder.Entity<DataProtectionKeyRecord>(entity =>
         {
@@ -392,6 +397,33 @@ public sealed class TayOsDbContext : DbContext
             entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(i => i.OwnerId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(i => new { i.OwnerId, i.MailboxAlias })
                 .IsRequired(false).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private void ConfigureMessageDigest(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<MessageDigestRecord>(entity =>
+        {
+            entity.ToTable("message_digests");
+            entity.HasKey(d => d.OwnerId);
+            entity.HasQueryFilter(d => CurrentOwnerId == d.OwnerId);
+            entity.Property(d => d.Model).HasMaxLength(256);
+            entity.Property(d => d.PromptVersion).HasMaxLength(32);
+            entity.HasOne<OwnerRecord>().WithOne().HasForeignKey<MessageDigestRecord>(d => d.OwnerId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MessageDigestThreadRecord>(entity =>
+        {
+            entity.ToTable("message_digest_threads");
+            entity.HasKey(t => new { t.OwnerId, t.ThreadKey });
+            entity.HasQueryFilter(t => CurrentOwnerId == t.OwnerId);
+            entity.Property(t => t.ThreadKey).HasMaxLength(256).UseCollation("C");
+            entity.Property(t => t.ConnectionAlias).HasMaxLength(64);
+            entity.Property(t => t.ContentHash).HasMaxLength(64);
+            entity.Property(t => t.Model).HasMaxLength(256);
+            entity.Property(t => t.PromptVersion).HasMaxLength(32);
+            entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(t => new { t.OwnerId, t.ConnectionAlias })
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

@@ -63,4 +63,11 @@ internal sealed class ProtectedCache(IDataProtectionProvider protection)
 
     private IDataProtector ForExecution(Guid ownerId, Guid executionId) =>
         protection.CreateProtector("TaylorOS.JobResult.v1", ownerId.ToString("N"), executionId.ToString("N"));
+
+    /// <summary>Protects generated Messages digest text for one owner, per field and, for thread text, per thread key.</summary>
+    public IDataProtector ForMessageDigest(Guid ownerId, string field, string? threadKey = null)
+    {
+        var protector = protection.CreateProtector("TaylorOS.MessageDigest.v1", ownerId.ToString("N"), field);
+        return threadKey is null ? protector : protector.CreateProtector(threadKey);
+    }
 }

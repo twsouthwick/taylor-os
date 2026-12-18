@@ -27,6 +27,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public OwnerScopedDbContextFactory Scoped => new(Factory);
     public InboxStore Inbox => new(Scoped, TimeProvider.System, _cache);
     public MessageEmbeddingStore Embeddings => new(Scoped, _cache);
+    public MessageDigestStore Digests => new(Scoped, _cache);
     public ConnectedAccountStore Accounts => new(Scoped, _tokens, TimeProvider.System, _signals);
     public PostgresJobQueue Queue => new(Factory, Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }), _signals, _cache);
 

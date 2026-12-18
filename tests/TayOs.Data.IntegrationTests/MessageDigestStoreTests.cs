@@ -1,0 +1,108 @@
+using Microsoft.EntityFrameworkCore;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+using static TayOs.Tests.Infrastructure.InboxDataTest;
+
+namespace TayOs.Tests;
+
+/// <summary>
+/// <see cref="MessageDigestStore"/> behavior that needs PostgreSQL: owner isolation, replacing and replaying a digest
+/// under the job lease, protected text at rest, and removal with a connection.
+/// </summary>
+[Collection(AppHostCollection.Name)]
+public sealed class MessageDigestStoreTests(PostgresFixture postgres)
+{
+    private static readonly DateTimeOffset Generated = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+
+    [PostgresFact]
+    public async Task ADigestIsReplacedOwnerScopedAndReplayedWithoutDuplicates()
+    {
+        await using var test = await CreateAsync(postgres);
+        var work = await test.ConnectAsync(test.OwnerId, "graph", "alice-work");
+        var home = await test.ConnectAsync(test.OwnerId, "google", "alice-home");
+        var budget = Thread("mail.budget", work, "Dana needs budget approval.", needsYou: true);
+        var dinner = Thread("mail.dinner", home, "Alex proposes dinner.");
+        var digest = Digest([new DigestTopic("Work", [budget.Key]), new DigestTopic("Personal", [dinner.Key])], budget, dinner);
+
+        // A replayed save from the same job leaves one copy.
+        var lease = await WithDigestLeaseAsync(test, test.OwnerId, async lease =>
+        {
+            await test.Digests.SaveAsync(lease, digest, default);
+            await test.Digests.SaveAsync(lease, digest, default);
+        });
+
+        var saved = Assert.IsType<MessageDigest>(await test.Digests.ReadAsync(test.OwnerId, default));
+        Assert.Equal((lease.JobId, "model-1", "v1", Generated), (saved.JobId, saved.Model, saved.PromptVersion, saved.GeneratedAtUtc));
+        Assert.Equal([("Work", new[] { budget.Key }), ("Personal", new[] { dinner.Key })],
+            saved.Topics.Select(topic => (topic.Title, topic.ThreadKeys.ToArray())));
+        Assert.Equal([budget, dinner], saved.Threads);
+        Assert.Null(await test.Digests.ReadAsync(test.OtherOwnerId, default));
+
+        await using (var db = await test.Scoped.CreateDbContextAsync(test.OwnerId))
+        {
+            var rows = await db.MessageDigestThreads.AsNoTracking().ToListAsync();
+            Assert.Equal(2, rows.Count);
+            // Subjects, summaries and topic titles contain spaces; their protected forms never do.
+            Assert.All(rows, row => Assert.DoesNotContain(' ', row.Summary + row.Subject));
+            Assert.DoesNotContain(' ', (await db.MessageDigests.SingleAsync()).Topics);
+        }
+
+        // A refresh that drops a thread removes its summary.
+        await WithDigestLeaseAsync(test, test.OwnerId, lease =>
+            test.Digests.SaveAsync(lease, Digest([new DigestTopic("Personal", [dinner.Key])], dinner), default));
+        Assert.Equal([dinner.Key], (await test.Digests.ReadAsync(test.OwnerId, default))!.Threads.Select(thread => thread.Key));
+
+        // Removing a connection removes its summaries and empties their topics.
+        await test.Accounts.RemoveAsync(test.OwnerId, home, default);
+        var afterRemoval = (await test.Digests.ReadAsync(test.OwnerId, default))!;
+        Assert.Empty(afterRemoval.Threads);
+        Assert.Empty(afterRemoval.Topics);
+    }
+
+    [PostgresFact]
+    public async Task ADigestIsSavedOnlyUnderTheOwnersHeldLease()
+    {
+        await using var test = await CreateAsync(postgres);
+        var work = await test.ConnectAsync(test.OwnerId, "graph", "alice-work");
+        var thread = Thread("mail.budget", work, "Budget.");
+        var digest = Digest([new DigestTopic("Work", [thread.Key])], thread);
+        var (_, lease) = await ClaimDigestAsync(test, test.OwnerId);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            test.Digests.SaveAsync(lease with { OwnerId = test.OtherOwnerId }, digest, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            test.Digests.SaveAsync(lease with { Token = Guid.NewGuid() }, digest, default));
+        Assert.True(await test.Queue.CancelAsync(test.OwnerId, lease.JobId, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => test.Digests.SaveAsync(lease, digest, default));
+
+        Assert.Null(await test.Digests.ReadAsync(test.OwnerId, default));
+        Assert.Null(await test.Digests.ReadAsync(test.OtherOwnerId, default));
+    }
+
+    private static async Task<(JobSnapshot Job, JobLease Lease)> ClaimDigestAsync(InboxDataTest test, Guid ownerId)
+    {
+        var queued = await test.Queue.EnqueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "messages",
+            "Refresh Messages digest", Kind: JobKind.DigestMessages), replaySafe: true, default);
+        var claimed = Assert.IsType<JobSnapshot>(await test.Queue.ClaimAsync(default));
+        Assert.Equal(queued.Id, claimed.Id);
+        return (claimed, new JobLease(ownerId, claimed.Id, claimed.LeaseToken));
+    }
+
+    /// <summary>Runs <paramref name="write"/> under a claimed digest job's lease, then completes the job.</summary>
+    private static async Task<JobLease> WithDigestLeaseAsync(InboxDataTest test, Guid ownerId, Func<JobLease, Task> write)
+    {
+        var (job, lease) = await ClaimDigestAsync(test, ownerId);
+        await write(lease);
+        Assert.True(await test.Queue.FinishAsync(job, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        return lease;
+    }
+
+    private static DigestThread Thread(string key, string alias, string summary, bool needsYou = false) =>
+        new($"{key}.{alias}", alias, $"Subject of {key}", needsYou, Received, new string('a', 64), summary);
+
+    private static MessageDigest Digest(IReadOnlyList<DigestTopic> topics, params DigestThread[] threads) =>
+        new(Guid.Empty, "model-1", "v1", Generated, topics, threads);
+}

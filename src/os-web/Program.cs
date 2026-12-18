@@ -67,6 +67,8 @@ builder.Services.TryAddSingleton<IInboxStore>(services => services.GetRequiredSe
 // Source-neutral read of synced Inbox threads (#164). Read-only; no new sync or provider access.
 builder.Services.TryAddSingleton<IInboxThreadIndex>(services => services.GetRequiredService<InboxStore>());
 builder.Services.TryAddSingleton<IMessageThreadSource, InboxMessageThreadSource>();
+// The Messages digest (#166) is saved owner-scoped, with generated text protected at rest.
+builder.Services.TryAddSingleton<IMessageDigestStore, MessageDigestStore>();
 builder.Services.TryAddSingleton<IMessageEmbeddingStore, MessageEmbeddingStore>();
 builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
     {

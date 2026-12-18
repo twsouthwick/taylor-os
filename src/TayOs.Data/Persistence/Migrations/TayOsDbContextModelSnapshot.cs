@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218054754_AddSemanticCleanup";
+    public override string LastMigrationId => "20261218152701_AddMessageDigest";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -639,6 +639,93 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("mailbox_accounts");
             });
 
+        modelBuilder.Entity("TayOs.Data.MessageDigestRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("GeneratedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("JobId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Model")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<int>("OmittedThreads")
+                    .HasColumnType("integer");
+
+                b.Property<string>("PromptVersion")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("Topics")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.HasKey("OwnerId");
+
+                b.ToTable("message_digests");
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageDigestThreadRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ThreadKey")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .UseCollation("C");
+
+                b.Property<string>("ConnectionAlias")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("ContentHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<DateTimeOffset>("LatestActivityUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Model")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<bool>("NeedsYou")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("PromptVersion")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("Subject")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset>("SummarizedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Summary")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.HasKey("OwnerId", "ThreadKey");
+
+                b.HasIndex("OwnerId", "ConnectionAlias");
+
+                b.ToTable("message_digest_threads");
+            });
+
         modelBuilder.Entity("TayOs.Data.MessageEmbedding", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -1124,6 +1211,24 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageDigestRecord", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithOne()
+                    .HasForeignKey("TayOs.Data.MessageDigestRecord", "OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageDigestThreadRecord", b =>
+            {
+                b.HasOne("TayOs.Data.MailboxAccount", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "ConnectionAlias")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

@@ -28,8 +28,11 @@ public sealed record MessageThread(
 /// </summary>
 public sealed record MessageThreadList(IReadOnlyList<MessageThread> Threads, IReadOnlyList<MessageConnection> Connections);
 
-/// <summary>Which threads to list. Both values are clamped to <see cref="MessageThreadLimits"/>.</summary>
-public sealed record MessageThreadQuery(TimeSpan? ActiveWithin = null, int MaxThreads = MessageThreadLimits.DefaultMaxThreads);
+/// <summary>
+/// Which threads to list. Both values are clamped to <see cref="MessageThreadLimits"/>, except that a null
+/// <paramref name="MaxThreads"/> lists every thread in the window.
+/// </summary>
+public sealed record MessageThreadQuery(TimeSpan? ActiveWithin = null, int? MaxThreads = MessageThreadLimits.DefaultMaxThreads);
 
 public static class MessageThreadLimits
 {

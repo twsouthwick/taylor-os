@@ -1,9 +1,6 @@
 using System.Net.Mail;
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.Agents.AI;
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Models;
@@ -92,14 +89,6 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
               "action":{"type":"string"},
               "rationale":{"type":"string"}}}}}}
         """));
-
-    private static readonly JsonSerializerOptions ReplyOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        AllowTrailingCommas = false,
-        ReadCommentHandling = JsonCommentHandling.Disallow
-    };
 
     private static readonly IReadOnlyDictionary<string, MailCategory> Categories = new Dictionary<string, MailCategory>(StringComparer.Ordinal)
     {
@@ -204,71 +193,15 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
 
     private async Task<(IReadOnlyDictionary<string, MailContent> Input, AgentResponse? Reply)> RunAsync(Guid ownerId,
         AgentRequest request, Func<CancellationToken, Task<IReadOnlyList<MailContent>>> readMail,
-        CancellationToken cancellationToken, string header = DataHeader)
-    {
-        // One deadline covers authorization, agent start-up, the mail read and the run, so a stalled step can't
-        // keep the job (and its lease) alive. WaitAsync bounds steps that don't observe the token.
-        using var deadline = new CancellationTokenSource(options.Value.RunTimeout, timeProvider);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        try
-        {
-            var agent = await CreateAgentAsync(ownerId, request, timeout.Token);
-            try
+        CancellationToken cancellationToken, string header = DataHeader) =>
+        await CopilotRuns.RunAsync(agents, options.Value, timeProvider, ownerId, request, async ct =>
             {
-                var messages = await readMail(timeout.Token);
-                var input = messages.Take(MaxMessages)
+                var messages = await readMail(ct);
+                return (IReadOnlyDictionary<string, MailContent>)messages.Take(MaxMessages)
                     .Select((message, index) => (Ref: $"m{index + 1}", Message: message))
                     .ToDictionary(item => item.Ref, item => item.Message, StringComparer.Ordinal);
-                if (input.Count == 0)
-                {
-                    return (input, null);
-                }
-
-                var session = await agent.CreateSessionAsync(timeout.Token).AsTask().WaitAsync(timeout.Token);
-                var response = await agent.RunAsync(BuildPrompt(header, input), session, cancellationToken: timeout.Token)
-                    .WaitAsync(timeout.Token);
-                if (response.Messages.SelectMany(message => message.Contents)
-                    .Any(content => content is FunctionCallContent or FunctionResultContent))
-                {
-                    throw new AgentToolUseException();
-                }
-
-                return (input, response);
-            }
-            finally
-            {
-                if (agent is IAsyncDisposable disposable)
-                {
-                    await disposable.DisposeAsync();
-                }
-            }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
-        {
-            throw new CopilotServiceException(CopilotFailure.Timeout);
-        }
-    }
-
-    private async Task<AIAgent> CreateAgentAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken)
-    {
-        var creating = agents.CreateAsync(ownerId, request, cancellationToken).AsTask();
-        try
-        {
-            return await creating.WaitAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            // If the factory ignored cancellation, dispose the agent when it still arrives after the deadline.
-            _ = creating.ContinueWith(static async task =>
-            {
-                if (task.IsCompletedSuccessfully && task.Result is IAsyncDisposable disposable)
-                {
-                    await disposable.DisposeAsync();
-                }
-            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            throw;
-        }
-    }
+            },
+            input => input.Count == 0 ? null : BuildPrompt(header, input), cancellationToken);
 
     private Task<IReadOnlyList<MailContent>> ReadMailAsync(Guid ownerId, string? connectionAlias,
         CancellationToken cancellationToken) =>
@@ -325,61 +258,13 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
     private static string SenderDomain(string from) =>
         MailAddress.TryCreate(from, out var address) ? address.Host : string.Empty;
 
-    private static T Parse<T>(AgentResponse? response) where T : class
-    {
-        var text = response?.Text?.Trim() ?? string.Empty;
-        if (text.StartsWith("```", StringComparison.Ordinal) && text.EndsWith("```", StringComparison.Ordinal) && text.Length > 6)
-        {
-            var firstLine = text.IndexOf('\n');
-            text = firstLine < 0 ? string.Empty : text[(firstLine + 1)..^3].Trim();
-        }
+    private static T Parse<T>(AgentResponse? response) where T : class => CopilotReplies.Parse<T>(response);
 
-        try
-        {
-            return JsonSerializer.Deserialize<T>(text, ReplyOptions) ?? throw InvalidOutput();
-        }
-        catch (JsonException)
-        {
-            throw InvalidOutput();
-        }
-    }
+    private static string Clean(string value, int maxLength) => CopilotReplies.Clean(value, maxLength);
 
-    private static string Clean(string value, int maxLength)
-    {
-        var builder = new StringBuilder(Math.Min(value.Length, maxLength));
-        var space = false;
-        foreach (var character in value)
-        {
-            if (char.IsWhiteSpace(character) || char.IsControl(character))
-            {
-                space = builder.Length > 0;
-                continue;
-            }
+    private static JobFailedException InvalidOutput() => CopilotReplies.InvalidOutput();
 
-            if (space)
-            {
-                builder.Append(' ');
-                space = false;
-            }
-
-            builder.Append(character);
-            if (builder.Length >= maxLength)
-            {
-                break;
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    private static JobFailedException InvalidOutput() => new("invalid_ai_output",
-        "Copilot returned a result that didn't pass validation, so nothing was saved. Try again later.");
-
-    private static JsonElement Schema(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.Clone();
-    }
+    private static JsonElement Schema(string json) => CopilotReplies.Schema(json);
 
     private sealed record ClassificationReply(IReadOnlyList<ClassificationEntry?>? Classifications);
 
@@ -499,7 +384,7 @@ internal sealed class SummarizeMessagesJobHandler(MailAgentRunner runner) : IJob
 public static class CopilotJobServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the Copilot summarize and classify job handlers and their fail-closed dependencies. They run
+    /// Registers the Copilot summarize, classify and Messages digest job handlers and their fail-closed dependencies. They run
     /// only inside the durable job worker; Razor components queue jobs and never call Copilot.
     /// </summary>
     public static IServiceCollection AddTayOsCopilotJobs(this IServiceCollection services)
@@ -515,6 +400,10 @@ public static class CopilotJobServiceCollectionExtensions
             JobKind.ClassifyMessages, replaySafe: true));
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SummarizeMessagesJobHandler>(
             JobKind.SummarizeMessages, replaySafe: true));
+        // The Messages digest reads saved threads and replaces the owner's saved digest, so a replay saves one copy.
+        services.AddScoped<DigestMessagesJobHandler>();
+        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, DigestMessagesJobHandler>(
+            JobKind.DigestMessages, replaySafe: true));
         return services;
     }
 }
