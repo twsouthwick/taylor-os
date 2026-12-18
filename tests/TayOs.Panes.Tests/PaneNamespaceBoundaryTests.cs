@@ -30,16 +30,14 @@ public sealed class PaneNamespaceBoundaryTests
 
     private static readonly IReadOnlySet<string> FixturePanes = new HashSet<string>(StringComparer.Ordinal) { "Alpha", "Beta" };
 
-    // TayOs.Panes hosts the shared contracts and layout, plus the panes that have moved into its folders (News).
+    // TayOs.Panes hosts the shared contracts and layout, plus the colocated panes.
     private static readonly Assembly[] PaneAssemblies =
     [
         typeof(IPaneView).Assembly,
         typeof(AccountsPaneView).Assembly,
         typeof(MailPaneView).Assembly,
-        typeof(MessagesPaneView).Assembly,
         typeof(OverviewPaneView).Assembly,
         typeof(TodayPaneView).Assembly,
-        typeof(TasksPaneView).Assembly,
     ];
 
     [Fact]
@@ -64,12 +62,15 @@ public sealed class PaneNamespaceBoundaryTests
         Assert.Superset(new HashSet<string> { "Accounts", "Mail", "Messages", "News", "Overview", "Today", "Workstreams" }, panes);
     }
 
-    [Fact]
-    public void ColocatedPanesAreScannedFromTheSharedPaneAssembly()
+    [Theory]
+    [InlineData("Messages", typeof(MessagesPaneView), typeof(MessagesTab))]
+    [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
+    [InlineData("Workstreams", typeof(TasksPaneView), typeof(TasksTab))]
+    public void ColocatedPanesAreScannedFromTheSharedPaneAssembly(string pane, Type descriptor, Type component)
     {
-        Assert.Same(typeof(IPaneView).Assembly, typeof(NewsPaneView).Assembly);
-        Assert.Same(typeof(IPaneView).Assembly, typeof(NewsTab).Assembly);
-        Assert.Equal("News", PaneNamespaceBoundary.PaneOf(typeof(NewsTab), PaneRoot, Panes));
+        Assert.Same(typeof(IPaneView).Assembly, descriptor.Assembly);
+        Assert.Same(typeof(IPaneView).Assembly, component.Assembly);
+        Assert.Equal(pane, PaneNamespaceBoundary.PaneOf(component, PaneRoot, Panes));
     }
 
     [Fact]

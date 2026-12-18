@@ -1,0 +1,14 @@
+.job-detail__steps {
+    color: var(--text-muted);
+}
+
+.job-detail__section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.job-detail__section ul {
+    margin: 0;
+    padding-inline-start: 1.25rem;
+}

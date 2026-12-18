@@ -22,6 +22,16 @@ internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
     // Inbox-scoped, so a message the owner already filed elsewhere isn't found and can't be moved again.
     internal const string GraphInboxMessages = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/";
 
+    /// <summary>
+    /// Moving mail needs write access, requested only when the owner enables cleanup for a connection. Mail.ReadWrite never
+    /// sends (Mail.Send); gmail.modify changes labels and moves mail to Trash, but can't send or permanently delete.
+    /// </summary>
+    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
+        .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
+            ConnectedAccountScopeUse.Cleanup, "Mail.ReadWrite")
+        .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Mail,
+            ConnectedAccountScopeUse.Cleanup, "https://www.googleapis.com/auth/gmail.modify");
+
     public async Task<CleanupWriteResult> MoveAsync(HttpClient client, string provider, string accessToken, string messageId,
         string destinationId, CancellationToken ct)
     {

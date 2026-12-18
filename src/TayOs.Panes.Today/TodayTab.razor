@@ -25,10 +25,10 @@
     }
     @if (_accounts is not null)
     {
-        <h3>Outlook calendars</h3>
+        <h3>Calendars</h3>
         @if (_accounts.Length == 0)
         {
-            <p>Connect Outlook in Accounts to see your agenda.</p>
+            <p>Connect an account with calendar access in Accounts to see your agenda.</p>
         }
         @foreach (var account in _accounts)
         {
@@ -45,7 +45,7 @@
                     <p>@job.StatusLabel: @job.Message</p>
                 }
                 <button type="button" disabled="@(_working || job is { IsTerminal: false })"
-                        @onclick='() => QueueRefreshAsync(JobKind.SyncCalendar, account.Id, $"Refresh Outlook calendars: {account.Name}")'>Refresh calendars</button>
+                        @onclick='() => QueueRefreshAsync(JobKind.SyncCalendar, account.Id, $"Refresh calendars: {account.Name}")'>Refresh calendars</button>
                 @foreach (var calendar in account.Snapshot?.Calendars ?? [])
                 {
                     <label class="calendar-inclusion" @key="calendar.Id">
@@ -269,7 +269,7 @@
         }
         catch (Exception ex) when (Failures.IsTransient(ex))
         {
-            Logger.LogWarning(ex, "Could not load saved Outlook calendars.");
+            Logger.LogWarning(ex, "Could not load saved calendars.");
             if (version == _calendarLoadVersion)
             {
                 _calendarError = "Calendar data is temporarily unavailable. Previously loaded data, if any, is shown.";
@@ -323,7 +323,7 @@
             try
             {
                 await Orchestrator.QueueAsync(owner, new TabWorkRequest(key, "Today",
-                    $"Refresh Outlook calendars: {account.Name}", Kind: JobKind.SyncCalendar, ConnectionAlias: account.Id), _lifetime.Token);
+                    $"Refresh calendars: {account.Name}", Kind: JobKind.SyncCalendar, ConnectionAlias: account.Id), _lifetime.Token);
                 queued = true;
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -346,7 +346,7 @@
         account.Snapshot is not null || account.SyncedAt is null ? null
             : LatestSync(JobKind.SyncCalendar, account.Id) switch
             {
-                { Status: WorkItemStatus.Reconnect } => "Reconnect Outlook in Accounts to see this agenda.",
+                { Status: WorkItemStatus.Reconnect } => "Reconnect this account in Accounts to see its agenda.",
                 { IsTerminal: true, Status: not WorkItemStatus.Completed } => "The agenda couldn't be refreshed. Refresh calendars to try again.",
                 _ => "Refreshing…",
             };

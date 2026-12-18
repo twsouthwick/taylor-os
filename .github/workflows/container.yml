@@ -13,10 +13,8 @@ on:
       - src/TayOs.Data/**
       - src/TayOs.Panes/**
       - src/TayOs.Panes.Overview/**
-      - src/TayOs.Panes.Workstreams/**
       - src/TayOs.Panes.Accounts/**
       - src/TayOs.Panes.Mail/**
-      - src/TayOs.Panes.Messages/**
       - src/TayOs.Panes.Today/**
       - .github/workflows/container.yml
   push:

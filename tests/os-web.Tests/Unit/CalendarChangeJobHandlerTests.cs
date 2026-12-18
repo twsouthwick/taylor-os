@@ -143,7 +143,8 @@ public sealed class CalendarChangeJobHandlerTests
             {
                 accounts.GetGrantAsync(Preview.OwnerId, connection.Alias, Arg.Any<CancellationToken>()).Returns(
                     new MailboxGrant(connection.Alias, "graph", $"test-{connection.Alias}", connection.Revision,
-                        new("test-access", "test-refresh", Clock.GetUtcNow().AddHours(1), registration.ClientId), []));
+                        new("test-access", "test-refresh", Clock.GetUtcNow().AddHours(1), registration.ClientId), [],
+                        Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar));
                 Safety.ReadAsync(Preview.OwnerId, connection.Alias, Arg.Any<CancellationToken>()).Returns(connection);
             }
             accounts.ListAsync(Preview.OwnerId, Arg.Any<CancellationToken>()).Returns(

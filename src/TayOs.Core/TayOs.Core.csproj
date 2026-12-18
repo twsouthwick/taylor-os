@@ -12,6 +12,7 @@
     <!-- TabWorkRequest.ScheduledNewsDueBeforeUtc is set only by the app's news scheduler. -->
     <InternalsVisibleTo Include="TayOs" />
     <InternalsVisibleTo Include="TayOs.Data" />
+    <InternalsVisibleTo Include="os-web.Tests" />
   </ItemGroup>
 
   <Target Name="CheckCoreReferences" BeforeTargets="PrepareForBuild">

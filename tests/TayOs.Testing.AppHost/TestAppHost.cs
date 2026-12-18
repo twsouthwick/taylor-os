@@ -4,8 +4,9 @@ namespace TayOs.Tests.Infrastructure;
 
 internal static class TestAppHost
 {
-    // Tests never pick up the developer's GitHub CLI token for Copilot; Copilot work uses fakes.
+    // Ignore Development user secrets from the IDE profile and don't use the developer's GitHub CLI token.
     internal static Task<IDistributedApplicationTestingBuilder> CreateBuilderAsync(string[] args, CancellationToken ct) =>
         DistributedApplicationTestingBuilder.CreateAsync<Projects.TayOs_AppHost>(
-            ["--Copilot:UseGitHubCliToken=false", .. args], ct);
+            ["--Copilot:UseGitHubCliToken=false", .. args],
+            (_, settings) => settings.EnvironmentName = "Testing", ct);
 }

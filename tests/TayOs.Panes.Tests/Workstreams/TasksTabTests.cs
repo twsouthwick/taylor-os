@@ -1,0 +1,189 @@
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Workstreams;
+using TayOs.Models;
+using Xunit;
+
+namespace TayOs.Panes.Tests.Workstreams;
+
+[Trait("Category", "Unit")]
+public sealed class TasksTabTests
+{
+    [Fact]
+    public async Task ComposesCommandBarRailVirtualizedListAndEmptyDetail()
+    {
+        await using var ui = new BunitContext();
+
+        var rendered = Render(ui, [Job("queued", WorkItemStatus.Queued), Job("done", WorkItemStatus.Completed)]);
+
+        Assert.Equal("1 in flight", rendered.Find("[role=toolbar] .pane-command-bar__badge").TextContent);
+        Assert.Equal("Job filters", rendered.Find("nav.pane-rail").GetAttribute("aria-label"));
+        Assert.Equal(["Job queued", "Job done"], Titles(rendered));
+        Assert.NotNull(rendered.Find(".pane-layout__detail [data-state=no-selection]"));
+        Assert.Empty(rendered.FindAll(".pane-layout__main button:not(.job-row)"));
+    }
+
+    [Fact]
+    public async Task RowsShowEachJobStateAndProgressWithoutActions()
+    {
+        await using var ui = new BunitContext();
+        WorkItemProgress[] items =
+        [
+            Job("queued", WorkItemStatus.Queued),
+            Job("running", WorkItemStatus.Running, percent: 40) with { CancelRequested = true },
+            Job("done", WorkItemStatus.Completed, percent: 100),
+            Job("failed", WorkItemStatus.Failed) with { ReplaySafe = true },
+            Job("reconnect", WorkItemStatus.Reconnect) with { ReplaySafe = true },
+        ];
+
+        var rendered = Render(ui, items);
+
+        Assert.Equal(
+            [("Queued", "test · 0% complete"), ("Running", "test · 40% complete"), ("Completed", "test · 100% complete"),
+             ("Failed", "test · 0% complete"), ("Reconnect", "test · 0% complete")],
+            rendered.FindAll(".job-row").Select(row => (
+                row.QuerySelector(".status-chip")!.TextContent,
+                row.QuerySelector(".job-row__facts")!.TextContent)).ToArray());
+    }
+
+    [Theory]
+    [InlineData(0, new[] { "Cancel" })]
+    [InlineData(1, new string[0])]
+    [InlineData(2, new string[0])]
+    [InlineData(3, new[] { "Retry" })]
+    [InlineData(4, new string[0])]
+    [InlineData(5, new[] { "Retry" })]
+    public async Task SelectingAJobShowsOnlyTheActionsItAllowsInTheDetail(int index, string[] actions)
+    {
+        await using var ui = new BunitContext();
+        WorkItemProgress[] items =
+        [
+            Job("queued", WorkItemStatus.Queued),
+            Job("running", WorkItemStatus.Running, percent: 40) with { CancelRequested = true },
+            Job("done", WorkItemStatus.Completed, percent: 100) with { SuccessfulSteps = 3, FailedSteps = 1 },
+            Job("failed", WorkItemStatus.Failed) with { ReplaySafe = true },
+            Job("unsafe", WorkItemStatus.Failed),
+            Job("reconnect", WorkItemStatus.Reconnect) with { ReplaySafe = true },
+        ];
+        var rendered = Render(ui, items);
+
+        await rendered.FindAll(".job-row")[index].ClickAsync(new());
+
+        Assert.Equal("true", rendered.FindAll(".job-row")[index].GetAttribute("aria-current"));
+        Assert.Equal(items[index].Title, rendered.Find(".pane-detail h3").TextContent);
+        Assert.Equal(actions, rendered.FindAll(".pane-detail__actions button").Select(button => button.TextContent).ToArray());
+    }
+
+    [Fact]
+    public async Task DetailShowsMessageStepsSummariesAndRecommendations()
+    {
+        await using var ui = new BunitContext();
+        var item = Job("r1", WorkItemStatus.Running) with
+        {
+            SuccessfulSteps = 3,
+            FailedSteps = 1,
+            Summaries = [new TabSummary("s1", "Inbox", "12 messages synced")],
+            Recommendations = [new RecommendationItem("rec1", "Archive", "5 newsletters")],
+        };
+        var rendered = Render(ui, [item]);
+
+        await rendered.Find(".job-row").ClickAsync(new());
+
+        Assert.Equal("Message r1", rendered.Find(".job-detail__message").TextContent);
+        Assert.Equal("3 succeeded · 1 failed", rendered.Find(".job-detail__steps").TextContent);
+        Assert.Equal("12 messages synced", rendered.Find("[aria-label=Summaries] li").TextContent);
+        Assert.Equal("Archive: 5 newsletters", rendered.Find("[aria-label=Recommendations] li").TextContent);
+    }
+
+    [Fact]
+    public async Task CancelAndRetryInvokeTheSuppliedCallbacksWithTheirJob()
+    {
+        await using var ui = new BunitContext();
+        var cancelled = new List<string>();
+        var retried = new List<string>();
+        var receiver = new object();
+        var context = new PaneViewContext(
+            [Job("q1", WorkItemStatus.Queued), Job("f1", WorkItemStatus.Failed) with { ReplaySafe = true }],
+            null,
+            EventCallback.Factory.Create<WorkItemProgress>(receiver, item => cancelled.Add(item.Id)),
+            EventCallback.Factory.Create<WorkItemProgress>(receiver, item => retried.Add(item.Id)));
+        var rendered = ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Context, context));
+
+        await rendered.FindAll(".job-row")[0].ClickAsync(new());
+        await rendered.Find(".pane-detail__actions button").ClickAsync(new());
+        await rendered.FindAll(".job-row")[1].ClickAsync(new());
+        await rendered.Find(".pane-detail__actions button").ClickAsync(new());
+
+        Assert.Equal(["q1"], cancelled);
+        Assert.Equal(["f1"], retried);
+    }
+
+    [Fact]
+    public async Task RailFiltersTheListAndClearsASelectionItHides()
+    {
+        await using var ui = new BunitContext();
+        var rendered = Render(ui,
+        [
+            Job("q", WorkItemStatus.Queued), Job("r", WorkItemStatus.Running), Job("f", WorkItemStatus.Failed),
+            Job("x", WorkItemStatus.Reconnect), Job("c", WorkItemStatus.Completed), Job("k", WorkItemStatus.Cancelled),
+        ]);
+        Assert.Equal(
+            [("All jobs", "6"), ("Active", "2"), ("Needs attention", "2"), ("Finished", "2")],
+            rendered.FindAll(".pane-rail-item").Select(item => (
+                item.QuerySelector(".pane-rail-item__text")!.TextContent,
+                item.QuerySelector(".pane-rail-item__count")!.TextContent)).ToArray());
+        await rendered.FindAll(".job-row")[0].ClickAsync(new());
+
+        await Rail(rendered, "Needs attention").ClickAsync(new());
+
+        Assert.Equal("page", Rail(rendered, "Needs attention").GetAttribute("aria-current"));
+        Assert.Equal(["Job f", "Job x"], Titles(rendered));
+        Assert.NotNull(rendered.Find("[data-state=no-selection]"));
+
+        await Rail(rendered, "Finished").ClickAsync(new());
+        Assert.Equal(["Job c", "Job k"], Titles(rendered));
+    }
+
+    [Fact]
+    public async Task ShowsAnEmptyStateWithoutJobsOrMatches()
+    {
+        await using var ui = new BunitContext();
+
+        var rendered = Render(ui, [Job("c", WorkItemStatus.Completed)]);
+        await Rail(rendered, "Active").ClickAsync(new());
+        Assert.Equal("No jobs in Active.", rendered.Find("[data-state=no-jobs]").TextContent.Trim());
+
+        var empty = Render(ui, []);
+        Assert.Equal("0 in flight", empty.Find(".pane-command-bar__badge").TextContent);
+        Assert.Equal("No jobs yet.", empty.Find("[data-state=no-jobs]").TextContent.Trim());
+        Assert.Empty(empty.FindAll(".job-row"));
+    }
+
+    [Fact]
+    public async Task DescriptorRegistersTheWorkstreamsTabAndRendersItThroughTheSharedManager()
+    {
+        await using var ui = new BunitContext();
+        ui.Services.AddPaneView<TasksPaneView>();
+
+        var tab = Assert.Single(ui.Services.GetRequiredService<PaneViewManager>()
+            .Compose(new PaneViewContext([Job("r1", WorkItemStatus.Running)], null, default, default)));
+
+        Assert.Equal(("workstreams", "Workstreams", "✓"), (tab.Id, tab.Title, tab.Icon));
+        var rendered = ui.Render(tab.Content);
+        Assert.Equal("Job r1", rendered.Find(".job-row__title").TextContent);
+    }
+
+    private static IRenderedComponent<TasksTab> Render(BunitContext ui, WorkItemProgress[] items) =>
+        ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Context, new PaneViewContext(items, null, default, default)));
+
+    private static string[] Titles(IRenderedComponent<TasksTab> rendered) =>
+        rendered.FindAll(".job-row__title").Select(title => title.TextContent).ToArray();
+
+    private static AngleSharp.Dom.IElement Rail(IRenderedComponent<TasksTab> rendered, string text) =>
+        rendered.FindAll(".pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")!.TextContent == text);
+
+    internal static WorkItemProgress Job(string id, WorkItemStatus status, int percent = 0) =>
+        new(id, "test", $"Job {id}", status, percent, $"Message {id}", DateTimeOffset.UnixEpoch, [], []);
+}

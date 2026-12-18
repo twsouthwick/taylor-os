@@ -1,0 +1,32 @@
+@inherits PaneComponent
+
+<PaneLayout Label="Workstreams">
+    <CommandBar>
+        <PaneCommandBar Title="Workstreams" Badge="@($"{WorkItems.Count(item => !item.IsTerminal)} in flight")" />
+    </CommandBar>
+    <Rail>
+        <JobRail Items="WorkItems" Filter="_filter" FilterChanged="SelectFilter" />
+    </Rail>
+    <ChildContent>
+        <JobList Items="Visible" SelectedId="@_selectedId" OnSelected="Select"
+                 EmptyText="@(_filter == JobFilter.All ? "No jobs yet." : $"No jobs in {_filter.Label()}.")" />
+    </ChildContent>
+    <Detail>
+        <JobDetail Item="Selected" OnCancel="Context.Cancel" OnRetry="Context.Retry" />
+    </Detail>
+</PaneLayout>
+
+@code {
+    private JobFilter _filter = JobFilter.All;
+    private string? _selectedId;
+
+    private IReadOnlyList<WorkItemProgress> WorkItems => Context.WorkItems;
+
+    private IReadOnlyList<WorkItemProgress> Visible => WorkItems.Where(item => _filter.Matches(item)).ToArray();
+
+    private WorkItemProgress? Selected => Visible.FirstOrDefault(item => item.Id == _selectedId);
+
+    private void SelectFilter(JobFilter filter) => _filter = filter;
+
+    private void Select(WorkItemProgress item) => _selectedId = item.Id;
+}

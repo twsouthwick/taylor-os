@@ -7,8 +7,14 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     IOutlookCalendarProvider provider, CalendarAgendaCache agenda, TimeProvider clock, ILogger<SyncCalendarJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
+    /// <summary>Calendar sync reads calendars. It is optional at connect: a grant without it still connects mail.</summary>
+    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) =>
+        services.AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
+            ConnectedAccountScopeUse.Optional, "Calendars.Read");
+
     public static void Register(IServiceCollection services)
     {
+        AddConnectedAccountScopes(services);
         services.AddSingleton<CalendarStore>();
         services.AddSingleton<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.AddSingleton<CalendarAgendaCache>();
@@ -26,7 +32,8 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         {
             var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
             var account = await accounts.GetGrantAsync(execution.OwnerId, alias, ct);
-            if (account?.Provider != ConnectedAccountSettings.Graph)
+            if (account?.Provider != ConnectedAccountSettings.Graph
+                || !account.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar))
             {
                 throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
             }

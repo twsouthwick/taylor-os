@@ -1,0 +1,24 @@
+@if (Items.Count == 0)
+{
+    <PaneState State="no-jobs">@EmptyText</PaneState>
+}
+else
+{
+    <div class="job-list" role="list" aria-label="Jobs">
+        <Virtualize TItem="WorkItemProgress" Items="@(Items as ICollection<WorkItemProgress> ?? Items.ToArray())" ItemSize="72" Context="item">
+            <div role="listitem" @key="item.Id">
+                <JobRow Item="item" Selected="@(item.Id == SelectedId)" OnSelected="() => OnSelected.InvokeAsync(item)" />
+            </div>
+        </Virtualize>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<WorkItemProgress> Items { get; set; } = [];
+
+    [Parameter] public string? SelectedId { get; set; }
+
+    [Parameter] public EventCallback<WorkItemProgress> OnSelected { get; set; }
+
+    [Parameter] public string EmptyText { get; set; } = "No jobs.";
+}
