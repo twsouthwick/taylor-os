@@ -7,10 +7,6 @@
     <RootNamespace>TayOs</RootNamespace>
     <AssemblyName>TayOs</AssemblyName>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
-    <!-- The Copilot SDK downloads its native runtime at build time. It stays off by default so CI and
-         local builds never fetch or call Copilot; build or publish with -p:CopilotSkipCliDownload=false
-         (or set COPILOT_CLI_PATH) wherever real Copilot jobs should run. Without it, jobs fail closed. -->
-    <CopilotSkipCliDownload Condition="'$(CopilotSkipCliDownload)' == ''">true</CopilotSkipCliDownload>
   </PropertyGroup>
 
   <ItemGroup>
