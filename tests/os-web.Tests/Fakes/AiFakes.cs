@@ -125,6 +125,43 @@ internal sealed class FakeMailContentSource : IMailContentSource
 
     public List<(Guid OwnerId, string Alias, string MessageId)> SingleReads { get; } = [];
 
+    public List<(Guid OwnerId, string Alias, string MessageId, int Max)> ThreadReads { get; } = [];
+
+    private readonly Dictionary<string, string> _threads = new(StringComparer.Ordinal);
+
+    /// <summary>Puts the given synthetic messages in one thread; other messages are their own thread.</summary>
+    public FakeMailContentSource Thread(string threadId, params string[] messageIds)
+    {
+        foreach (var id in messageIds)
+        {
+            _threads[id] = threadId;
+        }
+
+        return this;
+    }
+
+    /// <summary>Only reads the thread from the given owner's own fake mailbox, like the owner-scoped Inbox store.</summary>
+    public async Task<IReadOnlyList<MailContent>?> ReadThreadAsync(Guid ownerId, string connectionAlias, string messageId,
+        int maxMessages, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ThreadReads.Add((ownerId, connectionAlias, messageId, maxMessages));
+        if (!_mailboxes.TryGetValue(ownerId, out var mailbox))
+        {
+            return null;
+        }
+
+        var messages = await Provider.ListMessagesAsync(mailbox, cancellationToken);
+        if (messages.All(message => message.Id != messageId))
+        {
+            return null;
+        }
+
+        var thread = _threads.GetValueOrDefault(messageId);
+        return [.. messages.Where(message => message.Id == messageId || (thread is not null && _threads.GetValueOrDefault(message.Id) == thread))
+            .TakeLast(maxMessages).Select(message => new MailContent(message.Id, message.From, message.Subject, message.Body))];
+    }
+
     /// <summary>Only finds the message in the given owner's own fake mailbox, like the owner-scoped Inbox store.</summary>
     public async Task<MailContent?> ReadMessageAsync(Guid ownerId, string connectionAlias, string messageId,
         CancellationToken cancellationToken)

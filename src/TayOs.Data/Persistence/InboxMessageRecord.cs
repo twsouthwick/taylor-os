@@ -20,6 +20,9 @@ internal sealed class InboxMessageRecord
     public DateTimeOffset UpdatedAtUtc { get; set; }
     public DateTimeOffset? HandledAtUtc { get; set; }
 
+    /// <summary>The provider's thread id (Graph conversationId, Gmail threadId); null until a sync supplies one.</summary>
+    public string? ConversationId { get; set; }
+
     /// <summary>Changes whenever the classified content changes, so stale classifications are not saved.</summary>
     public int ContentVersion { get; set; }
     public MailCategory? Attention { get; set; }

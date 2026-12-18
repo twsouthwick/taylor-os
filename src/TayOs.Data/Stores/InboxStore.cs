@@ -12,7 +12,7 @@ internal sealed record InboxMailboxView(
 
 internal sealed record InboxMessageView(
     string MailboxAlias, string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc, bool IsRead,
-    DateTimeOffset? HandledAtUtc, MailCategory? Attention, MailSuggestion? Suggestion, string? Rationale)
+    DateTimeOffset? HandledAtUtc, MailCategory? Attention, MailSuggestion? Suggestion, string? Rationale, int ThreadCount = 1)
 {
     public InboxGroup Group => HandledAtUtc is not null ? InboxGroup.LeftAlone
         : Attention is { } attention && attention != MailCategory.None ? InboxGroup.NeedsYou
@@ -118,7 +118,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         List<InboxGroupPage> groups = [];
         foreach (var group in Enum.GetValues<InboxGroup>())
         {
-            groups.Add(await ReadGroupAsync(ownerId, filtered, group, query.Sort, query.LimitFor(group), ct));
+            groups.Add(await ReadGroupAsync(ownerId, db.InboxMessages, filtered, group, query.Sort, query.LimitFor(group), ct));
         }
         var needsYou = await InGroup(db.InboxMessages, InboxGroup.NeedsYou).CountAsync(ct);
         return new InboxOverview(mailboxes, groups, needsYou);
@@ -128,7 +128,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         var mailboxes = await ReadMailboxesAsync(db, ct);
-        var needsYou = await ReadGroupAsync(ownerId, db.InboxMessages.AsNoTracking(), InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
+        var needsYou = await ReadGroupAsync(ownerId, db.InboxMessages, db.InboxMessages.AsNoTracking(), InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
         return new InboxToday(mailboxes, needsYou);
     }
 
@@ -147,14 +147,17 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         }).ToList();
     }
 
-    private async Task<InboxGroupPage> ReadGroupAsync(Guid ownerId, IQueryable<InboxMessageRecord> messages, InboxGroup group,
+    private async Task<InboxGroupPage> ReadGroupAsync(Guid ownerId, IQueryable<InboxMessageRecord> all,
+        IQueryable<InboxMessageRecord> messages, InboxGroup group,
         InboxSort sort, int limit, CancellationToken ct)
     {
         var inGroup = InGroup(messages, group);
         var total = await inGroup.CountAsync(ct);
         var storedPage = await Sort(inGroup, sort).Take(limit)
             .Select(m => new InboxMessageView(m.MailboxAlias, m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc,
-                m.IsRead, m.HandledAtUtc, m.Attention, m.Suggestion, m.ClassificationRationale))
+                m.IsRead, m.HandledAtUtc, m.Attention, m.Suggestion, m.ClassificationRationale,
+                // Counts the synced messages in this message's thread, so the tab can offer a thread summary.
+                m.ConversationId == null ? 1 : all.Count(o => o.MailboxAlias == m.MailboxAlias && o.ConversationId == m.ConversationId)))
             .ToListAsync(ct);
         var page = storedPage.Select(m => m.Rationale is null ? m : m with
         {
@@ -372,6 +375,36 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     internal static string ContentId(string alias, int contentVersion, string messageId) => $"{alias}:{contentVersion}:{messageId}";
 
     /// <summary>
+    /// Reads the latest <paramref name="maxMessages"/> synced messages in the selected message's thread on that connection,
+    /// oldest first, or null when the owner has no such message. A message without a thread id is its own thread.
+    /// </summary>
+    public async Task<IReadOnlyList<MailContent>?> ReadThreadAsync(Guid ownerId, string connectionAlias, string messageId,
+        int maxMessages, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
+        var selected = await db.InboxMessages.AsNoTracking()
+            .Where(m => m.MailboxAlias == connectionAlias && m.ProviderMessageId == messageId)
+            .Select(m => new { m.ConversationId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (selected is null)
+        {
+            return null;
+        }
+
+        var conversationId = selected.ConversationId;
+        var messages = await db.InboxMessages.AsNoTracking()
+            .Where(m => m.MailboxAlias == connectionAlias && (conversationId == null
+                ? m.ProviderMessageId == messageId : m.ConversationId == conversationId))
+            .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
+            .Take(Math.Max(1, maxMessages))
+            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
+            .ToListAsync(cancellationToken);
+        messages.Reverse();
+        return messages.Select(m => new MailContent(ContentId(m.MailboxAlias, m.ContentVersion, m.ProviderMessageId),
+            m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))).ToList();
+    }
+
+    /// <summary>
     /// Parses a <see cref="ContentId"/>. A malformed ID, or one for a mailbox other than <paramref name="connectionAlias"/>
     /// (when set), is rejected so a classification can't reach other content.
     /// </summary>
@@ -449,7 +482,8 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         }
         else
         {
-            updated = record.IsRead != message.IsRead || record.ReceivedAtUtc != message.ReceivedAt;
+            updated = record.IsRead != message.IsRead || record.ReceivedAtUtc != message.ReceivedAt
+                || record.ConversationId != message.ConversationId;
         }
         if (previewChanged)
         {
@@ -476,6 +510,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         record.Subject = message.Subject;
         record.ReceivedAtUtc = message.ReceivedAt;
         record.IsRead = message.IsRead;
+        record.ConversationId = message.ConversationId;
         record.UpdatedAtUtc = now;
     }
 
