@@ -46,7 +46,7 @@ Each pane is a Razor Class Library, `src/TayOs.Panes.<Pane>`, with bUnit tests i
 3. Reference the library from `src/os-web/os-web.csproj` and add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/Panes/PaneViewExtensions.cs`. Registration order is tab order. Implement and register production input adapters in `src/os-web/Components/Panes/PaneInputs.cs`.
 4. For a new library, add it and its test project to `taylor-os.slnx`, and add the library to the production `Dockerfile` and the path filter in `.github/workflows/container.yml`.
 
-`IPaneView.RegisterServices` is for services that a pane library can construct itself. Use `TryAddSingleton`, `TryAddScoped` or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections. Register host-owned services, persistence and AppHost resources in `os-web`, not in pane libraries.
+`IPaneView.RegisterServices` is for services that a pane library can construct itself. Use `TryAddSingleton`, `TryAddScoped` or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections. Register host-owned services and persistence in `os-web` and runtime resources in `src/TayOs.AppHost`, not in pane libraries.
 
 Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and run the pane's tests with `dotnet test tests/TayOs.Panes.<Pane>.Tests/TayOs.Panes.<Pane>.Tests.csproj --nologo`. For changes to pane registration or tab order, run `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
 
