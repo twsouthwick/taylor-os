@@ -29,6 +29,13 @@ public sealed class LayoutPrimitiveTests
         var mainOnly = ui.Render<PaneLayout>(parameters => parameters.AddChildContent("main"));
         Assert.Equal(["pane-layout"], mainOnly.Find("section").ClassList.ToArray());
         Assert.Single(mainOnly.Find("section").Children);
+
+        var custom = ui.Render<PaneLayout>(parameters => parameters
+            .Add(layout => layout.Rail, (RenderFragment)(b => b.AddContent(0, "rail")))
+            .AddUnmatched("class", "jobs-pane")
+            .AddUnmatched("data-pane", "jobs"));
+        Assert.Equal(["pane-layout", "pane-layout--rail", "jobs-pane"], custom.Find("section").ClassList.ToArray());
+        Assert.Equal("jobs", custom.Find("section").GetAttribute("data-pane"));
     }
 
     [Fact]

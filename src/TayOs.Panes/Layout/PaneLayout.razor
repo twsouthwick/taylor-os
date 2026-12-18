@@ -1,4 +1,4 @@
-<section class="@CssClass" aria-label="@Label" @attributes="AdditionalAttributes">
+<section @attributes="AdditionalAttributes" class="@CssClass" aria-label="@Label">
     @if (CommandBar is not null)
     {
         <div class="pane-layout__bar">@CommandBar</div>
@@ -30,5 +30,6 @@
 
     private string CssClass => "pane-layout"
         + (Rail is null ? "" : " pane-layout--rail")
-        + (Detail is null ? "" : " pane-layout--detail");
+        + (Detail is null ? "" : " pane-layout--detail")
+        + (AdditionalAttributes?.TryGetValue("class", out var extra) == true && extra?.ToString() is { Length: > 0 } custom ? " " + custom : "");
 }
