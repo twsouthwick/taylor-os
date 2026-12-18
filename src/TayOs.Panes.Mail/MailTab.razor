@@ -16,6 +16,7 @@
         <span class="pill">@NeedsYouCount need you</span>
     </div>
     <p>Taylor OS keeps a read-only copy of your connected Inboxes. Syncing, classifying, marking handled and undo never change your mail.</p>
+    <p class="copilot-disclosure">@CopilotDisclosure.MailData</p>
 
     @if (!_inboxLoaded)
     {
@@ -104,9 +105,37 @@
                                     }
                                 </div>
                                 <span class="message-status">@message.StatusLabel</span>
+                                <button @onclick="() => SummarizeMessageAsync(message)" disabled="@IsSummarizing(message)">
+                                    @(IsSummarizing(message) ? "Summarizing…" : "Summarize with Copilot")
+                                </button>
                                 <button @onclick="() => SetHandledAsync(message, message.HandledAtUtc is null)">
                                     @(message.HandledAtUtc is null ? "Mark handled" : "Undo")
                                 </button>
+                                @if (MessageSummary(message) is { } summaryJob)
+                                {
+                                    <div class="detail-card message-summary" role="status">
+                                        @if (summaryJob.Status == WorkItemStatus.Completed && summaryJob.Summaries.FirstOrDefault() is { } result)
+                                        {
+                                            <span>@result.Value</span>
+                                            @if (result.Description is { Length: > 0 } highlights)
+                                            {
+                                                <span>@highlights</span>
+                                            }
+                                        }
+                                        else if (summaryJob.Status == WorkItemStatus.Reconnect)
+                                        {
+                                            <span class="sync-error">@summaryJob.Message Open Accounts to reconnect.</span>
+                                        }
+                                        else if (summaryJob.IsTerminal)
+                                        {
+                                            <span class="sync-error">@summaryJob.Message</span>
+                                        }
+                                        else
+                                        {
+                                            <span>Summarizing with Copilot…</span>
+                                        }
+                                    </div>
+                                }
                             </li>
                         }
                     </ul>
@@ -163,7 +192,7 @@
         }
     </ul>
 
-    <p>Classify and Summarize run through Copilot under your own GitHub authorization, send only trimmed message text, and never change your mailbox. Cleanup review still uses synthetic data only.</p>
+    <p>Classify and Summarize run through Copilot and never change your mailbox; see what they send under Inbox. Cleanup review still uses synthetic data only.</p>
     <button @onclick='() => QueueAsync(JobKind.ClassifyMessages, "Sync and classify mail")' disabled="@(_mailbox is null || _submitting)">Sync and classify</button>
     <button @onclick='() => QueueAsync(JobKind.SummarizeMessages, "Summarize mail")' disabled="@(_mailbox is null || _submitting)">Summarize</button>
     <button @onclick='() => QueueAsync(JobKind.BuildCleanupPreview, "Prepare cleanup review")' disabled="@(_mailbox is null || _submitting)">Prepare cleanup review</button>
@@ -215,6 +244,9 @@
     private bool _unreadOnly;
     private string? _inboxFingerprint;
     private readonly HashSet<string> _syncing = new(StringComparer.Ordinal);
+    // The latest summary job the user started for each message in this view.
+    private readonly Dictionary<(string Alias, string MessageId), string> _messageSummaries = [];
+    private readonly HashSet<(string Alias, string MessageId)> _summarizing = [];
 
     private int NeedsYouCount => _overview.NeedsYouTotal;
     private string SelectedAlias { get; set; } = "Not selected";
@@ -349,6 +381,44 @@
         finally
         {
             _syncing.Remove(mailbox.Alias);
+        }
+    }
+
+    private WorkItemProgress? MessageSummary(PaneInboxMessage message) =>
+        _messageSummaries.TryGetValue((message.MailboxAlias, message.MessageId), out var jobId)
+            ? WorkItems.FirstOrDefault(item => item.Id == jobId) : null;
+
+    private bool IsSummarizing(PaneInboxMessage message) =>
+        _summarizing.Contains((message.MailboxAlias, message.MessageId)) || MessageSummary(message) is { IsTerminal: false };
+
+    private async Task SummarizeMessageAsync(PaneInboxMessage message)
+    {
+        var key = (message.MailboxAlias, message.MessageId);
+        if (!_summarizing.Add(key))
+        {
+            return;
+        }
+        try
+        {
+            var ownerId = await RequireCurrentOwnerAsync();
+            var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+                "Summarize message", Kind: JobKind.SummarizeMessages, ConnectionAlias: message.MailboxAlias,
+                MessageId: message.MessageId));
+            _messageSummaries[key] = job.Id;
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception))
+        {
+            Logger.LogWarning(exception, "Database unavailable while queueing a message summary.");
+            _inboxMessage = "The summary could not be confirmed. Check Workstreams before trying again.";
+        }
+        catch (InvalidOperationException exception)
+        {
+            Logger.LogWarning(exception, "Could not queue a message summary.");
+            _inboxMessage = "Could not summarize that message. Sync the mailbox and try again.";
+        }
+        finally
+        {
+            _summarizing.Remove(key);
         }
     }
 

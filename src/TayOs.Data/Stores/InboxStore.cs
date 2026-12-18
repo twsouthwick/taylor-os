@@ -356,6 +356,18 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))).ToList();
     }
 
+    public async Task<MailContent?> ReadMessageAsync(Guid ownerId, string connectionAlias, string messageId,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
+        var message = await db.InboxMessages.AsNoTracking()
+            .Where(m => m.MailboxAlias == connectionAlias && m.ProviderMessageId == messageId)
+            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
+            .SingleOrDefaultAsync(cancellationToken);
+        return message is null ? null : new MailContent(ContentId(message.MailboxAlias, message.ContentVersion, message.ProviderMessageId),
+            message.Sender, message.Subject, ReadPreview(cache, ownerId, message.MailboxAlias, message.ProviderMessageId, message.Preview));
+    }
+
     /// <summary>Binds a classification to the mailbox, message and content version that were read.</summary>
     internal static string ContentId(string alias, int contentVersion, string messageId) => $"{alias}:{contentVersion}:{messageId}";
 

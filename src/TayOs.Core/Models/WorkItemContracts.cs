@@ -47,7 +47,8 @@ public sealed record TabWorkRequest(
     string? Detail = null,
     JobKind Kind = JobKind.AnalyzeDashboard,
     string? ConnectionAlias = null,
-    Guid? PreviewJobId = null)
+    Guid? PreviewJobId = null,
+    string? MessageId = null)
 {
     internal DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
 }
