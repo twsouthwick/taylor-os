@@ -12,7 +12,7 @@
                  EmptyText="@(_filter == JobFilter.All ? "No jobs yet." : $"No jobs in {_filter.Label()}.")" />
     </ChildContent>
     <Detail>
-        <JobDetail Item="Selected" OnCancel="Context.Cancel" OnRetry="Context.Retry" />
+        <JobDetail Item="Selected" OnCancel="Context.Cancel" OnRetry="Context.Retry" ReadJobLog="Context.ReadJobLog" />
     </Detail>
 </PaneLayout>
 
