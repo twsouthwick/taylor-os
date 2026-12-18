@@ -8,10 +8,11 @@ namespace TayOs.Services;
 /// <summary>
 /// Exposes the owner's synced Outlook and Gmail Inbox threads through <see cref="IMessageThreadSource"/>. It reads only
 /// what Inbox sync already saved (subjects, senders and bounded previews) through the owner- and connection-scoped
-/// stores, and never contacts or writes to a provider.
+/// Inbox store, and never contacts or writes to a provider. Threads keep the Copilot thread summary's shape
+/// (<see cref="IMailContentSource.ReadThreadAsync"/>): the latest <see cref="MessageThreadLimits.MaxMessages"/> synced
+/// messages that share a provider thread id, oldest first.
 /// </summary>
-internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, IMailContentSource mail, TimeProvider time)
-    : IMessageThreadSource
+internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, TimeProvider time) : IMessageThreadSource
 {
     private const string KeyPrefix = "mail";
     private const int MaxKeyLength = 256;
@@ -36,15 +37,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, IMailCon
             .OrderByDescending(h => h.NeedsYou).ThenByDescending(h => h.LatestActivity).ThenBy(h => h.Key, StringComparer.Ordinal)
             .Take(maxThreads)
             .ToList();
-
-        List<MessageThread> threads = [];
-        foreach (var head in heads)
-        {
-            if (await ReadAsync(ownerId, head, connections[head.Alias], cancellationToken) is { } thread)
-            {
-                threads.Add(thread);
-            }
-        }
+        var threads = await ReadAsync(ownerId, heads, connections, cancellationToken);
         return new MessageThreadList(threads, connections.Values.ToList());
     }
 
@@ -57,7 +50,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, IMailCon
 
         // The connection lookup is owner-scoped, so another owner's alias is never found.
         var connections = await ReadConnectionsAsync(ownerId, cancellationToken);
-        if (!connections.TryGetValue(alias, out var connection))
+        if (!connections.ContainsKey(alias))
         {
             return null;
         }
@@ -65,7 +58,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, IMailCon
         // The key hashes the owner and connection, so a key from either never matches here.
         var head = Group(ownerId, await index.ListThreadMessagesAsync(ownerId, alias, null, cancellationToken))
             .FirstOrDefault(h => string.Equals(h.Key, threadKey, StringComparison.Ordinal));
-        return head is null ? null : await ReadAsync(ownerId, head, connection, cancellationToken);
+        return head is null ? null : (await ReadAsync(ownerId, [head], connections, cancellationToken)).SingleOrDefault();
     }
 
     private async Task<Dictionary<string, MessageConnection>> ReadConnectionsAsync(Guid ownerId, CancellationToken cancellationToken)
@@ -92,32 +85,40 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, IMailCon
         _ => null
     };
 
-    private async Task<MessageThread?> ReadAsync(Guid ownerId, ThreadHead head, MessageConnection connection,
-        CancellationToken cancellationToken)
+    /// <summary>Reads every selected thread's previews in one query, keeping the threads' order.</summary>
+    private async Task<List<MessageThread>> ReadAsync(Guid ownerId, IReadOnlyList<ThreadHead> heads,
+        IReadOnlyDictionary<string, MessageConnection> connections, CancellationToken cancellationToken)
     {
-        // Reuses the Copilot mail read: owner- and connection-scoped, latest messages only, oldest first.
-        var content = await mail.ReadThreadAsync(ownerId, head.Alias, head.LatestMessageId, MessageThreadLimits.MaxMessages,
-            cancellationToken);
-        if (content is null or { Count: 0 })
-        {
-            return null;
-        }
+        var wanted = heads.SelectMany(h => h.Messages.Select(m => (h.Alias, m.MessageId))).ToList();
+        var previews = (await index.ReadPreviewsAsync(ownerId, wanted, cancellationToken))
+            .ToDictionary(p => (p.MailboxAlias, p.MessageId), p => p.Preview);
 
-        var messages = content.TakeLast(MessageThreadLimits.MaxMessages)
-            .Select(m => new ThreadMessage(Participant(m.From), m.ReceivedAt ?? head.LatestActivity,
-                InboxText.Clean(m.Body, MessageThreadLimits.MaxTextLength)))
-            .ToList();
-        var participants = messages.Select(m => m.Sender).Where(s => s.Length > 0).Distinct(StringComparer.Ordinal)
-            .Take(MessageThreadLimits.MaxParticipants).ToList();
-        return new MessageThread(head.Key, connection, InboxText.Clean(head.Subject, MessageThreadLimits.MaxSubjectLength),
-            head.LatestActivity, head.NeedsYou, participants, messages);
+        List<MessageThread> threads = [];
+        foreach (var head in heads)
+        {
+            // A message removed by a sync since the facts were read is left out.
+            var messages = head.Messages.Where(m => previews.ContainsKey((head.Alias, m.MessageId)))
+                .Select(m => new ThreadMessage(Participant(m.Sender), m.ReceivedAtUtc,
+                    InboxText.Clean(previews[(head.Alias, m.MessageId)], MessageThreadLimits.MaxTextLength)))
+                .ToList();
+            if (messages.Count == 0)
+            {
+                continue;
+            }
+            var participants = messages.Select(m => m.Sender).Where(s => s.Length > 0).Distinct(StringComparer.Ordinal)
+                .Take(MessageThreadLimits.MaxParticipants).ToList();
+            threads.Add(new MessageThread(head.Key, connections[head.Alias],
+                InboxText.Clean(head.Subject, MessageThreadLimits.MaxSubjectLength), head.LatestActivity, head.NeedsYou,
+                participants, messages));
+        }
+        return threads;
     }
 
-    /// <summary>A display name only, or the sender's domain when there is none. Never a full address.</summary>
+    /// <summary>A display name only, or the sender's domain when there is none or it is itself an address.</summary>
     internal static string Participant(string from)
     {
         var name = MailAddress.TryCreate(from, out var address)
-            ? address.DisplayName is { Length: > 0 } display ? display : address.Host
+            ? address.DisplayName is { Length: > 0 } display && !display.Contains('@', StringComparison.Ordinal) ? display : address.Host
             : from.Contains('@', StringComparison.Ordinal) ? "" : from;
         return InboxText.Clean(name, MessageThreadLimits.MaxParticipantLength);
     }
@@ -127,9 +128,12 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, IMailCon
         messages.GroupBy(m => (m.MailboxAlias, IsConversation: m.ConversationId is not null, Id: m.ConversationId ?? m.MessageId))
             .Select(group =>
             {
-                var latest = group.OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.MessageId, StringComparer.Ordinal).First();
+                var latest = group.OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.MessageId, StringComparer.Ordinal)
+                    .Take(MessageThreadLimits.MaxMessages).ToList();
+                var newest = latest[0];
+                latest.Reverse();
                 return new ThreadHead(Key(ownerId, group.Key.MailboxAlias, group.Key.IsConversation, group.Key.Id),
-                    group.Key.MailboxAlias, latest.MessageId, latest.Subject, latest.ReceivedAtUtc, group.Any(m => m.NeedsYou));
+                    group.Key.MailboxAlias, newest.Subject, newest.ReceivedAtUtc, group.Any(m => m.NeedsYou), latest);
             });
 
     /// <summary>
@@ -154,6 +158,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, IMailCon
         return true;
     }
 
-    private sealed record ThreadHead(string Key, string Alias, string LatestMessageId, string Subject,
-        DateTimeOffset LatestActivity, bool NeedsYou);
+    /// <summary>A thread's facts with its latest messages, oldest first.</summary>
+    private sealed record ThreadHead(string Key, string Alias, string Subject, DateTimeOffset LatestActivity, bool NeedsYou,
+        IReadOnlyList<InboxThreadMessage> Messages);
 }

@@ -275,8 +275,9 @@ latest messages, oldest first, with previews bounded to 1,000 characters.
 
 The first adapter, `InboxMessageThreadSource` (`TayOs.Data`), reads the owner's synced Outlook and
 Gmail Inbox copy. Messages that share a `ConversationId` form a thread, and a message without one is
-its own thread. Message text comes from `IMailContentSource.ReadThreadAsync` with the same 20-message
-limit as the thread summary. It adds no sync, provider scopes, provider writes or body storage; only
+its own thread. Each thread keeps the thread summary's shape and limit (the latest 20 synced messages
+of the thread, oldest first), and one owner-scoped query reads the previews for every listed thread.
+It adds no sync, provider scopes, provider writes or body storage; only
 the synced previews are read. By default it lists threads with activity in the last 7 days
 (including single-message threads), at most 50, Needs-you threads first and then the most recent.
 The window is capped at 30 days and the count at 100. A key is `mail.<alias>.<hash>`, where the hash

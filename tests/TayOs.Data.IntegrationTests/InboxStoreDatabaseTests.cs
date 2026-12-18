@@ -155,13 +155,13 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
         Assert.True(await test.WithLeaseAsync(test.OwnerId, gmail, (fence, _) =>
             test.Inbox.RecordFailureAsync(test.OwnerId, gmail, InboxSyncStatus.Reconnect, "Reconnect.", fence, default)));
 
-        var source = new InboxMessageThreadSource(test.Inbox, test.Inbox, TimeProvider.System);
+        var source = new InboxMessageThreadSource(test.Inbox, TimeProvider.System);
         var list = await source.ListRecentThreadsAsync(test.OwnerId, new MessageThreadQuery(), default);
 
         Assert.Equal([("Gmail", true, MessageConnectionState.NeedsReconnect, 1), ("Re: Plan", false, MessageConnectionState.Connected, 2),
                 ("Solo", false, MessageConnectionState.Connected, 1)],
             list.Threads.Select(t => (t.Subject, t.NeedsYou, t.Connection.State, t.Messages.Count)));
-        Assert.Equal([gmail, outlook], list.Connections.Select(c => c.Alias).Order());
+        Assert.Equal(new[] { gmail, outlook }.Order(), list.Connections.Select(c => c.Alias).Order());
         Assert.Equal(["Plan", "Re: Plan"], (await source.ReadThreadAsync(test.OwnerId, list.Threads[1].Key, default))!.Messages
             .Select(m => m.Text.Replace("Preview of ", "", StringComparison.Ordinal)));
 

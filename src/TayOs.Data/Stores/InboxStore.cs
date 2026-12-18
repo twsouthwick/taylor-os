@@ -90,9 +90,13 @@ internal interface IInboxStore
 /// <summary>A mailbox that synced threads can come from, with what Taylor OS knows about its connection.</summary>
 internal sealed record InboxThreadConnection(string Alias, string Provider, bool IsConnected, bool NeedsReconnect);
 
-/// <summary>One synced Inbox message's thread facts. No preview text; that is read through <see cref="IMailContentSource"/>.</summary>
+/// <summary>One synced Inbox message's thread facts. No preview text; that is read with <see cref="IInboxThreadIndex.ReadPreviewsAsync"/>.</summary>
 internal sealed record InboxThreadMessage(
-    string MailboxAlias, string? ConversationId, string MessageId, string Subject, DateTimeOffset ReceivedAtUtc, bool NeedsYou);
+    string MailboxAlias, string? ConversationId, string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc,
+    bool NeedsYou);
+
+/// <summary>The decrypted, synced preview of one message.</summary>
+internal sealed record InboxThreadPreview(string MailboxAlias, string MessageId, string Preview);
 
 /// <summary>Owner-scoped, read-only thread facts for <see cref="InboxMessageThreadSource"/>.</summary>
 internal interface IInboxThreadIndex
@@ -105,6 +109,10 @@ internal interface IInboxThreadIndex
     /// </summary>
     Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(Guid ownerId, string? connectionAlias,
         DateTimeOffset? activeSince, CancellationToken ct);
+
+    /// <summary>Reads the owner's synced previews for the given messages in one query. Missing messages are omitted.</summary>
+    Task<IReadOnlyList<InboxThreadPreview>> ReadPreviewsAsync(Guid ownerId,
+        IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct);
 }
 
 /// <summary>
@@ -417,11 +425,11 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                 ? m.ProviderMessageId == messageId : m.ConversationId == conversationId))
             .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
             .Take(Math.Max(1, maxMessages))
-            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview, m.ReceivedAtUtc })
+            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
             .ToListAsync(cancellationToken);
         messages.Reverse();
         return messages.Select(m => new MailContent(ContentId(m.MailboxAlias, m.ContentVersion, m.ProviderMessageId),
-            m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview), m.ReceivedAtUtc)).ToList();
+            m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))).ToList();
     }
 
     public async Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(Guid ownerId, CancellationToken ct)
@@ -450,9 +458,31 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                     && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since)));
         }
         return await messages
-            .Select(m => new InboxThreadMessage(m.MailboxAlias, m.ConversationId, m.ProviderMessageId, m.Subject, m.ReceivedAtUtc,
-                m.HandledAtUtc == null && m.Attention != null && m.Attention != MailCategory.None))
+            .Select(m => new InboxThreadMessage(m.MailboxAlias, m.ConversationId, m.ProviderMessageId, m.Sender, m.Subject,
+                m.ReceivedAtUtc, m.HandledAtUtc == null && m.Attention != null && m.Attention != MailCategory.None))
             .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<InboxThreadPreview>> ReadPreviewsAsync(Guid ownerId,
+        IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct)
+    {
+        if (messages.Count == 0)
+        {
+            return [];
+        }
+
+        var wanted = messages.ToHashSet();
+        var ids = wanted.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).ToList();
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var stored = await db.InboxMessages.AsNoTracking()
+            .Where(m => ids.Contains(m.ProviderMessageId))
+            .Select(m => new { m.MailboxAlias, m.ProviderMessageId, m.Preview })
+            .ToListAsync(ct);
+        // The query matches on message id only; the same id on another of the owner's mailboxes is dropped here.
+        return stored.Where(m => wanted.Contains((m.MailboxAlias, m.ProviderMessageId)))
+            .Select(m => new InboxThreadPreview(m.MailboxAlias, m.ProviderMessageId,
+                ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview)))
+            .ToList();
     }
 
     /// <summary>

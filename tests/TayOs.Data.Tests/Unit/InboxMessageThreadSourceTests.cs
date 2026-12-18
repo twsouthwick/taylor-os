@@ -13,7 +13,7 @@ public sealed class InboxMessageThreadSourceTests
     private readonly FakeTimeProvider _time = new(Now);
     private readonly FakeInbox _inbox = new();
 
-    private InboxMessageThreadSource Source => new(_inbox, _inbox, _time);
+    private InboxMessageThreadSource Source => new(_inbox, _time);
 
     [Fact]
     public async Task RecentThreadsListNeedsYouFirstThenNewestAndIncludeSingleMessageThreads()
@@ -39,6 +39,9 @@ public sealed class InboxMessageThreadSourceTests
 
         var limited = await Source.ListRecentThreadsAsync(Alice, new MessageThreadQuery(TimeSpan.FromHours(3), MaxThreads: 1), default);
         Assert.Equal(["Lunch?"], limited.Threads.Select(t => t.Subject));
+
+        // Each list reads every selected thread's previews in one batch.
+        Assert.Equal([5, 1], _inbox.PreviewReads);
     }
 
     [Fact]
@@ -90,7 +93,7 @@ public sealed class InboxMessageThreadSourceTests
         Assert.Equal(thread.Messages.Select(m => m.SentAt).Order(), thread.Messages.Select(m => m.SentAt));
         Assert.All(thread.Messages, m => Assert.Equal(MessageThreadLimits.MaxTextLength, m.Text.Length));
         Assert.Equal(MessageThreadLimits.MaxSubjectLength, thread.Subject.Length);
-        Assert.All(_inbox.ThreadReads, max => Assert.Equal(MessageThreadLimits.MaxMessages, max));
+        Assert.Equal([MessageThreadLimits.MaxMessages], _inbox.PreviewReads);
     }
 
     [Fact]
@@ -99,12 +102,13 @@ public sealed class InboxMessageThreadSourceTests
         _inbox.Connect(Alice, "gmail", "google");
         _inbox.Add(Alice, "gmail", "conv", "a", "Hi", hoursAgo: 3, from: "Ana Smith <ana@example.test>")
             .Add(Alice, "gmail", "conv", "b", "Re: Hi", hoursAgo: 2, from: "bob@corp.example")
-            .Add(Alice, "gmail", "conv", "c", "Re: Hi", hoursAgo: 1, from: "Ana Smith <ana@example.test>");
+            .Add(Alice, "gmail", "conv", "c", "Re: Hi", hoursAgo: 1, from: "Ana Smith <ana@example.test>")
+            .Add(Alice, "gmail", "conv", "d", "Re: Hi", hoursAgo: 0.5, from: "\"support@example.test\" <bounce@mailer.test>");
 
         var thread = Assert.Single((await Source.ListRecentThreadsAsync(Alice, new MessageThreadQuery(), default)).Threads);
 
-        Assert.Equal(["Ana Smith", "corp.example"], thread.Participants);
-        Assert.Equal(["Ana Smith", "corp.example", "Ana Smith"], thread.Messages.Select(m => m.Sender));
+        Assert.Equal(["Ana Smith", "corp.example", "mailer.test"], thread.Participants);
+        Assert.Equal(["Ana Smith", "corp.example", "Ana Smith", "mailer.test"], thread.Messages.Select(m => m.Sender));
         Assert.DoesNotContain(thread.Messages, m => m.Sender.Contains('@'));
     }
 
@@ -133,13 +137,14 @@ public sealed class InboxMessageThreadSourceTests
             (await Source.ReadThreadAsync(Alice, list.Threads[1].Key, default))!.Connection.State);
     }
 
-    /// <summary>Owner-keyed synthetic Inbox that mirrors <see cref="InboxStore"/>'s scoping and thread reads.</summary>
-    private sealed class FakeInbox : IInboxThreadIndex, IMailContentSource
+    /// <summary>Owner-keyed synthetic Inbox that mirrors <see cref="InboxStore"/>'s owner scoping.</summary>
+    private sealed class FakeInbox : IInboxThreadIndex
     {
         private readonly List<(Guid Owner, InboxThreadConnection Connection)> _connections = [];
-        private readonly List<(Guid Owner, InboxThreadMessage Message, string From, string Body)> _messages = [];
+        private readonly List<(Guid Owner, InboxThreadMessage Message, string Body)> _messages = [];
 
-        public List<int> ThreadReads { get; } = [];
+        /// <summary>The number of messages each preview read asked for.</summary>
+        public List<int> PreviewReads { get; } = [];
 
         public FakeInbox Connect(Guid owner, string alias, string provider, bool isConnected = true, bool needsReconnect = false)
         {
@@ -150,8 +155,8 @@ public sealed class InboxMessageThreadSourceTests
         public FakeInbox Add(Guid owner, string alias, string? conversation, string id, string subject, double hoursAgo,
             bool needsYou = false, string from = "Sender <sender@example.test>", string? body = null)
         {
-            _messages.Add((owner, new InboxThreadMessage(alias, conversation, id, subject, Now.AddHours(-hoursAgo), needsYou),
-                from, body ?? subject));
+            _messages.Add((owner, new InboxThreadMessage(alias, conversation, id, from, subject, Now.AddHours(-hoursAgo), needsYou),
+                body ?? subject));
             return this;
         }
 
@@ -162,37 +167,22 @@ public sealed class InboxMessageThreadSourceTests
         public Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(Guid ownerId, string? connectionAlias,
             DateTimeOffset? activeSince, CancellationToken ct)
         {
-            var owned = Owned(ownerId).Where(m => connectionAlias is null || m.MailboxAlias == connectionAlias).ToList();
+            var owned = _messages.Where(m => m.Owner == ownerId).Select(m => m.Message)
+                .Where(m => connectionAlias is null || m.MailboxAlias == connectionAlias).ToList();
             return Task.FromResult<IReadOnlyList<InboxThreadMessage>>(owned.Where(m => activeSince is not { } since
                 || (m.ConversationId is null ? m.ReceivedAtUtc >= since
                     : owned.Any(o => o.MailboxAlias == m.MailboxAlias && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since)))
                 .ToList());
         }
 
-        public Task<IReadOnlyList<MailContent>?> ReadThreadAsync(Guid ownerId, string connectionAlias, string messageId,
-            int maxMessages, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<InboxThreadPreview>> ReadPreviewsAsync(Guid ownerId,
+            IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct)
         {
-            ThreadReads.Add(maxMessages);
-            var owned = _messages.Where(m => m.Owner == ownerId && m.Message.MailboxAlias == connectionAlias).ToList();
-            if (owned.FirstOrDefault(m => m.Message.MessageId == messageId) is not { Message: { } selected })
-            {
-                return Task.FromResult<IReadOnlyList<MailContent>?>(null);
-            }
-            var thread = owned.Where(m => selected.ConversationId is null
-                    ? m.Message.MessageId == messageId : m.Message.ConversationId == selected.ConversationId)
-                .OrderByDescending(m => m.Message.ReceivedAtUtc).Take(maxMessages).Reverse()
-                .Select(m => new MailContent($"{connectionAlias}:0:{m.Message.MessageId}", m.From, m.Message.Subject, m.Body,
-                    m.Message.ReceivedAtUtc))
-                .ToList();
-            return Task.FromResult<IReadOnlyList<MailContent>?>(thread);
+            PreviewReads.Add(messages.Count);
+            return Task.FromResult<IReadOnlyList<InboxThreadPreview>>(_messages
+                .Where(m => m.Owner == ownerId && messages.Contains((m.Message.MailboxAlias, m.Message.MessageId)))
+                .Select(m => new InboxThreadPreview(m.Message.MailboxAlias, m.Message.MessageId, m.Body))
+                .ToList());
         }
-
-        private IEnumerable<InboxThreadMessage> Owned(Guid ownerId) => _messages.Where(m => m.Owner == ownerId).Select(m => m.Message);
-
-        public Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
-
-        public Task<MailContent?> ReadMessageAsync(Guid ownerId, string connectionAlias, string messageId,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }
