@@ -1,6 +1,6 @@
 namespace TayOs.Services;
 
-public sealed record MailContent(string Id, string From, string Subject, string Body, DateTimeOffset? ReceivedAt = null);
+public sealed record MailContent(string Id, string From, string Subject, string Body);
 
 /// <summary>
 /// Reads the owner's own messages for Copilot jobs. Implementations must scope every read to
