@@ -316,6 +316,8 @@ internal static class CopilotJobFailures
             CopilotFailure.ContextLimit => new JobFailedException("copilot_context_limit",
                 "These messages are too large for Copilot. Try a smaller selection."),
             CopilotFailure.Timeout => new TransientJobException("Copilot didn't respond in time.", "copilot_timeout"),
+            CopilotFailure.RuntimeMissing => new JobFailedException("copilot_runtime_missing",
+                "The Copilot runtime is missing or incomplete on this server. Ask the operator to rebuild with CopilotSkipCliDownload=false or set COPILOT_CLI_PATH to an installed runtime."),
             _ => new TransientJobException("Copilot is unavailable.", "copilot_unavailable")
         },
         _ => new JobFailedException("ai_failed", "Copilot couldn't complete this job. Nothing was saved.")

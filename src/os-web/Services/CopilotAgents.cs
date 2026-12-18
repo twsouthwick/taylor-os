@@ -1,4 +1,5 @@
 using System.Collections;
+using System.ComponentModel;
 using Microsoft.Agents.AI;
 using Microsoft.Copilot;
 using Microsoft.Copilot.Rpc;
@@ -21,6 +22,9 @@ public sealed class CopilotOptions
 
     /// <summary>Runtime state directory required by empty mode. Defaults to a per-host temporary folder.</summary>
     public string? BaseDirectory { get; set; }
+
+    /// <summary>Optional path to the spawned runtime executable, from <c>COPILOT_CLI_PATH</c>.</summary>
+    public string? CliPath { get; set; }
 
     /// <summary>
     /// The one GitHub token Copilot jobs run under, from the <c>COPILOT_GITHUB_TOKEN</c> environment variable (an AppHost
@@ -236,6 +240,7 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
                 {
                     Mode = CopilotClientMode.Empty,
                     Runtime = RuntimeConnection.ForSpawnedStdio(
+                        path: options.Value.CliPath,
                         environment: RuntimeEnvironment(Environment.GetEnvironmentVariables()),
                         baseDirectory: options.Value.BaseDirectory ?? Path.Combine(Path.GetTempPath(), "tayos-copilot")),
                     // Only the configured token; the runtime never uses a stored sign-in or ambient GitHub credential.
@@ -268,8 +273,7 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
 
     /// <summary>
     /// Starts <paramref name="resource"/> and disposes it if starting fails for any reason, including
-    /// cancellation. Cancellation and <see cref="CopilotServiceException"/> are rethrown unchanged; other failures become
-    /// <see cref="CopilotFailure.Unavailable"/>.
+    /// cancellation. Cancellation and already-classified failures are rethrown unchanged.
     /// </summary>
     internal static async Task<T> StartOrDisposeAsync<T>(T resource, Func<T, CancellationToken, Task> start,
         CancellationToken cancellationToken) where T : IAsyncDisposable
@@ -287,9 +291,21 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         catch (Exception exception)
         {
             await resource.DisposeAsync();
-            throw new CopilotServiceException(CopilotFailure.Unavailable, exception);
+            throw new CopilotServiceException(
+                IsMissingRuntime(exception) ? CopilotFailure.RuntimeMissing : CopilotFailure.Unavailable, exception);
         }
     }
+
+    // SDK 2.0.15 reports missing bundled files in its message; a missing explicit executable can fail at process spawn.
+    private static bool IsMissingRuntime(Exception exception) => exception switch
+    {
+        Win32Exception { NativeErrorCode: 2 or 3 } => true,
+        InvalidOperationException { Message: var message } =>
+            message.StartsWith("Copilot runtime wrapper not found at ", StringComparison.Ordinal)
+            || (message.StartsWith("Copilot runtime wrapper at ", StringComparison.Ordinal)
+                && message.Contains(" is missing its adjacent runtime.node at ", StringComparison.Ordinal)),
+        _ => false
+    };
 
     public async ValueTask DisposeAsync()
     {
@@ -407,7 +423,10 @@ public static class CopilotServiceCollectionExtensions
         services.AddOptions<CopilotOptions>()
             .BindConfiguration("Copilot")
             .Configure<IConfiguration>((options, configuration) =>
-                options.GitHubToken ??= configuration[GitHubTokenVariable] is { Length: > 0 } token ? token : null)
+            {
+                options.GitHubToken ??= configuration[GitHubTokenVariable] is { Length: > 0 } token ? token : null;
+                options.CliPath ??= configuration["COPILOT_CLI_PATH"] is { Length: > 0 } path ? path : null;
+            })
             .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);

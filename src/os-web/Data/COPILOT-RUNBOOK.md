@@ -13,7 +13,7 @@ logs or files in the repo.
 Use an account with Copilot access. For local development, either:
 
 - **GitHub CLI (default for local runs).** Run `gh auth login` with a Copilot-enabled account. When
-  no `copilot-github-token` parameter or `COPILOT_GITHUB_TOKEN` variable is set, `aspire start`
+  no `copilot-github-token` parameter or `COPILOT_GITHUB_TOKEN` variable is set, the local AppHost
   reads `gh auth token` once when os-web starts. The AppHost prints which source it used, or how to
   fix a missing or signed-out gh, without printing the token. The AppHost removes `GH_TOKEN`,
   `GITHUB_TOKEN` and the enterprise token variables before running gh, so it reads the saved
@@ -57,7 +57,22 @@ aspire start --isolated
 
 Confirm `artifacts/bin/os-web/debug/runtimes/<rid>/native/copilot-runtime[.exe]` and
 `runtime.node` exist. Alternatively set `COPILOT_CLI_PATH` to an installed runtime's
-`prebuilds/<platform>/copilot-runtime[.exe]`.
+absolute `prebuilds/<platform>/copilot-runtime[.exe]` path, keeping its adjacent files in place.
+
+**Visual Studio:** Set **TayOs.AppHost** as the startup project and choose its **https** profile.
+Starting **os-web** directly bypasses Aspire's dependency wiring, the AppHost token parameter,
+and the `gh` fallback. Visual Studio's own Copilot sign-in doesn't supply the web app's token.
+For the fallback, check `gh auth status` in a Developer PowerShell and make sure `gh` is on the
+PATH inherited by Visual Studio. If you changed PATH or set either environment variable above,
+close all Visual Studio instances and open the solution from that same shell. To bundle the
+runtime for an existing checkout, run this from the repository root before pressing F5:
+
+```powershell
+dotnet build src/os-web/os-web.csproj -p:CopilotSkipCliDownload=false
+```
+
+Set `$env:CopilotSkipCliDownload = 'false'` before opening Visual Studio if you want its
+subsequent builds and rebuilds to bundle the runtime as well.
 
 ## 4. Real results in the dashboard
 
@@ -77,7 +92,8 @@ it fails with `copilot_not_configured`. Restore the real token afterwards.
 |---|---|
 | `copilot_not_configured` | No token reached os-web. Set the parameter or run `gh auth login`. |
 | `copilot_entitlement` | The token was rejected or has no Copilot access. |
-| `copilot_unavailable` | The runtime didn't start or the service failed; retried automatically. Check the native runtime (step 3). |
+| `copilot_runtime_missing` | The executable or a required runtime file is missing. Fix the installation in step 3 before retrying. |
+| `copilot_unavailable` | Another runtime startup failure or a service failure; retried automatically. |
 | `invalid_ai_output` | The reply failed validation and nothing was saved. Retry; report it if it repeats. |
 
 ## 6. What to report

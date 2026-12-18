@@ -283,16 +283,19 @@ public sealed class CopilotJobHandlerTests
         Assert.True(resource.Disposed);
     }
 
-    [Fact]
-    public async Task FailedRuntimeStartDisposesTheClientAndReportsUnavailable()
+    [Theory]
+    [InlineData("Copilot runtime wrapper not found at 'synthetic'.", CopilotFailure.RuntimeMissing)]
+    [InlineData("Copilot runtime wrapper at 'synthetic' is missing its adjacent runtime.node at 'synthetic'.", CopilotFailure.RuntimeMissing)]
+    [InlineData("Runtime exited before connecting.", CopilotFailure.Unavailable)]
+    public async Task FailedRuntimeStartDisposesTheClientAndClassifiesTheFailure(string message, CopilotFailure expected)
     {
         var resource = new TrackedResource();
 
         var thrown = await Assert.ThrowsAsync<CopilotServiceException>(() =>
             CopilotAgentFactory.StartOrDisposeAsync(resource,
-                (_, _) => Task.FromException(new InvalidOperationException("no runtime")), default));
+                (_, _) => Task.FromException(new InvalidOperationException(message)), default));
 
-        Assert.Equal(CopilotFailure.Unavailable, thrown.Failure);
+        Assert.Equal(expected, thrown.Failure);
         Assert.True(resource.Disposed);
     }
 

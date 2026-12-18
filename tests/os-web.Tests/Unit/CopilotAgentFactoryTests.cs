@@ -2,6 +2,8 @@
 #pragma warning disable MCPSDK001
 using System.Collections;
 using Microsoft.Copilot;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
@@ -69,6 +71,31 @@ public sealed class CopilotAgentFactoryTests
 
         await Assert.ThrowsAsync<AiProviderNotConfiguredException>(
             () => factory.CreateAsync(Guid.NewGuid(), Request, default).AsTask());
+    }
+
+    [Fact]
+    public async Task MissingExplicitRuntimeFailsWithoutRetryingOrExposingThePath()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"),
+            OperatingSystem.IsWindows() ? "copilot-runtime.exe" : "copilot-runtime");
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["COPILOT_CLI_PATH"] = path,
+            ["COPILOT_GITHUB_TOKEN"] = "synthetic-token"
+        }).Build();
+        await using var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(configuration)
+            .AddTayOsCopilot()
+            .BuildServiceProvider();
+
+        var exception = await Assert.ThrowsAsync<CopilotServiceException>(
+            () => services.GetRequiredService<IAgentFactory>().CreateAsync(Guid.NewGuid(), Request, default).AsTask());
+        Assert.True(exception.Failure == CopilotFailure.RuntimeMissing, exception.ToString());
+        Assert.Contains(path, exception.InnerException!.Message);
+        var failure = Assert.IsType<JobFailedException>(CopilotJobFailures.Map(exception));
+        Assert.Equal("copilot_runtime_missing", failure.ErrorCode);
+        Assert.Contains("COPILOT_CLI_PATH", failure.UserMessage);
+        Assert.DoesNotContain(path, failure.UserMessage);
     }
 
     [Fact]

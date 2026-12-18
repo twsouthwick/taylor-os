@@ -43,7 +43,8 @@ public enum CopilotFailure
     Blocked,
     ContextLimit,
     Timeout,
-    Unavailable
+    Unavailable,
+    RuntimeMissing
 }
 
 /// <summary>A provider-neutral Copilot failure, so handlers can map it without Copilot SDK types.</summary>
