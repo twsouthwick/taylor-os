@@ -28,6 +28,10 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
         Assert.Equal(["b"], await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
         Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, otherAlias, "a", 10, default));
         Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OtherOwnerId, alias, "a", 10, default));
+        var similar = Assert.Single(await test.Embeddings.FindSimilarMessagesAsync(test.OwnerId, alias, "a", 10, default));
+        Assert.Equal(("b", "Invoice copy"), (similar.MessageId, similar.Subject));
+        Assert.InRange(similar.Similarity, 0, 1);
+        Assert.Empty(await test.Embeddings.FindSimilarMessagesAsync(test.OtherOwnerId, alias, "a", 10, default));
 
         // A new model or size replaces every vector; the indexed 1536-dimension path searches only matching vectors.
         Assert.Equal(2, await EmbedAsync(test, test.OwnerId, alias, "model-2", 1536));
@@ -36,6 +40,10 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
 
         // Only changed content is embedded again.
         await test.ApplyAsync(test.OwnerId, alias, new([Message("a", "Revised invoice")], [], false, "cursor-2", false));
+        // Until it's embedded again, a's old vector neither searches nor matches.
+        Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
+        Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "b", 10, default));
+        Assert.Empty(await test.Embeddings.FindSimilarMessagesAsync(test.OwnerId, alias, "b", 10, default));
         Assert.Equal(1, await EmbedAsync(test, test.OwnerId, alias, "model-2", 1536));
         Assert.Equal(1, (await ReadAsync(test, test.OwnerId)).Single(e => e.ProviderMessageId == "a").ContentVersion);
 

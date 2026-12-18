@@ -31,6 +31,15 @@ internal sealed class CleanupPlan
 
     /// <summary>Suggested cleanup that didn't fit in this preview.</summary>
     public int Omitted { get; set; }
+
+    /// <summary>
+    /// The embedding model whose vectors grouped and protected this preview, or null when embeddings were disabled and
+    /// the preview used exact patterns only.
+    /// </summary>
+    public string? SemanticModel { get; set; }
+
+    /// <summary>The cosine similarity at or above which mail counted as similar in meaning.</summary>
+    public double? SimilarityThreshold { get; set; }
     public List<CleanupPlanItem> Items { get; set; } = [];
 }
 
@@ -49,7 +58,16 @@ internal sealed class CleanupPlanItem
     public string Sender { get; set; } = "";
     public string Subject { get; set; } = "";
     public DateTimeOffset ReceivedAtUtc { get; set; }
+
+    /// <summary>
+    /// Null when the item shares its group's sender, subject pattern and destination. Otherwise the cosine similarity
+    /// that joined its exact-pattern group to this one.
+    /// </summary>
+    public double? Similarity { get; set; }
     public bool Excluded { get; set; }
+
+    /// <summary>The owner explicitly skipped this item. Unlike automatic exclusions, it counts as a decline.</summary>
+    public bool Declined { get; set; }
     public CleanupItemOutcome? Outcome { get; set; }
     public string? OutcomeReason { get; set; }
 }
@@ -75,4 +93,23 @@ internal sealed class InboxSenderPreference
     /// <summary>Preferences that leave a sender's mail alone. Mirrors <see cref="KeepAlways"/> or <see cref="IsLearnedKeep"/>.</summary>
     public static IQueryable<InboxSenderPreference> Keeping(IQueryable<InboxSenderPreference> preferences) =>
         preferences.Where(p => p.KeepAlways || (p.DeclinedCleanups >= LearnAfterDeclines && p.DeclinedCleanups > p.ApprovedCleanups));
+}
+
+/// <summary>
+/// A copy of the embedding of mail the owner skipped or kept, learned for its sender's preference. While that
+/// preference keeps the sender, mail close to any of these vectors is protected from cleanup too. Rows cascade with
+/// the preference, so forgetting a sender or resetting a mailbox removes its learned vectors.
+/// </summary>
+internal sealed class InboxKeepVector
+{
+    public const int MaxPerSender = 20;
+
+    public Guid OwnerId { get; set; }
+    public string MailboxAlias { get; set; } = null!;
+    public string SenderKey { get; set; } = null!;
+    public string ProviderMessageId { get; set; } = null!;
+    public string Model { get; set; } = null!;
+    public int Dimensions { get; set; }
+    public Pgvector.Vector Vector { get; set; } = null!;
+    public DateTimeOffset LearnedAtUtc { get; set; }
 }

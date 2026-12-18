@@ -24,6 +24,9 @@ public sealed class EmbeddingRegistrationTests
     [InlineData("EMBEDDINGS_DIMENSIONS", "0", "between 1 and 2000")]
     [InlineData("EMBEDDINGS_DIMENSIONS", "2001", "between 1 and 2000")]
     [InlineData("EMBEDDINGS_DIMENSIONS", "eight", "between 1 and 2000")]
+    [InlineData("EMBEDDINGS_SIMILARITY_THRESHOLD", "0", "greater than 0 and at most 1")]
+    [InlineData("EMBEDDINGS_SIMILARITY_THRESHOLD", "1.5", "greater than 0 and at most 1")]
+    [InlineData("EMBEDDINGS_SIMILARITY_THRESHOLD", "NaN", "greater than 0 and at most 1")]
     public void InvalidSettingsDisableEmbeddingsWithADiagnosticThatOmitsTheKey(string name, string value, string reason)
     {
         var services = new ServiceCollection();
@@ -57,6 +60,19 @@ public sealed class EmbeddingRegistrationTests
         Assert.Equal(new EmbeddingSettings("http://127.0.0.1:5005/v1/embeddings", "synthetic", Key, null),
             provider.GetRequiredService<EmbeddingSettings>());
         Assert.DoesNotContain(Key, provider.GetRequiredService<EmbeddingSettings>().ToString());
+    }
+
+    [Fact]
+    public void TheCleanupSimilarityThresholdIsConfigurable()
+    {
+        var services = new ServiceCollection();
+
+        Assert.Null(services.AddTayOsEmbeddings(Configuration(("EMBEDDINGS_SIMILARITY_THRESHOLD", "0.9"))));
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(new SemanticCleanupOptions("synthetic", 0.9), provider.GetRequiredService<EmbeddingSettings>().Cleanup);
+        Assert.Equal(EmbeddingSettings.DefaultSimilarityThreshold,
+            new EmbeddingSettings("https://embeddings.example.test", "synthetic", Key, null).SimilarityThreshold);
     }
 
     [Fact]
