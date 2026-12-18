@@ -58,7 +58,7 @@ public sealed class PersistedContractTests
         Assert.Equal(
             ["AnalyzeDashboard=0", "SyncInbox=1", "EmbedMessages=2", "SyncCalendar=3", "ClassifyMessages=4",
                 "BuildCleanupPreview=5", "ApplyCleanupPlan=6", "SummarizeMessages=7", "RefreshNews=8",
-                "PreviewCalendarChanges=9", "ApplyCalendarChanges=10", "DigestMessages=11"],
+                "PreviewCalendarChanges=9", "ApplyCalendarChanges=10", "DigestMessages=11", "AgenticCleanupTurn=12"],
             Enum.GetValues<JobKind>().Select(kind => $"{kind}={(int)kind}"));
         Assert.Equal(
             ["Queued=0", "Running=1", "Completed=2", "Failed=3", "Cancelled=4", "Reconnect=5"],

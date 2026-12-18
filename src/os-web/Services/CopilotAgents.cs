@@ -50,20 +50,15 @@ internal static class CopilotToolPolicy
         ? [.. AllowedTools]
         : request.Tools.Aggregate(new ToolSet(), (set, tool) => set.AddCustom(tool.Name));
 
+    /// <summary>The request's own host functions, the only tools a session can call.</summary>
+    public static List<AIFunctionDeclaration> Definitions(AgentRequest request) => [.. request.Tools];
+
     /// <summary>
-    /// The request's functions as Copilot tools. They run without a permission prompt because the session's permission
-    /// handler rejects every request; the pre-tool hook still only allows the request's own tools.
+    /// Approves a permission request only when it's for one of the request's own host functions; every built-in,
+    /// shell, file, URL, MCP or other permission request is rejected.
     /// </summary>
-    public static List<AIFunction> Definitions(AgentRequest request) =>
-        [.. request.Tools.Select(tool => (AIFunction)new HostTool(tool))];
-
-    private sealed class HostTool(AIFunction inner) : DelegatingAIFunction(inner)
-    {
-        private readonly IReadOnlyDictionary<string, object?> _properties =
-            new Dictionary<string, object?>(inner.AdditionalProperties) { [CopilotTool.SkipPermissionKey] = true };
-
-        public override IReadOnlyDictionary<string, object?> AdditionalProperties => _properties;
-    }
+    public static bool Approves(PermissionRequest permission, AgentRequest request) =>
+        permission is PermissionRequestCustomTool custom && request.AllowsTool(custom.ToolName);
 }
 
 /// <summary>The final reply of one Copilot turn.</summary>
@@ -149,10 +144,15 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         },
         Permissions = new SessionPermissionOptions
         {
-            OnRequest = (_, _) =>
+            OnRequest = (permission, _) =>
             {
+                if (CopilotToolPolicy.Approves(permission, request))
+                {
+                    return Task.FromResult(PermissionDecision.ApproveOnce());
+                }
+
                 state.RecordToolAttempt();
-                return Task.FromResult(PermissionDecision.Reject("Taylor OS does not allow Copilot tools."));
+                return Task.FromResult(PermissionDecision.Reject("Taylor OS only allows host-owned tools."));
             }
         },
         Hooks = new SessionHookOptions

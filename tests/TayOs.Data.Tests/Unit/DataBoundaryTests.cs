@@ -50,7 +50,7 @@ public sealed class DataBoundaryTests
                 "20261218051818_RemoveOutlookCalendarSnapshots",
                 "20261218054754_AddSemanticCleanup",
                 "20261218152701_AddMessageDigest",
-                "20261218153501_AddAgenticCleanup"
+                "20261218153615_AddAgenticCleanup"
             ],
             context.Database.GetMigrations());
     }

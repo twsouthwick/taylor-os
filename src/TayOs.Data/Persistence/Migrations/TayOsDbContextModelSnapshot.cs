@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218152701_AddMessageDigest";
+    public override string LastMigrationId => "20261218153615_AddAgenticCleanup";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -57,6 +57,38 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("IX_app_users_Issuer_Subject");
 
                 b.ToTable("app_users");
+            });
+
+        modelBuilder.Entity("TayOs.Data.CleanupInstruction", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)");
+
+                b.Property<string>("Text")
+                    .IsRequired()
+                    .HasMaxLength(1000)
+                    .HasColumnType("character varying(1000)");
+
+                b.HasKey("OwnerId", "Id");
+
+                b.HasIndex("OwnerId", "MailboxAlias");
+
+                b.ToTable("cleanup_instructions");
             });
 
         modelBuilder.Entity("TayOs.Data.CleanupPlan", b =>
@@ -106,6 +138,13 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<double?>("SimilarityThreshold")
                     .HasColumnType("double precision");
+
+                b.Property<string>("Source")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasDefaultValue("Suggestions");
 
                 b.Property<string>("Status")
                     .IsRequired()
@@ -169,6 +208,10 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("OutcomeReason")
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
+
+                b.Property<string>("Reason")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
 
                 b.Property<DateTimeOffset>("ReceivedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -1101,6 +1144,20 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("TayOs.Data.AppUser", "OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.CleanupInstruction", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("TayOs.Data.MailboxAccount", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias")
+                    .OnDelete(DeleteBehavior.Cascade);
             });
 
         modelBuilder.Entity("TayOs.Data.CleanupPlan", b =>

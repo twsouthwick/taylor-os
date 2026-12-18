@@ -365,6 +365,98 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
     private static readonly SemanticCleanupOptions Semantic = new("synthetic-model", 0.9);
 
+    [PostgresFact]
+    public async Task AnAgentProposalKeepsOnlyEligibleMailAndAppliesThroughTheSameConfirmedFlow()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        await test.SeedStandardInboxAsync(alias);
+
+        // r1 needs the owner, h1 is handled, k1's sender is kept and "missing" isn't in the mailbox: all are dropped.
+        // p1 was suggested for Trash, but the owner asked to archive it, so the agent's action wins.
+        var (plan, dropped) = await test.ProposeAsync(alias,
+            new CleanupProposalGroup(MailSuggestion.Delete, "Old newsletters, as you asked.", ["n1", "r1", "h1", "k1", "missing", "n1"]),
+            new CleanupProposalGroup(MailSuggestion.Archive, "Promotions.", ["p1", "n1"]));
+
+        Assert.Equal((CleanupPlanSource.Agent, 4 + 2), (plan.Source, dropped));
+        Assert.Collection(plan.Groups,
+            news => Assert.Equal((1, CleanupGrouping.GmailTrash, CleanupGrouping.AgentReason("Old newsletters, as you asked.")),
+                (news.Count, news.DestinationId, news.MatchReason)),
+            promo => Assert.Equal((1, CleanupGrouping.GmailArchive), (promo.Count, promo.DestinationId)));
+        Assert.Equal(["n1", "p1"], await test.IncludedAsync(plan));
+
+        // The proposal can only be applied after the owner confirms its exact digest; apply revalidates each item.
+        await test.ConfirmAsync(plan.Id, plan.Digest);
+        await test.Data.ClassifyAsync(test.Data.OwnerId, alias, ("p1", MailCategory.Reply, MailSuggestion.Delete));
+        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
+        var start = await test.Store.BeginApplyAsync(test.Data.OwnerId, job.Id, lease, default);
+        Assert.Equal((CleanupStartResult.Started, plan.Id, 1), (start.Result, start.PlanId, start.Skipped));
+        Assert.Equal(["n1"], start.Items!.Select(i => i.MessageId));
+        Assert.Equal(CleanupGrouping.GmailTrash, start.Items![0].DestinationId);
+    }
+
+    [PostgresFact]
+    public async Task AgentToolsReadOnlyTheOwnersEligibleMailAndTheQueueChecksTheChat()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        await test.SeedStandardInboxAsync(alias);
+        var mail = test.AgentMail;
+
+        var all = await mail.ListGroupAsync(test.Data.OwnerId, alias, null, new CleanupAgentFilter(null, null, null), 50, default);
+        Assert.Equal((3, new[] { "n1", "n2", "p1" }), (all.Total, all.Messages.Select(m => m.MessageId).Order().ToArray()));
+        Assert.All(all.Messages, m => Assert.True(m.Preview.Length <= CleanupAgentStore.PreviewLength));
+
+        var news = await mail.ListGroupAsync(test.Data.OwnerId, alias, null, new CleanupAgentFilter("news@example.test", "digest", null), 50, default);
+        Assert.Equal(["n1", "n2"], news.Messages.Select(m => m.MessageId).Order());
+        var domain = await mail.ListGroupAsync(test.Data.OwnerId, alias, null, new CleanupAgentFilter("@example.test", "%", null), 50, default);
+        Assert.Equal(0, domain.Total);
+
+        var senders = await mail.ListSendersAsync(test.Data.OwnerId, alias, null, 30, default);
+        Assert.Equal(3, senders.Sum(s => s.Count));
+        Assert.Empty((await mail.ListGroupAsync(test.Data.OtherOwnerId, alias, null, new CleanupAgentFilter(null, null, null), 50, default)).Messages);
+        Assert.Empty(await mail.ListSendersAsync(test.Data.OtherOwnerId, alias, null, 30, default));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+            "Ask Copilot", Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: alias)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+            "Ask Copilot", Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: alias)
+        { CleanupChat = new CleanupChatTurn(new string('a', CleanupChatTurn.MaxMessageLength + 1)) }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+            "Preview", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: alias) { CleanupChat = new CleanupChatTurn("Archive.") }));
+    }
+
+    [PostgresFact]
+    public async Task SavedInstructionsAreScopedToTheOwnerAndMailboxAndGoWithTheAccount()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        var store = new CleanupInstructionStore(test.Data.Scoped, test.Clock);
+
+        Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(test.Data.OwnerId, null, "Bank", "Keep my bank's mail.", default)).Result);
+        test.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(CleanupInstructionSaveResult.Saved,
+            (await store.SaveAsync(test.Data.OwnerId, alias, "News", "Archive newsletters\u0007 after a week.", default)).Result);
+        Assert.Equal(CleanupInstructionSaveResult.Invalid, (await store.SaveAsync(test.Data.OwnerId, alias, "Empty", "  ", default)).Result);
+        Assert.Equal(CleanupInstructionSaveResult.MailboxNotFound, (await store.SaveAsync(test.Data.OtherOwnerId, alias, "X", "Y", default)).Result);
+
+        var listed = await store.ListAsync(test.Data.OwnerId, alias, default);
+        Assert.Equal([(null, "Keep my bank's mail."), (alias, "Archive newsletters after a week.")],
+            listed.Select(i => (i.MailboxAlias, i.Text)));
+        Assert.Empty(await store.ListAsync(test.Data.OtherOwnerId, alias, default));
+        Assert.False(await store.DeleteAsync(test.Data.OtherOwnerId, listed[0].Id, default));
+
+        for (var i = 1; i < CleanupInstruction.MaxPerScope; i++)
+        {
+            Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(test.Data.OwnerId, alias, $"Rule {i}", $"Rule {i}.", default)).Result);
+        }
+        Assert.Equal(CleanupInstructionSaveResult.LimitReached, (await store.SaveAsync(test.Data.OwnerId, alias, "One more", "One more.", default)).Result);
+
+        // Disconnecting the mailbox removes its own instructions; those for every mailbox stay.
+        Assert.Equal("google", await test.Data.Accounts.RemoveAsync(test.Data.OwnerId, alias, default));
+        Assert.Equal(["Keep my bank's mail."], (await store.ListAsync(test.Data.OwnerId, alias, default)).Select(i => i.Text));
+    }
+
     private sealed class CleanupTest(InboxDataTest data) : IAsyncDisposable
     {
         public InboxDataTest Data { get; } = data;
@@ -455,6 +547,25 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             Assert.Equal(CleanupBuildResult.Saved, result);
             return Assert.IsType<CleanupPlanView>(plan);
         }
+
+        public CleanupAgentStore AgentMail => new(Data.Scoped, new ProtectedCache(new EphemeralDataProtectionProvider()), Data.Embeddings);
+
+        /// <summary>Runs an agentic cleanup turn's save step under a real AgenticCleanupTurn job lease.</summary>
+        public async Task<(CleanupPlanView Plan, int Dropped)> ProposeAsync(string alias, params CleanupProposalGroup[] groups)
+        {
+            var queued = await Queue.EnqueueAsync(Data.OwnerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Ask Copilot",
+                Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: alias) { CleanupChat = new CleanupChatTurn("Archive newsletters.") },
+                replaySafe: true, default);
+            var (job, lease) = await ClaimAsync(JobKind.AgenticCleanupTurn);
+            Assert.Equal(queued.Id, job.Id);
+            var revision = (await Data.Accounts.GetGrantAsync(Data.OwnerId, alias, default))!.Revision;
+            var (result, plan, dropped) = await Store.SaveProposalAsync(Data.OwnerId, alias, job.Id, revision, lease, groups, default);
+            Assert.Equal(CleanupBuildResult.Saved, result);
+            await FinishAsync(job, WorkItemStatus.Completed);
+            return (Assert.IsType<CleanupPlanView>(plan), dropped);
+        }
+
+        public Task<JobSnapshot> EnqueueAsync(TabWorkRequest request) => Queue.EnqueueAsync(Data.OwnerId, request, replaySafe: true, default);
 
         public Task<JobSnapshot> ConfirmAsync(Guid planId, string digest, Guid? owner = null) =>
             Queue.EnqueueAsync(owner ?? Data.OwnerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Apply cleanup",

@@ -30,6 +30,13 @@ public static class CopilotDisclosure
         + "each new or changed conversation active in the last 7 days (up to 100 conversations), plus the saved summaries of unchanged "
         + "ones so it can group them. Sender names and addresses, recipients, attachments and message or thread IDs are "
         + "never sent. Copilot can't use tools or change your mailbox.";
+
+    public const string CleanupChat = "Ask Copilot sends GitHub Copilot, under this Taylor OS server's GitHub account, your request, "
+        + "your earlier requests in this chat and your saved cleanup instructions. While it works, Copilot can use only three "
+        + "read-only Taylor OS tools to look up mail in this mailbox that needs nothing from you: the sender's address, up to 200 "
+        + "characters of the subject and of the synced preview, and the received date. Sender names, recipients, attachments, "
+        + "full message bodies and message IDs are never sent. Copilot can only propose a cleanup preview; nothing moves until you "
+        + "review and confirm it.";
 }
 
 public sealed record MailboxSelection(string Alias, string Status);
