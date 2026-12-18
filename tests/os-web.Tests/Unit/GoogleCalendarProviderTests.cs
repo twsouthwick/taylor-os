@@ -24,14 +24,25 @@ public sealed class GoogleCalendarProviderTests
         using var doc = JsonDocument.Parse($$$"""
             {"id":"event","iCalUID":"meeting@google.com","summary":"Meeting","status":"confirmed",
             "start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"},
-            "attendees":[{"responseStatus":"declined"},{"self":true,"responseStatus":"{{{own}}}"}]}
+            "attendees":[{"email":"other@example.test","responseStatus":"declined"},{"email":"Me@Example.test","responseStatus":"{{{own}}}"}]}
             """);
 
-        var entry = GoogleCalendarProvider.ParseEvent(doc.RootElement);
+        var entry = GoogleCalendarProvider.ParseEvent(doc.RootElement, "me@example.test");
 
         Assert.Equal(response, entry.Response);
         Assert.Equal(blocksTime, entry.BlocksTime);
         Assert.Equal(("meeting@google.com", Start.AddHours(10), Start.AddHours(11)), (entry.MeetingId, entry.Start, entry.End));
+    }
+
+    [Fact]
+    public void WithoutAPrimaryCalendarNoAttendeeResponseIsTreatedAsTheUsers()
+    {
+        using var doc = JsonDocument.Parse("""
+            {"id":"event","start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"},
+            "attendees":[{"email":"me@example.test","self":true,"responseStatus":"declined"}]}
+            """);
+
+        Assert.Equal("none", GoogleCalendarProvider.ParseEvent(doc.RootElement, null).Response);
     }
 
     [Fact]
@@ -42,7 +53,7 @@ public sealed class GoogleCalendarProviderTests
             "start":{"dateTime":"2026-03-09T10:00:00+01:00"},"end":{"dateTime":"2026-03-09T11:00:00+01:00"}}
             """);
 
-        var entry = GoogleCalendarProvider.ParseEvent(doc.RootElement);
+        var entry = GoogleCalendarProvider.ParseEvent(doc.RootElement, "me@example.test");
 
         Assert.Equal(("(No title)", "free", "none", true), (entry.Title, entry.Availability, entry.Response, entry.IsCancelled));
         Assert.Equal(Start.AddHours(9), entry.Start);
@@ -57,7 +68,7 @@ public sealed class GoogleCalendarProviderTests
     public void RejectsMalformedEvents(string json)
     {
         using var doc = JsonDocument.Parse(json);
-        Assert.Throws<JsonException>(() => GoogleCalendarProvider.ParseEvent(doc.RootElement));
+        Assert.Throws<JsonException>(() => GoogleCalendarProvider.ParseEvent(doc.RootElement, "me@example.test"));
     }
 
     [Fact]
@@ -72,14 +83,19 @@ public sealed class GoogleCalendarProviderTests
             requests.Add(request.RequestUri);
             return (HttpStatusCode.OK, requests.Count switch
             {
-                1 => """{"items":[{"id":"primary@example.test","summary":"Synthetic","summaryOverride":"Mine"}],"nextPageToken":"list2"}""",
+                1 => """{"items":[{"id":"primary@example.test","summary":"Synthetic","summaryOverride":"Mine","primary":true}],"nextPageToken":"list2"}""",
                 2 => """{"items":[{"id":"team#holiday@group.v.calendar.google.com","summary":"Holidays"}]}""",
                 3 => """{"items":[],"nextPageToken":"events2"}""",
                 4 => """
                      {"items":[{"id":"timed","summary":"Planning","start":{"dateTime":"2026-03-09T10:00:00Z"},
                      "end":{"dateTime":"2026-03-09T11:00:00Z"}}]}
                      """,
-                5 => """{"items":[{"id":"holiday","summary":"Holiday","transparency":"transparent","start":{"date":"2026-03-10"},"end":{"date":"2026-03-11"}}]}""",
+                5 => """
+                     {"items":[{"id":"holiday","summary":"Holiday","transparency":"transparent","start":{"date":"2026-03-10"},"end":{"date":"2026-03-11"}},
+                     {"id":"shared","summary":"Shared","start":{"dateTime":"2026-03-09T12:00:00Z"},"end":{"dateTime":"2026-03-09T13:00:00Z"},
+                     "attendees":[{"email":"team#holiday@group.v.calendar.google.com","self":true,"responseStatus":"accepted"},
+                     {"email":"primary@example.test","responseStatus":"declined"}]}]}
+                     """,
                 _ => throw new InvalidOperationException("Unexpected provider request.")
             });
         }));
@@ -97,7 +113,12 @@ public sealed class GoogleCalendarProviderTests
         Assert.Equal("events2", QueryHelpers.ParseQuery(requests[3].Query)["pageToken"].ToString());
         Assert.Equal("/calendar/v3/calendars/team%23holiday%40group.v.calendar.google.com/events", requests[4].AbsolutePath);
         Assert.Equal("Planning", Assert.Single(calendars[0].Events).Title);
-        var holiday = Assert.Single(calendars[1].Events);
+        Assert.Contains("attendees(email,responseStatus)", QueryHelpers.ParseQuery(requests[2].Query)["fields"].ToString());
+        var holiday = calendars[1].Events[0];
+        // On a shared calendar, Google marks that calendar's attendee as self; the user's own declined response wins.
+        var shared = calendars[1].Events[1];
+        Assert.Equal("declined", shared.Response);
+        Assert.False(shared.BlocksTime);
         Assert.Equal((new DateOnly(2026, 3, 10), new DateOnly(2026, 3, 11)), (holiday.AllDayStart, holiday.AllDayEnd));
         Assert.Equal(Start.AddDays(1), holiday.Start);
         Assert.False(holiday.BlocksTime);

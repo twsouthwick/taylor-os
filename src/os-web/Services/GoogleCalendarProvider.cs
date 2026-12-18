@@ -41,11 +41,18 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
             + $"&timeMax={Uri.EscapeDataString(until.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture))}";
         // List every calendar before reading events, as the Outlook reader does.
         var listed = new List<(string Id, string Name)>();
+        string? self = null;
         await foreach (var calendar in ReadPagesAsync("users/me/calendarList?maxResults=250"
-            + "&fields=items(id,summary,summaryOverride),nextPageToken", grant, ct))
+            + "&fields=items(id,summary,summaryOverride,primary),nextPageToken", grant, ct))
         {
-            listed.Add((Required(calendar, "id"),
+            var id = Required(calendar, "id");
+            listed.Add((id,
                 OAuthEmailProvider.ReadString(calendar, "summaryOverride") is { Length: > 0 } custom ? custom : Required(calendar, "summary")));
+            // The primary calendar's ID is the signed-in user's email: the attendee whose response is the user's own.
+            if (calendar.TryGetProperty("primary", out var primary) && primary.ValueKind == JsonValueKind.True)
+            {
+                self = id;
+            }
         }
 
         var calendars = new List<OutlookCalendar>();
@@ -54,10 +61,10 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
             var events = new List<CalendarEvent>();
             var path = $"calendars/{Uri.EscapeDataString(id)}/events?{range}&singleEvents=true&showDeleted=false"
                 + "&maxResults=250&timeZone=UTC"
-                + "&fields=items(id,iCalUID,summary,status,transparency,start,end,attendees(self,responseStatus)),nextPageToken";
+                + "&fields=items(id,iCalUID,summary,status,transparency,start,end,attendees(email,responseStatus)),nextPageToken";
             await foreach (var item in ReadPagesAsync(path, grant, ct))
             {
-                events.Add(ParseEvent(item));
+                events.Add(ParseEvent(item, self));
             }
             calendars.Add(new(id, name, events.ToArray()));
         }
@@ -122,7 +129,8 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
         throw new EmailProviderException(EmailProviderFailure.Transient);
     }
 
-    internal static CalendarEvent ParseEvent(JsonElement item)
+    /// <param name="self">The signed-in user's email, from the primary calendar. Null when the account has no primary calendar.</param>
+    internal static CalendarEvent ParseEvent(JsonElement item, string? self)
     {
         var start = RequiredProperty(item, "start");
         var end = RequiredProperty(item, "end");
@@ -141,21 +149,23 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
             OAuthEmailProvider.ReadString(item, "summary") is { Length: > 0 } summary ? summary : "(No title)",
             startInstant, endInstant, allDayStart, allDayEnd,
             string.Equals(transparency, "transparent", StringComparison.Ordinal) ? "free" : "busy",
-            OwnResponse(item),
+            OwnResponse(item, self),
             string.Equals(OAuthEmailProvider.ReadString(item, "status"), "cancelled", StringComparison.Ordinal));
     }
 
-    // The signed-in user's own response, in Outlook's vocabulary, so BlocksTime treats both providers alike.
-    private static string OwnResponse(JsonElement item)
+    // The signed-in user's own response, in Outlook's vocabulary, so BlocksTime treats both providers alike. Google's
+    // attendees[].self marks the calendar this copy appears on, which on a shared calendar is someone else, so match
+    // the user's email instead.
+    private static string OwnResponse(JsonElement item, string? self)
     {
-        if (!item.TryGetProperty("attendees", out var attendees) || attendees.ValueKind != JsonValueKind.Array)
+        if (self is null || !item.TryGetProperty("attendees", out var attendees) || attendees.ValueKind != JsonValueKind.Array)
         {
             return "none";
         }
         foreach (var attendee in attendees.EnumerateArray())
         {
-            if (attendee.ValueKind == JsonValueKind.Object && attendee.TryGetProperty("self", out var self)
-                && self.ValueKind == JsonValueKind.True)
+            if (attendee.ValueKind == JsonValueKind.Object
+                && string.Equals(OAuthEmailProvider.ReadString(attendee, "email"), self, StringComparison.OrdinalIgnoreCase))
             {
                 return OAuthEmailProvider.ReadString(attendee, "responseStatus") switch
                 {
