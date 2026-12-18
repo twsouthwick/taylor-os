@@ -51,6 +51,7 @@ public sealed class AutheliaDevelopmentTests
         {
             ["Parameters:authelia-password"] = passwordOverride,
             ["Parameters:authelia-client-secret"] = clientSecretOverride,
+            ["Parameters:news-browser-key"] = Guid.NewGuid().ToString("N"),
             ["Parameters:postgres-password"] = Guid.NewGuid().ToString("N")
         });
         await using var app = await builder.BuildAsync(timeout.Token);
@@ -69,6 +70,10 @@ public sealed class AutheliaDevelopmentTests
         var postgres = Assert.Single(builder.Resources, r => r.Name == "postgres");
         var dbEndpoint = Assert.Single(postgres.Annotations.OfType<EndpointAnnotation>());
         dbEndpoint.AllocatedEndpoint = new AllocatedEndpoint(dbEndpoint, "localhost", 15432, "5432");
+        // The publisher sign-in browser runs as its own process with no database or cache reference.
+        var newsBrowser = Assert.Single(builder.Resources, r => r.Name == "news-browser");
+        var browserEndpoint = Assert.Single(newsBrowser.Annotations.OfType<EndpointAnnotation>(), endpoint => endpoint.Name == "http");
+        browserEndpoint.AllocatedEndpoint = new AllocatedEndpoint(browserEndpoint, "localhost", 15098, "5098");
 
         var password = Assert.IsType<ParameterResource>(Assert.Single(builder.Resources, r => r.Name == "authelia-password"));
         Assert.True(password.Secret);
@@ -91,6 +96,11 @@ public sealed class AutheliaDevelopmentTests
         Assert.Equal(authEnvironment["LOCAL_ISSUER"], webEnvironment["TAYOS_OIDC_AUTHORITY"]);
         Assert.Equal(authEnvironment["LOCAL_ISSUER"], webEnvironment["TAYOS_OIDC_ISSUER"]);
         Assert.Equal(clientSecretOverride, webEnvironment["TAYOS_OIDC_CLIENT_SECRET"]);
+        var browserEnvironment = await GetEnvironmentAsync(newsBrowser);
+        Assert.Equal("http://localhost:15098", webEnvironment["NewsBrowser__Url"]);
+        Assert.True(browserEnvironment["NewsBrowser__Key"].Length >= 32);
+        Assert.Equal(browserEnvironment["NewsBrowser__Key"], webEnvironment["NewsBrowser__Key"]);
+        Assert.DoesNotContain(browserEnvironment.Keys, name => name.StartsWith("ConnectionStrings__", StringComparison.Ordinal));
 
         if (configureClients)
         {

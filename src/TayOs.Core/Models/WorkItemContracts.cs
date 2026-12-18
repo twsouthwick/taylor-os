@@ -20,7 +20,9 @@ public enum JobKind
     BuildCleanupPreview,
     ApplyCleanupPlan,
     SummarizeMessages,
-    RefreshNews
+    RefreshNews,
+    PreviewCalendarChanges,
+    ApplyCalendarChanges
 }
 
 // TabSummary and RecommendationItem are serialized into the persisted Jobs.Result JSON, so their
@@ -52,6 +54,7 @@ public sealed record TabWorkRequest(
     bool Thread = false)
 {
     internal DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
+    public CalendarChangeRequest? CalendarChange { get; init; }
 }
 
 // A dashboard projection of a persisted Job; it is not stored itself.
@@ -72,6 +75,9 @@ public sealed record WorkItemProgress(
     int SuccessfulSteps = 0,
     int FailedSteps = 0)
 {
+    public DateTimeOffset? CalendarPreviewExpires { get; init; }
+    public Guid? ConfirmedCalendarPreviewId { get; init; }
+
     public string StatusLabel => Status switch
     {
         WorkItemStatus.Queued => "Queued",

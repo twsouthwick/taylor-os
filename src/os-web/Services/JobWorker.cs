@@ -197,6 +197,12 @@ internal sealed class JobWorker(
                     await execution.CancelAsync();
                     return;
                 }
+                if (job.Kind == JobKind.ApplyCalendarChanges && !execution.IsCancellationRequested
+                    && await queue.GetAsync(job.OwnerId, job.Id, ct) is { CancelRequested: true })
+                {
+                    // Keep the lease while the in-flight Graph request finishes and its receipt is recorded.
+                    await execution.CancelAsync();
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -18,6 +18,15 @@ apply per Outlook account and update the agenda immediately. Conflicts and weekd
 time use timed events from included calendars. **Mark handled** removes a message from Needs you
 in Taylor OS only. Today doesn't book or change events or write to your mailbox.
 
+Open **Calendar** after refreshing Outlook in Today to preview an import or clear. The date
+range is UTC, includes From, excludes Until, and defaults to 366 days when Until is blank.
+Import copies appointments, not attendees, and can include entire recurring series beyond the
+selected dates. Repeating an import reconciles its tagged copies; an optional removal setting
+only removes verified copies. Clear removes appointments starting in the range and leaves meetings
+alone. Review the exact changes and apply within 15 minutes. An apply is a separate job: cancelling
+stops further requests, and Jobs distinguishes applied, failed, unconfirmed, and untouched changes.
+Always create a fresh preview after a partial or unconfirmed result.
+
 Use **Theme** in the header to choose **System** (follows your device), **Paper** (light blue and
 white), **Midnight** (dark navy), or **Sage** (warm white and soft green). Taylor OS remembers the
 choice in your browser.
@@ -118,6 +127,11 @@ HTTPS origin. Feed and article access are separate. If access expires, use **Rec
 deletes the saved credential and stops fetching with it. News uses labeled excerpts when full
 articles are unavailable. Authenticated article text is excluded from remote AI summaries by
 default, and content from private feeds stays local.
+
+For a configured, supported publisher, **Publisher sign-in** opens an isolated browser window where
+you sign in yourself; Taylor OS then reads that publisher's subscriber articles with your encrypted
+session until it expires or you sign out. No publisher is configured or validated by default, and it
+is available only when running locally with Aspire. See [News publisher sign-in](src/TayOs.NewsBrowser/README.md).
 
 ### Back up
 

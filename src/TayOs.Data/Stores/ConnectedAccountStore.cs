@@ -164,7 +164,10 @@ internal sealed class ConnectedAccountStore(
     public async Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
         await BumpCacheGenerationAsync(db, ownerId, connectionId, ct);
+        await transaction.CommitAsync(ct);
     }
 
     // An atomic upsert, so concurrent bumps never lose an increment. It joins the caller's transaction, if any.

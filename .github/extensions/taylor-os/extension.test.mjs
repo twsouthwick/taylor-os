@@ -87,6 +87,10 @@ const registrations = /** @type {TestRegistration[]} */ (
 Reflect.deleteProperty(globalThis, Symbol.for("taylor-os.test.registrations"));
 const [registration] = registrations;
 
+const canvasSession = /** @type {import("@microsoft/copilot-sdk/extension").CanvasCallbackSession} */ (
+    { sessionId: "test-session" }
+);
+
 test("one Taylor OS registration exposes the canvas, Inbox tools, and approval-bound mail workflows", async () => {
     assert.equal(registrations.length, 1);
     assert.deepEqual(registration.canvases.definitions.map(({ id }) => id), ["taylor-os"]);
@@ -192,7 +196,7 @@ test("the canvas provider reuses an open instance and releases its loopback serv
         getServices: () => ({ store, mail, calendarAccounts }),
     });
     const context = {
-        sessionId: "test-session", extensionId: "project:taylor-os", canvasId: "taylor-os",
+        sessionId: canvasSession.sessionId, session: canvasSession, extensionId: "project:taylor-os", canvasId: "taylor-os",
         instanceId: "lifecycle", input: { view: "dashboard" },
     };
     t.after(async () => { await canvas.onClose?.(context); store.close(); });
@@ -328,7 +332,7 @@ test("reopening Taylor OS discovers expired Inbox work without restarting work t
         getServices: () => ({ store, mail, calendarAccounts }),
     });
     const context = {
-        sessionId: "test-session", extensionId: "project:taylor-os", canvasId: "taylor-os",
+        sessionId: canvasSession.sessionId, session: canvasSession, extensionId: "project:taylor-os", canvasId: "taylor-os",
         instanceId: "inbox-recovery", input: { view: "dashboard" },
     };
     t.after(async () => {

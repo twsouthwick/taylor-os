@@ -14,6 +14,7 @@ PostgreSQL or the Aspire AppHost.
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
 | `TayOs.Panes.Tests` | Shared pane composition and identity. | Nothing. |
+| `TayOs.NewsBrowser.Tests` | The News sign-in worker: request policy, upstream client, sign-in windows and keyed endpoints. The `Integration` test drives headless Chromium against a synthetic publisher, with every response served by a fake upstream. | Unit tests: nothing. Integration test: Playwright Chromium (`playwright.ps1 install chromium`). |
 | `TayOs.Panes.<Pane>.Tests` | Component tests for the matching Overview, Workstreams, Accounts, Mail, News or Today RCL, using fake pane inputs. | Nothing. |
 
 ## Conventions

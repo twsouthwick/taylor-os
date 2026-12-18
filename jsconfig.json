@@ -5,7 +5,8 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "noEmit": true,
-    "strict": true
+    "strict": true,
+    "types": ["node"]
   },
   "include": [
     ".github/extensions/**/*.mjs"

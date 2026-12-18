@@ -9,6 +9,7 @@ internal static class PaneInputRegistration
 {
     internal static IServiceCollection AddPaneInputs(this IServiceCollection services)
     {
+        services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IPaneFailures, PaneFailures>();
         services.TryAddSingleton<IMailPaneInbox, MailPaneInbox>();
         services.TryAddSingleton<ITodayPaneInbox, TodayPaneInbox>();
@@ -20,6 +21,16 @@ internal static class PaneInputRegistration
         services.TryAddSingleton<NewsCredentialStore>();
         services.TryAddSingleton<INewsFetchCredentials>(sp => sp.GetRequiredService<NewsCredentialStore>());
         services.TryAddSingleton<NewsFetchCancellation>();
+        services.TryAddSingleton<NewsPublisherSessionStore>();
+        services.TryAddSingleton<INewsPublisherSessions>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
+        services.TryAddSingleton<INewsPublisherSessionSettings>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
+        services.AddOptions<NewsPublishersOptions>();
+        services.TryAddSingleton<NewsPublisherCatalog>();
+        if (!services.Any(service => service.ServiceType == typeof(INewsBrowserWorker)))
+        {
+            NewsBrowserClient.AddNewsBrowser(services);
+        }
+        services.TryAddSingleton<News.INewsPublisherSignIn, News.NewsPublisherSignIn>();
         services.TryAddSingleton(sp => new PublicHttpFetcher(new HttpClient(PublicHttpFetcher.CreateHandler()),
             sp.GetRequiredService<TimeProvider>()));
         services.TryAddScoped<News.INewsSubscriptionStore, News.NewsSubscriptions>();

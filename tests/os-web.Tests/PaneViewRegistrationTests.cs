@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Overview;
@@ -28,7 +29,8 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(OverviewPaneView), typeof(MailPaneView), typeof(NewsPaneView), typeof(TasksPaneView), typeof(AccountsPaneView)],
+            [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(OverviewPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+                typeof(TasksPaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
@@ -49,7 +51,7 @@ public sealed class PaneViewRegistrationTests
         var tabs = scope.ServiceProvider.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
 
         Assert.Equal(
-            [("today", "Today"), ("overview", "Overview"), ("mail", "Mail"), ("news", "News"),
+            [("today", "Today"), ("calendar", "Calendar"), ("overview", "Overview"), ("mail", "Mail"), ("news", "News"),
                 ("workstreams", "Workstreams"), ("accounts", "Accounts")],
             tabs.Select(tab => (tab.Id, tab.Title)).ToArray());
     }

@@ -10,6 +10,7 @@
     <Project Path="src/TayOs.AppHost/TayOs.AppHost.csproj" />
     <Project Path="src/TayOs.Core/TayOs.Core.csproj" />
     <Project Path="src/TayOs.Data/TayOs.Data.csproj" />
+    <Project Path="src/TayOs.NewsBrowser/TayOs.NewsBrowser.csproj" />
     <Project Path="src/TayOs.Panes/TayOs.Panes.csproj" />
     <Project Path="src/TayOs.Panes.Overview/TayOs.Panes.Overview.csproj" />
     <Project Path="src/TayOs.Panes.Workstreams/TayOs.Panes.Workstreams.csproj" />
@@ -30,6 +31,7 @@
     <Project Path="tests/TayOs.Panes.Today.Tests/TayOs.Panes.Today.Tests.csproj" />
     <Project Path="tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj" />
     <Project Path="tests/TayOs.Data.IntegrationTests/TayOs.Data.IntegrationTests.csproj" />
+    <Project Path="tests/TayOs.NewsBrowser.Tests/TayOs.NewsBrowser.Tests.csproj" />
     <Project Path="tests/TayOs.Testing.AppHost/TayOs.Testing.AppHost.csproj" />
   </Folder>
 </Solution>

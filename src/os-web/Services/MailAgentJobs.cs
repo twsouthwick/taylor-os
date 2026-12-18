@@ -46,10 +46,10 @@ public sealed record MailSummary(string Summary, IReadOnlyList<MailRecommendatio
 internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource mail, IOptions<CopilotOptions> options,
     TimeProvider timeProvider)
 {
-    internal const int MaxMessages = 20;
-    private const int MaxSenderLength = 100;
-    private const int MaxSubjectLength = 200;
-    private const int MaxBodyLength = 1000;
+    internal const int MaxMessages = MessageThreadLimits.MaxMessages;
+    private const int MaxSenderLength = MessageThreadLimits.MaxParticipantLength;
+    private const int MaxSubjectLength = MessageThreadLimits.MaxSubjectLength;
+    private const int MaxBodyLength = MessageThreadLimits.MaxTextLength;
     private const int MaxReasonLength = 200;
     private const int MaxSummaryLength = 600;
     private const int MaxRecommendations = 3;

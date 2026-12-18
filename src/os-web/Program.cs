@@ -48,6 +48,7 @@ foreach (var kind in new[] { JobKind.AnalyzeDashboard,
     builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(kind, replaySafe: true));
 }
 SyncCalendarJobHandler.Register(builder.Services);
+CalendarChangeJobHandler.Register(builder.Services);
 // Classify and summarize run through AIAgent backed by the Copilot SDK (#79) under the server's one
 // COPILOT_GITHUB_TOKEN (#56); without it they fail with an operator-actionable "isn't configured" message.
 // They read the owner's synced Inbox copy and save classifications back to it, never to the provider.
@@ -57,6 +58,9 @@ builder.Services.AddTayOsCopilotJobs();
 builder.Services.AddHostedService<JobWorker>();
 builder.Services.TryAddSingleton<InboxStore>();
 builder.Services.TryAddSingleton<IInboxStore>(services => services.GetRequiredService<InboxStore>());
+// Source-neutral read of synced Inbox threads (#164). Read-only; no new sync or provider access.
+builder.Services.TryAddSingleton<IInboxThreadIndex>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddSingleton<IMessageThreadSource, InboxMessageThreadSource>();
 builder.Services.TryAddSingleton<IMessageEmbeddingStore, MessageEmbeddingStore>();
 builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
     {
