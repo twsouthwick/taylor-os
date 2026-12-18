@@ -82,10 +82,10 @@ To replace the default account, configure `Authelia:Users` entries with `Usernam
 The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
 
-[`AddTaylorOsWeb`](src/TayOs.AppHost/WebHostingExtensions.cs) wires the dashboard's dependencies,
-local sign-in, and optional service settings. With `TaylorOsTestOidc:Enabled`, it adds the
-second web client the sign-in integration test uses for wrong-issuer checks, without adding test
-resources to normal runs.
+[`Program.cs`](src/TayOs.AppHost/Program.cs) declares the dashboard and its dependencies.
+Local runs add Authelia with `AddAuthelia()` and connect the dashboard with `WithReference(authelia)`.
+`TaylorOsTestOidc:Enabled` adds a second web client for wrong-issuer checks; normal runs don't
+register that client.
 
 Both HTTPS endpoints use the ASP.NET Core development certificate. If the browser does not trust
 it, run `dotnet dev-certs https --trust` and restart the browser. Aspire allocates the Authelia

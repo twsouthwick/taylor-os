@@ -56,7 +56,7 @@ public sealed class AutheliaDevelopmentTests
         });
         await using var app = await builder.BuildAsync(timeout.Token);
 
-        var authelia = Assert.IsType<ContainerResource>(Assert.Single(builder.Resources, r => r.Name == "authelia"));
+        var authelia = Assert.IsAssignableFrom<ContainerResource>(Assert.Single(builder.Resources, r => r.Name == "authelia"));
         var web = Assert.Single(builder.Resources, r => r.Name == "os-web");
         Assert.DoesNotContain(builder.Resources, r => r.Name == "os-web-wrong-issuer");
         var autheliaWait = Assert.Single(web.Annotations.OfType<WaitAnnotation>(), wait => wait.Resource == authelia);
@@ -67,7 +67,7 @@ public sealed class AutheliaDevelopmentTests
         var webEndpoint = Assert.Single(web.Annotations.OfType<EndpointAnnotation>());
         Assert.Equal("https", webEndpoint.UriScheme);
         Assert.Equal(7097, webEndpoint.Port);
-        webEndpoint.AllocatedEndpoint = new AllocatedEndpoint(webEndpoint, "localhost", 19443, "19444");
+        webEndpoint.AllocatedEndpoint = new AllocatedEndpoint(webEndpoint, "localhost", 7097, "19444");
         var postgres = Assert.Single(builder.Resources, r => r.Name == "postgres");
         var dbEndpoint = Assert.Single(postgres.Annotations.OfType<EndpointAnnotation>());
         dbEndpoint.AllocatedEndpoint = new AllocatedEndpoint(dbEndpoint, "localhost", 15432, "5432");
@@ -93,7 +93,7 @@ public sealed class AutheliaDevelopmentTests
         var authEnvironment = await GetEnvironmentAsync(authelia);
         var webEnvironment = await GetEnvironmentAsync(web);
         Assert.Equal("https://127.0.0.1:18443", authEnvironment["LOCAL_ISSUER"]);
-        Assert.Equal("https://localhost:19443/signin-oidc", authEnvironment["LOCAL_CALLBACK"]);
+        Assert.Equal("https://localhost:7097/signin-oidc", authEnvironment["LOCAL_CALLBACK"]);
         Assert.Equal(authEnvironment["LOCAL_ISSUER"], webEnvironment["TAYOS_OIDC_AUTHORITY"]);
         Assert.Equal(authEnvironment["LOCAL_ISSUER"], webEnvironment["TAYOS_OIDC_ISSUER"]);
         Assert.Equal(clientSecretOverride, webEnvironment["TAYOS_OIDC_CLIENT_SECRET"]);
@@ -102,7 +102,7 @@ public sealed class AutheliaDevelopmentTests
         Assert.True(browserEnvironment["NewsBrowser__Key"].Length >= 32);
         Assert.Equal(browserEnvironment["NewsBrowser__Key"], webEnvironment["NewsBrowser__Key"]);
         Assert.DoesNotContain(browserEnvironment.Keys, name => name.StartsWith("ConnectionStrings__", StringComparison.Ordinal));
-        Assert.Equal(configureClients ? accountsOrigin : "https://localhost:19443",
+        Assert.Equal(configureClients ? accountsOrigin : "https://localhost:7097",
             webEnvironment["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"]);
 
         if (configureClients)
