@@ -287,11 +287,22 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
 - **Authorization.** All Copilot jobs run under one GitHub token configured for the server:
   `COPILOT_GITHUB_TOKEN` (AppHost secret parameter `copilot-github-token`). Use a token for an
   account with Copilot access, such as a fine-grained personal access token with the **Copilot
-  Requests** permission. Usage counts against that account, not the signed-in user. The token is
+  Requests** permission. Usage counts against that account, not the signed-in user. The AppHost
+  picks the token in this order: the `copilot-github-token` parameter, then a
+  `COPILOT_GITHUB_TOKEN` variable in the AppHost's environment, then, for local runs only
+  (`aspire start`, not publish or deploy), the GitHub CLI's signed-in account from `gh auth token`.
+  The gh token is read once when os-web starts and is never logged or stored; if gh is missing,
+  signed out or stalls, the AppHost prints how to fix it and Copilot stays unconfigured.
+  Automated AppHost tests set `Copilot:UseGitHubCliToken=false`, so they never pick up a gh token.
+  The token is
   passed only to the spawned runtime as its GitHub credential; it never appears in job payloads,
   logs or the dashboard. Without it, jobs fail with "Copilot isn't configured" before the runtime
-  starts; if GitHub rejects it or it has no Copilot access, jobs fail with `copilot_entitlement`
-  and ask the operator to update it. There's no fallback to dummy output or ambient credentials.
+  starts. The factory checks the runtime's auth status once at start-up: if GitHub rejects the token
+  or it has no Copilot access, jobs fail with `copilot_entitlement`
+  and ask the operator to update it. There's no fallback to dummy output, and the web app never reads
+  ambient credentials (`GH_TOKEN`, `GITHUB_TOKEN` or the gh login) itself.
+- **Real-token validation.** The [Copilot runbook](COPILOT-RUNBOOK.md) checks real classify and
+  summarize results and the native runtime on a developer machine.
 - **Mail input.** `IMailContentSource` reads the owner's messages. The web app uses the synced
   Inbox copy (`InboxStore`); without that registration the default `UnconnectedMailContentSource`
   ends jobs in Reconnect. Mail text
@@ -323,8 +334,12 @@ or publish with `-p:CopilotSkipCliDownload=false` (or point `COPILOT_CLI_PATH` a
 runtime) wherever real Copilot jobs should run; without a runtime, jobs fail closed as
 unavailable. Permission decisions, structured output and some session options are
 SDK evaluation APIs (`MCPSDK001`), suppressed for `CopilotAgents.cs` only. Structured output isn't
-treated as validation: replies are still validated as described above. Error mapping relies on the
-SDK's `session.error` categories and hasn't been validated against the live service.
+treated as validation: replies are still validated as described above. Copilot's structured output
+rejects some JSON Schema keywords (for example `maxItems` on arrays), so keep response schemas to
+types, `enum`, `required` and `additionalProperties` and enforce limits in validation. The live
+tests confirmed that a bad token fails the runtime's auth status (`copilot_entitlement`) and that
+real classify and summarize replies pass validation; other `session.error` categories (quota,
+policy, rate limit) haven't been seen live.
 
 ## Shared cache
 

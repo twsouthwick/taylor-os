@@ -44,13 +44,24 @@ internal static class WebHostingExtensions
         }
 
         // The one GitHub token Copilot jobs run under. Without it, Copilot jobs report that Copilot isn't configured.
-        if (builder.Configuration["Parameters:copilot-github-token"] is not null)
+        var copilotToken = Environment.GetEnvironmentVariable(CopilotTokenSource.EnvironmentVariable);
+        switch (CopilotTokenSource.Select(builder.Configuration, copilotToken, isRunMode))
         {
-            web.WithEnvironment("COPILOT_GITHUB_TOKEN", builder.AddParameter("copilot-github-token", secret: true));
-        }
-        else if (Environment.GetEnvironmentVariable("COPILOT_GITHUB_TOKEN") is { } copilotToken)
-        {
-            web.WithEnvironment("COPILOT_GITHUB_TOKEN", builder.AddParameter("copilot-github-token", () => copilotToken, secret: true));
+            case CopilotTokenSourceKind.Parameter:
+                web.WithEnvironment(CopilotTokenSource.EnvironmentVariable,
+                    builder.AddParameter(CopilotTokenSource.ParameterName, secret: true));
+                break;
+            case CopilotTokenSourceKind.Environment:
+                web.WithEnvironment(CopilotTokenSource.EnvironmentVariable,
+                    builder.AddParameter(CopilotTokenSource.ParameterName, () => copilotToken!, secret: true));
+                break;
+            case CopilotTokenSourceKind.GitHubCli:
+                // Local development only: read the signed-in gh account's token once, when os-web starts.
+                var ghToken = new Lazy<string>(() =>
+                    CopilotTokenSource.ReadGitHubCliToken(CopilotTokenSource.RunGhAuthToken, Console.Error));
+                web.WithEnvironment(CopilotTokenSource.EnvironmentVariable,
+                    builder.AddParameter(CopilotTokenSource.ParameterName, () => ghToken.Value, secret: true));
+                break;
         }
 
         IResourceBuilder<DotnetProjectResource> AddWebProject(string name, bool excludeLaunchProfile) =>

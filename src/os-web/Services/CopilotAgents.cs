@@ -166,14 +166,23 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
             : throw new AiProviderNotConfiguredException("Copilot");
 
     /// <summary>The runtime process environment: only what it needs to run, never an ambient GitHub credential.</summary>
-    internal static Dictionary<string, string> RuntimeEnvironment(IDictionary environment)
+    internal static Dictionary<string, string> RuntimeEnvironment(IDictionary environment) =>
+        RuntimeEnvironment(environment, OperatingSystem.IsWindows());
+
+    /// <remarks>
+    /// Windows variable names are case-insensitive and processes may see them in any case (for example
+    /// <c>SYSTEMROOT</c>); without <c>SystemRoot</c> the runtime can't resolve DNS, so names match ignoring case there.
+    /// </remarks>
+    internal static Dictionary<string, string> RuntimeEnvironment(IDictionary environment, bool ignoreCase)
     {
+        var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var allowed = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var name in RuntimeEnvironmentAllowlist)
+        foreach (DictionaryEntry entry in environment)
         {
-            if (environment[name] is string value)
+            if (entry is { Key: string name, Value: string value }
+                && RuntimeEnvironmentAllowlist.FirstOrDefault(allowedName => allowedName.Equals(name, comparison)) is { } canonical)
             {
-                allowed[name] = value;
+                allowed[canonical] = value;
             }
         }
 
@@ -204,7 +213,12 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
                     // Only the configured token; the runtime never uses a stored sign-in or ambient GitHub credential.
                     GitHub = new ClientGitHubOptions { Token = token, UseLoggedInUser = false }
                 });
-                _client = await StartOrDisposeAsync(client, static (c, ct) => c.StartAsync(ct), cancellationToken);
+                _client = await StartOrDisposeAsync(client, static async (c, ct) =>
+                {
+                    await c.StartAsync(ct);
+                    // Check the token once, so a rejected token fails as an entitlement problem rather than being retried.
+                    RequireAuthenticated(await c.GetAuthStatusAsync(ct));
+                }, cancellationToken);
             }
 
             return _client;
@@ -215,9 +229,19 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         }
     }
 
+    /// <summary>Fails with <see cref="CopilotFailure.Entitlement"/> when the runtime didn't accept the configured token.</summary>
+    internal static void RequireAuthenticated(GetAuthStatusResponse? status)
+    {
+        if (status is not { IsAuthenticated: true })
+        {
+            throw new CopilotServiceException(CopilotFailure.Entitlement);
+        }
+    }
+
     /// <summary>
     /// Starts <paramref name="resource"/> and disposes it if starting fails for any reason, including
-    /// cancellation. Cancellation is rethrown unchanged; other failures become <see cref="CopilotFailure.Unavailable"/>.
+    /// cancellation. Cancellation and <see cref="CopilotServiceException"/> are rethrown unchanged; other failures become
+    /// <see cref="CopilotFailure.Unavailable"/>.
     /// </summary>
     internal static async Task<T> StartOrDisposeAsync<T>(T resource, Func<T, CancellationToken, Task> start,
         CancellationToken cancellationToken) where T : IAsyncDisposable
@@ -227,7 +251,7 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
             await start(resource, cancellationToken);
             return resource;
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException or CopilotServiceException)
         {
             await resource.DisposeAsync();
             throw;
