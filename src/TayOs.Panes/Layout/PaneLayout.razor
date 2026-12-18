@@ -1,0 +1,34 @@
+<section class="@CssClass" aria-label="@Label" @attributes="AdditionalAttributes">
+    @if (CommandBar is not null)
+    {
+        <div class="pane-layout__bar">@CommandBar</div>
+    }
+    @if (Rail is not null)
+    {
+        <div class="pane-layout__rail">@Rail</div>
+    }
+    <div class="pane-layout__main">@ChildContent</div>
+    @if (Detail is not null)
+    {
+        <div class="pane-layout__detail">@Detail</div>
+    }
+</section>
+
+@code {
+    /// <summary>Accessible name of the pane region.</summary>
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public RenderFragment? CommandBar { get; set; }
+
+    [Parameter] public RenderFragment? Rail { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter] public RenderFragment? Detail { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string CssClass => "pane-layout"
+        + (Rail is null ? "" : " pane-layout--rail")
+        + (Detail is null ? "" : " pane-layout--detail");
+}

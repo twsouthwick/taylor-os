@@ -1,0 +1,16 @@
+<div class="pane-rail-section">
+    @if (Title is not null)
+    {
+        <h3 class="pane-rail-section__title">@Title</h3>
+    }
+    <ul class="pane-rail-section__items">
+        @ChildContent
+    </ul>
+</div>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+
+    /// <summary><see cref="PaneRailItem"/>s.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

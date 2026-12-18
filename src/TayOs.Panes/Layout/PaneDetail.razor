@@ -1,0 +1,38 @@
+<article class="pane-detail" aria-label="@(Title ?? EmptyText)">
+    @if (Title is null)
+    {
+        <p class="pane-detail__empty" data-state="no-selection">@EmptyText</p>
+    }
+    else
+    {
+        <header class="pane-detail__header">
+            <h3>@Title</h3>
+            @if (Meta is not null)
+            {
+                <div class="pane-detail__meta">@Meta</div>
+            }
+        </header>
+        @if (Actions is not null)
+        {
+            <div class="pane-detail__actions" role="toolbar" aria-label="@ActionsLabel">@Actions</div>
+        }
+        <div class="pane-detail__body">@ChildContent</div>
+    }
+</article>
+
+@code {
+    /// <summary>Title of the selected item; <see langword="null"/> shows <see cref="EmptyText"/>.</summary>
+    [Parameter] public string? Title { get; set; }
+
+    [Parameter] public RenderFragment? Meta { get; set; }
+
+    /// <summary>Commands for the selected item.</summary>
+    [Parameter] public RenderFragment? Actions { get; set; }
+
+    /// <summary>Name of the actions toolbar, such as "Job actions".</summary>
+    [Parameter] public string ActionsLabel { get; set; } = "Actions";
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter] public string EmptyText { get; set; } = "Select an item to see its details.";
+}
