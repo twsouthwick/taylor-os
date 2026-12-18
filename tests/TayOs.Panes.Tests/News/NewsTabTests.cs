@@ -9,7 +9,7 @@ using TayOs.Services;
 using TayOs.Services.News;
 using Xunit;
 
-namespace TayOs.Panes.News.Tests;
+namespace TayOs.Panes.Tests.News;
 
 [Trait("Category", "Unit")]
 public sealed class NewsTabTests

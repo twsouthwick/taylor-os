@@ -59,7 +59,7 @@ dotnet test taylor-os.slnx --filter 'Category!=Integration'
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~PaneViewRegistrationTests'
 dotnet test tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj
 dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
-dotnet test tests/TayOs.Panes.News.Tests/TayOs.Panes.News.Tests.csproj
+dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.News'
 ```
 
 ## Aspire end-to-end set
