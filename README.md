@@ -29,9 +29,9 @@ alone. Review the exact changes and apply within 15 minutes. An apply is a separ
 stops further requests, and Jobs distinguishes applied, failed, unconfirmed, and untouched changes.
 Always create a fresh preview after a partial or unconfirmed result.
 
-Use **Theme** in the header to choose **System** (follows your device), **Paper** (light blue and
-white), **Midnight** (dark navy), or **Sage** (warm white and soft green). Taylor OS remembers the
-choice in your browser.
+Taylor OS starts with **Sage** (warm white and soft green). Use the header's theme picker to
+choose **System** (follows your device), **Paper** (light blue and white), or **Midnight** (dark navy).
+Taylor OS remembers the choice in your browser.
 
 ## What you need
 

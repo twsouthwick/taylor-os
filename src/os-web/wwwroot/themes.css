@@ -14,10 +14,11 @@
     --warning: light-dark(#83551d, #f3c07d);
     --danger: light-dark(#a2253a, #ff9aab);
     --shadow: light-dark(#1d32660a, #0003);
-    --radius: 0.875rem;
+    --radius: 0.625rem;
     --radius-small: 0.5rem;
     --workspace-width: 88rem;
     --gutter: clamp(0.875rem, 3vw, 2rem);
+    --panel-padding: clamp(0.875rem, 2.5vw, 1.5rem);
 }
 
 :root[data-theme="paper"] {
@@ -28,6 +29,7 @@
     color-scheme: dark;
 }
 
+:root:not([data-theme]),
 :root[data-theme="sage"] {
     color-scheme: light;
     --canvas: #edf2e8;

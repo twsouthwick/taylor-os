@@ -1,3 +1,24 @@
+.today-layout,
+.today-sidebar {
+    display: flex;
+    gap: 1rem;
+}
+
+.today-layout {
+    flex-wrap: wrap;
+    align-items: flex-start;
+}
+
+.today-agenda {
+    flex: 2 1 27rem;
+}
+
+.today-sidebar {
+    flex: 1 1 20rem;
+    flex-direction: column;
+    min-width: 0;
+}
+
 .calendar-inclusion {
     display: block;
 }
