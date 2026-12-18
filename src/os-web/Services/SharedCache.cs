@@ -102,6 +102,17 @@ public interface ISharedCache
     ValueTask<T> GetOrCreateAsync<T>(CacheFeature feature, CacheScope scope, string identifier,
         Func<CancellationToken, ValueTask<T>> factory, TimeSpan? timeToLive = null, CancellationToken ct = default);
 
+    /// <summary>
+    /// Returns the cached value without fetching it, or null on a miss. An unreadable or tampered entry, or an
+    /// unavailable cache, is a miss.
+    /// </summary>
+    ValueTask<T?> TryGetAsync<T>(CacheFeature feature, CacheScope scope, string identifier, CancellationToken ct = default)
+        where T : class;
+
+    /// <summary>Replaces the cached value, for a source that pushes fresh content (for example a background refresh).</summary>
+    ValueTask SetAsync<T>(CacheFeature feature, CacheScope scope, string identifier, T value,
+        TimeSpan? timeToLive = null, CancellationToken ct = default);
+
     ValueTask RemoveAsync(CacheFeature feature, CacheScope scope, string identifier, CancellationToken ct = default);
 }
 
@@ -113,16 +124,7 @@ internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProv
         ArgumentNullException.ThrowIfNull(factory);
         var key = SharedCacheKeys.Build(feature, scope, identifier);
         var policy = SharedCacheFeatures.Get(feature);
-        var ttl = timeToLive ?? policy.MaxTimeToLive;
-        if (ttl <= TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(timeToLive), "Cache entries require a positive time to live.");
-        }
-        var options = new HybridCacheEntryOptions
-        {
-            Expiration = ttl < policy.MaxTimeToLive ? ttl : policy.MaxTimeToLive,
-            LocalCacheExpiration = ttl < policy.MaxTimeToLive ? ttl : policy.MaxTimeToLive,
-        };
+        var options = EntryOptions(policy, timeToLive);
         var protector = SharedCacheKeys.CreateProtector(protection, feature, scope);
 
         for (var attempt = 0; attempt < 2; attempt++)
@@ -149,8 +151,56 @@ internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProv
         return await factory(ct);
     }
 
+    public async ValueTask<T?> TryGetAsync<T>(CacheFeature feature, CacheScope scope, string identifier, CancellationToken ct = default)
+        where T : class
+    {
+        var key = SharedCacheKeys.Build(feature, scope, identifier);
+        var policy = SharedCacheFeatures.Get(feature);
+        var payload = await cache.GetOrCreateAsync(key, static _ => ValueTask.FromResult<byte[]>(null!), ReadOnly, cancellationToken: ct);
+        if (payload is null)
+        {
+            return null;
+        }
+        if (TryRead(payload, SharedCacheKeys.CreateProtector(protection, feature, scope), out T value))
+        {
+            return value;
+        }
+        LogUnreadableEntry(logger, policy.Name);
+        await RemoveQuietlyAsync(key, policy.Name, ct);
+        return null;
+    }
+
+    public async ValueTask SetAsync<T>(CacheFeature feature, CacheScope scope, string identifier, T value,
+        TimeSpan? timeToLive = null, CancellationToken ct = default)
+    {
+        var key = SharedCacheKeys.Build(feature, scope, identifier);
+        var policy = SharedCacheFeatures.Get(feature);
+        var options = EntryOptions(policy, timeToLive);
+        var json = JsonSerializer.SerializeToUtf8Bytes(value);
+        var protector = SharedCacheKeys.CreateProtector(protection, feature, scope);
+        await cache.SetAsync(key, protector is null ? json : protector.Protect(json), options, cancellationToken: ct);
+    }
+
     public async ValueTask RemoveAsync(CacheFeature feature, CacheScope scope, string identifier, CancellationToken ct = default) =>
         await RemoveQuietlyAsync(SharedCacheKeys.Build(feature, scope, identifier), SharedCacheFeatures.Get(feature).Name, ct);
+
+    // Reads L1 then L2 without calling a factory or storing the miss.
+    private static readonly HybridCacheEntryOptions ReadOnly = new()
+    {
+        Flags = HybridCacheEntryFlags.DisableUnderlyingData | HybridCacheEntryFlags.DisableLocalCacheWrite
+            | HybridCacheEntryFlags.DisableDistributedCacheWrite,
+    };
+
+    private static HybridCacheEntryOptions EntryOptions(CacheFeaturePolicy policy, TimeSpan? timeToLive)
+    {
+        var ttl = timeToLive ?? policy.MaxTimeToLive;
+        if (ttl <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeToLive), "Cache entries require a positive time to live.");
+        }
+        var capped = ttl < policy.MaxTimeToLive ? ttl : policy.MaxTimeToLive;
+        return new HybridCacheEntryOptions { Expiration = capped, LocalCacheExpiration = capped };
+    }
 
     private async ValueTask RemoveQuietlyAsync(string key, string feature, CancellationToken ct)
     {

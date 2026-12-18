@@ -243,6 +243,33 @@ public sealed class SharedCacheTests
         Assert.Empty(cache.Distributed.Entries);
     }
 
+    [Fact]
+    public async Task TryGetReadsPushedValuesWithoutStoringMisses()
+    {
+        using var cache = new CacheHarness();
+        var scope = CacheScope.Connection(Alice, "conn1", 0);
+
+        Assert.Null(await cache.Shared().TryGetAsync<string>(CacheFeature.Agenda, scope, "week"));
+        Assert.Empty(cache.Distributed.Entries);
+
+        await cache.Shared().SetAsync(CacheFeature.Agenda, scope, "week", "private agenda", TimeSpan.FromDays(1));
+        var entry = Assert.Single(cache.Distributed.Entries.Values);
+        Assert.DoesNotContain("private", Encoding.UTF8.GetString(entry.Value));
+        Assert.InRange((entry.Options.AbsoluteExpirationRelativeToNow ?? entry.Options.AbsoluteExpiration - DateTimeOffset.UtcNow)!.Value,
+            TimeSpan.FromSeconds(1), TimeSpan.FromHours(1));
+
+        // A new process reads it from the distributed layer; other owners and generations miss.
+        Assert.Equal("private agenda", await cache.Shared().TryGetAsync<string>(CacheFeature.Agenda, scope, "week"));
+        Assert.Null(await cache.Shared().TryGetAsync<string>(CacheFeature.Agenda, CacheScope.Connection(Bob, "conn1", 0), "week"));
+        Assert.Null(await cache.Shared().TryGetAsync<string>(CacheFeature.Agenda, CacheScope.Connection(Alice, "conn1", 1), "week"));
+
+        var ciphertext = entry.Value.ToArray();
+        ciphertext[^1] ^= 0xFF;
+        await cache.Hybrid().SetAsync(SharedCacheKeys.Build(CacheFeature.Agenda, scope, "week"), ciphertext);
+        Assert.Null(await cache.Shared().TryGetAsync<string>(CacheFeature.Agenda, scope, "week"));
+        Assert.Contains(cache.Logs, l => l.Contains("treated as a miss"));
+    }
+
     private static ValueTask<T> Unexpected<T>(CancellationToken ct) => throw new InvalidOperationException("The cached value should have been used.");
 
     /// <summary>

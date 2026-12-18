@@ -27,6 +27,7 @@ internal interface IConnectedAccountStore
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct);
     Task<string?> RemoveAsync(Guid ownerId, string id, CancellationToken ct);
     Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct);
+    Task<CacheScope?> GetCacheScopeAsync(Guid ownerId, string connectionId, CancellationToken ct);
     Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct);
     Task<MailboxGrant?> SaveRefreshedTokensAsync(Guid ownerId, MailboxGrant grant, DelegatedTokens tokens, CancellationToken ct);
 }

@@ -36,6 +36,10 @@
             <fieldset @key="account.Id">
                 <legend>@account.Name</legend>
                 <p>@(account.SyncedAt is { } synced ? $"Last successful refresh: {Format(synced, "g")}" : "Not yet synced.")</p>
+                @if (MissingAgendaStatus(account) is { } missing)
+                {
+                    <p role="status">@missing</p>
+                }
                 @if (job is not null)
                 {
                     <p>@job.StatusLabel: @job.Message</p>
@@ -55,6 +59,11 @@
         @if (_accounts.Length > 0 && _zone is null)
         {
             <p>Waiting for your device's time zone.</p>
+        }
+        else if (_zone is not null && _accounts.Length > 0 && _accounts.All(account => account.Snapshot is null))
+        {
+            <h3>Seven-day agenda</h3>
+            <p>@(_accounts.Select(MissingAgendaStatus).FirstOrDefault(status => status is not null) ?? "Refresh calendars to see your agenda.")</p>
         }
         else if (_zone is not null && _accounts.Length > 0)
         {
@@ -196,6 +205,7 @@
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly HashSet<string> _autoRefreshed = [];
     private CalendarAccount[]? _accounts;
     private PaneInboxToday? _inbox;
     private TimeZoneInfo? _zone;
@@ -251,6 +261,7 @@
             {
                 _accounts = accounts;
                 _calendarError = null;
+                await QueueDueRefreshesAsync(owner, accounts);
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -293,6 +304,51 @@
 
     private CalendarAgenda CreateAgenda() =>
         CalendarAgenda.Create(_accounts!.Select(account => account.Included), Clock.GetUtcNow(), _zone!);
+
+    // The agenda lives only in the shared cache. After a miss (expired, evicted or Redis restarted) or once it is
+    // due, queue one background refresh per account while this pane is open; never for accounts that were never
+    // synced or that need to be reconnected.
+    private async Task QueueDueRefreshesAsync(Guid owner, CalendarAccount[] accounts)
+    {
+        var queued = false;
+        foreach (var account in accounts)
+        {
+            var missing = account.Snapshot is null && account.SyncedAt is not null;
+            if (!(missing || account.RefreshDue)
+                || LatestSync(JobKind.SyncCalendar, account.Id) is { IsTerminal: false } or { Status: WorkItemStatus.Reconnect }
+                || !_autoRefreshed.Add(account.Id))
+            {
+                continue;
+            }
+            try
+            {
+                await Orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
+                    $"Refresh Outlook calendars: {account.Name}", Kind: JobKind.SyncCalendar, ConnectionAlias: account.Id), _lifetime.Token);
+                queued = true;
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
+            {
+                Logger.LogWarning(ex, "Could not queue a background calendar refresh.");
+            }
+        }
+        if (queued)
+        {
+            await Context.JobsChanged.InvokeAsync();
+        }
+    }
+
+    private string? MissingAgendaStatus(CalendarAccount account) =>
+        account.Snapshot is not null || account.SyncedAt is null ? null
+            : LatestSync(JobKind.SyncCalendar, account.Id) switch
+            {
+                { Status: WorkItemStatus.Reconnect } => "Reconnect Outlook in Accounts to see this agenda.",
+                { IsTerminal: true, Status: not WorkItemStatus.Completed } => "The agenda couldn't be refreshed. Refresh calendars to try again.",
+                _ => "Refreshing…",
+            };
 
     private string Format(DateTimeOffset instant, string format) =>
         _zone is null ? $"{instant.UtcDateTime.ToString(format)} UTC" : TimeZoneInfo.ConvertTime(instant, _zone).ToString(format);

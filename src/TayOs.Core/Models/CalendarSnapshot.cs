@@ -15,6 +15,9 @@ public sealed record CalendarSnapshot(DateTimeOffset From, DateTimeOffset Until,
 public sealed record CalendarAccount(string Id, string Name, CalendarSnapshot? Snapshot,
     HashSet<string> Excluded, DateTimeOffset? SyncedAt)
 {
+    /// <summary>The cached agenda is older than the refresh interval, so a background refresh should be queued.</summary>
+    public bool RefreshDue { get; init; }
+
     public CalendarSnapshot? Included => Snapshot is null ? null : Snapshot with
     {
         Calendars = Snapshot.Calendars.Where(c => !Excluded.Contains(c.Id)).ToArray()

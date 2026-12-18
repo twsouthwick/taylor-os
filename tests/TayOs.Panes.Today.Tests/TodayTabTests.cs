@@ -111,6 +111,51 @@ public sealed class TodayTabTests
     }
 
     [Fact]
+    public async Task AnAgendaMissAfterARefreshShowsRefreshingAndQueuesOneRefresh()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var calendars = new FakeCalendars([new("outlook-1", "Alice Outlook", null, [], Now.AddHours(-2))]);
+        await using var context = CreateContext(calendars, orchestrator: orchestrator);
+
+        var tab = Render(context);
+        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
+
+        Assert.Contains("Refreshing…", tab.Markup);
+        Assert.DoesNotContain("No saved events.", tab.Markup);
+        var queued = Assert.Single(orchestrator.Requests);
+        Assert.Equal((OwnerId, JobKind.SyncCalendar, "outlook-1"), (queued.OwnerId, queued.Request.Kind, queued.Request.ConnectionAlias));
+    }
+
+    [Fact]
+    public async Task AnAgendaMissThatNeedsReconnectAsksToReconnectWithoutQueueing()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var calendars = new FakeCalendars([new("outlook-1", "Alice Outlook", null, [], Now.AddHours(-2))]);
+        await using var context = CreateContext(calendars, orchestrator: orchestrator);
+
+        var tab = Render(context, new PaneViewContext(
+            [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Reconnect)], null, default, default));
+
+        Assert.Contains("Reconnect Outlook in Accounts", tab.Markup);
+        Assert.DoesNotContain("Refreshing…", tab.Markup);
+        Assert.Empty(orchestrator.Requests);
+    }
+
+    [Fact]
+    public async Task ADueAgendaStaysVisibleWhileOneBackgroundRefreshIsQueued()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var account = Account(("work", "Work", [Event("Standup", 10, 11)]))[0] with { RefreshDue = true };
+        var never = new CalendarAccount("outlook-2", "Never synced", null, [], null);
+        await using var context = CreateContext(new FakeCalendars([account, never]), orchestrator: orchestrator);
+
+        var tab = Render(context);
+
+        Assert.Contains("Standup", tab.Markup);
+        Assert.Equal("outlook-1", Assert.Single(orchestrator.Requests).Request.ConnectionAlias);
+    }
+
+    [Fact]
     public async Task TransientFailuresAreReportedAsUnavailable()
     {
         await using var context = CreateContext(new FakeCalendars(null, new TimeoutException()),

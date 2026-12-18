@@ -7,10 +7,16 @@ namespace TayOs.Services;
 
 internal enum CalendarWriteResult { Saved, LeaseLost, ConnectionChanged, GrantChanged }
 
+/// <summary>
+/// The durable part of an Outlook calendar connection: its inclusion settings, last successful refresh and
+/// shared-cache generation. Calendar events are never stored here; they live only in the shared cache.
+/// </summary>
+internal sealed record CalendarSettings(string Id, string Name, HashSet<string> Excluded, DateTimeOffset? SyncedAt,
+    long CacheGeneration);
+
 internal interface ICalendarSyncStore
 {
-    Task<CalendarWriteResult> SaveSnapshotAsync(JobLease lease, MailboxGrant original,
-        CalendarSnapshot snapshot, CancellationToken ct);
+    Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, MailboxGrant original, CancellationToken ct);
     Task<CalendarWriteResult> SaveRefreshedGrantAsync(JobLease lease, MailboxGrant original,
         DelegatedTokens tokens, CancellationToken ct);
 }
@@ -18,23 +24,38 @@ internal interface ICalendarSyncStore
 internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection, TimeProvider clock)
     : ICalendarSyncStore
 {
-    public async Task<CalendarAccount[]> ReadAsync(Guid ownerId, CancellationToken ct)
+    private const int MaxCalendarIdLength = 1024;
+
+    public async Task<CalendarSettings[]> ReadAsync(Guid ownerId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         var accounts = await Outlook(db).AsNoTracking().OrderBy(a => a.Mailbox.DisplayName).ThenBy(a => a.ConnectionId)
-            .Select(a => new { a.ConnectionId, a.Mailbox.DisplayName, a.CalendarSnapshot, a.ExcludedCalendarIds, a.CalendarSyncedAt })
+            .Select(a => new
+            {
+                a.ConnectionId, a.Mailbox.DisplayName, a.ExcludedCalendarIds, a.CalendarSyncedAt,
+                Generation = db.ConnectionCacheGenerations.Where(g => g.ConnectionId == a.ConnectionId)
+                    .Select(g => (long?)g.Generation).FirstOrDefault()
+            })
             .ToArrayAsync(ct);
-        return accounts.Select(a => new CalendarAccount(a.ConnectionId, a.DisplayName!,
-            ParseSnapshot(a.CalendarSnapshot), ParseExcluded(a.ExcludedCalendarIds), a.CalendarSyncedAt)).ToArray();
+        return accounts.Select(a => new CalendarSettings(a.ConnectionId, a.DisplayName!,
+            ParseExcluded(a.ExcludedCalendarIds), a.CalendarSyncedAt, a.Generation ?? 0)).ToArray();
     }
 
+    /// <summary>
+    /// Includes or excludes one calendar for the owner's connection. The caller checks that the calendar exists;
+    /// returns false when the connection does not.
+    /// </summary>
     public async Task<bool> SetIncludedAsync(Guid ownerId, string alias, string calendarId, bool included, CancellationToken ct)
     {
+        if (string.IsNullOrEmpty(calendarId) || calendarId.Length > MaxCalendarIdLength)
+        {
+            return false;
+        }
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
         var account = await Outlook(db).SingleOrDefaultAsync(a => a.ConnectionId == alias, ct);
-        if (account is null || ParseSnapshot(account.CalendarSnapshot)?.Calendars.Any(c => c.Id == calendarId) != true)
+        if (account is null)
         {
             return false;
         }
@@ -48,11 +69,9 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataP
         return true;
     }
 
-    public Task<CalendarWriteResult> SaveSnapshotAsync(JobLease lease, MailboxGrant original,
-        CalendarSnapshot snapshot, CancellationToken ct) =>
+    public Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, MailboxGrant original, CancellationToken ct) =>
         SaveAsync(lease, original, current =>
         {
-            current.CalendarSnapshot = JsonSerializer.Serialize(snapshot);
             current.CalendarSyncedAt = clock.GetUtcNow();
             return CalendarWriteResult.Saved;
         }, ct);
@@ -96,10 +115,6 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataP
 
     private static IQueryable<ConnectedAccount> Outlook(TayOsDbContext db) =>
         db.ConnectedAccounts.Where(a => a.Provider == ConnectedAccountProviders.Graph);
-
-    private static CalendarSnapshot? ParseSnapshot(string? json) =>
-        json is null ? null : JsonSerializer.Deserialize<CalendarSnapshot>(json)
-            ?? throw new JsonException("The stored calendar snapshot is invalid.");
 
     private static HashSet<string> ParseExcluded(string? json) => json is null ? [] :
         JsonSerializer.Deserialize<HashSet<string>>(json) ?? throw new JsonException("The stored calendar selection is invalid.");

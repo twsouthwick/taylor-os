@@ -4,13 +4,14 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnectedAccountStore accounts,
-    IOutlookCalendarProvider provider, TimeProvider clock, ILogger<SyncCalendarJobHandler> logger)
+    IOutlookCalendarProvider provider, CalendarAgendaCache agenda, TimeProvider clock, ILogger<SyncCalendarJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
     public static void Register(IServiceCollection services)
     {
         services.AddSingleton<CalendarStore>();
         services.AddSingleton<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
+        services.AddSingleton<CalendarAgendaCache>();
         services.AddHttpClient<IOutlookCalendarProvider, GraphCalendarProvider>(client => client.Timeout = TimeSpan.FromSeconds(30))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
@@ -20,6 +21,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
+        string? connected = null;
         try
         {
             var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
@@ -28,7 +30,11 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             {
                 throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
             }
+            connected = alias;
             var mailbox = new EmailMailbox(execution.OwnerId, account.ProviderAccountId);
+            // Read the generation before Outlook: a later reconnect or disconnect bumps it, so this write can't
+            // become readable under the new connection state.
+            var scope = await accounts.GetCacheScopeAsync(execution.OwnerId, alias, ct) ?? throw ConnectionChanged();
             var grant = account.Tokens;
             var grantWasRefreshed = grant.ExpiresAtUtc <= clock.GetUtcNow().AddMinutes(1);
             if (grantWasRefreshed)
@@ -51,8 +57,8 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
                 calendars = await provider.ReadCalendarsAsync(mailbox, grant, from, until, ct);
             }
 
-            var snapshot = new CalendarSnapshot(from, until, calendars);
-            EnsureSaved(await store.SaveSnapshotAsync(execution.Lease, account, snapshot, ct), ct);
+            EnsureSaved(await store.MarkSyncedAsync(execution.Lease, account, ct), ct);
+            await agenda.SaveAsync(scope, new CalendarSnapshot(from, until, calendars), ct);
             return new(new([], [], 1, 0), "Outlook calendars refreshed.");
 
             async Task<DelegatedTokens> RefreshGrantAsync()
@@ -64,17 +70,22 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         }
         catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired)
         {
+            // Outlook rejected the grant (or it was revoked); the agenda cached with it must not be served again.
+            if (connected is not null)
+            {
+                await accounts.BumpCacheGenerationAsync(execution.OwnerId, connected, CancellationToken.None);
+            }
             throw new JobReconnectException("Reconnect Outlook before refreshing calendars.", "calendar_reconnect");
         }
         catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.Throttled)
         {
-            throw new TransientJobException("Outlook is throttling calendar refresh. Saved events were kept.", "calendar_throttled");
+            throw new TransientJobException("Outlook is throttling calendar refresh. The cached agenda was kept.", "calendar_throttled");
         }
         catch (Exception ex) when (ex is EmailProviderException or HttpRequestException or JsonException
             || ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning("Outlook calendar refresh failed ({FailureType}).", ex.GetType().Name);
-            throw new TransientJobException("Outlook calendars could not be refreshed. Saved events were kept.", "calendar_unavailable");
+            throw new TransientJobException("Outlook calendars could not be refreshed. The cached agenda was kept.", "calendar_unavailable");
         }
     }
 

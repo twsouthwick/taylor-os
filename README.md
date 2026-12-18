@@ -13,7 +13,9 @@ To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
 
 Open **Today** for the next seven days in your device's time zone, mail that needs your attention,
 and active jobs. Refresh Outlook calendars or Outlook and Gmail Inboxes through Jobs. Each account
-shows its last successful refresh, and a failed refresh keeps that snapshot. Calendar checkboxes
+shows its last successful refresh. While Today is open it refreshes calendars in the background every
+15 minutes; the agenda is held only in the cache for an hour, so a failed refresh keeps the last good
+agenda, and after that Today shows "Refreshing…" until a refresh succeeds. Calendar checkboxes
 apply per Outlook account and update the agenda immediately. Conflicts and weekday 9 AM–5 PM free
 time use timed events from included calendars. **Mark handled** removes a message from Needs you
 in Taylor OS only. Today doesn't book or change events or write to your mailbox.

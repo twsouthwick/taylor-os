@@ -183,8 +183,9 @@ The dashboard uses the server-mapped `taylor-os-owner-id` claim to enqueue and o
 It does not seed jobs at sign-in. Mailbox jobs reference an owner-scoped connection alias;
 deleting that connection removes its jobs. Payloads contain only server-created job input,
 not delegated tokens, service instances, or circuit state. `SyncInbox` reads connected Inboxes
-read-only (see [Inbox sync](#inbox-sync)). `SyncCalendar` reads Outlook calendar views and atomically
-replaces an account's last successful snapshot; Gmail does not have a calendar job. Calendar inclusion
+read-only (see [Inbox sync](#inbox-sync)). `SyncCalendar` reads Outlook calendar views, writes the
+calendar window to the [shared cache](#shared-cache) and records the refresh time; events are never
+stored in PostgreSQL. Gmail does not have a calendar job. Calendar inclusion
 preferences and Inbox handled markers are local, owner-scoped state. Cleanup preview and confirmed cleanup are synthetic;
 confirmation enqueues one dry run per completed preview and never writes to a provider. Classify
 and Summarize run Copilot job handlers (see [Copilot job handlers](#copilot-job-handlers)).
@@ -367,7 +368,7 @@ write Redis or raw string keys directly.
   `default(CacheScope)` is rejected. Identifiers (URLs, message IDs, addresses) are SHA-256 hashed;
   connection and credential IDs must be 1-64 ASCII letters, digits, `-` or `_`.
 - **Generations.** `connection_cache_generations` holds a durable counter for each owner's connection.
-  Reconnecting, a rejected or revoked grant (Inbox sync ending in Reconnect) and disconnecting all
+  Reconnecting, a rejected or revoked grant (Inbox or calendar sync ending in Reconnect) and disconnecting all
   increment it, so earlier entries become unreachable without scanning Redis; their TTLs remove them.
   The counter is kept apart from the connection, so a disconnect's bump survives the deletion. After a
   disconnect, `ConnectedAccountStore.GetCacheScopeAsync` returns null and nothing can be cached for
@@ -386,7 +387,22 @@ write Redis or raw string keys directly.
   never use the cache instead of PostgreSQL for jobs, sync cursors, classifications, embeddings,
   pending mailbox operations, tokens or Data Protection keys.
 
-The calendar agenda (#64) and full email bodies (#72) are the first planned uses; neither is wired yet.
+### Calendar agenda
+
+The Today agenda ([#163](https://github.com/twsouthwick/taylor-os/issues/163)) is the first use.
+`CalendarAgendaCache` stores each Outlook connection's calendar window (every calendar, a padded UTC
+range) under `CacheFeature.Agenda` in the connection scope. A successful `SyncCalendar` writes it with a
+TTL of four refresh intervals (`CalendarAgendaCache.RefreshInterval`, 15 minutes), so one failed refresh
+keeps the last good agenda. PostgreSQL keeps only calendar inclusion, the last successful refresh time
+and the cache generation. Today applies the included calendars and the device time zone when it reads
+the window, so inclusion changes take effect immediately; the read path never writes to Outlook.
+
+While Today is open it queues one background refresh per account once the window is older than the
+refresh interval. On a miss after an earlier refresh (expired, evicted, Redis restarted or unavailable)
+it shows "Refreshing…" and queues a refresh, or asks to reconnect Outlook when the last refresh ended
+in Reconnect. A calendar refresh that ends in Reconnect bumps the connection's generation.
+
+Full email bodies (#72) are not wired yet.
 Hosting guidance (ACL, memory and eviction) is in the [README](../../../README.md#cache-redis).
 
 ## Data Protection keys
