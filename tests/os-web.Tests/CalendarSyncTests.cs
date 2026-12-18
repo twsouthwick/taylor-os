@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.Today;
 using TayOs.Data;
 using TayOs.Models;
@@ -42,7 +43,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddHybridCache();
         services.AddSingleton<ISharedCache, SharedCache>();
         SyncCalendarJobHandler.Register(services);
-        services.AddPaneInputs();
+        services.AddCalendarPaneInputs();
         services.AddSingleton<IOutlookCalendarProvider>(fake);
         await using var provider = services.BuildServiceProvider();
         var orchestrator = new PostgresAgentOrchestrator(queue, provider.GetServices<JobHandlerRegistration>());
@@ -87,7 +88,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await using (var ui = new BunitContext())
         {
             ui.Services.AddSingleton(calendars);
-            ui.Services.AddPaneInputs();
+            ui.Services.AddSharedPaneInputs().AddCalendarPaneInputs().AddTodayPaneInputs();
             ui.Services.AddSingleton(new InboxStore(contexts, clock, cache));
             ui.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
             ui.Services.AddSingleton<TimeProvider>(clock);
