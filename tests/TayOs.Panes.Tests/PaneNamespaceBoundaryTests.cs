@@ -34,7 +34,6 @@ public sealed class PaneNamespaceBoundaryTests
     private static readonly Assembly[] PaneAssemblies =
     [
         typeof(IPaneView).Assembly,
-        typeof(AccountsPaneView).Assembly,
     ];
 
     [Fact]
@@ -60,6 +59,7 @@ public sealed class PaneNamespaceBoundaryTests
     }
 
     [Theory]
+    [InlineData("Accounts", typeof(AccountsPaneView), typeof(AccountsTab))]
     [InlineData("Mail", typeof(MailPaneView), typeof(MailTab))]
     [InlineData("Messages", typeof(MessagesPaneView), typeof(MessagesTab))]
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
