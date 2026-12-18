@@ -1,0 +1,184 @@
+using Microsoft.AspNetCore.Components.Web.Virtualization;
+using Microsoft.Extensions.Logging;
+using TayOs.Models;
+
+namespace TayOs.Components.Panes.Mail;
+
+/// <summary>The list filters, bound by the command bar and sent with every Inbox query.</summary>
+public sealed class MailInboxFilter
+{
+    public string Search { get; set; } = "";
+    public string Mailbox { get; set; } = "";
+    public string Sort { get; set; } = "newest";
+    public bool UnreadOnly { get; set; }
+
+    public PaneInboxQuery ToQuery(IReadOnlyDictionary<PaneInboxGroup, int> limits) => new(Mailbox, Search, UnreadOnly, Sort switch
+    {
+        "oldest" => PaneInboxSort.Oldest,
+        "sender" => PaneInboxSort.Sender,
+        "subject" => PaneInboxSort.Subject,
+        _ => PaneInboxSort.Newest
+    }, limits);
+}
+
+/// <summary>
+/// The saved Inbox as shown in the pane: the loaded folders, the open folder and selected message, and loading
+/// for the virtualized message list. Every action here changes only Taylor OS state.
+/// </summary>
+public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<PaneInboxMailbox>, Task> loadDependents)
+{
+    private readonly Dictionary<PaneInboxGroup, int> _limits = [];
+    // Each load takes the next generation; a load that finishes after a newer one started is discarded.
+    private int _generation;
+
+    public static IReadOnlyList<(PaneInboxGroup Group, string Title)> Folders { get; } =
+    [
+        (PaneInboxGroup.NeedsYou, "Needs you"),
+        (PaneInboxGroup.SuggestedCleanup, "Suggested cleanup"),
+        (PaneInboxGroup.LeftAlone, "Left alone")
+    ];
+
+    public MailInboxFilter Filter { get; } = new();
+    public PaneInboxOverview Overview { get; private set; } = PaneInboxOverview.Empty;
+    public bool Loaded { get; set; }
+    public bool Unavailable { get; private set; }
+    public bool LoadFailed { get; private set; }
+    public string? Message { get; set; }
+    public PaneInboxGroup Folder { get; private set; } = PaneInboxGroup.NeedsYou;
+    public (string Alias, string MessageId)? SelectedKey { get; private set; }
+
+    public bool HasMailboxes => Loaded && !Unavailable && Overview.Mailboxes.Count > 0;
+
+    public static string FolderTitle(PaneInboxGroup group) => Folders.First(folder => folder.Group == group).Title;
+
+    /// <summary>The selected message and the folder it's in now; marking it handled moves it to Left alone.</summary>
+    public (PaneInboxGroup Group, PaneInboxMessage Message)? Selected
+    {
+        get
+        {
+            foreach (var page in Overview.Groups)
+            {
+                foreach (var message in page.Messages)
+                {
+                    if (SelectedKey == (message.MailboxAlias, message.MessageId))
+                    {
+                        return (page.Group, message);
+                    }
+                }
+            }
+            return null;
+        }
+    }
+
+    public void OpenFolder(PaneInboxGroup group)
+    {
+        if (Folder != group)
+        {
+            SelectedKey = null;
+        }
+        Folder = group;
+    }
+
+    public void Select(PaneInboxMessage message) => SelectedKey = (message.MailboxAlias, message.MessageId);
+
+    public void ClearSelection() => SelectedKey = null;
+
+    public async Task LoadAsync(CancellationToken ct = default)
+    {
+        if (session.OwnerId is not Guid ownerId)
+        {
+            return;
+        }
+        var generation = ++_generation;
+        try
+        {
+            var overview = await session.Inbox.GetOverviewAsync(ownerId, Filter.ToQuery(new Dictionary<PaneInboxGroup, int>(_limits)), ct);
+            if (generation != _generation)
+            {
+                return;
+            }
+            Overview = overview;
+            if (LoadFailed)
+            {
+                Message = null;
+            }
+            Unavailable = false;
+            LoadFailed = false;
+            await loadDependents(overview.Mailboxes);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception) when (session.Failures.IsTransient(exception))
+        {
+            if (generation != _generation)
+            {
+                return;
+            }
+            // Keep showing what was last loaded.
+            session.Logger.LogWarning(exception, "Could not load saved Inbox data.");
+            Unavailable = Overview.Mailboxes.Count == 0;
+            Message = "Saved Inbox data could not be refreshed.";
+            LoadFailed = true;
+        }
+        Loaded = true;
+    }
+
+    /// <summary>Starts the folders over from their first page with the current filters.</summary>
+    public Task ApplyFiltersAsync()
+    {
+        _limits.Clear();
+        return LoadAsync();
+    }
+
+    /// <summary>
+    /// Serves the open folder's rows from the loaded page and, when the list scrolls past it, raises that folder's
+    /// limit by whole pages and reloads, so only what's been scrolled to is fetched and rendered.
+    /// </summary>
+    public async ValueTask<ItemsProviderResult<PaneInboxMessage>> ProvideMessagesAsync(ItemsProviderRequest request)
+    {
+        var group = Folder;
+        var page = Overview.Group(group);
+        var needed = Math.Min(request.StartIndex + request.Count, page.Total);
+        if (needed > page.Messages.Count && !LoadFailed)
+        {
+            var pageSize = Math.Max(1, session.Inbox.PageSize);
+            _limits[group] = (needed + pageSize - 1) / pageSize * pageSize;
+            await LoadAsync(request.CancellationToken);
+            page = Overview.Group(group);
+            session.NotifyChanged();
+        }
+        return new(page.Messages.Skip(request.StartIndex).Take(request.Count).ToArray(), page.Total);
+    }
+
+    public async Task QueueMailboxJobAsync(PaneInboxMailbox mailbox, JobKind kind)
+    {
+        if (!session.Busy.Add(mailbox.Alias))
+        {
+            return;
+        }
+        try
+        {
+            var ownerId = await session.RequireOwnerAsync();
+            var job = await session.Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+                $"{(kind == JobKind.SyncInbox ? "Sync" : "Classify")} {mailbox.DisplayName}", Kind: kind, ConnectionAlias: mailbox.Alias));
+            Message = $"{job.Title}: {job.StatusLabel}.";
+        }
+        catch (Exception exception) when (session.Failures.IsTransient(exception))
+        {
+            session.Logger.LogWarning(exception, "Database unavailable while queueing Inbox job {Kind}.", kind);
+            Message = "The job could not be confirmed. Check Workstreams before trying again.";
+        }
+        catch (InvalidOperationException exception)
+        {
+            session.Logger.LogWarning(exception, "Could not queue Inbox job {Kind}.", kind);
+            Message = "Could not start the job. Check the account in Accounts.";
+        }
+        finally
+        {
+            session.Busy.Remove(mailbox.Alias);
+            session.NotifyChanged();
+        }
+    }
+}

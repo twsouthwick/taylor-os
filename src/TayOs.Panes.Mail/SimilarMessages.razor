@@ -1,0 +1,28 @@
+@* Messages similar in meaning in the same mailbox; null while they load. Sender and subject are untrusted provider text. *@
+<div class="detail-card similar-messages" role="status" aria-label="Similar messages in this mailbox">
+    @if (Matches is null)
+    {
+        <span>Finding similar messages…</span>
+    }
+    else if (Matches.Count == 0)
+    {
+        <span>No similar messages in this mailbox yet. The semantic index updates after each sync.</span>
+    }
+    else
+    {
+        <strong>Similar messages in this mailbox</strong>
+        <ul>
+            @foreach (var match in Matches)
+            {
+                <li @key="match.MessageId">
+                    <span>@MailFormat.Subject(match.Subject)</span>
+                    <span>@MailFormat.Sender(match.Sender) · @match.ReceivedAtUtc.ToLocalTime().ToString("g") · @MailFormat.Similarity(match.Similarity)</span>
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<PaneSimilarMessage>? Matches { get; set; }
+}

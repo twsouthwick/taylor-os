@@ -108,6 +108,54 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task AnInboxLoadThatFinishesAfterANewerOneIsDiscarded()
+    {
+        var older = new TaskCompletionSource<PaneInboxOverview>();
+        var newer = new TaskCompletionSource<PaneInboxOverview>();
+        var pending = new Queue<TaskCompletionSource<PaneInboxOverview>>([older, newer]);
+        var inbox = new FakeInbox(PaneInboxOverview.Empty) { Pending = pending };
+        var session = new MailPaneSession(new FakeOrchestrator(), inbox, new FakeCleanup(), new FakeFailures(), new FixedTime(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, OwnerId, () => Task.FromResult(OwnerId));
+        var state = new MailInboxState(session, _ => Task.CompletedTask);
+
+        var olderLoad = state.LoadAsync();
+        state.Filter.Search = "lunch";
+        var newerLoad = state.ApplyFiltersAsync();
+        newer.SetResult(Overview((PaneInboxGroup.NeedsYou, [Message("b", "Lunch photos", "Read")])));
+        await newerLoad;
+        older.SetResult(Overview((PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")])));
+        await olderLoad;
+
+        Assert.Equal("Lunch photos", Assert.Single(state.Overview.Group(PaneInboxGroup.NeedsYou).Messages).Subject);
+
+        // A load whose request was cancelled, such as a list scroll that was superseded, leaves the state alone.
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var stale = new TaskCompletionSource<PaneInboxOverview>();
+        stale.SetCanceled(cancelled.Token);
+        pending.Enqueue(stale);
+        await state.LoadAsync(cancelled.Token);
+        Assert.Equal("Lunch photos", Assert.Single(state.Overview.Group(PaneInboxGroup.NeedsYou).Messages).Subject);
+        Assert.Null(state.Message);
+    }
+
+    [Fact]
+    public async Task MessageRowsTellScreenReadersWhetherTheyHaveBeenRead()
+    {
+        await using var context = new BunitContext();
+        var unread = context.Render<MessageListItem>(parameters => parameters
+            .Add(p => p.Message, Message("a", "Contract to sign", "Take action"))
+            .Add(p => p.Now, Now));
+        var read = context.Render<MessageListItem>(parameters => parameters
+            .Add(p => p.Message, Message("b", "Lunch photos", "Read") with { IsRead = true })
+            .Add(p => p.Now, Now));
+
+        Assert.Equal("Unread", unread.Find(".row-read-state.visually-hidden").TextContent);
+        Assert.Contains("unread", unread.Find(".message-row").ClassList);
+        Assert.Equal("Read", read.Find(".row-read-state").TextContent);
+    }
+
+    [Fact]
     public async Task ASelectedMessageIsSummarizedThroughTheOrchestratorAndItsResultShownInline()
     {
         var orchestrator = new FakeOrchestrator();
@@ -610,6 +658,7 @@ public sealed class MailTabTests
     {
         public int PageSize => 25;
         public Func<PaneInboxQuery, PaneInboxOverview>? Respond { get; init; }
+        public Queue<TaskCompletionSource<PaneInboxOverview>>? Pending { get; init; }
         public List<(Guid OwnerId, PaneInboxQuery Query)> Queries { get; } = [];
         public List<(Guid, string, string, bool)> Handled { get; } = [];
         public IReadOnlyList<PaneSimilarMessage>? Similar { get; init; }
@@ -626,6 +675,10 @@ public sealed class MailTabTests
         public Task<PaneInboxOverview> GetOverviewAsync(Guid ownerId, PaneInboxQuery query, CancellationToken ct)
         {
             Queries.Add((ownerId, query with { Limits = new Dictionary<PaneInboxGroup, int>(query.Limits) }));
+            if (Pending is { Count: > 0 })
+            {
+                return Pending.Dequeue().Task;
+            }
             return failure is null ? Task.FromResult(Respond?.Invoke(query) ?? overview) : Task.FromException<PaneInboxOverview>(failure);
         }
 

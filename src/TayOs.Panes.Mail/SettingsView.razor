@@ -1,0 +1,55 @@
+@* Settings: the mailbox Copilot tools use, plus the Copilot review and its mailbox-wide jobs. *@
+<section class="mail-content settings-view" aria-labelledby="settings-heading">
+    <div class="list-header">
+        <h3 id="settings-heading">Settings</h3>
+    </div>
+    <div class="detail-card settings-group mailbox-status">
+        <div class="list-header">
+            <strong>Mailbox for Copilot tools</strong>
+            <span class="pill">@Selection.SelectedAlias</span>
+        </div>
+        <p>@Selection.StatusMessage</p>
+        <div class="mailbox-actions">
+            <button @onclick='() => Selection.SelectAsync("workiq")' disabled="@(!Selection.CanSelect || Selection.SelectedAlias == "workiq")">Use WorkIQ</button>
+            <button @onclick='() => Selection.SelectAsync("personal")' disabled="@(!Selection.CanSelect || Selection.SelectedAlias == "personal")">Use personal</button>
+        </div>
+    </div>
+    <div class="detail-card settings-group copilot-review">
+        <div class="list-header">
+            <strong>Copilot and cleanup review</strong>
+            <span class="pill">@Recommendations.Count suggestions</span>
+        </div>
+        <ul class="detail-list">
+            @foreach (var recommendation in Recommendations)
+            {
+                <li>
+                    <div class="detail-card">
+                        <strong>@recommendation.Title</strong>
+                        <span>@recommendation.Source · @recommendation.Description</span>
+                    </div>
+                    <span>@(recommendation.Priority switch
+                    {
+                        1 => "Review",
+                        2 => "Reply",
+                        _ => "Verify"
+                    })</span>
+                </li>
+            }
+        </ul>
+        <span>Classify and Summarize run through Copilot and never change your mailbox. Cleanup for connected accounts is under Cleanup.</span>
+        <div class="mailbox-actions">
+            <button @onclick='() => Selection.QueueAsync(JobKind.ClassifyMessages, "Sync and classify mail")' disabled="@(Selection.Mailbox is null || Selection.Submitting)">Sync and classify</button>
+            <button @onclick='() => Selection.QueueAsync(JobKind.SummarizeMessages, "Summarize mail")' disabled="@(Selection.Mailbox is null || Selection.Submitting)">Summarize</button>
+        </div>
+        @if (Selection.JobMessage is not null)
+        {
+            <p role="status">@Selection.JobMessage</p>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public MailProviderSelection Selection { get; set; } = default!;
+
+    private IReadOnlyList<RecommendationItem> Recommendations => Selection.Recommendations;
+}
