@@ -30,6 +30,10 @@
         {
             <ReconnectNotices Connections="messages.Connections" />
             <DigestStatus Job="State.DigestJob(Context.WorkItems)" Notice="@State.DigestNotice" HasDigest="@(State.Digest is not null)" />
+            @if (State.ActionNotice is { } actionNotice)
+            {
+                <PaneState Kind="PaneStateKind.Notice" State="action-notice">@actionNotice</PaneState>
+            }
             @switch (_view)
             {
                 case MessagesView.Recent:
@@ -53,7 +57,7 @@
                     <PaneState State="action-items-none">This digest has no action items.</PaneState>
                     break;
                 case MessagesView.ActionItems:
-                    <ActionItemList Items="@MessagesPaneState.OrderedForDisplay(State.Digest!.ActionItems)" Notice="@State.ActionNotice"
+                    <ActionItemList Items="@MessagesPaneState.OrderedForDisplay(State.Digest!.ActionItems)"
                                     IsSaving="State.IsSaving" CanOpen="CanOpen" OnOpenThread="OpenThread" OnStateChanged="SetActionStateAsync" />
                     break;
                 case MessagesView.Digest:

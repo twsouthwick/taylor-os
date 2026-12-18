@@ -2,10 +2,6 @@
     <section class="action-items" aria-labelledby="action-items-heading">
         <h4 id="action-items-heading">Action items</h4>
         <p class="action-items-note">Done and Dismiss are saved in Taylor OS only. Nothing is sent, and your mailbox, calendar and tasks aren't changed.</p>
-        @if (Notice is not null)
-        {
-            <p role="status" data-state="action-notice">@Notice</p>
-        }
         @if (Shown.Count == 0)
         {
             <p data-state="action-items-empty">No open action items.</p>
@@ -37,8 +33,6 @@
 @code {
     /// <summary>All of the digest's action items, in display order.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<PaneActionItem> Items { get; set; } = [];
-
-    [Parameter] public string? Notice { get; set; }
 
     [Parameter] public Func<PaneActionItem, bool> IsSaving { get; set; } = _ => false;
 

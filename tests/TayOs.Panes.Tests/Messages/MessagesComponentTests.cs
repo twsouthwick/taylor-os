@@ -105,10 +105,8 @@ public sealed class MessagesComponentTests
         await using var ui = new BunitContext();
 
         var list = ui.Render<ActionItemList>(parameters => parameters
-            .Add(l => l.Items, [Approve, Approve with { Key = "b", Action = "Ignore", State = PaneActionItemState.Dismissed }])
-            .Add(l => l.Notice, "Saved."));
+            .Add(l => l.Items, [Approve, Approve with { Key = "b", Action = "Ignore", State = PaneActionItemState.Dismissed }]));
 
-        Assert.Equal("Saved.", list.Find("[data-state=action-notice]").TextContent);
         Assert.Equal(["Approve"], list.FindAll(".action-items > .action-item-list .action-text").Select(text => text.TextContent));
         Assert.Equal("1 dismissed item", list.Find(".dismissed-actions summary").TextContent);
         Assert.Equal("span", list.Find(".action-thread").LocalName);

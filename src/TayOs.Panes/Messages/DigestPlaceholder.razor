@@ -1,6 +1,6 @@
 @if (Failed)
 {
-    <PaneState State="digest-load-failed">The saved digest couldn't be loaded. Try again in a moment.</PaneState>
+    <PaneState Kind="PaneStateKind.Notice" State="digest-load-failed">The saved digest couldn't be loaded. Try again in a moment.</PaneState>
 }
 else if (Digest is { Topics.Count: 0 })
 {

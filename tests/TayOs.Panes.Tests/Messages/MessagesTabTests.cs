@@ -326,15 +326,17 @@ public sealed class MessagesTabTests
         Assert.Single(tab.FindAll(".digest-thread"));
     }
 
-    [Fact]
-    public async Task AFirstDigestReadFailureIsReported()
+    [Theory]
+    [InlineData("Digest")]
+    [InlineData("Action items")]
+    public async Task AFirstDigestReadFailureIsAnnounced(string view)
     {
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(null) { Failure = new TimeoutException() });
         var tab = Render(context);
 
-        await Navigate(tab, "Digest");
+        await Navigate(tab, view);
 
-        Assert.Equal("The saved digest couldn't be loaded. Try again in a moment.", Text(tab.Find("[data-state=digest-load-failed]")));
+        Assert.Equal("The saved digest couldn't be loaded. Try again in a moment.", Text(tab.Find("[data-state=digest-load-failed][role=status]")));
     }
 
     [Fact]
@@ -488,6 +490,38 @@ public sealed class MessagesTabTests
         Assert.Equal("3", tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Action items")).QuerySelector(".pane-rail-item__count")?.TextContent);
     }
 
+    [Theory]
+    [InlineData(false, "action-done", "That change couldn't be saved. Try again in a moment.")]
+    [InlineData(true, "action-dismiss", "That action item is no longer in your digest.")]
+    public async Task AFailedOrStaleMarkIsAnnouncedFromThreadDetail(bool stale, string action, string message)
+    {
+        var digest = new FakeDigest(DigestWithActions);
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = Render(context);
+        await tab.Find(".thread-row").ClickAsync(new());
+
+        if (stale)
+        {
+            digest.MarkResult = false;
+            digest.Result = SavedDigest;
+        }
+        else
+        {
+            digest.MarkFailure = new TimeoutException();
+        }
+        await tab.Find($".pane-detail button.{action}").ClickAsync(new());
+
+        Assert.Equal(message, Text(Assert.Single(tab.FindAll("[data-state=action-notice][role=status]"))));
+        if (stale)
+        {
+            Assert.Empty(tab.FindAll(".pane-detail .action-item"));
+        }
+        else
+        {
+            Assert.Equal("open", tab.Find(".pane-detail .action-item").GetAttribute("data-state"));
+        }
+    }
+
     [Fact]
     public async Task SavedMarksAreShownAndAFailedOrStaleMarkIsReported()
     {
@@ -509,13 +543,13 @@ public sealed class MessagesTabTests
 
         digest.MarkFailure = new TimeoutException();
         await tab.Find(".action-item button.action-done").ClickAsync(new());
-        Assert.Equal("That change couldn't be saved. Try again in a moment.", tab.Find("[data-state=action-notice]").TextContent);
+        Assert.Equal("That change couldn't be saved. Try again in a moment.", Text(Assert.Single(tab.FindAll("[data-state=action-notice][role=status]"))));
         Assert.Equal("open", tab.Find(".action-item").GetAttribute("data-state"));
 
         digest.MarkFailure = null;
         digest.MarkResult = false;
         await tab.Find(".action-item button.action-done").ClickAsync(new());
-        Assert.Equal("That action item is no longer in your digest.", tab.Find("[data-state=action-notice]").TextContent);
+        Assert.Equal("That action item is no longer in your digest.", Text(Assert.Single(tab.FindAll("[data-state=action-notice][role=status]"))));
         Assert.Equal(2, digest.RequestedOwners.Count);
     }
 
