@@ -4,13 +4,16 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnectedAccountStore accounts,
-    IOutlookCalendarProvider provider, CalendarAgendaCache agenda, TimeProvider clock, ILogger<SyncCalendarJobHandler> logger)
+    IOutlookCalendarProvider outlook, IGoogleCalendarProvider google, CalendarAgendaCache agenda, TimeProvider clock,
+    ILogger<SyncCalendarJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
     /// <summary>Calendar sync reads calendars. It is optional at connect: a grant without it still connects mail.</summary>
-    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) =>
-        services.AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, "Calendars.Read");
+    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
+        .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
+            ConnectedAccountScopeUse.Optional, "Calendars.Read")
+        .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Calendar,
+            ConnectedAccountScopeUse.Optional, GoogleCalendarProvider.ReadScope);
 
     public static void Register(IServiceCollection services)
     {
@@ -21,6 +24,9 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         services.AddHttpClient<IOutlookCalendarProvider, GraphCalendarProvider>(client => client.Timeout = TimeSpan.FromSeconds(30))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
+        services.AddHttpClient<IGoogleCalendarProvider, GoogleCalendarProvider>(client => client.Timeout = TimeSpan.FromSeconds(30))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
         services.AddScoped<SyncCalendarJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncCalendarJobHandler>(JobKind.SyncCalendar, replaySafe: true));
     }
@@ -28,19 +34,31 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
         string? connected = null;
+        var label = "Calendar";
+        var service = "the calendar provider";
+        var api = "the calendar provider";
         try
         {
             var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
-            execution.Log.LogInformation("Checking the Outlook connection and calendar permissions.");
+            execution.Log.LogInformation("Checking the calendar connection and permissions.");
             var account = await accounts.GetGrantAsync(execution.OwnerId, alias, ct);
-            if (account?.Provider != ConnectedAccountSettings.Graph
-                || !account.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar))
+            ICalendarReader? provider = account?.Provider switch
+            {
+                ConnectedAccountSettings.Graph => outlook,
+                ConnectedAccountSettings.Google => google,
+                _ => null
+            };
+            if (account is null || provider is null || !account.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar))
             {
                 throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
             }
+            label = Label(account.Provider);
+            (service, api) = account.Provider == ConnectedAccountSettings.Google
+                ? ("Google", "Google Calendar")
+                : ("Microsoft", "Microsoft Graph");
             connected = alias;
             var mailbox = new EmailMailbox(execution.OwnerId, account.ProviderAccountId);
-            // Read the generation before Outlook: a later reconnect or disconnect bumps it, so this write can't
+            // Read the generation before the provider: a later reconnect or disconnect bumps it, so this write can't
             // become readable under the new connection state.
             var scope = await accounts.GetCacheScopeAsync(execution.OwnerId, alias, ct) ?? throw ConnectionChanged();
             var grant = account.Tokens;
@@ -55,14 +73,14 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             var from = utcDay.AddDays(-2);
             var until = utcDay.AddDays(9);
             OutlookCalendar[] calendars;
-            execution.Log.LogInformation("Reading calendars and events from Microsoft Graph.");
+            execution.Log.LogInformation("Reading calendars and events from {Api}.", api);
             try
             {
                 calendars = await provider.ReadCalendarsAsync(mailbox, grant, from, until, ct);
             }
             catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired && !grantWasRefreshed)
             {
-                execution.Log.LogWarning("Microsoft Graph rejected calendar access. Refreshing the grant before trying again.");
+                execution.Log.LogWarning("{Api} rejected calendar access. Refreshing the grant before trying again.", api);
                 grant = await RefreshGrantAsync();
                 execution.Log.LogInformation("Trying the calendar request again.");
                 calendars = await provider.ReadCalendarsAsync(mailbox, grant, from, until, ct);
@@ -71,11 +89,11 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             execution.Log.LogInformation("Saving the refreshed agenda.");
             EnsureSaved(await store.MarkSyncedAsync(execution.Lease, account, ct), ct);
             await agenda.SaveAsync(scope, new CalendarSnapshot(from, until, calendars), ct);
-            return new(new([], [], 1, 0), "Outlook calendars refreshed.");
+            return new(new([], [], 1, 0), $"{label} calendars refreshed.");
 
             async Task<DelegatedTokens> RefreshGrantAsync()
             {
-                execution.Log.LogInformation("Renewing Outlook access.");
+                execution.Log.LogInformation("Renewing {Provider} access.", label);
                 var refreshed = await provider.RefreshGrantAsync(mailbox, grant, ct);
                 EnsureSaved(await store.SaveRefreshedGrantAsync(execution.Lease, account, refreshed, ct), ct);
                 return refreshed;
@@ -83,43 +101,45 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         }
         catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired)
         {
-            // Outlook rejected the grant (or it was revoked); the agenda cached with it must not be served again.
+            // The provider rejected the grant (or it was revoked); the agenda cached with it must not be served again.
             if (connected is not null)
             {
                 await accounts.BumpCacheGenerationAsync(execution.OwnerId, connected, CancellationToken.None);
             }
-            throw new JobReconnectException("Reconnect Outlook before refreshing calendars.", "calendar_reconnect");
+            throw new JobReconnectException("Reconnect this account in Accounts before refreshing its calendars.", "calendar_reconnect");
         }
         catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.Throttled)
         {
-            execution.Log.LogWarning("Microsoft throttled the request (HTTP 429).");
-            throw new TransientJobException("Outlook is throttling calendar refresh. The cached agenda was kept.", "calendar_throttled");
+            execution.Log.LogWarning("{Service} throttled the request (HTTP 429).", service);
+            throw new TransientJobException($"{label} is throttling calendar refresh. The cached agenda was kept.", "calendar_throttled");
         }
         catch (Exception ex) when (ex is EmailProviderException or HttpRequestException or JsonException
             || ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
-            logger.LogWarning("Outlook calendar refresh failed ({FailureType}).", ex.GetType().Name);
+            logger.LogWarning("Calendar refresh failed ({FailureType}).", ex.GetType().Name);
             switch (ex)
             {
                 case HttpRequestException { StatusCode: { } status }:
-                    execution.Log.LogWarning("Microsoft returned HTTP {StatusCode}.", (int)status);
+                    execution.Log.LogWarning("{Service} returned HTTP {StatusCode}.", service, (int)status);
                     break;
                 case HttpRequestException:
-                    execution.Log.LogWarning("The connection to Microsoft failed before an HTTP response arrived.");
+                    execution.Log.LogWarning("The connection to {Service} failed before an HTTP response arrived.", service);
                     break;
                 case JsonException:
-                    execution.Log.LogWarning("Microsoft returned calendar or authorization data Taylor OS could not read.");
+                    execution.Log.LogWarning("{Service} returned calendar or authorization data Taylor OS could not read.", service);
                     break;
                 case TaskCanceledException:
-                    execution.Log.LogWarning("The request to Microsoft timed out.");
+                    execution.Log.LogWarning("The request to {Service} timed out.", service);
                     break;
                 case EmailProviderException providerFailure:
-                    execution.Log.LogWarning("The Outlook provider failed ({Failure}).", providerFailure.Failure);
+                    execution.Log.LogWarning("The {Provider} provider failed ({Failure}).", label, providerFailure.Failure);
                     break;
             }
-            throw new TransientJobException("Outlook calendars could not be refreshed. The cached agenda was kept.", "calendar_unavailable");
+            throw new TransientJobException($"{label} calendars could not be refreshed. The cached agenda was kept.", "calendar_unavailable");
         }
     }
+
+    private static string Label(string provider) => provider == ConnectedAccountSettings.Google ? "Google" : "Outlook";
 
     private static void EnsureSaved(CalendarWriteResult result, CancellationToken ct)
     {
@@ -132,7 +152,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             case CalendarWriteResult.ConnectionChanged:
                 throw ConnectionChanged();
             case CalendarWriteResult.GrantChanged:
-                throw new TransientJobException("The Outlook grant was refreshed by another job. Calendar refresh will retry.",
+                throw new TransientJobException("The grant was refreshed by another job. Calendar refresh will retry.",
                     "calendar_grant_changed");
             default:
                 throw new ArgumentOutOfRangeException(nameof(result));
@@ -140,5 +160,5 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     }
 
     private static JobFailedException ConnectionChanged() =>
-        new("calendar_connection_changed", "The Outlook connection changed. Queue a new calendar refresh.");
+        new("calendar_connection_changed", "The connection changed. Queue a new calendar refresh.");
 }

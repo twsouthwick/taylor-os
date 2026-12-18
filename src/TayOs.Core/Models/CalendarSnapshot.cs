@@ -22,6 +22,9 @@ public sealed record CalendarAccount(string Id, string Name, CalendarSnapshot? S
     /// </summary>
     public string? RefreshKey { get; init; }
 
+    /// <summary>Whether the Calendar pane can import into or clear this account's calendars. Only Outlook supports changes.</summary>
+    public bool SupportsChanges { get; init; }
+
     public CalendarSnapshot? Included => Snapshot is null ? null : Snapshot with
     {
         Calendars = Snapshot.Calendars.Where(c => !Excluded.Contains(c.Id)).ToArray()

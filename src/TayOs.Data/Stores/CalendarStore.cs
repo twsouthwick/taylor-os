@@ -11,8 +11,9 @@ internal enum CalendarWriteResult { Saved, LeaseLost, ConnectionChanged, GrantCh
 /// The durable part of a calendar connection: its inclusion settings, last successful refresh and
 /// shared-cache generation. Calendar events are never stored here; they live only in the shared cache.
 /// </summary>
+/// <param name="SupportsChanges">Whether the Calendar pane can import into or clear this connection's calendars (Outlook only).</param>
 internal sealed record CalendarSettings(string Id, string Name, HashSet<string> Excluded, DateTimeOffset? SyncedAt,
-    long CacheGeneration);
+    long CacheGeneration, bool SupportsChanges = false);
 
 internal interface ICalendarSyncStore
 {
@@ -32,13 +33,14 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataP
         var accounts = await WithCalendar(db).AsNoTracking().OrderBy(a => a.Mailbox.DisplayName).ThenBy(a => a.ConnectionId)
             .Select(a => new
             {
-                a.ConnectionId, a.Mailbox.DisplayName, a.ExcludedCalendarIds, a.CalendarSyncedAt,
+                a.ConnectionId, a.Mailbox.DisplayName, a.ExcludedCalendarIds, a.CalendarSyncedAt, a.Provider,
                 Generation = db.ConnectionCacheGenerations.Where(g => g.ConnectionId == a.ConnectionId)
                     .Select(g => (long?)g.Generation).FirstOrDefault()
             })
             .ToArrayAsync(ct);
         return accounts.Select(a => new CalendarSettings(a.ConnectionId, a.DisplayName!,
-            ParseExcluded(a.ExcludedCalendarIds), a.CalendarSyncedAt, a.Generation ?? 0)).ToArray();
+            ParseExcluded(a.ExcludedCalendarIds), a.CalendarSyncedAt, a.Generation ?? 0,
+            a.Provider == ConnectedAccountProviders.Graph)).ToArray();
     }
 
     /// <summary>

@@ -5,12 +5,15 @@ using System.Text.Json;
 
 namespace TayOs.Services;
 
-internal interface IOutlookCalendarProvider
+/// <summary>Reads one connection's calendars for <c>SyncCalendar</c>. Each provider implements it with read-only requests.</summary>
+internal interface ICalendarReader
 {
     Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct);
     Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
         DateTimeOffset from, DateTimeOffset until, CancellationToken ct);
 }
+
+internal interface IOutlookCalendarProvider : ICalendarReader;
 
 internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountSettings settings,
     IDelegatedTokenRefresher tokenRefresher, TimeProvider clock)

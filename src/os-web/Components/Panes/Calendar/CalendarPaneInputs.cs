@@ -28,7 +28,8 @@ internal static class CalendarPaneInputs
                     && (snapshot is null || now - synced >= CalendarAgendaCache.RefreshInterval);
                 accounts[i] = new(connection.Id, connection.Name, snapshot, connection.Excluded, connection.SyncedAt)
                 {
-                    RefreshKey = due ? CalendarAgendaCache.RefreshKey(connection.Id, connection.CacheGeneration, now) : null
+                    RefreshKey = due ? CalendarAgendaCache.RefreshKey(connection.Id, connection.CacheGeneration, now) : null,
+                    SupportsChanges = connection.SupportsChanges
                 };
             }
             return accounts;
