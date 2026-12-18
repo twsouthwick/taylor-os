@@ -138,6 +138,39 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task ThreadSourceReadsRecentSyncedThreadsOwnerScopedWithTheirConnectionState()
+    {
+        await using var test = await CreateAsync(postgres);
+        var outlook = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
+        var gmail = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        var bobAlias = await test.ConnectAsync(test.OtherOwnerId, "graph", "bob-outlook");
+        var now = DateTimeOffset.UtcNow;
+        InboxMessage At(string id, string subject, double hoursAgo, string? thread) =>
+            Message(id, subject) with { ReceivedAt = now.AddHours(-hoursAgo), ConversationId = thread };
+        await test.SeedAsync(test.OwnerId, outlook, At("old", "Plan", 10 * 24, "conv"), At("new", "Re: Plan", 1, "conv"),
+            At("stale", "Stale", 9 * 24, "stale-conv"), At("solo", "Solo", 2, null));
+        await test.SeedAsync(test.OwnerId, gmail, At("g1", "Gmail", 3, "conv"));
+        await test.SeedAsync(test.OtherOwnerId, bobAlias, At("b1", "Bob's", 1, "conv"));
+        await test.ClassifyAsync(test.OwnerId, gmail, ("g1", MailCategory.Reply, MailSuggestion.Keep));
+        Assert.True(await test.WithLeaseAsync(test.OwnerId, gmail, (fence, _) =>
+            test.Inbox.RecordFailureAsync(test.OwnerId, gmail, InboxSyncStatus.Reconnect, "Reconnect.", fence, default)));
+
+        var source = new InboxMessageThreadSource(test.Inbox, TimeProvider.System);
+        var list = await source.ListRecentThreadsAsync(test.OwnerId, new MessageThreadQuery(), default);
+
+        Assert.Equal([("Gmail", true, MessageConnectionState.NeedsReconnect, 1), ("Re: Plan", false, MessageConnectionState.Connected, 2),
+                ("Solo", false, MessageConnectionState.Connected, 1)],
+            list.Threads.Select(t => (t.Subject, t.NeedsYou, t.Connection.State, t.Messages.Count)));
+        Assert.Equal(new[] { gmail, outlook }.Order(), list.Connections.Select(c => c.Alias).Order());
+        Assert.Equal(["Plan", "Re: Plan"], (await source.ReadThreadAsync(test.OwnerId, list.Threads[1].Key, default))!.Messages
+            .Select(m => m.Text.Replace("Preview of ", "", StringComparison.Ordinal)));
+
+        var bob = Assert.Single((await source.ListRecentThreadsAsync(test.OtherOwnerId, new MessageThreadQuery(), default)).Threads);
+        Assert.Null(await source.ReadThreadAsync(test.OwnerId, bob.Key, default));
+        Assert.Null(await source.ReadThreadAsync(test.OtherOwnerId, list.Threads[1].Key, default));
+    }
+
+    [PostgresFact]
     public async Task InboxWritesRequireTheOwnersCurrentGrantAndAHeldLease()
     {
         await using var test = await CreateAsync(postgres);
