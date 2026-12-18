@@ -21,6 +21,5 @@
     <ProjectReference Include="..\..\src\TayOs.Panes.Mail\TayOs.Panes.Mail.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Panes.Overview\TayOs.Panes.Overview.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Panes.Today\TayOs.Panes.Today.csproj" />
-    <ProjectReference Include="..\..\src\TayOs.Panes.Workstreams\TayOs.Panes.Workstreams.csproj" />
   </ItemGroup>
 </Project>
