@@ -100,7 +100,10 @@ The Inbox semantic index is off by default. To enable it, supply `EMBEDDINGS_END
 (the complete HTTPS OpenAI-compatible embeddings API URL, or loopback HTTP for local
 development), `EMBEDDINGS_MODEL`, and `EMBEDDINGS_KEY` to the AppHost. It forwards the key
 as an Aspire secret parameter. `EMBEDDINGS_DIMENSIONS` is optional (1–2000); set it when
-known so unchanged messages aren't regenerated on every sync. A partial or invalid setup
+known so unchanged messages aren't regenerated on every sync. `EMBEDDINGS_SIMILARITY_THRESHOLD`
+is optional (greater than 0, at most 1; default 0.85): the cosine similarity at which cleanup
+previews join groups by meaning and keep rules protect close neighbours. With embeddings
+configured, Mail also offers **More like this**. A partial or invalid setup
 logs the missing setting names or invalid setting, never the key. Sync jobs enqueue
 owner-scoped embedding jobs only when configured. Provider timeouts, transport failures,
 and temporary HTTP errors use the durable job retry policy; cancelling a job does not retry it.

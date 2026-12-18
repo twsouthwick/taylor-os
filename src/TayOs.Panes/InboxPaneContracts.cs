@@ -31,10 +31,20 @@ public interface IPaneInboxActions
     Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct);
 }
 
+/// <summary>A message similar in meaning to another in the same mailbox. Sender and subject are untrusted provider text.</summary>
+public sealed record PaneSimilarMessage(string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc, double Similarity);
+
 public interface IMailPaneInbox : IPaneInboxActions
 {
     int PageSize { get; }
     Task<PaneInboxOverview> GetOverviewAsync(Guid ownerId, PaneInboxQuery query, CancellationToken ct);
+
+    /// <summary>Whether the semantic Inbox index is configured, so "More like this" can be offered.</summary>
+    bool SimilarityEnabled => false;
+
+    /// <summary>The owner's closest messages to one message in the same mailbox, nearest first. Reads local state only.</summary>
+    Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(Guid ownerId, string alias, string messageId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<PaneSimilarMessage>>([]);
 }
 
 public interface ITodayPaneInbox : IPaneInboxActions
@@ -44,9 +54,12 @@ public interface ITodayPaneInbox : IPaneInboxActions
 
 public enum PaneCleanupStatus { Prepared, Confirmed, Applying, Applied, Expired }
 
-/// <summary>Messages grouped by sender, normalized subject and destination. Sender and subject are untrusted provider text.</summary>
+/// <summary>
+/// Messages grouped by sender, normalized subject and destination, plus any groups joined by meaning. Sender and subject
+/// are untrusted provider text; <paramref name="MatchReason"/> is Taylor OS text explaining why the items matched.
+/// </summary>
 public sealed record PaneCleanupGroup(string Key, string Sender, string Subject, string Destination, int Count, bool Excluded,
-    int Moved, int Skipped, int Failed, int Unknown);
+    int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "");
 
 public sealed record PaneCleanupPlan(Guid Id, string MailboxAlias, PaneCleanupStatus Status, DateTimeOffset ExpiresAtUtc, string Digest,
     int Omitted, IReadOnlyList<PaneCleanupGroup> Groups)

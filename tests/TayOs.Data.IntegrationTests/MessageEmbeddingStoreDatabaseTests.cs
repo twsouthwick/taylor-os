@@ -28,6 +28,10 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
         Assert.Equal(["b"], await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
         Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, otherAlias, "a", 10, default));
         Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OtherOwnerId, alias, "a", 10, default));
+        var similar = Assert.Single(await test.Embeddings.FindSimilarMessagesAsync(test.OwnerId, alias, "a", 10, default));
+        Assert.Equal(("b", "Invoice copy"), (similar.MessageId, similar.Subject));
+        Assert.InRange(similar.Similarity, 0, 1);
+        Assert.Empty(await test.Embeddings.FindSimilarMessagesAsync(test.OtherOwnerId, alias, "a", 10, default));
 
         // A new model or size replaces every vector; the indexed 1536-dimension path searches only matching vectors.
         Assert.Equal(2, await EmbedAsync(test, test.OwnerId, alias, "model-2", 1536));

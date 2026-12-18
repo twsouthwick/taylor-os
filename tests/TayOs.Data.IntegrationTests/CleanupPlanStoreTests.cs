@@ -221,6 +221,113 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.Contains(await test.GroupAsync(gmail, InboxGroup.SuggestedCleanup), m => m.MessageId == "p1");
     }
 
+    [PostgresFact]
+    public async Task SkippingTwoGroupsInOnePreviewCountsAsOneDecline()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        await test.SeedStandardInboxAsync(alias, (Message("n3", "Event invite") with { Sender = "News <news@example.test>" }, MailSuggestion.Delete));
+        var plan = await test.BuildAsync(alias);
+
+        foreach (var group in plan.Groups.Where(g => g.Sender.Contains("news@", StringComparison.Ordinal)).ToList())
+        {
+            await test.Store.ExcludeGroupAsync(test.Data.OwnerId, plan.Id, group.Key, false, default);
+        }
+
+        var news = Assert.Single(await test.Store.ListPreferencesAsync(test.Data.OwnerId, alias, default), p => p.SenderKey == "news@example.test");
+        Assert.Equal((1, false), (news.Declined, news.Learned));
+    }
+
+    [PostgresFact]
+    public async Task ASemanticPreviewJoinsGroupsBySimilarMeaningAndExplainsWhy()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        await test.SeedStandardInboxAsync(alias, (Message("b1", "Your bulletin"), MailSuggestion.Archive));
+        await test.EmbedAsync(alias, ("n1", [1, 0, 0]), ("n2", [1, 0.05f, 0]), ("b1", [0.98f, 0.1f, 0]), ("p1", [0, 1, 0]));
+
+        // Disabled embeddings keep the exact pattern grouping.
+        var exact = await test.BuildAsync(alias);
+        Assert.Equal(3, exact.Groups.Count);
+        Assert.All(exact.Groups, g => Assert.Equal(CleanupGrouping.MatchReason(g.Count, 0, null), g.MatchReason));
+
+        var semantic = await test.BuildAsync(alias, Semantic);
+        var news = semantic.Groups.Single(g => g.DestinationId == CleanupGrouping.GmailArchive);
+        Assert.Equal((3, "News <news@example.test>"), (news.Count, news.Sender));
+        Assert.Contains("1 more is similar in meaning", news.MatchReason, StringComparison.Ordinal);
+        Assert.Equal(2, semantic.Groups.Count);
+        await using var db = await test.Data.Scoped.CreateDbContextAsync(test.Data.OwnerId);
+        var b1 = await db.CleanupPlanItems.SingleAsync(i => i.PlanId == semantic.Id && i.ProviderMessageId == "b1");
+        Assert.InRange(b1.Similarity!.Value, Semantic.Threshold, 1);
+        Assert.Equal(semantic.Digest, CleanupGrouping.Digest(semantic.Id,
+            (await test.Data.Accounts.GetGrantAsync(test.Data.OwnerId, alias, default))!.Revision,
+            await db.CleanupPlanItems.Where(i => i.PlanId == semantic.Id).ToListAsync()));
+    }
+
+    [PostgresFact]
+    public async Task LearnedKeepsProtectCloseNeighboursUntilTheSenderIsForgotten()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        var other = await test.ConnectAsync("graph", cleanup: true);
+        await test.SeedStandardInboxAsync(alias, (Message("b1", "Your bulletin"), MailSuggestion.Archive));
+        await test.SeedStandardInboxAsync(other, (Message("b1", "Your bulletin"), MailSuggestion.Archive));
+        await test.EmbedAsync(alias, ("n1", [1, 0, 0]), ("n2", [1, 0.05f, 0]), ("b1", [0.98f, 0.1f, 0]), ("p1", [0, 1, 0]));
+        await test.EmbedAsync(other, ("n1", [1, 0, 0]), ("n2", [1, 0.05f, 0]), ("b1", [0.98f, 0.1f, 0]), ("p1", [0, 1, 0]));
+
+        // Two separate skips of the newsletter teach Taylor OS to keep it, and learn its vectors.
+        for (var review = 0; review < InboxSenderPreference.LearnAfterDeclines; review++)
+        {
+            var plan = await test.BuildAsync(alias);
+            var newsGroup = plan.Groups.Single(g => g.Sender.Contains("news@", StringComparison.Ordinal));
+            await test.Store.ExcludeGroupAsync(test.Data.OwnerId, plan.Id, newsGroup.Key, false, default);
+        }
+        Assert.Equal(2, await test.CountKeepVectorsAsync(alias, "news@example.test"));
+
+        // Exact patterns alone still suggest b1; meaning protects it as a close neighbour of the kept newsletter.
+        Assert.Contains((await test.BuildAsync(alias)).Groups, g => g.Sender.Contains("b1@", StringComparison.Ordinal));
+        var protectedPlan = await test.BuildAsync(alias, Semantic);
+        Assert.DoesNotContain(protectedPlan.Groups, g => g.Sender.Contains("b1@", StringComparison.Ordinal));
+        Assert.Contains(protectedPlan.Groups, g => g.Sender.Contains("p1@", StringComparison.Ordinal));
+        // Learning is per mailbox and per owner.
+        Assert.Contains((await test.BuildAsync(other, Semantic)).Groups, g => g.Sender.Contains("b1@", StringComparison.Ordinal));
+        await using (var db = await test.Data.Scoped.CreateDbContextAsync(test.Data.OtherOwnerId))
+        {
+            Assert.False(await db.InboxKeepVectors.AnyAsync());
+        }
+
+        Assert.True(await test.Store.ForgetSenderAsync(test.Data.OwnerId, alias, "news@example.test", default));
+        Assert.Equal(0, await test.CountKeepVectorsAsync(alias, "news@example.test"));
+        Assert.Contains((await test.BuildAsync(alias, Semantic)).Groups, g => g.Sender.Contains("b1@", StringComparison.Ordinal));
+    }
+
+    [PostgresFact]
+    public async Task KeepingASenderProtectsNeighboursInAnOpenSemanticPreviewAndAtApply()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        await test.SeedStandardInboxAsync(alias, (Message("b1", "Your bulletin"), MailSuggestion.Archive));
+        await test.EmbedAsync(alias, ("n1", [1, 0, 0]), ("n2", [0, 0, 1]), ("b1", [0.98f, 0.1f, 0]), ("p1", [0, 1, 0]));
+        // n2 isn't similar to n1, so b1 joins n1's group while the exact group stays the anchor.
+        var plan = await test.BuildAsync(alias, Semantic);
+        Assert.Equal(3, plan.Groups.Single(g => g.DestinationId == CleanupGrouping.GmailArchive).Count);
+
+        var confirmed = await test.ConfirmAsync(plan.Id, plan.Digest);
+        // After confirmation the owner keeps a sender whose mail is close to b1.
+        Assert.True(await test.Store.KeepSenderAsync(test.Data.OwnerId, alias, "n1", default));
+        Assert.Equal(1, await test.CountKeepVectorsAsync(alias, "news@example.test"));
+
+        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
+        Assert.Equal(confirmed.Id, job.Id);
+        var start = await test.Store.BeginApplyAsync(test.Data.OwnerId, job.Id, lease, default);
+        Assert.Equal(["p1"], start.Items!.Select(i => i.MessageId));
+        await using var db = await test.Data.Scoped.CreateDbContextAsync(test.Data.OwnerId);
+        Assert.Equal("Similar to mail you chose to keep.",
+            (await db.CleanupPlanItems.SingleAsync(i => i.PlanId == plan.Id && i.ProviderMessageId == "b1")).OutcomeReason);
+    }
+
+    private static readonly SemanticCleanupOptions Semantic = new("synthetic-model", 0.9);
+
     private sealed class CleanupTest(InboxDataTest data) : IAsyncDisposable
     {
         public InboxDataTest Data { get; } = data;
@@ -264,21 +371,43 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             Assert.True(await Store.KeepSenderAsync(Data.OwnerId, alias, "k1", default));
         }
 
-        public async Task<(CleanupBuildResult Result, CleanupPlanView? Plan)> TryBuildAsync(string alias)
+        /// <summary>Saves synthetic vectors for the current content of messages, as the embedding job would.</summary>
+        public async Task EmbedAsync(string alias, params (string Id, float[] Vector)[] vectors)
+        {
+            await using var db = await Data.Scoped.CreateDbContextAsync(Data.OwnerId);
+            foreach (var (id, vector) in vectors)
+            {
+                var message = await db.InboxMessages.SingleAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == id);
+                db.MessageEmbeddings.Add(new MessageEmbedding
+                {
+                    OwnerId = Data.OwnerId, MailboxAlias = alias, ProviderMessageId = id, Model = Semantic.Model,
+                    Dimensions = vector.Length, ContentVersion = message.ContentVersion, Vector = new Pgvector.Vector(vector)
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        public async Task<int> CountKeepVectorsAsync(string alias, string sender)
+        {
+            await using var db = await Data.Scoped.CreateDbContextAsync(Data.OwnerId);
+            return await db.InboxKeepVectors.CountAsync(k => k.MailboxAlias == alias && k.SenderKey == sender);
+        }
+
+        public async Task<(CleanupBuildResult Result, CleanupPlanView? Plan)> TryBuildAsync(string alias, SemanticCleanupOptions? semantic = null)
         {
             var queued = await Queue.EnqueueAsync(Data.OwnerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Preview",
                 Kind: JobKind.BuildCleanupPreview, ConnectionAlias: alias), replaySafe: true, default);
             var (job, lease) = await ClaimAsync(JobKind.BuildCleanupPreview);
             Assert.Equal(queued.Id, job.Id);
             var revision = (await Data.Accounts.GetGrantAsync(Data.OwnerId, alias, default))!.Revision;
-            var result = await Store.BuildAsync(Data.OwnerId, alias, job.Id, revision, lease, default);
+            var result = await Store.BuildAsync(Data.OwnerId, alias, job.Id, revision, lease, default, semantic);
             await FinishAsync(job, result.Result == CleanupBuildResult.Saved ? WorkItemStatus.Completed : WorkItemStatus.Failed);
             return result;
         }
 
-        public async Task<CleanupPlanView> BuildAsync(string alias)
+        public async Task<CleanupPlanView> BuildAsync(string alias, SemanticCleanupOptions? semantic = null)
         {
-            var (result, plan) = await TryBuildAsync(alias);
+            var (result, plan) = await TryBuildAsync(alias, semantic);
             Assert.Equal(CleanupBuildResult.Saved, result);
             return Assert.IsType<CleanupPlanView>(plan);
         }

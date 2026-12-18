@@ -5,10 +5,12 @@ namespace TayOs.Services;
 
 /// <summary>
 /// Builds a cleanup preview from the synced Inbox copy. It reads only local state and never contacts the provider;
-/// the owner reviews the saved plan in Mail and confirms it with a separate ApplyCleanupPlan job.
+/// the owner reviews the saved plan in Mail and confirms it with a separate ApplyCleanupPlan job. When the semantic
+/// index is configured, the preview also groups and protects mail by meaning using vectors already saved for the
+/// Inbox; it never calls the embedding service itself.
 /// </summary>
-internal sealed class BuildCleanupPreviewJobHandler(IConnectedAccountStore accounts, CleanupPlanStore plans)
-    : IJobHandler<DashboardJobPayload>
+internal sealed class BuildCleanupPreviewJobHandler(IConnectedAccountStore accounts, CleanupPlanStore plans,
+    EmbeddingSettings? embeddings = null) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
@@ -20,7 +22,8 @@ internal sealed class BuildCleanupPreviewJobHandler(IConnectedAccountStore accou
             throw new JobFailedException("cleanup_not_enabled", "Enable cleanup for this account in Accounts before preparing a preview.");
         }
 
-        var (result, plan) = await plans.BuildAsync(execution.OwnerId, alias, execution.Id, grant.Revision, execution.Lease, ct);
+        var (result, plan) = await plans.BuildAsync(execution.OwnerId, alias, execution.Id, grant.Revision, execution.Lease, ct,
+            embeddings?.Cleanup);
         switch (result)
         {
             case CleanupBuildResult.ConnectionChanged:

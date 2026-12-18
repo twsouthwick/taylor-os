@@ -55,6 +55,8 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<InboxSenderPreference> InboxSenderPreferences => Set<InboxSenderPreference>();
 
+    internal DbSet<InboxKeepVector> InboxKeepVectors => Set<InboxKeepVector>();
+
     internal DbSet<NewsSubscription> NewsSubscriptions => Set<NewsSubscription>();
 
     internal DbSet<NewsEntry> NewsEntries => Set<NewsEntry>();
@@ -324,6 +326,21 @@ public sealed class TayOsDbContext : DbContext
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<InboxKeepVector>(entity =>
+        {
+            entity.ToTable("inbox_keep_vectors");
+            entity.HasKey(k => new { k.OwnerId, k.MailboxAlias, k.SenderKey, k.ProviderMessageId });
+            entity.HasQueryFilter(k => CurrentOwnerId == k.OwnerId);
+            entity.Property(k => k.MailboxAlias).HasMaxLength(64);
+            entity.Property(k => k.SenderKey).HasMaxLength(256).UseCollation("C");
+            entity.Property(k => k.ProviderMessageId).HasMaxLength(512).UseCollation("C");
+            entity.Property(k => k.Model).HasMaxLength(256).IsRequired();
+            entity.Property(k => k.Vector).HasColumnType("vector");
+            entity.HasOne<InboxSenderPreference>().WithMany()
+                .HasForeignKey(k => new { k.OwnerId, k.MailboxAlias, k.SenderKey })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
         modelBuilder.Entity<CleanupPlan>(entity =>
         {
             entity.ToTable("cleanup_plans");
@@ -333,6 +350,7 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(p => p.Provider).HasMaxLength(32);
             entity.Property(p => p.Status).HasConversion<string>().HasMaxLength(32);
             entity.Property(p => p.Digest).HasMaxLength(64);
+            entity.Property(p => p.SemanticModel).HasMaxLength(256);
             entity.HasIndex(p => new { p.OwnerId, p.MailboxAlias, p.CreatedAtUtc });
             entity.HasIndex(p => p.CreatedAtUtc);
             entity.HasIndex(p => new { p.OwnerId, p.ApplyJobId }).IsUnique().HasFilter("\"ApplyJobId\" IS NOT NULL");

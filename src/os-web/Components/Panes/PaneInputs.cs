@@ -109,9 +109,19 @@ internal static class PaneInputRegistration
         private MailboxSelection Describe(Guid ownerId, string alias) => new(alias, factory.Create(ownerId, alias).MailboxStatus());
     }
 
-    private sealed class MailPaneInbox(IInboxStore store) : IMailPaneInbox
+    private sealed class MailPaneInbox(IInboxStore store, IMessageEmbeddingStore? embeddings = null, EmbeddingSettings? settings = null)
+        : IMailPaneInbox
     {
+        private const int SimilarLimit = 10;
+
         public int PageSize => InboxQuery.PageSize;
+
+        public bool SimilarityEnabled => embeddings is not null && settings is not null;
+
+        public async Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(Guid ownerId, string alias, string messageId, CancellationToken ct) =>
+            !SimilarityEnabled ? []
+            : (await embeddings!.FindSimilarMessagesAsync(ownerId, alias, messageId, SimilarLimit, ct))
+                .Select(m => new PaneSimilarMessage(m.MessageId, m.Sender, m.Subject, m.ReceivedAtUtc, m.Similarity)).ToArray();
 
         public async Task<PaneInboxOverview> GetOverviewAsync(Guid ownerId, PaneInboxQuery query, CancellationToken ct)
         {
@@ -177,7 +187,7 @@ internal static class PaneInputRegistration
                 _ => PaneCleanupStatus.Expired
             }, plan.ExpiresAtUtc, plan.Digest, plan.Omitted, plan.Groups.Select(group => new PaneCleanupGroup(group.Key, group.Sender,
                 group.Subject, CleanupGrouping.DestinationLabel(group.DestinationId), group.Count, group.Excluded, group.Moved,
-                group.Skipped, group.Failed, group.Unknown)).ToArray());
+                group.Skipped, group.Failed, group.Unknown, group.MatchReason)).ToArray());
     }
 
     private sealed class TodayPaneInbox(InboxStore store) : ITodayPaneInbox

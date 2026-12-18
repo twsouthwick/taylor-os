@@ -287,6 +287,52 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task EachPreviewGroupShowsWhyItsItemsMatched()
+    {
+        var cleanup = new FakeCleanup
+        {
+            Plan = Plan(PaneCleanupStatus.Prepared,
+                new PaneCleanupGroup("g1", "billing@example.test", "Invoice", "Move to Archive", 3, false, 0, 0, 0, 0,
+                    "2 share the sender and subject pattern; 1 more is similar in meaning (at least 91% similar)."))
+        };
+        await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), cleanup: cleanup);
+
+        var tab = Render(context);
+
+        Assert.Equal("Why grouped: 2 share the sender and subject pattern; 1 more is similar in meaning (at least 91% similar).",
+            tab.Find(".cleanup-group .match-reason").TextContent);
+    }
+
+    [Fact]
+    public async Task MoreLikeThisListsSimilarMessagesInTheSameMailboxOnlyWhenTheIndexIsConfigured()
+    {
+        var overview = Overview((PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Archive")]));
+        await using (var disabled = CreateContext(new FakeInbox(overview)))
+        {
+            Assert.Empty(Render(disabled).FindAll("button.more-like-this"));
+        }
+
+        var inbox = new FakeInbox(overview)
+        {
+            Similar = [new PaneSimilarMessage("c", "digest@example.test", "Monthly roundup", Now.AddDays(-1), 0.876)]
+        };
+        await using var context = CreateContext(inbox);
+        var tab = Render(context);
+
+        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.SuggestedCleanup, "More like this").Click());
+
+        Assert.Equal((OwnerId, "gmail-1", "b"), Assert.Single(inbox.SimilarLookups));
+        var similar = tab.Find(".similar-messages").TextContent;
+        Assert.Contains("Monthly roundup", similar);
+        Assert.Contains("digest@example.test", similar);
+        Assert.Contains("87% similar", similar);
+        Assert.Empty(inbox.Handled);
+
+        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.SuggestedCleanup, "Hide similar").Click());
+        Assert.Empty(tab.FindAll(".similar-messages"));
+    }
+
+    [Fact]
     public async Task AppliedCleanupShowsPartialResultsPerGroup()
     {
         var cleanup = new FakeCleanup
@@ -383,6 +429,16 @@ public sealed class MailTabTests
         public int PageSize => 25;
         public List<(Guid OwnerId, PaneInboxQuery Query)> Queries { get; } = [];
         public List<(Guid, string, string, bool)> Handled { get; } = [];
+        public IReadOnlyList<PaneSimilarMessage>? Similar { get; init; }
+        public List<(Guid, string, string)> SimilarLookups { get; } = [];
+
+        public bool SimilarityEnabled => Similar is not null;
+
+        public Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(Guid ownerId, string alias, string messageId, CancellationToken ct)
+        {
+            SimilarLookups.Add((ownerId, alias, messageId));
+            return Task.FromResult(Similar ?? []);
+        }
 
         public Task<PaneInboxOverview> GetOverviewAsync(Guid ownerId, PaneInboxQuery query, CancellationToken ct)
         {

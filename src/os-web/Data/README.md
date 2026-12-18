@@ -306,9 +306,27 @@ attempt as unknown, so the job ends as a partial failure. Results per group (mov
 unknown) appear in Mail and Workstreams.
 
 Keep rules are per mailbox in `inbox_sender_preferences`. **Always keep sender** keeps that sender's mail
-out of Suggested cleanup and previews. Skipping a sender's group twice teaches Taylor OS to keep it, and
-each applied move counts an approval. Left alone messages say why they were left alone. **Forget** clears
-one sender and **Reset all for this mailbox** clears the mailbox's rules; neither changes provider mail.
+out of Suggested cleanup and previews. Skipping a sender in two separate previews teaches Taylor OS to keep it
+(skipping several of its groups in one preview counts once), and each applied move counts an approval. Left alone
+messages say why they were left alone. **Forget** clears one sender and **Reset all for this mailbox** clears the
+mailbox's rules; neither changes provider mail.
+
+### Grouping and protecting by meaning
+
+When the [semantic Inbox index](../../../DEVELOPER.md#run-locally) is configured, `BuildCleanupPreview` also reads the
+vectors already saved in `message_embeddings` (it never calls the embedding service). Exact-pattern groups with
+the same destination are joined when any message is at least `EMBEDDINGS_SIMILARITY_THRESHOLD` (default 0.85)
+cosine-similar to an item of the larger, anchoring group; joins never chain through another joined group. Each
+group shows why it matched, and joined items record their similarity in `cleanup_plan_items`. The plan records
+its model and threshold, so apply rechecks with the same settings.
+
+Skipping a group or **Always keep sender** copies the current embeddings of that sender's mail into
+`inbox_keep_vectors` (at most 20 per sender, newest first). While the sender is kept or learned, a semantic preview
+also leaves out mail in the same owner's mailbox that is that close to any of those vectors, removes it from an
+open preview, and apply skips it as similar to mail the owner keeps. Vectors cascade with their sender preference, so
+**Forget**, **Reset all for this mailbox** and removing the account delete them. Without embeddings, grouping and
+protection are exact-pattern only. **More like this** on a message lists its closest messages in the same mailbox
+from the saved vectors. All of this is local Taylor OS state; nothing is written to the mailbox.
 
 ### Message threads
 

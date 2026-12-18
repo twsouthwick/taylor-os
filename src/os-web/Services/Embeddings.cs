@@ -9,9 +9,15 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed record EmbeddingSettings(string Endpoint, string Model, string Key, int? Dimensions)
+internal sealed record EmbeddingSettings(string Endpoint, string Model, string Key, int? Dimensions,
+    double SimilarityThreshold = EmbeddingSettings.DefaultSimilarityThreshold)
 {
+    /// <summary>The cosine similarity at or above which cleanup groups or protects mail as similar in meaning.</summary>
+    public const double DefaultSimilarityThreshold = 0.85;
+
     public override string ToString() => nameof(EmbeddingSettings);
+
+    public SemanticCleanupOptions Cleanup => new(Model, SimilarityThreshold);
 
     public static EmbeddingSettings? Read(IConfiguration configuration, out string? diagnostic)
     {
@@ -51,7 +57,18 @@ internal sealed record EmbeddingSettings(string Endpoint, string Model, string K
             }
             dimensions = parsed;
         }
-        return new EmbeddingSettings(endpoint, configuration[names[1]]!, configuration[names[2]]!, dimensions);
+        var rawThreshold = configuration["EMBEDDINGS_SIMILARITY_THRESHOLD"];
+        var threshold = DefaultSimilarityThreshold;
+        if (!string.IsNullOrWhiteSpace(rawThreshold))
+        {
+            if (!double.TryParse(rawThreshold, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                    out threshold) || !(threshold is > 0 and <= 1))
+            {
+                diagnostic = "Embeddings disabled: EMBEDDINGS_SIMILARITY_THRESHOLD must be greater than 0 and at most 1.";
+                return null;
+            }
+        }
+        return new EmbeddingSettings(endpoint, configuration[names[1]]!, configuration[names[2]]!, dimensions, threshold);
     }
 }
 
