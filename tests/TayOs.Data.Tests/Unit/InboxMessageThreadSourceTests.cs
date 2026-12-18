@@ -64,10 +64,10 @@ public sealed class InboxMessageThreadSourceTests
     [Fact]
     public async Task ThreadKeysAreOpaqueStableAndOwnerAndConnectionScoped()
     {
-        _inbox.Connect(Alice, "outlook", "graph").Connect(Alice, "gmail", "google").Connect(Bob, "bob-mail", "graph");
+        _inbox.Connect(Alice, "outlook", "graph").Connect(Alice, "gmail", "google").Connect(Bob, "outlook", "graph");
         _inbox.Add(Alice, "outlook", "provider-thread-0001", "provider-message-0001", "Alice thread", hoursAgo: 1)
             .Add(Alice, "gmail", "provider-thread-0001", "provider-message-0002", "Alice Gmail thread", hoursAgo: 2)
-            .Add(Bob, "bob-mail", "provider-thread-0001", "provider-message-0001", "Bob thread", hoursAgo: 1);
+            .Add(Bob, "outlook", "provider-thread-0001", "provider-message-0001", "Bob thread", hoursAgo: 1);
 
         var alice = (await Source.ListRecentThreadsAsync(Alice, new MessageThreadQuery(), default)).Threads;
         var bob = Assert.Single((await Source.ListRecentThreadsAsync(Bob, new MessageThreadQuery(), default)).Threads);
@@ -79,6 +79,7 @@ public sealed class InboxMessageThreadSourceTests
             Assert.DoesNotContain("provider-", key);
         });
         Assert.NotEqual(outlookKey, gmailKey);
+        Assert.NotEqual(outlookKey, bob.Key);
 
         // A later sync with new messages and content keeps the key.
         _inbox.Add(Alice, "outlook", "provider-thread-0001", "provider-message-0003", "Re: Alice thread", hoursAgo: 0);
@@ -86,6 +87,7 @@ public sealed class InboxMessageThreadSourceTests
         Assert.Equal((outlookKey, "Re: Alice thread", 2), (reread.Key, reread.Subject, reread.Messages.Count));
 
         Assert.Null(await Source.ReadThreadAsync(Bob, outlookKey, default));
+        Assert.Equal("Bob thread", (await Source.ReadThreadAsync(Bob, bob.Key, default))?.Subject);
         Assert.Null(await Source.ReadThreadAsync(Alice, bob.Key, default));
         Assert.Null(await Source.ReadThreadAsync(Alice, outlookKey.Replace("mail.outlook.", "mail.gmail.", StringComparison.Ordinal), default));
         Assert.Null(await Source.ReadThreadAsync(Alice, "mail.outlook.not-a-key", default));
@@ -165,7 +167,7 @@ public sealed class InboxMessageThreadSourceTests
 
         public FakeInbox Connect(Guid owner, string alias, string provider, bool isConnected = true, bool needsReconnect = false)
         {
-            _connections.Add((owner, new InboxThreadConnection(alias, provider, isConnected, needsReconnect)));
+            _connections.Add((owner, new InboxThreadConnection(alias, provider, isConnected, needsReconnect, null, null)));
             return this;
         }
 

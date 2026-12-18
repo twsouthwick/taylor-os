@@ -1,13 +1,23 @@
 namespace TayOs.Services;
 
-/// <summary>Where a conversation thread came from. Future channels add a value here; readers stay unchanged.</summary>
-public enum MessageSourceKind { Outlook, Gmail }
+/// <summary>The source's display label. Sources can supply new kinds without changing their consumers.</summary>
+public sealed record MessageSourceKind(string Label)
+{
+    public static readonly MessageSourceKind Outlook = new("Outlook");
+    public static readonly MessageSourceKind Gmail = new("Gmail");
+
+    public override string ToString() => Label;
+}
 
 /// <summary>Whether Taylor OS can still refresh a connection. Its saved threads are reported either way.</summary>
 public enum MessageConnectionState { Connected, NeedsReconnect, Disconnected }
 
-/// <summary>One of the owner's connections, identified by its owner-scoped alias (never a provider account ID).</summary>
-public sealed record MessageConnection(string Alias, MessageSourceKind Source, MessageConnectionState State);
+/// <summary>
+/// One of the owner's connections, identified by its owner-scoped alias (never a provider account ID).
+/// The source supplies its display name and the freshness of its saved copy.
+/// </summary>
+public sealed record MessageConnection(string Alias, MessageSourceKind Source, MessageConnectionState State,
+    string DisplayName, DateTimeOffset? LastSyncedAtUtc = null);
 
 /// <summary>One message in a thread. <see cref="Sender"/> is a minimized name and <see cref="Text"/> a bounded preview.</summary>
 public sealed record ThreadMessage(string Sender, DateTimeOffset SentAt, string Text);

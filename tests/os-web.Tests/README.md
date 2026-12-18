@@ -169,6 +169,14 @@ Tests must not contact real providers or use real accounts.
   `TayOs.Data.IntegrationTests`; dashboard tests seed saved Inbox state with
   `Infrastructure/InboxDatabaseTest`. Neither the OAuth unit tests nor the hosted flow access live
   mailboxes or require provider credentials. The fake is not registered by the web app or AppHost.
+- **Messages digest:** `MessagesPaneSourceTests` uses the real pane inputs and digest job with a
+  test-only `IMessageThreadSource` that returns both mail and a synthetic chat source.
+  `DigestMessagesJobHandlerTests` checks that the claimed job owner controls reads and writes even
+  when the payload is tampered with, and that untrusted subjects, previews and participant names
+  cannot add output fields, references or tool calls. `MessageDigestStoreTests` uses PostgreSQL
+  for owner-scoped digest and action-item persistence, including colliding keys and foreign
+  connection aliases. The synthetic source's saved threads use the existing owner/connection
+  registry; no provider registration or Inbox sync is needed.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 - **Cache:** `SharedCacheTests` use `Fakes/InMemoryDistributedCache` as the Redis layer (HybridCache
   ignores `MemoryDistributedCache`), so no Redis is needed. `SharedCacheRedisTests` checks the

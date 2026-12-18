@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -171,7 +172,7 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task MessagesMailboxListKeepsAMailboxWithoutAGrantAndItsLastSync()
+    public async Task MessageThreadListKeepsAMailboxWithoutAGrantAndItsLastSync()
     {
         await using var test = await CreateAsync(postgres);
         var kept = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
@@ -184,14 +185,16 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
             await db.ConnectedAccounts.IgnoreQueryFilters().Where(a => a.ConnectionId == orphan).ExecuteDeleteAsync();
         }
 
-        var mailboxes = await test.Inbox.ListMailboxesAsync(test.OwnerId, default);
+        var source = new InboxMessageThreadSource(test.Inbox, new FakeTimeProvider(Received.AddDays(1)));
+        var connections = (await source.ListRecentThreadsAsync(test.OwnerId, new MessageThreadQuery(), default)).Connections;
 
-        Assert.Equal(new[] { kept, orphan }.Order(), mailboxes.Select(m => m.Alias).Order());
-        var saved = Assert.Single(mailboxes, m => m.Alias == orphan);
-        Assert.Equal(("alice-gmail@example.test", "google", InboxSyncStatus.Succeeded), (saved.DisplayName, saved.Provider, saved.Status));
+        Assert.Equal(new[] { kept, orphan }.Order(), connections.Select(connection => connection.Alias).Order());
+        var saved = Assert.Single(connections, connection => connection.Alias == orphan);
+        Assert.Equal(("alice-gmail@example.test", MessageSourceKind.Gmail, MessageConnectionState.Disconnected),
+            (saved.DisplayName, saved.Source, saved.State));
         Assert.NotNull(synced);
-        Assert.Equal(synced, saved.LastSuccessAtUtc);
-        Assert.DoesNotContain(mailboxes, m => m.Alias == bobAlias);
+        Assert.Equal(synced, saved.LastSyncedAtUtc);
+        Assert.DoesNotContain(connections, connection => connection.Alias == bobAlias);
         Assert.Equal(kept, Assert.Single((await test.Inbox.GetTodayAsync(test.OwnerId, default)).Mailboxes).Alias);
     }
 
