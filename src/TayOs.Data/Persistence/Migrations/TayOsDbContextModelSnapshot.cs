@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218152701_AddMessageDigest";
+    public override string LastMigrationId => "20261218180258_AddMessageActionItems";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -639,6 +639,70 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("mailbox_accounts");
             });
 
+        modelBuilder.Entity("TayOs.Data.MessageActionItemRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ItemKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<string>("Action")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("AskedOf")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)");
+
+                b.Property<DateOnly?>("DueDate")
+                    .HasColumnType("date");
+
+                b.Property<int>("Ordinal")
+                    .HasColumnType("integer");
+
+                b.Property<string>("ThreadKey")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .UseCollation("C");
+
+                b.HasKey("OwnerId", "ItemKey");
+
+                b.HasIndex("OwnerId", "ThreadKey");
+
+                b.ToTable("message_action_items");
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageActionItemStateRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ItemKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<DateTimeOffset?>("MissingSinceUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("State")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)");
+
+                b.Property<DateTimeOffset>("UpdatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("OwnerId", "ItemKey");
+
+                b.ToTable("message_action_item_states");
+            });
+
         modelBuilder.Entity("TayOs.Data.MessageDigestRecord", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -1207,6 +1271,24 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Data.MailboxAccount", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageActionItemRecord", b =>
+            {
+                b.HasOne("TayOs.Data.MessageDigestThreadRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "ThreadKey")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.MessageActionItemStateRecord", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()

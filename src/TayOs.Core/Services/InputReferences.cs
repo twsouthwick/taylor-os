@@ -24,4 +24,14 @@ public static class InputReferences
 
         return remaining.Count == 0;
     }
+
+    /// <summary>
+    /// True when every reference names one of <paramref name="allowed"/>. References may repeat and need not cover every
+    /// input, as when several outputs cite the same input; an invented, empty or null reference still fails.
+    /// </summary>
+    public static bool AllWithin(IEnumerable<string?> references, IEnumerable<string> allowed)
+    {
+        var known = new HashSet<string>(allowed, StringComparer.Ordinal);
+        return references.All(reference => reference is { Length: > 0 } && known.Contains(reference));
+    }
 }
