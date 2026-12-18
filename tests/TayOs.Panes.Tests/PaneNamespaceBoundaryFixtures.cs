@@ -9,6 +9,12 @@ namespace TayOs.Panes.Tests.BoundaryFixtures
     {
         int Value { get; }
     }
+
+    [AttributeUsage(AttributeTargets.All)]
+    public sealed class SharedTypesAttribute(params Type[] types) : Attribute
+    {
+        public Type[] Types { get; } = types;
+    }
 }
 
 namespace TayOs.Panes.Tests.BoundaryFixtures.Layout
@@ -26,6 +32,13 @@ namespace TayOs.Panes.Tests.BoundaryFixtures.Beta
     {
         public static int Count() => 1;
     }
+
+    public sealed class BetaException : Exception;
+
+    public sealed class BetaArrayTarget;
+
+    [AttributeUsage(AttributeTargets.Event)]
+    public sealed class BetaEventAttribute : Attribute;
 
     public sealed class BetaComponent : ComponentBase, SharedFixtureContract
     {
@@ -74,6 +87,38 @@ namespace TayOs.Panes.Tests.BoundaryFixtures.Alpha
         {
             builder.OpenComponent<Beta.BetaComponent>(0);
             builder.CloseComponent();
+        }
+    }
+
+    // Beta appears only as an element of a shared attribute's Type[] argument.
+    [SharedTypes(typeof(Beta.BetaArrayTarget))]
+    public sealed class AlphaNamesBetaInAttributeArray;
+
+    // Beta appears only as an attribute on the event itself, not on its backing field or accessors.
+    public sealed class AlphaAttributesEventWithBeta
+    {
+        [Beta.BetaEvent]
+        public event Action? Changed
+        {
+            add { }
+            remove { }
+        }
+    }
+
+    // Beta appears only in the method's exception-handling clause table.
+    public sealed class AlphaCatchesBetaException
+    {
+        public int Run(Action action)
+        {
+            try
+            {
+                action();
+                return 1;
+            }
+            catch (Beta.BetaException)
+            {
+                return 0;
+            }
         }
     }
 }

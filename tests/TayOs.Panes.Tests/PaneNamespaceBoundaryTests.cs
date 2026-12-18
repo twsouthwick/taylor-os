@@ -78,7 +78,10 @@ public sealed class PaneNamespaceBoundaryTests
     [Fact]
     public void ForbiddenSiblingEdgesAreReportedWithSourceAndTarget()
     {
-        var violations = PaneNamespaceBoundary.FindViolations([typeof(AlphaUsesBetaInLambda).Assembly], FixtureRoot, FixturePanes);
+        string?[] bodyOnlySources = [typeof(AlphaRendersBetaComponent).FullName, typeof(AlphaUsesBetaInLambda).FullName];
+        var violations = PaneNamespaceBoundary.FindViolations([typeof(AlphaUsesBetaInLambda).Assembly], FixtureRoot, FixturePanes)
+            .Where(violation => bodyOnlySources.Contains(violation.Source))
+            .ToArray();
 
         Assert.Equal(
             [
@@ -99,6 +102,21 @@ public sealed class PaneNamespaceBoundaryTests
         Assert.Contains(violations, violation => violation.ToString().StartsWith(
             $"Alpha: {typeof(AlphaRendersBetaComponent).FullName} -> Beta: {typeof(BetaComponent).FullName} (via ",
             StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(typeof(AlphaNamesBetaInAttributeArray), typeof(BetaArrayTarget), " attribute")]
+    [InlineData(typeof(AlphaAttributesEventWithBeta), typeof(BetaEventAttribute), ".Changed")]
+    [InlineData(typeof(AlphaCatchesBetaException), typeof(BetaException), ".Run catch")]
+    public void SiblingEdgesOutsideSignaturesAndIlTokensAreReported(Type source, Type target, string viaSuffix)
+    {
+        var violations = PaneNamespaceBoundary.FindViolations([source.Assembly], FixtureRoot, FixturePanes)
+            .Where(violation => violation.Source == source.FullName)
+            .ToArray();
+
+        var violation = Assert.Single(violations);
+        Assert.Equal(("Alpha", "Beta", target.FullName), (violation.SourcePane, violation.TargetPane, violation.Target));
+        Assert.EndsWith(viaSuffix, violation.Via, StringComparison.Ordinal);
     }
 
     [Fact]

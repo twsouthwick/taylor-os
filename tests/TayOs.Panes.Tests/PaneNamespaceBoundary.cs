@@ -11,7 +11,8 @@ public sealed record PaneBoundaryViolation(string SourcePane, string Source, str
 }
 
 // Finds references from one listed concrete pane namespace (<root>.<Pane>) to another listed pane. Everything else,
-// including the root namespace and shared sub-namespaces such as <root>.Layout, is shared. References are read from signatures, attributes, locals and resolved IL
+// including the root namespace and shared sub-namespaces such as <root>.Layout, is shared. References are read from
+// signatures, attributes (including Type[] arguments), locals, catch clauses and resolved IL
 // tokens, so uses inside method bodies, lambdas, iterators and generated Razor render code are included.
 public static class PaneNamespaceBoundary
 {
@@ -76,7 +77,18 @@ public static class PaneNamespaceBoundary
             {
                 Add(attribute.AttributeType, via);
                 foreach (var argument in attribute.ConstructorArguments.Concat(attribute.NamedArguments.Select(n => n.TypedValue)))
-                    Add(argument.Value as Type, via);
+                    AddArgument(argument, via);
+            }
+        }
+        void AddArgument(CustomAttributeTypedArgument argument, string via)
+        {
+            Add(argument.ArgumentType, via);
+            if (argument.Value is Type value)
+                Add(value, via);
+            else if (argument.Value is IEnumerable<CustomAttributeTypedArgument> elements)
+            {
+                foreach (var element in elements)
+                    AddArgument(element, via);
             }
         }
 
@@ -103,7 +115,10 @@ public static class PaneNamespaceBoundary
         }
 
         foreach (var evt in type.GetEvents(Declared))
+        {
             Add(evt.EventHandlerType, $"{name}.{evt.Name}");
+            AddAttributes(evt.CustomAttributes, $"{name}.{evt.Name}");
+        }
 
         foreach (var method in type.GetMethods(Declared).Cast<MethodBase>().Concat(type.GetConstructors(Declared)))
         {
@@ -131,6 +146,12 @@ public static class PaneNamespaceBoundary
                 continue;
             foreach (var local in body.LocalVariables)
                 Add(local.LocalType, $"{via} local");
+            foreach (var clause in body.ExceptionHandlingClauses)
+            {
+                if (clause.Flags == ExceptionHandlingClauseOptions.Clause)
+                    Add(clause.CatchType, $"{via} catch");
+            }
+
             foreach (var member in ResolveBodyTokens(method, body))
             {
                 switch (member)
