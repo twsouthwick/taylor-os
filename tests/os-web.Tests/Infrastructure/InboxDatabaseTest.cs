@@ -73,7 +73,9 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     {
         var store = Services.GetRequiredService<ConnectedAccountStore>();
         Assert.Equal("connected", await store.SaveAsync(ownerId, provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
-            new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default));
+            new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
+            capabilities: provider == ConnectedAccountSettings.Graph
+                ? ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar : ConnectedAccountCapabilities.Mail));
         var account = (await store.ListAsync(ownerId, default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
         return (account.Id, Provider.Seed(ownerId, subject, $"{subject}@example.test"));
     }
