@@ -41,7 +41,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 ## Dashboard panes
 
 1. Put the component and descriptor in `src/TayOs.Panes.<Pane>` and its tests in `tests/TayOs.Panes.<Pane>.Tests`. Use `PaneComponent` for the shared `Context` and `PaneView<TComponent>` for the descriptor with its stable ID, title and icon. A pane project may reference only Core and `TayOs.Panes`; use shared input interfaces rather than importing another pane, the host or Data.
-2. Reference the RCL from `src/os-web/os-web.csproj` and register `.AddPaneView<TPane>()` in [`PaneViewExtensions`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order is tab order: Today, Overview, Mail, News, Messages, Workstreams, Accounts. No route or `Home.razor` changes are needed.
+2. Reference the RCL from `src/os-web/os-web.csproj` and register `.AddPaneView<TPane>()` in [`PaneViewExtensions`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order is tab order: Today, Calendar, Overview, Mail, News, Messages, Workstreams, Accounts. No route or `Home.razor` changes are needed.
 3. Implement production input adapters in the host and register them in [`PaneInputs.cs`](src/os-web/Components/Panes/PaneInputs.cs). Keep owner IDs explicit, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`. For a new RCL, also add the project to `taylor-os.slnx`, the production `Dockerfile` and the container workflow's path filter.
 
 The shared library has no Razor assets. Pane libraries such as `TayOs.Panes.Overview`, `TayOs.Panes.Accounts`, `TayOs.Panes.Mail`, `TayOs.Panes.News`, `TayOs.Panes.Messages` and `TayOs.Panes.Today` ship their scoped CSS as static

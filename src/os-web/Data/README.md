@@ -150,9 +150,10 @@ from arbitrary clients. Exclude callback query strings from proxy and ingress lo
 In Entra, match the authority to the registration's supported account types: a tenant GUID for
 that organization's tenant, `organizations` for work/school accounts across tenants,
 `consumers` for personal Microsoft accounts, or `common` for a registration allowing both work/school
-and personal accounts. Use delegated `Mail.Read` and `Calendars.Read` plus the OpenID profile
+and personal accounts. Use delegated `Mail.Read` and `Calendars.ReadWrite` plus the OpenID profile
 and offline consent scopes, not application permissions. Your tenant's consent policy may
-require an administrator to approve the app.
+require an administrator to approve the app. Reconnect existing Outlook accounts to grant
+calendar write access before confirming calendar changes.
 
 In Google Cloud, enable the Gmail API, configure the OAuth consent screen and declared scopes,
 and choose Internal (eligible Workspace organizations only) or External. For External apps in

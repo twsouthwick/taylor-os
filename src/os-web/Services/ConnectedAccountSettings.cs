@@ -68,8 +68,8 @@ internal sealed class ConnectedAccountSettings
             var endpoint = $"{EntraHost}/{tenantId}/oauth2/v2.0";
             enabled.Add(new(Graph, "Outlook", origin!, graphClientId.ToString("D"), secret!,
                 endpoint + "/authorize", endpoint + "/token", "https://graph.microsoft.com/oidc/userinfo",
-                ["openid", "profile", "email", "offline_access", "Mail.Read", "Calendars.Read"],
-                ["Mail.Read", "Calendars.Read"]));
+                ["openid", "profile", "email", "offline_access", "Mail.Read", "Calendars.ReadWrite"],
+                ["Mail.Read", "Calendars.ReadWrite"]));
         }
 
         void AddGoogle()
