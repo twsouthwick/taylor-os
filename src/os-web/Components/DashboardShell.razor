@@ -11,10 +11,7 @@ else
 {
     <div class="dashboard-shell">
         <header class="dashboard-header">
-            <div>
-                <p class="eyebrow">Personal workspace</p>
-                <h1>Dashboard</h1>
-            </div>
+            <h1>Dashboard</h1>
             <div class="header-status">
                 <span class="status-dot" aria-hidden="true"></span>
                 @StatusText
@@ -28,7 +25,6 @@ else
                         class="@GetTabClass(tab.Id)"
                         aria-current="@(tab.Id == SelectedTabId ? "true" : null)"
                         @onclick="() => SelectTab(tab.Id)">
-                    <span class="tab-icon" aria-hidden="true">@tab.Icon</span>
                     @tab.Title
                 </button>
             }

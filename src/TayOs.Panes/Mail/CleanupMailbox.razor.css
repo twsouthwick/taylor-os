@@ -1,0 +1,10 @@
+.cleanup-mailbox {
+    padding: 0.85rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+}
+.mailbox-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}

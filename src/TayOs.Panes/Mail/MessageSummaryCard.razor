@@ -1,0 +1,40 @@
+@* A Copilot summary job for one message, marked as generated and kept apart from the message's own text. *@
+<div class="message-summary" role="status">
+    <CopilotOutput>
+        @if (Job.Status == WorkItemStatus.Completed && Job.Summaries.FirstOrDefault() is { } result)
+        {
+            <p class="generated-summary">@result.Value</p>
+            @if (Job.Recommendations.Count > 0)
+            {
+                <strong>Suggested next steps</strong>
+                <ul class="generated-recommendations">
+                    @foreach (var next in Job.Recommendations)
+                    {
+                        <li @key="next.Id"><span>@next.Title</span> <span class="recommendation-rationale">Why: @next.Description</span></li>
+                    }
+                </ul>
+            }
+            <span class="generated-note">Suggestions only. Taylor OS hasn't changed your mailbox or acted on them.</span>
+        }
+        else if (Job.Status == WorkItemStatus.Reconnect)
+        {
+            <span class="sync-error">@Job.Message Open Accounts to reconnect, then summarize again.</span>
+        }
+        else if (Job.IsTerminal)
+        {
+            <span class="sync-error">@Job.Message</span>
+        }
+        else if (Job.Status == WorkItemStatus.Queued)
+        {
+            <span>Queued for Copilot…</span>
+        }
+        else
+        {
+            <span>Summarizing with Copilot…</span>
+        }
+    </CopilotOutput>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WorkItemProgress Job { get; set; } = default!;
+}

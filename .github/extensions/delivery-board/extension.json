@@ -1,0 +1,60 @@
+{
+    "version": 1,
+    "initialization": "module",
+    "canvases": [
+        {
+            "id": "delivery-board",
+            "displayName": "Delivery board",
+            "description": "Live progress of agentic issue delivery in this repo: the main orchestrator, issues in flight with their sessions and PR pipeline stages, the backlog and activity.",
+            "actions": [
+                {
+                    "name": "refresh",
+                    "description": "Reload GitHub state and the delivery ledger, push it to the board, and return the snapshot.",
+                    "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+                }
+            ]
+        }
+    ],
+    "tools": [
+        {
+            "name": "delivery_board_status",
+            "description": "Read this repository's delivery state: the main orchestrator session, recorded workstreams with their sessions and PR stages, open PRs with the next gate (checks, Copilot review, threads, merge state), open issues and recent activity. Read-only. Call before starting delivery work to find out whether a main orchestrator already exists.",
+            "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "delivery_board_orchestrator",
+            "description": "Claim or release this repository's main delivery orchestrator role. Claim defaults to the calling session. Claiming fails when another session holds the role; route new work to that session instead, or set force only after confirming the holder is archived.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["claim", "release"] },
+                    "sessionId": { "type": "string", "description": "Session to make the orchestrator. Defaults to the calling session." },
+                    "name": { "type": "string", "description": "Display name of the orchestrator session." },
+                    "force": { "type": "boolean", "description": "Take over or release a role held by another session. Only use after confirming that session is archived or the user asked." }
+                },
+                "required": ["action"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "delivery_board_record",
+            "description": "Create or update a delivery workstream on the board and optionally log an activity note. Every workstream is tracked by GitHub issues: before creating one, search open and closed issues for the requested work, align a matching issue with the request or create a new one, and pass its number in issues. Record the owning session so the board links to it, the PRs, the status and the next step. Omitted fields keep their saved values.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Stable workstream ID, such as pane-move-today." },
+                    "title": { "type": "string", "description": "Required when creating a workstream." },
+                    "status": { "type": "string", "enum": ["queued", "active", "waiting", "blocked", "done"] },
+                    "sessionId": { "type": "string", "description": "App session ID of the session doing the work." },
+                    "sessionName": { "type": "string" },
+                    "next": { "type": "string", "description": "The next step or the blocker, in a short sentence." },
+                    "prs": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+                    "issues": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "Tracking issue numbers. Required when creating a workstream." },
+                    "note": { "type": "string", "description": "Activity entry to add to the feed, such as a milestone or blocker." }
+                },
+                "required": ["id"],
+                "additionalProperties": false
+            }
+        }
+    ]
+}

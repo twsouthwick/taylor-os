@@ -1,0 +1,19 @@
+.news-add-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.news-add-form label {
+    font-weight: 600;
+}
+
+.news-add-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.news-add-row input {
+    flex: 1 1 16rem;
+}

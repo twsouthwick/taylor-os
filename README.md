@@ -29,9 +29,9 @@ alone. Review the exact changes and apply within 15 minutes. An apply is a separ
 stops further requests, and Jobs distinguishes applied, failed, unconfirmed, and untouched changes.
 Always create a fresh preview after a partial or unconfirmed result.
 
-Use **Theme** in the header to choose **System** (follows your device), **Paper** (light blue and
-white), **Midnight** (dark navy), or **Sage** (warm white and soft green). Taylor OS remembers the
-choice in your browser.
+Taylor OS starts with **Sage** (warm white and soft green). Use the header's theme picker to
+choose **System** (follows your device), **Paper** (light blue and white), or **Midnight** (dark navy).
+Taylor OS remembers the choice in your browser.
 
 ## What you need
 
@@ -120,8 +120,9 @@ The dashboard tabs are **Overview**, **Mail**, **News**, **Workstreams**, and **
 **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. You can
 rename, group, pause, or remove subscriptions. Active feeds refresh in the background every 15
 minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Workstreams** shows
-progress and lets you cancel. The News digest shows saved feed excerpts and reports source errors
-separately, without clearing saved entries when a source fails.
+progress and lets you cancel. Select a job to follow its recent log as it runs. Logs expire from the
+cache one hour after the last entry for each attempt. The News digest shows saved feed excerpts and
+reports source errors separately, without clearing saved entries when a source fails.
 
 Choose **Add private feed** for a feed that needs HTTPS Basic or Bearer credentials. For subscriber
 articles, choose **Add article credentials** on the subscription and enter the publisher's exact

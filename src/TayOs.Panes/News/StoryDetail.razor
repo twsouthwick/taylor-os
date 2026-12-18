@@ -1,0 +1,55 @@
+<PaneDetail Title="@Entry?.Title" EmptyText="Select a story to read it." ActionsLabel="Story actions" Meta="@Meta"
+            Actions="@(Entry is null || (Entry.Url is null && Access?.Publisher is null && Access?.ReconnectFeed is null) ? null : Actions)">
+    @if (Entry is { } entry)
+    {
+        @if (entry.Excerpt is not null)
+        {
+            <p class="news-excerpt">@entry.Excerpt</p>
+        }
+        <div class="news-story-notes">
+            <span><strong>@entry.StatusLabel:</strong> @(entry.ArticleReason ?? "The article has not been checked yet.")</span>
+            @if (entry.FromPrivateFeed)
+            {
+                <span>Private feed content stays local.</span>
+            }
+            else if (entry.ArticleCredentialOrigin is not null && Access?.AllowsArticleText != true)
+            {
+                <span>@(entry.Excerpt is null ? "No excerpt available for AI summaries." : "Feed excerpt only for AI summaries.")</span>
+            }
+        </div>
+    }
+</PaneDetail>
+
+@code {
+    [Parameter] public NewsDigestEntry? Entry { get; set; }
+
+    [Parameter] public StoryAccess? Access { get; set; }
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherView> OnSignIn { get; set; }
+
+    [Parameter] public EventCallback<NewsSubscriptionView> OnReconnectArticle { get; set; }
+
+    private RenderFragment Meta => __builder =>
+    {
+        <span>@Entry!.FeedTitle</span>
+        <StatusChip Tone="@NewsLabels.ArticleTone(Entry)">@Entry.StatusLabel</StatusChip>
+    };
+
+    private RenderFragment Actions => __builder =>
+    {
+        @if (Entry!.Url is { } url)
+        {
+            <a class="button-primary" href="@url" rel="noreferrer" target="_blank">Open article</a>
+        }
+        @if (Access?.Publisher is { } publisher)
+        {
+            <button type="button" disabled="@Busy" @onclick="() => OnSignIn.InvokeAsync(publisher)">Reconnect @publisher.Name</button>
+        }
+        else if (Access?.ReconnectFeed is { } feed)
+        {
+            <button type="button" disabled="@Busy" @onclick="() => OnReconnectArticle.InvokeAsync(feed)">Reconnect article access</button>
+        }
+    };
+}

@@ -1,0 +1,31 @@
+<section class="news-publishers" aria-labelledby="news-publishers-heading">
+    <h3 id="news-publishers-heading">Publisher sign-in</h3>
+    <p class="news-hint">For supported publishers only. Sign-in opens a separate, isolated browser window where you complete every
+        step yourself, including MFA. Taylor OS doesn't fill in forms, solve CAPTCHAs or get around paywalls,
+        and other publishers stay excerpt-only.</p>
+    <ul class="news-publisher-list">
+        @foreach (var publisher in Publishers)
+        {
+            <PublisherCard @key="publisher.Id" Publisher="publisher" Busy="Busy"
+                           OnStart="() => OnStart.InvokeAsync(publisher)" OnFinish="() => OnFinish.InvokeAsync(publisher)"
+                           OnCancel="() => OnCancel.InvokeAsync(publisher)" OnSignOut="() => OnSignOut.InvokeAsync(publisher)"
+                           OnConsent="() => OnConsent.InvokeAsync(publisher)" />
+        }
+    </ul>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<NewsPublisherView> Publishers { get; set; } = [];
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherView> OnStart { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherView> OnFinish { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherView> OnCancel { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherView> OnSignOut { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherView> OnConsent { get; set; }
+}

@@ -1,0 +1,8 @@
+.rationale,
+.left-alone-reason {
+    margin: 0;
+}
+
+.left-alone-reason {
+    color: var(--text-muted);
+}

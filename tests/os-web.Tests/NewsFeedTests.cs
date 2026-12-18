@@ -185,7 +185,7 @@ public sealed class NewsFeedTests
             </body></opml>
             """;
 
-        var rows = await service.PreviewRowsAsync(Xml(opml), (_, _) => Task.FromResult(new HashSet<string>()), default);
+        var rows = await service.PreviewRowsAsync(Guid.NewGuid(), Xml(opml), (_, _) => Task.FromResult(new HashSet<string>()), default);
 
         Assert.Equal([ImportDisposition.Rejected, ImportDisposition.New], rows.Select(row => row.Disposition));
         Assert.Contains("could not be decompressed", rows[0].Reason);
@@ -218,14 +218,15 @@ public sealed class NewsFeedTests
                 <outline xmlUrl="https://temp.example/feed"/>
             </body></opml>
             """;
-        var rows = await service.PreviewRowsAsync(Xml(opml), (_, _) => Task.FromResult(new HashSet<string>()), default);
+        var owner = Guid.NewGuid();
+        var rows = await service.PreviewRowsAsync(owner, Xml(opml), (_, _) => Task.FromResult(new HashSet<string>()), default);
         Assert.Equal([ImportDisposition.New, ImportDisposition.Duplicate, ImportDisposition.New], rows.Select(row => row.Disposition));
         Assert.Equal("https://new.example/feed", rows[0].Feed?.Url);
         Assert.Contains("entry 1", rows[1].Reason);
         Assert.Equal("https://temp.example/feed", rows[2].Feed?.Url);
 
         var queried = new List<string[]>();
-        rows = await service.PreviewRowsAsync(Xml(opml), (urls, _) =>
+        rows = await service.PreviewRowsAsync(owner, Xml(opml), (urls, _) =>
         {
             queried.Add(urls);
             return Task.FromResult(urls.Contains("https://new.example/feed")
@@ -310,6 +311,74 @@ public sealed class NewsFeedTests
     }
 
     [Fact]
+    public async Task InternalFeedDialsPinnedAddressOnlyForTheConfiguredOwnerAndExactSubscriptionUrl()
+    {
+        var owner = Guid.NewGuid();
+        var url = new Uri("http://fixture.lan:8080/rss");
+        var sibling = new Uri(url, "/other");
+        var requests = new List<string>();
+        var dials = new List<IPEndPoint>();
+        using var feeds = new InternalFeeds(InternalFeed(owner, url.AbsoluteUri, "192.168.10.20"), (endpoint, _) =>
+        {
+            dials.Add(endpoint);
+            return new(new FeedWireStream($"200 OK\r\nContent-Length: {Encoding.UTF8.GetByteCount(Rss)}\r\n\r\n{Rss}", requests));
+        });
+        using var publicHandler = PublicHttpFetcher.CreateHandler();
+        publicHandler.ConnectCallback = (context, ct) => PublicHttpFetcher.ConnectAsync(context.DnsEndPoint,
+            (_, _) => new([IPAddress.Parse("192.168.10.20")]),
+            (_, _) => throw new InvalidOperationException("The public transport must not dial the private address."), ct);
+        using var fetcher = new PublicHttpFetcher(new HttpClient(publicHandler), TimeProvider.System, TimeSpan.Zero, feeds);
+        var subscriptions = new NewsSubscriptions(null!, fetcher);
+
+        var rows = await subscriptions.PreviewRowsAsync(owner,
+            Xml($"""<opml version="2.0"><body><outline xmlUrl="{url}"/></body></opml>"""),
+            (_, _) => Task.FromResult(new HashSet<string>()), default);
+        Assert.Equal(ImportDisposition.New, Assert.Single(rows).Disposition);
+        Assert.Equal(new IPEndPoint(IPAddress.Parse("192.168.10.20"), 8080), Assert.Single(dials));
+        Assert.StartsWith("GET /rss HTTP/1.1\r\n", Assert.Single(requests));
+        Assert.Contains("Host: fixture.lan:8080\r\n", requests[0]);
+
+        foreach (var fetch in new Func<Task<FeedResponse>>[]
+        {
+            () => fetcher.FetchSubscriptionAsync(Guid.NewGuid(), url, default),
+            () => fetcher.FetchSubscriptionAsync(owner, sibling, default),
+            () => fetcher.FetchAsync(url, default)
+        })
+        {
+            Assert.Contains("Destination blocked", (await Assert.ThrowsAsync<FeedInputException>(fetch)).Message);
+        }
+        Assert.Single(dials);
+    }
+
+    [Fact]
+    public async Task InternalFeedsDoNotFollowRedirects()
+    {
+        var owner = Guid.NewGuid();
+        var url = new Uri("http://fixture.lan/rss");
+        var requests = new List<string>();
+        using var feeds = new InternalFeeds(InternalFeed(owner, url.AbsoluteUri, "10.1.2.3"), (_, _) =>
+            new(new FeedWireStream("302 Found\r\nLocation: /other\r\nContent-Length: 0\r\n\r\n", requests)));
+        using var fetcher = new PublicHttpFetcher(new HttpClient(new FakeHttpHandler((_, _) =>
+            throw new InvalidOperationException("An internal redirect must not fall back to the public transport."))),
+            TimeProvider.System, TimeSpan.Zero, feeds);
+
+        Assert.Contains("cannot redirect", (await Assert.ThrowsAsync<FeedInputException>(
+            () => fetcher.FetchSubscriptionAsync(owner, url, default))).Message);
+        Assert.StartsWith("GET /rss HTTP/1.1\r\n", Assert.Single(requests));
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("169.254.169.254")]
+    [InlineData("8.8.8.8")]
+    [InlineData("::ffff:10.1.2.3")]
+    public void InternalFeedsRejectAddressesOutsideThePrivateLanRanges(string address) =>
+        Assert.False(InternalFeeds.IsValid(InternalFeed(Guid.NewGuid(), "http://fixture.lan/rss", address)));
+
+    private static InternalFeedsOptions InternalFeed(Guid owner, string url, string address) =>
+        new() { InternalFeeds = [new InternalFeedEntry { OwnerId = owner, Url = url, Address = address }] };
+
+    [Fact]
     public async Task CapsRedirectsAndBothDeclaredAndStreamedResponseSizes()
     {
         var count = 0;
@@ -373,7 +442,7 @@ public sealed class NewsFeedTests
         });
         var service = new NewsSubscriptions(null!, fetcher);
 
-        var rows = await service.PreviewRowsAsync(Xml(opml), (_, _) => Task.FromResult(
+        var rows = await service.PreviewRowsAsync(Guid.NewGuid(), Xml(opml), (_, _) => Task.FromResult(
             new HashSet<string>(StringComparer.Ordinal) { "https://existing.example/feed" }), default);
 
         Assert.Equal([ImportDisposition.New, ImportDisposition.Duplicate, ImportDisposition.Duplicate,
@@ -414,7 +483,7 @@ public sealed class NewsFeedTests
     {
         using var fetcher = FakeFetcher(_ => throw new InvalidOperationException("Invalid OPML must not fetch feeds."));
         var service = new NewsSubscriptions(null!, fetcher);
-        var error = await Assert.ThrowsAsync<FeedInputException>(() => service.PreviewRowsAsync(document,
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => service.PreviewRowsAsync(Guid.NewGuid(), document,
             (_, _) => throw new InvalidOperationException("Invalid OPML must not query subscriptions."), default));
         Assert.Contains(reason, error.Message);
     }
@@ -459,6 +528,18 @@ public sealed class NewsFeedTests
     private sealed class NonSeekableStream(int size) : MemoryStream(new byte[size])
     {
         public override bool CanSeek => false;
+    }
+
+    private sealed class FeedWireStream(string response, List<string> requests)
+        : MemoryStream(Encoding.UTF8.GetBytes($"HTTP/1.1 {response}"), writable: false)
+    {
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            requests.Add(Encoding.ASCII.GetString(buffer.Span));
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class StalledStream : MemoryStream

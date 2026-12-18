@@ -31,6 +31,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         try
         {
             var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
+            execution.Log.LogInformation("Checking the Outlook connection and calendar permissions.");
             var account = await accounts.GetGrantAsync(execution.OwnerId, alias, ct);
             if (account?.Provider != ConnectedAccountSettings.Graph
                 || !account.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar))
@@ -54,22 +55,27 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             var from = utcDay.AddDays(-2);
             var until = utcDay.AddDays(9);
             OutlookCalendar[] calendars;
+            execution.Log.LogInformation("Reading calendars and events from Microsoft Graph.");
             try
             {
                 calendars = await provider.ReadCalendarsAsync(mailbox, grant, from, until, ct);
             }
             catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired && !grantWasRefreshed)
             {
+                execution.Log.LogWarning("Microsoft Graph rejected calendar access. Refreshing the grant before trying again.");
                 grant = await RefreshGrantAsync();
+                execution.Log.LogInformation("Trying the calendar request again.");
                 calendars = await provider.ReadCalendarsAsync(mailbox, grant, from, until, ct);
             }
 
+            execution.Log.LogInformation("Saving the refreshed agenda.");
             EnsureSaved(await store.MarkSyncedAsync(execution.Lease, account, ct), ct);
             await agenda.SaveAsync(scope, new CalendarSnapshot(from, until, calendars), ct);
             return new(new([], [], 1, 0), "Outlook calendars refreshed.");
 
             async Task<DelegatedTokens> RefreshGrantAsync()
             {
+                execution.Log.LogInformation("Renewing Outlook access.");
                 var refreshed = await provider.RefreshGrantAsync(mailbox, grant, ct);
                 EnsureSaved(await store.SaveRefreshedGrantAsync(execution.Lease, account, refreshed, ct), ct);
                 return refreshed;
@@ -86,12 +92,31 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         }
         catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.Throttled)
         {
+            execution.Log.LogWarning("Microsoft throttled the request (HTTP 429).");
             throw new TransientJobException("Outlook is throttling calendar refresh. The cached agenda was kept.", "calendar_throttled");
         }
         catch (Exception ex) when (ex is EmailProviderException or HttpRequestException or JsonException
             || ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning("Outlook calendar refresh failed ({FailureType}).", ex.GetType().Name);
+            switch (ex)
+            {
+                case HttpRequestException { StatusCode: { } status }:
+                    execution.Log.LogWarning("Microsoft returned HTTP {StatusCode}.", (int)status);
+                    break;
+                case HttpRequestException:
+                    execution.Log.LogWarning("The connection to Microsoft failed before an HTTP response arrived.");
+                    break;
+                case JsonException:
+                    execution.Log.LogWarning("Microsoft returned calendar or authorization data Taylor OS could not read.");
+                    break;
+                case TaskCanceledException:
+                    execution.Log.LogWarning("The request to Microsoft timed out.");
+                    break;
+                case EmailProviderException providerFailure:
+                    execution.Log.LogWarning("The Outlook provider failed ({Failure}).", providerFailure.Failure);
+                    break;
+            }
             throw new TransientJobException("Outlook calendars could not be refreshed. The cached agenda was kept.", "calendar_unavailable");
         }
     }
