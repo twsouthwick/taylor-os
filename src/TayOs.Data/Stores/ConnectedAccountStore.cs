@@ -28,6 +28,7 @@ internal interface IConnectedAccountStore
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false);
     Task<string?> RemoveAsync(Guid ownerId, string id, CancellationToken ct);
     Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct);
+    Task<CacheScope?> GetCacheScopeAsync(Guid ownerId, string connectionId, CancellationToken ct);
     Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct);
     Task<MailboxGrant?> SaveRefreshedTokensAsync(Guid ownerId, MailboxGrant grant, DelegatedTokens tokens, CancellationToken ct);
 }
@@ -117,6 +118,11 @@ internal sealed class ConnectedAccountStore(
             await db.InboxSyncStates.Where(s => s.MailboxAlias == account.ConnectionId && s.Status == InboxSyncStatus.Reconnect)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, InboxSyncStatus.Failed)
                     .SetProperty(x => x.LastError, "Reconnected. Waiting for the next sync."), ct);
+            // The old grant's calendar Reconnect outcome no longer applies, so Today can refresh the agenda again.
+            await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId && j.Kind == JobKind.SyncCalendar
+                    && j.Status == WorkItemStatus.Reconnect)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, WorkItemStatus.Failed)
+                    .SetProperty(x => x.Message, "Reconnected. Waiting for the next calendar refresh."), ct);
         }
 
         await db.SaveChangesAsync(ct);

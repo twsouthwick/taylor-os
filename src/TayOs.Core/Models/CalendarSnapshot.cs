@@ -15,6 +15,13 @@ public sealed record CalendarSnapshot(DateTimeOffset From, DateTimeOffset Until,
 public sealed record CalendarAccount(string Id, string Name, CalendarSnapshot? Snapshot,
     HashSet<string> Excluded, DateTimeOffset? SyncedAt)
 {
+    /// <summary>
+    /// Set when a background refresh is due: the cached agenda is missing after an earlier refresh, or older than
+    /// the refresh interval. It is the refresh's request ID, shared by every Today tab for the same connection
+    /// generation and refresh interval, so concurrent tabs queue one job.
+    /// </summary>
+    public string? RefreshKey { get; init; }
+
     public CalendarSnapshot? Included => Snapshot is null ? null : Snapshot with
     {
         Calendars = Snapshot.Calendars.Where(c => !Excluded.Contains(c.Id)).ToArray()
