@@ -1,0 +1,39 @@
+@if (Threads.Count == 0)
+{
+    <PaneState State="@EmptyState">@EmptyText</PaneState>
+}
+else
+{
+    <div class="thread-list @Class" role="list" aria-label="@Label">
+        <Virtualize TItem="PaneMessageThread" Items="@(Threads as ICollection<PaneMessageThread> ?? Threads.ToArray())" ItemSize="76" Context="thread">
+            <div role="listitem" @key="thread.Key">
+                <ThreadRow Thread="thread" Connection="@ConnectionFor(thread)" Now="Now" Selected="@(thread.Key == SelectedKey)"
+                           OnSelected="() => OnSelected.InvokeAsync(thread)" />
+            </div>
+        </Virtualize>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<PaneMessageThread> Threads { get; set; } = [];
+
+    [Parameter] public IReadOnlyList<PaneMessageConnection> Connections { get; set; } = [];
+
+    [Parameter, EditorRequired] public DateTimeOffset Now { get; set; }
+
+    [Parameter] public string? SelectedKey { get; set; }
+
+    [Parameter] public EventCallback<PaneMessageThread> OnSelected { get; set; }
+
+    [Parameter] public string Label { get; set; } = "Conversations";
+
+    /// <summary>Extra class for the list, such as <c>older-threads</c>.</summary>
+    [Parameter] public string? Class { get; set; }
+
+    [Parameter] public string EmptyText { get; set; } = "No conversations.";
+
+    [Parameter] public string EmptyState { get; set; } = "empty";
+
+    private PaneMessageConnection? ConnectionFor(PaneMessageThread thread) =>
+        Connections.FirstOrDefault(connection => connection.Alias == thread.ConnectionAlias);
+}

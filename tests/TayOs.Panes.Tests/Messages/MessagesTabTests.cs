@@ -27,7 +27,9 @@ public sealed class MessagesTabTests
         Assert.Equal(OwnerId, Assert.Single(source.RequestedOwners));
         Assert.Contains("Connect Outlook or Gmail in Accounts", tab.Find("[data-state=no-account]").TextContent);
         Assert.Empty(tab.FindAll("[data-state=empty]"));
-        Assert.Empty(tab.FindAll(".thread-card"));
+        Assert.Empty(tab.FindAll(".thread-row"));
+        Assert.Empty(tab.FindAll(".pane-rail"));
+        Assert.Empty(tab.FindAll("button.refresh-digest"));
     }
 
     [Fact]
@@ -40,44 +42,58 @@ public sealed class MessagesTabTests
 
         var tab = Render(context);
 
-        Assert.Equal("No conversations in the last 7 days.", tab.Find("[data-state=empty]").TextContent);
+        Assert.Equal("No conversations in the last 7 days.", Text(tab.Find("[data-state=empty]")));
+        Assert.NotNull(tab.Find(".pane-rail__footer .messages-freshness"));
         Assert.Collection(tab.FindAll(".messages-freshness li"),
             item => Assert.Equal(["Work mail (Outlook)", "Synced 5 minutes ago"], item.QuerySelectorAll("span").Select(Text)),
             item => Assert.Equal(["Personal mail (Gmail)", "Not synced yet"], item.QuerySelectorAll("span").Select(Text)));
         Assert.Empty(tab.FindAll("[data-state=reconnect]"));
         Assert.Empty(tab.FindAll("[data-state=no-account]"));
+        Assert.Contains("Select a conversation", tab.Find("[data-state=no-selection]").TextContent);
     }
 
     [Fact]
     public async Task ListsThreadFactsNewestFirstAndBadgesNeedsYou()
     {
-        await using var context = CreateContext(new FakeSource(new(
-            [new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddHours(-1))],
-            [
-                new("mail.work.older", "work", MessageSourceKind.Outlook, "Older", 2, 3, Now.AddDays(-2), false),
-                new("mail.work.newest", "work", MessageSourceKind.Outlook, "", 1, 1, Now.AddSeconds(-10), false),
-                new("mail.work.needs", "work", MessageSourceKind.Outlook, "Budget review", 4, 12, Now.AddHours(-3), true)
-            ])));
+        await using var context = CreateContext(new FakeSource(Three));
 
         var tab = Render(context);
 
-        Assert.Collection(tab.FindAll(".thread-card"),
-            card =>
+        Assert.Equal("1 need you", tab.Find(".pane-command-bar__badge").TextContent);
+        Assert.Collection(tab.FindAll(".thread-row"),
+            row =>
             {
-                Assert.Equal("(No subject)", card.QuerySelector("strong")?.TextContent);
-                Assert.Null(card.QuerySelector(".needs-you"));
-                Assert.Equal("1 participant · 1 message · just now", Text(card.QuerySelector(".thread-facts")!));
+                Assert.Equal("(No subject)", row.QuerySelector(".thread-row__subject")?.TextContent);
+                Assert.Null(row.QuerySelector(".status-chip"));
+                Assert.Equal("1 participant · 1 message · just now", Text(row.QuerySelector(".thread-facts")!));
             },
-            card =>
+            row =>
             {
-                Assert.Equal("Budget review", card.QuerySelector("strong")?.TextContent);
-                Assert.NotNull(card.QuerySelector(".needs-you"));
-                Assert.Equal("Outlook · Work mail", card.QuerySelector(".thread-source")?.TextContent);
-                Assert.Equal("4 participants · 12 messages · 3 hours ago", Text(card.QuerySelector(".thread-facts")!));
-                Assert.Equal(Now.AddHours(-3).ToString("o"), card.QuerySelector("time")?.GetAttribute("datetime"));
+                Assert.Equal("Budget review", row.QuerySelector(".thread-row__subject")?.TextContent);
+                Assert.Equal("Needs you", row.QuerySelector(".status-chip")?.TextContent);
+                Assert.Equal("Outlook · Work mail", row.QuerySelector(".thread-source")?.TextContent);
+                Assert.Equal("4 participants · 12 messages · 3 hours ago", Text(row.QuerySelector(".thread-facts")!));
+                Assert.Equal(Now.AddHours(-3).ToString("o"), row.QuerySelector("time")?.GetAttribute("datetime"));
             },
-            card => Assert.Equal("2 participants · 3 messages · 2 days ago", Text(card.QuerySelector(".thread-facts")!)));
+            row => Assert.Equal("2 participants · 3 messages · 2 days ago", Text(row.QuerySelector(".thread-facts")!)));
         Assert.Empty(tab.FindAll("[data-state=empty]"));
+    }
+
+    [Fact]
+    public async Task NeedsYouFiltersTheListAndSelectingAThreadShowsItsFacts()
+    {
+        await using var context = CreateContext(new FakeSource(Three));
+        var tab = Render(context);
+
+        await Navigate(tab, "Needs you");
+        var row = Assert.Single(tab.FindAll(".thread-row"));
+        await row.ClickAsync(new());
+
+        Assert.Equal("true", tab.Find(".thread-row").GetAttribute("aria-current"));
+        var detail = tab.Find(".pane-detail");
+        Assert.Equal("Budget review", detail.QuerySelector("h3")?.TextContent);
+        Assert.Equal("Outlook · Work mail", detail.QuerySelector(".thread-source")?.TextContent);
+        Assert.Contains("isn't in your digest", detail.TextContent);
     }
 
     [Theory]
@@ -109,13 +125,13 @@ public sealed class MessagesTabTests
 
         var tab = Render(context);
 
-        Assert.Equal("Conversations couldn't be loaded. Try again in a moment.", tab.Find("[data-state=load-failed]").TextContent);
+        Assert.Equal("Conversations couldn't be loaded. Try again in a moment.", tab.Find("[data-state=load-failed] p").TextContent);
         Assert.Empty(tab.FindAll("[data-state=no-account]"));
         Assert.Empty(tab.FindAll("[data-state=empty]"));
 
         source.Failure = null;
         source.Result = new([new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now)], []);
-        await tab.Find("button").ClickAsync(new());
+        await Button(tab, "Try again").ClickAsync(new());
 
         Assert.Empty(tab.FindAll("[data-state=load-failed]"));
         Assert.NotNull(tab.Find("[data-state=empty]"));
@@ -140,12 +156,20 @@ public sealed class MessagesTabTests
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([sync with { Status = WorkItemStatus.Completed }], null, default, default)));
 
         Assert.Equal(2, source.RequestedOwners.Count);
-        Assert.Equal("Fresh", tab.Find(".thread-card strong").TextContent);
+        Assert.Equal("Fresh", tab.Find(".thread-row__subject").TextContent);
         Assert.Contains("Synced just now", tab.Find(".messages-freshness").TextContent);
 
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([Job("classify", JobKind.ClassifyMessages, WorkItemStatus.Queued)], null, default, default)));
         Assert.Equal(3, source.RequestedOwners.Count);
     }
+
+    private static readonly PaneMessages Three = new(
+        [new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddHours(-1))],
+        [
+            new("mail.work.older", "work", MessageSourceKind.Outlook, "Older", 2, 3, Now.AddDays(-2), false),
+            new("mail.work.newest", "work", MessageSourceKind.Outlook, "", 1, 1, Now.AddSeconds(-10), false),
+            new("mail.work.needs", "work", MessageSourceKind.Outlook, "Budget review", 4, 12, Now.AddHours(-3), true)
+        ]);
 
     private static readonly PaneMessages OneThread = new(
         [new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddMinutes(-5))],
@@ -158,45 +182,56 @@ public sealed class MessagesTabTests
     ]);
 
     [Fact]
-    public async Task TheSavedDigestIsLabeledAsGeneratedAndLinksEachSummaryToItsThread()
+    public async Task TheSavedDigestIsLabeledAsGeneratedAndOpensEachSyncedThread()
     {
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
-
         var tab = Render(context);
 
-        Assert.Contains("never sent", tab.Find(".messages-digest .copilot-disclosure").TextContent);
-        var generated = tab.Find(".digest-generated");
-        Assert.Equal("Generated by Copilot", generated.GetAttribute("aria-label"));
-        Assert.Equal("Generated by Copilot · may be inaccurate", generated.QuerySelector(".generated-label")?.TextContent);
-        Assert.Equal("Updated 2 hours ago", generated.QuerySelector(".digest-freshness")?.TextContent);
-        Assert.Null(generated.Closest(".thread-list"));
-        Assert.Equal(["Work planning", "Personal"], generated.QuerySelectorAll("h4").Select(Text));
-        Assert.Collection(generated.QuerySelectorAll(".digest-thread"),
+        Assert.Contains("never sent", tab.Find(".pane-rail__footer .copilot-disclosure").TextContent);
+        Assert.Equal("2", tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Digest")).QuerySelector(".pane-rail-item__count")?.TextContent);
+        await Navigate(tab, "Digest");
+
+        var output = tab.Find(".copilot-output");
+        Assert.Equal("Generated by Copilot", output.GetAttribute("aria-label"));
+        Assert.Equal("Generated by Copilot · may be inaccurate", output.QuerySelector(".generated-label")?.TextContent);
+        Assert.Equal("Updated 2 hours ago", output.QuerySelector(".digest-freshness")?.TextContent);
+        Assert.Null(output.Closest(".thread-list"));
+        Assert.Equal(["Work planning", "Personal"], output.QuerySelectorAll("h4").Select(Text));
+        Assert.Collection(output.QuerySelectorAll(".digest-thread"),
             item =>
             {
-                Assert.Equal("#thread-mail.work.budget", item.QuerySelector("a")?.GetAttribute("href"));
-                Assert.Equal("Budget review", item.QuerySelector("a")?.TextContent);
-                Assert.NotNull(item.QuerySelector(".needs-you"));
+                Assert.Equal("Budget review", item.QuerySelector("button.digest-thread__open")?.TextContent);
+                Assert.Equal("Needs you", item.QuerySelector(".status-chip")?.TextContent);
                 Assert.Equal("Dana needs budget approval by Friday.", item.QuerySelector(".digest-summary")?.TextContent);
             },
             item =>
             {
-                Assert.Equal("(No subject)", item.QuerySelector("a")?.TextContent);
-                Assert.Null(item.QuerySelector(".needs-you"));
+                // A conversation that's no longer synced has no conversation to open.
+                Assert.Null(item.QuerySelector("button"));
+                Assert.Equal("(No subject)", item.QuerySelector(".digest-thread__subject")?.TextContent);
             });
-        Assert.Equal("thread-mail.work.budget", tab.Find(".thread-card").Id);
         Assert.Empty(tab.FindAll("[data-state^=digest-]"));
+
+        await tab.Find("button.digest-thread__open").ClickAsync(new());
+
+        Assert.Equal("Recent", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+        Assert.Equal("true", tab.Find(".thread-row").GetAttribute("aria-current"));
+        Assert.Equal("Budget review", tab.Find(".pane-detail h3").TextContent);
+        Assert.Equal("Dana needs budget approval by Friday.", tab.Find(".pane-detail .copilot-output .digest-summary").TextContent);
     }
 
     [Fact]
     public async Task OwnerWithoutADigestIsInvitedToRefresh()
     {
         await using var context = CreateContext(new FakeSource(OneThread));
-
         var tab = Render(context);
+
+        await Navigate(tab, "Digest");
 
         Assert.Contains("No digest yet.", tab.Find("[data-state=digest-none]").TextContent);
         Assert.Empty(tab.FindAll(".digest-generated"));
+        await Navigate(tab, "Action items");
+        Assert.NotNull(tab.Find("[data-state=digest-none]"));
     }
 
     [Fact]
@@ -224,6 +259,7 @@ public sealed class MessagesTabTests
         digest.Result = SavedDigest;
         tab.Render(parameters => parameters.Add(t => t.Context,
             new PaneViewContext([queued with { Status = WorkItemStatus.Completed, UpdatedAt = Now.AddSeconds(5) }], null, default, default)));
+        await Navigate(tab, "Digest");
 
         Assert.Equal(2, digest.RequestedOwners.Count);
         Assert.NotNull(tab.Find(".digest-generated"));
@@ -242,6 +278,7 @@ public sealed class MessagesTabTests
         var job = Job("digest", JobKind.DigestMessages, status) with { Message = "Copilot returned an invalid result.", ConnectionAlias = null };
 
         var tab = Render(context, [job]);
+        await Navigate(tab, "Digest");
 
         Assert.Equal(text, Text(tab.Find($"[data-state={state}]")));
         Assert.Equal(2, tab.FindAll(".digest-thread").Count);
@@ -272,6 +309,7 @@ public sealed class MessagesTabTests
         var digest = new FakeDigest(SavedDigest);
         await using var context = CreateContext(new FakeSource(OneThread), digest);
         var tab = Render(context);
+        await Navigate(tab, "Digest");
         var completed = Job("digest", JobKind.DigestMessages, WorkItemStatus.Completed) with { ConnectionAlias = null };
 
         digest.Failure = new TimeoutException();
@@ -288,12 +326,26 @@ public sealed class MessagesTabTests
         Assert.Single(tab.FindAll(".digest-thread"));
     }
 
+    [Theory]
+    [InlineData("Digest")]
+    [InlineData("Action items")]
+    public async Task AFirstDigestReadFailureIsAnnounced(string view)
+    {
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(null) { Failure = new TimeoutException() });
+        var tab = Render(context);
+
+        await Navigate(tab, view);
+
+        Assert.Equal("The saved digest couldn't be loaded. Try again in a moment.", Text(tab.Find("[data-state=digest-load-failed][role=status]")));
+    }
+
     [Fact]
     public async Task ConversationsLeftOutOfTheDigestAreCounted()
     {
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest with { OmittedThreads = 12 }));
-
         var tab = Render(context);
+
+        await Navigate(tab, "Digest");
 
         Assert.Equal("12 conversations aren't in this digest. A digest covers your most important and most recent conversations, up to a limit.",
             Text(tab.Find("[data-state=digest-omitted]")));
@@ -311,22 +363,22 @@ public sealed class MessagesTabTests
     };
 
     [Fact]
-    public async Task ActionItemsAreShownAboveTheSummariesByDueDateThenRecencyAndLabeledAsGenerated()
+    public async Task ActionItemsAreOrderedByDueDateThenRecencyLabeledAsGeneratedAndOpenTheirThreads()
     {
         var source = new FakeSource(OneThread);
         source.Older.Add(new("mail.work.old", "work", MessageSourceKind.Outlook, "Old thread", 2, 2, Now.AddDays(-9), false));
         await using var context = CreateContext(source, new FakeDigest(DigestWithActions));
-
         var tab = Render(context);
+        Assert.Equal("4", tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Action items")).QuerySelector(".pane-rail-item__count")?.TextContent);
+
+        await Navigate(tab, "Action items");
 
         var section = tab.Find(".action-items");
         Assert.Equal("Action items", section.QuerySelector("h4")?.TextContent);
-        Assert.Contains("Generated by Copilot", section.QuerySelector(".generated-label")?.TextContent);
-        Assert.Contains("suggestions only", section.QuerySelector(".generated-label")?.TextContent);
+        var label = section.Closest(".copilot-output")!.QuerySelector(".generated-label")!.TextContent;
+        Assert.Contains("Generated by Copilot", label);
+        Assert.Contains("suggestions only", label);
         Assert.Contains("Nothing is sent", section.QuerySelector(".action-items-note")?.TextContent);
-        // The section comes before the summaries.
-        Assert.Equal(section, tab.FindAll(".action-items, .digest-generated")[0]);
-        Assert.Null(section.Closest(".thread-list"));
         Assert.Equal(["Approve the Q3 budget", "Send the slides", "Confirm dinner", "Book the room"],
             section.QuerySelectorAll(".action-text").Select(Text));
         Assert.Collection(section.QuerySelectorAll(".action-item"),
@@ -334,28 +386,29 @@ public sealed class MessagesTabTests
             {
                 Assert.Equal("Asked of you · Due Fri, Dec 18, 2026", Text(item.QuerySelector(".action-facts")!));
                 Assert.Equal("2026-12-18", item.QuerySelector("time")?.GetAttribute("datetime"));
-                Assert.Equal("#thread-mail.work.budget", item.QuerySelector("a")?.GetAttribute("href"));
-                Assert.Equal("Budget review", item.QuerySelector("a")?.TextContent);
+                Assert.Equal("Budget review", item.QuerySelector("button.action-thread")?.TextContent);
             },
             item => Assert.Equal("Asked of someone else · Due Mon, Dec 21, 2026", Text(item.QuerySelector(".action-facts")!)),
             item =>
             {
                 Assert.Equal("Who it's asked of isn't stated · No due date stated", Text(item.QuerySelector(".action-facts")!));
-                Assert.Equal("(No subject)", item.QuerySelector("a")?.TextContent);
-                // A conversation that's no longer synced links to its digest entry instead.
-                Assert.Equal("#digest-thread-mail.home.dinner", item.QuerySelector("a")?.GetAttribute("href"));
+                // A conversation that's no longer synced has nothing to open.
+                Assert.Equal("(No subject)", item.QuerySelector("span.action-thread")?.TextContent);
             },
-            item => Assert.Equal("#thread-mail.work.old", item.QuerySelector("a")?.GetAttribute("href")));
-        // Every link resolves to an element on the page.
-        Assert.All(tab.FindAll(".action-item a, .digest-thread a"),
-            link => Assert.NotNull(tab.Find($"[id='{Uri.UnescapeDataString(link.GetAttribute("href")![1..])}']")));
-        // A digest thread outside the recent list gets its own card.
+            item => Assert.Equal("Old thread", item.QuerySelector("button.action-thread")?.TextContent));
+        // A digest thread outside the recent list is read so it can be opened.
         Assert.Equal(["mail.home.dinner", "mail.work.old"], Assert.Single(source.ReadKeys));
-        Assert.Equal("thread-mail.work.old", Assert.Single(tab.FindAll(".older-threads .thread-card")).Id);
+
+        await tab.FindAll("button.action-thread")[^1].ClickAsync(new());
+
+        Assert.Equal("Older in digest", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+        Assert.Equal("Old thread", Assert.Single(tab.FindAll(".older-threads .thread-row")).QuerySelector(".thread-row__subject")?.TextContent);
+        Assert.Equal("Old thread", tab.Find(".pane-detail h3").TextContent);
+        Assert.Equal(["Book the room"], tab.FindAll(".pane-detail .action-text").Select(Text));
     }
 
     [Fact]
-    public async Task DigestThreadsBeyondTheRecentListGetCardsSoTheirLinksResolve()
+    public async Task DigestThreadsBeyondTheRecentListAreListedSoTheyCanBeOpened()
     {
         // The recent list shows at most 50 conversations; the digest covers up to 100.
         var recent = Enumerable.Range(1, 50).Select(i => new PaneMessageThread($"mail.work.r{i}", "work", MessageSourceKind.Outlook,
@@ -373,11 +426,14 @@ public sealed class MessagesTabTests
         var tab = Render(context);
 
         Assert.Equal([beyond.Key], Assert.Single(source.ReadKeys));
-        var card = tab.Find(".older-threads .thread-card");
-        Assert.Equal(("thread-mail.work.r51", "3 participants · 4 messages · 2 hours ago"), (card.Id, Text(card.QuerySelector(".thread-facts")!)));
-        Assert.Equal("#thread-mail.work.r51", tab.Find(".action-item a").GetAttribute("href"));
-        Assert.Equal(["#thread-mail.work.r1", "#thread-mail.work.r51"], tab.FindAll(".digest-thread a").Select(link => link.GetAttribute("href")!));
-        Assert.Equal(50, tab.FindAll(".thread-list:not(.older-threads) .thread-card").Count);
+        Assert.Equal(50, tab.FindAll(".thread-row").Count);
+        await Navigate(tab, "Older in digest");
+        var row = tab.Find(".older-threads .thread-row");
+        Assert.Equal("3 participants · 4 messages · 2 hours ago", Text(row.QuerySelector(".thread-facts")!));
+        await Navigate(tab, "Digest");
+        Assert.Equal(["Recent 1", "Recent 51"], tab.FindAll("button.digest-thread__open").Select(Text));
+        await Navigate(tab, "Action items");
+        Assert.Equal("Recent 51", tab.Find("button.action-thread").TextContent);
     }
 
     [Fact]
@@ -386,6 +442,7 @@ public sealed class MessagesTabTests
         var digest = new FakeDigest(DigestWithActions);
         await using var context = CreateContext(new FakeSource(OneThread), digest);
         var tab = Render(context);
+        await Navigate(tab, "Action items");
 
         await tab.Find(".action-item button.action-done").ClickAsync(new());
 
@@ -405,9 +462,8 @@ public sealed class MessagesTabTests
         var dismissed = tab.Find(".dismissed-actions");
         Assert.Equal("1 dismissed item", dismissed.QuerySelector("summary")?.TextContent);
         Assert.Equal("Approve the Q3 budget", dismissed.QuerySelector(".action-text")?.TextContent);
-        // A dismissed item still links to its thread.
-        Assert.Equal(("#thread-mail.work.budget", "Budget review"),
-            (dismissed.QuerySelector("a")?.GetAttribute("href"), dismissed.QuerySelector("a")?.TextContent));
+        // A dismissed item still names its thread.
+        Assert.Equal("Budget review", dismissed.QuerySelector(".action-thread")?.TextContent);
 
         await tab.Find(".dismissed-actions button.action-restore").ClickAsync(new());
         Assert.Equal(("a-soon", PaneActionItemState.Open), (digest.Marks[^1].Key, digest.Marks[^1].State));
@@ -415,6 +471,55 @@ public sealed class MessagesTabTests
         Assert.Equal(4, digest.Marks.Count);
         // Marks never queue work.
         Assert.Single(digest.RequestedOwners);
+    }
+
+    [Fact]
+    public async Task AThreadsActionItemsCanBeMarkedFromItsDetail()
+    {
+        var digest = new FakeDigest(DigestWithActions);
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = Render(context);
+
+        await tab.Find(".thread-row").ClickAsync(new());
+        Assert.Equal(["Approve the Q3 budget", "Send the slides"], tab.FindAll(".pane-detail .action-text").Select(Text));
+        Assert.Empty(tab.FindAll(".pane-detail .action-thread"));
+        await tab.Find(".pane-detail button.action-done").ClickAsync(new());
+
+        Assert.Equal((OwnerId, "a-soon", PaneActionItemState.Done), Assert.Single(digest.Marks));
+        Assert.Equal(["open", "done"], tab.FindAll(".pane-detail .action-item").Select(item => item.GetAttribute("data-state")!));
+        Assert.Equal("3", tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Action items")).QuerySelector(".pane-rail-item__count")?.TextContent);
+    }
+
+    [Theory]
+    [InlineData(false, "action-done", "That change couldn't be saved. Try again in a moment.")]
+    [InlineData(true, "action-dismiss", "That action item is no longer in your digest.")]
+    public async Task AFailedOrStaleMarkIsAnnouncedFromThreadDetail(bool stale, string action, string message)
+    {
+        var digest = new FakeDigest(DigestWithActions);
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = Render(context);
+        await tab.Find(".thread-row").ClickAsync(new());
+
+        if (stale)
+        {
+            digest.MarkResult = false;
+            digest.Result = SavedDigest;
+        }
+        else
+        {
+            digest.MarkFailure = new TimeoutException();
+        }
+        await tab.Find($".pane-detail button.{action}").ClickAsync(new());
+
+        Assert.Equal(message, Text(Assert.Single(tab.FindAll("[data-state=action-notice][role=status]"))));
+        if (stale)
+        {
+            Assert.Empty(tab.FindAll(".pane-detail .action-item"));
+        }
+        else
+        {
+            Assert.Equal("open", tab.Find(".pane-detail .action-item").GetAttribute("data-state"));
+        }
     }
 
     [Fact]
@@ -431,19 +536,20 @@ public sealed class MessagesTabTests
         });
         await using var context = CreateContext(new FakeSource(OneThread), digest);
         var tab = Render(context);
+        await Navigate(tab, "Action items");
 
         Assert.Equal(["open", "open", "done"], tab.FindAll(".action-item-list > .action-item").Take(3).Select(item => item.GetAttribute("data-state")!));
         Assert.Equal("1 dismissed item", tab.Find(".dismissed-actions summary").TextContent);
 
         digest.MarkFailure = new TimeoutException();
         await tab.Find(".action-item button.action-done").ClickAsync(new());
-        Assert.Equal("That change couldn't be saved. Try again in a moment.", tab.Find("[data-state=action-notice]").TextContent);
+        Assert.Equal("That change couldn't be saved. Try again in a moment.", Text(Assert.Single(tab.FindAll("[data-state=action-notice][role=status]"))));
         Assert.Equal("open", tab.Find(".action-item").GetAttribute("data-state"));
 
         digest.MarkFailure = null;
         digest.MarkResult = false;
         await tab.Find(".action-item button.action-done").ClickAsync(new());
-        Assert.Equal("That action item is no longer in your digest.", tab.Find("[data-state=action-notice]").TextContent);
+        Assert.Equal("That action item is no longer in your digest.", Text(Assert.Single(tab.FindAll("[data-state=action-notice][role=status]"))));
         Assert.Equal(2, digest.RequestedOwners.Count);
     }
 
@@ -454,20 +560,31 @@ public sealed class MessagesTabTests
         {
             ActionItems = [new("a", "mail.work.budget", "Budget review", "Approve", PaneActionAssignee.Me, null, Now, PaneActionItemState.Dismissed)]
         }));
-
         var tab = Render(context);
+
+        await Navigate(tab, "Action items");
 
         Assert.Equal("No open action items.", tab.Find("[data-state=action-items-empty]").TextContent);
         Assert.Empty(tab.FindAll(".action-items > .action-item-list"));
     }
 
     [Fact]
-    public async Task ADigestWithoutActionItemsHasNoSection()
+    public async Task ADigestWithoutActionItemsSaysSo()
     {
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
+        var tab = Render(context);
 
-        Assert.Empty(Render(context).FindAll(".action-items"));
+        await Navigate(tab, "Action items");
+
+        Assert.Empty(tab.FindAll(".action-items"));
+        Assert.Equal("This digest has no action items.", Text(tab.Find("[data-state=action-items-none]")));
     }
+
+    private static Task Navigate(IRenderedComponent<MessagesTab> tab, string text) =>
+        tab.FindAll(".pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")?.TextContent == text).ClickAsync(new());
+
+    private static AngleSharp.Dom.IElement Button(IRenderedComponent<MessagesTab> tab, string text) =>
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
 
     private static WorkItemProgress Job(string id, JobKind kind, WorkItemStatus status) =>
         new(id, "Mail", id, status, 0, "", Now, [], [], kind, "work");

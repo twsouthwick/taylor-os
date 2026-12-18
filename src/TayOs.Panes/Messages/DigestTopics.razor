@@ -1,0 +1,52 @@
+<CopilotOutput>
+    <Meta><span class="digest-freshness">Updated @MessagesText.Ago(Now, Digest.GeneratedAtUtc)</span></Meta>
+    <ChildContent>
+        <div class="digest-generated">
+            @if (Digest.OmittedThreads > 0)
+            {
+                <p role="status" data-state="digest-omitted">
+                    @MessagesText.Count(Digest.OmittedThreads, "conversation") @(Digest.OmittedThreads == 1 ? "isn't" : "aren't") in this digest.
+                    A digest covers your most important and most recent conversations, up to a limit.
+                </p>
+            }
+            @foreach (var topic in Digest.Topics)
+            {
+                <section class="digest-topic">
+                    <h4>@topic.Title</h4>
+                    <ul>
+                        @foreach (var thread in topic.Threads)
+                        {
+                            <li class="digest-thread" @key="thread.Key">
+                                <span class="digest-thread__heading">
+                                    @if (CanOpen(thread.Key))
+                                    {
+                                        <button type="button" class="digest-thread__open" @onclick="() => OnOpenThread.InvokeAsync(thread.Key)">@MessagesText.Subject(thread.Subject)</button>
+                                    }
+                                    else
+                                    {
+                                        <span class="digest-thread__subject">@MessagesText.Subject(thread.Subject)</span>
+                                    }
+                                    @if (thread.NeedsYou)
+                                    {
+                                        <StatusChip Tone="StatusTone.Accent">Needs you</StatusChip>
+                                    }
+                                </span>
+                                <p class="digest-summary">@thread.Summary</p>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+        </div>
+    </ChildContent>
+</CopilotOutput>
+
+@code {
+    [Parameter, EditorRequired] public PaneMessageDigest Digest { get; set; } = default!;
+
+    [Parameter, EditorRequired] public DateTimeOffset Now { get; set; }
+
+    [Parameter] public Func<string, bool> CanOpen { get; set; } = _ => false;
+
+    [Parameter] public EventCallback<string> OnOpenThread { get; set; }
+}

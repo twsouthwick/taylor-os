@@ -1,0 +1,19 @@
+.thread-detail__heading {
+    margin: 0.5rem 0 0;
+}
+
+.thread-detail__hint {
+    margin: 0.5rem 0 0;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.digest-summary {
+    margin: 0;
+}
+
+.action-item-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
