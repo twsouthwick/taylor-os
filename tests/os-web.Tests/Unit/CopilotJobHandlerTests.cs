@@ -284,9 +284,8 @@ public sealed class CopilotJobHandlerTests
     }
 
     [Theory]
-    [InlineData("Copilot runtime wrapper not found at 'synthetic'.", CopilotFailure.RuntimeMissing)]
-    [InlineData("Copilot runtime wrapper at 'synthetic' is missing its adjacent runtime.node at 'synthetic'.", CopilotFailure.RuntimeMissing)]
-    [InlineData("Runtime exited before connecting.", CopilotFailure.Unavailable)]
+    [InlineData("In-process FFI runtime library not found at 'synthetic'.", CopilotFailure.RuntimeMissing)]
+    [InlineData("The in-process runtime connection failed to receive a frame.", CopilotFailure.Unavailable)]
     public async Task FailedRuntimeStartDisposesTheClientAndClassifiesTheFailure(string message, CopilotFailure expected)
     {
         var resource = new TrackedResource();
@@ -335,6 +334,7 @@ public sealed class CopilotJobHandlerTests
     [InlineData(CopilotFailure.RateLimited, typeof(TransientJobException), "copilot_rate_limited")]
     [InlineData(CopilotFailure.Blocked, typeof(JobFailedException), "copilot_blocked")]
     [InlineData(CopilotFailure.ContextLimit, typeof(JobFailedException), "copilot_context_limit")]
+    [InlineData(CopilotFailure.RuntimeMissing, typeof(JobFailedException), "copilot_runtime_missing")]
     [InlineData(CopilotFailure.Unavailable, typeof(TransientJobException), "copilot_unavailable")]
     public async Task CopilotFailuresMapToDurableJobStates(CopilotFailure failure, Type expected, string errorCode)
     {

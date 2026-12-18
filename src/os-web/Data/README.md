@@ -484,9 +484,10 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   is the only code that touches the Copilot SDK. It wraps Copilot SDK 2.0 (`Microsoft.Copilot.SDK`)
   in Taylor OS's own `CopilotAgent : AIAgent`, because the Agent Framework Copilot adapter only
   targets the legacy 1.x package. One `CopilotClient` runs in empty mode (`CopilotClientMode.Empty`,
-  `UseLoggedInUser = false`) with a spawned runtime whose environment is an allowlist (`PATH`,
-  temp, locale and proxy settings) plus `COPILOT_TELEMETRY_DISABLED=true`, so `GH_TOKEN`,
-  `GITHUB_TOKEN` and other ambient credentials never reach it. Each turn gets a new session with
+  `UseLoggedInUser = false`) with the native runtime loaded in-process, not a Copilot CLI child
+  process. It shares the web process environment, but the SDK gives the explicit token precedence
+  over other authentication methods. The host sets `COPILOT_TELEMETRY_DISABLED=true` before native
+  startup. Each turn gets a new session with
   no built-in tools (`CopilotToolPolicy`: no shell, filesystem, MCP, GitHub CLI or provider-write
   tools). Only an agentic cleanup turn defines tools, its own three read-only host functions; the
   session's tool filter lists only those, and the permission handler and pre-tool-use hook approve
@@ -510,7 +511,7 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   because it may be refreshing its stored sign-in.
   Automated AppHost tests set `Copilot:UseGitHubCliToken=false`, so they never pick up a gh token.
   The token is
-  passed only to the spawned runtime as its GitHub credential; it never appears in job payloads,
+  passed to the SDK as its explicit GitHub credential; it never appears in job payloads,
   logs or the dashboard. Without it, jobs fail with "Copilot isn't configured" before the runtime
   starts. The factory checks the runtime's auth status once at start-up, and a session the runtime
   refuses with "Authentication failed" is treated the same way: if GitHub rejects the token
@@ -537,18 +538,17 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   without an action or rationale, more than three recommendations, or any tool call fail closed with
   `invalid_ai_output` or `ai_tool_blocked`, and nothing is saved. Over-long text fields are trimmed
   (summary 600 characters, action 150, rationale 300).
-- **Failure mapping.** A missing token, a rejected token or one without Copilot access, quota,
+- **Failure mapping.** A missing or incompatible native library, a missing token, a rejected token or one without Copilot access, quota,
   policy blocks and oversized input fail with an actionable message; mailbox authorization
   failures go to Reconnect; rate
   limits, timeouts and an unavailable runtime retry as transient failures. Job cancellation
   cancels the agent run. Messages and logs never include tokens, prompts or mail text.
 
 Package versions: `Microsoft.Copilot.SDK` is pinned to exactly 2.0.15, with Microsoft Agent
-Framework `Microsoft.Agents.AI` 1.29.0. The SDK's build step that downloads the native Copilot
-runtime is off by default (`CopilotSkipCliDownload`), so CI never fetches or calls Copilot. Build
-or publish with `-p:CopilotSkipCliDownload=false` (or point `COPILOT_CLI_PATH` at an installed
-runtime) wherever real Copilot jobs should run; without a runtime, jobs fail closed as
-unavailable. Permission decisions, structured output and some session options are
+Framework `Microsoft.Agents.AI` 1.29.0. Build and publish use the SDK's default native bundling
+for the target platform. Bundling does not call the Copilot service; real-token tests are
+opt-in. Without a compatible native library, jobs fail with `copilot_runtime_missing`.
+Permission decisions, structured output and some session options are
 SDK evaluation APIs (`MCPSDK001`), suppressed for `CopilotAgents.cs` only. Structured output isn't
 treated as validation: replies are still validated as described above. Copilot's structured output
 rejects some JSON Schema keywords (for example `maxItems` on arrays), so keep response schemas to

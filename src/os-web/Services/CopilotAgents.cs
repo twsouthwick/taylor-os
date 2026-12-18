@@ -1,5 +1,3 @@
-using System.Collections;
-using System.ComponentModel;
 using Microsoft.Agents.AI;
 using Microsoft.Copilot;
 using Microsoft.Copilot.Rpc;
@@ -22,9 +20,6 @@ public sealed class CopilotOptions
 
     /// <summary>Runtime state directory required by empty mode. Defaults to a per-host temporary folder.</summary>
     public string? BaseDirectory { get; set; }
-
-    /// <summary>Optional path to the spawned runtime executable, from <c>COPILOT_CLI_PATH</c>.</summary>
-    public string? CliPath { get; set; }
 
     /// <summary>
     /// The one GitHub token Copilot jobs run under, from the <c>COPILOT_GITHUB_TOKEN</c> environment variable (an AppHost
@@ -81,14 +76,6 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
     : IAgentFactory, IAsyncDisposable
 {
     private static readonly TimeSpan AbortTimeout = TimeSpan.FromSeconds(5);
-
-    // Passed to the runtime process so it can run; anything else, including GH_TOKEN, GITHUB_TOKEN and other ambient
-    // GitHub credentials, is withheld.
-    private static readonly string[] RuntimeEnvironmentAllowlist =
-    [
-        "PATH", "SystemRoot", "windir", "SystemDrive", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
-        "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"
-    ];
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile CopilotClient? _client;
@@ -197,31 +184,13 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
             ? token
             : throw new AiProviderNotConfiguredException("Copilot");
 
-    /// <summary>The runtime process environment: only what it needs to run, never an ambient GitHub credential.</summary>
-    internal static Dictionary<string, string> RuntimeEnvironment(IDictionary environment) =>
-        RuntimeEnvironment(environment, OperatingSystem.IsWindows());
-
-    /// <remarks>
-    /// Windows variable names are case-insensitive and processes may see them in any case (for example
-    /// <c>SYSTEMROOT</c>); without <c>SystemRoot</c> the runtime can't resolve DNS, so names match ignoring case there.
-    /// </remarks>
-    internal static Dictionary<string, string> RuntimeEnvironment(IDictionary environment, bool ignoreCase)
+    internal CopilotClientOptions CreateClientOptions(string token) => new()
     {
-        var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var allowed = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (DictionaryEntry entry in environment)
-        {
-            if (entry is { Key: string name, Value: string value }
-                && RuntimeEnvironmentAllowlist.FirstOrDefault(allowedName => allowedName.Equals(name, comparison)) is { } canonical)
-            {
-                allowed[canonical] = value;
-            }
-        }
-
-        // Disables Copilot-owned telemetry for this process, so mail jobs send nothing beyond the request itself.
-        allowed["COPILOT_TELEMETRY_DISABLED"] = "true";
-        return allowed;
-    }
+        Mode = CopilotClientMode.Empty,
+        Runtime = RuntimeConnection.ForInProcess(
+            baseDirectory: options.Value.BaseDirectory ?? Path.Combine(Path.GetTempPath(), "tayos-copilot")),
+        GitHub = new ClientGitHubOptions { Token = token, UseLoggedInUser = false }
+    };
 
     private async ValueTask<CopilotClient> GetClientAsync(string token, CancellationToken cancellationToken)
     {
@@ -235,17 +204,9 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         {
             if (_client is null)
             {
-                // A spawned runtime isolates a native runtime crash from the web host.
-                var client = new CopilotClient(new CopilotClientOptions
-                {
-                    Mode = CopilotClientMode.Empty,
-                    Runtime = RuntimeConnection.ForSpawnedStdio(
-                        path: options.Value.CliPath,
-                        environment: RuntimeEnvironment(Environment.GetEnvironmentVariables()),
-                        baseDirectory: options.Value.BaseDirectory ?? Path.Combine(Path.GetTempPath(), "tayos-copilot")),
-                    // Only the configured token; the runtime never uses a stored sign-in or ambient GitHub credential.
-                    GitHub = new ClientGitHubOptions { Token = token, UseLoggedInUser = false }
-                });
+                // In-process hosting has no per-client environment; the SDK reads this before native startup.
+                Environment.SetEnvironmentVariable("COPILOT_TELEMETRY_DISABLED", "true");
+                var client = new CopilotClient(CreateClientOptions(token));
                 _client = await StartOrDisposeAsync(client, static async (c, ct) =>
                 {
                     await c.StartAsync(ct);
@@ -296,16 +257,12 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         }
     }
 
-    // SDK 2.0.15 reports missing bundled files in its message; a missing explicit executable can fail at process spawn.
-    private static bool IsMissingRuntime(Exception exception) => exception switch
-    {
-        Win32Exception { NativeErrorCode: 2 or 3 } => true,
-        InvalidOperationException { Message: var message } =>
-            message.StartsWith("Copilot runtime wrapper not found at ", StringComparison.Ordinal)
-            || (message.StartsWith("Copilot runtime wrapper at ", StringComparison.Ordinal)
-                && message.Contains(" is missing its adjacent runtime.node at ", StringComparison.Ordinal)),
-        _ => false
-    };
+    // The pinned SDK reports its missing in-process library as InvalidOperationException rather than DllNotFoundException.
+    private static bool IsMissingRuntime(Exception exception) =>
+        exception is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException
+        || (exception is InvalidOperationException { Message: var message }
+            && (message.StartsWith("FFI runtime library not found", StringComparison.Ordinal)
+                || message.StartsWith("In-process FFI runtime library not found", StringComparison.Ordinal)));
 
     public async ValueTask DisposeAsync()
     {
@@ -423,10 +380,7 @@ public static class CopilotServiceCollectionExtensions
         services.AddOptions<CopilotOptions>()
             .BindConfiguration("Copilot")
             .Configure<IConfiguration>((options, configuration) =>
-            {
-                options.GitHubToken ??= configuration[GitHubTokenVariable] is { Length: > 0 } token ? token : null;
-                options.CliPath ??= configuration["COPILOT_CLI_PATH"] is { Length: > 0 } path ? path : null;
-            })
+                options.GitHubToken ??= configuration[GitHubTokenVariable] is { Length: > 0 } token ? token : null)
             .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);

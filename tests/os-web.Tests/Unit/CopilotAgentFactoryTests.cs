@@ -1,9 +1,6 @@
 // Asserts the evaluation-only Copilot SDK session settings Taylor OS relies on.
 #pragma warning disable MCPSDK001
-using System.Collections;
 using Microsoft.Copilot;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
@@ -74,58 +71,15 @@ public sealed class CopilotAgentFactoryTests
     }
 
     [Fact]
-    public async Task MissingExplicitRuntimeFailsWithoutRetryingOrExposingThePath()
+    public async Task TheRuntimeIsInProcessAndAuthenticatesOnlyWithTheConfiguredToken()
     {
-        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"),
-            OperatingSystem.IsWindows() ? "copilot-runtime.exe" : "copilot-runtime");
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["COPILOT_CLI_PATH"] = path,
-            ["COPILOT_GITHUB_TOKEN"] = "synthetic-token"
-        }).Build();
-        await using var services = new ServiceCollection()
-            .AddSingleton<IConfiguration>(configuration)
-            .AddTayOsCopilot()
-            .BuildServiceProvider();
+        const string token = "synthetic-token";
+        await using var factory = Factory(token);
+        var client = factory.CreateClientOptions(token);
 
-        var exception = await Assert.ThrowsAsync<CopilotServiceException>(
-            () => services.GetRequiredService<IAgentFactory>().CreateAsync(Guid.NewGuid(), Request, default).AsTask());
-        Assert.True(exception.Failure == CopilotFailure.RuntimeMissing, exception.ToString());
-        Assert.Contains(path, exception.InnerException!.Message);
-        var failure = Assert.IsType<JobFailedException>(CopilotJobFailures.Map(exception));
-        Assert.Equal("copilot_runtime_missing", failure.ErrorCode);
-        Assert.Contains("COPILOT_CLI_PATH", failure.UserMessage);
-        Assert.DoesNotContain(path, failure.UserMessage);
-    }
-
-    [Fact]
-    public void TheRuntimeGetsNoAmbientGitHubCredential()
-    {
-        var environment = new Hashtable
-        {
-            ["PATH"] = "/synthetic/bin",
-            ["GH_TOKEN"] = "ambient",
-            ["GITHUB_TOKEN"] = "ambient",
-            ["COPILOT_GITHUB_TOKEN"] = "ambient",
-            ["GH_ENTERPRISE_TOKEN"] = "ambient"
-        };
-
-        var allowed = CopilotAgentFactory.RuntimeEnvironment(environment);
-
-        Assert.Equal(new Dictionary<string, string> { ["PATH"] = "/synthetic/bin", ["COPILOT_TELEMETRY_DISABLED"] = "true" }, allowed);
-    }
-
-    [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public void WindowsVariableNamesMatchInAnyCase(bool ignoreCase, bool expectSystemRoot)
-    {
-        var environment = new Hashtable { ["SYSTEMROOT"] = @"C:\Windows", ["github_token"] = "ambient" };
-
-        var allowed = CopilotAgentFactory.RuntimeEnvironment(environment, ignoreCase);
-
-        Assert.Equal(expectSystemRoot, allowed.TryGetValue("SystemRoot", out var root) && root == @"C:\Windows");
-        Assert.DoesNotContain("ambient", allowed.Values);
+        Assert.IsType<InProcessRuntimeConnection>(client.Runtime);
+        Assert.Equal(token, client.GitHub!.Token);
+        Assert.False(client.GitHub.UseLoggedInUser);
     }
 
     private static CopilotAgentFactory Factory(string? token) =>

@@ -36,7 +36,7 @@ Runs the real `CopilotAgentFactory` and both job handlers against synthetic mess
 read or written.
 
 ```powershell
-dotnet build tests/os-web.Tests/os-web.Tests.csproj -p:CopilotSkipCliDownload=false
+dotnet build tests/os-web.Tests/os-web.Tests.csproj
 $env:TAYOS_COPILOT_LIVE_TEST = '1'
 $env:COPILOT_GITHUB_TOKEN = gh auth token   # or your explicit token
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --no-build --filter "Copilot=Live"
@@ -46,33 +46,23 @@ Remove-Item env:COPILOT_GITHUB_TOKEN, env:TAYOS_COPILOT_LIVE_TEST
 Both `CopilotLiveTests` pass when the token works and the native runtime starts. A failure names
 the job's error code (see the table below). These tests are skipped everywhere else, including CI.
 
-## 3. Native runtime
+## 3. In-process runtime
 
-The SDK's runtime download is off by default. Turn it on for the build that runs real jobs:
-
-```powershell
-$env:CopilotSkipCliDownload = 'false'   # MSBuild reads this as a property
-aspire start --isolated
-```
-
-Confirm `artifacts/bin/os-web/debug/runtimes/<rid>/native/copilot-runtime[.exe]` and
-`runtime.node` exist. Alternatively set `COPILOT_CLI_PATH` to an installed runtime's
-absolute `prebuilds/<platform>/copilot-runtime[.exe]` path, keeping its adjacent files in place.
+Taylor OS loads the SDK's native library into the web process. It does not start a Copilot CLI
+process. A normal build downloads and bundles the pinned runtime for its platform; this does not
+call the Copilot service. On Windows, confirm
+`artifacts/bin/os-web/debug/runtimes/<rid>/native/copilot_runtime.dll` exists. On Linux and macOS,
+look for `libcopilot_runtime.so` or `libcopilot_runtime.dylib`. Keep the rest of the SDK bundle
+alongside the library. Remove any older runtime-path override before starting the app so the SDK
+uses the bundled library.
 
 **Visual Studio:** Set **TayOs.AppHost** as the startup project and choose its **https** profile.
 Starting **os-web** directly bypasses Aspire's dependency wiring, the AppHost token parameter,
 and the `gh` fallback. Visual Studio's own Copilot sign-in doesn't supply the web app's token.
 For the fallback, check `gh auth status` in a Developer PowerShell and make sure `gh` is on the
-PATH inherited by Visual Studio. If you changed PATH or set either environment variable above,
-close all Visual Studio instances and open the solution from that same shell. To bundle the
-runtime for an existing checkout, run this from the repository root before pressing F5:
-
-```powershell
-dotnet build src/os-web/os-web.csproj -p:CopilotSkipCliDownload=false
-```
-
-Set `$env:CopilotSkipCliDownload = 'false'` before opening Visual Studio if you want its
-subsequent builds and rebuilds to bundle the runtime as well.
+PATH inherited by Visual Studio. If you changed PATH or set `COPILOT_GITHUB_TOKEN`, close all
+Visual Studio instances and open the solution from that same shell. Rebuild **os-web** before
+pressing F5 if the checkout was built before native bundling was enabled.
 
 ## 4. Real results in the dashboard
 
@@ -92,7 +82,7 @@ it fails with `copilot_not_configured`. Restore the real token afterwards.
 |---|---|
 | `copilot_not_configured` | No token reached os-web. Set the parameter or run `gh auth login`. |
 | `copilot_entitlement` | The token was rejected or has no Copilot access. |
-| `copilot_runtime_missing` | The executable or a required runtime file is missing. Fix the installation in step 3 before retrying. |
+| `copilot_runtime_missing` | The native library is missing or incompatible. Rebuild or republish for the server's platform before retrying. |
 | `copilot_unavailable` | Another runtime startup failure or a service failure; retried automatically. |
 | `invalid_ai_output` | The reply failed validation and nothing was saved. Retry; report it if it repeats. |
 
@@ -102,6 +92,6 @@ For each platform you tried (OS and architecture, local or hosted), report: toke
 parameter), whether step 2 passed, whether steps 4 and 5 behaved as described, and any error code.
 Don't include the token or message content.
 
-Hosted platforms don't fall back to gh. Publish with `-p:CopilotSkipCliDownload=false -r <rid>`
+Hosted platforms don't fall back to gh. Publish with `-r <rid>`
 (for example `linux-x64`), set `COPILOT_GITHUB_TOKEN` from the host's secret store, and repeat
 steps 4 and 5 there.

@@ -143,8 +143,8 @@ Tests must not contact real providers or use real accounts.
   and `CopilotAgentTests` cover the empty tool allowlist, the mapping of SDK session errors to
   `CopilotFailure`, and fail-closed tool attempts through a scripted turn runner.
   `CopilotAgentFactoryTests` check the session options (no tools, deny-all hooks), that agents need a
-  valid configured `COPILOT_GITHUB_TOKEN` and the runtime environment allowlist (matched ignoring case
-  on Windows), without starting a runtime. `CopilotTokenSourceTests` cover the AppHost's token
+  valid configured `COPILOT_GITHUB_TOKEN`, and that the factory selects in-process hosting with
+  explicit authentication, without starting a runtime. `CopilotTokenSourceTests` cover the AppHost's token
   order (parameter, `COPILOT_GITHUB_TOKEN`, then `gh auth token` for local runs only) with a scripted
   gh; `TestAppHost` sets `Copilot:UseGitHubCliToken=false`, so AppHost tests never read a gh token.
   `CopilotLiveTests` call the real runtime with synthetic mail and are skipped unless

@@ -9,8 +9,8 @@ namespace TayOs.Tests;
 
 /// <summary>
 /// Runs only when <c>TAYOS_COPILOT_LIVE_TEST=1</c> and <c>COPILOT_GITHUB_TOKEN</c> are set. It calls the real Copilot runtime
-/// with synthetic messages, so it needs the native runtime (build with <c>-p:CopilotSkipCliDownload=false</c> or set
-/// <c>COPILOT_CLI_PATH</c>) and a Copilot-enabled token. See src/os-web/Data/COPILOT-RUNBOOK.md.
+/// with synthetic messages, so it needs the build's native in-process runtime and a Copilot-enabled token.
+/// See src/os-web/Data/COPILOT-RUNBOOK.md.
 /// </summary>
 public sealed class CopilotLiveFactAttribute : FactAttribute
 {
