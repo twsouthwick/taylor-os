@@ -66,6 +66,7 @@ public sealed class AutheliaDevelopmentTests
         authEndpoint.AllocatedEndpoint = new AllocatedEndpoint(authEndpoint, "localhost", 18443, "9091");
         var webEndpoint = Assert.Single(web.Annotations.OfType<EndpointAnnotation>());
         Assert.Equal("https", webEndpoint.UriScheme);
+        Assert.Equal(7097, webEndpoint.Port);
         webEndpoint.AllocatedEndpoint = new AllocatedEndpoint(webEndpoint, "localhost", 19443, "19444");
         var postgres = Assert.Single(builder.Resources, r => r.Name == "postgres");
         var dbEndpoint = Assert.Single(postgres.Annotations.OfType<EndpointAnnotation>());
@@ -101,6 +102,8 @@ public sealed class AutheliaDevelopmentTests
         Assert.True(browserEnvironment["NewsBrowser__Key"].Length >= 32);
         Assert.Equal(browserEnvironment["NewsBrowser__Key"], webEnvironment["NewsBrowser__Key"]);
         Assert.DoesNotContain(browserEnvironment.Keys, name => name.StartsWith("ConnectionStrings__", StringComparison.Ordinal));
+        Assert.Equal(configureClients ? accountsOrigin : "https://localhost:19443",
+            webEnvironment["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"]);
 
         if (configureClients)
         {

@@ -11,6 +11,7 @@ internal static class AutheliaHostingExtensions
 {
     private const string Https = "https";
     private const string ClientId = "taylor-os-local";
+    private const int DefaultWebHttpsPort = 7097;
     private static readonly DevelopmentUser DefaultUser = new("developer", "Taylor OS Developer", "developer@example.test");
 
     /// <param name="wrongIssuerWeb">
@@ -44,10 +45,13 @@ internal static class AutheliaHostingExtensions
 #pragma warning restore ASPIRECERTIFICATES001
 
         var issuer = GetLoopbackIssuer(authelia);
-        ConfigureClient(web).WithEnvironment("TAYOS_OIDC_ISSUER", issuer);
+        // A fixed local port keeps connected-account OAuth redirect URIs stable across runs. The disposable sign-in
+        // test run uses dynamic ports so it doesn't collide with a running local instance.
+        int? webPort = persist ? builder.Configuration.GetValue<int?>("Web:HttpsPort") ?? DefaultWebHttpsPort : null;
+        ConfigureClient(web, webPort).WithEnvironment("TAYOS_OIDC_ISSUER", issuer);
         if (wrongIssuerWeb is not null)
         {
-            ConfigureClient(wrongIssuerWeb).WithEnvironment("TAYOS_OIDC_ISSUER", $"{issuer}/different-tenant");
+            ConfigureClient(wrongIssuerWeb, port: null).WithEnvironment("TAYOS_OIDC_ISSUER", $"{issuer}/different-tenant");
         }
 
         // These are addresses for the browser to visit, not container-to-web network dependencies.
@@ -61,8 +65,8 @@ internal static class AutheliaHostingExtensions
             }
         });
 
-        IResourceBuilder<DotnetProjectResource> ConfigureClient(IResourceBuilder<DotnetProjectResource> resource) =>
-            resource.WithHttpsEndpoint()
+        IResourceBuilder<DotnetProjectResource> ConfigureClient(IResourceBuilder<DotnetProjectResource> resource, int? port) =>
+            resource.WithHttpsEndpoint(port: port)
                 .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
                 .WithEnvironment("TAYOS_OIDC_AUTHORITY", issuer)
                 .WithEnvironment("TAYOS_OIDC_CLIENT_ID", ClientId)
