@@ -45,6 +45,23 @@ public sealed class InboxMessageThreadSourceTests
     }
 
     [Fact]
+    public async Task ANullLimitListsEveryThreadInTheWindow()
+    {
+        _inbox.Connect(Alice, "outlook", "graph");
+        for (var i = 0; i < MessageThreadLimits.MaxThreads + 20; i++)
+        {
+            _inbox.Add(Alice, "outlook", $"conv-{i}", $"m{i}", $"Thread {i}", hoursAgo: 1);
+        }
+        _inbox.Add(Alice, "outlook", "conv-old", "old", "Old thread", hoursAgo: 8 * 24);
+
+        var all = await Source.ListRecentThreadsAsync(Alice, new MessageThreadQuery(MaxThreads: null), default);
+        var capped = await Source.ListRecentThreadsAsync(Alice, new MessageThreadQuery(MaxThreads: 1000), default);
+
+        Assert.Equal(MessageThreadLimits.MaxThreads + 20, all.Threads.Count);
+        Assert.Equal(MessageThreadLimits.MaxThreads, capped.Threads.Count);
+    }
+
+    [Fact]
     public async Task ThreadKeysAreOpaqueStableAndOwnerAndConnectionScoped()
     {
         _inbox.Connect(Alice, "outlook", "graph").Connect(Alice, "gmail", "google").Connect(Bob, "bob-mail", "graph");

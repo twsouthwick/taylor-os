@@ -22,7 +22,8 @@ public enum JobKind
     SummarizeMessages,
     RefreshNews,
     PreviewCalendarChanges,
-    ApplyCalendarChanges
+    ApplyCalendarChanges,
+    DigestMessages
 }
 
 // TabSummary and RecommendationItem are serialized into the persisted Jobs.Result JSON, so their

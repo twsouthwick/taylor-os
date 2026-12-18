@@ -27,7 +27,7 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, TimeProv
             var w when w > MessageThreadLimits.MaxActiveWithin => MessageThreadLimits.MaxActiveWithin,
             var w => w
         };
-        var maxThreads = Math.Clamp(query.MaxThreads, 1, MessageThreadLimits.MaxThreads);
+        var maxThreads = query.MaxThreads is { } max ? Math.Clamp(max, 1, MessageThreadLimits.MaxThreads) : int.MaxValue;
         var since = time.GetUtcNow() - window;
 
         var connections = await ReadConnectionsAsync(ownerId, cancellationToken);

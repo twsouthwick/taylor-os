@@ -24,6 +24,12 @@ public static class CopilotDisclosure
         + "message you select, or up to 20 of the latest synced Inbox messages in its thread. Sender names and addresses, "
         + "recipients, attachments and message IDs are never sent. Copilot can't use tools or change your mailbox, and its "
         + "summaries and recommendations are only suggestions.";
+
+    public const string MessagesDigest = "Refresh digest sends GitHub Copilot, under this Taylor OS server's GitHub account, up to 200 "
+        + "characters of the subject and up to 1,000 characters of each of the latest 3 synced previews and their times for "
+        + "each new or changed conversation active in the last 7 days (up to 100 conversations), plus the saved summaries of unchanged "
+        + "ones so it can group them. Sender names and addresses, recipients, attachments and message or thread IDs are "
+        + "never sent. Copilot can't use tools or change your mailbox.";
 }
 
 public sealed record MailboxSelection(string Alias, string Status);
