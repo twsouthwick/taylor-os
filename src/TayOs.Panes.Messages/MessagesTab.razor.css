@@ -65,3 +65,67 @@
 .thread-facts {
     color: var(--text-muted);
 }
+
+.messages-digest {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-block-start: 1.5rem;
+}
+
+.digest-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.digest-heading h3 {
+    margin: 0;
+}
+
+.copilot-disclosure,
+.digest-freshness {
+    color: var(--text-muted);
+}
+
+/* Copilot output is set apart from conversations so it can't be mistaken for anyone's message. */
+.digest-generated {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--accent);
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+}
+
+.generated-label {
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.digest-topic h4 {
+    margin: 0.25rem 0;
+}
+
+.digest-topic ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.digest-thread a {
+    overflow-wrap: anywhere;
+}
+
+.digest-summary {
+    margin: 0.15rem 0 0;
+}

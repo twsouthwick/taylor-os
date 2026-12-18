@@ -37,6 +37,33 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task MessagesDigestRequestsShareOneActiveJobOnTheirOwnLane()
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        var queue = test.CreateQueue(3);
+        var mail = await test.EnqueueAsync("Classify", "personal");
+        var first = await queue.EnqueueAsync(test.OwnerId, Digest("first"), replaySafe: true, default);
+
+        Assert.Equal(first.Id, (await queue.EnqueueAsync(test.OwnerId, Digest("second"), replaySafe: true, default)).Id);
+        Assert.Equal(first.Id, (await queue.EnqueueAsync(test.OwnerId, Digest("second"), replaySafe: true, default)).Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(test.OwnerId,
+            Digest("with a connection") with { ConnectionAlias = "personal" }, replaySafe: true, default));
+        var otherOwner = await queue.EnqueueAsync(test.OtherOwnerId, Digest("other owner"), replaySafe: true, default);
+        Assert.NotEqual(first.Id, otherOwner.Id);
+        Assert.Null(first.ConnectionAlias);
+
+        // The digest's lane doesn't wait behind mailbox jobs.
+        var claims = new[] { await queue.ClaimAsync(default), await queue.ClaimAsync(default), await queue.ClaimAsync(default) };
+        Assert.Equal(new[] { mail.Id, first.Id, otherOwner.Id }.Order(), claims.Select(claim => claim!.Id).Order());
+
+        var digest = claims.Single(claim => claim!.Id == first.Id)!;
+        Assert.True(await queue.FinishAsync(digest, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.NotEqual(first.Id, (await queue.EnqueueAsync(test.OwnerId, Digest("third"), replaySafe: true, default)).Id);
+
+        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: JobKind.DigestMessages);
+    }
+
+    [PostgresFact]
     public async Task LockedLaneHeadIsSkippedWithoutOvertakingIt()
     {
         await using var test = await JobTest.CreateAsync(postgres);

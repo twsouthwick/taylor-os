@@ -40,6 +40,8 @@ internal static class PaneInputRegistration
         services.TryAddSingleton<IAccountsPaneSource, AccountsPaneSource>();
         services.TryAddSingleton<ICalendarPaneSource, CalendarPaneSource>();
         services.TryAddSingleton<IMessagesPaneSource, MessagesPaneSource>();
+        services.TryAddSingleton<IMessageDigestStore, MessageDigestStore>();
+        services.TryAddSingleton<IMessagesPaneDigest, MessagesPaneDigest>();
         return services;
     }
 
@@ -62,6 +64,22 @@ internal static class PaneInputRegistration
                 thread.Connection.Source, thread.Subject, thread.Participants.Count, thread.Messages.Count,
                 thread.LatestActivity, thread.NeedsYou)).ToArray();
             return new PaneMessages(connections, recent);
+        }
+    }
+
+    private sealed class MessagesPaneDigest(IMessageDigestStore store) : IMessagesPaneDigest
+    {
+        public async Task<PaneMessageDigest?> ReadAsync(Guid ownerId, CancellationToken ct)
+        {
+            if (await store.ReadAsync(ownerId, ct) is not { } digest)
+            {
+                return null;
+            }
+
+            var threads = digest.Threads.ToDictionary(thread => thread.Key, StringComparer.Ordinal);
+            return new PaneMessageDigest(digest.GeneratedAtUtc, digest.Topics.Select(topic => new PaneDigestTopic(topic.Title,
+                topic.ThreadKeys.Select(key => threads[key]).Select(thread => new PaneDigestThread(thread.Key, thread.Subject,
+                    thread.Summary, thread.NeedsYou, thread.LatestActivityUtc)).ToArray())).ToArray());
         }
     }
 

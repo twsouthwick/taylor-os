@@ -159,7 +159,12 @@ internal sealed class PostgresJobQueue(
             throw new InvalidOperationException("News refresh does not use a mailbox connection.");
         }
 
-        if (alias is null && request.Kind is not (JobKind.AnalyzeDashboard or JobKind.RefreshNews))
+        if (request.Kind == JobKind.DigestMessages && alias is not null)
+        {
+            throw new InvalidOperationException("The Messages digest covers every connection; don't select one.");
+        }
+
+        if (alias is null && request.Kind is not (JobKind.AnalyzeDashboard or JobKind.RefreshNews or JobKind.DigestMessages))
         {
             throw new InvalidOperationException("Select a connection before queueing this job.");
         }
@@ -217,6 +222,14 @@ internal sealed class PostgresJobQueue(
 
             await RequireConfirmedDigestAsync(db, request, aliased, ct);
             return aliased;
+        }
+
+        // One digest refresh at a time: a request while one is queued or running is acknowledged as that job.
+        if (request.Kind == JobKind.DigestMessages && await db.Jobs.Where(j => j.Kind == JobKind.DigestMessages
+                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
+            .OrderByDescending(j => j.Sequence).FirstOrDefaultAsync(ct) is { } activeDigest)
+        {
+            return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeDigest, ct);
         }
 
         string payload;
@@ -475,7 +488,7 @@ internal sealed class PostgresJobQueue(
         return new Job
         {
             Id = id, ExecutionId = id, OwnerId = ownerId, Kind = kind, ConnectionAlias = alias,
-            Lane = kind == JobKind.RefreshNews ? ":news" : alias ?? "",
+            Lane = kind switch { JobKind.RefreshNews => ":news", JobKind.DigestMessages => ":messages", _ => alias ?? "" },
             IdempotencyKey = key, ReplaySafe = replaySafe, Payload = payload,
             CreatedAt = now, UpdatedAt = now, AvailableAt = now
         };
