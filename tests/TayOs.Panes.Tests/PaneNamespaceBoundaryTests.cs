@@ -30,13 +30,13 @@ public sealed class PaneNamespaceBoundaryTests
 
     private static readonly IReadOnlySet<string> FixturePanes = new HashSet<string>(StringComparer.Ordinal) { "Alpha", "Beta" };
 
+    // TayOs.Panes hosts the shared contracts and layout, plus the panes that have moved into its folders (News).
     private static readonly Assembly[] PaneAssemblies =
     [
         typeof(IPaneView).Assembly,
         typeof(AccountsPaneView).Assembly,
         typeof(MailPaneView).Assembly,
         typeof(MessagesPaneView).Assembly,
-        typeof(NewsPaneView).Assembly,
         typeof(OverviewPaneView).Assembly,
         typeof(TodayPaneView).Assembly,
         typeof(TasksPaneView).Assembly,
@@ -62,6 +62,14 @@ public sealed class PaneNamespaceBoundaryTests
             .ToHashSet();
 
         Assert.Superset(new HashSet<string> { "Accounts", "Mail", "Messages", "News", "Overview", "Today", "Workstreams" }, panes);
+    }
+
+    [Fact]
+    public void ColocatedPanesAreScannedFromTheSharedPaneAssembly()
+    {
+        Assert.Same(typeof(IPaneView).Assembly, typeof(NewsPaneView).Assembly);
+        Assert.Same(typeof(IPaneView).Assembly, typeof(NewsTab).Assembly);
+        Assert.Equal("News", PaneNamespaceBoundary.PaneOf(typeof(NewsTab), PaneRoot, Panes));
     }
 
     [Fact]
