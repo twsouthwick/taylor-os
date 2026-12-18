@@ -1,0 +1,28 @@
+.detail-card.inbox-mailbox {
+    gap: 0.25rem;
+    padding: 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+/* Outranks the shell's muted, larger `.detail-card span`. */
+.detail-card.inbox-mailbox span {
+    font-size: 0.8rem;
+}
+
+.detail-card.inbox-mailbox span.sync-error {
+    color: var(--danger);
+}
+
+.mailbox-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.mailbox-actions button {
+    min-height: 1.85rem;
+    padding: 0.2rem 0.5rem;
+    font-size: 0.75rem;
+}
