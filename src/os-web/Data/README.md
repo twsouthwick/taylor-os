@@ -147,6 +147,20 @@ from arbitrary clients. Exclude callback query strings from proxy and ingress lo
 | Entra (**Web**, not SPA or public client) | `https://dashboard.example/auth/accounts/graph/callback` |
 | Google (**Authorized redirect URIs**) | `https://dashboard.example/auth/accounts/google/callback` |
 
+For local development, `aspire start` serves os-web at the fixed origin `https://localhost:7097`, so redirect URIs
+stay the same across restarts. Set the AppHost's `Web:HttpsPort` configuration to use another port.
+When `connected-accounts-origin` isn't set, the AppHost uses os-web's local HTTPS endpoint as the
+origin; an explicit parameter or `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` value always wins. For local
+runs, register:
+
+| Registration | Redirect URI |
+|---|---|
+| Entra | `https://localhost:7097/auth/accounts/graph/callback` |
+| Google | `https://localhost:7097/auth/accounts/google/callback` |
+
+Entra ignores the port when matching `localhost` redirect URIs; Google matches the port exactly,
+so update the Google registration if you change `Web:HttpsPort`.
+
 In Entra, match the authority to the registration's supported account types: a tenant GUID for
 that organization's tenant, `organizations` for work/school accounts across tenants,
 `consumers` for personal Microsoft accounts, or `common` for a registration allowing both work/school
