@@ -56,11 +56,12 @@ internal static class WebHostingExtensions
                     builder.AddParameter(CopilotTokenSource.ParameterName, () => copilotToken!, secret: true));
                 break;
             case CopilotTokenSourceKind.GitHubCli:
-                // Local development only: read the signed-in gh account's token once, when os-web starts.
-                var ghToken = new Lazy<string>(() =>
+                // Local development only: read the signed-in gh account's token once, when os-web starts. Optional, so
+                // a missing gh token leaves Copilot unconfigured instead of blocking os-web.
+                var ghToken = new Lazy<string?>(() =>
                     CopilotTokenSource.ReadGitHubCliToken(CopilotTokenSource.RunGhAuthToken, Console.Error));
                 web.WithEnvironment(CopilotTokenSource.EnvironmentVariable,
-                    builder.AddParameter(CopilotTokenSource.ParameterName, () => ghToken.Value, secret: true));
+                    builder.AddParameter(CopilotTokenSource.ParameterName, () => ghToken.Value!, secret: true).AsOptional());
                 break;
         }
 

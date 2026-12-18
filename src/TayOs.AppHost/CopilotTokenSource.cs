@@ -48,10 +48,10 @@ internal static class CopilotTokenSource
     }
 
     /// <summary>
-    /// Reads the signed-in GitHub CLI token for local development. Returns an empty string, and writes an actionable
+    /// Reads the signed-in GitHub CLI token for local development. Returns <c>null</c>, and writes an actionable
     /// message without the token, when <c>gh</c> is missing, signed out or doesn't answer in time.
     /// </summary>
-    internal static string ReadGitHubCliToken(Func<TimeSpan, (int ExitCode, string Output)?> runGhAuthToken, TextWriter messages)
+    internal static string? ReadGitHubCliToken(Func<TimeSpan, (int ExitCode, string Output)?> runGhAuthToken, TextWriter messages)
     {
         (int ExitCode, string Output)? result;
         try
@@ -61,7 +61,7 @@ internal static class CopilotTokenSource
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or FileNotFoundException)
         {
             messages.WriteLine($"Copilot: the GitHub CLI (gh) isn't installed, so Copilot jobs won't run. Install gh and run 'gh auth login' with a Copilot-enabled account, or set the '{ParameterName}' AppHost parameter.");
-            return string.Empty;
+            return null;
         }
 
         var token = result is { ExitCode: 0, Output: var output } ? output.Trim() : string.Empty;
@@ -70,7 +70,7 @@ internal static class CopilotTokenSource
             messages.WriteLine(result is null
                 ? $"Copilot: 'gh auth token' didn't answer in time, so Copilot jobs won't run. Check 'gh auth status', or set the '{ParameterName}' AppHost parameter."
                 : $"Copilot: the GitHub CLI isn't signed in, so Copilot jobs won't run. Run 'gh auth login' with a Copilot-enabled account, or set the '{ParameterName}' AppHost parameter.");
-            return string.Empty;
+            return null;
         }
 
         messages.WriteLine("Copilot: using the GitHub CLI's signed-in account for local development.");
@@ -80,34 +80,44 @@ internal static class CopilotTokenSource
     /// <summary>Runs <c>gh auth token</c>; <c>null</c> when it doesn't finish within <paramref name="timeout"/>.</summary>
     internal static (int ExitCode, string Output)? RunGhAuthToken(TimeSpan timeout)
     {
-        using var process = new Process
+        var startInfo = new ProcessStartInfo("gh", ["auth", "token"])
         {
-            StartInfo = new ProcessStartInfo("gh", ["auth", "token"])
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            }
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
         };
+        RemoveAmbientTokens(startInfo.Environment);
+        var process = new Process { StartInfo = startInfo };
         process.Start();
         var output = process.StandardOutput.ReadToEndAsync();
         // Drained but never shown, so nothing gh prints can leak into the AppHost output.
-        _ = process.StandardError.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
         if (!process.WaitForExit(timeout))
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException)
-            {
-                // It exited after the wait timed out.
-            }
-
+            // gh may be refreshing the stored sign-in; killing it then can lose the credential, so let it finish alone.
+            _ = Task.WhenAll(output, error).ContinueWith(_ => process.Dispose(), TaskScheduler.Default);
             return null;
         }
 
-        return (process.ExitCode, output.GetAwaiter().GetResult());
+        using (process)
+        {
+            return (process.ExitCode, output.GetAwaiter().GetResult());
+        }
     }
+
+    /// <summary>
+    /// gh prefers token variables over the saved sign-in, so they are removed and the fallback reads only the account
+    /// the developer signed in with.
+    /// </summary>
+    internal static void RemoveAmbientTokens(IDictionary<string, string?> environment)
+    {
+        foreach (var name in environment.Keys.Where(name => AmbientTokenVariables.Contains(name, StringComparer.OrdinalIgnoreCase)).ToList())
+        {
+            environment.Remove(name);
+        }
+    }
+
+    private static readonly string[] AmbientTokenVariables =
+        ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
 }

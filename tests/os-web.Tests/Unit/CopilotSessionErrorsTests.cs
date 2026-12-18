@@ -40,6 +40,17 @@ public sealed class CopilotSessionErrorsTests
         Assert.Equal(CopilotFailure.Unavailable, Failure(errors, new InvalidOperationException()));
     }
 
+    [Theory]
+    [InlineData("Request session.create failed with message: Authentication failed: Failed to validate SDK token (401): GitHub returned: Bad credentials", CopilotFailure.Entitlement)]
+    [InlineData("Request session.create failed with message: Authentication failed: Failed to validate SDK token (403)", CopilotFailure.Entitlement)]
+    [InlineData("Request session.create failed with message: connection reset", CopilotFailure.Unavailable)]
+    public void ARuntimeTokenRejectionIsAnEntitlementFailure(string message, CopilotFailure expected)
+    {
+        var errors = new CopilotSessionErrors();
+
+        Assert.Equal(expected, Failure(errors, new RemoteRpcException(message, -32603, null, null!)));
+    }
+
     [Fact]
     public void TheLatestSessionErrorWinsOverTheExceptionType()
     {

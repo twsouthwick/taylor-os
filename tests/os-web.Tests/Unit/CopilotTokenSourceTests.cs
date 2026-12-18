@@ -46,7 +46,7 @@ public sealed class CopilotTokenSourceTests
     {
         var messages = new StringWriter();
 
-        Assert.Empty(CopilotTokenSource.ReadGitHubCliToken(_ => (exitCode, output), messages));
+        Assert.Null(CopilotTokenSource.ReadGitHubCliToken(_ => (exitCode, output), messages));
         Assert.Contains(hint, messages.ToString());
     }
 
@@ -56,10 +56,27 @@ public sealed class CopilotTokenSourceTests
         var missing = new StringWriter();
         var stalled = new StringWriter();
 
-        Assert.Empty(CopilotTokenSource.ReadGitHubCliToken(_ => throw new System.ComponentModel.Win32Exception(2), missing));
-        Assert.Empty(CopilotTokenSource.ReadGitHubCliToken(_ => null, stalled));
+        Assert.Null(CopilotTokenSource.ReadGitHubCliToken(_ => throw new System.ComponentModel.Win32Exception(2), missing));
+        Assert.Null(CopilotTokenSource.ReadGitHubCliToken(_ => null, stalled));
         Assert.Contains("isn't installed", missing.ToString());
         Assert.Contains("didn't answer in time", stalled.ToString());
+    }
+
+    [Fact]
+    public void GhReadsOnlyTheSavedSignInNotAmbientTokenVariables()
+    {
+        var environment = new Dictionary<string, string?>
+        {
+            ["PATH"] = "/synthetic/bin",
+            ["GH_TOKEN"] = "ambient",
+            ["github_token"] = "ambient",
+            ["GH_ENTERPRISE_TOKEN"] = "ambient",
+            ["GITHUB_ENTERPRISE_TOKEN"] = "ambient"
+        };
+
+        CopilotTokenSource.RemoveAmbientTokens(environment);
+
+        Assert.Equal(["PATH"], environment.Keys);
     }
 
     private static IConfiguration Configuration(Dictionary<string, string?> values) =>

@@ -15,7 +15,12 @@ Use an account with Copilot access. For local development, either:
 - **GitHub CLI (default for local runs).** Run `gh auth login` with a Copilot-enabled account. When
   no `copilot-github-token` parameter or `COPILOT_GITHUB_TOKEN` variable is set, `aspire start`
   reads `gh auth token` once when os-web starts. The AppHost prints which source it used, or how to
-  fix a missing or signed-out gh, without printing the token.
+  fix a missing or signed-out gh, without printing the token. The AppHost removes `GH_TOKEN`,
+  `GITHUB_TOKEN` and the enterprise token variables before running gh, so it reads the saved
+  sign-in of the active account (check with `gh auth status`), not an inherited variable. If gh is
+  refreshing that sign-in, the AppHost stops waiting after ten seconds but doesn't kill it. The
+  `copilot` OAuth scope isn't required; what matters is that the account has Copilot. A token for an
+  account without Copilot fails with `copilot_entitlement`.
 - **Explicit token (always wins; required when hosted).** Store a fine-grained personal access
   token with the **Copilot Requests** permission as the AppHost secret parameter:
 

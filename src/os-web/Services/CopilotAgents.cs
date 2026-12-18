@@ -303,11 +303,21 @@ internal sealed class CopilotSessionErrors
             ("rate_limit", _) or (_, 429) => CopilotFailure.RateLimited,
             ("policy", _) => CopilotFailure.Blocked,
             ("context_limit", _) => CopilotFailure.ContextLimit,
+            _ when IsTokenRejection(exception) => CopilotFailure.Entitlement,
             _ when exception is TimeoutException => CopilotFailure.Timeout,
             _ => CopilotFailure.Unavailable
         };
         return new CopilotServiceException(failure, exception);
     }
+
+    /// <remarks>
+    /// The runtime rejects a token it can't use for Copilot (for example an account without Copilot) when the session
+    /// is created, as a generic JSON-RPC internal error whose message says "Authentication failed". Only its message tells
+    /// it apart from an outage, so anything else stays <see cref="CopilotFailure.Unavailable"/>.
+    /// </remarks>
+    private static bool IsTokenRejection(Exception exception) =>
+        exception is RemoteRpcException { Message: var message }
+        && message.Contains("Authentication failed", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>

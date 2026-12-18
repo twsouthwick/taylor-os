@@ -291,14 +291,18 @@ depend on Microsoft Agent Framework `AIAgent`, never on Copilot SDK session type
   picks the token in this order: the `copilot-github-token` parameter, then a
   `COPILOT_GITHUB_TOKEN` variable in the AppHost's environment, then, for local runs only
   (`aspire start`, not publish or deploy), the GitHub CLI's signed-in account from `gh auth token`.
-  The gh token is read once when os-web starts and is never logged or stored; if gh is missing,
-  signed out or stalls, the AppHost prints how to fix it and Copilot stays unconfigured.
+  The gh token is read once when os-web starts, from the saved sign-in only (`GH_TOKEN`,
+  `GITHUB_TOKEN` and the enterprise variants are removed from gh's environment), and is never logged
+  or stored. The parameter is optional: if gh is missing, signed out or stalls, the AppHost prints
+  how to fix it, os-web still starts and Copilot stays unconfigured. A stalled gh isn't killed,
+  because it may be refreshing its stored sign-in.
   Automated AppHost tests set `Copilot:UseGitHubCliToken=false`, so they never pick up a gh token.
   The token is
   passed only to the spawned runtime as its GitHub credential; it never appears in job payloads,
   logs or the dashboard. Without it, jobs fail with "Copilot isn't configured" before the runtime
-  starts. The factory checks the runtime's auth status once at start-up: if GitHub rejects the token
-  or it has no Copilot access, jobs fail with `copilot_entitlement`
+  starts. The factory checks the runtime's auth status once at start-up, and a session the runtime
+  refuses with "Authentication failed" is treated the same way: if GitHub rejects the token
+  or its account has no Copilot access, jobs fail with `copilot_entitlement`
   and ask the operator to update it. There's no fallback to dummy output, and the web app never reads
   ambient credentials (`GH_TOKEN`, `GITHUB_TOKEN` or the gh login) itself.
 - **Real-token validation.** The [Copilot runbook](COPILOT-RUNBOOK.md) checks real classify and
