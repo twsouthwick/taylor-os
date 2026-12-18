@@ -401,7 +401,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             var savedAt = Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc;
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
-            context.Services.AddPaneInputs();
+            context.Services.AddSharedPaneInputs().AddNewsPaneInputs();
             context.Services.AddSingleton(new OwnerScopedDbContextFactory(factory));
             context.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
             context.Services.AddSingleton(orchestrator);
