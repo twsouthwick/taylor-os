@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using NSubstitute;
 using TayOs.Data;
@@ -111,7 +112,31 @@ public sealed class NewsOpmlSyncTests
 
         await test.SyncAsync(fetcher);
 
-        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.ListId, NewsOpmlSyncResult.NotModified,
+        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.ListId,
+            NewsOpmlSyncResult.Unchanged(new FeedValidators(ListUrl, "\"v1\"", null)),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task IdenticalDocumentWithANewValidatorKeepsTheNewValidator()
+    {
+        const string body = "<opml version=\"2.0\"><body/></opml>";
+        var hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(body)));
+        var test = new Harness(state => state with { DocumentHash = hash, ValidatorUrl = ListUrl, ETag = "\"v1\"" });
+        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        {
+            Assert.Equal("\"v1\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body),
+                Headers = { ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v2\"") }
+            });
+        });
+
+        await test.SyncAsync(fetcher);
+
+        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.ListId,
+            NewsOpmlSyncResult.Unchanged(new FeedValidators(ListUrl, "\"v2\"", null)),
             Arg.Any<CancellationToken>());
     }
 
@@ -158,7 +183,7 @@ public sealed class NewsOpmlSyncTests
             queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
             Execution = new(Job, queue);
             var state = new NewsOpmlSyncState(ListUrl, "Reading list", null, null, null, null,
-                new HashSet<string>(), new HashSet<string>());
+                new HashSet<string>(), new HashSet<string>(), new HashSet<string>());
             Store.ReadForSyncAsync(Job.OwnerId, ListId, Arg.Any<CancellationToken>()).Returns(configure?.Invoke(state) ?? state);
         }
 

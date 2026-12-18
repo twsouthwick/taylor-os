@@ -59,7 +59,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, PublicHttpFetcher f
             var (response, title, entries) = await FetchAsync(fetcher, owner, PublicHttpFetcher.ParseUrl(state.Url), ct, validators);
             var hash = response.NotModified ? null : Convert.ToHexString(SHA256.HashData(response.Body));
             result = response.NotModified || hash == state.DocumentHash
-                ? NewsOpmlSyncResult.NotModified
+                ? NewsOpmlSyncResult.Unchanged(response.Validators)
                 : await ResolveAsync(owner, state, response.Validators, hash!, title, entries, ct);
         }
         catch (FeedInputException ex)
@@ -90,7 +90,8 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, PublicHttpFetcher f
         var group = title ?? state.Title;
         var additions = new ConcurrentBag<NewsOpmlAddition>();
         var pending = 0;
-        await Parallel.ForEachAsync(named.Where(pair => !state.EntryUrls.Contains(pair.Key) && !state.FollowedUrls.Contains(pair.Key)),
+        await Parallel.ForEachAsync(named.Where(pair => !state.EntryUrls.Contains(pair.Key)
+                && (!state.FollowedUrls.Contains(pair.Key) || state.MemberFeedUrls.Contains(pair.Key))),
             new ParallelOptions { MaxDegreeOfParallelism = MaxParallelValidations, CancellationToken = ct },
             async (pair, token) =>
             {

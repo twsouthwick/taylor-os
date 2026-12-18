@@ -126,17 +126,47 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var other = await CreateOwnerAsync(factory, "other");
-        string[] listed = ["https://first.example/feed", direct];
+        string[] listed = ["https://alias.example/feed", direct];
         var listIsValid = true;
-        using var fetcher = NewsFeedTests.FakeFetcher(uri => uri.AbsoluteUri != listUrl ? Rss(uri.Host, "Excerpt")
-            : new HttpResponseMessage(HttpStatusCode.OK)
+        var failSecondFeed = false;
+        var listEtag = "\"v1\"";
+        var sendNotModified = false;
+        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.AbsoluteUri == listUrl)
             {
-                Content = new StringContent(!listIsValid ? "<html>maintenance</html>" : $"""
-                    <opml version="2.0"><head><title>Reading list</title></head><body>
-                    {string.Concat(listed.Select(url => $"<outline xmlUrl=\"{url}\"/>"))}
-                    </body></opml>
-                    """)
-            });
+                if (sendNotModified)
+                {
+                    Assert.Equal(listEtag, Assert.Single(request.Headers.IfNoneMatch).Tag);
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
+                }
+
+                var response = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(!listIsValid ? "<html>maintenance</html>" : $"""
+                        <opml version="2.0"><head><title>Reading list</title></head><body>
+                        {string.Concat(listed.Select(url => $"<outline xmlUrl=\"{url}\"/>"))}
+                        </body></opml>
+                        """)
+                };
+                response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue(listEtag);
+                return Task.FromResult(response);
+            }
+
+            if (uri.AbsoluteUri == "https://alias.example/feed")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.MovedPermanently)
+                {
+                    Headers = { Location = new Uri("https://first.example/feed") }
+                });
+            }
+            if (uri.AbsoluteUri == "https://second.example/feed" && failSecondFeed)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            }
+            return Task.FromResult(Rss(uri.Host, "Excerpt"));
+        });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
         var contexts = new OwnerScopedDbContextFactory(factory);
         var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher,
@@ -156,18 +186,46 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             await RefreshAsync("first");
             var feeds = await subscriptions.ListAsync(owner);
             Assert.Null(Assert.Single(feeds, feed => feed.FeedUrl == direct).OpmlListId);
-            var first = Assert.Single(feeds, feed => feed.FeedUrl == listed[0]);
+            var first = Assert.Single(feeds, feed => feed.FeedUrl == "https://first.example/feed");
             Assert.Equal((list.Id, "Reading list"), (first.OpmlListId, first.Group));
             Assert.NotNull(first.LastSuccessfulRefreshAtUtc);
             Assert.False(await subscriptions.RemoveAsync(owner, first.Id));
             Assert.Equal(NewsEditResult.Updated,
                 await subscriptions.EditAsync(owner, first.Id, first.Version, "My first feed", "Mine", false));
 
-            await RefreshAsync("unchanged");
+            listEtag = "\"v2\"";
+            await RefreshAsync("unchanged-content-new-etag");
+            await using (var db = contexts.CreateDbContext(owner))
+            {
+                Assert.Equal(listEtag, await db.NewsOpmlLists.Where(item => item.Id == list.Id).Select(item => item.ETag).SingleAsync());
+            }
+            sendNotModified = true;
+            await RefreshAsync("not-modified-list");
+            sendNotModified = false;
             var edited = Assert.Single(await subscriptions.ListAsync(owner), feed => feed.Id == first.Id);
             Assert.Equal(("My first feed", "Mine"), (edited.Title, edited.Group));
 
+            listed = ["https://first.example/feed", direct];
+            await RefreshAsync("canonical-redirect");
+            var canonical = Assert.Single(await subscriptions.ListAsync(owner), feed => feed.Id == first.Id);
+            Assert.Equal(("My first feed", "Mine", "https://first.example/feed"),
+                (canonical.Title, canonical.Group, canonical.FeedUrl));
+            await using (var db = contexts.CreateDbContext(owner))
+            {
+                Assert.Equal("https://first.example/feed", await db.NewsSubscriptions
+                    .Where(feed => feed.Id == first.Id).Select(feed => feed.OpmlEntryUrl).SingleAsync());
+            }
+
             listed = ["https://second.example/feed", direct];
+            failSecondFeed = true;
+            await RefreshAsync("pending-addition");
+            feeds = await subscriptions.ListAsync(owner);
+            Assert.Contains(feeds, feed => feed.Id == first.Id);
+            Assert.Contains(feeds, feed => feed.FeedUrl == direct);
+            Assert.DoesNotContain(feeds, feed => feed.FeedUrl == "https://second.example/feed");
+            Assert.NotNull(Assert.Single(await subscriptions.ListOpmlAsync(owner)).SyncError);
+
+            failSecondFeed = false;
             await RefreshAsync("changed");
             feeds = await subscriptions.ListAsync(owner);
             Assert.Equal([direct, "https://second.example/feed"], feeds.Select(feed => feed.FeedUrl).Order());
@@ -402,7 +460,9 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         await using var db = new OwnerScopedDbContextFactory(factory).CreateDbContext(owner);
         var first = await db.Jobs.AsNoTracking().SingleAsync();
         using var payload = JsonDocument.Parse(first.Payload);
-        Assert.Equal("SubscriptionIds", Assert.Single(payload.RootElement.EnumerateObject()).Name);
+        Assert.Equal(["OpmlListIds", "SubscriptionIds"], payload.RootElement.EnumerateObject()
+            .Select(property => property.Name).Order());
+        Assert.Empty(payload.RootElement.GetProperty("OpmlListIds").EnumerateArray());
         Assert.Equal(new[] { healthy, flaky }.Order(), payload.RootElement.GetProperty("SubscriptionIds")
             .EnumerateArray().Select(id => id.GetGuid()).Order());
 
@@ -495,6 +555,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
             var activeJobs = await orchestrator.GetAllAsync(owner);
             var active = Assert.Single(activeJobs, item => item.Status == WorkItemStatus.Running);
+            Assert.True(active.CanCancel, $"Expected active refresh {active.Id} to be cancellable: {active.Message}");
             var activePane = pane with
             {
                 WorkItems = activeJobs,
