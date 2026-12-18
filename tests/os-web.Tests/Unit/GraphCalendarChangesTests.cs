@@ -194,6 +194,57 @@ public sealed class GraphCalendarChangesTests
     }
 
     [Fact]
+    public async Task ReplacesAnEarlierStandaloneCopyWhenItsSourceBecomesRecurring()
+    {
+        var source = Event("source-event", Time);
+        JsonObject? sourceMaster = null;
+        var destinationEvents = new List<JsonObject>();
+        using var client = Client(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post)
+            {
+                var copy = JsonNode.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult())!.AsObject();
+                copy.Remove("transactionId");
+                copy["id"] = "copy";
+                copy["type"] = "singleInstance";
+                copy["attendees"] = new JsonArray();
+                copy["isOrganizer"] = true;
+                copy["isCancelled"] = false;
+                copy["changeKey"] = "version";
+                destinationEvents.Add(copy);
+                return copy;
+            }
+            return path switch
+            {
+                "/v1.0/me/calendars/src" => Calendar("src", false),
+                "/v1.0/me/calendars/dest" => Calendar("dest", true),
+                "/v1.0/me/calendars/src/calendarView" => sourceMaster is null ? Page(source) : Page(Occurrence("source-instance", Time, "source-event")),
+                "/v1.0/me/calendars/src/events/source-event" => sourceMaster!,
+                "/v1.0/me/calendars/src/events" => Page(sourceMaster!),
+                "/v1.0/me/calendars/dest/calendarView" => Page([.. destinationEvents]),
+                "/v1.0/me/calendars/dest/events" => Page([.. destinationEvents]),
+                _ => throw new InvalidOperationException("Unexpected fake request."),
+            };
+        });
+        var provider = new GraphCalendarChanges(client);
+        var add = Assert.Single((await provider.PreviewAsync(Import, DestinationGrant, SourceGrant, default)).Actions);
+        Assert.Equal("copy", await provider.ApplyAsync(Destination, DestinationGrant, add, new Dictionary<string, string>(), Guard, default));
+
+        sourceMaster = Event("source-event", Time, "seriesMaster");
+        sourceMaster["exceptionOccurrences"] = new JsonArray();
+        sourceMaster["cancelledOccurrences"] = new JsonArray();
+        sourceMaster["recurrence"] = JsonNode.Parse("""
+            {"pattern":{"type":"weekly","interval":1,"daysOfWeek":["sunday"],"firstDayOfWeek":"sunday"},
+             "range":{"type":"endDate","startDate":"2026-03-08","endDate":"2026-03-29","recurrenceTimeZone":"UTC"}}
+            """);
+        var plan = await provider.PreviewAsync(Import with { RemoveMissing = true }, DestinationGrant, SourceGrant, default);
+
+        Assert.Equal(new[] { "Add series", "Replace earlier standalone copy" }, plan.Actions.Select(a => a.Label));
+        Assert.Equal("copy", plan.Actions[1].EventId);
+    }
+
+    [Fact]
     public async Task PlansOutOfWindowExceptionsAndResumesInterruptedSeriesWithoutCreatingItAgain()
     {
         const string moved = "2026-03-22T09:00:00";
@@ -292,7 +343,7 @@ public sealed class GraphCalendarChangesTests
         await Assert.ThrowsAsync<JobFailedException>(() => provider.PreviewAsync(Import, DestinationGrant, SourceGrant, default));
     }
 
-    private static MailboxGrant Grant(string alias) => new(alias, "graph", alias, Guid.NewGuid(),
+    private static MailboxGrant Grant(string alias) => new(alias, "graph", "oidc-subject-" + alias, Guid.NewGuid(),
         new("fake-" + alias, "", DateTimeOffset.MaxValue, "fake"), []);
 
     private static JsonObject Calendar(string id, bool canEdit) => new() { ["id"] = id, ["name"] = id, ["canEdit"] = canEdit };
@@ -335,7 +386,10 @@ public sealed class GraphCalendarChangesTests
         {
             Assert.Equal("graph.microsoft.com", request.RequestUri!.Host);
             Assert.StartsWith("fake-", request.Headers.Authorization!.Parameter);
-            var result = response(request);
+            // Graph /me ids differ from the grant's OIDC subject; canvas tags are keyed by the Graph id.
+            var result = request.RequestUri.AbsolutePath == "/v1.0/me"
+                ? new JsonObject { ["id"] = request.Headers.Authorization.Parameter!["fake-".Length..] }
+                : response(request);
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(result is HttpResponseMessage message ? message :
                 new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(((JsonObject)result).ToJsonString()) });

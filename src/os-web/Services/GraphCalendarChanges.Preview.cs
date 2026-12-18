@@ -61,7 +61,10 @@ internal sealed partial class GraphCalendarChanges
     private async Task<CalendarChangeSet> PreviewImport(Calendar source, Calendar target, DateTimeOffset from,
         DateTimeOffset until, bool removeMissing, CancellationToken ct)
     {
-        var key = Digest(source.Grant.ProviderAccountId, source.Id);
+        // Canvas ownership tags hash the Graph /me id, which can differ from the OIDC subject stored on the grant.
+        var account = Text(await Get(source.Grant, Root + "?$select=id", "UTC", ct), "id") is { Length: > 0 } graphId
+            ? graphId : throw Unsupported();
+        var key = Digest(account, source.Id);
         var sourceRows = Unique(await Pages(source, View(source, from, until), "UTC", ScanLimit, ct)).ToArray();
         if (sourceRows.Length > EventLimit)
         {
@@ -190,7 +193,9 @@ internal sealed partial class GraphCalendarChanges
             {
                 overlaps++;
             }
-            var legacy = occurrenceKeys.Order(StringComparer.Ordinal).SelectMany(k => taggedSingles[k])
+            // A standalone appointment later made recurring keeps its ID as the series master.
+            sourceKeys.Add(eventKey);
+            var legacy = occurrenceKeys.Append(eventKey).Order(StringComparer.Ordinal).SelectMany(k => taggedSingles[k])
                 .Where(row => selectionIds.Contains(Id(row)) && Appointment(row)).ToArray();
             var count = actions.Count;
             await PlanSeries(target, id, key, eventKey, desired, candidates, actions, ct);

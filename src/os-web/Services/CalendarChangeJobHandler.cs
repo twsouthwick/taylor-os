@@ -220,5 +220,5 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         new("calendar_preview_stale", "The Outlook connections, calendars or events changed, or the preview expired. Create a fresh preview.");
 
     private static JobReconnectException Reconnect() =>
-        new("calendar_reconnect", "Reconnect Outlook in Accounts, allow calendar write access, then create a fresh preview.");
+        new("Reconnect Outlook in Accounts, allow calendar write access, then create a fresh preview.", "calendar_reconnect");
 }
