@@ -2,9 +2,9 @@ using Bunit;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Models;
 using Xunit;
-using static TayOs.Panes.Workstreams.Tests.TasksTabTests;
+using static TayOs.Panes.Tests.Workstreams.TasksTabTests;
 
-namespace TayOs.Panes.Workstreams.Tests;
+namespace TayOs.Panes.Tests.Workstreams;
 
 [Trait("Category", "Unit")]
 public sealed class JobComponentTests
