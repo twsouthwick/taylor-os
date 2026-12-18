@@ -114,6 +114,47 @@ public sealed class ConnectedAccountOAuthTests
         Assert.Equal(ownerId, session.OwnerId);
     }
 
+    [Theory]
+    [InlineData("graph", "Mail.ReadWrite")]
+    [InlineData("google", "https://www.googleapis.com/auth/gmail.modify")]
+    public async Task EnablingCleanupExplicitlyRequestsTheWriteScopeAndSavesOnlyWhenGranted(string provider, string cleanupScope)
+    {
+        var store = Substitute.For<IConnectedAccountStore>();
+        var clock = new FakeTimeProvider();
+        await using var test = await ConnectedAccountTestHost.StartAsync(store, clock, provider);
+        var ownerId = Guid.NewGuid();
+        using var owner = await test.SignInAsync(ownerId);
+        var mailbox = test.Provider.Seed(ownerId, "provider-subject", "cleanup@example.test");
+        var target = new ReconnectTarget(Guid.NewGuid().ToString("N"), Guid.NewGuid());
+        store.GetReconnectTargetAsync(ownerId, provider, target.Id, Arg.Any<CancellationToken>()).Returns(target);
+        store.SaveAsync(ownerId, provider, target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(), true)
+            .Returns("reconnected");
+        var path = $"/auth/accounts/{provider}/enable-cleanup/{target.Id}";
+        string[] scopes = [.. test.Registration.Scopes, cleanupScope];
+        var granted = string.Join(' ', scopes);
+
+        // Without the write scope in the grant nothing is saved, so cleanup stays off.
+        var readOnly = await test.BeginAsync(owner, path, scopes);
+        Assert.Equal("/?accounts=failed", await owner.CallbackAsync(test.Authorize(readOnly, mailbox, "read-only",
+            scope: string.Join(' ', test.Registration.Scopes))));
+        // A callback that omits the scope list can't show the write scope either.
+        var implicitScope = await test.BeginAsync(owner, path, scopes);
+        Assert.Equal("/?accounts=failed", await owner.CallbackAsync(test.Authorize(implicitScope, mailbox, "implicit")));
+        await store.DidNotReceiveWithAnyArgs().SaveAsync(default, default!, default, default!, default!, default, default);
+
+        var start = await test.BeginAsync(owner, path, scopes);
+        Assert.Equal("/?accounts=cleanup-enabled", await owner.CallbackAsync(test.Authorize(start, mailbox, "write", scope: granted)));
+        await store.Received(1).SaveAsync(ownerId, provider, target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
+            Arg.Any<CancellationToken>(), true);
+
+        // An ordinary reconnect never asks for, or turns on, cleanup.
+        store.ClearReceivedCalls();
+        var reconnect = await test.BeginAsync(owner, $"/auth/accounts/{provider}/reconnect/{target.Id}");
+        await owner.CallbackAsync(test.Authorize(reconnect, mailbox, "plain", scope: granted));
+        await store.Received(1).SaveAsync(ownerId, provider, target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
+            Arg.Any<CancellationToken>(), false);
+    }
+
     [Fact]
     public async Task PartialDelegatedGrantDoesNotReachStorage()
     {

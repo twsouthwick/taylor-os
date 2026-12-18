@@ -24,7 +24,6 @@ internal sealed class SyncInboxJobHandler(
     internal const string HttpClientName = "TaylorOS.InboxSync";
     internal const int MaxPages = 200;
     internal const long MaxResponseBytes = 16 * 1024 * 1024;
-    private static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(2);
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
@@ -40,7 +39,7 @@ internal sealed class SyncInboxJobHandler(
             var provider = services.GetKeyedService<IEmailProvider>(grant.Provider)
                 ?? throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
             var client = http.CreateClient(HttpClientName);
-            var tokens = new AccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
+            var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
             var mailbox = new EmailMailbox(ownerId, grant.ProviderAccountId);
 
             var cursor = await inbox.GetCursorAsync(ownerId, alias, ct);
@@ -132,7 +131,7 @@ internal sealed class SyncInboxJobHandler(
         }
     }
 
-    private static async Task<InboxSyncBatch> ReadAsync(IEmailProvider provider, HttpClient client, AccessTokens tokens,
+    private static async Task<InboxSyncBatch> ReadAsync(IEmailProvider provider, HttpClient client, DelegatedAccessTokens tokens,
         EmailMailbox mailbox, string providerName, string? cursor, bool reset, CancellationToken ct)
     {
         Dictionary<string, InboxMessage> upserts = new(StringComparer.Ordinal);
@@ -202,38 +201,6 @@ internal sealed class SyncInboxJobHandler(
         catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
         {
             logger.LogWarning("Could not record the Inbox sync cancellation.");
-        }
-    }
-
-    /// <summary>The access token for one sync. It is refreshed before it expires and at most once after a rejection.</summary>
-    private sealed class AccessTokens(IConnectedAccountStore accounts, ConnectedAccountSettings settings,
-        IDelegatedTokenRefresher tokenRefresher, TimeProvider time, ILogger logger, Guid ownerId, MailboxGrant grant, HttpClient client)
-    {
-        private bool _retried;
-
-        public bool CanRetryRejected => !_retried && !string.IsNullOrEmpty(grant.Tokens.RefreshToken);
-
-        public async Task<string> GetAsync(CancellationToken ct) =>
-            grant.Tokens.ExpiresAtUtc > time.GetUtcNow() + RefreshMargin ? grant.Tokens.AccessToken : await RenewAsync(ct);
-
-        public Task<string> RefreshAsync(CancellationToken ct)
-        {
-            _retried = true;
-            return RenewAsync(ct);
-        }
-
-        private async Task<string> RenewAsync(CancellationToken ct)
-        {
-            var registration = settings.Find(grant.Provider) ?? throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
-            var refreshed = await tokenRefresher.RefreshAsync(client, registration, grant.Tokens, time.GetUtcNow(), ct);
-            var saved = await accounts.SaveRefreshedTokensAsync(ownerId, grant, refreshed, ct);
-            if (saved is null)
-            {
-                // The connection changed; keep using the refreshed token for this attempt. Its writes are revision-fenced.
-                logger.LogInformation("The connection changed while its tokens were refreshed; the newer grant was kept.");
-            }
-            grant = saved ?? grant with { Tokens = refreshed };
-            return refreshed.AccessToken;
         }
     }
 }

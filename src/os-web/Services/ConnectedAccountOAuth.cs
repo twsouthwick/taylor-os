@@ -19,6 +19,7 @@ internal static class ConnectedAccountOAuth
     internal const string ConnectionKey = "connection";
     internal const string RevisionKey = "revision";
     internal const string OutcomeKey = "outcome";
+    internal const string CleanupKey = "cleanup";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
 
     public static void AddConnectedAccounts(this WebApplicationBuilder builder) =>
@@ -88,9 +89,12 @@ internal static class ConnectedAccountOAuth
 
         var routes = app.MapGroup(RoutePrefix).RequireAuthorization(OwnerIdentity.Policy);
         routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, store, settings, time));
+            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, null, false, context, antiforgery, store, settings, time));
         routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, store, settings, time));
+            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, id, false, context, antiforgery, store, settings, time));
+        // The only way to grant the extra scope for confirmed cleanup: an explicit, per-connection reconnect.
+        routes.MapPost("/{provider}/enable-cleanup/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
+            IConnectedAccountStore store, TimeProvider time) => BeginAsync(provider, id, true, context, antiforgery, store, settings, time));
         routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery, IConnectedAccountStore store) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
@@ -104,11 +108,11 @@ internal static class ConnectedAccountOAuth
         });
     }
 
-    private static async Task<IResult> BeginAsync(string provider, Guid? id, HttpContext context, IAntiforgery antiforgery,
+    private static async Task<IResult> BeginAsync(string provider, Guid? id, bool cleanup, HttpContext context, IAntiforgery antiforgery,
         IConnectedAccountStore store, ConnectedAccountSettings settings, TimeProvider time)
     {
         var registration = settings.Find(provider);
-        if (registration is null)
+        if (registration is null || (cleanup && registration.CleanupScopeList.Length == 0))
         {
             return Results.NotFound();
         }
@@ -123,7 +127,12 @@ internal static class ConnectedAccountOAuth
             return Results.Forbid();
         }
 
-        var properties = new AuthenticationProperties { RedirectUri = AccountsUrl("failed"), IssuedUtc = time.GetUtcNow() };
+        var properties = new OAuthChallengeProperties { RedirectUri = AccountsUrl("failed"), IssuedUtc = time.GetUtcNow() };
+        if (cleanup)
+        {
+            properties.Items.Add(CleanupKey, "true");
+            properties.Scope = [.. registration.Scopes, .. registration.CleanupScopeList];
+        }
         properties.Items.Add(OwnerKey, ownerId.ToString("N"));
         properties.Items.Add(SessionKey, sessionId);
         if (id is Guid connectionId)
@@ -222,7 +231,8 @@ internal sealed class ConnectedAccountOAuthHandler(
         if (string.IsNullOrWhiteSpace(access) || access.Any(c => c is <= ' ' or > '~')
             || string.IsNullOrWhiteSpace(refresh) || !string.Equals(response.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)
             || !int.TryParse(response.ExpiresIn, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) || seconds <= 0
-            || response.Response is not { } json || !HasRequiredScopes(json.RootElement, registration))
+            || response.Response is not { } json || !HasRequiredScopes(json.RootElement, registration,
+                properties.Items.ContainsKey(ConnectedAccountOAuth.CleanupKey)))
         {
             throw new AuthenticationFailureException("The provider did not return the required delegated grant.");
         }
@@ -238,7 +248,13 @@ internal sealed class ConnectedAccountOAuthHandler(
         var target = properties.GetString(ConnectedAccountOAuth.ConnectionKey) is { } id
             ? new ReconnectTarget(id, Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.RevisionKey)!, "N")) : null;
         var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.ClientId);
-        var outcome = await store.SaveAsync(ownerId, registration.Provider, target, profile, tokens, ct);
+        // Only the explicit enable-cleanup flow turns cleanup on, and only when the provider granted its scope.
+        var cleanup = properties.Items.ContainsKey(ConnectedAccountOAuth.CleanupKey);
+        var outcome = await store.SaveAsync(ownerId, registration.Provider, target, profile, tokens, ct, cleanup);
+        if (cleanup && outcome == "reconnected")
+        {
+            outcome = "cleanup-enabled";
+        }
         properties.Items[ConnectedAccountOAuth.OutcomeKey] = outcome;
         return new AuthenticationTicket(new ClaimsPrincipal(identity), properties, Scheme.Name);
     }
@@ -252,18 +268,20 @@ internal sealed class ConnectedAccountOAuthHandler(
     private static Guid GetOwnerId(AuthenticationProperties properties) =>
         Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.OwnerKey)!, "N");
 
-    private static bool HasRequiredScopes(JsonElement response, ConnectedAccountRegistration registration)
+    internal static bool HasRequiredScopes(JsonElement response, ConnectedAccountRegistration registration, bool cleanup)
     {
+        string[] required = cleanup ? [.. registration.RequiredScopes, .. registration.CleanupScopeList] : registration.RequiredScopes;
         if (!response.TryGetProperty("scope", out var value))
         {
-            return true; // OAuth allows omitting scope only when it matches the request.
+            // OAuth allows omitting scope only when it matches the request, but the cleanup upgrade must show its write scope.
+            return !cleanup;
         }
         if (value.ValueKind != JsonValueKind.String)
         {
             return false;
         }
         var granted = value.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return registration.RequiredScopes.All(scope => granted.Contains(scope, StringComparer.Ordinal)
+        return required.All(scope => granted.Contains(scope, StringComparer.Ordinal)
             || (registration.Provider == ConnectedAccountSettings.Graph
                 && granted.Contains($"https://graph.microsoft.com/{scope}", StringComparer.Ordinal)));
     }

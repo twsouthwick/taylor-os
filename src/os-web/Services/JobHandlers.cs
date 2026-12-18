@@ -105,8 +105,6 @@ internal sealed class SyntheticDashboardJobHandler : IJobHandler<DashboardJobPay
         {
             JobKind.SyncInbox => new[] { "Loaded sample inbox messages" },
             JobKind.ClassifyMessages => new[] { "Loaded sample inbox messages", "Saved sample suggestions" },
-            JobKind.BuildCleanupPreview => new[] { "Prepared sample cleanup recommendations" },
-            JobKind.ApplyCleanupPlan => new[] { "Simulated the confirmed cleanup plan; no mailbox changes were made" },
             _ => new[] { "Reviewed sample workspace data" }
         };
 
@@ -118,7 +116,7 @@ internal sealed class SyntheticDashboardJobHandler : IJobHandler<DashboardJobPay
             await execution.ReportAsync(index + 1, (index + 1) * 90 / steps.Length, steps[index], result, cancellationToken);
         }
 
-        if (execution.Kind is JobKind.ClassifyMessages or JobKind.BuildCleanupPreview)
+        if (execution.Kind is JobKind.ClassifyMessages)
         {
             result = result with
             {

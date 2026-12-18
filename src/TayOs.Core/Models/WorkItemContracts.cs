@@ -51,7 +51,8 @@ public sealed record TabWorkRequest(
     string? ConnectionAlias = null,
     Guid? PreviewJobId = null,
     string? MessageId = null,
-    bool Thread = false)
+    bool Thread = false,
+    string? ConfirmationDigest = null)
 {
     internal DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
     public CalendarChangeRequest? CalendarChange { get; init; }

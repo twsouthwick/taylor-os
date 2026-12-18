@@ -200,23 +200,22 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task ConfirmationRequiresAnOwnedCompletedPreviewAndIsIdempotent()
+    public async Task ConfirmationRequiresAnOwnedCompletedPreviewWithASavedPlan()
     {
         await using var test = await JobTest.CreateAsync(postgres);
         var preview = await test.EnqueueAsync("preview", "personal", JobKind.BuildCleanupPreview);
-        var confirm = new TabWorkRequest("confirmed", "mail", "Simulate cleanup", Kind: JobKind.ApplyCleanupPlan,
-            ConnectionAlias: "workiq", PreviewJobId: preview.Id);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(test.OwnerId, confirm, true, default));
+        var confirm = new TabWorkRequest("confirmed", "mail", "Apply cleanup", Kind: JobKind.ApplyCleanupPlan,
+            ConnectionAlias: "workiq", PreviewJobId: preview.Id, ConfirmationDigest: "digest");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(test.OwnerId, confirm, false, default));
         var running = Assert.IsType<JobSnapshot>(await test.Queue.ClaimAsync(default));
         Assert.True(await test.Queue.FinishAsync(running, WorkItemStatus.Completed, "Preview saved.", null, Partial,
             TimeSpan.Zero, default));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(test.OtherOwnerId, confirm, true, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(test.OtherOwnerId, confirm, false, default));
 
-        var duplicates = await Task.WhenAll(test.Queue.EnqueueAsync(test.OwnerId, confirm, true, default),
-            test.Queue.EnqueueAsync(test.OwnerId, confirm with { Id = "repeat" }, true, default));
-        Assert.Equal(duplicates[0].Id, duplicates[1].Id);
-        Assert.Equal("personal", duplicates[0].ConnectionAlias);
-        Assert.Equal(JobKind.ApplyCleanupPlan, duplicates[0].Kind);
+        // A completed preview job alone isn't enough: the owner confirms its saved plan (see CleanupPlanStoreTests).
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(test.OwnerId, confirm, false, default));
+        await using var db = test.Factory.CreateDbContext();
+        Assert.False(await db.Jobs.IgnoreQueryFilters().AnyAsync(j => j.Kind == JobKind.ApplyCleanupPlan));
     }
 
     [PostgresFact]

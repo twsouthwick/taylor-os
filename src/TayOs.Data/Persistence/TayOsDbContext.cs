@@ -49,6 +49,12 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<MessageEmbedding> MessageEmbeddings => Set<MessageEmbedding>();
 
+    internal DbSet<CleanupPlan> CleanupPlans => Set<CleanupPlan>();
+
+    internal DbSet<CleanupPlanItem> CleanupPlanItems => Set<CleanupPlanItem>();
+
+    internal DbSet<InboxSenderPreference> InboxSenderPreferences => Set<InboxSenderPreference>();
+
     internal DbSet<NewsSubscription> NewsSubscriptions => Set<NewsSubscription>();
 
     internal DbSet<NewsEntry> NewsEntries => Set<NewsEntry>();
@@ -282,6 +288,7 @@ public sealed class TayOsDbContext : DbContext
             entity.Property(m => m.MailboxAlias).HasMaxLength(64);
             entity.Property(m => m.ProviderMessageId).HasMaxLength(512).UseCollation("C");
             entity.Property(m => m.Sender).HasMaxLength(256);
+            entity.Property(m => m.SenderKey).HasMaxLength(256).UseCollation("C");
             entity.Property(m => m.Subject).HasMaxLength(512);
             entity.Property(m => m.ConversationId).HasMaxLength(512).UseCollation("C");
             entity.Property(m => m.Attention).HasConversion<string>().HasMaxLength(32);
@@ -304,6 +311,51 @@ public sealed class TayOsDbContext : DbContext
             entity.HasOne<InboxMessageRecord>().WithOne()
                 .HasForeignKey<MessageEmbedding>(e => new { e.OwnerId, e.MailboxAlias, e.ProviderMessageId })
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<InboxSenderPreference>(entity =>
+        {
+            entity.ToTable("inbox_sender_preferences");
+            entity.HasKey(p => new { p.OwnerId, p.MailboxAlias, p.SenderKey });
+            entity.HasQueryFilter(p => CurrentOwnerId == p.OwnerId);
+            entity.Property(p => p.MailboxAlias).HasMaxLength(64);
+            entity.Property(p => p.SenderKey).HasMaxLength(256).UseCollation("C");
+            entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(p => new { p.OwnerId, p.MailboxAlias })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CleanupPlan>(entity =>
+        {
+            entity.ToTable("cleanup_plans");
+            entity.HasKey(p => new { p.OwnerId, p.Id });
+            entity.HasQueryFilter(p => CurrentOwnerId == p.OwnerId);
+            entity.Property(p => p.MailboxAlias).HasMaxLength(64);
+            entity.Property(p => p.Provider).HasMaxLength(32);
+            entity.Property(p => p.Status).HasConversion<string>().HasMaxLength(32);
+            entity.Property(p => p.Digest).HasMaxLength(64);
+            entity.HasIndex(p => new { p.OwnerId, p.MailboxAlias, p.CreatedAtUtc });
+            entity.HasIndex(p => p.CreatedAtUtc);
+            entity.HasIndex(p => new { p.OwnerId, p.ApplyJobId }).IsUnique().HasFilter("\"ApplyJobId\" IS NOT NULL");
+            entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(p => new { p.OwnerId, p.MailboxAlias })
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasMany(p => p.Items).WithOne().HasForeignKey(i => new { i.OwnerId, i.PlanId })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CleanupPlanItem>(entity =>
+        {
+            entity.ToTable("cleanup_plan_items");
+            entity.HasKey(i => new { i.OwnerId, i.PlanId, i.ProviderMessageId });
+            entity.HasQueryFilter(i => CurrentOwnerId == i.OwnerId);
+            entity.Property(i => i.ProviderMessageId).HasMaxLength(512).UseCollation("C");
+            entity.Property(i => i.Action).HasConversion<string>().HasMaxLength(32);
+            entity.Property(i => i.DestinationId).HasMaxLength(64);
+            entity.Property(i => i.GroupKey).HasMaxLength(32);
+            entity.Property(i => i.SenderKey).HasMaxLength(256).UseCollation("C");
+            entity.Property(i => i.Sender).HasMaxLength(256);
+            entity.Property(i => i.Subject).HasMaxLength(512);
+            entity.Property(i => i.Outcome).HasConversion<string>().HasMaxLength(32);
+            entity.Property(i => i.OutcomeReason).HasMaxLength(256);
         });
     }
 

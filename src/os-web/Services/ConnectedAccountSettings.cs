@@ -3,8 +3,11 @@ namespace TayOs.Services;
 internal sealed record ConnectedAccountRegistration(
     string Provider, string Label, string Origin, string ClientId, string ClientSecret,
     string AuthorizationEndpoint, string TokenEndpoint, string UserInfoEndpoint,
-    string[] Scopes, string[] RequiredScopes)
+    string[] Scopes, string[] RequiredScopes, string[]? CleanupScopes = null)
 {
+    /// <summary>The extra scopes requested only when the owner explicitly enables cleanup for a connection.</summary>
+    public string[] CleanupScopeList => CleanupScopes ?? [];
+
     public string Scheme => $"ConnectedAccount-{Provider}";
     public string CallbackPath => $"/auth/accounts/{Provider}/callback";
     public string CallbackUrl => Origin + CallbackPath;
@@ -18,7 +21,7 @@ internal sealed record ConnectedAccountRegistration(
 internal sealed class ConnectedAccountSettings
 {
     internal const string Graph = ConnectedAccountProviders.Graph;
-    internal const string Google = "google";
+    internal const string Google = ConnectedAccountProviders.Google;
     private const string EntraHost = "https://login.microsoftonline.com";
     private const string OriginKey = "TAYOS_CONNECTED_ACCOUNTS_ORIGIN";
 
@@ -69,7 +72,9 @@ internal sealed class ConnectedAccountSettings
             enabled.Add(new(Graph, "Outlook", origin!, graphClientId.ToString("D"), secret!,
                 endpoint + "/authorize", endpoint + "/token", "https://graph.microsoft.com/oidc/userinfo",
                 ["openid", "profile", "email", "offline_access", "Mail.Read", "Calendars.ReadWrite"],
-                ["Mail.Read", "Calendars.ReadWrite"]));
+                ["Mail.Read", "Calendars.ReadWrite"],
+                // Moving mail needs Mail.ReadWrite; Taylor OS never sends (Mail.Send) or permanently deletes with it.
+                ["Mail.ReadWrite"]));
         }
 
         void AddGoogle()
@@ -98,7 +103,9 @@ internal sealed class ConnectedAccountSettings
             enabled.Add(new(Google, "Gmail", origin!, clientId!, secret!,
                 "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
                 "https://openidconnect.googleapis.com/v1/userinfo",
-                ["openid", "profile", "email", gmailRead], [gmailRead]));
+                ["openid", "profile", "email", gmailRead], [gmailRead],
+                // gmail.modify changes labels and moves mail to Trash; it can't send or permanently delete.
+                ["https://www.googleapis.com/auth/gmail.modify"]));
         }
     }
 
