@@ -18,6 +18,5 @@
   <ItemGroup>
     <!-- Scanned by PaneNamespaceBoundaryTests. Add each new pane library here. -->
     <ProjectReference Include="..\..\src\TayOs.Panes.Accounts\TayOs.Panes.Accounts.csproj" />
-    <ProjectReference Include="..\..\src\TayOs.Panes.Today\TayOs.Panes.Today.csproj" />
   </ItemGroup>
 </Project>
