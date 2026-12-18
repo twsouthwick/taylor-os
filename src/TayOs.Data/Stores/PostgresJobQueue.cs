@@ -49,8 +49,10 @@ internal sealed class PostgresJobQueue(
     OwnerScopedDbContextFactory ownerContexts,
     IOptions<JobRunnerOptions> options,
     JobSignals signals,
-    ProtectedCache cache) : IJobQueue, IInboxSyncScheduleStore, INewsRefreshScheduleStore
+    ProtectedCache cache,
+    TimeProvider? time = null) : IJobQueue, IInboxSyncScheduleStore, INewsRefreshScheduleStore
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
     // Matches the inbox_messages.ProviderMessageId column.
     private const int MaxMessageIdLength = 512;
     private readonly JobRunnerOptions _options = options.Value;
@@ -202,6 +204,7 @@ internal sealed class PostgresJobQueue(
                 throw new CalendarChangeRejectedException("The request ID already belongs to a different calendar selection.");
             }
 
+            await RequireConfirmedDigestAsync(db, request, existing, ct);
             return existing;
         }
 
@@ -212,6 +215,7 @@ internal sealed class PostgresJobQueue(
                 throw new InvalidOperationException("The request ID already belongs to a different job.");
             }
 
+            await RequireConfirmedDigestAsync(db, request, aliased, ct);
             return aliased;
         }
 
@@ -239,6 +243,11 @@ internal sealed class PostgresJobQueue(
         }
 
         var job = NewJob(ownerId, request.Kind, alias, key, replaySafe, payload, await DatabaseTimeAsync(db, ct));
+        if (request.Kind == JobKind.ApplyCleanupPlan)
+        {
+            // The owner confirms the exact, unexpired preview they reviewed; it binds this one apply job.
+            await CleanupPlanStore.ConfirmAsync(db, request.PreviewJobId!.Value, request.ConfirmationDigest, job.Id, _time.GetUtcNow(), ct);
+        }
         if (calendarPlan is not null)
         {
             job.Result = cache.SealJobResult(ownerId, job.ExecutionId, JsonSerializer.Serialize(calendarPlan.InitialApplyResult()));
@@ -248,6 +257,16 @@ internal sealed class PostgresJobQueue(
         await transaction.CommitAsync(ct);
         signals.Publish(ownerId, wakeWorker: true);
         return job;
+    }
+
+    // A repeated confirmation returns the original apply job only for the exact preview it confirmed.
+    private static async Task RequireConfirmedDigestAsync(TayOsDbContext db, TabWorkRequest request, Job job, CancellationToken ct)
+    {
+        if (request.Kind == JobKind.ApplyCleanupPlan && !await db.CleanupPlans.AnyAsync(p => p.Id == request.PreviewJobId
+                && p.ApplyJobId == job.Id && p.Digest == request.ConfirmationDigest, ct))
+        {
+            throw new InvalidOperationException("The preview changed after you reviewed it. Review it again before applying.");
+        }
     }
 
     private static void ValidateCalendarChange(CalendarChangeRequest change)

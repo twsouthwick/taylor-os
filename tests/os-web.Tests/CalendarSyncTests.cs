@@ -123,6 +123,22 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Contains("same-calendar-id", reconnected.Excluded);
         Assert.NotNull((await ReadCalendarAccountAsync(secondAlias)).Snapshot);
 
+        // A revoked grant ends in Reconnect and bumps the generation; reconnecting clears that outcome so Today
+        // can refresh the agenda again.
+        fake.SetCalendarFailure(secondMailbox, EmailProviderFailure.ReconnectRequired);
+        await QueueAsync(owner, secondAlias);
+        var revoked = await Assert.ThrowsAsync<JobReconnectException>(RunNextAsync);
+        Assert.Equal("calendar_reconnect", revoked.ErrorCode);
+        Assert.Null((await ReadCalendarAccountAsync(secondAlias)).Snapshot);
+        var secondTarget = await connections.GetReconnectTargetAsync(owner, ConnectedAccountSettings.Graph, secondAlias, default);
+        Assert.Equal("reconnected", await connections.SaveAsync(owner, ConnectedAccountSettings.Graph, secondTarget,
+            new("second-outlook", "second-outlook"),
+            new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
+        var calendarJobs = (await orchestrator.GetAllAsync(owner, default))
+            .Where(job => job.Kind == JobKind.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
+        Assert.DoesNotContain(calendarJobs, job => job.Status == WorkItemStatus.Reconnect);
+        Assert.Contains(calendarJobs, job => job.Status == WorkItemStatus.Failed && job.Message.StartsWith("Reconnected.", StringComparison.Ordinal));
+
         async Task<CalendarAccount> ReadCalendarAccountAsync(string alias) =>
             Assert.Single(await calendars.ReadAsync(owner, default), account => account.Id == alias);
 
@@ -151,7 +167,18 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             var job = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
             await using var scope = provider.CreateAsyncScope();
             var handler = Assert.Single(scope.ServiceProvider.GetServices<JobHandlerRegistration>());
-            var outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new JobExecution(job, queue), default);
+            JobOutcome outcome;
+            try
+            {
+                outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new JobExecution(job, queue), default);
+            }
+            catch (JobFailureException ex)
+            {
+                // Release the lane, as JobWorker does, so later jobs can be claimed.
+                Assert.True(await queue.FinishAsync(job, ex is JobReconnectException ? WorkItemStatus.Reconnect : WorkItemStatus.Failed,
+                    ex.Message, ex.ErrorCode, null, TimeSpan.Zero, default));
+                throw;
+            }
             Assert.True(await queue.FinishAsync(job, WorkItemStatus.Completed, outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
         }
     }

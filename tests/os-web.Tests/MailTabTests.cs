@@ -35,6 +35,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddPaneInputs();
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory, TimeProvider.System)));
+        context.Services.AddSingleton(scopedFactory);
         context.Services.AddSingleton<IMailboxSelectionStore>(selections);
         context.Services.AddSingleton<IInboxStore>(new InboxStore(scopedFactory, TimeProvider.System,
             new ProtectedCache(new EphemeralDataProtectionProvider())));
@@ -85,6 +86,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddPaneInputs();
         context.Services.AddSingleton(test.Orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
+        context.Services.AddSingleton(scoped);
         context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(scoped));
         context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
@@ -130,6 +132,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddPaneInputs();
         context.Services.AddSingleton(test.Orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
+        context.Services.AddSingleton(scoped);
         context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(scoped));
         context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);

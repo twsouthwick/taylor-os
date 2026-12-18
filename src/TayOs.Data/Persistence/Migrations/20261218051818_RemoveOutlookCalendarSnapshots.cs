@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218045508_RemoveOutlookCalendarSnapshots : Migration
+public partial class _20261218051818_RemoveOutlookCalendarSnapshots : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

@@ -111,10 +111,10 @@ public sealed class TodayTabTests
     }
 
     [Fact]
-    public async Task AnAgendaMissAfterARefreshShowsRefreshingAndQueuesOneRefresh()
+    public async Task AnAgendaMissAfterARefreshShowsRefreshingAndQueuesOneRefreshPerKey()
     {
         var orchestrator = new FakeOrchestrator();
-        var calendars = new FakeCalendars([new("outlook-1", "Alice Outlook", null, [], Now.AddHours(-2))]);
+        var calendars = new FakeCalendars([Missing("refresh-1")]);
         await using var context = CreateContext(calendars, orchestrator: orchestrator);
 
         var tab = Render(context);
@@ -123,15 +123,33 @@ public sealed class TodayTabTests
         Assert.Contains("Refreshing…", tab.Markup);
         Assert.DoesNotContain("No saved events.", tab.Markup);
         var queued = Assert.Single(orchestrator.Requests);
-        Assert.Equal((OwnerId, JobKind.SyncCalendar, "outlook-1"), (queued.OwnerId, queued.Request.Kind, queued.Request.ConnectionAlias));
+        Assert.Equal((OwnerId, "refresh-1", JobKind.SyncCalendar, "outlook-1"),
+            (queued.OwnerId, queued.Request.Id, queued.Request.Kind, queued.Request.ConnectionAlias));
+
+        // A later refresh interval has a new key, so the pane queues again.
+        calendars.Accounts = [Missing("refresh-2")];
+        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
+        Assert.Equal(["refresh-1", "refresh-2"], orchestrator.Requests.Select(r => r.Request.Id));
+    }
+
+    [Fact]
+    public async Task AFailedBackgroundQueueIsRetriedOnTheNextLoad()
+    {
+        var orchestrator = new FakeOrchestrator { Failure = new InvalidOperationException("Unavailable.") };
+        await using var context = CreateContext(new FakeCalendars([Missing("refresh-1")]), orchestrator: orchestrator);
+
+        var tab = Render(context);
+        Assert.Empty(orchestrator.Requests);
+
+        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
+        Assert.Equal("refresh-1", Assert.Single(orchestrator.Requests).Request.Id);
     }
 
     [Fact]
     public async Task AnAgendaMissThatNeedsReconnectAsksToReconnectWithoutQueueing()
     {
         var orchestrator = new FakeOrchestrator();
-        var calendars = new FakeCalendars([new("outlook-1", "Alice Outlook", null, [], Now.AddHours(-2))]);
-        await using var context = CreateContext(calendars, orchestrator: orchestrator);
+        await using var context = CreateContext(new FakeCalendars([Missing("refresh-1")]), orchestrator: orchestrator);
 
         var tab = Render(context, new PaneViewContext(
             [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Reconnect)], null, default, default));
@@ -145,7 +163,7 @@ public sealed class TodayTabTests
     public async Task ADueAgendaStaysVisibleWhileOneBackgroundRefreshIsQueued()
     {
         var orchestrator = new FakeOrchestrator();
-        var account = Account(("work", "Work", [Event("Standup", 10, 11)]))[0] with { RefreshDue = true };
+        var account = Account(("work", "Work", [Event("Standup", 10, 11)]))[0] with { RefreshKey = "refresh-1" };
         var never = new CalendarAccount("outlook-2", "Never synced", null, [], null);
         await using var context = CreateContext(new FakeCalendars([account, never]), orchestrator: orchestrator);
 
@@ -193,6 +211,9 @@ public sealed class TodayTabTests
         [new("outlook-1", "Alice Outlook", new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
             calendars.Select(c => new OutlookCalendar(c.Id, c.Name, c.Events)).ToArray()), [], Now.AddMinutes(-10))];
 
+    private static CalendarAccount Missing(string refreshKey) =>
+        new("outlook-1", "Alice Outlook", null, [], Now.AddHours(-2)) { RefreshKey = refreshKey };
+
     private static CalendarEvent Event(string title, double start, double end) =>
         new(title, null, title, Now.AddHours(start - 8), Now.AddHours(end - 8), null, null, "busy", "accepted", false);
 
@@ -204,13 +225,14 @@ public sealed class TodayTabTests
 
     private sealed class FakeCalendars(CalendarAccount[]? accounts, Exception? failure = null) : ICalendarPaneSource
     {
+        public CalendarAccount[]? Accounts { get; set; } = accounts;
         public List<Guid> Reads { get; } = [];
         public List<(Guid, string, string, bool)> Inclusions { get; } = [];
 
         public Task<CalendarAccount[]> ReadAsync(Guid ownerId, CancellationToken ct)
         {
             Reads.Add(ownerId);
-            return failure is null ? Task.FromResult(accounts!) : Task.FromException<CalendarAccount[]>(failure);
+            return failure is null ? Task.FromResult(Accounts!) : Task.FromException<CalendarAccount[]>(failure);
         }
 
         public Task<bool> SetIncludedAsync(Guid ownerId, string alias, string calendarId, bool included, CancellationToken ct)
@@ -244,9 +266,15 @@ public sealed class TodayTabTests
     private sealed class FakeOrchestrator : IAgentOrchestratorService
     {
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
+        public Exception? Failure { get; set; }
 
         public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
         {
+            if (Failure is { } failure)
+            {
+                Failure = null;
+                return Task.FromException<WorkItemProgress>(failure);
+            }
             Requests.Add((ownerId, request));
             return Task.FromResult(new WorkItemProgress(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind, request.ConnectionAlias));

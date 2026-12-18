@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace TayOs.Services;
 
 /// <summary>
@@ -21,4 +23,13 @@ internal sealed class CalendarAgendaCache(ISharedCache cache)
 
     public ValueTask<CalendarSnapshot?> ReadAsync(CacheScope scope, CancellationToken ct) =>
         cache.TryGetAsync<CalendarSnapshot>(CacheFeature.Agenda, scope, Identifier, ct);
+
+    /// <summary>
+    /// The request ID for a background refresh in the current refresh interval. The job queue deduplicates request
+    /// IDs per owner, so tabs that see the same miss queue one refresh, and a new interval or generation (after a
+    /// reconnect) allows another.
+    /// </summary>
+    public static string RefreshKey(string connectionId, long generation, DateTimeOffset now) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"calendar-refresh:{connectionId}:g{generation}:{now.ToUnixTimeSeconds() / (long)RefreshInterval.TotalSeconds}");
 }

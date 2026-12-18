@@ -10,11 +10,11 @@ using TayOs.Data;
 
 #nullable disable
 
-namespace TayOs.Persistence.Migrations;
+namespace TayOs.Data.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261218045508_RemoveOutlookCalendarSnapshots")]
-partial class _20261218045508_RemoveOutlookCalendarSnapshots
+[Migration("20261218013936_AddInboxCleanup")]
+partial class _20261218013936_AddInboxCleanup
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -57,6 +57,131 @@ partial class _20261218045508_RemoveOutlookCalendarSnapshots
                 b.ToTable("app_users");
             });
 
+        modelBuilder.Entity("TayOs.Data.CleanupPlan", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid?>("ApplyJobId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("ConfirmedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Digest")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<DateTimeOffset>("ExpiresAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("GrantRevision")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<int>("Omitted")
+                    .HasColumnType("integer");
+
+                b.Property<string>("Provider")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.HasKey("OwnerId", "Id");
+
+                b.HasIndex("CreatedAtUtc");
+
+                b.HasIndex("OwnerId", "ApplyJobId")
+                    .IsUnique()
+                    .HasFilter("\"ApplyJobId\" IS NOT NULL");
+
+                b.HasIndex("OwnerId", "MailboxAlias", "CreatedAtUtc");
+
+                b.ToTable("cleanup_plans");
+            });
+
+        modelBuilder.Entity("TayOs.Data.CleanupPlanItem", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("PlanId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ProviderMessageId")
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)")
+                    .UseCollation("C");
+
+                b.Property<string>("Action")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<int>("ContentVersion")
+                    .HasColumnType("integer");
+
+                b.Property<string>("DestinationId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<bool>("Excluded")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("GroupKey")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("Outcome")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("OutcomeReason")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<DateTimeOffset>("ReceivedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Sender")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<string>("SenderKey")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .UseCollation("C");
+
+                b.Property<string>("Subject")
+                    .IsRequired()
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)");
+
+                b.HasKey("OwnerId", "PlanId", "ProviderMessageId");
+
+                b.ToTable("cleanup_plan_items");
+            });
+
         modelBuilder.Entity("TayOs.Data.ConnectedAccount", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -71,8 +196,14 @@ partial class _20261218045508_RemoveOutlookCalendarSnapshots
                     .HasColumnType("character varying(255)")
                     .UseCollation("C");
 
+                b.Property<string>("CalendarSnapshot")
+                    .HasColumnType("jsonb");
+
                 b.Property<DateTimeOffset?>("CalendarSyncedAt")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<bool>("CleanupEnabled")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("ConnectionId")
                     .IsRequired()
@@ -181,6 +312,12 @@ partial class _20261218045508_RemoveOutlookCalendarSnapshots
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
 
+                b.Property<string>("SenderKey")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .UseCollation("C");
+
                 b.Property<string>("Subject")
                     .IsRequired()
                     .HasMaxLength(512)
@@ -200,6 +337,37 @@ partial class _20261218045508_RemoveOutlookCalendarSnapshots
                 b.HasIndex("OwnerId", "MailboxAlias", "ConversationId");
 
                 b.ToTable("inbox_messages");
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxSenderPreference", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("SenderKey")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .UseCollation("C");
+
+                b.Property<int>("ApprovedCleanups")
+                    .HasColumnType("integer");
+
+                b.Property<int>("DeclinedCleanups")
+                    .HasColumnType("integer");
+
+                b.Property<bool>("KeepAlways")
+                    .HasColumnType("boolean");
+
+                b.Property<DateTimeOffset>("UpdatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("OwnerId", "MailboxAlias", "SenderKey");
+
+                b.ToTable("inbox_sender_preferences");
             });
 
         modelBuilder.Entity("TayOs.Data.InboxSyncState", b =>
@@ -797,6 +965,24 @@ partial class _20261218045508_RemoveOutlookCalendarSnapshots
                     .IsRequired();
             });
 
+        modelBuilder.Entity("TayOs.Data.CleanupPlan", b =>
+            {
+                b.HasOne("TayOs.Data.MailboxAccount", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.CleanupPlanItem", b =>
+            {
+                b.HasOne("TayOs.Data.CleanupPlan", null)
+                    .WithMany("Items")
+                    .HasForeignKey("OwnerId", "PlanId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("TayOs.Data.ConnectedAccount", b =>
             {
                 b.HasOne("TayOs.Data.MailboxAccount", "Mailbox")
@@ -818,6 +1004,15 @@ partial class _20261218045508_RemoveOutlookCalendarSnapshots
             });
 
         modelBuilder.Entity("TayOs.Data.InboxMessageRecord", b =>
+            {
+                b.HasOne("TayOs.Data.MailboxAccount", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxSenderPreference", b =>
             {
                 b.HasOne("TayOs.Data.MailboxAccount", null)
                     .WithMany()
@@ -926,6 +1121,11 @@ partial class _20261218045508_RemoveOutlookCalendarSnapshots
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
                     .HasConstraintName("FK_prepared_mailbox_operations_mailbox_accounts");
+            });
+
+        modelBuilder.Entity("TayOs.Data.CleanupPlan", b =>
+            {
+                b.Navigation("Items");
             });
 #pragma warning restore 612, 618
     }

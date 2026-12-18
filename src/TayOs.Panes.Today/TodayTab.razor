@@ -306,23 +306,23 @@
         CalendarAgenda.Create(_accounts!.Select(account => account.Included), Clock.GetUtcNow(), _zone!);
 
     // The agenda lives only in the shared cache. After a miss (expired, evicted or Redis restarted) or once it is
-    // due, queue one background refresh per account while this pane is open; never for accounts that were never
-    // synced or that need to be reconnected.
+    // due, queue a background refresh with the source's refresh key. The key is shared across tabs and changes
+    // each refresh interval, so each tab queues at most once per interval and the queue coalesces the rest.
+    // Accounts that were never synced, or whose last refresh needs a reconnect, are skipped.
     private async Task QueueDueRefreshesAsync(Guid owner, CalendarAccount[] accounts)
     {
         var queued = false;
         foreach (var account in accounts)
         {
-            var missing = account.Snapshot is null && account.SyncedAt is not null;
-            if (!(missing || account.RefreshDue)
+            if (account.RefreshKey is not { } key
                 || LatestSync(JobKind.SyncCalendar, account.Id) is { IsTerminal: false } or { Status: WorkItemStatus.Reconnect }
-                || !_autoRefreshed.Add(account.Id))
+                || !_autoRefreshed.Add(key))
             {
                 continue;
             }
             try
             {
-                await Orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
+                await Orchestrator.QueueAsync(owner, new TabWorkRequest(key, "Today",
                     $"Refresh Outlook calendars: {account.Name}", Kind: JobKind.SyncCalendar, ConnectionAlias: account.Id), _lifetime.Token);
                 queued = true;
             }
@@ -332,6 +332,7 @@
             }
             catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
             {
+                _autoRefreshed.Remove(key);
                 Logger.LogWarning(ex, "Could not queue a background calendar refresh.");
             }
         }

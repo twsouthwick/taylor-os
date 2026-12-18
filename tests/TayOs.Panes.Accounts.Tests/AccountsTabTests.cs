@@ -73,6 +73,25 @@ public sealed class AccountsTabTests
         Assert.DoesNotContain("No accounts connected.", tab.Markup);
     }
 
+    [Fact]
+    public async Task CleanupIsAnExplicitPerAccountScopeUpgrade()
+    {
+        var source = new FakeAccounts([],
+            [
+                new("Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal", "/fake/enable-cleanup/personal"),
+                new("Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work", "/fake/enable-cleanup/work", CleanupEnabled: true)
+            ]);
+        await using var component = CreateContext(source);
+
+        var tab = Render(component, "cleanup-enabled");
+
+        Assert.Contains("gmail.modify", tab.Find(".cleanup-scope").TextContent);
+        AssertPost(tab, "/fake/enable-cleanup/personal", "Enable cleanup");
+        Assert.Empty(tab.FindAll("form[action='/fake/enable-cleanup/work']"));
+        Assert.Equal("Outlook · Cleanup on", tab.FindAll(".detail-card")[1].QuerySelector("span")?.TextContent);
+        Assert.Contains("never sends or permanently deletes mail", tab.Find("[role=status]").TextContent);
+    }
+
     [Theory]
     [InlineData("removed-google", "https://myaccount.google.com/connections")]
     [InlineData("removed-graph", "https://account.live.com/consent/Manage")]

@@ -9,26 +9,17 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class SyntheticDashboardJobHandlerTests
 {
-    [Theory]
-    [InlineData(JobKind.BuildCleanupPreview)]
-    [InlineData(JobKind.ApplyCleanupPlan)]
-    public async Task CleanupJobsAreSyntheticAndReportAResult(JobKind kind)
+    [Fact]
+    public async Task DashboardAnalysisIsSyntheticAndReportsAResult()
     {
-        var job = new JobSnapshot { Id = Guid.NewGuid(), Kind = kind };
+        var job = new JobSnapshot { Id = Guid.NewGuid(), Kind = JobKind.AnalyzeDashboard };
         var queue = Substitute.For<IJobQueue>();
         queue.CheckpointAsync(job, 1, 90, Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
 
-        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("mail", "Review inbox", null), new(job, queue), default);
+        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("dashboard", "Analyze", null), new(job, queue), default);
 
         Assert.Equal(1, outcome.Result.SuccessfulSteps);
-        if (kind == JobKind.BuildCleanupPreview)
-        {
-            Assert.Contains("no provider was contacted", Assert.Single(outcome.Result.Recommendations).Description);
-        }
-        else
-        {
-            Assert.Empty(outcome.Result.Recommendations);
-            Assert.Contains("no mailbox changes were made", Assert.Single(outcome.Result.Summaries).Value);
-        }
+        Assert.Empty(outcome.Result.Recommendations);
+        Assert.Equal("Reviewed sample workspace data", Assert.Single(outcome.Result.Summaries).Value);
     }
 }

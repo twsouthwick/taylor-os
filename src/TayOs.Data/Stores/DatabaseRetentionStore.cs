@@ -16,6 +16,8 @@ internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> c
         // System-wide retention deletes only by expiry; it never exposes or materializes anyone's data.
         await db.PreparedMailboxOperations.IgnoreQueryFilters()
             .Where(o => o.ExpiresAtUtc <= now).ExecuteDeleteAsync(ct);
+        await db.CleanupPlans.IgnoreQueryFilters()
+            .Where(p => p.CreatedAtUtc <= jobCutoff).ExecuteDeleteAsync(ct);
         await db.Jobs.IgnoreQueryFilters()
             .Where(j => j.CompletedAt <= jobCutoff && j.Status != WorkItemStatus.Queued && j.Status != WorkItemStatus.Running)
             .ExecuteDeleteAsync(ct);

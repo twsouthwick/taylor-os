@@ -9,6 +9,7 @@
 <section class="tab-section">
     <h2>Connected accounts</h2>
     <p>Connect an Outlook or Gmail account separately from your Taylor OS sign-in. Taylor OS reads your Inbox without changing it; calendar jobs still use sample data.</p>
+    <p class="cleanup-scope">Cleanup is off until you enable it for an account. <strong>Enable cleanup</strong> asks the provider for one more permission to move mail (Outlook: Mail.ReadWrite; Gmail: gmail.modify). Taylor OS then moves only the messages you confirm in Mail, to Archive, Deleted Items or Trash. It never sends or permanently deletes mail. Reconnecting turns cleanup off again.</p>
 
     @if (OutcomeMessage is { } message)
     {
@@ -39,8 +40,15 @@
             {
                 <li class="detail-card">
                     <strong>@account.DisplayName</strong>
-                    <span>@account.ProviderLabel</span>
+                    <span>@account.ProviderLabel@(account.CleanupEnabled ? " · Cleanup on" : "")</span>
                     <div class="account-actions">
+                        @if (!account.CleanupEnabled && account.EnableCleanupAction is { } enableCleanupAction)
+                        {
+                            <form method="post" action="@enableCleanupAction">
+                                <AntiforgeryToken />
+                                <button type="submit">Enable cleanup</button>
+                            </form>
+                        }
                         @if (account.ReconnectAction is { } reconnectAction)
                         {
                             <form method="post" action="@reconnectAction">
@@ -84,6 +92,7 @@
     {
         "connected" => "Account connected.",
         "reconnected" => "Account reconnected. Prepare a new preview before confirming any changes.",
+        "cleanup-enabled" => "Cleanup enabled. Taylor OS moves only the messages you confirm in Mail, and never sends or permanently deletes mail.",
         "already-connected" => "This account is already connected. Use Reconnect to renew its access.",
         "account-mismatch" => "Reconnect was canceled. Choose the original Outlook or Gmail account.",
         "connection-changed" => "The saved connection changed. Start again from Accounts.",
