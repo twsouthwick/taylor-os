@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Calendar;
@@ -40,7 +42,26 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(typeof(MailboxSelectionStore), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailboxSelectionStore)).ImplementationType);
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxToolsFactory));
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(PublicHttpFetcher));
-        Assert.Equal(typeof(NewsSubscriptions), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore)).ImplementationType);
+        var subscriptions = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore));
+        Assert.Equal(typeof(NewsSubscriptions), subscriptions.ImplementationType);
+        Assert.Equal(ServiceLifetime.Scoped, subscriptions.Lifetime);
+    }
+
+    [Fact]
+    public void PreservesHostOverridesWhenRegisteringPaneInputs()
+    {
+        var clock = new FakeTimeProvider();
+        var browser = Substitute.For<INewsBrowserWorker>();
+        var inbox = Substitute.For<IMailPaneInbox>();
+        var services = new ServiceCollection()
+            .AddSingleton<TimeProvider>(clock)
+            .AddSingleton(browser)
+            .AddSingleton(inbox)
+            .AddPaneViews();
+
+        Assert.Same(clock, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(TimeProvider)).ImplementationInstance);
+        Assert.Same(browser, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsBrowserWorker)).ImplementationInstance);
+        Assert.Same(inbox, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailPaneInbox)).ImplementationInstance);
     }
 
     [Fact]
