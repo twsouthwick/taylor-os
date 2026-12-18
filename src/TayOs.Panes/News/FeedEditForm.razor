@@ -1,0 +1,29 @@
+<form class="news-edit-form" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+    <label>Name <input @bind="_title" maxlength="256" required disabled="@Busy" /></label>
+    <label>Group <input @bind="_group" maxlength="256" disabled="@Busy" /></label>
+    <label class="news-check"><input type="checkbox" @bind="_paused" disabled="@Busy" /> Paused</label>
+    <div class="news-actions">
+        <button type="submit" class="button-primary" disabled="@Busy">Save changes</button>
+        <button type="button" disabled="@Busy" @onclick="OnCancel">Cancel edit</button>
+    </div>
+</form>
+
+@code {
+    private uint _version;
+    private string _title = "";
+    private string? _group;
+    private bool _paused;
+
+    /// <summary>The feed as it was when editing started; its version detects edits from another tab.</summary>
+    [Parameter, EditorRequired] public NewsSubscriptionView Feed { get; set; } = default!;
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter] public EventCallback<FeedEdit> OnSave { get; set; }
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    protected override void OnInitialized() => (_version, _title, _group, _paused) = (Feed.Version, Feed.Title, Feed.Group, Feed.IsPaused);
+
+    private Task SaveAsync() => OnSave.InvokeAsync(new FeedEdit(_version, _title, _group, _paused));
+}
