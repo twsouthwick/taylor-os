@@ -17,6 +17,7 @@ public sealed class MailTabTests
     private static readonly Guid OwnerId = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
     private static readonly PaneInboxMailbox Gmail = new("gmail-1", "Alice Gmail", "Gmail", Now.AddMinutes(-5), null, false, false);
+    private static readonly PaneInboxMailbox CleanupGmail = Gmail with { CleanupEnabled = true };
 
     [Fact]
     public async Task InboxRendersGroupsAndMarkHandledChangesOnlyTaylorOsState()
@@ -159,7 +160,6 @@ public sealed class MailTabTests
         Assert.Contains("Choose a mailbox to continue.", tab.Markup);
         Assert.True(Button(tab, "Sync and classify").HasAttribute("disabled"));
         Assert.True(Button(tab, "Summarize").HasAttribute("disabled"));
-        Assert.True(Button(tab, "Prepare cleanup review").HasAttribute("disabled"));
     }
 
     [Fact]
@@ -187,22 +187,111 @@ public sealed class MailTabTests
     }
 
     [Fact]
-    public async Task ACompletedCleanupPreviewCanBeConfirmedAsADryRun()
+    public async Task CleanupStaysOffUntilTheAccountExplicitlyEnablesIt()
+    {
+        var cleanup = new FakeCleanup();
+        await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([Gmail], [], 0)), cleanup: cleanup);
+
+        var tab = Render(context);
+
+        Assert.Contains("Cleanup is off", tab.Find(".cleanup-mailbox").TextContent);
+        Assert.Empty(tab.FindAll("button.prepare-cleanup"));
+        Assert.Empty(cleanup.Calls);
+    }
+
+    [Fact]
+    public async Task PrepareCleanupQueuesAPreviewForThatMailbox()
     {
         var orchestrator = new FakeOrchestrator();
-        var previewId = Guid.NewGuid();
-        await using var context = CreateContext(new FakeInbox(PaneInboxOverview.Empty), orchestrator: orchestrator);
-        var preview = Job(previewId.ToString(), JobKind.BuildCleanupPreview, "workiq", WorkItemStatus.Completed) with
+        await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), orchestrator: orchestrator);
+        var tab = Render(context);
+
+        await tab.InvokeAsync(() => tab.Find("button.prepare-cleanup").Click());
+
+        var (owner, request) = Assert.Single(orchestrator.Requests);
+        Assert.Equal((OwnerId, JobKind.BuildCleanupPreview, "gmail-1"), (owner, request.Kind, request.ConnectionAlias));
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
+            Job("preview", JobKind.BuildCleanupPreview, "gmail-1", WorkItemStatus.Running))));
+        Assert.True(tab.Find("button.prepare-cleanup").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task APreviewIsAppliedOnlyAfterTheOwnerConfirmsItsExactDigest()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var plan = Plan(PaneCleanupStatus.Prepared,
+            new PaneCleanupGroup("g1", "news@example.test", "Weekly digest", "Archive (remove Inbox label)", 3, false, 0, 0, 0, 0),
+            new PaneCleanupGroup("g2", "promo@example.test", "Sale", "Move to Trash", 2, false, 0, 0, 0, 0),
+            new PaneCleanupGroup("g3", "bank@example.test", "Statement", "Move to Trash", 1, true, 0, 0, 0, 0));
+        var cleanup = new FakeCleanup { Plan = plan };
+        await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), orchestrator: orchestrator,
+            cleanup: cleanup);
+        var tab = Render(context);
+
+        Assert.Contains("Preview: 5 messages in 2 groups", tab.Find(".cleanup-plan").TextContent);
+        Assert.Contains("Skipped", tab.Find(".cleanup-group[data-excluded=true]").TextContent);
+        await tab.InvokeAsync(() => tab.Find("button.review-cleanup").Click());
+        Assert.Empty(orchestrator.Requests);
+        var confirm = tab.Find(".cleanup-confirm").TextContent;
+        Assert.Contains("Move 5 messages in Alice Gmail?", confirm);
+        Assert.Contains("Archive (remove Inbox label): 3", confirm);
+        Assert.Contains("Move to Trash: 2", confirm);
+        Assert.Contains("Nothing is sent or permanently deleted", confirm);
+
+        await tab.InvokeAsync(() => tab.Find("button.confirm-cleanup").Click());
+
+        var (owner, request) = Assert.Single(orchestrator.Requests);
+        Assert.Equal(OwnerId, owner);
+        Assert.Equal((JobKind.ApplyCleanupPlan, "gmail-1", plan.Id, "digest-1"),
+            (request.Kind, request.ConnectionAlias, request.PreviewJobId, request.ConfirmationDigest));
+        Assert.Empty(tab.FindAll(".cleanup-confirm"));
+    }
+
+    [Fact]
+    public async Task SkippingAGroupOrKeepingASenderOnlyChangesTaylorOsState()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var cleanup = new FakeCleanup
         {
-            Summaries = [new TabSummary("plan", "Plan", "Archive 3 newsletters.")]
+            Plan = Plan(PaneCleanupStatus.Prepared,
+                new PaneCleanupGroup("g1", "news@example.test", "Weekly digest", "Move to Archive", 3, false, 0, 0, 0, 0)),
+            Preferences = [new PaneSenderPreference("promo@example.test", false, true, 0, 2)]
         };
+        var inbox = new FakeInbox(Overview([(PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Suggested: archive")]),
+            (PaneInboxGroup.LeftAlone, [Message("c", "Lunch photos", "Kept") with { LeftAloneReason = "You chose to always keep mail from this sender in this mailbox." }])],
+            [CleanupGmail]));
+        await using var context = CreateContext(inbox, orchestrator: orchestrator, cleanup: cleanup);
+        var tab = Render(context);
 
-        var tab = Render(context, PaneContext(preview));
-        Assert.Contains("Archive 3 newsletters.", tab.Markup);
-        await tab.InvokeAsync(() => Button(tab, "Confirm review (dry run)").Click());
+        Assert.Contains("Why it's left alone: You chose to always keep", Group(tab, PaneInboxGroup.LeftAlone));
+        Assert.Contains("Learned: kept after you declined cleanup 2 times", tab.Find(".sender-preferences").TextContent);
 
-        var (_, request) = Assert.Single(orchestrator.Requests);
-        Assert.Equal((JobKind.ApplyCleanupPlan, "workiq", previewId), (request.Kind, request.ConnectionAlias, request.PreviewJobId));
+        await tab.InvokeAsync(() => tab.FindAll(".cleanup-group button").Single(b => b.TextContent == "Skip").Click());
+        await tab.InvokeAsync(() => tab.FindAll(".cleanup-group button").Single(b => b.TextContent == "Always keep sender").Click());
+        await tab.InvokeAsync(() => GroupButton(tab, PaneInboxGroup.SuggestedCleanup, "Always keep sender").Click());
+        await tab.InvokeAsync(() => tab.FindAll(".sender-preferences button").Single(b => b.TextContent == "Forget").Click());
+        await tab.InvokeAsync(() => tab.Find("button.reset-preferences").Click());
+
+        Assert.Equal(["exclude g1 False", "exclude g1 True", "keep gmail-1 b", "forget gmail-1 promo@example.test", "reset gmail-1"],
+            cleanup.Calls);
+        Assert.Empty(orchestrator.Requests);
+        Assert.Empty(inbox.Handled);
+    }
+
+    [Fact]
+    public async Task AppliedCleanupShowsPartialResultsPerGroup()
+    {
+        var cleanup = new FakeCleanup
+        {
+            Plan = Plan(PaneCleanupStatus.Applied,
+                new PaneCleanupGroup("g1", "news@example.test", "Weekly digest", "Move to Archive", 4, false, 2, 1, 0, 1))
+        };
+        await using var context = CreateContext(new FakeInbox(new PaneInboxOverview([CleanupGmail], [], 0)), cleanup: cleanup);
+
+        var tab = Render(context);
+
+        Assert.Contains("2 moved, 1 skipped, 0 failed, 1 unknown", tab.Find(".cleanup-results").TextContent);
+        Assert.Empty(tab.FindAll("button.review-cleanup"));
     }
 
     [Fact]
@@ -232,10 +321,11 @@ public sealed class MailTabTests
     }
 
     private static BunitContext CreateContext(FakeInbox inbox, FakeSelection? selection = null,
-        FakeOrchestrator? orchestrator = null, bool owner = true)
+        FakeOrchestrator? orchestrator = null, bool owner = true, FakeCleanup? cleanup = null)
     {
         var context = new BunitContext();
         context.Services.AddSingleton<IMailPaneInbox>(inbox);
+        context.Services.AddSingleton<IMailPaneCleanup>(cleanup ?? new FakeCleanup());
         context.Services.AddSingleton<IMailboxSelection>(selection ?? new FakeSelection(new("workiq", "Selected workiq.")));
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
@@ -266,8 +356,14 @@ public sealed class MailTabTests
         new(Gmail.Alias, id, "sender@example.test", subject, Now.AddHours(-1), false, null, null, status);
 
     private static PaneInboxOverview Overview(params (PaneInboxGroup Group, PaneInboxMessage[] Messages)[] groups) =>
-        new([Gmail], groups.Select(g => new PaneInboxPage(g.Group, g.Messages.Length, g.Messages)).ToArray(),
+        Overview(groups, [Gmail]);
+
+    private static PaneInboxOverview Overview((PaneInboxGroup Group, PaneInboxMessage[] Messages)[] groups, PaneInboxMailbox[] mailboxes) =>
+        new(mailboxes, groups.Select(g => new PaneInboxPage(g.Group, g.Messages.Length, g.Messages)).ToArray(),
             groups.Where(g => g.Group == PaneInboxGroup.NeedsYou).Sum(g => g.Messages.Length));
+
+    private static PaneCleanupPlan Plan(PaneCleanupStatus status, params PaneCleanupGroup[] groups) =>
+        new(Guid.NewGuid(), Gmail.Alias, status, Now.AddMinutes(10), "digest-1", 0, groups);
 
     private static WorkItemProgress Job(string id, JobKind kind, string alias, WorkItemStatus status) =>
         new(id, "mail", kind.ToString(), status, 0, status.ToString(), Now, [], [], kind, alias);
@@ -288,6 +384,43 @@ public sealed class MailTabTests
         {
             Handled.Add((ownerId, alias, messageId, handled));
             return Task.FromResult(true);
+        }
+    }
+
+    private sealed class FakeCleanup : IMailPaneCleanup
+    {
+        public PaneCleanupPlan? Plan { get; set; }
+        public IReadOnlyList<PaneSenderPreference> Preferences { get; set; } = [];
+        public List<string> Calls { get; } = [];
+
+        public Task<PaneCleanupPlan?> GetLatestPlanAsync(Guid ownerId, string alias, CancellationToken ct) =>
+            Task.FromResult(ownerId == OwnerId && alias == Plan?.MailboxAlias ? Plan : null);
+
+        public Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid ownerId, Guid planId, string groupKey, bool keepSender, CancellationToken ct)
+        {
+            Calls.Add($"exclude {groupKey} {keepSender}");
+            return Task.FromResult(Plan);
+        }
+
+        public Task<bool> KeepSenderAsync(Guid ownerId, string alias, string messageId, CancellationToken ct)
+        {
+            Calls.Add($"keep {alias} {messageId}");
+            return Task.FromResult(true);
+        }
+
+        public Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(Guid ownerId, string alias, CancellationToken ct) =>
+            Task.FromResult(Preferences);
+
+        public Task<bool> ForgetSenderAsync(Guid ownerId, string alias, string sender, CancellationToken ct)
+        {
+            Calls.Add($"forget {alias} {sender}");
+            return Task.FromResult(true);
+        }
+
+        public Task<int> ResetPreferencesAsync(Guid ownerId, string alias, CancellationToken ct)
+        {
+            Calls.Add($"reset {alias}");
+            return Task.FromResult(1);
         }
     }
 

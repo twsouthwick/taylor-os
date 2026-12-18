@@ -47,8 +47,10 @@ internal sealed class PostgresJobQueue(
     OwnerScopedDbContextFactory ownerContexts,
     IOptions<JobRunnerOptions> options,
     JobSignals signals,
-    ProtectedCache cache) : IJobQueue, IInboxSyncScheduleStore, INewsRefreshScheduleStore
+    ProtectedCache cache,
+    TimeProvider? time = null) : IJobQueue, IInboxSyncScheduleStore, INewsRefreshScheduleStore
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
     // Matches the inbox_messages.ProviderMessageId column.
     private const int MaxMessageIdLength = 512;
     private readonly JobRunnerOptions _options = options.Value;
@@ -195,6 +197,11 @@ internal sealed class PostgresJobQueue(
         }
 
         var job = NewJob(ownerId, request.Kind, alias, key, replaySafe, payload, await DatabaseTimeAsync(db, ct));
+        if (request.Kind == JobKind.ApplyCleanupPlan)
+        {
+            // The owner confirms the exact, unexpired preview they reviewed; it binds this one apply job.
+            await CleanupPlanStore.ConfirmAsync(db, request.PreviewJobId!.Value, request.ConfirmationDigest, job.Id, _time.GetUtcNow(), ct);
+        }
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);

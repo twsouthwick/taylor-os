@@ -41,12 +41,18 @@ builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJ
 builder.Services.AddScoped<SyncInboxJobHandler>();
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
-foreach (var kind in new[] { JobKind.AnalyzeDashboard,
-    JobKind.BuildCleanupPreview, JobKind.ApplyCleanupPlan })
-{
-    // These handlers use only samples. Confirmed cleanup performs no provider writes.
-    builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(kind, replaySafe: true));
-}
+// AnalyzeDashboard uses only samples.
+builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true));
+// Cleanup (#61): a preview reads only the synced Inbox copy, so it can be retried. Apply moves only the messages the
+// owner confirmed, after revalidating each one, and never replays: a lost attempt reports its outcome as unknown.
+builder.Services.TryAddSingleton<CleanupPlanStore>();
+builder.Services.TryAddSingleton<IMailboxCleanupWriter, MailboxCleanupWriter>();
+builder.Services.AddScoped<BuildCleanupPreviewJobHandler>();
+builder.Services.AddScoped<ApplyCleanupPlanJobHandler>();
+builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, BuildCleanupPreviewJobHandler>(
+    JobKind.BuildCleanupPreview, replaySafe: true));
+builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, ApplyCleanupPlanJobHandler>(
+    JobKind.ApplyCleanupPlan, replaySafe: false));
 SyncCalendarJobHandler.Register(builder.Services);
 // Classify and summarize run through AIAgent backed by the Copilot SDK (#79). They fail closed with a
 // "connect GitHub" Reconnect state until per-user GitHub authorization exists (#56). They read the

@@ -11,6 +11,8 @@ internal static class PaneInputRegistration
     {
         services.TryAddSingleton<IPaneFailures, PaneFailures>();
         services.TryAddSingleton<IMailPaneInbox, MailPaneInbox>();
+        services.TryAddSingleton<CleanupPlanStore>();
+        services.TryAddSingleton<IMailPaneCleanup, MailPaneCleanup>();
         services.TryAddSingleton<ITodayPaneInbox, TodayPaneInbox>();
         services.TryAddSingleton<IMailboxSelection, MailboxSelectionInput>();
         services.TryAddSingleton<IMailboxOperationStore, MailboxOperationService>();
@@ -45,7 +47,10 @@ internal static class PaneInputRegistration
             (await store.ListAsync(ownerId, ct))
                 .Select(account => new PaneAccount(account.DisplayName, ConnectedAccountSettings.Label(account.Provider),
                     settings.Find(account.Provider) is null ? null : $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider}/reconnect/{account.Id}",
-                    $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Id}")).ToArray();
+                    $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Id}",
+                    settings.Find(account.Provider) is { CleanupScopeList.Length: > 0 }
+                        ? $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider}/enable-cleanup/{account.Id}" : null,
+                    account.CleanupEnabled)).ToArray();
     }
 
     private sealed class CalendarPaneSource(CalendarStore store) : ICalendarPaneSource
@@ -107,6 +112,40 @@ internal static class PaneInputRegistration
         };
     }
 
+    private sealed class MailPaneCleanup(CleanupPlanStore store) : IMailPaneCleanup
+    {
+        public async Task<PaneCleanupPlan?> GetLatestPlanAsync(Guid ownerId, string alias, CancellationToken ct) =>
+            ToPanePlan(await store.GetLatestAsync(ownerId, alias, ct));
+
+        public async Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid ownerId, Guid planId, string groupKey, bool keepSender, CancellationToken ct) =>
+            ToPanePlan(await store.ExcludeGroupAsync(ownerId, planId, groupKey, keepSender, ct));
+
+        public Task<bool> KeepSenderAsync(Guid ownerId, string alias, string messageId, CancellationToken ct) =>
+            store.KeepSenderAsync(ownerId, alias, messageId, ct);
+
+        public async Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(Guid ownerId, string alias, CancellationToken ct) =>
+            (await store.ListPreferencesAsync(ownerId, alias, ct))
+                .Select(p => new PaneSenderPreference(p.SenderKey, p.KeepAlways, p.Learned, p.Approved, p.Declined)).ToArray();
+
+        public Task<bool> ForgetSenderAsync(Guid ownerId, string alias, string sender, CancellationToken ct) =>
+            store.ForgetSenderAsync(ownerId, alias, sender, ct);
+
+        public Task<int> ResetPreferencesAsync(Guid ownerId, string alias, CancellationToken ct) =>
+            store.ResetPreferencesAsync(ownerId, alias, ct);
+
+        private static PaneCleanupPlan? ToPanePlan(CleanupPlanView? plan) => plan is null ? null
+            : new(plan.Id, plan.MailboxAlias, plan.Status switch
+            {
+                CleanupPlanStatus.Prepared => PaneCleanupStatus.Prepared,
+                CleanupPlanStatus.Confirmed => PaneCleanupStatus.Confirmed,
+                CleanupPlanStatus.Applying => PaneCleanupStatus.Applying,
+                CleanupPlanStatus.Applied => PaneCleanupStatus.Applied,
+                _ => PaneCleanupStatus.Expired
+            }, plan.ExpiresAtUtc, plan.Digest, plan.Omitted, plan.Groups.Select(group => new PaneCleanupGroup(group.Key, group.Sender,
+                group.Subject, CleanupGrouping.DestinationLabel(group.DestinationId), group.Count, group.Excluded, group.Moved,
+                group.Skipped, group.Failed, group.Unknown)).ToArray());
+    }
+
     private sealed class TodayPaneInbox(InboxStore store) : ITodayPaneInbox
     {
         public async Task<PaneInboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct)
@@ -122,10 +161,10 @@ internal static class PaneInputRegistration
     private static PaneInboxMailbox ToPaneMailbox(InboxMailboxView mailbox) =>
         new(mailbox.Alias, mailbox.DisplayName, ConnectedAccountSettings.Label(mailbox.Provider),
             mailbox.LastSuccessAtUtc, mailbox.LastError, mailbox.Status == InboxSyncStatus.NeverSynced,
-            mailbox.Status is InboxSyncStatus.Failed or InboxSyncStatus.Reconnect or InboxSyncStatus.Cancelled);
+            mailbox.Status is InboxSyncStatus.Failed or InboxSyncStatus.Reconnect or InboxSyncStatus.Cancelled, mailbox.CleanupEnabled);
 
     private static PaneInboxPage ToPanePage(InboxGroupPage page, PaneInboxGroup group) =>
         new(group, page.Total, page.Messages.Select(message => new PaneInboxMessage(message.MailboxAlias, message.MessageId,
             message.Sender, message.Subject, message.ReceivedAtUtc, message.IsRead, message.HandledAtUtc,
-            message.Rationale, message.StatusLabel, message.ThreadCount)).ToArray());
+            message.Rationale, message.StatusLabel, message.ThreadCount, message.LeftAloneReason)).ToArray());
 }

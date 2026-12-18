@@ -12,6 +12,9 @@ internal sealed class InboxMessageRecord
     public string MailboxAlias { get; set; } = null!;
     public string ProviderMessageId { get; set; } = null!;
     public string Sender { get; set; } = "";
+
+    /// <summary>The sender's lowercased address, which keep rules and cleanup groups match on.</summary>
+    public string SenderKey { get; set; } = "";
     public string Subject { get; set; } = "";
     public string? Preview { get; set; }
     public DateTimeOffset ReceivedAtUtc { get; set; }

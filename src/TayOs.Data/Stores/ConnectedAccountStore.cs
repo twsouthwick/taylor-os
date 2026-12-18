@@ -6,7 +6,7 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed record ConnectedAccountInfo(string Id, string Provider, string DisplayName);
+internal sealed record ConnectedAccountInfo(string Id, string Provider, string DisplayName, bool CleanupEnabled = false);
 internal sealed record ReconnectTarget(string Id, Guid Revision);
 internal sealed record DelegatedTokens(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAtUtc, string ClientId)
 {
@@ -17,6 +17,7 @@ internal sealed record ProviderAccount(string Id, string DisplayName);
 internal static class ConnectedAccountProviders
 {
     internal const string Graph = "graph";
+    internal const string Google = "google";
 }
 
 internal interface IConnectedAccountStore
@@ -24,7 +25,7 @@ internal interface IConnectedAccountStore
     Task<ConnectedAccountInfo[]> ListAsync(Guid ownerId, CancellationToken ct);
     Task<ReconnectTarget?> GetReconnectTargetAsync(Guid ownerId, string provider, string id, CancellationToken ct);
     Task<string> SaveAsync(Guid ownerId, string provider, ReconnectTarget? target,
-        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct);
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false);
     Task<string?> RemoveAsync(Guid ownerId, string id, CancellationToken ct);
     Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct);
     Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct);
@@ -39,7 +40,7 @@ internal sealed class ConnectedAccountStore(
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         return await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName)
             .ThenBy(a => a.ConnectionId)
-            .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!))
+            .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!, a.CleanupEnabled))
             .ToArrayAsync(ct);
     }
 
@@ -50,8 +51,12 @@ internal sealed class ConnectedAccountStore(
             .Select(a => new ReconnectTarget(a.ConnectionId, a.Revision)).SingleOrDefaultAsync(ct);
     }
 
+    /// <summary>
+    /// Saves a new or renewed grant. <paramref name="cleanupEnabled"/> records whether this grant includes the extra
+    /// scope for confirmed cleanup; a reconnect without it turns cleanup off again.
+    /// </summary>
     public async Task<string> SaveAsync(Guid ownerId, string provider, ReconnectTarget? target,
-        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct)
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -82,7 +87,7 @@ internal sealed class ConnectedAccountStore(
             db.ConnectedAccounts.Add(new ConnectedAccount
             {
                 OwnerId = ownerId, Provider = provider, ProviderAccountId = profile.Id, ConnectionId = connectionId,
-                Revision = Guid.NewGuid(), ProtectedTokens = ciphertext,
+                Revision = Guid.NewGuid(), ProtectedTokens = ciphertext, CleanupEnabled = cleanupEnabled,
                 Mailbox = new MailboxAccount
                 {
                     OwnerId = ownerId, Provider = provider, Alias = connectionId, DisplayName = profile.DisplayName,
@@ -94,13 +99,18 @@ internal sealed class ConnectedAccountStore(
         {
             account.Revision = Guid.NewGuid();
             account.ProtectedTokens = ciphertext;
+            account.CleanupEnabled = cleanupEnabled;
             await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
             account.Mailbox.DisplayName = profile.DisplayName;
 
-            // Confirmation and retry share this owner lock with the job queue. Old previews
-            // (including in-flight previews) and their synthetic apply jobs cannot be reused.
-            await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId
-                && (j.Kind == JobKind.BuildCleanupPreview || j.Kind == JobKind.ApplyCleanupPlan)).ExecuteDeleteAsync(ct);
+            // Confirmation and retry share this owner lock with the job queue. Old previews (including in-flight
+            // previews) and confirmed cleanup that hasn't started cannot be reused. A running or finished apply stays
+            // in Activity; it stops before its next write because the grant revision changed.
+            await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId && (j.Kind == JobKind.BuildCleanupPreview
+                || (j.Kind == JobKind.ApplyCleanupPlan && j.Status == WorkItemStatus.Queued))).ExecuteDeleteAsync(ct);
+            await db.CleanupPlans.Where(p => p.MailboxAlias == account.ConnectionId
+                    && (p.Status == CleanupPlanStatus.Prepared || p.Status == CleanupPlanStatus.Confirmed))
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, CleanupPlanStatus.Expired), ct);
             await db.PreparedMailboxOperations.Where(o => o.MailboxAlias == account.ConnectionId
                 && o.Status == PreparedOperationStatus.Prepared).ExecuteDeleteAsync(ct);
             // Let scheduled Inbox sync resume; the last good snapshot and cursor stay.
@@ -191,7 +201,8 @@ internal sealed class ConnectedAccountStore(
             var tokens = JsonSerializer.Deserialize<DelegatedTokens>(
                 TokenProtector(ownerId, account.Provider, account.ProviderAccountId).Unprotect(account.ProtectedTokens));
             return tokens is null ? null
-                : new MailboxGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens, account.ProtectedTokens);
+                : new MailboxGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens,
+                    account.ProtectedTokens, account.CleanupEnabled);
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {
@@ -220,7 +231,8 @@ internal sealed class ConnectedAccountStore(
 }
 
 internal sealed record MailboxGrant(
-    string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens)
+    string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens,
+    bool CleanupEnabled = false)
 {
     public override string ToString() => $"{nameof(MailboxGrant)} {{ {Provider} }}";
 }

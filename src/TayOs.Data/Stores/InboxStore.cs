@@ -8,14 +8,16 @@ internal enum InboxGroup { NeedsYou, SuggestedCleanup, LeftAlone }
 
 internal sealed record InboxMailboxView(
     string Alias, string Provider, string DisplayName, InboxSyncStatus Status,
-    DateTimeOffset? LastSuccessAtUtc, DateTimeOffset? LastAttemptAtUtc, string? LastError);
+    DateTimeOffset? LastSuccessAtUtc, DateTimeOffset? LastAttemptAtUtc, string? LastError, bool CleanupEnabled = false);
 
 internal sealed record InboxMessageView(
     string MailboxAlias, string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc, bool IsRead,
-    DateTimeOffset? HandledAtUtc, MailCategory? Attention, MailSuggestion? Suggestion, string? Rationale, int ThreadCount = 1)
+    DateTimeOffset? HandledAtUtc, MailCategory? Attention, MailSuggestion? Suggestion, string? Rationale, int ThreadCount = 1,
+    SenderKeep SenderKeep = SenderKeep.None)
 {
     public InboxGroup Group => HandledAtUtc is not null ? InboxGroup.LeftAlone
         : Attention is { } attention && attention != MailCategory.None ? InboxGroup.NeedsYou
+        : SenderKeep != SenderKeep.None ? InboxGroup.LeftAlone
         : Suggestion is MailSuggestion.Archive or MailSuggestion.Delete ? InboxGroup.SuggestedCleanup
         : InboxGroup.LeftAlone;
 
@@ -31,9 +33,20 @@ internal sealed record InboxMessageView(
                 _ => "Read"
             },
             InboxGroup.SuggestedCleanup => Suggestion == MailSuggestion.Delete ? "Suggested: delete" : "Suggested: archive",
-            _ => "Left alone"
+            _ => SenderKeep != SenderKeep.None ? "Kept" : "Left alone"
         };
+
+    /// <summary>Why a message in Left alone isn't suggested for cleanup; null in the other groups.</summary>
+    public string? LeftAloneReason => Group != InboxGroup.LeftAlone ? null
+        : HandledAtUtc is not null ? "You marked this handled in Taylor OS."
+        : Attention is null ? "Not classified yet. Classify with Copilot to get suggestions."
+        : SenderKeep == SenderKeep.Always ? "You chose to always keep mail from this sender in this mailbox."
+        : SenderKeep == SenderKeep.Learned ? "Taylor OS learned to keep this sender because you declined its cleanup before."
+        : "Copilot suggested keeping it.";
 }
+
+/// <summary>Whether a keep rule protects the sender's mail in its mailbox.</summary>
+internal enum SenderKeep { None, Always, Learned }
 
 internal enum InboxSort { Newest, Oldest, Sender, Subject }
 
@@ -118,9 +131,9 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         List<InboxGroupPage> groups = [];
         foreach (var group in Enum.GetValues<InboxGroup>())
         {
-            groups.Add(await ReadGroupAsync(ownerId, db.InboxMessages, filtered, group, query.Sort, query.LimitFor(group), ct));
+            groups.Add(await ReadGroupAsync(ownerId, db, filtered, group, query.Sort, query.LimitFor(group), ct));
         }
-        var needsYou = await InGroup(db.InboxMessages, InboxGroup.NeedsYou).CountAsync(ct);
+        var needsYou = await InGroup(db, db.InboxMessages, InboxGroup.NeedsYou).CountAsync(ct);
         return new InboxOverview(mailboxes, groups, needsYou);
     }
 
@@ -128,7 +141,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         var mailboxes = await ReadMailboxesAsync(db, ct);
-        var needsYou = await ReadGroupAsync(ownerId, db.InboxMessages, db.InboxMessages.AsNoTracking(), InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
+        var needsYou = await ReadGroupAsync(ownerId, db, db.InboxMessages.AsNoTracking(), InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
         return new InboxToday(mailboxes, needsYou);
     }
 
@@ -136,28 +149,34 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     {
         var mailboxes = await db.ConnectedAccounts.AsNoTracking()
             .OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName).ThenBy(a => a.ConnectionId)
-            .Select(a => new { a.ConnectionId, a.Provider, a.Mailbox.DisplayName })
+            .Select(a => new { a.ConnectionId, a.Provider, a.Mailbox.DisplayName, a.CleanupEnabled })
             .ToListAsync(ct);
         var states = await db.InboxSyncStates.AsNoTracking().ToDictionaryAsync(s => s.MailboxAlias, ct);
         return mailboxes.Select(a =>
         {
             states.TryGetValue(a.ConnectionId, out var state);
             return new InboxMailboxView(a.ConnectionId, a.Provider, a.DisplayName ?? "Connected account",
-                state?.Status ?? InboxSyncStatus.NeverSynced, state?.LastSuccessAtUtc, state?.LastAttemptAtUtc, state?.LastError);
+                state?.Status ?? InboxSyncStatus.NeverSynced, state?.LastSuccessAtUtc, state?.LastAttemptAtUtc, state?.LastError,
+                a.CleanupEnabled);
         }).ToList();
     }
 
-    private async Task<InboxGroupPage> ReadGroupAsync(Guid ownerId, IQueryable<InboxMessageRecord> all,
+    private async Task<InboxGroupPage> ReadGroupAsync(Guid ownerId, TayOsDbContext db,
         IQueryable<InboxMessageRecord> messages, InboxGroup group,
         InboxSort sort, int limit, CancellationToken ct)
     {
-        var inGroup = InGroup(messages, group);
+        var all = db.InboxMessages;
+        var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
+        var inGroup = InGroup(db, messages, group);
         var total = await inGroup.CountAsync(ct);
         var storedPage = await Sort(inGroup, sort).Take(limit)
             .Select(m => new InboxMessageView(m.MailboxAlias, m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc,
                 m.IsRead, m.HandledAtUtc, m.Attention, m.Suggestion, m.ClassificationRationale,
                 // Counts the synced messages in this message's thread, so the tab can offer a thread summary.
-                m.ConversationId == null ? 1 : all.Count(o => o.MailboxAlias == m.MailboxAlias && o.ConversationId == m.ConversationId)))
+                m.ConversationId == null ? 1 : all.Count(o => o.MailboxAlias == m.MailboxAlias && o.ConversationId == m.ConversationId),
+                keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey && p.KeepAlways) ? SenderKeep.Always
+                    : keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey) ? SenderKeep.Learned
+                    : SenderKeep.None))
             .ToListAsync(ct);
         var page = storedPage.Select(m => m.Rationale is null ? m : m with
         {
@@ -168,17 +187,24 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         return new InboxGroupPage(group, total, page);
     }
 
-    // Mirrors InboxMessageView.Group so grouping, counting and paging happen in the database.
-    private static IQueryable<InboxMessageRecord> InGroup(IQueryable<InboxMessageRecord> messages, InboxGroup group) => group switch
+    // Mirrors InboxMessageView.Group so grouping, counting and paging happen in the database. A keep rule moves a sender's
+    // suggested cleanup to Left alone, but never hides mail that needs the owner.
+    private static IQueryable<InboxMessageRecord> InGroup(TayOsDbContext db, IQueryable<InboxMessageRecord> messages, InboxGroup group)
     {
-        InboxGroup.NeedsYou => messages.Where(m => m.HandledAtUtc == null && m.Attention != null && m.Attention != MailCategory.None),
-        InboxGroup.SuggestedCleanup => messages.Where(m => m.HandledAtUtc == null
-            && (m.Attention == null || m.Attention == MailCategory.None)
-            && (m.Suggestion == MailSuggestion.Archive || m.Suggestion == MailSuggestion.Delete)),
-        _ => messages.Where(m => m.HandledAtUtc != null
-            || ((m.Attention == null || m.Attention == MailCategory.None)
-                && (m.Suggestion == null || (m.Suggestion != MailSuggestion.Archive && m.Suggestion != MailSuggestion.Delete))))
-    };
+        var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
+        return group switch
+        {
+            InboxGroup.NeedsYou => messages.Where(m => m.HandledAtUtc == null && m.Attention != null && m.Attention != MailCategory.None),
+            InboxGroup.SuggestedCleanup => messages.Where(m => m.HandledAtUtc == null
+                && (m.Attention == null || m.Attention == MailCategory.None)
+                && (m.Suggestion == MailSuggestion.Archive || m.Suggestion == MailSuggestion.Delete)
+                && !keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey)),
+            _ => messages.Where(m => m.HandledAtUtc != null
+                || ((m.Attention == null || m.Attention == MailCategory.None)
+                    && (m.Suggestion == null || (m.Suggestion != MailSuggestion.Archive && m.Suggestion != MailSuggestion.Delete)
+                        || keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey))))
+        };
+    }
 
     private static IQueryable<InboxMessageRecord> Sort(IQueryable<InboxMessageRecord> messages, InboxSort sort) => (sort switch
     {
@@ -507,6 +533,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     private static void Copy(InboxMessage message, InboxMessageRecord record, DateTimeOffset now)
     {
         record.Sender = message.Sender;
+        record.SenderKey = CleanupGrouping.SenderKey(message.Sender);
         record.Subject = message.Subject;
         record.ReceivedAtUtc = message.ReceivedAt;
         record.IsRead = message.IsRead;

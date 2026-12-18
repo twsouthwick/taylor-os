@@ -140,7 +140,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         }
     }
 
-    public async Task<Challenge> BeginAsync(Browser browser, string path)
+    public async Task<Challenge> BeginAsync(Browser browser, string path, IEnumerable<string>? scopes = null)
     {
         using var result = await browser.PostAsync(path);
         Assert.Equal(HttpStatusCode.Redirect, result.StatusCode);
@@ -156,7 +156,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         Assert.Equal(Registration.CallbackUrl, query["redirect_uri"].ToString());
         Assert.Equal("S256", query["code_challenge_method"].ToString());
         Assert.Equal("code", query["response_type"].ToString());
-        Assert.Equal(Registration.Scopes.Order(), query["scope"].ToString().Split(' ').Order());
+        Assert.Equal((scopes ?? Registration.Scopes).Order(), query["scope"].ToString().Split(' ').Order());
         if (Registration.Provider == "google")
         {
             Assert.Equal("offline", query["access_type"].ToString());

@@ -7,7 +7,8 @@ public interface IPaneFailures
 }
 
 public sealed record AccountProvider(string Label, string ConnectAction);
-public sealed record PaneAccount(string DisplayName, string ProviderLabel, string? ReconnectAction, string RemoveAction);
+public sealed record PaneAccount(string DisplayName, string ProviderLabel, string? ReconnectAction, string RemoveAction,
+    string? EnableCleanupAction = null, bool CleanupEnabled = false);
 
 public interface IAccountsPaneSource
 {
