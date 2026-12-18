@@ -1,8 +1,7 @@
-@using TayOs.Models
-@using TayOs.Services
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
 @inherits PaneComponent
+@implements IDisposable
 @inject IAgentOrchestratorService Orchestrator
 @inject IMailboxSelection SelectionStore
 @inject IMailPaneInbox Inbox
@@ -11,1057 +10,161 @@
 @inject TimeProvider Time
 @inject ILogger<MailTab> Logger
 
-<section class="tab-section" aria-labelledby="inbox-heading">
-    <div class="list-header">
-        <h2 id="inbox-heading">Inbox</h2>
-        <span class="pill">@NeedsYouCount need you</span>
-    </div>
-    <p>Taylor OS keeps a read-only copy of your connected Inboxes. Syncing, classifying, marking handled, keeping and undo never change your mail. Only cleanup you confirm below moves mail.</p>
-    <p class="copilot-disclosure">@CopilotDisclosure.MailData</p>
-
-    @if (!_inboxLoaded)
+@* Composes the Mail pane: command bar, navigation rail and the open view. State and actions live in the state classes. *@
+<section class="tab-section mail-pane" aria-labelledby="inbox-heading">
+    <MailCommandBar NeedsYouCount="_inbox.Overview.NeedsYouTotal" ShowFilters="@(_view == MailView.Inbox && _inbox.HasMailboxes)"
+                    Mailboxes="_inbox.Overview.Mailboxes" Filter="_inbox.Filter" OnFilterChanged="ApplyFiltersAsync" />
+    @if (_inbox.Message is not null)
     {
-        <p class="inbox-loading">Loading saved Inbox…</p>
+        <p role="status" class="mail-status">@_inbox.Message</p>
     }
-    else if (_inboxUnavailable)
-    {
-        <p role="status">Saved Inbox data is temporarily unavailable.</p>
-    }
-    else if (_overview.Mailboxes.Count == 0)
-    {
-        <p>Connect an Outlook or Gmail account in Accounts to sync your Inbox.</p>
-    }
-    else
-    {
-        <ul class="detail-list inbox-mailboxes">
-            @foreach (var mailbox in _overview.Mailboxes)
-            {
-                <li @key="mailbox.Alias" class="detail-card inbox-mailbox">
-                    <strong>@mailbox.DisplayName</strong>
-                    <span>@mailbox.ProviderLabel · @Freshness(mailbox)</span>
-                    @if (mailbox.SyncFailed)
-                    {
-                        <span class="sync-error">@mailbox.LastError
-                            @(mailbox.LastSuccessAtUtc is null ? "" : " Showing the last successful sync.")</span>
-                    }
-                    <div class="mailbox-actions">
-                        <button @onclick="() => QueueInboxJobAsync(mailbox, JobKind.SyncInbox)" disabled="@(_syncing.Contains(mailbox.Alias) || IsActive(mailbox.Alias, JobKind.SyncInbox))">
-                            @(IsActive(mailbox.Alias, JobKind.SyncInbox) ? "Syncing…" : "Sync now")
-                        </button>
-                        <button @onclick="() => QueueInboxJobAsync(mailbox, JobKind.ClassifyMessages)" disabled="@(_syncing.Contains(mailbox.Alias) || IsActive(mailbox.Alias, JobKind.ClassifyMessages) || mailbox.LastSuccessAtUtc is null)">
-                            @(IsActive(mailbox.Alias, JobKind.ClassifyMessages) ? "Classifying…" : "Classify with Copilot")
-                        </button>
-                    </div>
-                </li>
-            }
-        </ul>
 
-        <div class="inbox-filters">
-            <label>Search <input type="search" @bind="_search" @bind:event="oninput" @bind:after="ApplyFiltersAsync" placeholder="Sender or subject" /></label>
-            <label>Mailbox
-                <select @bind="_mailboxFilter" @bind:after="ApplyFiltersAsync">
-                    <option value="">All mailboxes</option>
-                    @foreach (var mailbox in _overview.Mailboxes)
-                    {
-                        <option value="@mailbox.Alias">@mailbox.DisplayName</option>
-                    }
-                </select>
-            </label>
-            <label>Sort
-                <select @bind="_sort" @bind:after="ApplyFiltersAsync">
-                    <option value="newest">Newest first</option>
-                    <option value="oldest">Oldest first</option>
-                    <option value="sender">Sender</option>
-                    <option value="subject">Subject</option>
-                </select>
-            </label>
-            <label><input type="checkbox" @bind="_unreadOnly" @bind:after="ApplyFiltersAsync" /> Unread only</label>
-        </div>
+    <div class="mail-layout">
+        <MailRail Overview="_inbox.Overview" ShowFolders="_inbox.HasMailboxes" View="_view" Folder="_inbox.Folder"
+                  OnOpenFolder="OpenFolder" OnShowView="ShowView" Mailboxes="@(_inbox.HasMailboxes ? MailboxCards : null)" />
 
-        @foreach (var (group, title) in Groups)
+        @switch (_view)
         {
-            var groupPage = _overview.Group(group);
-            var messages = groupPage.Messages;
-            <section class="inbox-group" data-group="@group" @key="group">
-                <div class="list-header">
-                    <h3>@title</h3>
-                    <span class="pill">@groupPage.Total</span>
-                </div>
-                @if (messages.Count == 0)
+            case MailView.Cleanup:
+                <CleanupView Mailboxes="_inbox.Overview.Mailboxes" State="_cleanup" SimilarityEnabled="Inbox.SimilarityEnabled" />
+                break;
+            case MailView.Settings:
+                <SettingsView Selection="_selection" />
+                break;
+            default:
+                @if (_session.OwnerId is null)
                 {
-                    <p>Nothing here.</p>
+                    <div class="mail-content"><p>@_selection.StatusMessage</p></div>
+                }
+                else if (!_inbox.Loaded)
+                {
+                    <div class="mail-content"><p class="inbox-loading">Loading saved Inbox…</p></div>
+                }
+                else if (_inbox.Unavailable)
+                {
+                    <div class="mail-content"><p role="status">Saved Inbox data is temporarily unavailable.</p></div>
+                }
+                else if (!_inbox.HasMailboxes)
+                {
+                    <div class="mail-content"><p>Connect an Outlook or Gmail account in Accounts to sync your Inbox.</p></div>
                 }
                 else
                 {
-                    <ul class="detail-list">
-                        @foreach (var message in messages)
-                        {
-                            <li @key="(message.MailboxAlias, message.MessageId)" class="inbox-message">
-                                <div class="detail-card">
-                                    <strong>@(string.IsNullOrEmpty(message.Subject) ? "(no subject)" : message.Subject)</strong>
-                                    <span>@(string.IsNullOrEmpty(message.Sender) ? "(unknown sender)" : message.Sender) · @message.ReceivedAtUtc.ToLocalTime().ToString("g")@(message.IsRead ? "" : " · Unread")</span>
-                                    @if (message.Rationale is { Length: > 0 } rationale && message.HandledAtUtc is null)
-                                    {
-                                        <span>@rationale</span>
-                                    }
-                                    @if (message.LeftAloneReason is { } leftAloneReason)
-                                    {
-                                        <span class="left-alone-reason">Why it's left alone: @leftAloneReason</span>
-                                    }
-                                </div>
-                                <span class="message-status">@message.StatusLabel</span>
-                                <button @onclick="() => SummarizeMessageAsync(message, thread: false)" disabled="@IsSummarizing(message)">
-                                    @(IsSummarizing(message) ? "Summarizing…" : "Summarize with Copilot")
-                                </button>
-                                @if (message.ThreadCount > 1)
-                                {
-                                    <button class="summarize-thread" @onclick="() => SummarizeMessageAsync(message, thread: true)" disabled="@IsSummarizing(message)">
-                                        Summarize thread (@message.ThreadCount)
-                                    </button>
-                                }
-                                <button @onclick="() => SetHandledAsync(message, message.HandledAtUtc is null)">
-                                    @(message.HandledAtUtc is null ? "Mark handled" : "Undo")
-                                </button>
-                                @if (group == PaneInboxGroup.SuggestedCleanup)
-                                {
-                                    <button class="keep-sender" @onclick="() => KeepSenderAsync(message)">Always keep sender</button>
-                                }
-                                @if (Inbox.SimilarityEnabled)
-                                {
-                                    <button class="more-like-this" @onclick="() => ToggleSimilarAsync(message)">
-                                        @(_similar.ContainsKey((message.MailboxAlias, message.MessageId)) ? "Hide similar" : "More like this")
-                                    </button>
-                                }
-                                @if (_similar.TryGetValue((message.MailboxAlias, message.MessageId), out var similar))
-                                {
-                                    <div class="detail-card similar-messages" role="status" aria-label="Similar messages in this mailbox">
-                                        @if (similar is null)
-                                        {
-                                            <span>Finding similar messages…</span>
-                                        }
-                                        else if (similar.Count == 0)
-                                        {
-                                            <span>No similar messages in this mailbox yet. The semantic index updates after each sync.</span>
-                                        }
-                                        else
-                                        {
-                                            <strong>Similar messages in this mailbox</strong>
-                                            <ul>
-                                                @foreach (var match in similar)
-                                                {
-                                                    <li @key="match.MessageId">
-                                                        <span>@(string.IsNullOrEmpty(match.Subject) ? "(no subject)" : match.Subject)</span>
-                                                        <span>@(string.IsNullOrEmpty(match.Sender) ? "(unknown sender)" : match.Sender) · @match.ReceivedAtUtc.ToLocalTime().ToString("g") · @SimilarityLabel(match.Similarity)</span>
-                                                    </li>
-                                                }
-                                            </ul>
-                                        }
-                                    </div>
-                                }
-                                @if (MessageSummary(message) is { } summaryJob)
-                                {
-                                    <div class="detail-card message-summary copilot-generated" role="status" aria-label="Generated by Copilot">
-                                        <span class="generated-label">Generated by Copilot · may be inaccurate</span>
-                                        @if (summaryJob.Status == WorkItemStatus.Completed && summaryJob.Summaries.FirstOrDefault() is { } result)
-                                        {
-                                            <p class="generated-summary">@result.Value</p>
-                                            @if (summaryJob.Recommendations.Count > 0)
-                                            {
-                                                <strong>Suggested next steps</strong>
-                                                <ul class="generated-recommendations">
-                                                    @foreach (var next in summaryJob.Recommendations)
-                                                    {
-                                                        <li @key="next.Id"><span>@next.Title</span> <span class="recommendation-rationale">Why: @next.Description</span></li>
-                                                    }
-                                                </ul>
-                                            }
-                                            <span class="generated-note">Suggestions only. Taylor OS hasn't changed your mailbox or acted on them.</span>
-                                        }
-                                        else if (summaryJob.Status == WorkItemStatus.Reconnect)
-                                        {
-                                            <span class="sync-error">@summaryJob.Message Open Accounts to reconnect, then summarize again.</span>
-                                        }
-                                        else if (summaryJob.IsTerminal)
-                                        {
-                                            <span class="sync-error">@summaryJob.Message</span>
-                                        }
-                                        else if (summaryJob.Status == WorkItemStatus.Queued)
-                                        {
-                                            <span>Queued for Copilot…</span>
-                                        }
-                                        else
-                                        {
-                                            <span>Summarizing with Copilot…</span>
-                                        }
-                                    </div>
-                                }
-                            </li>
-                        }
-                    </ul>
-                    @if (groupPage.HasMore)
-                    {
-                        <button class="show-older" @onclick="() => ShowOlderAsync(group)">Show more (@(groupPage.Total - messages.Count) more)</button>
-                    }
-                }
-            </section>
-        }
-    }
-    @if (_inboxMessage is not null)
-    {
-        <p role="status">@_inboxMessage</p>
-    }
-</section>
-
-@if (_inboxLoaded && _overview.Mailboxes.Count > 0)
-{
-    <section class="tab-section" aria-labelledby="cleanup-heading">
-        <div class="list-header">
-            <h2 id="cleanup-heading">Cleanup</h2>
-        </div>
-        <p>Prepare a preview of Suggested cleanup, grouped by sender, subject and destination@(Inbox.SimilarityEnabled ? ", and by similar meaning" : ""). Skip anything you want to keep, then confirm exactly what moves. Needs you, handled and kept mail is never included, and a preview expires after 10 minutes. Outlook mail moves to Archive or Deleted Items; Gmail mail is archived or moved to Trash. Nothing is sent or permanently deleted.</p>
-        @foreach (var mailbox in _overview.Mailboxes)
-        {
-            var plan = _plans.GetValueOrDefault(mailbox.Alias);
-            <div class="detail-card cleanup-mailbox" data-mailbox="@mailbox.Alias" @key="mailbox.Alias">
-                <strong>@mailbox.DisplayName</strong>
-                @if (!mailbox.CleanupEnabled)
-                {
-                    <span>Cleanup is off. Enable cleanup for this account in Accounts to move mail you confirm.</span>
-                }
-                else
-                {
-                    <div class="mailbox-actions">
-                        <button class="prepare-cleanup" @onclick="() => PrepareCleanupAsync(mailbox)"
-                                disabled="@(_syncing.Contains(mailbox.Alias) || mailbox.LastSuccessAtUtc is null || CleanupBusy(mailbox.Alias))">
-                            @(IsActive(mailbox.Alias, JobKind.BuildCleanupPreview) ? "Preparing preview…" : "Prepare cleanup preview")
-                        </button>
+                    var selected = _inbox.Selected;
+                    <div class="mail-content inbox-view">
+                        <MessageList @key="_inbox.Folder" @ref="_list" Group="_inbox.Folder" Title="@MailInboxState.FolderTitle(_inbox.Folder)"
+                                     Total="_inbox.Overview.Group(_inbox.Folder).Total" ItemsProvider="_inbox.ProvideMessagesAsync"
+                                     SelectedKey="_inbox.SelectedKey" Now="Time.GetUtcNow()" OnSelect="_inbox.Select" />
+                        <ReadingPane Group="@(selected?.Group ?? _inbox.Folder)" Message="selected?.Message" Actions="_actions" />
                     </div>
                 }
-                @if (plan is not null)
-                {
-                    @RenderPlan(mailbox, plan)
-                }
-                @if (mailbox.CleanupEnabled)
-                {
-                    @RenderChat(mailbox)
-                }
-                @if (_preferences.GetValueOrDefault(mailbox.Alias) is { Count: > 0 } preferences)
-                    {
-                        <div class="sender-preferences">
-                            <strong>Kept and learned senders</strong>
-                            <ul>
-                                @foreach (var preference in preferences)
-                                {
-                                    <li @key="preference.Sender">
-                                        <span>@preference.Sender</span>
-                                        <span class="preference-state">@PreferenceLabel(preference)</span>
-                                        <button @onclick="() => ForgetSenderAsync(mailbox, preference)">Forget</button>
-                                    </li>
-                                }
-                            </ul>
-                            <button class="reset-preferences" @onclick="() => ResetPreferencesAsync(mailbox)">Reset all for this mailbox</button>
-                        </div>
-                    }
-            </div>
+                break;
         }
-        @if (_cleanupMessage is not null)
-        {
-            <p role="status" class="cleanup-status">@_cleanupMessage</p>
-        }
-    </section>
-}
-
-<section class="tab-section">
-    <div class="list-header">
-        <h2>Mailbox status</h2>
-        <span class="pill">@SelectedAlias</span>
     </div>
-
-    <div class="detail-card">
-        <p>@StatusMessage</p>
-        <div class="mailbox-actions">
-            <button @onclick='() => SelectMailboxAsync("workiq")' disabled="@(_ownerId is null || SelectedAlias == "workiq")">Use WorkIQ</button>
-            <button @onclick='() => SelectMailboxAsync("personal")' disabled="@(_ownerId is null || SelectedAlias == "personal")">Use personal</button>
-        </div>
-    </div>
-</section>
-
-<section class="tab-section">
-    <div class="list-header">
-        <h2>Copilot and cleanup review</h2>
-        <span class="pill">@Recommendations.Count suggestions</span>
-    </div>
-
-    <ul class="detail-list">
-        @foreach (var recommendation in Recommendations)
-        {
-            <li>
-                <div class="detail-card">
-                    <strong>@recommendation.Title</strong>
-                    <span>@recommendation.Source · @recommendation.Description</span>
-                </div>
-                <span>@(recommendation.Priority switch
-                {
-                    1 => "Review",
-                    2 => "Reply",
-                    _ => "Verify"
-                })</span>
-            </li>
-        }
-    </ul>
-
-    <p>Classify and Summarize run through Copilot and never change your mailbox; see what they send under Inbox. Cleanup for connected accounts is under Cleanup.</p>
-    <button @onclick='() => QueueAsync(JobKind.ClassifyMessages, "Sync and classify mail")' disabled="@(_mailbox is null || _submitting)">Sync and classify</button>
-    <button @onclick='() => QueueAsync(JobKind.SummarizeMessages, "Summarize mail")' disabled="@(_mailbox is null || _submitting)">Summarize</button>
-    @if (_jobMessage is not null)
-    {
-        <p role="status">@_jobMessage</p>
-    }
 </section>
 
 @code {
-    private IReadOnlyList<WorkItemProgress> WorkItems => Context.WorkItems;
-
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
-    private IReadOnlyList<RecommendationItem> Recommendations => WorkItems
-        .Where(item => item.ConnectionAlias == SelectedAlias)
-        .SelectMany(item => item.Recommendations)
-        .Take(3).ToList();
-    private static readonly (PaneInboxGroup Group, string Title)[] Groups =
-    [
-        (PaneInboxGroup.NeedsYou, "Needs you"),
-        (PaneInboxGroup.SuggestedCleanup, "Suggested cleanup"),
-        (PaneInboxGroup.LeftAlone, "Left alone")
-    ];
-    private static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
-    private PaneInboxOverview _overview = PaneInboxOverview.Empty;
-    private bool _inboxUnavailable;
-    private bool _inboxLoadFailed;
-    private readonly Dictionary<PaneInboxGroup, int> _groupLimits = [];
-    private bool _inboxLoaded;
-    private string? _inboxMessage;
-    private string _search = "";
-    private string _mailboxFilter = "";
-    private string _sort = "newest";
-    private bool _unreadOnly;
-    private string? _inboxFingerprint;
-    private readonly HashSet<string> _syncing = new(StringComparer.Ordinal);
-    // The latest summary job the user started for each message in this view.
-    private readonly Dictionary<(string Alias, string MessageId), string> _messageSummaries = [];
-    private readonly HashSet<(string Alias, string MessageId)> _summarizing = [];
-    // "More like this" results per message; null while loading.
-    private readonly Dictionary<(string Alias, string MessageId), IReadOnlyList<PaneSimilarMessage>?> _similar = [];
-    private readonly Dictionary<string, PaneCleanupPlan?> _plans = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, IReadOnlyList<PaneSenderPreference>> _preferences = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, IReadOnlyList<PaneCleanupInstruction>> _instructions = new(StringComparer.Ordinal);
-    // The cleanup chat per mailbox in this view: the owner's requests and the job that answered each.
-    private readonly Dictionary<string, List<ChatTurn>> _chatTurns = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _chatDrafts = new(StringComparer.Ordinal);
-    private sealed class ChatTurn(string jobId, string message)
-    {
-        public string JobId { get; } = jobId;
-        public string Message { get; } = message;
-        // Whether the job list has shown this turn's job; a job missing after that isn't queued any more.
-        public bool Seen { get; set; }
-        public ChatOutcome? Outcome { get; set; }
-    }
-    private sealed record ChatOutcome(WorkItemStatus Status, TabSummary? Reply, string Message);
-    // The plan whose apply the owner is confirming; the second, explicit step before anything moves.
-    private Guid? _confirming;
-    private bool _applying;
-    private string? _cleanupMessage;
+    private MailPaneSession _session = default!;
+    private MailInboxState _inbox = default!;
+    private MailMessageActions _actions = default!;
+    private MailCleanupState _cleanup = default!;
+    private MailProviderSelection _selection = default!;
+    private MailView _view = MailView.Inbox;
+    private MessageList? _list;
+    private string? _jobFingerprint;
 
-    private int NeedsYouCount => _overview.NeedsYouTotal;
-    private string SelectedAlias { get; set; } = "Not selected";
-    private string StatusMessage { get; set; } = string.Empty;
-    private string? _jobMessage;
-    private bool _submitting;
-    private MailboxSelection? _mailbox;
-    private Guid? _ownerId;
-    // Changes whenever the selected mailbox changes, so a slow action can't report into a newer selection.
-    private int _selectionVersion;
+    private RenderFragment MailboxCards => @<text>
+        @foreach (var mailbox in _inbox.Overview.Mailboxes)
+        {
+            <MailboxCard @key="mailbox.Alias" Mailbox="mailbox" Freshness="@MailFormat.Freshness(mailbox, Time.GetUtcNow())"
+                         Syncing="_session.IsActive(mailbox.Alias, JobKind.SyncInbox)" Classifying="_session.IsActive(mailbox.Alias, JobKind.ClassifyMessages)"
+                         RequestPending="_session.Busy.Contains(mailbox.Alias)"
+                         OnSync="() => _inbox.QueueMailboxJobAsync(mailbox, JobKind.SyncInbox)"
+                         OnClassify="() => _inbox.QueueMailboxJobAsync(mailbox, JobKind.ClassifyMessages)" />
+        }
+    </text>;
 
     protected override async Task OnInitializedAsync()
     {
         var authenticationState = await AuthenticationStateTask;
-        _ownerId = OwnerIdentity.GetOwnerId(authenticationState.User);
-        if (_ownerId is not Guid ownerId)
+        _session = new MailPaneSession(Orchestrator, Inbox, Cleanup, Failures, Time, Logger,
+            OwnerIdentity.GetOwnerId(authenticationState.User), () => OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask))
         {
-            StatusMessage = "Sign in with an owner identity to load saved mailbox state.";
-            _inboxLoaded = true;
+            WorkItems = Context.WorkItems,
+            ReloadAsync = ReloadAsync
+        };
+        _cleanup = new MailCleanupState(_session);
+        _inbox = new MailInboxState(_session, _cleanup.LoadAsync);
+        _actions = new MailMessageActions(_session, _inbox);
+        _selection = new MailProviderSelection(_session, SelectionStore);
+        _session.Changed += OnStateChanged;
+
+        _selection.Load();
+        if (_session.OwnerId is null)
+        {
+            _inbox.Loaded = true;
             return;
         }
-
-        // Restore whichever mailbox the user previously selected (persisted across restarts)
-        // instead of defaulting silently; this still requires an explicit selection to have
-        // happened at least once.
-        _mailbox = SelectionStore.Load(ownerId);
-        SelectedAlias = _mailbox?.Alias ?? "Not selected";
-
-        RefreshMailboxStatus();
-        await LoadInboxAsync();
+        await _inbox.LoadAsync();
     }
 
     protected override async Task OnParametersSetAsync()
     {
-        // Reload saved Inbox data when a sync or classification job for this owner changes state.
-        var fingerprint = string.Join("|", WorkItems
+        _session.WorkItems = Context.WorkItems;
+        // Reload saved Inbox data when an Inbox or cleanup job for this owner changes state.
+        var fingerprint = string.Join("|", Context.WorkItems
             .Where(item => item.Kind is JobKind.SyncInbox or JobKind.ClassifyMessages or JobKind.BuildCleanupPreview or JobKind.ApplyCleanupPlan
                 or JobKind.AgenticCleanupTurn)
             .Select(item => $"{item.Id}:{item.Status}:{item.UpdatedAt.UtcTicks}"));
         // A failed load is retried on every later poll, even when the job list hasn't changed.
-        if (_ownerId is not null && _inboxFingerprint is not null && (fingerprint != _inboxFingerprint || _inboxLoadFailed))
+        if (_session.OwnerId is not null && _jobFingerprint is not null && (fingerprint != _jobFingerprint || _inbox.LoadFailed))
         {
-            await LoadInboxAsync();
+            await ReloadAsync();
         }
-        _inboxFingerprint = fingerprint;
+        _jobFingerprint = fingerprint;
     }
 
-    private async Task LoadInboxAsync()
+    private async Task ReloadAsync()
     {
-        if (_ownerId is not Guid ownerId)
+        await _inbox.LoadAsync();
+        if (_view == MailView.Inbox && _list is not null)
         {
-            return;
+            await _list.RefreshAsync();
         }
-        try
-        {
-            _overview = await Inbox.GetOverviewAsync(ownerId, new PaneInboxQuery(_mailboxFilter, _search, _unreadOnly, _sort switch
-            {
-                "oldest" => PaneInboxSort.Oldest,
-                "sender" => PaneInboxSort.Sender,
-                "subject" => PaneInboxSort.Subject,
-                _ => PaneInboxSort.Newest
-            }, _groupLimits), CancellationToken.None);
-            if (_inboxLoadFailed)
-            {
-                _inboxMessage = null;
-            }
-            _inboxUnavailable = false;
-            _inboxLoadFailed = false;
-            await LoadCleanupAsync(ownerId);
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            // Keep showing what was last loaded.
-            Logger.LogWarning(exception, "Could not load saved Inbox data.");
-            _inboxUnavailable = _overview.Mailboxes.Count == 0;
-            _inboxMessage = "Saved Inbox data could not be refreshed.";
-            _inboxLoadFailed = true;
-        }
-        _inboxLoaded = true;
+        _session.NotifyChanged();
     }
 
-    private Task ApplyFiltersAsync()
+    private async Task ApplyFiltersAsync()
     {
-        _groupLimits.Clear();
-        return LoadInboxAsync();
-    }
-
-    private Task ShowOlderAsync(PaneInboxGroup group)
-    {
-        _groupLimits[group] = _overview.Group(group).Messages.Count + Inbox.PageSize;
-        return LoadInboxAsync();
-    }
-
-    private string Freshness(PaneInboxMailbox mailbox)
-    {
-        if (mailbox.LastSuccessAtUtc is not { } synced)
+        await _inbox.ApplyFiltersAsync();
+        if (_list is not null)
         {
-            return mailbox.NeverSynced ? "Not synced yet" : "No successful sync yet";
-        }
-        var age = Time.GetUtcNow() - synced;
-        var text = age < TimeSpan.FromMinutes(1) ? "just now"
-            : age < TimeSpan.FromHours(1) ? $"{(int)age.TotalMinutes} min ago"
-            : age < TimeSpan.FromDays(1) ? $"{(int)age.TotalHours} h ago"
-            : synced.ToLocalTime().ToString("g");
-        return age > StaleAfter ? $"Last synced {text} (out of date)" : $"Synced {text}";
-    }
-
-    private bool IsActive(string alias, JobKind kind) => WorkItems.Any(item => item.Kind == kind
-        && item.ConnectionAlias == alias && !item.IsTerminal);
-
-    private async Task QueueInboxJobAsync(PaneInboxMailbox mailbox, JobKind kind)
-    {
-        if (!_syncing.Add(mailbox.Alias))
-        {
-            return;
-        }
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                $"{(kind == JobKind.SyncInbox ? "Sync" : "Classify")} {mailbox.DisplayName}", Kind: kind, ConnectionAlias: mailbox.Alias));
-            _inboxMessage = $"{job.Title}: {job.StatusLabel}.";
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Database unavailable while queueing Inbox job {Kind}.", kind);
-            _inboxMessage = "The job could not be confirmed. Check Workstreams before trying again.";
-        }
-        catch (InvalidOperationException exception)
-        {
-            Logger.LogWarning(exception, "Could not queue Inbox job {Kind}.", kind);
-            _inboxMessage = "Could not start the job. Check the account in Accounts.";
-        }
-        finally
-        {
-            _syncing.Remove(mailbox.Alias);
+            await _list.RefreshAsync();
         }
     }
 
-    private WorkItemProgress? MessageSummary(PaneInboxMessage message) =>
-        _messageSummaries.TryGetValue((message.MailboxAlias, message.MessageId), out var jobId)
-            ? WorkItems.FirstOrDefault(item => item.Id == jobId) : null;
-
-    private bool IsSummarizing(PaneInboxMessage message) =>
-        _summarizing.Contains((message.MailboxAlias, message.MessageId)) || MessageSummary(message) is { IsTerminal: false };
-
-    private async Task SummarizeMessageAsync(PaneInboxMessage message, bool thread)
+    private void OpenFolder(PaneInboxGroup group)
     {
-        var key = (message.MailboxAlias, message.MessageId);
-        if (!_summarizing.Add(key))
+        if (_view != MailView.Inbox)
         {
-            return;
+            _inbox.ClearSelection();
         }
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                thread ? "Summarize thread" : "Summarize message", Kind: JobKind.SummarizeMessages,
-                ConnectionAlias: message.MailboxAlias, MessageId: message.MessageId, Thread: thread));
-            _messageSummaries[key] = job.Id;
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Database unavailable while queueing a message summary.");
-            _inboxMessage = "The summary could not be confirmed. Check Workstreams before trying again.";
-        }
-        catch (InvalidOperationException exception)
-        {
-            Logger.LogWarning(exception, "Could not queue a message summary.");
-            _inboxMessage = "Could not summarize that message. Sync the mailbox and try again.";
-        }
-        finally
-        {
-            _summarizing.Remove(key);
-        }
+        _view = MailView.Inbox;
+        _inbox.OpenFolder(group);
     }
 
-    private async Task LoadCleanupAsync(Guid ownerId)
+    private void ShowView(MailView view) => _view = view;
+
+    private void OnStateChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
     {
-        foreach (var mailbox in _overview.Mailboxes)
+        if (_session is not null)
         {
-            // Keep rules and saved results are Taylor OS state, shown even while cleanup is off.
-            _plans[mailbox.Alias] = await Cleanup.GetLatestPlanAsync(ownerId, mailbox.Alias, CancellationToken.None);
-            _preferences[mailbox.Alias] = await Cleanup.ListPreferencesAsync(ownerId, mailbox.Alias, CancellationToken.None);
-            _instructions[mailbox.Alias] = await Cleanup.ListInstructionsAsync(ownerId, mailbox.Alias, CancellationToken.None);
+            _session.Changed -= OnStateChanged;
         }
-    }
-
-    private bool CleanupBusy(string alias) => IsActive(alias, JobKind.BuildCleanupPreview) || IsActive(alias, JobKind.ApplyCleanupPlan)
-        || IsActive(alias, JobKind.AgenticCleanupTurn);
-
-    private RenderFragment RenderChat(PaneInboxMailbox mailbox) => __builder =>
-    {
-        var turns = _chatTurns.GetValueOrDefault(mailbox.Alias) ?? [];
-        var instructions = _instructions.GetValueOrDefault(mailbox.Alias) ?? [];
-        <div class="cleanup-chat" aria-label="Ask Copilot to clean up @mailbox.DisplayName">
-            <strong>Ask Copilot to clean up</strong>
-            <p class="copilot-disclosure">@CopilotDisclosure.CleanupChat</p>
-            @if (instructions.Count > 0)
-            {
-                <div class="cleanup-instructions">
-                    <span>Your saved cleanup instructions. Copilot follows all of them in every request for this mailbox.</span>
-                    <ul>
-                        @foreach (var instruction in instructions)
-                        {
-                            <li @key="instruction.Id">
-                                <span>@instruction.Text</span>
-                                <span class="instruction-scope">@(instruction.MailboxAlias is null ? "All mailboxes" : "This mailbox")</span>
-                                <button class="delete-instruction" @onclick="() => DeleteInstructionAsync(instruction)">Delete</button>
-                            </li>
-                        }
-                    </ul>
-                </div>
-            }
-            @foreach (var turn in turns)
-            {
-                var job = WorkItems.FirstOrDefault(item => item.Id == turn.JobId);
-                if (job is not null)
-                {
-                    // Remember the outcome: finished jobs eventually leave the job list or are deleted on reconnect.
-                    turn.Seen = true;
-                    if (job.IsTerminal)
-                    {
-                        turn.Outcome = new ChatOutcome(job.Status, job.Status == WorkItemStatus.Completed ? job.Summaries.FirstOrDefault() : null, job.Message);
-                    }
-                }
-                <div class="detail-card cleanup-turn" @key="turn.JobId">
-                    <span class="cleanup-request">You: @turn.Message</span>
-                    @if (turn.Outcome is { Reply: { } reply } outcome)
-                    {
-                        <div class="@(reply.Title == "Copilot" ? "copilot-generated" : "")" role="status" aria-label="@(reply.Title == "Copilot" ? "Generated by Copilot" : "Cleanup request")">
-                            @if (reply.Title == "Copilot")
-                            {
-                                <span class="generated-label">Generated by Copilot · may be inaccurate</span>
-                            }
-                            <p class="generated-summary">@reply.Value</p>
-                            <span class="generated-note">@outcome.Message</span>
-                        </div>
-                    }
-                    else if (turn.Outcome is { } failed)
-                    {
-                        <span class="sync-error">@failed.Message</span>
-                    }
-                    else if (job is null)
-                    {
-                        <span>@(turn.Seen ? "This request's status is no longer available. Check Workstreams." : "Queued for Copilot…")</span>
-                    }
-                    else if (job.Status == WorkItemStatus.Queued)
-                    {
-                        <span>Queued for Copilot…</span>
-                    }
-                    else
-                    {
-                        <span>Copilot is looking through this mailbox… @job.Message</span>
-                    }
-                </div>
-            }
-            <label>
-                Your request
-                <textarea class="cleanup-request-input" maxlength="@CleanupChatTurn.MaxMessageLength" rows="3"
-                          placeholder="For example: archive newsletters older than a month, but keep anything from my bank."
-                          value="@_chatDrafts.GetValueOrDefault(mailbox.Alias)"
-                          @oninput="e => _chatDrafts[mailbox.Alias] = e.Value?.ToString() ?? string.Empty"></textarea>
-            </label>
-            <div class="mailbox-actions">
-                <button class="send-cleanup-chat" @onclick="() => SendChatAsync(mailbox)"
-                        disabled="@(string.IsNullOrWhiteSpace(_chatDrafts.GetValueOrDefault(mailbox.Alias)) || _syncing.Contains(mailbox.Alias) || mailbox.LastSuccessAtUtc is null || CleanupBusy(mailbox.Alias))">
-                    @(IsActive(mailbox.Alias, JobKind.AgenticCleanupTurn) ? "Copilot is working…" : "Ask Copilot")
-                </button>
-                <button class="save-instruction" @onclick="() => SaveInstructionAsync(mailbox, allMailboxes: false)"
-                        disabled="@string.IsNullOrWhiteSpace(_chatDrafts.GetValueOrDefault(mailbox.Alias))">Save for this mailbox</button>
-                <button class="save-instruction-all" @onclick="() => SaveInstructionAsync(mailbox, allMailboxes: true)"
-                        disabled="@string.IsNullOrWhiteSpace(_chatDrafts.GetValueOrDefault(mailbox.Alias))">Save for all mailboxes</button>
-            </div>
-        </div>
-    };
-
-    private async Task SendChatAsync(PaneInboxMailbox mailbox)
-    {
-        var text = _chatDrafts.GetValueOrDefault(mailbox.Alias)?.Trim() ?? string.Empty;
-        if (text.Length is 0 or > CleanupChatTurn.MaxMessageLength || !_syncing.Add(mailbox.Alias))
-        {
-            return;
-        }
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            var turns = _chatTurns.TryGetValue(mailbox.Alias, out var existing) ? existing : _chatTurns[mailbox.Alias] = [];
-            // Only the owner's own earlier requests carry over; Copilot's earlier replies are never sent back.
-            var history = turns.Select(turn => turn.Message).TakeLast(CleanupChatTurn.MaxHistory).ToArray();
-            var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                $"Ask Copilot to clean up {mailbox.DisplayName}", Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: mailbox.Alias)
-            {
-                CleanupChat = new CleanupChatTurn(text, history)
-            });
-            turns.Add(new ChatTurn(job.Id, text));
-            _chatDrafts[mailbox.Alias] = string.Empty;
-            _confirming = null;
-            _cleanupMessage = null;
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Database unavailable while queueing a cleanup chat turn.");
-            _cleanupMessage = "Your request could not be confirmed. Check Workstreams before trying again.";
-        }
-        catch (InvalidOperationException exception)
-        {
-            Logger.LogWarning(exception, "Could not queue a cleanup chat turn.");
-            _cleanupMessage = "Could not ask Copilot. Check the account in Accounts.";
-        }
-        finally
-        {
-            _syncing.Remove(mailbox.Alias);
-        }
-    }
-
-    private async Task SaveInstructionAsync(PaneInboxMailbox mailbox, bool allMailboxes)
-    {
-        var text = _chatDrafts.GetValueOrDefault(mailbox.Alias)?.Trim() ?? string.Empty;
-        if (text.Length == 0)
-        {
-            return;
-        }
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            var name = text.Length <= 80 ? text : text[..80];
-            var result = await Cleanup.SaveInstructionAsync(ownerId, allMailboxes ? null : mailbox.Alias, name, text, CancellationToken.None);
-            _cleanupMessage = result switch
-            {
-                PaneCleanupInstructionResult.Saved => allMailboxes
-                    ? "Saved. Copilot will follow this instruction for all your mailboxes."
-                    : $"Saved. Copilot will follow this instruction for {mailbox.DisplayName}.",
-                PaneCleanupInstructionResult.LimitReached => "You've saved the most instructions allowed here. Delete one first.",
-                PaneCleanupInstructionResult.MailboxNotFound => "That mailbox is no longer connected.",
-                _ => "Write an instruction of up to 1,000 characters."
-            };
-            if (result == PaneCleanupInstructionResult.Saved)
-            {
-                _chatDrafts[mailbox.Alias] = string.Empty;
-            }
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Could not save the cleanup instruction.");
-            _cleanupMessage = "The instruction could not be saved. Try again.";
-        }
-        await LoadInboxAsync();
-    }
-
-    private async Task DeleteInstructionAsync(PaneCleanupInstruction instruction)
-    {
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            _cleanupMessage = await Cleanup.DeleteInstructionAsync(ownerId, instruction.Id, CancellationToken.None)
-                ? "Deleted. Copilot won't follow that instruction any more." : "That instruction was already deleted.";
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Could not delete the cleanup instruction.");
-            _cleanupMessage = "The change could not be saved. Try again.";
-        }
-        await LoadInboxAsync();
-    }
-
-    private RenderFragment RenderPlan(PaneInboxMailbox mailbox, PaneCleanupPlan plan) => __builder =>
-    {
-        <div class="cleanup-plan" data-status="@plan.Status">
-            @switch (plan.Status)
-            {
-                case PaneCleanupStatus.Prepared:
-                    @if (plan.FromCopilot)
-                    {
-                        <span class="generated-label">Proposed by Copilot · may be inaccurate. Check each group before you confirm.</span>
-                    }
-                    <p>Preview: @plan.Included messages in @plan.IncludedGroups.Count() groups. Expires at @(plan.ExpiresAtUtc.ToLocalTime().ToString("t")).@(plan.Omitted > 0 ? $" {plan.Omitted} more suggestions will be in a later preview." : "")</p>
-                    <ul class="detail-list cleanup-groups">
-                        @foreach (var group in plan.Groups)
-                        {
-                            <li class="cleanup-group" data-excluded="@(group.Excluded ? "true" : "false")" @key="group.Key">
-                                <div class="detail-card">
-                                    <strong>@(string.IsNullOrEmpty(group.Sender) ? "(unknown sender)" : group.Sender)</strong>
-                                    <span>@(string.IsNullOrEmpty(group.Subject) ? "(no subject)" : group.Subject)@(group.Count > 1 ? " and similar" : "")</span>
-                                    <span>@group.Destination · @group.Count @(group.Count == 1 ? "message" : "messages")</span>
-                                    @if (group.MatchReason.Length > 0)
-                                    {
-                                        <span class="match-reason">Why grouped: @group.MatchReason</span>
-                                    }
-                                </div>
-                                @if (group.Excluded)
-                                {
-                                    <span class="message-status">Skipped</span>
-                                }
-                                else
-                                {
-                                    <button @onclick="() => ExcludeGroupAsync(mailbox, plan, group, keepSender: false)">Skip</button>
-                                    <button @onclick="() => ExcludeGroupAsync(mailbox, plan, group, keepSender: true)">Always keep sender</button>
-                                }
-                            </li>
-                        }
-                    </ul>
-                    @if (!mailbox.CleanupEnabled)
-                    {
-                        <span>Enable cleanup in Accounts to apply a preview.</span>
-                    }
-                    else if (_confirming == plan.Id)
-                    {
-                        <div class="detail-card cleanup-confirm" role="alertdialog" aria-label="Confirm cleanup">
-                            <strong>Move @plan.Included messages in @mailbox.DisplayName?</strong>
-                            <ul>
-                                @foreach (var destination in plan.IncludedGroups.GroupBy(g => g.Destination))
-                                {
-                                    <li>@destination.Key: @destination.Sum(g => g.Count)</li>
-                                }
-                            </ul>
-                            <span>This changes your mailbox. Each message is checked again first; anything that changed or now needs you is skipped. Nothing is sent or permanently deleted.</span>
-                            <div class="mailbox-actions">
-                                <button class="confirm-cleanup" @onclick="() => ApplyCleanupAsync(mailbox, plan)" disabled="@_applying">Confirm and apply</button>
-                                <button @onclick="() => _confirming = null">Back</button>
-                            </div>
-                        </div>
-                    }
-                    else
-                    {
-                        <button class="review-cleanup" @onclick="() => _confirming = plan.Id" disabled="@(plan.Included == 0)">Review and apply</button>
-                    }
-                    break;
-                case PaneCleanupStatus.Expired:
-                    <p>The last preview expired or the account changed. Prepare a new preview.</p>
-                    break;
-                case PaneCleanupStatus.Confirmed or PaneCleanupStatus.Applying:
-                    <p>Applying confirmed cleanup. Progress is in Workstreams.</p>
-                    break;
-                default:
-                    <p>Last cleanup results:</p>
-                    <ul class="detail-list cleanup-results">
-                        @foreach (var group in plan.IncludedGroups)
-                        {
-                            <li @key="group.Key">
-                                <span>@(string.IsNullOrEmpty(group.Sender) ? "(unknown sender)" : group.Sender) · @(string.IsNullOrEmpty(group.Subject) ? "(no subject)" : group.Subject) · @group.Destination</span>
-                                <span>@group.Moved moved, @group.Skipped skipped, @group.Failed failed@(group.Unknown > 0 ? $", {group.Unknown} unknown" : "")</span>
-                            </li>
-                        }
-                    </ul>
-                    break;
-            }
-        </div>
-    };
-
-    private static string PreferenceLabel(PaneSenderPreference preference) =>
-        preference.KeepAlways ? "Always kept"
-        : preference.Learned ? $"Learned: kept after you declined cleanup {preference.Declined} times"
-        : $"Declined {preference.Declined}, approved {preference.Approved}";
-
-    private async Task PrepareCleanupAsync(PaneInboxMailbox mailbox)
-    {
-        if (!_syncing.Add(mailbox.Alias))
-        {
-            return;
-        }
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                $"Prepare cleanup for {mailbox.DisplayName}", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: mailbox.Alias));
-            _confirming = null;
-            _cleanupMessage = $"{job.Title}: {job.StatusLabel}.";
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Database unavailable while queueing a cleanup preview.");
-            _cleanupMessage = "The preview could not be confirmed. Check Workstreams before trying again.";
-        }
-        catch (InvalidOperationException exception)
-        {
-            Logger.LogWarning(exception, "Could not queue a cleanup preview.");
-            _cleanupMessage = "Could not prepare a preview. Check the account in Accounts.";
-        }
-        finally
-        {
-            _syncing.Remove(mailbox.Alias);
-        }
-    }
-
-    private async Task ExcludeGroupAsync(PaneInboxMailbox mailbox, PaneCleanupPlan plan, PaneCleanupGroup group, bool keepSender)
-    {
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            var updated = await Cleanup.ExcludeGroupAsync(ownerId, plan.Id, group.Key, keepSender, CancellationToken.None);
-            _confirming = null;
-            _cleanupMessage = updated is null ? "This preview can no longer be changed. Prepare a new preview."
-                : keepSender ? "Skipped, and Taylor OS will always keep this sender's mail in this mailbox."
-                : "Skipped. Taylor OS learns to keep senders you skip repeatedly.";
-            await LoadInboxAsync();
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Could not update the cleanup preview.");
-            _cleanupMessage = "The change could not be saved. Try again.";
-        }
-    }
-
-    private async Task ApplyCleanupAsync(PaneInboxMailbox mailbox, PaneCleanupPlan plan)
-    {
-        if (_applying || _confirming != plan.Id)
-        {
-            return;
-        }
-        _applying = true;
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            // The digest binds the confirmation to exactly the preview shown; any change since rejects it.
-            var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest($"apply:{plan.Id:N}", "mail",
-                $"Apply cleanup for {mailbox.DisplayName}", Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: mailbox.Alias,
-                PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest));
-            _cleanupMessage = $"{job.Title}: {job.StatusLabel}. See Workstreams for progress.";
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Database unavailable while confirming cleanup.");
-            _cleanupMessage = "The confirmation could not be saved. Check Workstreams before trying again.";
-        }
-        catch (InvalidOperationException exception)
-        {
-            Logger.LogWarning(exception, "Could not confirm cleanup.");
-            _cleanupMessage = "This preview can't be applied. It may have expired, changed or already run. Prepare a new preview.";
-        }
-        finally
-        {
-            _applying = false;
-            _confirming = null;
-        }
-        await LoadInboxAsync();
-    }
-
-    private async Task KeepSenderAsync(PaneInboxMessage message)
-    {
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            _inboxMessage = await Cleanup.KeepSenderAsync(ownerId, message.MailboxAlias, message.MessageId, CancellationToken.None)
-                ? "Taylor OS will always keep this sender's mail in this mailbox. Your mailbox was not changed."
-                : "That sender can't be kept; its address is unknown.";
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Could not save the keep rule.");
-            _inboxMessage = "The change could not be saved. Try again.";
-        }
-        await LoadInboxAsync();
-    }
-
-    private async Task ToggleSimilarAsync(PaneInboxMessage message)
-    {
-        var key = (message.MailboxAlias, message.MessageId);
-        if (_similar.Remove(key))
-        {
-            return;
-        }
-        _similar[key] = null;
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            _similar[key] = await Inbox.FindSimilarAsync(ownerId, message.MailboxAlias, message.MessageId, CancellationToken.None);
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Could not load similar messages.");
-            _similar.Remove(key);
-            _inboxMessage = "Similar messages could not be loaded. Try again.";
-        }
-    }
-
-    private static string SimilarityLabel(double similarity) =>
-        $"{Math.Floor(Math.Clamp(similarity, 0, 1) * 100):0}% similar";
-
-    private async Task ForgetSenderAsync(PaneInboxMailbox mailbox, PaneSenderPreference preference)
-    {
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            await Cleanup.ForgetSenderAsync(ownerId, mailbox.Alias, preference.Sender, CancellationToken.None);
-            _cleanupMessage = "Forgotten, including what Taylor OS learned from that sender's mail. It can be suggested for cleanup again.";
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Could not forget the sender preference.");
-            _cleanupMessage = "The change could not be saved. Try again.";
-        }
-        await LoadInboxAsync();
-    }
-
-    private async Task ResetPreferencesAsync(PaneInboxMailbox mailbox)
-    {
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            var removed = await Cleanup.ResetPreferencesAsync(ownerId, mailbox.Alias, CancellationToken.None);
-            _cleanupMessage = $"Reset {removed} kept or learned {(removed == 1 ? "sender" : "senders")} for {mailbox.DisplayName}.";
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Could not reset sender preferences.");
-            _cleanupMessage = "The change could not be saved. Try again.";
-        }
-        await LoadInboxAsync();
-    }
-
-    private async Task SetHandledAsync(PaneInboxMessage message, bool handled)
-    {
-        try
-        {
-            var ownerId = await RequireCurrentOwnerAsync();
-            _inboxMessage = await Inbox.SetHandledAsync(ownerId, message.MailboxAlias, message.MessageId, handled, CancellationToken.None)
-                ? handled ? "Marked handled in Taylor OS. Your mailbox was not changed." : "Moved back. Your mailbox was not changed."
-                : "That message is no longer in the saved Inbox.";
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Could not save handled state.");
-            _inboxMessage = "The change could not be saved. Try again.";
-        }
-        await LoadInboxAsync();
-    }
-
-    private void RefreshMailboxStatus()
-    {
-        StatusMessage = _mailbox?.Status ?? "Choose a mailbox to continue.";
-    }
-
-    private async Task SelectMailboxAsync(string alias)
-    {
-        var ownerId = await RequireCurrentOwnerAsync();
-
-        // Mailbox selection is always explicit: the user must choose the provider before any
-        // Graph-backed action runs, matching the JS extension's explicit-selection safety model.
-        _mailbox = SelectionStore.Select(ownerId, alias, Time.GetUtcNow());
-        SelectedAlias = _mailbox.Alias;
-        _selectionVersion++;
-        _jobMessage = null;
-        RefreshMailboxStatus();
-    }
-
-    private async Task QueueAsync(JobKind kind, string title)
-    {
-        if (_mailbox is null || _submitting)
-        {
-            return;
-        }
-
-        var ownerId = await RequireCurrentOwnerAsync();
-        var alias = SelectedAlias;
-        var version = _selectionVersion;
-        string message;
-        _submitting = true;
-        try
-        {
-            var job = await Orchestrator.QueueAsync(ownerId, new TabWorkRequest(
-                Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias));
-            message = $"{job.Title}: {job.StatusLabel}. See Workstreams for details.";
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning(exception, "Database unavailable while queueing dashboard job {Kind}.", kind);
-            message = "Job submission could not be confirmed. Check Workstreams before trying again.";
-        }
-        catch (InvalidOperationException exception)
-        {
-            Logger.LogWarning(exception, "Could not queue dashboard job {Kind}.", kind);
-            message = "Could not queue the job. Check the selected mailbox or prepare a new preview.";
-        }
-        finally
-        {
-            _submitting = false;
-        }
-
-        // The job still runs for the mailbox it was queued for and appears in Workstreams; only the
-        // inline status is dropped when the user has since switched mailboxes.
-        if (version == _selectionVersion)
-        {
-            _jobMessage = message;
-        }
-    }
-
-    private async Task<Guid> RequireCurrentOwnerAsync()
-    {
-        var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
-        return ownerId == _ownerId ? ownerId : throw new UnauthorizedAccessException("The circuit owner changed.");
     }
 }

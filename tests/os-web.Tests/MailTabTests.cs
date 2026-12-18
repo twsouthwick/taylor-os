@@ -53,6 +53,8 @@ public sealed class MailTabTests(PostgresFixture postgres)
             return click;
         }
 
+        // Mailbox selection and its jobs are in the Settings view.
+        await tab.InvokeAsync(() => tab.Find(".mail-rail button[data-view=Settings]").Click());
         var stale = await Click("Sync and classify");
         var staleRequest = await orchestrator.Requests.Reader.ReadAsync();
         Assert.Equal("workiq", staleRequest.Request.ConnectionAlias);
@@ -94,28 +96,36 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext()));
 
-        string Group(InboxGroup group) => tab.Find($"[data-group={group}]").TextContent;
-        tab.WaitForAssertion(() => Assert.Contains("Contract to sign", Group(InboxGroup.NeedsYou)));
-        Assert.Contains("Take action", Group(InboxGroup.NeedsYou));
-        Assert.Contains("Weekly newsletter", Group(InboxGroup.SuggestedCleanup));
-        Assert.Contains("Lunch photos", Group(InboxGroup.LeftAlone));
+        // The message list shows one folder at a time; the rail counts every folder.
+        Task OpenFolder(InboxGroup group) => tab.Find($".mail-rail button[data-folder={group}]").ClickAsync(new MouseEventArgs());
+        string List(InboxGroup group) => tab.Find($".message-list[data-group={group}]").TextContent;
+        int Total() => tab.FindAll(".mail-rail .rail-count").Sum(count => int.Parse(count.TextContent));
+        AngleSharp.Dom.IElement Action(string text) => tab.FindAll(".reading-pane button").Single(b => b.TextContent.Trim() == text);
+        tab.WaitForAssertion(() => Assert.Contains("Contract to sign", List(InboxGroup.NeedsYou)));
+        Assert.Contains("Take action", List(InboxGroup.NeedsYou));
         Assert.Contains("Synced just now", tab.Find(".inbox-mailbox").TextContent);
+        await OpenFolder(InboxGroup.SuggestedCleanup);
+        tab.WaitForAssertion(() => Assert.Contains("Weekly newsletter", List(InboxGroup.SuggestedCleanup)));
+        await OpenFolder(InboxGroup.LeftAlone);
+        tab.WaitForAssertion(() => Assert.Contains("Lunch photos", List(InboxGroup.LeftAlone)));
 
-        await tab.FindAll("[data-group=NeedsYou] button").Single(b => b.TextContent.Trim() == "Mark handled").ClickAsync(new MouseEventArgs());
-        tab.WaitForAssertion(() => Assert.DoesNotContain("Contract to sign", Group(InboxGroup.NeedsYou)));
-        Assert.Contains("Handled", Group(InboxGroup.LeftAlone));
+        await OpenFolder(InboxGroup.NeedsYou);
+        tab.WaitForAssertion(() => Assert.Contains("Contract to sign", List(InboxGroup.NeedsYou)));
+        await tab.FindAll(".message-row").Single(row => row.TextContent.Contains("Contract to sign")).ClickAsync(new MouseEventArgs());
+        await Action("Mark handled").ClickAsync(new MouseEventArgs());
+        tab.WaitForAssertion(() => Assert.DoesNotContain("Contract to sign", List(InboxGroup.NeedsYou)));
         Assert.Contains("Your mailbox was not changed", tab.Find("[role=status]").TextContent);
 
-        var undo = tab.FindAll("[data-group=LeftAlone] li").Single(li => li.TextContent.Contains("Contract to sign")).QuerySelectorAll("button").Single(b => b.TextContent.Trim() == "Undo");
-        Assert.Equal("Undo", undo.TextContent.Trim());
-        await undo.ClickAsync(new MouseEventArgs());
-        tab.WaitForAssertion(() => Assert.Contains("Contract to sign", Group(InboxGroup.NeedsYou)));
+        // The reading pane follows the handled message to Left alone, where it can be undone.
+        tab.WaitForAssertion(() => Assert.Contains("Left alone · Handled", tab.Find(".reading-pane .message-status").TextContent));
+        await Action("Undo").ClickAsync(new MouseEventArgs());
+        tab.WaitForAssertion(() => Assert.Contains("Contract to sign", List(InboxGroup.NeedsYou)));
 
         await tab.Find("input[type=search]").InputAsync(new ChangeEventArgs { Value = "lunch" });
-        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".inbox-message")));
+        tab.WaitForAssertion(() => Assert.Equal(1, Total()));
         await tab.Find("input[type=search]").InputAsync(new ChangeEventArgs { Value = "" });
         await tab.Find("input[type=checkbox]").ChangeAsync(new ChangeEventArgs { Value = true });
-        tab.WaitForAssertion(() => Assert.Equal(2, tab.FindAll(".inbox-message").Count));
+        tab.WaitForAssertion(() => Assert.Equal(2, Total()));
         Assert.Empty(test.Provider.AttemptedWrites);
         Assert.Empty(test.Provider.InboxReads);
     }
@@ -146,7 +156,10 @@ public sealed class MailTabTests(PostgresFixture postgres)
 
         // The dashboard polls again with the same (empty) job list after the database recovers.
         tab.Render(parameters => parameters.Add(p => p.Context, paneContext));
-        tab.WaitForAssertion(() => Assert.Contains("Contract to sign", tab.Markup));
+        // The unclassified message is in Left alone.
+        tab.WaitForAssertion(() => Assert.Equal("1", tab.Find(".mail-rail button[data-folder=LeftAlone] .rail-count").TextContent));
+        await tab.Find(".mail-rail button[data-folder=LeftAlone]").ClickAsync(new MouseEventArgs());
+        tab.WaitForAssertion(() => Assert.Contains("Contract to sign", tab.Find(".message-list").TextContent));
         Assert.DoesNotContain("could not be refreshed", tab.Markup);
         Assert.NotEmpty(tab.FindAll(".inbox-mailbox button"));
     }

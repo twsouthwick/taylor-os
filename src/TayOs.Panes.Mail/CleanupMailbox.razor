@@ -1,0 +1,34 @@
+@* One mailbox's cleanup. Cleanup tools appear only when the account has cleanup enabled; keep rules always do. *@
+<div class="detail-card cleanup-mailbox" data-mailbox="@Mailbox.Alias">
+    <strong>@Mailbox.DisplayName</strong>
+    @if (!Mailbox.CleanupEnabled)
+    {
+        <span>Cleanup is off. Enable cleanup for this account in Accounts to move mail you confirm.</span>
+    }
+    else
+    {
+        <div class="mailbox-actions">
+            <button class="prepare-cleanup" @onclick="() => State.PrepareAsync(Mailbox)"
+                    disabled="@(State.RequestPending(Mailbox.Alias) || Mailbox.LastSuccessAtUtc is null || State.Busy(Mailbox.Alias))">
+                @(State.IsActive(Mailbox.Alias, JobKind.BuildCleanupPreview) ? "Preparing preview…" : "Prepare cleanup preview")
+            </button>
+        </div>
+    }
+    @if (State.Plan(Mailbox.Alias) is { } plan)
+    {
+        <CleanupPreview Mailbox="Mailbox" Plan="plan" State="State" />
+    }
+    @if (Mailbox.CleanupEnabled)
+    {
+        <CleanupChat Mailbox="Mailbox" State="State" />
+    }
+    @if (State.Preferences(Mailbox.Alias) is { Count: > 0 } preferences)
+    {
+        <SenderPreferences Mailbox="Mailbox" Preferences="preferences" State="State" />
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PaneInboxMailbox Mailbox { get; set; } = default!;
+    [Parameter, EditorRequired] public MailCleanupState State { get; set; } = default!;
+}

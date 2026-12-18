@@ -1,0 +1,50 @@
+@* Navigation: the folders with their counts, the Cleanup and Settings views, then the mailboxes slot. *@
+<nav class="mail-rail" aria-label="Mail navigation">
+    @if (ShowFolders)
+    {
+        <h3 class="rail-heading">Folders</h3>
+        <ul class="rail-list">
+            @foreach (var (group, title) in MailInboxState.Folders)
+            {
+                <li @key="group">
+                    <button type="button" class="rail-item" data-folder="@group" aria-current="@(View == MailView.Inbox && Folder == group ? "page" : null)"
+                            @onclick="() => OnOpenFolder.InvokeAsync(group)">
+                        <span>@title</span>
+                        <span class="rail-count">@Overview.Group(group).Total</span>
+                    </button>
+                </li>
+            }
+        </ul>
+    }
+    <h3 class="rail-heading">Tools</h3>
+    <ul class="rail-list">
+        @if (ShowFolders)
+        {
+            <li>@ViewItem(MailView.Cleanup, "Cleanup")</li>
+        }
+        <li>@ViewItem(MailView.Settings, "Settings")</li>
+    </ul>
+    @if (Mailboxes is not null)
+    {
+        <h3 class="rail-heading">Mailboxes</h3>
+        <ul class="inbox-mailboxes">@Mailboxes</ul>
+    }
+    <details class="rail-about">
+        <summary>About your mail data</summary>
+        <p class="rail-note">Taylor OS keeps a read-only copy of your connected Inboxes. Syncing, classifying, marking handled, keeping and undo never change your mail. Only cleanup you confirm moves mail.</p>
+        <p class="rail-note copilot-disclosure">@CopilotDisclosure.MailData</p>
+    </details>
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public PaneInboxOverview Overview { get; set; } = PaneInboxOverview.Empty;
+    [Parameter] public bool ShowFolders { get; set; }
+    [Parameter] public MailView View { get; set; }
+    [Parameter] public PaneInboxGroup Folder { get; set; }
+    [Parameter] public EventCallback<PaneInboxGroup> OnOpenFolder { get; set; }
+    [Parameter] public EventCallback<MailView> OnShowView { get; set; }
+    [Parameter] public RenderFragment? Mailboxes { get; set; }
+
+    private RenderFragment ViewItem(MailView view, string title) =>
+        @<button type="button" class="rail-item" data-view="@view" aria-current="@(View == view ? "page" : null)" @onclick="() => OnShowView.InvokeAsync(view)">@title</button>;
+}
