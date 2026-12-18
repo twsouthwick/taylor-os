@@ -1,0 +1,9 @@
+.account-action {
+    display: contents;
+}
+
+.account-action__danger {
+    border-color: var(--danger, #b42318);
+    background: transparent;
+    color: var(--danger, #b42318);
+}

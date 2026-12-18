@@ -1,130 +1,44 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
-@using TayOs.Services
 @inherits PaneComponent
 @inject IAccountsPaneSource Connections
 @inject IPaneFailures Failures
 @inject ILogger<AccountsTab> Logger
 
-<section class="tab-section">
-    <h2>Connected accounts</h2>
-    <p>Connect an Outlook or Gmail account separately from your Taylor OS sign-in. One connection reads both the account's Inbox and its calendars, without changing either.</p>
-    <p class="cleanup-scope">Cleanup is off until you enable it for an account. <strong>Enable cleanup</strong> asks the provider for one more permission to move mail (Outlook: Mail.ReadWrite; Gmail: gmail.modify). Taylor OS then moves only the messages you confirm in Mail, to Archive, Deleted Items or Trash. It never sends or permanently deletes mail. Reconnecting turns cleanup off again.</p>
-
-    @if (OutcomeMessage is { } message)
-    {
-        <p role="status">@message
-            @if (Outcome == "removed-graph")
-            {
-                <span>To revoke consent as well, remove Taylor OS from <a href="https://account.live.com/consent/Manage">Microsoft account permissions</a> (personal) or <a href="https://myapplications.microsoft.com/">My Apps</a> (work or school). For administrator-granted consent, contact your administrator.</span>
-            }
-            else if (Outcome == "removed-google")
-            {
-                <span>To revoke consent as well, remove Taylor OS from <a href="https://myaccount.google.com/connections">your Google Account connections</a>.</span>
-            }
-        </p>
-    }
-
-    @if (_unavailable)
-    {
-        <p role="status">Connected accounts are temporarily unavailable.</p>
-    }
-    else if (_accounts.Length == 0)
-    {
-        <p>No accounts connected.</p>
-    }
-    else
-    {
-        <ul class="detail-list">
-            @foreach (var account in _accounts)
-            {
-                <li class="detail-card">
-                    <strong>@account.DisplayName</strong>
-                    <span>@account.ProviderLabel · @(account.CalendarEnabled ? "Mail and calendar" : "Mail")@(account.CleanupEnabled ? " · Cleanup on" : "")</span>
-                    @if (account.EnableCalendarAction is not null)
-                    {
-                        <span role="status">Calendar isn't enabled for this account. Reconnect it and grant calendar access to see its agenda in Today.</span>
-                    }
-                    <div class="account-actions">
-                        @if (account.EnableCalendarAction is { } enableCalendarAction)
-                        {
-                            <form method="post" action="@enableCalendarAction">
-                                <AntiforgeryToken />
-                                <button type="submit">Reconnect to enable calendar</button>
-                            </form>
-                        }
-                        @if (account.ReconnectMailOnlyAction is { } reconnectMailOnlyAction)
-                        {
-                            <form method="post" action="@reconnectMailOnlyAction">
-                                <AntiforgeryToken />
-                                <button type="submit">Reconnect mail only</button>
-                            </form>
-                        }
-                        @if (!account.CleanupEnabled && account.EnableCleanupAction is { } enableCleanupAction)
-                        {
-                            <form method="post" action="@enableCleanupAction">
-                                <AntiforgeryToken />
-                                <button type="submit">Enable cleanup</button>
-                            </form>
-                        }
-                        @if (account.EnableCalendarAction is null && account.ReconnectAction is { } reconnectAction)
-                        {
-                            <form method="post" action="@reconnectAction">
-                                <AntiforgeryToken />
-                                <button type="submit">Reconnect</button>
-                            </form>
-                        }
-                        <form method="post" action="@account.RemoveAction">
-                            <AntiforgeryToken />
-                            <button type="submit">Remove</button>
-                        </form>
-                    </div>
-                </li>
-            }
-        </ul>
-    }
-
-    <div class="account-actions">
-        @foreach (var registration in Connections.EnabledProviders)
+<PaneLayout Label="Accounts" class="accounts-pane">
+    <CommandBar>
+        <PaneCommandBar Title="Accounts" Badge="@(_accounts.Length > 0 ? $"{_accounts.Length} connected" : null)">
+            <Actions><ConnectAccountActions Providers="Connections.EnabledProviders" /></Actions>
+        </PaneCommandBar>
+    </CommandBar>
+    <ChildContent>
+        <AccountsOutcome Outcome="@Context.AccountsOutcome" />
+        @if (_unavailable)
         {
-            <form method="post" action="@registration.ConnectAction">
-                <AntiforgeryToken />
-                <button type="submit">Connect @registration.Label</button>
-            </form>
-            @if (registration.ConnectMailOnlyAction is { } connectMailOnlyAction)
-            {
-                <form method="post" action="@connectMailOnlyAction">
-                    <AntiforgeryToken />
-                    <button type="submit">Connect @registration.Label (mail only)</button>
-                </form>
-            }
+            <PaneState Kind="PaneStateKind.Notice" State="unavailable">Connected accounts are temporarily unavailable.</PaneState>
         }
-    </div>
-    @if (Connections.EnabledProviders.Count == 0)
-    {
-        <p>No providers are configured for new connections.</p>
-    }
-</section>
+        else if (_accounts.Length == 0)
+        {
+            <PaneState State="no-accounts">No accounts connected.</PaneState>
+        }
+        else
+        {
+            <ul class="account-grid" aria-label="Connected accounts">
+                @foreach (var account in _accounts)
+                {
+                    <AccountCard @key="account.RemoveAction" Account="account" />
+                }
+            </ul>
+        }
+        <AccountsAbout />
+    </ChildContent>
+</PaneLayout>
 
 @code {
-    private string? Outcome => Context.AccountsOutcome;
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
     private PaneAccount[] _accounts = [];
     private bool _unavailable;
-
-    private string? OutcomeMessage => Outcome switch
-    {
-        "connected" => "Account connected. Taylor OS starts syncing it in the background.",
-        "reconnected" => "Account reconnected. Prepare a new preview before confirming any changes.",
-        "cleanup-enabled" => "Cleanup enabled. Taylor OS moves only the messages you confirm in Mail, and never sends or permanently deletes mail.",
-        "already-connected" => "This account is already connected. Use Reconnect to renew its access.",
-        "account-mismatch" => "Reconnect was canceled. Choose the original Outlook or Gmail account.",
-        "connection-changed" => "The saved connection changed. Start again from Accounts.",
-        "removed-graph" or "removed-google" => "Account removed from Taylor OS. No provider data was changed.",
-        "failed" => "Taylor OS could not complete the connection. Try again and grant all requested permissions, or choose the mail-only option if you can't grant calendar access.",
-        _ => null
-    };
 
     protected override async Task OnInitializedAsync()
     {

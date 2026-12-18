@@ -25,7 +25,7 @@ public sealed class AccountsTabTests
         var tab = Render(component);
 
         Assert.Contains("No accounts connected.", tab.Markup);
-        Assert.Empty(tab.FindAll(".detail-card"));
+        Assert.Empty(tab.FindAll(".account-card"));
         if (configured)
         {
             AssertPost(tab, "/fake/connect/outlook", "Connect Outlook");
@@ -53,17 +53,18 @@ public sealed class AccountsTabTests
         var tab = Render(component);
 
         Assert.Equal(OwnerId, Assert.Single(source.RequestedOwners));
-        Assert.Collection(tab.FindAll(".detail-card"),
+        Assert.Collection(tab.FindAll(".account-card"),
             card =>
             {
-                Assert.Equal("Personal mail", card.QuerySelector("strong")?.TextContent);
-                Assert.Equal("Gmail · Mail", card.QuerySelector("span")?.TextContent);
+                Assert.Equal("Personal mail", card.QuerySelector(".account-card__name")?.TextContent);
+                Assert.Equal("Gmail", card.QuerySelector(".account-card__provider")?.TextContent);
+                Assert.Equal(["Mail", "Cleanup off"], Chips(card));
                 Assert.Equal(2, card.QuerySelectorAll("form").Length);
             },
             card =>
             {
-                Assert.Equal("Work mail", card.QuerySelector("strong")?.TextContent);
-                Assert.Equal("Outlook · Mail", card.QuerySelector("span")?.TextContent);
+                Assert.Equal("Work mail", card.QuerySelector(".account-card__name")?.TextContent);
+                Assert.Equal(["Mail", "Cleanup off"], Chips(card));
                 Assert.Single(card.QuerySelectorAll("form"));
             });
         AssertPost(tab, "/fake/reconnect/personal", "Reconnect");
@@ -88,7 +89,7 @@ public sealed class AccountsTabTests
         Assert.Contains("gmail.modify", tab.Find(".cleanup-scope").TextContent);
         AssertPost(tab, "/fake/enable-cleanup/personal", "Enable cleanup");
         Assert.Empty(tab.FindAll("form[action='/fake/enable-cleanup/work']"));
-        Assert.Equal("Outlook · Mail · Cleanup on", tab.FindAll(".detail-card")[1].QuerySelector("span")?.TextContent);
+        Assert.Equal(["Mail", "Cleanup on"], Chips(tab.FindAll(".account-card")[1]));
         Assert.Contains("never sends or permanently deletes mail", tab.Find("[role=status]").TextContent);
     }
 
@@ -105,14 +106,14 @@ public sealed class AccountsTabTests
 
         var tab = Render(component);
 
-        var cards = tab.FindAll(".detail-card");
-        Assert.Equal("Gmail · Mail", cards[0].QuerySelector("span")?.TextContent);
+        var cards = tab.FindAll(".account-card");
+        Assert.Equal(["Mail", "Cleanup off"], Chips(cards[0]));
         Assert.Contains("Calendar isn't enabled", cards[0].QuerySelector("[role=status]")?.TextContent);
         AssertPost(tab, "/fake/enable-calendar/personal", "Reconnect to enable calendar");
         // Owners who can't grant calendar access can still renew mail.
         AssertPost(tab, "/fake/reconnect-mail/personal", "Reconnect mail only");
         Assert.Empty(tab.FindAll("form[action='/fake/reconnect/personal']"));
-        Assert.Equal("Outlook · Mail and calendar", cards[1].QuerySelector("span")?.TextContent);
+        Assert.Equal(["Mail and calendar", "Cleanup off"], Chips(cards[1]));
         Assert.Null(cards[1].QuerySelector("[role=status]"));
         AssertPost(tab, "/fake/reconnect/work", "Reconnect");
         Assert.Empty(cards[1].QuerySelectorAll("form[action*='reconnect-mail']"));
@@ -152,11 +153,14 @@ public sealed class AccountsTabTests
 
         var tab = Render(component);
 
-        Assert.Equal("Connected accounts are temporarily unavailable.", tab.Find("[role=status]").TextContent);
+        Assert.Equal("Connected accounts are temporarily unavailable.", tab.Find("[data-state=unavailable][role=status]").TextContent.Trim());
         Assert.DoesNotContain("No accounts connected.", tab.Markup);
     }
 
-    private static BunitContext CreateContext(FakeAccounts source)
+    private static string[] Chips(AngleSharp.Dom.IElement card) =>
+        [.. card.QuerySelectorAll(".account-card__chips > *").Select(chip => chip.TextContent.Trim())];
+
+    internal static BunitContext CreateContext(FakeAccounts source)
     {
         var component = new BunitContext();
         component.Services.AddSingleton<IAccountsPaneSource>(source);
@@ -170,7 +174,7 @@ public sealed class AccountsTabTests
     private static IRenderedComponent<AccountsTab> Render(BunitContext component, string? outcome = null) =>
         component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], outcome, default, default)));
 
-    private static void AssertPost(IRenderedComponent<AccountsTab> tab, string action, string label)
+    internal static void AssertPost<T>(IRenderedComponent<T> tab, string action, string label) where T : Microsoft.AspNetCore.Components.IComponent
     {
         var form = Assert.Single(tab.FindAll($"form[action='{action}']"));
         Assert.Equal("post", form.GetAttribute("method"));
@@ -179,7 +183,7 @@ public sealed class AccountsTabTests
         Assert.Equal("fake-token", token?.GetAttribute("value"));
     }
 
-    private sealed class FakeAccounts(IReadOnlyList<AccountProvider> providers, PaneAccount[] accounts, Exception? failure = null)
+    internal sealed class FakeAccounts(IReadOnlyList<AccountProvider> providers, PaneAccount[] accounts, Exception? failure = null)
         : IAccountsPaneSource
     {
         public IReadOnlyList<AccountProvider> EnabledProviders => providers;
@@ -192,13 +196,13 @@ public sealed class AccountsTabTests
         }
     }
 
-    private sealed class FakeFailures : IPaneFailures
+    internal sealed class FakeFailures : IPaneFailures
     {
         public bool IsTransient(Exception exception) => exception is TimeoutException;
         public bool IsSavedDataUnavailable(Exception exception) => false;
     }
 
-    private sealed class FakeAntiforgeryState : AntiforgeryStateProvider
+    internal sealed class FakeAntiforgeryState : AntiforgeryStateProvider
     {
         public override AntiforgeryRequestToken GetAntiforgeryToken() => new("fake-token", "__RequestVerificationToken");
     }
