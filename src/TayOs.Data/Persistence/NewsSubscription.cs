@@ -22,4 +22,10 @@ internal sealed class NewsSubscription
     public Guid? LastRefreshJobId { get; set; }
     public int LastRefreshChangedEntries { get; set; }
     public uint Version { get; set; }
+
+    /// <summary>The followed OPML list that added this feed, if any. Unfollowing the list removes the feed.</summary>
+    public Guid? OpmlListId { get; set; }
+
+    /// <summary>The URL as the list names it, which can differ from <see cref="FeedUrl"/> after a permanent redirect.</summary>
+    public string? OpmlEntryUrl { get; set; }
 }

@@ -6,6 +6,10 @@
         {
             <p class="news-error">Last refresh failed: @feed.RefreshError</p>
         }
+        @if (ListTitle is not null && !Editing)
+        {
+            <p class="news-list-source">Added by the OPML list "@ListTitle". To stop following this feed, remove it from that list or unfollow the list.</p>
+        }
         @if (Editing)
         {
             @EditForm
@@ -34,6 +38,9 @@
 
     [Parameter] public bool Busy { get; set; }
 
+    /// <summary>The followed OPML list that manages this feed, if any. Such feeds can't be removed on their own.</summary>
+    [Parameter] public string? ListTitle { get; set; }
+
     /// <summary>The edit form, shown while <see cref="Editing"/>.</summary>
     [Parameter] public RenderFragment? EditForm { get; set; }
 
@@ -52,6 +59,10 @@
     {
         <StatusChip Tone="@NewsLabels.FeedTone(Feed!)">@NewsLabels.FeedStatus(Feed!)</StatusChip>
         <span>Last successful refresh: @NewsLabels.RefreshTime(Feed!)</span>
+        @if (ListTitle is not null)
+        {
+            <span>From list: @ListTitle</span>
+        }
         @if (Feed!.Group is not null)
         {
             <span>Group: @Feed.Group</span>
@@ -65,6 +76,9 @@
     private RenderFragment Actions => __builder =>
     {
         <button type="button" disabled="@Busy" @onclick="OnEdit">Edit subscription</button>
-        <button type="button" disabled="@Busy" @onclick="OnStartRemoval">Remove feed</button>
+        @if (ListTitle is null)
+        {
+            <button type="button" disabled="@Busy" @onclick="OnStartRemoval">Remove feed</button>
+        }
     };
 }

@@ -21,6 +21,16 @@ public interface INewsSubscriptionStore
     Task<NewsEditResult> EditAsync(Guid owner, Guid id, uint version, string title, string? group,
         bool paused, CancellationToken ct = default);
     Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default);
+
+    /// <summary>OPML lists the owner follows by URL.</summary>
+    Task<List<NewsOpmlListView>> ListOpmlAsync(Guid owner, CancellationToken ct = default);
+
+    /// <summary>Checks and follows an OPML list by URL. Its feeds are added when news next refreshes.</summary>
+    /// <returns>False when the owner already follows the list.</returns>
+    Task<bool> FollowOpmlAsync(Guid owner, string url, CancellationToken ct = default);
+
+    /// <summary>Unfollows the list and the feeds it added. Saved stories are kept.</summary>
+    Task<bool> UnfollowOpmlAsync(Guid owner, Guid id, CancellationToken ct = default);
 }
 
 public interface INewsCredentialSettings

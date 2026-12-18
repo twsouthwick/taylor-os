@@ -52,6 +52,23 @@ confirmation atomically inserts only still-new approved entries. The nearest enc
 supplies the optional group. Only the URL is read from feed outlines; embedded user information and
 query strings are rejected rather than risk importing credentials.
 
+
+ews_opml_lists stores OPML lists an owner follows by URL, with their HTTP validators, content hash
+and latest sync error. Following a list fetches it with the same destination, size and XML rules as an
+upload; its feeds are added by the next refresh. Every manual and scheduled RefreshNews job snapshots
+the owner's lists and reads them before refreshing feeds. An unchanged list (HTTP 304 or the same
+content hash) is skipped. Otherwise, newly listed valid feeds are saved with OpmlListId and the URL
+as listed (OpmlEntryUrl, which survives a permanent redirect) and are refreshed in the same run. The
+group is the nearest folder label, or the list's title. Feeds the list added and no longer names are
+deleted; their saved digest entries stay. A URL already followed, directly or by another list, is left
+alone and not claimed. A failed, partial or invalid list read records SyncError and changes no feeds.
+A listed feed that fails validation temporarily is retried on the next refresh (the list's validators
+are not saved until every entry has been checked); a permanently invalid one is retried only when the
+list changes. A list never overwrites edits to its feeds, and they can't be removed on their own.
+Unfollowing deletes the list, and the database cascade removes its feeds and their credentials. Jobs
+queued before this change have no list IDs and refresh only their feed snapshot. Owners who follow a
+list are due for scheduled refresh even without direct feeds.
+
 For a private LAN feed, an operator can allow one exact URL for one dashboard owner. Set these
 environment variables on the **web app** (or the equivalent `News:InternalFeeds` configuration)
 and restart it:

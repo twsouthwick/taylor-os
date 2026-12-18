@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218185939_AddConnectedAccountCapabilities";
+    public override string LastMigrationId => "20261218203942_AddNewsOpmlLists";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -995,6 +995,54 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("news_entries");
             });
 
+        modelBuilder.Entity("TayOs.Data.NewsOpmlList", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("DocumentHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("ETag")
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset?>("LastModified")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("LastSuccessfulSyncAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("SyncError")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<string>("Url")
+                    .IsRequired()
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)")
+                    .UseCollation("C");
+
+                b.Property<string>("ValidatorUrl")
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)");
+
+                b.HasKey("OwnerId", "Id");
+
+                b.HasIndex("OwnerId", "Url")
+                    .IsUnique();
+
+                b.ToTable("news_opml_lists");
+            });
+
         modelBuilder.Entity("TayOs.Data.NewsPublisherSession", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -1080,6 +1128,14 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("LastSuccessfulRefreshAtUtc")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<string>("OpmlEntryUrl")
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)")
+                    .UseCollation("C");
+
+                b.Property<Guid?>("OpmlListId")
+                    .HasColumnType("uuid");
+
                 b.Property<string>("RefreshError")
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
@@ -1110,6 +1166,8 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("OwnerId", "FeedUrl")
                     .IsUnique();
+
+                b.HasIndex("OwnerId", "OpmlListId");
 
                 b.ToTable("news_subscriptions");
             });
@@ -1402,6 +1460,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("TayOs.Data.NewsOpmlList", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("TayOs.Data.NewsPublisherSession", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
@@ -1418,6 +1485,11 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+
+                b.HasOne("TayOs.Data.NewsOpmlList", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "OpmlListId")
+                    .OnDelete(DeleteBehavior.Cascade);
             });
 
         modelBuilder.Entity("TayOs.Data.PreparedMailboxOperationRecord", b =>

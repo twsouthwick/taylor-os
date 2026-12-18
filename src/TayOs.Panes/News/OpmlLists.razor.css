@@ -1,0 +1,65 @@
+.news-opml,
+.news-opml-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.news-opml {
+    gap: 0.6rem;
+}
+
+.news-opml-form label {
+    font-weight: 600;
+}
+
+.news-opml-row,
+.news-opml-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.news-opml-row input {
+    flex: 1 1 16rem;
+}
+
+.news-opml-hint,
+.news-opml-meta,
+.news-opml-url {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.news-opml-url {
+    overflow-wrap: anywhere;
+}
+
+.news-opml-lists {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.news-opml-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+}
+
+.news-opml-heading {
+    display: flex;
+    flex-direction: column;
+}
+
+.news-opml-error {
+    color: var(--danger);
+    font-size: 0.8125rem;
+}

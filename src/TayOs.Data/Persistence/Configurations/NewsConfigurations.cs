@@ -19,7 +19,28 @@ internal sealed class NewsSubscriptionConfiguration(TayOsDbContext context) : IE
         entity.Property(feed => feed.RefreshError).HasMaxLength(256);
         entity.Property(feed => feed.Version).IsRowVersion();
         entity.HasIndex(feed => new { feed.OwnerId, feed.FeedUrl }).IsUnique();
+        entity.Property(feed => feed.OpmlEntryUrl).HasMaxLength(2048).UseCollation("C");
+        // Unfollowing a list removes the feeds it added (and their credentials); saved digest entries are kept.
+        entity.HasOne<NewsOpmlList>().WithMany().HasForeignKey(feed => new { feed.OwnerId, feed.OpmlListId })
+            .IsRequired(false).OnDelete(DeleteBehavior.Cascade);
         entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(feed => feed.OwnerId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class NewsOpmlListConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsOpmlList>
+{
+    public void Configure(EntityTypeBuilder<NewsOpmlList> entity)
+    {
+        entity.ToTable("news_opml_lists");
+        entity.HasKey(list => new { list.OwnerId, list.Id });
+        entity.HasQueryFilter(list => context.CurrentOwnerId == list.OwnerId);
+        entity.Property(list => list.Url).HasMaxLength(2048).UseCollation("C");
+        entity.Property(list => list.Title).HasMaxLength(256);
+        entity.Property(list => list.ValidatorUrl).HasMaxLength(2048);
+        entity.Property(list => list.DocumentHash).HasMaxLength(64);
+        entity.Property(list => list.SyncError).HasMaxLength(256);
+        entity.HasIndex(list => new { list.OwnerId, list.Url }).IsUnique();
+        entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(list => list.OwnerId).OnDelete(DeleteBehavior.Cascade);
     }
 }
 

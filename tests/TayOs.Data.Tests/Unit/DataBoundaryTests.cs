@@ -51,7 +51,7 @@ public sealed class DataBoundaryTests
                 "20261218054754_AddSemanticCleanup",
                 "20261218152701_AddMessageDigest",
                 "20261218180258_AddMessageActionItems",                "20261218182305_AddAgenticCleanup",
-                "20261218185939_AddConnectedAccountCapabilities"
+                "20261218185939_AddConnectedAccountCapabilities", "20261218203942_AddNewsOpmlLists"
             ],
             context.Database.GetMigrations());
     }
