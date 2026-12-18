@@ -1,6 +1,6 @@
 /**
  * @typedef {Pick<import("@microsoft/copilot-sdk/extension").SessionWorkflowApi, "getRunProgress" | "getRunDetail">} WorkflowLogSource
- * @typedef {Pick<ReturnType<import("./work-queue.mjs").createWorkQueue>, "appendLogs" | "recordOutcome">} WorkflowLogSink
+ * @typedef {Pick<ReturnType<typeof import("./work-queue.mjs").createWorkQueue>, "appendLogs" | "recordOutcome">} WorkflowLogSink
  */
 
 /**

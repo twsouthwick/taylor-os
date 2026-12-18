@@ -47,7 +47,7 @@ async function readInput(req, limit = maxRequestBytes) {
  *   calendarAccounts?: ReturnType<typeof createCalendarAccounts>,
  *   mail?: import("./mail.mjs").Mail,
  *   initialView?: string,
- *   workQueue?: ReturnType<import("../work-queue.mjs").createWorkQueue>,
+ *   workQueue?: ReturnType<typeof import("../work-queue.mjs").createWorkQueue>,
  *   startInboxClassification?: (alias: string) => Promise<unknown>,
  * }} options
  */
