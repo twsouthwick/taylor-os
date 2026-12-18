@@ -1,0 +1,67 @@
+.messages-reconnect {
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--warning);
+    border-radius: var(--radius-small);
+    background: var(--surface-muted);
+}
+
+.messages-freshness,
+.thread-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.messages-freshness {
+    gap: 0.25rem;
+    margin-block-end: 1rem;
+    color: var(--text-muted);
+}
+
+.messages-freshness li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.thread-list {
+    gap: 0.75rem;
+}
+
+.thread-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+}
+
+.thread-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.thread-heading strong {
+    overflow-wrap: anywhere;
+}
+
+.needs-you {
+    padding: 0.1rem 0.5rem;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    color: var(--accent);
+    font-size: 0.85em;
+}
+
+.thread-source,
+.thread-facts {
+    color: var(--text-muted);
+}

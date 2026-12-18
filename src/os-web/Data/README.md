@@ -286,6 +286,10 @@ never reveals the provider id, and a key from another owner or connection reads 
 from a connection that needs reconnecting keep that state. Removing a connection deletes its synced
 copy, so its threads are no longer listed.
 
+The Messages tab reads it through the host's `IMessagesPaneSource` adapter, which passes only each
+thread's subject, counts, latest activity and Needs you flag (never previews) to the pane, plus each
+connection's display name and last successful Inbox sync.
+
 ## Copilot job handlers
 
 Classify (`ClassifyMessages`) and summarize (`SummarizeMessages`) run only as `IJobHandler`

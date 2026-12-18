@@ -160,6 +160,12 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         return new InboxToday(mailboxes, needsYou);
     }
 
+    public async Task<IReadOnlyList<InboxMailboxView>> ListMailboxesAsync(Guid ownerId, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        return await ReadMailboxesAsync(db, ct);
+    }
+
     private static async Task<IReadOnlyList<InboxMailboxView>> ReadMailboxesAsync(TayOsDbContext db, CancellationToken ct)
     {
         var mailboxes = await db.ConnectedAccounts.AsNoTracking()
