@@ -8,7 +8,7 @@
 
 <section class="tab-section">
     <h2>Connected accounts</h2>
-    <p>Connect an Outlook or Gmail account separately from your Taylor OS sign-in. Taylor OS reads your Inbox without changing it; calendar jobs still use sample data.</p>
+    <p>Connect an Outlook or Gmail account separately from your Taylor OS sign-in. One connection reads both the account's Inbox and its calendars, without changing either.</p>
     <p class="cleanup-scope">Cleanup is off until you enable it for an account. <strong>Enable cleanup</strong> asks the provider for one more permission to move mail (Outlook: Mail.ReadWrite; Gmail: gmail.modify). Taylor OS then moves only the messages you confirm in Mail, to Archive, Deleted Items or Trash. It never sends or permanently deletes mail. Reconnecting turns cleanup off again.</p>
 
     @if (OutcomeMessage is { } message)
@@ -40,8 +40,26 @@
             {
                 <li class="detail-card">
                     <strong>@account.DisplayName</strong>
-                    <span>@account.ProviderLabel@(account.CleanupEnabled ? " · Cleanup on" : "")</span>
+                    <span>@account.ProviderLabel · @(account.CalendarEnabled ? "Mail and calendar" : "Mail")@(account.CleanupEnabled ? " · Cleanup on" : "")</span>
+                    @if (account.EnableCalendarAction is not null)
+                    {
+                        <span role="status">Calendar isn't enabled for this account. Reconnect it and grant calendar access to see its agenda in Today.</span>
+                    }
                     <div class="account-actions">
+                        @if (account.EnableCalendarAction is { } enableCalendarAction)
+                        {
+                            <form method="post" action="@enableCalendarAction">
+                                <AntiforgeryToken />
+                                <button type="submit">Reconnect to enable calendar</button>
+                            </form>
+                        }
+                        @if (account.ReconnectMailOnlyAction is { } reconnectMailOnlyAction)
+                        {
+                            <form method="post" action="@reconnectMailOnlyAction">
+                                <AntiforgeryToken />
+                                <button type="submit">Reconnect mail only</button>
+                            </form>
+                        }
                         @if (!account.CleanupEnabled && account.EnableCleanupAction is { } enableCleanupAction)
                         {
                             <form method="post" action="@enableCleanupAction">
@@ -49,7 +67,7 @@
                                 <button type="submit">Enable cleanup</button>
                             </form>
                         }
-                        @if (account.ReconnectAction is { } reconnectAction)
+                        @if (account.EnableCalendarAction is null && account.ReconnectAction is { } reconnectAction)
                         {
                             <form method="post" action="@reconnectAction">
                                 <AntiforgeryToken />
@@ -73,6 +91,13 @@
                 <AntiforgeryToken />
                 <button type="submit">Connect @registration.Label</button>
             </form>
+            @if (registration.ConnectMailOnlyAction is { } connectMailOnlyAction)
+            {
+                <form method="post" action="@connectMailOnlyAction">
+                    <AntiforgeryToken />
+                    <button type="submit">Connect @registration.Label (mail only)</button>
+                </form>
+            }
         }
     </div>
     @if (Connections.EnabledProviders.Count == 0)
@@ -90,14 +115,14 @@
 
     private string? OutcomeMessage => Outcome switch
     {
-        "connected" => "Account connected.",
+        "connected" => "Account connected. Taylor OS starts syncing it in the background.",
         "reconnected" => "Account reconnected. Prepare a new preview before confirming any changes.",
         "cleanup-enabled" => "Cleanup enabled. Taylor OS moves only the messages you confirm in Mail, and never sends or permanently deletes mail.",
         "already-connected" => "This account is already connected. Use Reconnect to renew its access.",
         "account-mismatch" => "Reconnect was canceled. Choose the original Outlook or Gmail account.",
         "connection-changed" => "The saved connection changed. Start again from Accounts.",
         "removed-graph" or "removed-google" => "Account removed from Taylor OS. No provider data was changed.",
-        "failed" => "Taylor OS could not complete the connection. Return to the provider and grant all requested permissions, or try again.",
+        "failed" => "Taylor OS could not complete the connection. Try again and grant all requested permissions, or choose the mail-only option if you can't grant calendar access.",
         _ => null
     };
 

@@ -26,6 +26,8 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
 
     public ConnectedAccountRegistration Registration { get; } = Assert.Single(settings.Enabled);
     public ConnectedAccountSettings Settings => settings;
+    public ConnectedAccountScopes Scopes => app.Services.GetRequiredService<ConnectedAccountScopes>();
+    public string[] RequestedScopes => Scopes.Requested(Registration);
     public OwnerSessions Sessions => app.Services.GetRequiredService<OwnerSessions>();
     public FakeEmailProvider Provider => (FakeEmailProvider)app.Services.GetRequiredKeyedService<IEmailProvider>(Registration.Provider);
 
@@ -77,6 +79,11 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
             policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
         builder.Services.AddAntiforgery();
         ConnectedAccountOAuth.AddConnectedAccounts(builder.Services, settings);
+        // The same components register their scopes as in production, so the consent asks for the same set.
+        SyncInboxJobHandler.AddConnectedAccountScopes(builder.Services);
+        MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
+        SyncCalendarJobHandler.AddConnectedAccountScopes(builder.Services);
+        CalendarChangeJobHandler.AddConnectedAccountScopes(builder.Services);
         builder.Services.RemoveAll<ConnectedAccountStore>();
         builder.Services.Configure<OAuthOptions>(registration.Scheme, options => options.TimeProvider = time);
 
@@ -156,7 +163,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         Assert.Equal(Registration.CallbackUrl, query["redirect_uri"].ToString());
         Assert.Equal("S256", query["code_challenge_method"].ToString());
         Assert.Equal("code", query["response_type"].ToString());
-        Assert.Equal((scopes ?? Registration.Scopes).Order(), query["scope"].ToString().Split(' ').Order());
+        Assert.Equal((scopes ?? RequestedScopes).Order(), query["scope"].ToString().Split(' ').Order());
         if (Registration.Provider == "google")
         {
             Assert.Equal("offline", query["access_type"].ToString());

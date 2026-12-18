@@ -72,6 +72,12 @@ public sealed record TabWorkRequest(
     string? ConfirmationDigest = null)
 {
     internal DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
+
+    /// <summary>
+    /// Set by the scheduler's first calendar refresh: the queue rejects it unless this grant revision of the connection has
+    /// never refreshed its calendars.
+    /// </summary>
+    internal Guid? FirstCalendarSyncRevision { get; init; }
     public CalendarChangeRequest? CalendarChange { get; init; }
     public CleanupChatTurn? CleanupChat { get; init; }
 }

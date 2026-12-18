@@ -39,6 +39,7 @@ builder.Services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresh
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
+SyncInboxJobHandler.AddConnectedAccountScopes(builder.Services);
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
 // AnalyzeDashboard uses only samples.
@@ -47,6 +48,7 @@ builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(Jo
 // owner confirmed, after revalidating each one, and never replays: a lost attempt reports its outcome as unknown.
 builder.Services.TryAddSingleton<CleanupPlanStore>();
 builder.Services.TryAddSingleton<IMailboxCleanupWriter, MailboxCleanupWriter>();
+MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
 builder.Services.AddScoped<BuildCleanupPreviewJobHandler>();
 builder.Services.AddScoped<ApplyCleanupPlanJobHandler>();
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, BuildCleanupPreviewJobHandler>(

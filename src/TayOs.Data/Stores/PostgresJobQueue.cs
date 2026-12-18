@@ -37,6 +37,12 @@ internal interface IJobQueue
 internal interface IInboxSyncScheduleStore
 {
     Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct);
+
+    /// <summary>
+    /// Connections with calendar access that have never refreshed their calendars and have no calendar refresh
+    /// job yet, so connecting an account starts its first calendar sync without a separate step.
+    /// </summary>
+    Task<IReadOnlyList<(Guid OwnerId, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct);
 }
 
 internal interface INewsRefreshScheduleStore
@@ -91,6 +97,32 @@ internal sealed class PostgresJobQueue(
             .Select(a => new { a.OwnerId, a.ConnectionId }).ToListAsync(ct);
         return due.Select(a => (a.OwnerId, a.ConnectionId)).ToList();
     }
+
+    public async Task<IReadOnlyList<(Guid OwnerId, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        // Like ListDueAsync, this cross-owner read only identifies candidates; the queue rechecks ownership, access and
+        // eligibility under the owner's lock.
+        var candidates = await db.ConnectedAccounts.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => (a.Capabilities & ConnectedAccountCapabilities.Calendar) != 0 && a.CalendarSyncedAt == null)
+            .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
+                && j.Kind == JobKind.SyncCalendar && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)))
+            .Select(a => new { a.OwnerId, a.ConnectionId, a.Revision }).ToListAsync(ct);
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        // Each grant revision gets one attempt, so an attempt that ended in Reconnect doesn't block the renewed grant.
+        var keys = candidates.Select(a => "request:" + FirstCalendarSyncRequestId(a.ConnectionId, a.Revision)).ToList();
+        var attempted = (await db.Jobs.IgnoreQueryFilters().Where(j => keys.Contains(j.IdempotencyKey)).Select(j => j.IdempotencyKey)
+            .Concat(db.JobRequestAliases.IgnoreQueryFilters().Where(a => keys.Contains(a.IdempotencyKey)).Select(a => a.IdempotencyKey))
+            .ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        return candidates.Where(a => !attempted.Contains("request:" + FirstCalendarSyncRequestId(a.ConnectionId, a.Revision)))
+            .Select(a => (a.OwnerId, a.ConnectionId, a.Revision)).ToList();
+    }
+
+    internal static string FirstCalendarSyncRequestId(string alias, Guid revision) => $"calendar-first-sync:{alias}:{revision:N}";
 
     public async Task<List<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct)
     {
@@ -181,10 +213,21 @@ internal sealed class PostgresJobQueue(
             throw new InvalidOperationException("The selected connection does not belong to this owner.");
         }
 
-        if (request.Kind == JobKind.SyncCalendar && !await db.ConnectedAccounts.AnyAsync(
-            a => a.ConnectionId == alias && a.Provider == ConnectedAccountProviders.Graph, ct))
+        if (request.Kind == JobKind.SyncCalendar)
         {
-            throw new InvalidOperationException("Select an owned Outlook account to refresh its calendars.");
+            var calendar = await db.ConnectedAccounts.Where(a => a.ConnectionId == alias
+                    && (a.Capabilities & ConnectedAccountCapabilities.Calendar) != 0)
+                .Select(a => new { a.Revision, a.CalendarSyncedAt }).SingleOrDefaultAsync(ct)
+                ?? throw new InvalidOperationException("Select an owned account with calendar access to refresh its calendars.");
+            // Rechecked under the owner lock: the account may have refreshed or reconnected since the scheduler listed it.
+            if (request.FirstCalendarSyncRevision is { } revision && (calendar.Revision != revision || calendar.CalendarSyncedAt is not null))
+            {
+                throw new InvalidOperationException("This connection no longer needs its first calendar refresh.");
+            }
+        }
+        else if (request.FirstCalendarSyncRevision is not null)
+        {
+            throw new InvalidOperationException("Only a calendar refresh can be a first calendar refresh.");
         }
 
         if (request.MessageId is { } messageId && (request.Kind != JobKind.SummarizeMessages
@@ -235,6 +278,14 @@ internal sealed class PostgresJobQueue(
         if (request.Kind == JobKind.DigestMessages && await ActiveDigestAsync(db, ct) is { } activeDigest)
         {
             return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeDigest, ct);
+        }
+
+        // Likewise one calendar refresh per connection, so a manual refresh and the scheduler's first one don't both run.
+        if (request.Kind == JobKind.SyncCalendar && await db.Jobs.Where(j => j.ConnectionAlias == alias && j.Kind == JobKind.SyncCalendar
+                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
+            .OrderBy(j => j.Sequence).FirstOrDefaultAsync(ct) is { } activeCalendar)
+        {
+            return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeCalendar, ct);
         }
 
         string payload;
