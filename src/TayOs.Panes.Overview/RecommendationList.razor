@@ -1,0 +1,27 @@
+<article class="panel" aria-labelledby="overview-recommendations-heading">
+    <h3 id="overview-recommendations-heading">Recommended actions</h3>
+    @if (Items.Count == 0)
+    {
+        <PaneState State="no-recommendations">No recommendations yet.</PaneState>
+    }
+    else
+    {
+        <ul class="action-list">
+            @foreach (var entry in Items)
+            {
+                <li @key="entry.Item.Id">
+                    <strong class="action-title">@entry.Item.Title</strong>
+                    @if (!string.IsNullOrWhiteSpace(entry.Item.Description))
+                    {
+                        <span class="action-description">@entry.Item.Description</span>
+                    }
+                    <span class="action-source">From @entry.Source.Title</span>
+                </li>
+            }
+        </ul>
+    }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SourcedRecommendation> Items { get; set; } = [];
+}
