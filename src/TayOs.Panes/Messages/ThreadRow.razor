@@ -1,0 +1,25 @@
+<button type="button" class="thread-row" aria-current="@(Selected ? "true" : null)" @onclick="OnSelected">
+    <span class="thread-row__heading">
+        <strong class="thread-row__subject">@MessagesText.Subject(Thread.Subject)</strong>
+        @if (Thread.NeedsYou)
+        {
+            <StatusChip Tone="StatusTone.Accent">Needs you</StatusChip>
+        }
+    </span>
+    <span class="thread-source">@MessagesText.Source(Thread, Connection)</span>
+    <span class="thread-facts">
+        @MessagesText.Facts(Thread) · <time datetime="@Thread.LatestActivity.ToString("o")">@MessagesText.Ago(Now, Thread.LatestActivity)</time>
+    </span>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public PaneMessageThread Thread { get; set; } = default!;
+
+    [Parameter] public PaneMessageConnection? Connection { get; set; }
+
+    [Parameter, EditorRequired] public DateTimeOffset Now { get; set; }
+
+    [Parameter] public bool Selected { get; set; }
+
+    [Parameter] public EventCallback OnSelected { get; set; }
+}

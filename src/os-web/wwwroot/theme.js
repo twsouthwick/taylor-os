@@ -1,14 +1,14 @@
 (() => {
     const key = "taylor-os.theme";
     const themes = new Map([
+        ["sage", "Sage"],
         ["system", "System"],
         ["paper", "Paper"],
         ["midnight", "Midnight"],
-        ["sage", "Sage"],
     ]);
 
     function applyTheme(theme) {
-        const selected = themes.has(theme) ? theme : "system";
+        const selected = themes.has(theme) ? theme : "sage";
         document.documentElement.dataset.theme = selected;
         return selected;
     }
@@ -26,7 +26,9 @@
             if (this.firstChild) return;
 
             const label = document.createElement("label");
-            label.textContent = "Theme";
+            const caption = document.createElement("span");
+            caption.className = "theme-picker-caption";
+            caption.textContent = "Theme";
             const select = document.createElement("select");
             for (const [value, name] of themes) {
                 select.add(new Option(name, value));
@@ -42,7 +44,7 @@
                     }
                 }
             });
-            label.append(select);
+            label.append(caption, select);
             this.append(label);
         }
     });

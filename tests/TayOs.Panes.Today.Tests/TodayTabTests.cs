@@ -37,6 +37,12 @@ public sealed class TodayTabTests
         Assert.Contains("Dentist", tab.Markup);
         Assert.Contains("Standup overlaps Design review", tab.Markup);
         Assert.Contains("Based on saved timed events.", tab.Markup);
+        Assert.Equal("Mon, Mar 9", tab.Find(".pane-command-bar__badge").TextContent);
+        var today = tab.Find(".agenda-day");
+        Assert.StartsWith("Today: ", today.QuerySelector("h4")!.TextContent);
+        Assert.Equal(["Overlap", "Overlap", null], today.QuerySelectorAll(".agenda-event")
+            .Select(item => item.QuerySelector(".status-chip")?.TextContent));
+        Assert.Empty(tab.FindAll("label.calendar-inclusion"));
     }
 
     [Fact]
@@ -48,10 +54,13 @@ public sealed class TodayTabTests
         await using var context = CreateContext(calendars);
         var tab = Render(context);
 
+        await ToggleSources(tab, "Sources");
+        Assert.Equal("true", tab.Find(".today-sources-toggle").GetAttribute("aria-pressed"));
         await tab.InvokeAsync(() => tab.FindAll("label.calendar-inclusion input")[1].Change(false));
 
         Assert.Equal((OwnerId, "outlook-1", "home", false), Assert.Single(calendars.Inclusions));
         Assert.Contains("Calendar inclusion updated.", tab.Markup);
+        await ToggleSources(tab, "Back to Today");
         Assert.Contains("Standup", tab.Markup);
         Assert.DoesNotContain("Dentist", tab.Markup);
     }
@@ -86,6 +95,7 @@ public sealed class TodayTabTests
         var paneContext = new PaneViewContext([], null, default, default,
             EventCallback.Factory.Create(this, () => jobsChanged++));
         var tab = Render(context, paneContext);
+        await ToggleSources(tab, "Sources");
 
         await tab.InvokeAsync(() => Button(tab, "Refresh calendars").Click());
         await tab.InvokeAsync(() => Button(tab, "Refresh Inbox").Click());
@@ -104,7 +114,9 @@ public sealed class TodayTabTests
 
         Assert.True(Button(tab, "Refresh calendars").HasAttribute("disabled"));
         Assert.True(Button(tab, "Refreshing Inbox…").HasAttribute("disabled"));
-        var active = tab.FindAll("section")[2].TextContent;
+        await ToggleSources(tab, "Back to Today");
+        Assert.Equal("2", tab.Find(".today-jobs .today-card__count").TextContent);
+        var active = tab.Find(".today-jobs").TextContent;
         Assert.Contains("SyncCalendar — Running", active);
         Assert.Contains("SyncInbox — Queued", active);
         Assert.DoesNotContain("Completed", active);
@@ -203,6 +215,9 @@ public sealed class TodayTabTests
 
     private static IRenderedComponent<TodayTab> Render(BunitContext context, PaneViewContext? paneContext = null) =>
         context.Render<TodayTab>(parameters => parameters.Add(p => p.Context, paneContext ?? new PaneViewContext([], null, default, default)));
+
+    private static Task ToggleSources(IRenderedComponent<TodayTab> tab, string text) =>
+        tab.InvokeAsync(() => Button(tab, text).Click());
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<TodayTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text);

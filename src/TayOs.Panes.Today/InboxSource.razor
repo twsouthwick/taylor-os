@@ -1,0 +1,22 @@
+<fieldset class="today-source">
+    <legend>@Mailbox.DisplayName (@Mailbox.ProviderLabel)</legend>
+    <p>@(Mailbox.LastSuccessAtUtc is { } synced ? $"Last successful Inbox refresh: {Time.Format(synced, "g")}" : "Inbox not yet synced.")</p>
+    @if (Mailbox.LastError is { } error)
+    {
+        <p>@error @(Mailbox.LastSuccessAtUtc is null ? "" : "Showing the last successful sync.")</p>
+    }
+    <button type="button" disabled="@(Busy || Active)" @onclick="OnRefresh">@(Active ? "Refreshing Inbox…" : "Refresh Inbox")</button>
+</fieldset>
+
+@code {
+    [Parameter, EditorRequired] public PaneInboxMailbox Mailbox { get; set; } = default!;
+
+    /// <summary>Whether an Inbox refresh for this mailbox is queued or running.</summary>
+    [Parameter] public bool Active { get; set; }
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
+
+    [Parameter] public EventCallback OnRefresh { get; set; }
+}

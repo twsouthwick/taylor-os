@@ -67,21 +67,25 @@ public sealed class MessagesPaneSourceTests
         var tab = ui.Render<MessagesTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
 
         Assert.Equal(["Release checklist", "Release schedule"],
-            tab.FindAll(".thread-card strong").Select(element => element.TextContent).Order(StringComparer.Ordinal));
+            tab.FindAll(".thread-row__subject").Select(element => element.TextContent).Order(StringComparer.Ordinal));
         Assert.Contains("Release room (Test chat)", tab.Find(".messages-freshness").TextContent);
         Assert.Contains("Synced 3 minutes ago", tab.Find(".messages-freshness").TextContent);
+        Rail(tab, "Digest").Click();
         Assert.Equal("Release", tab.Find(".digest-topic h4").TextContent);
         Assert.Equal(["A checklist is requested.", "The release is on track."],
             tab.FindAll(".digest-summary").Select(element => element.TextContent));
+        Rail(tab, "Action items").Click();
         var item = tab.Find(".action-item");
         Assert.Equal("Post the checklist", item.QuerySelector(".action-text")?.TextContent);
         Assert.Equal("2026-12-18", item.QuerySelector("time")?.GetAttribute("datetime"));
-        var cardId = "thread-" + chat.Key;
-        Assert.Equal("Release checklist", tab.Find($"[id='{cardId}'] strong").TextContent);
-        Assert.All(new[] { item.QuerySelector("a"), tab.Find(".digest-thread a") },
-            link => Assert.Equal("#" + Uri.EscapeDataString(cardId), link?.GetAttribute("href")));
+        tab.Find(".action-item button.action-thread").Click();
+        Assert.Equal("Release checklist", tab.Find(".pane-detail h3").TextContent);
+        Assert.Equal("true", tab.FindAll(".thread-row").Single(row => row.TextContent.Contains("Release checklist")).GetAttribute("aria-current"));
         Assert.Single(agent.Runs);
     }
+
+    private static AngleSharp.Dom.IElement Rail(IRenderedComponent<MessagesTab> tab, string text) =>
+        tab.FindAll(".pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")?.TextContent == text);
 
     [Fact]
     public async Task LookingUpGuessedKeysOnlyReturnsTheCallersThreads()
