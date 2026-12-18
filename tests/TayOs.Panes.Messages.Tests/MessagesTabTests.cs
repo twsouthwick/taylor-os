@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Messages;
+using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
@@ -48,7 +49,7 @@ public sealed class MessagesTabTests
     }
 
     [Fact]
-    public async Task ListsThreadFactsWithNeedsYouFirstThenNewest()
+    public async Task ListsThreadFactsNewestFirstAndBadgesNeedsYou()
     {
         await using var context = CreateContext(new FakeSource(new(
             [new("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddHours(-1))],
@@ -63,17 +64,17 @@ public sealed class MessagesTabTests
         Assert.Collection(tab.FindAll(".thread-card"),
             card =>
             {
+                Assert.Equal("(No subject)", card.QuerySelector("strong")?.TextContent);
+                Assert.Null(card.QuerySelector(".needs-you"));
+                Assert.Equal("1 participant · 1 message · just now", Text(card.QuerySelector(".thread-facts")!));
+            },
+            card =>
+            {
                 Assert.Equal("Budget review", card.QuerySelector("strong")?.TextContent);
                 Assert.NotNull(card.QuerySelector(".needs-you"));
                 Assert.Equal("Outlook · Work mail", card.QuerySelector(".thread-source")?.TextContent);
                 Assert.Equal("4 participants · 12 messages · 3 hours ago", Text(card.QuerySelector(".thread-facts")!));
                 Assert.Equal(Now.AddHours(-3).ToString("o"), card.QuerySelector("time")?.GetAttribute("datetime"));
-            },
-            card =>
-            {
-                Assert.Equal("(No subject)", card.QuerySelector("strong")?.TextContent);
-                Assert.Null(card.QuerySelector(".needs-you"));
-                Assert.Equal("1 participant · 1 message · just now", Text(card.QuerySelector(".thread-facts")!));
             },
             card => Assert.Equal("2 participants · 3 messages · 2 days ago", Text(card.QuerySelector(".thread-facts")!)));
         Assert.Empty(tab.FindAll("[data-state=empty]"));
@@ -121,6 +122,34 @@ public sealed class MessagesTabTests
         Assert.Equal(2, source.RequestedOwners.Count);
     }
 
+    [Fact]
+    public async Task ReloadsWhenAnInboxSyncOrClassificationJobChangesState()
+    {
+        var connection = new PaneMessageConnection("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddHours(-2));
+        var source = new FakeSource(new([connection], []));
+        await using var context = CreateContext(source);
+        var sync = Job("sync", JobKind.SyncInbox, WorkItemStatus.Running);
+        var tab = Render(context, [sync]);
+        Assert.Single(source.RequestedOwners);
+
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([sync, Job("news", JobKind.RefreshNews, WorkItemStatus.Completed)], null, default, default)));
+        Assert.Single(source.RequestedOwners);
+
+        source.Result = new([connection with { LastSyncedAtUtc = Now }],
+            [new("mail.work.new", "work", MessageSourceKind.Outlook, "Fresh", 1, 1, Now, false)]);
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([sync with { Status = WorkItemStatus.Completed }], null, default, default)));
+
+        Assert.Equal(2, source.RequestedOwners.Count);
+        Assert.Equal("Fresh", tab.Find(".thread-card strong").TextContent);
+        Assert.Contains("Synced just now", tab.Find(".messages-freshness").TextContent);
+
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([Job("classify", JobKind.ClassifyMessages, WorkItemStatus.Queued)], null, default, default)));
+        Assert.Equal(3, source.RequestedOwners.Count);
+    }
+
+    private static WorkItemProgress Job(string id, JobKind kind, WorkItemStatus status) =>
+        new(id, "Mail", id, status, 0, "", Now, [], [], kind, "work");
+
     private static BunitContext CreateContext(FakeSource source)
     {
         var context = new BunitContext();
@@ -132,8 +161,8 @@ public sealed class MessagesTabTests
         return context;
     }
 
-    private static IRenderedComponent<MessagesTab> Render(BunitContext context) =>
-        context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+    private static IRenderedComponent<MessagesTab> Render(BunitContext context, IReadOnlyList<WorkItemProgress>? jobs = null) =>
+        context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext(jobs ?? [], null, default, default)));
 
     private static string Text(AngleSharp.Dom.IElement element) =>
         string.Join(' ', element.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));

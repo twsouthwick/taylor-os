@@ -1,5 +1,6 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
+@using TayOs.Models
 @using TayOs.Services
 @inherits PaneComponent
 @implements IDisposable
@@ -82,8 +83,29 @@
     private PaneMessages? _messages;
     private bool _failed;
     private bool _loading;
+    private string? _jobsFingerprint;
+    private int _loadVersion;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        _jobsFingerprint = JobsFingerprint();
+        await LoadAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Reload the saved conversations when an Inbox sync or classification job changes state.
+        var fingerprint = JobsFingerprint();
+        if (fingerprint != _jobsFingerprint)
+        {
+            _jobsFingerprint = fingerprint;
+            await LoadAsync();
+        }
+    }
+
+    private string JobsFingerprint() => string.Join("|", Context.WorkItems
+        .Where(item => item.Kind is JobKind.SyncInbox or JobKind.ClassifyMessages)
+        .Select(item => $"{item.Id}:{item.Status}:{item.UpdatedAt.UtcTicks}"));
 
     private async Task RetryAsync()
     {
@@ -95,12 +117,18 @@
 
     private async Task LoadAsync()
     {
+        var version = ++_loadVersion;
         _loading = true;
         try
         {
             var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
-            _messages = await Source.ListRecentAsync(owner, _lifetime.Token);
-            _failed = false;
+            var messages = await Source.ListRecentAsync(owner, _lifetime.Token);
+            // A later reload supersedes this one.
+            if (version == _loadVersion)
+            {
+                _messages = messages;
+                _failed = false;
+            }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -108,17 +136,22 @@
         catch (Exception exception) when (Failures.IsTransient(exception) || Failures.IsSavedDataUnavailable(exception))
         {
             Logger.LogWarning("Could not load recent conversations.");
-            _failed = true;
+            if (version == _loadVersion)
+            {
+                _failed = true;
+            }
         }
         finally
         {
-            _loading = false;
+            if (version == _loadVersion)
+            {
+                _loading = false;
+            }
         }
     }
 
     private static IEnumerable<PaneMessageThread> Ordered(IEnumerable<PaneMessageThread> threads) => threads
-        .OrderByDescending(thread => thread.NeedsYou)
-        .ThenByDescending(thread => thread.LatestActivity)
+        .OrderByDescending(thread => thread.LatestActivity)
         .ThenBy(thread => thread.Key, StringComparer.Ordinal);
 
     private static string Describe(PaneMessageConnection connection) => $"{connection.DisplayName} ({connection.Source})";

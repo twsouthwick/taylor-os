@@ -160,10 +160,29 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         return new InboxToday(mailboxes, needsYou);
     }
 
+    /// <summary>
+    /// Lists every saved mailbox with its Inbox sync state, including one whose grant is gone, so its saved threads keep
+    /// their name and freshness. Mail and Today list only connected accounts.
+    /// </summary>
     public async Task<IReadOnlyList<InboxMailboxView>> ListMailboxesAsync(Guid ownerId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        return await ReadMailboxesAsync(db, ct);
+        var mailboxes = await db.MailboxAccounts.AsNoTracking()
+            .OrderBy(a => a.Alias)
+            .Select(a => new
+            {
+                a.Alias,
+                Provider = db.ConnectedAccounts.Where(c => c.ConnectionId == a.Alias).Select(c => c.Provider).FirstOrDefault() ?? a.Provider,
+                a.DisplayName
+            })
+            .ToListAsync(ct);
+        var states = await db.InboxSyncStates.AsNoTracking().ToDictionaryAsync(s => s.MailboxAlias, ct);
+        return mailboxes.Select(a =>
+        {
+            states.TryGetValue(a.Alias, out var state);
+            return new InboxMailboxView(a.Alias, a.Provider, a.DisplayName ?? "Connected account",
+                state?.Status ?? InboxSyncStatus.NeverSynced, state?.LastSuccessAtUtc, state?.LastAttemptAtUtc, state?.LastError);
+        }).ToList();
     }
 
     private static async Task<IReadOnlyList<InboxMailboxView>> ReadMailboxesAsync(TayOsDbContext db, CancellationToken ct)

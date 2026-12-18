@@ -171,6 +171,31 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task MessagesMailboxListKeepsAMailboxWithoutAGrantAndItsLastSync()
+    {
+        await using var test = await CreateAsync(postgres);
+        var kept = await test.ConnectAsync(test.OwnerId, "graph", "alice-outlook");
+        var orphan = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        var bobAlias = await test.ConnectAsync(test.OtherOwnerId, "graph", "bob-outlook");
+        await test.SeedAsync(test.OwnerId, orphan, Message("a", "First"));
+        var synced = (await test.ReadStateAsync(test.OwnerId, orphan)).LastSuccessAtUtc;
+        await using (var db = test.Factory.CreateDbContext())
+        {
+            await db.ConnectedAccounts.IgnoreQueryFilters().Where(a => a.ConnectionId == orphan).ExecuteDeleteAsync();
+        }
+
+        var mailboxes = await test.Inbox.ListMailboxesAsync(test.OwnerId, default);
+
+        Assert.Equal(new[] { kept, orphan }.Order(), mailboxes.Select(m => m.Alias).Order());
+        var saved = Assert.Single(mailboxes, m => m.Alias == orphan);
+        Assert.Equal(("alice-gmail@example.test", "google", InboxSyncStatus.Succeeded), (saved.DisplayName, saved.Provider, saved.Status));
+        Assert.NotNull(synced);
+        Assert.Equal(synced, saved.LastSuccessAtUtc);
+        Assert.DoesNotContain(mailboxes, m => m.Alias == bobAlias);
+        Assert.Equal(kept, Assert.Single((await test.Inbox.GetTodayAsync(test.OwnerId, default)).Mailboxes).Alias);
+    }
+
+    [PostgresFact]
     public async Task InboxWritesRequireTheOwnersCurrentGrantAndAHeldLease()
     {
         await using var test = await CreateAsync(postgres);
