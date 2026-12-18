@@ -14,13 +14,19 @@ internal static class PaneViewExtensions
 {
     public static IServiceCollection AddPaneViews(this IServiceCollection services) =>
         services
-            .AddPaneInputs()
+            .AddSharedPaneInputs()
+            .AddTodayPaneInputs()
             .AddPaneView<TodayPaneView>()
+            .AddCalendarPaneInputs()
             .AddPaneView<CalendarPaneView>()
             .AddPaneView<OverviewPaneView>()
+            .AddMailPaneInputs()
             .AddPaneView<MailPaneView>()
+            .AddNewsPaneInputs()
             .AddPaneView<NewsPaneView>()
+            .AddMessagesPaneInputs()
             .AddPaneView<MessagesPaneView>()
             .AddPaneView<TasksPaneView>()
+            .AddAccountsPaneInputs()
             .AddPaneView<AccountsPaneView>();
 }

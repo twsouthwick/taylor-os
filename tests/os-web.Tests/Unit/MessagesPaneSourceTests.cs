@@ -55,7 +55,8 @@ public sealed class MessagesPaneSourceTests
             .AddSingleton<IMessageThreadSource>(new FakeThreadSource().Add(Alice, chat, mail))
             .AddSingleton<IMessageDigestStore>(store)
             .AddSingleton(Substitute.For<IAgentOrchestratorService>())
-            .AddPaneInputs()
+            .AddSharedPaneInputs()
+            .AddMessagesPaneInputs()
             .AddTayOsCopilotJobs();
         var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Alice, Kind = JobKind.DigestMessages };
         await using var scope = ui.Services.CreateAsyncScope();
@@ -90,7 +91,7 @@ public sealed class MessagesPaneSourceTests
         var theirs = Thread("synthetic:bob", Chat, "Bob release", "Bob's notes.");
         await using var services = new ServiceCollection()
             .AddSingleton<IMessageThreadSource>(new FakeThreadSource().Add(Alice, mine).Add(Bob, theirs))
-            .AddPaneInputs()
+            .AddMessagesPaneInputs()
             .BuildServiceProvider();
         var input = services.GetRequiredService<IMessagesPaneSource>();
         var keys = new[] { mine.Key, theirs.Key };

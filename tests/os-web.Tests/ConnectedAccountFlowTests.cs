@@ -60,7 +60,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
     {
         await using var component = new BunitContext();
         component.Services.AddSingleton(store);
-        component.Services.AddPaneInputs();
+        component.Services.AddSharedPaneInputs().AddAccountsPaneInputs();
         component.Services.AddSingleton(settings);
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
