@@ -71,7 +71,9 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         {
             Assert.NotNull(tab.Find($"form[action='{connect}']"));
             Assert.Single(tab.FindAll($"form[action='{reconnect}']"));
-            Assert.Equal(3, tab.FindAll("input[name='__RequestVerificationToken']").Count);
+            // Connect, reconnect, remove and the explicit Enable cleanup scope upgrade.
+            Assert.Single(tab.FindAll("form[action*='/enable-cleanup/']"));
+            Assert.Equal(4, tab.FindAll("input[name='__RequestVerificationToken']").Count);
             Assert.Contains("revoke consent", tab.Find("[role=status]").TextContent, StringComparison.OrdinalIgnoreCase);
         });
     }
