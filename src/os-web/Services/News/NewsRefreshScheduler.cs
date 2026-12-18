@@ -22,7 +22,8 @@ internal sealed class NewsRefreshScheduler(
         services.AddOptions<NewsRefreshOptions>().BindConfiguration("NewsRefresh")
             .Validate(options => options.Interval >= TimeSpan.FromMinutes(1), "NewsRefresh interval must be at least one minute.")
             .ValidateOnStart();
-        services.AddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
+        NewsPublisherCatalog.AddNewsPublishers(services);
+        NewsRefreshJobHandler.AddServices(services);
         services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
         services.AddHostedService<NewsRefreshScheduler>();
     }

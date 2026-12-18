@@ -176,7 +176,8 @@ internal sealed class NewsCredentialStore(OwnerScopedDbContextFactory contexts, 
         var entries = db.NewsEntries.Where(row => row.SubscriptionId == subscription);
         if (origin is not null)
         {
-            entries = entries.Where(row => row.ArticleCredentialOrigin == origin || row.Url!.StartsWith(origin + "/"));
+            entries = entries.Where(row => row.ArticlePublisherId == null
+                && (row.ArticleCredentialOrigin == origin || row.Url!.StartsWith(origin + "/")));
         }
         return entries.ExecuteUpdateAsync(setters => setters
             .SetProperty(row => row.ArticleStatus, reason == null ? (ArticleAvailability?)null : ArticleAvailability.SignInRequired)

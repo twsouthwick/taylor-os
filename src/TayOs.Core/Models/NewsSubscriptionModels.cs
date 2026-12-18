@@ -14,6 +14,11 @@ public sealed record NewsCredentialInput(NewsCredentialScheme Scheme, string? Us
     public override string ToString() => nameof(NewsCredentialInput);
 }
 
+/// <summary>A publisher on the configured supported list, with the owner's sign-in state for it.</summary>
+/// <param name="AuthorizedApiUrl">Set when the publisher offers an authorized API; use article credentials instead of browser sign-in.</param>
+public sealed record NewsPublisherView(string Id, string Name, string Origin, string? AuthorizedApiUrl,
+    NewsCredentialStatus? Status, bool AllowRemoteArticleText, bool SignInPending, bool SignInAvailable);
+
 public sealed record FeedMetadata(string Title, string? SiteUrl);
 
 /// <param name="Url">The subscription URL: the requested address, or its permanent-redirect target.</param>
@@ -25,7 +30,7 @@ public sealed record NewsSubscriptionView(Guid Id, string FeedUrl, string Title,
 
 public sealed record NewsDigestEntry(Guid SubscriptionId, string Key, string Title, string FeedTitle, string? Url,
     string? Excerpt, ArticleAvailability? ArticleStatus, string? ArticleReason, string? ArticleCredentialOrigin = null,
-    bool FromPrivateFeed = false)
+    bool FromPrivateFeed = false, string? ArticlePublisherId = null)
 {
     public string StatusLabel => ArticleStatus switch
     {

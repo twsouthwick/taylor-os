@@ -30,6 +30,11 @@ internal static class WebHostingExtensions
             .WithReference(builder.AddGoogleClient("google"))
             .WithConnectedAccountOrigin();
 
+        if (isRunMode)
+        {
+            builder.AddNewsBrowser(web);
+        }
+
         foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS" })
         {
             if (Environment.GetEnvironmentVariable(name) is { } value)

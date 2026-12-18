@@ -124,6 +124,65 @@ public sealed class PublicHttpFetcherTests
     }
 
     [Fact]
+    public async Task SessionCookiesGoOnlyToMatchingPathsOnThePublisherOriginAndNeverReattach()
+    {
+        var credential = NewsRequestCredential.ForSession("https://feeds.example",
+        [
+            new("session", "synthetic-session-value", "feeds.example", "/", null, true, true),
+            new("scoped", "synthetic-scoped-value", "feeds.example", "/members", null, true, true),
+            new("parent", "synthetic-parent-value", ".example", "/", null, true, false)
+        ]);
+        var cookies = new List<(string Path, string? Cookie)>();
+        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        {
+            var url = request.RequestUri!;
+            if (url.AbsolutePath == "/robots.txt")
+            {
+                Assert.False(request.Headers.Contains("Cookie"));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }
+            cookies.Add((url.Authority + url.AbsolutePath,
+                request.Headers.TryGetValues("Cookie", out var values) ? string.Join("; ", values) : null));
+            var next = url.AbsolutePath switch
+            {
+                "/feed.xml" => "/members/story",
+                "/members/story" => "https://other.example/landing",
+                "/landing" => "https://feeds.example/final",
+                _ => null
+            };
+            return Task.FromResult(next is not null
+                ? new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = new Uri(next, UriKind.RelativeOrAbsolute) } }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<rss/>") });
+        }, serveRobots: true);
+
+        var response = await fetcher.FetchAsync(FeedUrl, default, credential: credential);
+
+        Assert.False(response.Authenticated);
+        Assert.Equal(
+        [
+            ("feeds.example/feed.xml", "session=synthetic-session-value; parent=synthetic-parent-value"),
+            ("feeds.example/members/story", "session=synthetic-session-value; scoped=synthetic-scoped-value; parent=synthetic-parent-value"),
+            ("other.example/landing", null),
+            ("feeds.example/final", null)
+        ], cookies);
+    }
+
+    [Fact]
+    public async Task ASessionCookieValueInARedirectIsNotFollowed()
+    {
+        var credential = NewsRequestCredential.ForSession("https://feeds.example",
+            [new("session", "synthetic-session-value", "feeds.example", "/", null, true, true)]);
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.Redirect)
+        {
+            Headers = { Location = new Uri("https://external.example/?sid=synthetic-session-value") }
+        });
+
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(FeedUrl, default, credential: credential));
+
+        Assert.Equal("The publisher reflected credential data in a redirect.", error.Message);
+    }
+
+    [Fact]
     public async Task NotModifiedKeepsSavedValidatorsTheServerOmits()
     {
         var modified = new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero);
