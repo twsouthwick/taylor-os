@@ -60,7 +60,7 @@
         if (!firstRender) return;
         try
         {
-            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", State.Lifetime, "./_content/TayOs.Panes.Today/today.js");
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", State.Lifetime, "./_content/TayOs.Panes/today.js");
             var id = await module.InvokeAsync<string>("getTimeZone", State.Lifetime);
             var zone = CalendarAgenda.FindZone(id) ?? TimeZoneInfo.Utc;
             State.SetZone(zone, zone.Id != id && zone.Equals(TimeZoneInfo.Utc)

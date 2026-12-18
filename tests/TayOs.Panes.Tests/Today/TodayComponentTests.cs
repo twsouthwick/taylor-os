@@ -5,7 +5,7 @@ using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Panes.Today.Tests;
+namespace TayOs.Panes.Tests.Today;
 
 [Trait("Category", "Unit")]
 public sealed class TodayComponentTests
