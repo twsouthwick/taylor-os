@@ -9,7 +9,7 @@ using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Panes.Mail.Tests;
+namespace TayOs.Panes.Tests.Mail;
 
 [Trait("Category", "Unit")]
 public sealed class MailTabTests

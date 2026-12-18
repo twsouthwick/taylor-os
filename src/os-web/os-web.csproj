@@ -33,7 +33,6 @@
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
     <ProjectReference Include="..\TayOs.Panes.Accounts\TayOs.Panes.Accounts.csproj" />
-    <ProjectReference Include="..\TayOs.Panes.Mail\TayOs.Panes.Mail.csproj" />
     <ProjectReference Include="..\TayOs.Panes.Today\TayOs.Panes.Today.csproj" />
   </ItemGroup>
 
