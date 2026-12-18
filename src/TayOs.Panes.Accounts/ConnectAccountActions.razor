@@ -1,0 +1,19 @@
+@if (Providers.Count == 0)
+{
+    <span class="connect-actions__none">No providers are configured for new connections.</span>
+}
+else
+{
+    @foreach (var provider in Providers)
+    {
+        <AccountActionForm @key="provider.ConnectAction" Action="@provider.ConnectAction" Label="@($"Connect {provider.Label}")" Kind="AccountActionKind.Primary" />
+        @if (provider.ConnectMailOnlyAction is { } connectMailOnly)
+        {
+            <AccountActionForm Action="@connectMailOnly" Label="@($"Connect {provider.Label} (mail only)")" />
+        }
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<AccountProvider> Providers { get; set; } = [];
+}

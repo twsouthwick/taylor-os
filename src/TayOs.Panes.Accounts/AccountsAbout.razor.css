@@ -1,0 +1,12 @@
+.accounts-about {
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}
+
+.accounts-about summary {
+    cursor: pointer;
+}
+
+.accounts-about p {
+    margin: 0.5rem 0 0;
+}
