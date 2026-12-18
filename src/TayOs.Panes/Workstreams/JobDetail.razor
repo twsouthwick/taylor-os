@@ -31,6 +31,10 @@
                 </ul>
             </section>
         }
+        @if (ReadJobLog is not null)
+        {
+            <JobLog @key="item.Id" Item="item" Read="ReadJobLog" />
+        }
     }
 </PaneDetail>
 
@@ -40,6 +44,8 @@
     [Parameter] public EventCallback<WorkItemProgress> OnCancel { get; set; }
 
     [Parameter] public EventCallback<WorkItemProgress> OnRetry { get; set; }
+
+    [Parameter] public Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? ReadJobLog { get; set; }
 
     private RenderFragment Meta => __builder =>
     {

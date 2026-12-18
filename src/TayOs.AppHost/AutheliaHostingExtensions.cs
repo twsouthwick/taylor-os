@@ -11,25 +11,22 @@ internal static class AutheliaHostingExtensions
 {
     private const string Https = "https";
     private const string ClientId = "taylor-os-local";
-    private const int DefaultWebHttpsPort = 7097;
     private static readonly DevelopmentUser DefaultUser = new("developer", "Taylor OS Developer", "developer@example.test");
 
-    /// <param name="wrongIssuerWeb">
-    /// A second web client for the sign-in test that expects a different issuer. Its presence marks a disposable
-    /// test run, so the generated secrets are not persisted.
-    /// </param>
-    public static IResourceBuilder<ContainerResource> AddAutheliaSignIn(
+    public static IResourceBuilder<AutheliaResource> AddAuthelia(
         this IDistributedApplicationBuilder builder,
-        IResourceBuilder<DotnetProjectResource> web,
-        IResourceBuilder<DotnetProjectResource>? wrongIssuerWeb)
+        string name = "authelia",
+        bool persistSecrets = true)
     {
-        var persist = wrongIssuerWeb is null;
-        var password = builder.AddParameter("authelia-password", new GenerateParameterDefault { MinLength = 32 },
-            secret: true, persist: persist);
-        var clientSecret = builder.AddParameter("authelia-client-secret", new GenerateParameterDefault { MinLength = 32 },
-            secret: true, persist: persist);
+        var password = builder.AddParameter($"{name}-password", new GenerateParameterDefault { MinLength = 32 },
+            secret: true, persist: persistSecrets);
+        var clientSecret = builder.AddParameter($"{name}-client-secret", new GenerateParameterDefault { MinLength = 32 },
+            secret: true, persist: persistSecrets);
         var users = builder.Configuration.GetSection("Authelia:Users").Get<DevelopmentUser[]>() ?? [DefaultUser];
-        var authelia = AddAuthelia(builder, builder.Configuration.GetValue<int?>("Authelia:Port"))
+        var authelia = builder.AddResource(new AutheliaResource(name, clientSecret))
+            .WithImage("authelia/authelia", "4.39.15")
+            .WithHttpsEndpoint(port: builder.Configuration.GetValue<int?>("Authelia:Port"), targetPort: 9091)
+            .WithEnvironment("X_AUTHELIA_CONFIG_FILTERS", "template")
             .WithContainerFiles("/config", async (_, cancellationToken) => CreateConfigurationFiles(
                 await password.Resource.GetValueAsync(cancellationToken),
                 await clientSecret.Resource.GetValueAsync(cancellationToken),
@@ -44,16 +41,30 @@ internal static class AutheliaHostingExtensions
         });
 #pragma warning restore ASPIRECERTIFICATES001
 
-        var issuer = GetLoopbackIssuer(authelia);
-        // A fixed local port keeps connected-account OAuth redirect URIs stable across runs. The disposable sign-in
-        // test run uses dynamic ports so it doesn't collide with a running local instance.
-        int? webPort = persist ? builder.Configuration.GetValue<int?>("Web:HttpsPort") ?? DefaultWebHttpsPort : null;
-        ConfigureClient(web, webPort).WithEnvironment("TAYOS_OIDC_ISSUER", issuer);
-        if (wrongIssuerWeb is not null)
-        {
-            ConfigureClient(wrongIssuerWeb, port: null).WithEnvironment("TAYOS_OIDC_ISSUER", $"{issuer}/different-tenant");
-        }
+        return authelia;
+    }
 
+    public static IResourceBuilder<DotnetProjectResource> WithReference(
+        this IResourceBuilder<DotnetProjectResource> web,
+        IResourceBuilder<AutheliaResource> authelia,
+        bool expectWrongIssuer = false)
+    {
+        var issuer = GetLoopbackIssuer(authelia);
+        return web.WithReferenceRelationship(authelia.Resource)
+            .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
+            .WithEnvironment("TAYOS_OIDC_AUTHORITY", issuer)
+            .WithEnvironment("TAYOS_OIDC_ISSUER", expectWrongIssuer ? ReferenceExpression.Create($"{issuer}/different-tenant") : issuer)
+            .WithEnvironment("TAYOS_OIDC_CLIENT_ID", ClientId)
+            .WithEnvironment("TAYOS_OIDC_CLIENT_SECRET", authelia.Resource.ClientSecret)
+            // The HTTPS probe requires host certificate trust, which may not be configured yet.
+            .WaitForStart(authelia)
+            .WithDeveloperCertificateTrust(true);
+    }
+
+    public static IResourceBuilder<AutheliaResource> WithDashboardCallbacks(
+        this IResourceBuilder<AutheliaResource> authelia, EndpointReference web, EndpointReference? wrongIssuerWeb = null)
+    {
+        var issuer = GetLoopbackIssuer(authelia);
         // These are addresses for the browser to visit, not container-to-web network dependencies.
         return authelia.WithEnvironment(async context =>
         {
@@ -64,25 +75,10 @@ internal static class AutheliaHostingExtensions
                 context.EnvironmentVariables["LOCAL_WRONG_ISSUER_CALLBACK"] = await GetCallbackAsync(wrongIssuerWeb, context.CancellationToken);
             }
         });
-
-        IResourceBuilder<DotnetProjectResource> ConfigureClient(IResourceBuilder<DotnetProjectResource> resource, int? port) =>
-            resource.WithHttpsEndpoint(port: port)
-                .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
-                .WithEnvironment("TAYOS_OIDC_AUTHORITY", issuer)
-                .WithEnvironment("TAYOS_OIDC_CLIENT_ID", ClientId)
-                .WithEnvironment("TAYOS_OIDC_CLIENT_SECRET", clientSecret)
-                // The HTTPS probe requires host certificate trust, which may not be configured yet.
-                .WaitForStart(authelia)
-                .WithDeveloperCertificateTrust(true);
     }
 
-    private static IResourceBuilder<ContainerResource> AddAuthelia(IDistributedApplicationBuilder builder, int? port = null) =>
-        builder.AddContainer("authelia", "authelia/authelia", "4.39.15")
-            .WithHttpsEndpoint(port: port, targetPort: 9091)
-            .WithEnvironment("X_AUTHELIA_CONFIG_FILTERS", "template");
-
     // An IP-based cookie domain keeps Authelia's cookies separate from the web app's localhost cookies.
-    private static ReferenceExpression GetLoopbackIssuer(IResourceBuilder<ContainerResource> authelia) =>
+    private static ReferenceExpression GetLoopbackIssuer(IResourceBuilder<AutheliaResource> authelia) =>
         ReferenceExpression.Create($"https://127.0.0.1:{authelia.GetEndpoint(Https, KnownNetworkIdentifiers.LocalhostNetwork).Property(EndpointProperty.Port)}");
 
     private static async Task<string> ResolveIssuerAsync(ReferenceExpression issuer, CancellationToken cancellationToken) =>
@@ -90,12 +86,16 @@ internal static class AutheliaHostingExtensions
             ?? throw new InvalidOperationException("The Authelia issuer could not be resolved.");
 
     // This is a browser address, not a container-to-web network dependency.
-    private static async Task<string> GetCallbackAsync(IResourceBuilder<DotnetProjectResource> web, CancellationToken cancellationToken)
+    private static async Task<string> GetCallbackAsync(EndpointReference endpoint, CancellationToken cancellationToken)
     {
-        var endpoint = web.GetEndpoint(Https, KnownNetworkIdentifiers.LocalhostNetwork);
         var address = await endpoint.GetValueAsync(cancellationToken)
-            ?? throw new InvalidOperationException($"The HTTPS endpoint for '{web.Resource.Name}' could not be resolved.");
+            ?? throw new InvalidOperationException($"The HTTPS endpoint for '{endpoint.Resource.Name}' could not be resolved.");
         return $"{address}/signin-oidc";
+    }
+
+    internal sealed class AutheliaResource(string name, IResourceBuilder<ParameterResource> clientSecret) : ContainerResource(name)
+    {
+        public IResourceBuilder<ParameterResource> ClientSecret { get; } = clientSecret;
     }
 
     private static List<ContainerFile> CreateConfigurationFiles(string? password, string? clientSecret, DevelopmentUser[] users)

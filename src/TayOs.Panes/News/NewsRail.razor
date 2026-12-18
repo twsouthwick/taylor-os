@@ -1,0 +1,37 @@
+<PaneRail Label="News navigation">
+    <PaneRailSection Title="Read">
+        <PaneRailItem Text="All stories" Count="@Digest.Count" Selected="@(View == NewsView.AllStories)"
+                      OnSelected="() => ViewChanged.InvokeAsync(NewsView.AllStories)" />
+        @foreach (var feed in Feeds)
+        {
+            var count = Digest.Count(entry => entry.SubscriptionId == feed.Id);
+            if (count > 0)
+            {
+                var view = new NewsView(NewsViewKind.Stories, feed.Id);
+                <PaneRailItem @key="feed.Id" Text="@feed.Title" Count="@count" Selected="@(View == view)"
+                              OnSelected="() => ViewChanged.InvokeAsync(view)" />
+            }
+        }
+    </PaneRailSection>
+    <PaneRailSection Title="Manage">
+        <PaneRailItem Text="Subscriptions" Count="@Feeds.Count" Selected="@(View.Kind == NewsViewKind.Subscriptions)"
+                      OnSelected="() => ViewChanged.InvokeAsync(new(NewsViewKind.Subscriptions))" />
+        @if (PublisherCount > 0)
+        {
+            <PaneRailItem Text="Publishers" Count="@PublisherCount" Selected="@(View.Kind == NewsViewKind.Publishers)"
+                          OnSelected="() => ViewChanged.InvokeAsync(new(NewsViewKind.Publishers))" />
+        }
+    </PaneRailSection>
+</PaneRail>
+
+@code {
+    [Parameter] public IReadOnlyList<NewsSubscriptionView> Feeds { get; set; } = [];
+
+    [Parameter] public IReadOnlyList<NewsDigestEntry> Digest { get; set; } = [];
+
+    [Parameter] public int PublisherCount { get; set; }
+
+    [Parameter] public NewsView View { get; set; }
+
+    [Parameter] public EventCallback<NewsView> ViewChanged { get; set; }
+}

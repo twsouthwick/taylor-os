@@ -89,6 +89,8 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         var tab = context.Render<DashboardShell>(parameters => parameters
             .Add(p => p.Tabs, panes.Compose(new PaneViewContext([], null, default, default)))
             .Add(p => p.DefaultTabId, "news"));
+        tab.WaitForAssertion(() => Assert.NotEmpty(tab.FindAll("nav[aria-label='News navigation'] .pane-rail-item")));
+        tab.FindAll("nav[aria-label='News navigation'] .pane-rail-item").Single(item => item.TextContent.Contains("Subscriptions")).Click();
         tab.WaitForAssertion(() => Assert.Contains("You don't follow any feeds yet", tab.Markup));
 
         var file = InputFileContent.CreateFromText(Opml, "reading.opml");
@@ -104,6 +106,8 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         tab.FindComponent<InputFile>().UploadFiles(file);
         tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
         tab.FindAll("button").Single(button => button.TextContent == "Confirm import").Click();
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".feed-row")));
+        tab.Find(".feed-row").Click();
         tab.WaitForAssertion(() => Assert.Contains("Last successful refresh: Never", tab.Markup));
         Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync(owner)).Group);
     }

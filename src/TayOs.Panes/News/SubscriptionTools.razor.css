@@ -1,0 +1,25 @@
+.news-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.news-secondary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.news-import {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+}
+
+.news-hint {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}

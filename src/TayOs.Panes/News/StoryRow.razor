@@ -1,0 +1,15 @@
+<button type="button" class="story-row" aria-current="@(Selected ? "true" : null)" @onclick="OnSelected">
+    <span class="story-row__meta">
+        <span class="story-row__feed">@Entry.FeedTitle</span>
+        <StatusChip Tone="@NewsLabels.ArticleTone(Entry)">@Entry.StatusLabel</StatusChip>
+    </span>
+    <strong class="story-row__title">@Entry.Title</strong>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public NewsDigestEntry Entry { get; set; } = default!;
+
+    [Parameter] public bool Selected { get; set; }
+
+    [Parameter] public EventCallback OnSelected { get; set; }
+}

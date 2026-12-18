@@ -1,0 +1,70 @@
+<PaneDetail Title="@Feed?.Title" EmptyText="Select a subscription to edit it or manage its access." ActionsLabel="Subscription actions"
+            Meta="@Meta" Actions="@(Feed is null || Editing || Removing ? null : Actions)">
+    @if (Feed is { } feed)
+    {
+        @if (feed.RefreshError is not null)
+        {
+            <p class="news-error">Last refresh failed: @feed.RefreshError</p>
+        }
+        @if (Editing)
+        {
+            @EditForm
+        }
+        else if (Removing)
+        {
+            <div class="news-confirm" role="group" aria-label="Confirm removal">
+                <span>Remove this feed from future digests?</span>
+                <button type="button" disabled="@Busy" @onclick="OnConfirmRemoval">Confirm removal</button>
+                <button type="button" disabled="@Busy" @onclick="OnCancelRemoval">Cancel removal</button>
+            </div>
+        }
+        else
+        {
+            @Access
+        }
+    }
+</PaneDetail>
+
+@code {
+    [Parameter] public NewsSubscriptionView? Feed { get; set; }
+
+    [Parameter] public bool Editing { get; set; }
+
+    [Parameter] public bool Removing { get; set; }
+
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>The edit form, shown while <see cref="Editing"/>.</summary>
+    [Parameter] public RenderFragment? EditForm { get; set; }
+
+    /// <summary>The feed's access and credentials, shown when not editing or removing.</summary>
+    [Parameter] public RenderFragment? Access { get; set; }
+
+    [Parameter] public EventCallback OnEdit { get; set; }
+
+    [Parameter] public EventCallback OnStartRemoval { get; set; }
+
+    [Parameter] public EventCallback OnConfirmRemoval { get; set; }
+
+    [Parameter] public EventCallback OnCancelRemoval { get; set; }
+
+    private RenderFragment Meta => __builder =>
+    {
+        <StatusChip Tone="@NewsLabels.FeedTone(Feed!)">@NewsLabels.FeedStatus(Feed!)</StatusChip>
+        <span>Last successful refresh: @NewsLabels.RefreshTime(Feed!)</span>
+        @if (Feed!.Group is not null)
+        {
+            <span>Group: @Feed.Group</span>
+        }
+        @if (Feed.SiteUrl is not null)
+        {
+            <a href="@Feed.SiteUrl" rel="noreferrer" target="_blank">Visit site</a>
+        }
+    };
+
+    private RenderFragment Actions => __builder =>
+    {
+        <button type="button" disabled="@Busy" @onclick="OnEdit">Edit subscription</button>
+        <button type="button" disabled="@Busy" @onclick="OnStartRemoval">Remove feed</button>
+    };
+}
