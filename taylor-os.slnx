@@ -16,7 +16,6 @@
     <Project Path="src/TayOs.Panes.Workstreams/TayOs.Panes.Workstreams.csproj" />
     <Project Path="src/TayOs.Panes.Accounts/TayOs.Panes.Accounts.csproj" />
     <Project Path="src/TayOs.Panes.Mail/TayOs.Panes.Mail.csproj" />
-    <Project Path="src/TayOs.Panes.News/TayOs.Panes.News.csproj" />
     <Project Path="src/TayOs.Panes.Messages/TayOs.Panes.Messages.csproj" />
     <Project Path="src/TayOs.Panes.Today/TayOs.Panes.Today.csproj" />
   </Folder>
@@ -28,7 +27,6 @@
     <Project Path="tests/TayOs.Panes.Workstreams.Tests/TayOs.Panes.Workstreams.Tests.csproj" />
     <Project Path="tests/TayOs.Panes.Accounts.Tests/TayOs.Panes.Accounts.Tests.csproj" />
     <Project Path="tests/TayOs.Panes.Mail.Tests/TayOs.Panes.Mail.Tests.csproj" />
-    <Project Path="tests/TayOs.Panes.News.Tests/TayOs.Panes.News.Tests.csproj" />
     <Project Path="tests/TayOs.Panes.Messages.Tests/TayOs.Panes.Messages.Tests.csproj" />
     <Project Path="tests/TayOs.Panes.Today.Tests/TayOs.Panes.Today.Tests.csproj" />
     <Project Path="tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj" />

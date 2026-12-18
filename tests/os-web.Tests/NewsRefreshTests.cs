@@ -428,7 +428,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.Contains("Refresh running", news.Markup);
 
             var tasks = context.Render<TasksTab>(parameters => parameters.Add(p => p.Context, activePane));
-            tasks.FindAll("button").Single(button => button.TextContent == "Cancel").Click();
+            tasks.FindAll(".job-row").Single(row => row.QuerySelector(".status-chip")!.TextContent == "Running").Click();
+            tasks.FindAll(".pane-detail__actions button").Single(button => button.TextContent == "Cancel").Click();
             await WaitAsync(orchestrator, owner, active.Id, item => item.Status == WorkItemStatus.Cancelled);
             var saved = Assert.Single(await subscriptions.ReadDigestAsync(owner, default));
             Assert.Equal("Saved headline", saved.Title);

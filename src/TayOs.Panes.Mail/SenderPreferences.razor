@@ -1,0 +1,21 @@
+@* Senders Taylor OS keeps or has learned to keep in one mailbox, each of which can be forgotten. *@
+<div class="sender-preferences">
+    <strong>Kept and learned senders</strong>
+    <ul>
+        @foreach (var preference in Preferences)
+        {
+            <li @key="preference.Sender">
+                <span>@preference.Sender</span>
+                <span class="preference-state">@MailCleanupState.PreferenceLabel(preference)</span>
+                <button @onclick="() => State.ForgetSenderAsync(Mailbox, preference)">Forget</button>
+            </li>
+        }
+    </ul>
+    <button class="reset-preferences" @onclick="() => State.ResetPreferencesAsync(Mailbox)">Reset all for this mailbox</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PaneInboxMailbox Mailbox { get; set; } = default!;
+    [Parameter] public IReadOnlyList<PaneSenderPreference> Preferences { get; set; } = [];
+    [Parameter, EditorRequired] public MailCleanupState State { get; set; } = default!;
+}

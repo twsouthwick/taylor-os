@@ -1,0 +1,16 @@
+<button type="button" class="job-row" aria-current="@(Selected ? "true" : null)" @onclick="OnSelected">
+    <span class="job-row__heading">
+        <strong class="job-row__title">@Item.Title</strong>
+        <StatusChip Tone="@StatusTones.For(Item.Status)">@Item.StatusLabel</StatusChip>
+    </span>
+    <span class="job-row__facts">@Item.Source · @Item.PercentComplete% complete</span>
+    <span class="job-row__progress" aria-hidden="true"><span style="width: @(Math.Clamp(Item.PercentComplete, 0, 100))%"></span></span>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public WorkItemProgress Item { get; set; } = default!;
+
+    [Parameter] public bool Selected { get; set; }
+
+    [Parameter] public EventCallback OnSelected { get; set; }
+}
