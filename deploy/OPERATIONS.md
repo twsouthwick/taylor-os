@@ -1,0 +1,245 @@
+# Operating a hosted Taylor OS
+
+This guide is for the person who runs a shared Taylor OS server. It covers which providers to
+enable, the secrets they need and how to rotate them, onboarding people, retention, backup and
+recovery, upgrades, monitoring and network access. Set-up of the Docker Compose stack itself is in
+the [README](../README.md#set-up). Provider details link to the
+[database and provider guide](../src/os-web/Data/README.md).
+
+Taylor OS is configured only through environment variables (in this stack, `.env` and
+[`compose.yaml`](compose.yaml)). App settings files, user secrets and the dashboard never hold
+provider credentials. Never copy credentials, token caches or databases from the Taylor OS Copilot
+CLI extension: hosted connections are separate grants that each person makes in **Accounts**.
+
+## Provider matrix
+
+Only PostgreSQL, the Data Protection certificate and sign-in are required. Every other provider is
+off until all of its settings are present and valid. A partial or invalid provider logs the names
+of the settings to fix (never their values) and disables only that provider. Blank values count as
+unset.
+
+| Provider | Settings | Enables | Without it |
+|---|---|---|---|
+| PostgreSQL with pgvector (required) | `ConnectionStrings__taylordb` | All saved data, jobs and the Data Protection key ring | The app doesn't start. |
+| Data Protection certificate (required outside Development) | `DataProtection__CertificatePath`, `DataProtection__CertificatePassword` | Encrypts the key ring that protects tokens, cursors, snippets, job results and cache entries | The app doesn't start. |
+| Sign-in (OIDC) | `TAYOS_OIDC_AUTHORITY`, `TAYOS_OIDC_ISSUER`, `TAYOS_OIDC_CLIENT_ID`, `TAYOS_OIDC_CLIENT_SECRET` | Signing in; every data surface is per signed-in owner | The app starts with sign-in and data surfaces disabled. |
+| Redis cache | `ConnectionStrings__cache` | A shared second-level cache for content Taylor OS can fetch again | In-memory cache only. See [Cache (Redis)](../README.md#cache-redis). |
+| Outlook (Microsoft Graph) | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID` or `GRAPH_AUTHORITY`, `GRAPH_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Outlook in **Accounts**: read-only Inbox and calendar sync, Calendar import and clear, and opt-in cleanup | Outlook can't be connected; existing connections can still be removed. |
+| Gmail and Google Calendar | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Gmail: read-only Inbox and calendar sync and opt-in cleanup | Gmail can't be connected. |
+| Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
+| Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [embedding configuration](../DEVELOPER.md#run-locally). |
+| Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
+
+News publisher sign-in needs the local Aspire AppHost and isn't available in this stack.
+
+The Compose file passes the optional Outlook, Gmail, Copilot and embedding settings through from
+`.env`, so enabling one is a matter of adding its values to `.env` and running
+`docker compose up -d taylor-os`. `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` defaults to
+`https://${TAYLOR_HOST}`. Check `docker compose logs taylor-os` afterwards for any
+"connections are disabled" or "Embeddings disabled" warning.
+
+When running with the Aspire AppHost instead, set the matching AppHost parameters (for example
+`Parameters:graph-client-secret` or `Parameters:copilot-github-token`) or environment variables;
+the AppHost forwards secrets as secret parameters. See
+[Connected Outlook and Gmail accounts](../src/os-web/Data/README.md#connected-outlook-and-gmail-accounts)
+and [Copilot job handlers](../src/os-web/Data/README.md#copilot-job-handlers).
+
+## OAuth redirect URLs and consent
+
+| Registration | Redirect URI | Scopes and consent |
+|---|---|---|
+| Sign-in provider (confidential client, authorization code with PKCE) | `https://<taylor host>/signin-oidc` | `openid`, `email`, `profile`. Use a tenant-specific issuer. |
+| Microsoft Entra **Web** application | `https://<taylor host>/auth/accounts/graph/callback` | Delegated `Mail.Read`, `Calendars.Read`, `Calendars.ReadWrite`, plus `openid`, `profile`, `email`, `offline_access`. `Mail.ReadWrite` is requested only when an owner chooses **Enable cleanup**. Your tenant may require admin consent. |
+| Google **Web application** OAuth client | `https://<taylor host>/auth/accounts/google/callback` | `gmail.readonly` (restricted) and `calendar.readonly` (sensitive), plus `openid`, `profile`, `email`. `gmail.modify` (restricted) is requested only for **Enable cleanup**. Enable the Gmail and Google Calendar APIs. Public production use needs Google's restricted- and sensitive-scope verification. |
+
+The callback origin must match `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` exactly, including any
+non-default port. Exclude callback query strings from proxy and access logs. The
+[provider guide](../src/os-web/Data/README.md#connected-outlook-and-gmail-accounts) explains
+partial consent, mail-only connections and what each reconnect changes.
+
+## Secrets and rotation
+
+Keep `.env` and `secrets/` private and out of source control. Each credential is used only by the
+process that needs it, and none is written to job payloads, logs, the dashboard or the cache.
+
+| Secret | Where it lives | How to rotate | Effect of rotating |
+|---|---|---|---|
+| Sign-in client secret | `TAYOS_OIDC_CLIENT_SECRET` in `.env`, its hash in `secrets/oidc_client_secret_digest` | Delete both, run `./init-secrets.sh`, then `docker compose up -d --force-recreate authelia taylor-os` | Restarting Taylor OS signs everyone out. |
+| PostgreSQL password | `POSTGRES_PASSWORD` in `.env` | `docker compose exec postgres psql -U taylor -d taylordb -c "ALTER USER taylor PASSWORD '<new>'"`, update `.env`, then `docker compose up -d taylor-os` | Signs everyone out. Changing `.env` alone doesn't change an existing database's password. |
+| Redis password | `REDIS_PASSWORD` in `.env`, its hash in `secrets/redis-users.acl` | Delete the `.env` line, run `./init-secrets.sh` (it rewrites the ACL), then `docker compose up -d --force-recreate redis taylor-os` | Empties the cache, which refills from the source. |
+| Outlook and Gmail client secrets | `GRAPH_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET` in `.env` | Add a new secret in Entra or Google Cloud, update `.env`, `docker compose up -d taylor-os`, then delete the old secret | Existing connections keep working; their saved grants belong to the same client ID. Changing the client ID itself means each owner removes and reconnects their accounts. |
+| Copilot token | `COPILOT_GITHUB_TOKEN` in `.env` | Create a new token for an account with Copilot access, update `.env`, `docker compose up -d taylor-os`, then revoke the old token | Running Copilot jobs may fail and can be retried. An expired or revoked token fails jobs with `copilot_entitlement`. |
+| Embeddings key | `EMBEDDINGS_KEY` in `.env` | Update `.env` and `docker compose up -d taylor-os` | None, unless the model or dimensions change, which regenerates vectors on the next sync. |
+| Data Protection keys | Wrapped in PostgreSQL | Automatic: ASP.NET Core creates new keys every 90 days and keeps old ones for reading | None. |
+| Data Protection certificate | `secrets/dataprotection.pfx` and `DATA_PROTECTION_CERTIFICATE_PASSWORD` | Not supported in place. Keep the certificate (generated for ten years) and back it up | Replacing it makes the key ring unreadable: everyone is signed out, every owner reconnects accounts, and protected payloads such as job results are lost. Supporting a second, older certificate for unwrapping is a follow-up. |
+| Authelia session, storage and OIDC signing secrets | `secrets/` | Follow Authelia's guidance; the storage encryption key needs `authelia storage encryption change-key` | Depends on the secret; see Authelia's documentation. |
+
+Revoke a leaked provider credential at the provider first, then rotate it here.
+
+## Onboarding and offboarding
+
+1. **Add a person** in the sign-in provider. In this stack, add them to
+   `authelia/users_database.yml` and run `docker compose restart authelia`. With another provider,
+   add them to the tenant the issuer represents.
+2. On first sign-in, Taylor OS creates an empty owner for their issuer and subject. Email is only
+   display text, so two people with the same email stay separate, and a changed email keeps the
+   same data. Changing the issuer (for example `AUTH_HOST`) gives everyone a new, empty owner.
+3. Each person connects their own mailboxes in **Accounts** and chooses **Enable cleanup** per
+   account if they want cleanup. If Entra requires admin consent, an administrator approves the app
+   once for the tenant. For a Google app in Testing, add each person as a test user.
+4. **Remove a person** by disabling them in the sign-in provider and restarting Taylor OS, which
+   revokes every session. This keeps their data. To delete mailbox data, they (or you, while they
+   can still sign in) remove each connection in **Accounts** first, which deletes its tokens, Inbox
+   copy, suggestions, embeddings, plans and jobs without changing the mailbox. Account removal
+   doesn't revoke the grant at the provider; revoke it in the provider's consent settings. Deleting
+   a whole owner and the rest of their data (News, digests, job history) has no supported
+   procedure yet.
+
+## Data retention
+
+Retention runs at startup and hourly. Summary of the
+[retention rules](../src/os-web/Data/README.md#retention-and-deletion):
+
+- Prepared mailbox approvals expire after five minutes and cleanup previews after ten. Cleanup
+  plans are deleted 30 days after they were prepared.
+- Finished jobs keep their results for 30 days. Queued and running work is never deleted.
+- The Inbox copy follows the mailbox: removed messages and their embeddings are deleted on the
+  next successful sync.
+- Removing a connection deletes everything saved for it.
+- Redis entries always expire (at most an hour for agendas and job logs, 15 minutes for mail
+  bodies and six hours for public pages). Nothing in Redis needs backing up.
+
+Backups follow your own retention. Deleting data from the live database doesn't remove it from
+earlier backups.
+
+## Backup and recovery
+
+Back up `.env`, `secrets/`, `authelia/` and the database together; see [Back up](../README.md#back-up).
+Encrypt the backups. The database dump contains encrypted tokens and payloads that the
+certificate in `secrets/` can unwrap.
+
+To restore onto a new or rebuilt server:
+
+1. Restore `deploy/.env`, `deploy/secrets/` and `deploy/authelia/` from the same backup.
+2. Start only PostgreSQL: `docker compose up -d postgres`.
+3. Replace the database with the dump:
+
+   ```bash
+   docker compose exec -T postgres dropdb -U taylor --if-exists taylordb
+   docker compose exec -T postgres createdb -U taylor taylordb
+   docker compose exec -T postgres psql -U taylor -d taylordb < taylordb.sql
+   ```
+
+4. Start everything: `docker compose up -d`. Taylor OS applies any newer migrations at startup.
+
+If the Data Protection certificate is lost, a restored database can still be used, but everyone is
+signed out, every owner must reconnect their accounts, and protected payloads are unreadable; the
+dashboard shows those items as unavailable rather than failing. A failed or partial sync never
+replaces the last good Inbox copy, so a transient outage needs no recovery.
+
+## Upgrades and reviewed EF migrations
+
+Taylor OS applies EF Core migrations from `src/TayOs.Data/Persistence/Migrations` when it starts,
+under a PostgreSQL advisory lock, and refuses to serve until they succeed. There are no automatic
+down-migrations.
+
+For every change that adds a migration:
+
+- Generate it with `dotnet ef migrations add` against `src/TayOs.Data` and commit the migration,
+  designer and model snapshot together.
+- Review the SQL as well as the C#. From the repository root:
+
+  ```powershell
+  dotnet tool restore
+  $env:TAYOS_DESIGN_CONNECTION_STRING = 'Host=127.0.0.1;Database=taylordb'
+  dotnet ef migrations script <previous-migration> <new-migration> --project src/TayOs.Data --startup-project src/TayOs.Data
+  ```
+
+  Look for dropped or rewritten columns, table rewrites and long locks on large tables, and data
+  moves that need the key ring. Protected payloads can only be backfilled by the app at startup,
+  not in SQL (see [Data Protection keys](../src/os-web/Data/README.md#data-protection-keys)).
+- CI fails if the model and snapshot disagree (`dotnet ef migrations has-pending-model-changes`)
+  and runs the PostgreSQL migration tests (fresh database, legacy upgrade, restart) against
+  pgvector. See [the test README](../tests/os-web.Tests/README.md#running-the-full-suite).
+- When two branches add migrations, the one that merges second regenerates its migration so it
+  sorts last.
+
+To upgrade a server: take an encrypted backup, pin the new `TAYLOR_OS_IMAGE` tag in `.env`, run
+`docker compose pull taylor-os && docker compose up -d taylor-os`, and watch the logs until startup
+finishes. Run one replica during an upgrade. To roll back, restore the backup and the previous
+image tag; older images can't read a newer schema.
+
+## Monitoring
+
+Taylor OS writes structured application logs to standard output (`docker compose logs taylor-os`).
+There is no health endpoint or telemetry exporter yet. Logs and job records are designed to be safe
+to collect:
+
+- Logs, job messages and Workstreams never contain tokens, client secrets, authorization headers,
+  cookies, prompts or message text (subjects, previews and bodies). Provider failures are logged by
+  category and status code, and configuration problems by setting name.
+- ASP.NET Core's request diagnostics are limited to warnings because their raw query strings would
+  include OAuth codes. Keep it that way, and keep callback query strings out of proxy logs.
+- Workstreams shows each owner their own jobs, attempts and a short, application-authored log; use it
+  to see failed, retried and Reconnect jobs.
+
+Useful signals:
+
+| Watch for | Meaning |
+|---|---|
+| The app exits at startup naming `DataProtection:CertificatePath` or a migration | Configuration or upgrade problem; nothing has been served. |
+| "Sign-in is unavailable" or OIDC validation failures | Sign-in settings or the issuer changed. |
+| "Outlook connections are disabled", "Gmail connections are disabled", "Embeddings disabled" | A partial or invalid optional provider. |
+| Jobs failing with `copilot_entitlement` or "Copilot isn't configured" | Rotate or set `COPILOT_GITHUB_TOKEN`. |
+| Many jobs ending in Reconnect | Grants revoked or expired at the provider, or a changed client registration. |
+| Redis warnings followed by "skipping Redis" | The cache is unavailable; Taylor OS keeps working from the source. |
+
+Don't raise log levels for `Microsoft.AspNetCore.Hosting.Diagnostics` or HTTP client logging in
+production; both can record URLs with codes or tokens.
+
+## Network access
+
+Inbound, only the reverse proxy is reachable. In this stack Caddy publishes ports 80 and 443; the
+app (port 8080), Authelia, PostgreSQL and Redis are on the internal Compose network with no
+published ports. `ASPNETCORE_FORWARDEDHEADERS_ENABLED` trusts forwarded headers from any source,
+which is safe only while the app port stays unpublished. Redis allows only the `tayos` ACL user.
+
+Outbound, allow only what the enabled providers need:
+
+| Provider | Destinations |
+|---|---|
+| Sign-in | The OIDC authority (in this stack, Authelia through Caddy's internal alias) |
+| Outlook | `login.microsoftonline.com`, `graph.microsoft.com` |
+| Gmail and Google Calendar | `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com`, `gmail.googleapis.com`, `www.googleapis.com` |
+| Copilot | GitHub and the GitHub Copilot service, as required for the token's account |
+| Embeddings | The host in `EMBEDDINGS_ENDPOINT` |
+| News | Any public HTTP(S) site the owners subscribe to, plus configured private feed addresses |
+
+News deliberately reaches arbitrary public sites; it refuses private and loopback addresses unless
+an exact feed is allowed per owner. If you can't allow general web egress, leave News unused.
+PostgreSQL and Redis need no outbound access.
+
+## Rollout gates
+
+Before enabling a provider for more people:
+
+1. The automated checks pass on the deployed revision: `dotnet test taylor-os.slnx` with the
+   PostgreSQL and Aspire integration tests. They cover two-owner isolation with synthetic data:
+   - [`TwoUserSmokeTests`](../tests/os-web.Tests/TwoUserSmokeTests.cs): two owners with colliding
+     message ids run Copilot classification (a scripted fake agent with typed, validated output),
+     a cleanup preview and a confirmed apply through the real job worker. Only the confirming
+     owner's previewed messages move, with that owner's grant; a guessed job id, another owner's
+     confirmation or a changed digest moves nothing; and a repeated confirmation never moves twice.
+   - [`AutheliaSignInTests`](../tests/os-web.Tests/AutheliaSignInTests.cs): real OIDC sign-in,
+     same-email owners, wrong issuer and audience, and guessed Blazor circuit ids.
+   - [`OwnerSignInTests`](../tests/os-web.Tests/OwnerSignInTests.cs), `ConnectedAccountFlowTests`
+     and `CleanupPlanStoreTests`: guessed mailbox operation and job ids, reconnect, preview expiry
+     and revalidation at apply.
+2. An operator verifies the parts that need real accounts, on a test tenant and mailbox:
+   - Sign in as two test users and confirm each sees only their own Accounts, Mail and Workstreams.
+   - Connect a test Outlook and Gmail account through real consent, refresh, and close the browser
+     while a sync runs; it should finish and show on the next visit.
+   - Prepare a cleanup preview, confirm it, and check that only the previewed messages moved to
+     Archive, Deleted Items or Trash.
+   - Run the [Copilot runbook](../src/os-web/Data/COPILOT-RUNBOOK.md) with a real token on the
+     hosted image's platform (linux-x64 for the published container).

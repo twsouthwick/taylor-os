@@ -79,6 +79,11 @@ runtime use the shared PostgreSQL fixture:
   connect, reconnect and removal flow over loopback HTTP against Aspire PostgreSQL.
 - **A job end to end:** [`NewsRefreshTests`](NewsRefreshTests.cs) queues News refresh jobs and runs
   them through `JobWorker` with a migrated Aspire PostgreSQL database.
+- **Two-user rollout smoke path:** [`TwoUserSmokeTests`](TwoUserSmokeTests.cs) gives two owners
+  synthetic Gmail connections with colliding message ids, then runs Copilot classification (a
+  scripted `FakeAIAgent`), a cleanup preview and a confirmed apply through `JobWorker`, with a
+  recording cleanup writer in place of the provider. It checks owner isolation, typed output and
+  the preview/apply safeguards. See the [rollout gates](../../deploy/OPERATIONS.md#rollout-gates).
 - **Shared cache:** [`SharedCacheRedisTests`](SharedCacheRedisTests.cs) checks the AppHost's Redis
   wiring against the real container.
 

@@ -36,7 +36,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
-| `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`. |
+| `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`, plus the operator guide `OPERATIONS.md`. |
 | `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
 | `.github/workflows` | CI for .NET, the extension and the container image. |
 
@@ -217,7 +217,10 @@ visibility in the package settings on GitHub.
 
 ### Self-hosting stack
 
-`deploy/compose.yaml` runs Caddy, Authelia 4.39, PostgreSQL 18, Redis 8 and the app. Notes for changing it:
+`deploy/compose.yaml` runs Caddy, Authelia 4.39, PostgreSQL 18, Redis 8 and the app. Operators'
+guidance for a shared server (provider matrix, secret rotation, onboarding, retention, recovery,
+reviewed migrations, monitoring and networking) is in [deploy/OPERATIONS.md](deploy/OPERATIONS.md).
+Notes for changing it:
 
 - Caddy has a network alias for `AUTH_HOST` so the app reaches Authelia's public HTTPS URL inside the
   Docker network, with a certificate it already trusts.
@@ -232,3 +235,6 @@ visibility in the package settings on GitHub.
 - `init-secrets.sh` writes `secrets/redis-users.acl` from `REDIS_PASSWORD` on every run (only the
   password's SHA-256 hash). StackExchange.Redis needs the `__Booksleeve_MasterChanged` channel; if
   you tighten the ACL, keep HSET/HMGET/EXPIRE/UNLINK on `tayos:*` keys working.
+- Optional providers are passed through from `.env` with blank defaults; the app treats a blank
+  value as unset. When adding a provider setting, add it to `compose.yaml`, `.env.example` and the
+  provider matrix in `OPERATIONS.md` together.

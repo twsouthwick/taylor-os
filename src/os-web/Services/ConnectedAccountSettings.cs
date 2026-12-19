@@ -30,6 +30,9 @@ internal sealed class ConnectedAccountSettings
 
     public ConnectedAccountSettings(Func<string, string?> read)
     {
+        // A blank value (for example an optional Compose pass-through) means the setting isn't configured.
+        var source = read;
+        read = name => string.IsNullOrWhiteSpace(source(name)) ? null : source(name);
         List<ConnectedAccountRegistration> enabled = [];
         List<string> diagnostics = [];
         var origin = GetOrigin(read(OriginKey));

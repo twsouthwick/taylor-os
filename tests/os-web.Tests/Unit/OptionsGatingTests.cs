@@ -35,6 +35,10 @@ public sealed class OptionsGatingTests
     public void InvalidSettingsDisableOnlyThatProviderWithoutLoggingValues()
     {
         Assert.Empty(new ConnectedAccountSettings(_ => null).Diagnostics);
+        // Blank values, as an optional Compose pass-through sets them, leave both providers unconfigured without warnings.
+        var blank = new ConnectedAccountSettings(_ => "");
+        Assert.Empty(blank.Enabled);
+        Assert.Empty(blank.Diagnostics);
         var env = new Dictionary<string, string?>
         {
             ["GRAPH_CLIENT_ID"] = "invalid-secret-value",
