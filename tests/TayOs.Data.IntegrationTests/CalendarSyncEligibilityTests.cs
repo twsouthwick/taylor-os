@@ -17,7 +17,7 @@ public sealed class CalendarSyncEligibilityTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerDatabase(factory);
+        var contexts = new OwnerContexts(factory);
         var time = new FakeTimeProvider();
         var users = new AppUserStore(factory, time);
         var protection = new EphemeralDataProtectionProvider();

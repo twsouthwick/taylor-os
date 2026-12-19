@@ -29,11 +29,11 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, clock);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var contexts = new OwnerDatabase(factory);
+        var contexts = new OwnerContexts(factory);
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var protection = new EphemeralDataProtectionProvider();
         ConnectedAccountStore store(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, clock, changes);
-        var operations = new MailboxOperationService(contexts, clock);
+        MailboxOperationService operations(Guid owner) => new(contexts.For(owner), CurrentUserScope.ForTest(owner), clock);
         var firstProfile = new ProviderAccount("first-subject", "same-label@example.test");
         var secondProfile = firstProfile with { Id = "second-subject" };
         var initial = new DelegatedTokens("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddHours(1), "client");
@@ -77,7 +77,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var currentUser = new TestCurrentUser(alice);
         var jobSignals = new JobSignals();
         var jobCache = new ProtectedCache(new EphemeralDataProtectionProvider());
-        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts), currentUser, jobSignals, jobCache, changes);
+        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes);
         await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(
             new TabWorkRequest("stale-preview", "mail", "confirm", Kind: JobKind.ApplyCleanupPlan, PreviewJobId: preview.Job),
             replaySafe: true, default));
@@ -92,7 +92,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
 
         async Task<(Guid Job, string Prepared)> SeedPreviewAsync(Guid ownerId, string connectionId)
         {
-            var prepared = PreparedId(operations.PrepareReview(ownerId, connectionId, "Inbox", 1));
+            var prepared = PreparedId(await operations(ownerId).PrepareReviewAsync(connectionId, "Inbox", 1));
             await using var db = contexts.CreateDbContext(ownerId);
             var now = clock.GetUtcNow();
             var job = Guid.NewGuid();
@@ -118,9 +118,9 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
     public async Task PreviewBoundToAnEarlierConnectionRevisionCannotBeConfirmed()
     {
         await using var test = await PreviewRace.CreateAsync(postgres);
-        var operations = new MailboxOperationService(test.Contexts, test.Clock);
-        var stale = PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1));
-        var current = PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1));
+        var operations = test.Operations;
+        var stale = PreparedId(await operations.PrepareReviewAsync(test.ConnectionId, "Inbox", 1));
+        var current = PreparedId(await operations.PrepareReviewAsync(test.ConnectionId, "Inbox", 1));
 
         // Simulate reconnect cleanup missing a preview so only the revision check can reject it.
         await using (var db = test.Contexts.CreateDbContext(test.Owner))
@@ -131,9 +131,9 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
                     db.ConnectedAccounts.Select(a => (Guid?)a.Revision).Single()));
         }
 
-        Assert.Equal("stale-connection", await test.ConfirmAsync(operations, stale));
-        Assert.Equal("not-found", await test.ConfirmAsync(operations, stale));
-        Assert.Equal("confirmed", await test.ConfirmAsync(operations, current));
+        Assert.Equal("stale-connection", await test.ConfirmAsync(stale));
+        Assert.Equal("not-found", await test.ConfirmAsync(stale));
+        Assert.Equal("confirmed", await test.ConfirmAsync(current));
     }
 
     [PostgresFact]
@@ -145,8 +145,9 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var target = await test.Store.GetReconnectTargetAsync("google", test.ConnectionId, ct);
         Assert.NotNull(target);
         var paused = new PauseInsertInterceptor();
-        var racing = new MailboxOperationService(new OwnerDatabase(test.Database.CreateContextFactory(paused)), test.Clock);
-        var prepare = Task.Run(() => PreparedId(racing.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1)));
+        var racing = new MailboxOperationService(new OwnerContexts(test.Database.CreateContextFactory(paused)).For(test.Owner),
+            CurrentUserScope.ForTest(test.Owner), test.Clock);
+        var prepare = Task.Run(async () => PreparedId(await racing.PrepareReviewAsync(test.ConnectionId, "Inbox", 1)));
         Task<string>? reconnect = null;
         try
         {
@@ -172,10 +173,10 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         }
 
         Assert.Equal("reconnected", await reconnect!);
-        var operations = new MailboxOperationService(test.Contexts, test.Clock);
-        Assert.NotEqual("confirmed", await test.ConfirmAsync(operations, await prepare));
-        Assert.Equal("confirmed", await test.ConfirmAsync(operations,
-            PreparedId(operations.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1))));
+        var operations = test.Operations;
+        Assert.NotEqual("confirmed", await test.ConfirmAsync(await prepare));
+        Assert.Equal("confirmed", await test.ConfirmAsync(
+            PreparedId(await operations.PrepareReviewAsync(test.ConnectionId, "Inbox", 1))));
     }
 
     private static string PreparedId(string preview)
@@ -184,11 +185,11 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         return json.RootElement.GetProperty("operationId").GetString()!;
     }
 
-    private sealed class PreviewRace(PostgresTestDatabase database, OwnerDatabase contexts, ConnectedAccountStore store,
+    private sealed class PreviewRace(PostgresTestDatabase database, OwnerContexts contexts, ConnectedAccountStore store,
         Guid owner, string connectionId, TimeProvider clock, ProviderAccount profile, DelegatedTokens tokens) : IAsyncDisposable
     {
         public PostgresTestDatabase Database => database;
-        public OwnerDatabase Contexts => contexts;
+        public OwnerContexts Contexts => contexts;
         public ConnectedAccountStore Store => store;
         public Guid Owner => owner;
         public string ConnectionId => connectionId;
@@ -204,7 +205,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
                 var time = new FakeTimeProvider();
                 var factory = database.CreateContextFactory();
                 var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
-                var contexts = new OwnerDatabase(factory);
+                var contexts = new OwnerContexts(factory);
                 var store = new ConnectedAccountStore(contexts.For(owner), new TestCurrentUser(owner), new EphemeralDataProtectionProvider(), time,
                     new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
                 var profile = new ProviderAccount("synthetic-subject", "synthetic@example.test");
@@ -220,9 +221,11 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
             }
         }
 
-        public async Task<string> ConfirmAsync(MailboxOperationService operations, string operationId)
+        public MailboxOperationService Operations => new(contexts.For(owner), CurrentUserScope.ForTest(owner), clock);
+
+        public async Task<string> ConfirmAsync(string operationId)
         {
-            using var result = JsonDocument.Parse(await operations.ConfirmReviewAsync(owner, operationId, connectionId, dryRun: false));
+            using var result = JsonDocument.Parse(await Operations.ConfirmReviewAsync(operationId, connectionId, dryRun: false));
             return result.RootElement.GetProperty("status").GetString()!;
         }
 
@@ -234,13 +237,14 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         public TaskCompletionSource<int> Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public override InterceptionResult<System.Data.Common.DbDataReader> ReaderExecuting(
-            System.Data.Common.DbCommand command, CommandEventData eventData, InterceptionResult<System.Data.Common.DbDataReader> result)
+        public override async ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData, InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default)
         {
             if (command.CommandText.Contains("INSERT INTO prepared_mailbox_operations", StringComparison.Ordinal)
                 && Reached.TrySetResult(((NpgsqlConnection)command.Connection!).ProcessID))
             {
-                Release.Task.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
+                await Release.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
             }
 
             return result;

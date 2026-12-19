@@ -27,7 +27,7 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, new FakeTimeProvider());
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var contexts = new OwnerDatabase(factory);
+        var contexts = new OwnerContexts(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
         var protection = new EphemeralDataProtectionProvider();
         NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, time);
@@ -92,7 +92,7 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var alice = await new AppUserStore(factory, new FakeTimeProvider()).ResolveAsync("https://login.example.test", "alice", null, default);
-        var contexts = new OwnerDatabase(factory);
+        var contexts = new OwnerContexts(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
         var protection = new EphemeralDataProtectionProvider();
         NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, time);
@@ -121,7 +121,7 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var currentUser = new TestCurrentUser(alice);
         var jobSignals = new JobSignals();
         var jobCache = new ProtectedCache(new EphemeralDataProtectionProvider());
-        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts), currentUser, jobSignals, jobCache, changes);
+        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes);
         var systemJobs = new PostgresJobSystemStore(factory, options, changes, jobSignals, jobCache);
         await queue.EnqueueAsync(new TabWorkRequest("refresh", "news", "Refresh", Kind: JobKind.RefreshNews), replaySafe: true, default);
         var claimed = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));

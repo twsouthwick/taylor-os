@@ -50,13 +50,13 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
         try
         {
             await WaitAsync(orchestrator, initial.Id, item => item.Status == WorkItemStatus.Completed);
-            NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), fetcher,
-            new NewsOpmlListStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
+            NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner), TimeProvider.System), fetcher,
+            new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
             var savedAt = Assert.Single(await subscriptions(owner).ListAsync()).LastSuccessfulRefreshAtUtc;
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
             context.Services.AddSharedPaneInputs().AddNewsPaneInputs();
-            context.Services.AddSingleton(new OwnerDatabase(factory));
+            context.Services.AddSingleton(factory);
             context.Services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             context.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
             context.Services.AddSingleton(orchestrator);

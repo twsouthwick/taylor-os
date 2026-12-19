@@ -127,7 +127,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await using var test = await JobTest.CreateAsync(postgres);
         var end = new DateTimeOffset(2026, 12, 18, 16, 0, 0, TimeSpan.Zero);
         var internalUrl = "https://internal.example/feed";
-        await using (var db = new OwnerDatabase(test.Factory).CreateDbContext(test.OwnerId))
+        await using (var db = new OwnerContexts(test.Factory).CreateDbContext(test.OwnerId))
         {
             Add(db, test.OwnerId, "start", end.AddDays(-1));
             Add(db, test.OwnerId, "end", end);
@@ -140,7 +140,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
             Add(db, test.OwnerId, "internal", end, feedUrl: internalUrl);
             await db.SaveChangesAsync();
         }
-        await using (var db = new OwnerDatabase(test.Factory).CreateDbContext(test.OtherOwnerId))
+        await using (var db = new OwnerContexts(test.Factory).CreateDbContext(test.OtherOwnerId))
         {
             Add(db, test.OtherOwnerId, "another-owner", end);
             await db.SaveChangesAsync();
@@ -377,7 +377,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     public async Task CalendarConfirmationBindsBothConnectionsAndCanOnlyBeConsumedOnce()
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var scopes = new OwnerDatabase(test.Factory);
+        var scopes = new OwnerContexts(test.Factory);
         var source = new CalendarConnection("personal", Guid.NewGuid(), 0);
         var destination = new CalendarConnection("workiq", Guid.NewGuid(), 0);
         await using (var db = await scopes.CreateDbContextAsync(test.OwnerId))
@@ -452,7 +452,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await using var test = await JobTest.CreateAsync(postgres);
         var cache = new ProtectedCache(new EphemeralDataProtectionProvider());
         CopilotSessionStore sessions(Guid owner) =>
-            new(new OwnerDatabase(test.Factory).For(owner), new TestCurrentUser(owner), cache, TimeProvider.System);
+            new(new OwnerContexts(test.Factory).For(owner), new TestCurrentUser(owner), cache, TimeProvider.System);
         await test.EnqueueAsync("Classify", "personal");
         var claim = (await test.SystemJobs.ClaimAsync(default))!;
         var session = await sessions(test.OwnerId).StartAsync(claim.Id, claim.Attempts, "synthetic-agent", null, default);
@@ -485,12 +485,12 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory();
         public PostgresJobQueue Queue => QueueFor(OwnerId);
         public PostgresJobSystemStore SystemJobs => CreateSystemJobs(1);
-        public NewsGroupedDigestStore NewsDigests(Guid owner) => new(new OwnerDatabase(Factory).For(owner), _cache);
+        public NewsGroupedDigestStore NewsDigests(Guid owner) => new(new OwnerContexts(Factory).For(owner), _cache);
 
         public PostgresJobQueue QueueFor(Guid ownerId)
         {
             var user = new TestCurrentUser(ownerId);
-            return new(new UserDbContextFactory(user, new OwnerDatabase(Factory)), user, _signals, _cache, Changes);
+            return new(new UserDbContextFactory(user, Factory), user, _signals, _cache, Changes);
         }
 
         public PostgresJobSystemStore CreateSystemJobs(int capacity) => new(Factory, QueueOptions(capacity), Changes, _signals, _cache);

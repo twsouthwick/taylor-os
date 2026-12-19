@@ -54,7 +54,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         Assert.Empty(await otherJobs.GetAllAsync());
         Assert.Equal(work.Id, (await orchestrator.QueueAsync(Request("manual-while-queued"))).Id);
 
-        await using var db = new OwnerDatabase(factory).CreateDbContext(owner);
+        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
         var first = await db.Jobs.AsNoTracking().SingleAsync();
         using var payload = JsonDocument.Parse(first.Payload);
         Assert.Equal(["OpmlListIds", "SubscriptionIds"], payload.RootElement.EnumerateObject()
@@ -93,7 +93,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
             Assert.Equal(3, errorCalls);
             Assert.Null(await db.NewsSubscriptions.Where(feed => feed.Id == flaky).Select(feed => feed.RefreshError).SingleAsync());
             Assert.Equal(2, await db.NewsEntries.CountAsync());
-            await using var otherDb = new OwnerDatabase(factory).CreateDbContext(other);
+            await using var otherDb = new OwnerContexts(factory).CreateDbContext(other);
             Assert.Empty(await otherDb.NewsEntries.ToListAsync());
         }
         finally
@@ -118,7 +118,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         await using var otherScope = await services.GetRequiredService<IServiceScopeFactory>()
             .CreateUserScopeAsync(new TestCurrentUser(other).User);
         var otherJobs = otherScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        await using var db = new OwnerDatabase(factory).CreateDbContext(owner);
+        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
 
         Task Finish(string id, WorkItemStatus status) => db.Jobs.Where(job => job.Id == Guid.Parse(id))
             .ExecuteUpdateAsync(setters => setters.SetProperty(job => job.Status, status));

@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\TayOs.Testing.AppHost\AppHostCollection.cs" Link="Infrastructure\AppHostCollection.cs" />
+    <Compile Include="..\TayOs.Testing.AppHost\OwnerContexts.cs" Link="Infrastructure\OwnerContexts.cs" />
     <ProjectReference Include="..\..\src\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Testing.AppHost\TayOs.Testing.AppHost.csproj" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />

@@ -23,7 +23,7 @@ public sealed class NewsSubscriptionStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, time);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        NewsSubscriptionStore store(Guid owner) => new(new OwnerDatabase(factory).For(owner), time);
+        NewsSubscriptionStore store(Guid owner) => new(new OwnerContexts(factory).For(owner), time);
 
         var inserted = await Task.WhenAll(store(alice).InsertAsync([(Feed, null)], default),
             store(alice).InsertAsync([(Feed, null)], default));
@@ -48,7 +48,7 @@ public sealed class NewsSubscriptionStoreTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory();
         var time = new FakeTimeProvider();
         var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
-        NewsSubscriptionStore store(Guid owner) => new(new OwnerDatabase(factory).For(owner), time);
+        NewsSubscriptionStore store(Guid owner) => new(new OwnerContexts(factory).For(owner), time);
         Assert.Equal(1, await store(owner).InsertAsync([(Feed, null)], default));
 
         var opened = Assert.Single(await store(owner).ListAsync());

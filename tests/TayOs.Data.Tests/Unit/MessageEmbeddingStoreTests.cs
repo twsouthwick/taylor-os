@@ -75,7 +75,7 @@ public sealed class MessageEmbeddingStoreTests
     }
 
     private static MessageEmbeddingStore Store(UnusedDbContextFactory database) =>
-        new(new UserDbContextFactory(new DataTestCurrentUser(Guid.NewGuid()), new OwnerDatabase(database)),  new ProtectedCache(new EphemeralDataProtectionProvider()));
+        new(new UserDbContextFactory(new DataTestCurrentUser(Guid.NewGuid()), database), new ProtectedCache(new EphemeralDataProtectionProvider()));
 
     private static JobLease Lease() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
 }

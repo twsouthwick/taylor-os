@@ -61,11 +61,10 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(Substitute.For<IConnectedAccountResolver>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
-        ui.Services.AddSingleton(test.Services.GetRequiredService<OwnerDatabase>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxTriageStore>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxBriefingStore>());
-        ui.Services.AddSingleton(new CalendarStore(new OwnerDatabase(test.Factory).For(test.OwnerId), TimeProvider.System));
+        ui.Services.AddSingleton(new CalendarStore(new OwnerContexts(test.Factory).For(test.OwnerId), TimeProvider.System));
         ui.Services.AddHybridCache();
         ui.Services.AddLogging();
         ui.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(

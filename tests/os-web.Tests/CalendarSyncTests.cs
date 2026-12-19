@@ -27,7 +27,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerDatabase(factory);
+        var contexts = new OwnerContexts(factory);
         var signals = new JobSignals();
         var fake = new FakeMailProvider();
         var clock = new TestClock();
@@ -41,7 +41,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddLogging();
         services.AddSingleton(changes);
         services.AddOwnerChanges();
-        services.AddSingleton(contexts);
+        services.AddSingleton(factory);
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddTaylorOsExecutionScopes();
         services.AddScoped<IConnectedAccountStore>(sp => new ConnectedAccountStore(sp.GetRequiredService<IUserDbContextFactory>(),
@@ -78,7 +78,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         ICalendarPaneSource calendars(Guid owner) => provider.For<ICalendarPaneSource>(owner);
         var owner = await CreateOwnerAsync();
         var currentUser = new TestCurrentUser(owner);
-        var currentContexts = new UserDbContextFactory(currentUser, contexts);
+        var currentContexts = new UserDbContextFactory(currentUser, contexts.Factory);
         var orchestrator = JobsFor(owner);
         var other = await CreateOwnerAsync();
         var graphAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "outlook");
@@ -234,7 +234,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         PostgresAgentOrchestrator JobsFor(Guid id)
         {
             var user = new TestCurrentUser(id);
-            return new(new PostgresJobQueue(new UserDbContextFactory(user, contexts), user, signals, cache, changes),
+            return new(new PostgresJobQueue(new UserDbContextFactory(user, contexts.Factory), user, signals, cache, changes),
                 provider.GetServices<JobHandlerRegistration>());
         }
 

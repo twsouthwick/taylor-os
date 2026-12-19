@@ -109,14 +109,6 @@ public sealed class TayOsDbContext : DbContext
         }
     }
 
-    internal void LockUser()
-    {
-        if (UserLockQuery().ToList().Count == 0)
-        {
-            throw new OwnerMissingException();
-        }
-    }
-
     private IQueryable<Guid> UserLockQuery()
     {
         if (CurrentOwnerId is not Guid ownerId || Database.CurrentTransaction is null)
