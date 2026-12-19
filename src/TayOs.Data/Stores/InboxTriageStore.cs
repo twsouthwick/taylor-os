@@ -185,7 +185,7 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
             state.AfterThread = null;
             state.LastError = state.SweepError;
             state.SweepError = null;
-            if (state.LastError is null)
+            if (state.LastError is null && attempt.Sweep == state.SyncId)
             {
                 state.LastCompleteAtUtc = now;
                 if (state.ReportId is null || !await db.InboxMessages.AnyAsync(m => m.MailboxAlias == alias, ct))
@@ -260,6 +260,10 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
     internal static Task<Guid?> MailGrantAsync(TayOsDbContext db, string alias, CancellationToken ct) =>
         db.ConnectedAccounts.Where(a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
             .Select(a => (Guid?)a.Revision).SingleOrDefaultAsync(ct);
+
+    internal static IQueryable<InboxTriageState> CurrentReports(TayOsDbContext db) =>
+        db.InboxTriageStates.Where(s => s.ReportId != null && db.ConnectedAccounts.Any(a => a.ConnectionId == s.MailboxAlias
+            && a.Revision == s.GrantRevision && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0));
 
     internal static SavedTriage? ReadTriage(ProtectedCache cache, Guid owner, InboxMessageRecord row, Guid grant)
     {

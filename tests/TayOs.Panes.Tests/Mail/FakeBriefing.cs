@@ -10,6 +10,7 @@ internal sealed class FakeBriefing : IInboxBriefingInputs
     private static readonly DateTimeOffset Now = new(2026, 3, 9, 8, 0, 0, TimeSpan.Zero);
     public List<(Guid, string, string)> Originals { get; } = [];
     public List<(Guid, string)> Reads { get; } = [];
+    public List<(int Offset, int Count)> PageReads { get; } = [];
     public List<BriefingEdit> Edits { get; } = [];
     public InboxTriageStatus? Triage { get; set; }
 
@@ -40,6 +41,18 @@ internal sealed class FakeBriefing : IInboxBriefingInputs
     }
 
     public Task<InboxTriageStatus?> TriageStatusAsync(Guid owner, string alias, CancellationToken ct) => Task.FromResult(Triage);
+
+    public Task<InboxDigestSummary?> ReadDigestAsync(Guid owner, string alias, CancellationToken ct) =>
+        Task.FromResult<InboxDigestSummary?>(alias == "outlook-1"
+            ? new(Briefing.Automatic, Briefing.Messages.Count, Briefing.Messages.Count(m => m.Section == BriefingSection.Fyi),
+                Briefing.Messages.Count(m => m.Section == BriefingSection.Junk)) : null);
+
+    public Task<InboxBriefing?> ReadAutomaticPageAsync(Guid owner, string alias, int offset, int count, CancellationToken ct)
+    {
+        PageReads.Add((offset, count));
+        return Task.FromResult<InboxBriefing?>(alias == "outlook-1"
+            ? Briefing with { Messages = Briefing.Messages.Skip(offset).Take(count).ToArray() } : null);
+    }
 
     public Task<bool> SetTriageConsentAsync(Guid owner, string alias, Guid disclosedGrant, bool enabled, CancellationToken ct)
     {

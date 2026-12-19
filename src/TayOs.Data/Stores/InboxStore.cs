@@ -82,6 +82,13 @@ internal enum InboxDisposition { Handled, NotForMe, NeedsMe }
 internal sealed record InboxAttentionUndo(string Alias, string MessageId, int ContentVersion, Guid GrantRevision,
     InboxDisposition Disposition, DateTimeOffset ChangedAt, MailCategory? Attention, DateTimeOffset? ClassifiedAt);
 
+internal sealed class EffectiveInboxAttention
+{
+    public required InboxMessageRecord Message { get; init; }
+    public MailCategory? Category { get; init; }
+    public bool Automatic { get; init; }
+}
+
 internal sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, IReadOnlyList<InboxGroupPage> Groups, int NeedsYouTotal)
 {
     public static InboxOverview Empty { get; } = new([], [], 0);
@@ -222,16 +229,17 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
         var inGroup = InGroup(db, messages, group);
         var total = await inGroup.CountAsync(ct);
-        var storedPage = await Sort(inGroup, sort).Take(limit)
-            .Select(m => new InboxMessageView(m.MailboxAlias, m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc,
-                m.IsRead, m.HandledAtUtc,
-                group == InboxGroup.NeedsYou && (m.Attention == null || m.Attention == MailCategory.None) ? MailCategory.Read : m.Attention,
-                m.Suggestion, m.ClassificationRationale,
+        var storedPage = await WithEffectiveAttention(db, Sort(inGroup, sort).Take(limit))
+            .Select(row => new InboxMessageView(row.Message.MailboxAlias, row.Message.ProviderMessageId, row.Message.Sender,
+                row.Message.Subject, row.Message.ReceivedAtUtc, row.Message.IsRead, row.Message.HandledAtUtc, row.Category,
+                row.Automatic && row.Message.TriageStale ? null : row.Message.Suggestion,
+                row.Automatic ? null : row.Message.ClassificationRationale,
                 // Counts the synced messages in this message's thread, so the tab can offer a thread summary.
-                m.ConversationId == null ? 1 : all.Count(o => o.MailboxAlias == m.MailboxAlias && o.ConversationId == m.ConversationId),
-                keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey && p.KeepAlways) ? SenderKeep.Always
-                    : keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey) ? SenderKeep.Learned
-                    : SenderKeep.None) { ContentVersion = m.ContentVersion })
+                row.Message.ConversationId == null ? 1 : all.Count(o => o.MailboxAlias == row.Message.MailboxAlias
+                    && o.ConversationId == row.Message.ConversationId),
+                keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey && p.KeepAlways) ? SenderKeep.Always
+                    : keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey) ? SenderKeep.Learned
+                    : SenderKeep.None) { ContentVersion = row.Message.ContentVersion })
             .ToListAsync(ct);
         var page = storedPage.Select(m => m.Attention == MailCategory.NeedsMe
             ? m with { Rationale = "You marked this as needing you." }
@@ -249,28 +257,37 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     private static IQueryable<InboxMessageRecord> InGroup(TayOsDbContext db, IQueryable<InboxMessageRecord> messages, InboxGroup group)
     {
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        var automatic = AutomaticAttention(db);
-        return group switch
+        var rows = WithEffectiveAttention(db, messages);
+        return (group switch
         {
-            InboxGroup.NeedsYou => messages.Where(m => m.HandledAtUtc == null && m.Attention != MailCategory.NotForMe
-                && (m.Attention != null && m.Attention != MailCategory.None
-                    || automatic.Any(a => a.MailboxAlias == m.MailboxAlias && a.ProviderMessageId == m.ProviderMessageId))),
-            InboxGroup.SuggestedCleanup => messages.Where(m => m.HandledAtUtc == null
-                && (m.Attention == null || m.Attention == MailCategory.None)
-                && !automatic.Any(a => a.MailboxAlias == m.MailboxAlias && a.ProviderMessageId == m.ProviderMessageId)
-                && (m.Suggestion == MailSuggestion.Archive || m.Suggestion == MailSuggestion.Delete)
-                && !keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey)),
-            _ => messages.Where(m => m.HandledAtUtc != null || m.Attention == MailCategory.NotForMe
-                || ((m.Attention == null || m.Attention == MailCategory.None)
-                    && !automatic.Any(a => a.MailboxAlias == m.MailboxAlias && a.ProviderMessageId == m.ProviderMessageId)
-                    && (m.Suggestion == null || (m.Suggestion != MailSuggestion.Archive && m.Suggestion != MailSuggestion.Delete)
-                        || keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey))))
-        };
+            InboxGroup.NeedsYou => rows.Where(row => row.Message.HandledAtUtc == null && row.Category != null
+                && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe),
+            InboxGroup.SuggestedCleanup => rows.Where(row => row.Message.HandledAtUtc == null
+                && (row.Category == null || row.Category == MailCategory.None)
+                && (!row.Automatic || !row.Message.TriageStale)
+                && (row.Message.Suggestion == MailSuggestion.Archive || row.Message.Suggestion == MailSuggestion.Delete)
+                && !keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey)),
+            _ => rows.Where(row => row.Message.HandledAtUtc != null || row.Category == MailCategory.NotForMe
+                || ((row.Category == null || row.Category == MailCategory.None)
+                    && ((row.Automatic && row.Message.TriageStale)
+                        || row.Message.Suggestion == null || (row.Message.Suggestion != MailSuggestion.Archive
+                        && row.Message.Suggestion != MailSuggestion.Delete)
+                        || keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey))))
+        }).Select(row => row.Message);
     }
 
-    internal static IQueryable<InboxMessageRecord> AutomaticAttention(TayOsDbContext db) =>
-        db.InboxMessages.Where(m => m.TriageNeedsYouGrant != null && db.ConnectedAccounts.Any(a => a.ConnectionId == m.MailboxAlias
-            && a.Revision == m.TriageNeedsYouGrant && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0));
+    internal static IQueryable<EffectiveInboxAttention> WithEffectiveAttention(TayOsDbContext db, IQueryable<InboxMessageRecord> messages)
+    {
+        var current = InboxTriageStore.CurrentReports(db).Select(s => s.MailboxAlias);
+        return messages.Select(m => new { Message = m, Automatic = m.Triage != null && current.Contains(m.MailboxAlias) })
+            .Select(row => new EffectiveInboxAttention
+            {
+                Message = row.Message,
+                Automatic = row.Automatic,
+                Category = !row.Automatic || row.Message.Attention == MailCategory.NeedsMe || row.Message.Attention == MailCategory.NotForMe
+                    ? row.Message.Attention : row.Message.TriageNeedsYouGrant != null ? MailCategory.Read : MailCategory.None
+            });
+    }
 
     private static IQueryable<InboxMessageRecord> Sort(IQueryable<InboxMessageRecord> messages, InboxSort sort) => (sort switch
     {
@@ -482,13 +499,14 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
         var grant = await db.ConnectedAccounts.Where(a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
             .Select(a => (Guid?)a.Revision).SingleOrDefaultAsync(ct);
-        var message = await db.InboxMessages.SingleOrDefaultAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId
-            && m.ContentVersion == contentVersion && m.HandledAtUtc == null, ct);
-        if (grant is null || message is null || message.Attention == MailCategory.NotForMe
-            || (!InboxMessageView.NeedsAttention(message.Attention) && message.TriageNeedsYouGrant != grant))
+        var current = await WithEffectiveAttention(db, db.InboxMessages.Where(m => m.MailboxAlias == alias
+            && m.ProviderMessageId == messageId && m.ContentVersion == contentVersion && m.HandledAtUtc == null))
+            .SingleOrDefaultAsync(ct);
+        if (grant is null || current is null || !InboxMessageView.NeedsAttention(current.Category))
         {
             return null;
         }
+        var message = current.Message;
 
         // PostgreSQL timestamps have microsecond precision; undo compares the exact stored stamp.
         var now = time.GetUtcNow();
@@ -629,10 +647,10 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                 || (m.ConversationId != null && db.InboxMessages.Any(o => o.MailboxAlias == m.MailboxAlias
                     && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since)));
         }
-        return await messages
-            .Select(m => new InboxThreadMessage(m.MailboxAlias, m.ConversationId, m.ProviderMessageId, m.Sender, m.Subject,
-                m.ReceivedAtUtc, m.HandledAtUtc == null && m.Attention != null
-                    && m.Attention != MailCategory.None && m.Attention != MailCategory.NotForMe))
+        return await WithEffectiveAttention(db, messages)
+            .Select(row => new InboxThreadMessage(row.Message.MailboxAlias, row.Message.ConversationId, row.Message.ProviderMessageId,
+                row.Message.Sender, row.Message.Subject, row.Message.ReceivedAtUtc, row.Message.HandledAtUtc == null
+                    && row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe))
             .ToListAsync(ct);
     }
 
@@ -731,7 +749,6 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         if (record.Sender != message.Sender || record.Subject != message.Subject || previewChanged)
         {
             record.ContentVersion++;
-            record.TriageNeedsYouGrant = null;
             if (!preserveDisposition || record.Attention is not (MailCategory.NeedsMe or MailCategory.NotForMe))
             {
                 record.Attention = null;

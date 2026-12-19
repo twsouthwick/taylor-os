@@ -42,20 +42,27 @@
                 <p>Last complete briefing: <time datetime="@fresh.ToString("O")">@fresh.ToString("u")</time></p>
             }
         }
-        @if (_briefing is { } briefing)
+        @if (_digest is { } digest)
         {
             <p class="digest-counts">
-                @if (briefing.Automatic)
+                @if (digest.Automatic)
                 {
-                    <strong>@briefing.Messages.Count(m => m.Section == BriefingSection.NeedsYou)</strong><text> need you · </text>
+                    <strong>@digest.Total</strong><text> triaged</text>
                 }
-                <strong>@briefing.Messages.Count(m => m.Section == BriefingSection.Fyi)</strong> FYI
-                <span aria-hidden="true">·</span> <strong>@briefing.Messages.Count(m => m.Section == BriefingSection.Junk)</strong> junk</p>
-            @if (briefing.Automatic && briefing.Messages.Count > 0)
+                else
+                {
+                    <strong>@digest.Fyi</strong><text> FYI </text>
+                    <span aria-hidden="true">·</span> <strong>@digest.Junk</strong><text> junk</text>
+                }
+            </p>
+            @if (digest.Automatic && digest.Total > 0)
             {
-                <details>
-                    <summary>Read briefing</summary>
-                    @foreach (var message in briefing.Messages.OrderBy(m => m.Section))
+                <button type="button" aria-expanded="@_detailsOpen" disabled="@_busy" @onclick="ToggleDetailsAsync">
+                    @(_detailsOpen ? "Hide briefing" : "Read briefing")
+                </button>
+                @if (_detailsOpen && _page is { } page)
+                {
+                    @foreach (var message in page.Messages.OrderBy(m => m.Section))
                     {
                         <details @key="message.Id">
                             <summary>@SectionLabel(message.Section): @MailFormat.Subject(message.Subject)</summary>
@@ -83,9 +90,15 @@
                             }
                         </details>
                     }
-                </details>
+                    @if (digest.Total > PageSize)
+                    {
+                        <button type="button" disabled="@(_busy || _offset == 0)" @onclick="() => ChangePageAsync(-PageSize)">Previous page</button>
+                        <span>@(_offset + 1)–@Math.Min(_offset + PageSize, digest.Total) of @digest.Total</span>
+                        <button type="button" disabled="@(_busy || _offset + PageSize >= digest.Total)" @onclick="() => ChangePageAsync(PageSize)">Next page</button>
+                    }
+                }
             }
-            else if (_triage?.Enabled == true && !briefing.Automatic)
+            else if (_triage?.Enabled == true && !digest.Automatic)
             {
                 <p>The saved preview briefing is shown until a full conversation briefing is ready.</p>
             }
@@ -98,7 +111,7 @@
         {
             <div class="digest-actions">
                 <button type="button" @onclick="() => Navigation?.Navigate.InvokeAsync(PaneDestination.MailBriefing(alias)) ?? Task.CompletedTask">Review cleanup</button>
-                @if (_triage?.Enabled == true || _briefing?.Automatic != true)
+                @if (_triage?.Enabled == true || _digest?.Automatic != true)
                 {
                     <button type="button" disabled="@(_busy || Active)" @onclick="RefreshAsync">@(_triage?.Enabled == true
                         ? "Sync Inbox now" : Active ? "Refreshing briefing…" : "Refresh briefing")</button>
@@ -129,11 +142,15 @@
 
 @code {
     [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
+    private const int PageSize = 20;
     private IReadOnlyList<PaneInboxMailbox> _mailboxes = [];
-    private InboxBriefing? _briefing;
+    private InboxDigestSummary? _digest;
+    private InboxBriefing? _page;
     private InboxTriageStatus? _triage;
     private string? _alias;
     private string? _notice;
+    private bool _detailsOpen;
+    private int _offset;
     private bool _loading = true;
     private bool _busy;
 
@@ -148,8 +165,7 @@
         _mailboxes = await Inputs.MailboxesAsync(owner, default);
         if (!_mailboxes.Any(m => m.Alias == _alias))
         {
-            _alias = _mailboxes.FirstOrDefault()?.Alias;
-            _briefing = null;
+            SelectMailbox(_mailboxes.FirstOrDefault()?.Alias);
         }
         await LoadAsync(owner);
     });
@@ -158,18 +174,52 @@
     {
         if (args.Value is string alias && _mailboxes.Any(m => m.Alias == alias))
         {
-            _alias = alias;
-            _briefing = null;
+            SelectMailbox(alias);
             await LoadAsync(owner);
         }
     });
 
+    private void SelectMailbox(string? alias)
+    {
+        _alias = alias;
+        _digest = null;
+        _page = null;
+        _triage = null;
+        _detailsOpen = false;
+        _offset = 0;
+    }
+
     private async Task LoadAsync(Guid owner)
     {
-        _briefing = _alias is { } alias ? await Inputs.ReadAsync(owner, alias, default) : null;
+        _digest = _alias is { } alias ? await Inputs.ReadDigestAsync(owner, alias, default) : null;
         _triage = _alias is { } mailbox ? await Inputs.TriageStatusAsync(owner, mailbox, default) : null;
+        await LoadPageAsync(owner);
         _notice = _triage?.Error ?? (_triage?.Enabled != true
             && LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Reconnect } job ? job.Message : null);
+    }
+
+    private Task ToggleDetailsAsync() => RunAsync(async owner =>
+    {
+        _detailsOpen = !_detailsOpen;
+        _offset = 0;
+        await LoadPageAsync(owner);
+    });
+
+    private Task ChangePageAsync(int delta) => RunAsync(async owner =>
+    {
+        _offset = Math.Max(0, _offset + delta);
+        await LoadPageAsync(owner);
+    });
+
+    private async Task LoadPageAsync(Guid owner)
+    {
+        if (!_detailsOpen || _alias is not { } alias || _digest is not { Automatic: true, Total: > 0 } digest)
+        {
+            _page = null;
+            return;
+        }
+        _offset = Math.Min(_offset, (digest.Total - 1) / PageSize * PageSize);
+        _page = await Inputs.ReadAutomaticPageAsync(owner, alias, _offset, PageSize, default);
     }
 
     private Task SetConsentAsync(bool enabled) => RunAsync(async owner =>

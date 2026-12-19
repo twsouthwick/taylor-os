@@ -60,18 +60,20 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         }
 
         var eligible = CleanupPlanStore.Eligible(db, alias, null);
-        var rows = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias && m.HandledAtUtc == null)
-            .OrderByDescending(m => m.Attention != null && m.Attention != MailCategory.None && m.Attention != MailCategory.NotForMe)
-            .ThenByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Take(limit)
-            .Select(m => new
+        var rows = await InboxStore.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
+                .Where(m => m.MailboxAlias == alias && m.HandledAtUtc == null))
+            .OrderByDescending(row => row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe)
+            .ThenByDescending(row => row.Message.ReceivedAtUtc).ThenBy(row => row.Message.ProviderMessageId).Take(limit)
+            .Select(row => new
             {
-                m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject, m.Preview, m.Attention, m.Suggestion,
-                Eligible = eligible.Any(e => e.ProviderMessageId == m.ProviderMessageId)
+                row.Message.ProviderMessageId, row.Message.ContentVersion, row.Message.Sender, row.Message.Subject,
+                row.Message.Preview, row.Category, row.Message.Suggestion,
+                Eligible = eligible.Any(e => e.ProviderMessageId == row.Message.ProviderMessageId)
             }).ToListAsync(ct);
         await transaction.CommitAsync(ct);
         return new(grant.Value, rows.Select(m => new BriefingInput(m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject,
             InboxStore.ReadPreview(cache, owner, alias, m.ProviderMessageId, m.Preview),
-            InboxMessageView.NeedsAttention(m.Attention) ? BriefingSection.NeedsYou
+            InboxMessageView.NeedsAttention(m.Category) ? BriefingSection.NeedsYou
                 : m.Eligible && m.Suggestion == MailSuggestion.Delete ? BriefingSection.Junk : BriefingSection.Fyi,
             m.Eligible && m.Suggestion is MailSuggestion.Archive or MailSuggestion.Delete)).ToArray(), corrections);
     }
@@ -81,12 +83,43 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
         await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
-        if (await AutomaticStateAsync(db, alias, ct) is { } automatic)
+        var briefing = await AutomaticStateAsync(db, alias, ct) is { } automatic
+            ? await ReadAutomaticAsync(db, cache, automatic, ct) : await ReadManualAsync(db, alias, ct);
+        await transaction.CommitAsync(ct);
+        return briefing;
+    }
+
+    public async Task<InboxDigestSummary?> ReadDigestAsync(Guid owner, string alias, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        var messages = AutomaticMessages(db);
+        var total = await InboxTriageStore.CurrentReports(db).Where(s => s.MailboxAlias == alias)
+            .Select(s => (int?)messages.Count(m => m.MailboxAlias == s.MailboxAlias)).SingleOrDefaultAsync(ct);
+        if (total is { } triaged)
         {
-            var briefing = await ReadAutomaticAsync(db, cache, automatic, ct);
-            await transaction.CommitAsync(ct);
-            return briefing;
+            return new(true, triaged);
         }
+
+        await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        var manual = await ReadManualAsync(db, alias, ct);
+        await transaction.CommitAsync(ct);
+        return manual is null ? null : new(false, manual.Messages.Count,
+            manual.Messages.Count(m => m.Section == BriefingSection.Fyi), manual.Messages.Count(m => m.Section == BriefingSection.Junk));
+    }
+
+    public async Task<InboxBriefing?> ReadAutomaticPageAsync(Guid owner, string alias, int offset, int count, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        var page = await AutomaticStateAsync(db, alias, ct) is { } automatic
+            ? await ReadAutomaticAsync(db, cache, automatic, ct, offset, count) : null;
+        await transaction.CommitAsync(ct);
+        return page;
+    }
+
+    private async Task<InboxBriefing?> ReadManualAsync(TayOsDbContext db, string alias, CancellationToken ct)
+    {
         var job = await Latest(db, alias).AsNoTracking().FirstOrDefaultAsync(ct);
         if (job is null)
         {
@@ -103,7 +136,6 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         var current = await CurrentMessages(db, alias, result)
             .Select(m => new { m.ProviderMessageId, m.ContentVersion, m.Attention })
             .ToDictionaryAsync(m => m.ProviderMessageId, ct);
-        await transaction.CommitAsync(ct);
         return result with
         {
             Messages = result.Messages.Where(m => current.TryGetValue(m.Id, out var row) && row.ContentVersion == m.ContentVersion)
@@ -211,12 +243,8 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         }
     }
 
-    private static async Task<InboxTriageState?> AutomaticStateAsync(TayOsDbContext db, string alias, CancellationToken ct)
-    {
-        var grant = await ReadGrantAsync(db, alias, ct);
-        return await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias && s.GrantRevision == grant
-            && s.ReportId != null, ct);
-    }
+    private static Task<InboxTriageState?> AutomaticStateAsync(TayOsDbContext db, string alias, CancellationToken ct) =>
+        InboxTriageStore.CurrentReports(db).SingleOrDefaultAsync(s => s.MailboxAlias == alias, ct);
 
     internal static async Task<Dictionary<string, BriefingCorrection>> ReadManualCorrectionsAsync(TayOsDbContext db,
         ProtectedCache cache, string alias, Guid grant, CancellationToken ct)
@@ -230,13 +258,18 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         return new(StringComparer.Ordinal);
     }
 
+    private static IQueryable<InboxMessageRecord> AutomaticMessages(TayOsDbContext db) =>
+        db.InboxMessages.AsNoTracking().Where(m => m.HandledAtUtc == null && m.Triage != null);
+
     private static async Task<InboxBriefing> ReadAutomaticAsync(TayOsDbContext db, ProtectedCache cache, InboxTriageState state,
-        CancellationToken ct)
+        CancellationToken ct, int offset = 0, int? count = null)
     {
         var alias = state.MailboxAlias;
         var eligible = CleanupPlanStore.Eligible(db, alias, null);
-        var rows = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias && m.HandledAtUtc == null && m.Triage != null)
-            .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
+        IQueryable<InboxMessageRecord> messagesToRead = AutomaticMessages(db).Where(m => m.MailboxAlias == alias)
+            .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId);
+        if (count is { } limit) messagesToRead = messagesToRead.Skip(offset).Take(limit);
+        var rows = await messagesToRead
             .Select(m => new
             {
                 Message = m,

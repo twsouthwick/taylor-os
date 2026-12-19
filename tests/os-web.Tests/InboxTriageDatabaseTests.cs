@@ -81,6 +81,8 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.Equal(first.Id, resumed.Id);
         Assert.NotEqual(first.LeaseToken, resumed.LeaseToken);
         incomplete = false;
+        await test.ClassifyAsync(test.OwnerId, alias, ("b", MailCategory.Reply, MailSuggestion.Archive));
+        Assert.Contains((await test.Inbox.GetTodayAsync(test.OwnerId, default)).NeedsYou.Messages, m => m.MessageId == "b");
         await run.CompleteAsync(resumed, reader, agent);
         Assert.Equal(["m:a", "t:t", "t:t"], reads);
         Assert.Equal(2, agent.Runs.Count);
@@ -90,6 +92,14 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.True(saved.Messages.Single(m => m.Id == "a").Actions[0].Done);
         Assert.Equal(BriefingSection.Fyi, saved.Messages.Single(m => m.Id == "b").Section);
         Assert.Equal(BriefingSection.Junk, saved.Messages.Single(m => m.Id == "c").Section);
+        Assert.DoesNotContain((await test.Inbox.GetTodayAsync(test.OwnerId, default)).NeedsYou.Messages, m => m.MessageId == "b");
+        Assert.Null(await test.Inbox.DismissAsync(test.OwnerId, alias, "b", saved.Messages.Single(m => m.Id == "b").ContentVersion,
+            InboxDisposition.NotForMe, default));
+        Assert.Equal(BriefingSection.Fyi, (await run.Briefs.ReadInputsAsync(test.OwnerId, alias, 10, default))!.Messages.Single(m => m.Id == "b").Section);
+        var digest = Assert.IsType<InboxDigestSummary>(await run.Briefs.ReadDigestAsync(test.OwnerId, alias, default));
+        Assert.Equal((true, 3), (digest.Automatic, digest.Total));
+        var page = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAutomaticPageAsync(test.OwnerId, alias, 1, 1, default));
+        Assert.Equal("b", Assert.Single(page.Messages).Id);
 
         await run.SyncAsync(false);
         await run.QueueAsync();
@@ -172,7 +182,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task ASuccessfulRetryUnblocksTheRemainingBatchesWithoutAnotherSync()
+    public async Task ASuccessfulRetryContinuesTheSweepButANewerSyncMustBeCheckedBeforeItIsFresh()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
@@ -189,16 +199,25 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var retry = Assert.IsType<JobSnapshot>(await run.Queue.RetryAsync(test.OwnerId, failed.Id, default));
         var claimed = await run.ClaimAsync();
         Assert.Equal(retry.Id, claimed.Id);
-        var agent = new FakeAIAgent(Enumerable.Repeat<object>(NeedsReply, 9).ToArray());
+        var agent = new FakeAIAgent(Enumerable.Repeat<object>(NeedsReply, 10).ToArray());
         var reader = new Reader(thread => [Message(Assert.Single(thread.Targets).Id, "Review report")]);
         await run.CompleteAsync(claimed, reader, agent);
         Assert.InRange(agent.Runs.Count, 1, 8);
         Assert.Null((await run.StatusAsync()).Error);
         Assert.Equal((test.OwnerId, alias), Assert.Single(await run.Store.ListPendingAsync(default)));
 
+        await run.SyncAsync(false, InboxDatabaseTest.Message("m0", "Changed after the first batch"));
         await run.QueueAsync();
         await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
         Assert.Equal(9, agent.Runs.Count);
+        Assert.Null((await run.StatusAsync()).LastCompleteAtUtc);
+        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.Store.ListPendingAsync(default)));
+
+        await run.QueueAsync();
+        await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
+        await run.QueueAsync();
+        await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
+        Assert.Equal(10, agent.Runs.Count);
         Assert.NotNull((await run.StatusAsync()).LastCompleteAtUtc);
     }
 

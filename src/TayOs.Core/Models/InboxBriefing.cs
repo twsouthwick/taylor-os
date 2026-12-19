@@ -34,4 +34,6 @@ public sealed record InboxBriefing(Guid JobId, Guid Revision, Guid GrantRevision
 public sealed record InboxTriageStatus(Guid GrantRevision, bool Enabled, bool WaitingForSync, bool InProgress,
     DateTimeOffset? LastCompleteAtUtc, string? Error);
 
+public sealed record InboxDigestSummary(bool Automatic, int Total, int Fyi = 0, int Junk = 0);
+
 public sealed record BriefingCleanupRequest(Guid BriefingId, Guid Revision, BriefingCleanupScope Scope, bool DeleteFyi);

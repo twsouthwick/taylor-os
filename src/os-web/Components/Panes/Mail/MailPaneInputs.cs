@@ -142,6 +142,12 @@ internal static class MailPaneInputs
         public Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct) =>
             briefings.ReadAsync(owner, alias, ct);
 
+        public Task<InboxDigestSummary?> ReadDigestAsync(Guid owner, string alias, CancellationToken ct) =>
+            briefings.ReadDigestAsync(owner, alias, ct);
+
+        public Task<InboxBriefing?> ReadAutomaticPageAsync(Guid owner, string alias, int offset, int count, CancellationToken ct) =>
+            briefings.ReadAutomaticPageAsync(owner, alias, offset, count, ct);
+
         public Task<InboxTriageStatus?> TriageStatusAsync(Guid owner, string alias, CancellationToken ct) =>
             triage.StatusAsync(owner, alias, ct);
 

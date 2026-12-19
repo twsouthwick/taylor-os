@@ -26,8 +26,8 @@ When jobs are active, the **Running** pill opens Workstreams.
 
 In Today's **Inbox digest**, choose a mailbox and open **Set up automatic triage** to review what
 Copilot sees before enabling it. Taylor OS backfills the current Inbox, then checks conversations
-after Inbox syncs. Today shows each saved category, conversation summary and suggested next steps
-without a refresh. Turning triage off keeps the last saved briefing. If you haven't opted in, **Refresh
+after Inbox syncs. Today updates without a refresh; **Read briefing** opens the saved categories,
+conversation summaries and next steps. Turning triage off keeps the last saved briefing. If you haven't opted in, **Refresh
 briefing** still builds a manual briefing from synced previews.
 
 Choose **Review cleanup** to open **Mail → Briefing**. Cleanup uses Mail's saved classifications,

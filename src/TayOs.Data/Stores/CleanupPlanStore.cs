@@ -254,11 +254,11 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
     internal static IQueryable<InboxMessageRecord> Eligible(TayOsDbContext db, string alias, SemanticCleanupOptions? semantic)
     {
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        var automatic = InboxStore.AutomaticAttention(db);
-        var candidates = db.InboxMessages.Where(m => m.MailboxAlias == alias && m.ClassifiedAtUtc != null && m.HandledAtUtc == null
-            && m.Attention == MailCategory.None
-            && !automatic.Any(a => a.MailboxAlias == m.MailboxAlias && a.ProviderMessageId == m.ProviderMessageId)
-            && !keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey));
+        var candidates = InboxStore.WithEffectiveAttention(db, db.InboxMessages.Where(m =>
+                m.MailboxAlias == alias && m.ClassifiedAtUtc != null && m.HandledAtUtc == null))
+            .Where(row => row.Category == MailCategory.None && (!row.Automatic || !row.Message.TriageStale)
+                && !keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey))
+            .Select(row => row.Message);
         return semantic is null ? candidates : candidates.Where(NotNearKept(db, semantic));
     }
 
@@ -620,12 +620,13 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         var included = plan.Items.Where(i => !i.Excluded).ToList();
         var ids = included.Select(i => i.ProviderMessageId).ToList();
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        var current = await db.InboxMessages.AsNoTracking()
-            .Where(m => m.MailboxAlias == plan.MailboxAlias && ids.Contains(m.ProviderMessageId))
-            .Select(m => new
+        var current = await InboxStore.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
+                .Where(m => m.MailboxAlias == plan.MailboxAlias && ids.Contains(m.ProviderMessageId)))
+            .Select(row => new
             {
-                m.ProviderMessageId, m.ContentVersion, m.HandledAtUtc, m.Attention, m.Suggestion,
-                Kept = keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey)
+                row.Message.ProviderMessageId, row.Message.ContentVersion, row.Message.HandledAtUtc, row.Category, row.Message.Suggestion,
+                Stale = row.Automatic && row.Message.TriageStale,
+                Kept = keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey)
             })
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         var nearKept = await NearKeptAsync(db, plan, ids, ct);
@@ -637,8 +638,8 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             current.TryGetValue(item.ProviderMessageId, out var message);
             var reason = !briefingCurrent ? "The Inbox briefing changed after confirmation."
                 : message is null ? IneligibleReason(plan, item, null)
-                : IneligibleReason(plan, item, new(message.ContentVersion, message.HandledAtUtc, message.Attention, message.Suggestion, message.Kept,
-                    nearKept.Contains(item.ProviderMessageId)));
+                : IneligibleReason(plan, item, new(message.ContentVersion, message.HandledAtUtc, message.Category, message.Suggestion, message.Kept,
+                    nearKept.Contains(item.ProviderMessageId), message.Stale));
             if (reason is null)
             {
                 eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey));
@@ -691,10 +692,11 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
 
         // Recheck the message now, not only when the run started: the owner may have changed it during earlier moves.
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        var current = await db.InboxMessages.AsNoTracking()
-            .Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId)
-            .Select(m => new MessageState(m.ContentVersion, m.HandledAtUtc, m.Attention, m.Suggestion,
-                keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey), false))
+        var current = await InboxStore.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
+                .Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId))
+            .Select(row => new MessageState(row.Message.ContentVersion, row.Message.HandledAtUtc, row.Category, row.Message.Suggestion,
+                keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey), false,
+                row.Automatic && row.Message.TriageStale))
             .SingleOrDefaultAsync(ct);
         if (current is not null && (await NearKeptAsync(db, plan, [messageId], ct)).Count > 0)
         {
@@ -719,7 +721,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
     }
 
     private sealed record MessageState(int ContentVersion, DateTimeOffset? HandledAtUtc, MailCategory? Attention,
-        MailSuggestion? Suggestion, bool Kept, bool NearKept);
+        MailSuggestion? Suggestion, bool Kept, bool NearKept, bool Stale);
 
     // Messages a semantic plan must now leave alone because they're close to a kept sender's learned vectors.
     private static async Task<HashSet<string>> NearKeptAsync(TayOsDbContext db, CleanupPlan plan, List<string> ids, CancellationToken ct)
@@ -740,6 +742,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         : message.HandledAtUtc is not null ? "Marked handled after the preview."
         : message.Attention == MailCategory.NotForMe ? "Marked as not for you after the preview."
         : message.Attention != MailCategory.None ? "Now needs you."
+        : message.Stale ? "The conversation needs to be checked again."
         // Agent and briefing plans may choose an action other than the suggestion, but never another destination.
         : plan.Source is CleanupPlanSource.Agent or CleanupPlanSource.Briefing
             ? CleanupGrouping.Destination(plan.Provider, item.Action) != item.DestinationId ? "The destination isn't allowed." : KeptReason(message)

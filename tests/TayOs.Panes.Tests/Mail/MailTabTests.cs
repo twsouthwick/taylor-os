@@ -57,16 +57,31 @@ public sealed class MailTabTests
         await digest.FindAll("button").Single(b => b.TextContent == "Enable automatic triage").ClickAsync(new());
         Assert.Contains("waiting for the first full Inbox sync", digest.Markup);
 
-        inputs.Briefing = inputs.Briefing with { Automatic = true };
+        inputs.Briefing = inputs.Briefing with
+        {
+            Automatic = true,
+            Messages = [.. inputs.Briefing.Messages, .. Enumerable.Range(0, 18).Select(i =>
+                inputs.Briefing.Messages[1] with { Id = $"extra-{i}", Subject = $"Extra message {i}" })]
+        };
         inputs.Triage = inputs.Triage! with { WaitingForSync = false, LastCompleteAtUtc = Now };
         digest.Render(p => p.Add(c => c.Context, PaneContext(
             new WorkItemProgress(inputs.Briefing.JobId.ToString(), "mail", "Automatic Inbox triage", WorkItemStatus.Completed,
                 100, "Ready", Now, [], [], JobKind.TriageInbox, "outlook-1"))));
 
         Assert.Contains("Last complete briefing", digest.Markup);
+        Assert.Equal("21", digest.Find(".digest-counts strong").TextContent);
+        Assert.Empty(inputs.PageReads);
+        Assert.DoesNotContain("Sign budget.", digest.Markup);
+        await digest.FindAll("button").Single(b => b.TextContent.Trim() == "Read briefing").ClickAsync(new());
         Assert.Contains("Sign budget.", digest.Markup);
         Assert.Contains("Review budget", digest.Markup);
         Assert.Contains("No action suggested.", digest.Markup);
+        Assert.Equal((0, 20), Assert.Single(inputs.PageReads));
+        Assert.DoesNotContain("Extra message 17", digest.Markup);
+        await digest.FindAll("button").Single(b => b.TextContent == "Next page").ClickAsync(new());
+        Assert.Equal((20, 20), inputs.PageReads[^1]);
+        Assert.Contains("Extra message 17", digest.Markup);
+        Assert.DoesNotContain("Sign budget.", digest.Markup);
         Assert.Empty(orchestrator.Requests);
     }
 
