@@ -6,7 +6,9 @@ namespace TayOs.Components.Panes;
 public enum TodayItemPlacement
 {
     Main,
-    Side
+    Side,
+    Top,
+    Primary
 }
 
 /// <summary>

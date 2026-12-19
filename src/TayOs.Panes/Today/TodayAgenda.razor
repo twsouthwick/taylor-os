@@ -1,57 +1,42 @@
-<TodayCard Title="Agenda" HeadingId="today-agenda-heading" Class="today-agenda">
-    @if (Agenda is null)
+<TodayCard Title="Today’s timeline" HeadingId="today-agenda-heading">
+    @if (Warning is not null)
     {
-        <p class="today-card__empty" data-state="no-agenda">@Placeholder</p>
+        <p class="today-agenda__warning" role="status">@Warning</p>
+    }
+    @if (Loading)
+    {
+        <TodaySkeleton Label="Loading calendar timeline" />
+    }
+    else if (Agenda?.Days is not { Length: > 0 } days)
+    {
+        @if (Placeholder is not null && Placeholder != Warning)
+        {
+            <p class="today-card__empty" data-state="no-agenda">@Placeholder</p>
+        }
     }
     else
     {
-        var conflicted = Agenda.Conflicts.SelectMany(conflict => new[] { conflict.First, conflict.Second }).ToHashSet();
-        @for (var i = 0; i < Math.Min(2, Agenda.Days.Length); i++)
+        <AgendaDayView Day="days[0]" Time="Time" Now="Now" />
+        @if (days.Length > 1)
         {
-            <AgendaDayView @key="Agenda.Days[i].Date" Day="Agenda.Days[i]" Label="@(i == 0 ? "Today" : "Tomorrow")" Time="Time"
-                       Conflicted="conflicted" ShowFreeTime="Agenda.HasCoverage" />
-        }
-        @if (Agenda.Days.Length > 2)
-        {
-            <details class="today-agenda__later">
-                <summary>Next @(Agenda.Days.Length - 2) days</summary>
-                @foreach (var day in Agenda.Days.Skip(2))
+            var tomorrow = days[1].Events;
+            <p class="today-agenda__tomorrow">
+                <strong>Tomorrow</strong> · @EventCount(tomorrow.Length)@if (tomorrow.Length > 0)
                 {
-                    <AgendaDayView @key="day.Date" Day="day" Time="Time" Conflicted="conflicted" ShowFreeTime="Agenda.HasCoverage" />
+                    <span> · First: @tomorrow[0].Title</span>
                 }
-            </details>
+            </p>
         }
-        <div class="today-agenda__notes">
-            <h4>Calendar conflicts</h4>
-            @if (Agenda.Conflicts.Length == 0)
-            {
-                <p>No overlaps in saved events.</p>
-            }
-            else
-            {
-                <ul class="today-agenda__conflicts">
-                    @foreach (var conflict in Agenda.Conflicts)
-                    {
-                        <li>@conflict.First.Title overlaps @conflict.Second.Title (@Time.Format(conflict.Second.Start, "g")).</li>
-                    }
-                </ul>
-            }
-            <p class="today-agenda__free">@FreeTimeNote</p>
-        </div>
     }
 </TodayCard>
 
 @code {
-    /// <summary>The seven-day agenda, or null to show <see cref="Placeholder"/>.</summary>
     [Parameter] public CalendarAgenda? Agenda { get; set; }
-
+    [Parameter] public DateTimeOffset Now { get; set; }
     [Parameter] public string? Placeholder { get; set; }
-
+    [Parameter] public string? Warning { get; set; }
+    [Parameter] public bool Loading { get; set; }
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
 
-    private string FreeTimeNote => !Agenda!.HasCoverage
-        ? "Free time requires a current seven-day snapshot and at least one included calendar."
-        : !Agenda.Days.Any(day => day.FreeTime.Length > 0)
-            ? "No free time during working hours."
-            : "Free time: weekdays, 9:00 AM–5:00 PM. Based on saved timed events.";
+    internal static string EventCount(int count) => count == 1 ? "1 event" : $"{count} events";
 }

@@ -1,4 +1,5 @@
 @using TayOs.Models
+@using TayOs.Components.Panes
 
 @if (Tabs.Count == 0)
 {
@@ -33,7 +34,9 @@ else
         <main class="tab-panel">
             @if (CurrentTab is not null)
             {
-                @CurrentTab.Content
+                <CascadingValue Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
+                    @CurrentTab.Content
+                </CascadingValue>
             }
         </main>
     </div>
@@ -49,7 +52,8 @@ else
     [Parameter]
     public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = Array.Empty<WorkItemProgress>();
 
-    private string SelectedTabId { get; set; } = string.Empty;
+    private PaneDestination _destination = new(string.Empty);
+    private string SelectedTabId => _destination.PaneId;
 
     private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTabId);
 
@@ -61,23 +65,28 @@ else
     {
         if (string.IsNullOrWhiteSpace(SelectedTabId) && !string.IsNullOrWhiteSpace(DefaultTabId))
         {
-            SelectedTabId = DefaultTabId;
+            _destination = new(DefaultTabId);
         }
 
         if (string.IsNullOrWhiteSpace(SelectedTabId) && Tabs.Count > 0)
         {
-            SelectedTabId = Tabs[0].Id;
+            _destination = new(Tabs[0].Id);
         }
 
         if (Tabs.Count > 0 && Tabs.All(tab => tab.Id != SelectedTabId))
         {
-            SelectedTabId = Tabs[0].Id;
+            _destination = new(Tabs[0].Id);
         }
     }
 
-    private void SelectTab(string tabId)
+    private void SelectTab(string tabId) => SelectDestination(new(tabId));
+
+    private void SelectDestination(PaneDestination destination)
     {
-        SelectedTabId = tabId;
+        if (Tabs.Any(tab => tab.Id == destination.PaneId))
+        {
+            _destination = destination;
+        }
     }
 
     private string GetTabClass(string tabId) => tabId == SelectedTabId ? "tab-button active" : "tab-button";
