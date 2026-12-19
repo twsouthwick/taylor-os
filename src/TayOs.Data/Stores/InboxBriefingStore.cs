@@ -16,7 +16,7 @@ internal interface IInboxBriefingSource
     Task<BriefingSnapshot?> ReadInputsAsync(Guid owner, string alias, int limit, CancellationToken ct);
 }
 
-internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache, TimeProvider clock) : IInboxBriefingSource
+internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache cache, TimeProvider clock) : IInboxBriefingSource
 {
     public async Task<IReadOnlyList<InboxMailboxView>> MailboxesAsync(Guid owner, CancellationToken ct)
     {
@@ -149,7 +149,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
         await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        await db.LockUserAsync(ct);
         if (await AutomaticStateAsync(db, alias, ct) is { } automatic)
         {
             var briefing = await ReadAutomaticAsync(db, cache, automatic, ct);
@@ -328,7 +328,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        await db.LockUserAsync(ct);
         await ReconcileLegacyCorrectionsLockedAsync(db, owner, cache, clock, alias, ct);
         await transaction.CommitAsync(ct);
     }

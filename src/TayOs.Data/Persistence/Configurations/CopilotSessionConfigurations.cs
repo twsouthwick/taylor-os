@@ -11,6 +11,7 @@ internal sealed class CopilotSessionConfiguration(TayOsDbContext context) : IEnt
         entity.HasKey(s => s.Id);
         entity.HasAlternateKey(s => new { s.OwnerId, s.Id });
         entity.HasQueryFilter(s => context.CurrentOwnerId == s.OwnerId);
+        entity.Property(s => s.OwnerId).IsConcurrencyToken();
         entity.Property(s => s.Agent).HasMaxLength(128);
         entity.Property(s => s.Model).HasMaxLength(128);
         entity.Property(s => s.Status).HasConversion<string>().HasMaxLength(16);
@@ -31,6 +32,7 @@ internal sealed class CopilotSessionEventConfiguration(TayOsDbContext context) :
         entity.ToTable("copilot_session_events");
         entity.HasKey(e => new { e.SessionId, e.Sequence });
         entity.HasQueryFilter(e => context.CurrentOwnerId == e.OwnerId);
+        entity.Property(e => e.OwnerId).IsConcurrencyToken();
         entity.Property(e => e.Type).HasConversion<string>().HasMaxLength(32);
         entity.ToTable(table => table.HasCheckConstraint("CK_copilot_session_events_Sequence", """ "Sequence" > 0 """));
         entity.HasOne<CopilotSession>().WithMany().HasForeignKey(e => new { e.OwnerId, e.SessionId })

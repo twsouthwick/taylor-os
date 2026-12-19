@@ -26,7 +26,7 @@ internal interface INewsRefreshStore
         IReadOnlyCollection<FeedItem>? items, CancellationToken ct);
 }
 
-internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, TimeProvider time, IOwnerChangePublisher changes) : INewsRefreshStore
+internal sealed class NewsRefreshStore(OwnerDatabase contexts, TimeProvider time, IOwnerChangePublisher changes) : INewsRefreshStore
 {
     internal const int RetainedArticlesPerOwner = 100;
     private const int ArticlesPerFeedRefresh = 12;
@@ -53,7 +53,7 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
     {
         await using var db = await contexts.CreateDbContextAsync(lease.OwnerId, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, lease.OwnerId, ct);
+        await db.LockUserAsync(ct);
         // Lock the feed before the job lease so a subscription edit cannot race the paused check.
         var rows = await db.NewsSubscriptions.FromSql($"""
             SELECT *, xmin FROM news_subscriptions WHERE "OwnerId" = {lease.OwnerId} AND "Id" = {id} FOR UPDATE

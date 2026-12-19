@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -29,13 +30,37 @@ public sealed class TayOsDbContextModelTests
     {
         using var context = CreateContext(Guid.NewGuid());
 
-        var unscoped = context.Model.GetEntityTypes()
-            .Where(entityType => !entityType.GetDeclaredQueryFilters().Any())
-            .Select(entityType => entityType.ClrType)
-            .ToList();
+        foreach (var entityType in context.Model.GetEntityTypes().Where(type => type.ClrType != typeof(DataProtectionKeyRecord)))
+        {
+            var ownerPropertyName = entityType.ClrType == typeof(OwnerRecord) ? nameof(OwnerRecord.Id) : nameof(MailboxAccount.OwnerId);
+            var ownerProperty = entityType.FindProperty(ownerPropertyName);
 
-        Assert.Equal([typeof(DataProtectionKeyRecord)], unscoped);
+            Assert.NotNull(ownerProperty);
+            Assert.Contains(entityType.GetDeclaredQueryFilters(),
+                filter => HasOwnerComparison(filter.Expression?.Body, entityType.ClrType, ownerPropertyName));
+            Assert.True(entityType.FindPrimaryKey()!.Properties.Contains(ownerProperty) || ownerProperty.IsConcurrencyToken,
+                $"Tracked updates and deletes must match the owner of {entityType.ClrType.Name}.");
+        }
     }
+
+    private static bool HasOwnerComparison(Expression? expression, Type entity, string propertyName) => expression switch
+    {
+        BinaryExpression { NodeType: ExpressionType.AndAlso } conjunction =>
+            HasOwnerComparison(conjunction.Left, entity, propertyName) || HasOwnerComparison(conjunction.Right, entity, propertyName),
+        BinaryExpression { NodeType: ExpressionType.Equal } equal =>
+            MatchesOwnerComparison(equal.Left, equal.Right, entity, propertyName)
+            || MatchesOwnerComparison(equal.Right, equal.Left, entity, propertyName),
+        _ => false
+    };
+
+    private static bool MatchesOwnerComparison(Expression owner, Expression context, Type entity, string propertyName) =>
+        Unwrap(owner) is MemberExpression { Expression: ParameterExpression parameter } member
+        && parameter.Type == entity && member.Member.Name == propertyName
+        && Unwrap(context) is MemberExpression contextMember && contextMember.Member.DeclaringType == typeof(TayOsDbContext)
+        && contextMember.Member.Name == nameof(TayOsDbContext.CurrentOwnerId);
+
+    private static Expression Unwrap(Expression expression) =>
+        expression is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : expression;
 
     private static TayOsDbContext CreateContext(Guid ownerId)
     {

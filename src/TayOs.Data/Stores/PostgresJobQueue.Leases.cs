@@ -7,10 +7,8 @@ using TayOs.Services.News;
 
 namespace TayOs.Services;
 /// <summary>
-/// Lease operations: claim, renewal, checkpoints, finish and cancel. These use direct SQL on purpose, not for style:
+/// Lease operations: renewal, checkpoints, finish and cancel. These use direct SQL on purpose, not for style:
 /// <list type="bullet">
-/// <item>Claims pick a lane head with <c>FOR UPDATE SKIP LOCKED</c>, so concurrent workers never claim the same job or
-/// wait on each other, and an advisory lock serializes the capacity count with renewals.</item>
 /// <item>Renewal, checkpoint and finish are single conditional <c>UPDATE</c>s fenced on the lease token, an unexpired
 /// lease and the cancel flag, all checked against <c>clock_timestamp()</c>. Database time keeps fences correct when web
 /// and worker clocks drift, and one statement means a lost lease can never write.</item>
@@ -40,67 +38,6 @@ internal sealed partial class PostgresJobQueue
         }
 
         return updated != 0;
-    }
-
-    public async Task<JobSnapshot?> ClaimAsync(CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await LockCapacityAsync(db, ct);
-        var now = await DatabaseTimeAsync(db, ct);
-        if (await db.Jobs.IgnoreQueryFilters().CountAsync(j => j.Status == WorkItemStatus.Running && j.LeaseUntil > now, ct)
-            >= _options.MaxConcurrency)
-        {
-            return null;
-        }
-
-        // A delayed or locked lane head still blocks later work in that lane.
-        var candidates = await db.Jobs.FromSql($"""
-            SELECT j.* FROM jobs AS j
-            WHERE ((j."Status" = 'Queued' AND j."AvailableAt" <= {now})
-                   OR (j."Status" = 'Running' AND j."LeaseUntil" <= {now}))
-              AND NOT EXISTS (
-                  SELECT 1 FROM jobs AS earlier
-                  WHERE earlier."OwnerId" = j."OwnerId" AND earlier."Lane" = j."Lane"
-                    AND earlier."Sequence" < j."Sequence" AND earlier."Status" IN ('Queued', 'Running'))
-            ORDER BY j."Sequence"
-            LIMIT 1 FOR UPDATE OF j SKIP LOCKED
-            """).IgnoreQueryFilters().ToListAsync(ct);
-        if (candidates.SingleOrDefault() is not Job job)
-        {
-            return null;
-        }
-
-        db.SetOwner(job.OwnerId);
-        job.UpdatedAt = now;
-        if (job.CancelRequested || (job.Status == WorkItemStatus.Running && (!job.ReplaySafe || job.Attempts >= _options.MaxAttempts)))
-        {
-            job.Status = job.CancelRequested ? WorkItemStatus.Cancelled : WorkItemStatus.Failed;
-            job.Message = job.CancelRequested ? "Cancelled."
-                : job.ReplaySafe ? "The job lost its lease and exhausted its attempts."
-                : "The outcome is unknown. Reconcile it or create a new preview before trying again.";
-            job.Error = job.CancelRequested ? null : "lease_expired";
-            job.CompletedAt = now;
-            job.LeaseToken = null;
-            job.LeaseUntil = null;
-        }
-        else
-        {
-            job.Status = WorkItemStatus.Running;
-            job.Attempts++;
-            job.StartedAt ??= now;
-            job.LeaseUntil = now + _options.LeaseDuration;
-            job.LeaseToken = Guid.NewGuid();
-            job.Message = job.Attempts == 1 ? "Running." : $"Running attempt {job.Attempts}.";
-        }
-
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
-        changes.Publish(job.OwnerId, ChangeTopic.Jobs);
-        var snapshot = job.ToSnapshot();
-        return snapshot.Status == WorkItemStatus.Running
-            ? snapshot with { ExecutionUser = TayOsUser.FromClaimedJob(snapshot.OwnerId) }
-            : snapshot;
     }
 
     public async Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct)
@@ -186,10 +123,10 @@ internal sealed partial class PostgresJobQueue
         return updated != 0;
     }
 
-    private static Task LockCapacityAsync(TayOsDbContext db, CancellationToken ct) =>
+    internal static Task LockCapacityAsync(TayOsDbContext db, CancellationToken ct) =>
         // Serialize capacity checks with renewals so an uncommitted renewal cannot hide an occupied slot.
         db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended('taylor-os:web-job-capacity', 0))", ct);
 
-    private static async Task<DateTimeOffset> DatabaseTimeAsync(TayOsDbContext db, CancellationToken ct) =>
+    internal static async Task<DateTimeOffset> DatabaseTimeAsync(TayOsDbContext db, CancellationToken ct) =>
         (await db.Database.SqlQuery<DateTimeOffset>($"""SELECT clock_timestamp() AS "Value" """).ToListAsync(ct)).Single();
 }

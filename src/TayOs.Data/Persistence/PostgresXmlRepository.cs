@@ -36,6 +36,7 @@ public sealed class PostgresXmlRepository : IXmlRepository
 
     private T WithDatabase<T>(Func<TayOsDbContext, T> work)
     {
+        // The server shares one key ring across users and needs it even before authentication.
         using var scope = _scopes?.CreateSystemScope();
         var factory = _dbContextFactory
             ?? scope!.ServiceProvider.GetRequiredService<IDbContextFactory<TayOsDbContext>>();

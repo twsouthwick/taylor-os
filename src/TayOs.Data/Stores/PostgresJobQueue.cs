@@ -23,7 +23,6 @@ internal interface IJobQueue
     Task<JobSnapshot?> GetAsync(Guid ownerId, Guid id, CancellationToken ct);
     Task<JobSnapshot?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct);
     Task<bool> CancelAsync(Guid ownerId, Guid id, CancellationToken ct);
-    Task<JobSnapshot?> ClaimAsync(CancellationToken ct);
     Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct);
     Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
     Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
@@ -34,36 +33,19 @@ internal interface IJobQueue
     bool TryReadResult(JobSnapshot job, out JobResult? result);
 }
 
-internal interface IInboxSyncScheduleStore
-{
-    Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct);
-
-    /// <summary>
-    /// Connections with calendar access that have never refreshed their calendars and have no calendar refresh
-    /// job yet, so connecting an account starts its first calendar sync without a separate step.
-    /// </summary>
-    Task<IReadOnlyList<(Guid OwnerId, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct);
-}
-
-internal interface INewsRefreshScheduleStore
-{
-    Task<List<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct);
-}
-
 /// <summary>
 /// The durable, owner-scoped job queue. This file admits work: under the owner lock, enqueue and retry check the request
 /// (<see cref="JobAdmission"/> for rules that need no data), coalesce it with active work, and record an idempotency key
-/// or request alias so a replayed request returns the same job. Lease operations are in PostgresJobQueue.Leases.cs and
-/// cross-owner scheduling reads in PostgresJobQueue.Schedules.cs.
+/// or request alias so a replayed request returns the same job. Lease operations are in PostgresJobQueue.Leases.cs;
+/// <see cref="PostgresJobSystemStore"/> owns cross-owner claims and scheduling reads.
 /// </summary>
 internal sealed partial class PostgresJobQueue(
-    IDbContextFactory<TayOsDbContext> contexts,
-    OwnerScopedDbContextFactory ownerContexts,
+    OwnerDatabase ownerContexts,
     IOptions<JobRunnerOptions> options,
     JobSignals signals,
     ProtectedCache cache,
     IOwnerChangePublisher changes,
-    TimeProvider? time = null) : IJobQueue, IInboxSyncScheduleStore, INewsRefreshScheduleStore
+    TimeProvider? time = null) : IJobQueue
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly JobRunnerOptions _options = options.Value;
@@ -100,7 +82,7 @@ internal sealed partial class PostgresJobQueue(
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // Assign queue sequence numbers in commit order for each owner.
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
 
         var alias = request.ConnectionAlias;
         var key = JobAdmission.RequestKey(request.Id);
@@ -300,7 +282,7 @@ internal sealed partial class PostgresJobQueue(
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
 
         var original = await db.Jobs.SingleOrDefaultAsync(j => j.Id == id && j.ReplaySafe
             && (j.Status == WorkItemStatus.Failed || j.Status == WorkItemStatus.Reconnect), ct);

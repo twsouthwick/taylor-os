@@ -28,7 +28,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         }
 
         var legacyOwner = Guid.NewGuid();
-        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        var scopedFactory = new OwnerDatabase(dbFactory);
         await using (var db = scopedFactory.CreateDbContext(legacyOwner))
         {
             db.Owners.Add(new OwnerRecord { Id = legacyOwner, CreatedAtUtc = DateTimeOffset.UtcNow });
@@ -73,7 +73,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         const string email = "shared@example.test";
         var ownerA = await users.ResolveAsync(issuer, "alice", email, CancellationToken.None);
         var ownerB = await users.ResolveAsync(issuer, "bob", email, CancellationToken.None);
-        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        var scopedFactory = new OwnerDatabase(dbFactory);
         var selections = new MailboxSelectionStore(scopedFactory);
         const string alias = "workiq";
         selections.Save(ownerA, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
@@ -94,8 +94,11 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
             Assert.Equal(PreparedOperationStatus.Prepared, (await db.PreparedMailboxOperations.SingleAsync()).Status);
         }
 
-        var queue = new PostgresJobQueue(dbFactory, scopedFactory, Options.Create(new JobRunnerOptions()), new JobSignals(),
-            new ProtectedCache(new EphemeralDataProtectionProvider()), new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance));
+        var options = Options.Create(new JobRunnerOptions());
+        var changes = new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance);
+        var queue = new PostgresJobQueue(scopedFactory, options, new JobSignals(),
+            new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
+        var systemJobs = new PostgresJobSystemStore(dbFactory, options, changes);
         var jobs = new PostgresAgentOrchestrator(queue,
             [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
         var alicesJob = await jobs.QueueAsync(ownerA, new TabWorkRequest("same-request", "test", "Alice's job"));
@@ -107,7 +110,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         Assert.Equal("Alice's job", Assert.Single(await jobs.GetAllAsync(ownerA)).Title);
         Assert.Equal("Bob's job", Assert.Single(await jobs.GetAllAsync(ownerB)).Title);
 
-        var claim = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        var claim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(alicesJob.Id, claim.Id.ToString());
         Assert.True(await queue.FinishAsync(claim, WorkItemStatus.Failed, "Synthetic failure.", null, null, TimeSpan.Zero, default));
         Assert.Null(await jobs.RetryAsync(ownerB, alicesJob.Id));

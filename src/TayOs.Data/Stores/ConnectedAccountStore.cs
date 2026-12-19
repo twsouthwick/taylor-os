@@ -45,7 +45,7 @@ internal interface IConnectedAccountStore
 }
 
 internal sealed class ConnectedAccountStore(
-    OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes) : IConnectedAccountStore
+    OwnerDatabase contexts, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes) : IConnectedAccountStore
 {
     public async Task<ConnectedAccountInfo[]> ListAsync(Guid ownerId, CancellationToken ct)
     {
@@ -74,7 +74,7 @@ internal sealed class ConnectedAccountStore(
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
 
         var accounts = db.ConnectedAccounts.Include(a => a.Mailbox);
         var account = target is null
@@ -150,7 +150,7 @@ internal sealed class ConnectedAccountStore(
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         var account = await db.ConnectedAccounts.Include(a => a.Mailbox).SingleOrDefaultAsync(a => a.ConnectionId == id, ct);
         if (account is null)
         {
@@ -195,7 +195,7 @@ internal sealed class ConnectedAccountStore(
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         await BumpCacheGenerationAsync(db, ownerId, connectionId, ct);
         await transaction.CommitAsync(ct);
     }
@@ -243,7 +243,7 @@ internal sealed class ConnectedAccountStore(
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         var ciphertext = TokenProtector(ownerId, grant.Provider, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
         var previous = grant.ProtectedTokens;
         var saved = await db.ConnectedAccounts

@@ -40,7 +40,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"),
             InboxDatabaseTest.Message("b", "Second") with { ConversationId = "t" },
             InboxDatabaseTest.Message("c", "Third") with { ConversationId = "t" });
-        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.Store.ListPendingAsync(default)));
+        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.ListPendingTriageAsync()));
 
         var queued = await run.QueueAsync();
         Assert.Equal(queued.Id, (await run.QueueAsync()).Id);
@@ -72,7 +72,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
             Messages = [b.Messages[0] with { Actions = [new("Review report", true)] }]
         }, default));
 
-        await using (var db = await test.Services.GetRequiredService<OwnerScopedDbContextFactory>().CreateDbContextAsync(test.OwnerId))
+        await using (var db = await test.Services.GetRequiredService<OwnerDatabase>().CreateDbContextAsync(test.OwnerId))
         {
             await db.Jobs.Where(j => j.Id == first.Id)
                 .ExecuteUpdateAsync(u => u.SetProperty(j => j.LeaseUntil, DateTimeOffset.UnixEpoch));
@@ -87,7 +87,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.Equal(["m:a", "t:t", "t:t"], reads);
         Assert.Equal(2, agent.Runs.Count);
         Assert.NotNull((await run.StatusAsync()).LastCompleteAtUtc);
-        Assert.Empty(await run.Store.ListPendingAsync(default));
+        Assert.Empty(await run.ListPendingTriageAsync());
         var saved = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
         Assert.True(saved.Messages.Single(m => m.Id == "a").Actions[0].Done);
         Assert.Equal(BriefingSection.Fyi, saved.Messages.Single(m => m.Id == "b").Section);
@@ -194,7 +194,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.True(await run.Queue.FinishAsync(failed, WorkItemStatus.Reconnect, "Reconnect the mailbox.",
             "reconnect", null, TimeSpan.Zero, default));
         Assert.Equal("Reconnect the mailbox.", (await run.StatusAsync()).Error);
-        Assert.Empty(await run.Store.ListPendingAsync(default));
+        Assert.Empty(await run.ListPendingTriageAsync());
 
         var retry = Assert.IsType<JobSnapshot>(await run.Queue.RetryAsync(test.OwnerId, failed.Id, default));
         var claimed = await run.ClaimAsync();
@@ -204,14 +204,14 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.CompleteAsync(claimed, reader, agent);
         Assert.InRange(agent.Runs.Count, 1, 8);
         Assert.Null((await run.StatusAsync()).Error);
-        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.Store.ListPendingAsync(default)));
+        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.ListPendingTriageAsync()));
 
         await run.SyncAsync(false, InboxDatabaseTest.Message("m0", "Changed after the first batch"));
         await run.QueueAsync();
         await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
         Assert.Equal(9, agent.Runs.Count);
         Assert.Null((await run.StatusAsync()).LastCompleteAtUtc);
-        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.Store.ListPendingAsync(default)));
+        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.ListPendingTriageAsync()));
 
         await run.QueueAsync();
         await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
@@ -267,7 +267,17 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
 
         public Task<JobSnapshot> QueueAsync() => Queue.EnqueueAsync(Owner,
             new(Guid.NewGuid().ToString("N"), "mail", "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), true, default);
-        public async Task<JobSnapshot> ClaimAsync() => Assert.IsType<JobSnapshot>(await Queue.ClaimAsync(default));
+        public async Task<JobSnapshot> ClaimAsync()
+        {
+            await using var scope = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+            return Assert.IsType<JobSnapshot>(await scope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
+        }
+
+        public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListPendingTriageAsync()
+        {
+            await using var scope = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+            return await scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>().ListPendingTriageAsync(default);
+        }
 
         public Task<JobOutcome> RunAsync(JobSnapshot job, Reader reader, FakeAIAgent agent)
         {

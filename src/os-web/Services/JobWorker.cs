@@ -60,7 +60,7 @@ internal sealed class JobWorker(
         try
         {
             await using var claimScope = await scopes.CreateSystemScopeAsync();
-            job = await claimScope.ServiceProvider.GetRequiredService<IJobQueue>().ClaimAsync(stoppingToken);
+            job = await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(stoppingToken);
             _claimFailures = 0;
         }
         catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)

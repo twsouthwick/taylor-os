@@ -42,7 +42,7 @@ internal interface IInboxStore
 /// stores its results (<see cref="IMailClassificationStore"/>); neither reaches the provider.
 /// Sync, failure, disposition and classification writes live here; reads are in InboxStore.Queries.cs.
 /// </summary>
-internal sealed partial class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvider time, ProtectedCache cache,
+internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider time, ProtectedCache cache,
     IOwnerChangePublisher ownerChanges)
     : IInboxStore, IMailContentSource, IMailClassificationStore, IInboxThreadIndex
 {
@@ -166,7 +166,7 @@ internal sealed partial class InboxStore(OwnerScopedDbContextFactory contexts, T
     private static async Task<InboxWriteResult> CheckFenceAsync(TayOsDbContext db, Guid ownerId, string alias, InboxWriteFence fence,
         CancellationToken ct)
     {
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         var current = fence.GrantRevision is { } revision
             ? await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == alias && a.Revision == revision, ct)
             : await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct);
@@ -210,7 +210,7 @@ internal sealed partial class InboxStore(OwnerScopedDbContextFactory contexts, T
 
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         var grant = await db.ConnectedAccounts.Where(a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
             .Select(a => (Guid?)a.Revision).SingleOrDefaultAsync(ct);
         var current = await InboxQueries.WithEffectiveAttention(db, db.InboxMessages.Where(m => m.MailboxAlias == alias

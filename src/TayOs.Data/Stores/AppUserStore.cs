@@ -8,6 +8,7 @@ internal sealed class AppUserStore(IDbContextFactory<TayOsDbContext> contextFact
 {
     public async Task<Guid> ResolveAsync(string issuer, string subject, string? email, CancellationToken cancellationToken)
     {
+        // Sign-in has a validated external identity but no local owner until this lookup or insert succeeds.
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         var identity = db.AppUsers.IgnoreQueryFilters().AsNoTracking()
             .Where(user => user.Issuer == issuer && user.Subject == subject)

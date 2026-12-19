@@ -43,7 +43,7 @@ public sealed class InboxStoreTests
     public async Task AFenceForAnotherOwnersLeaseIsRejectedBeforeTheDatabaseIsOpened()
     {
         var database = new UnusedDbContextFactory();
-        var store = new InboxStore(new OwnerScopedDbContextFactory(database), TimeProvider.System, _cache,
+        var store = new InboxStore(new OwnerDatabase(database), TimeProvider.System, _cache,
             new OwnerChanges(TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
         var otherOwnersFence = new InboxWriteFence(Guid.NewGuid(), new JobLease(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()));
         var batch = new InboxSyncBatch([Message("a", "Synthetic")], [], true, "cursor", false);

@@ -406,7 +406,7 @@ public sealed class NewsRefreshJobHandlerTests
         services.AddSingleton(Substitute.For<INewsFetchCredentials>());
         services.AddSingleton(new PublicHttpFetcher(new HttpClient(), TimeProvider.System));
         services.AddSingleton<NewsFetchCancellation>();
-        services.AddSingleton(new OwnerScopedDbContextFactory(Substitute.For<IDbContextFactory<TayOsDbContext>>()));
+        services.AddSingleton(new OwnerDatabase(Substitute.For<IDbContextFactory<TayOsDbContext>>()));
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
 
         NewsRefreshJobHandler.AddServices(services);

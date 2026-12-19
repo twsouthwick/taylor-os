@@ -81,7 +81,7 @@ public sealed class TayOsDbContext : DbContext
     internal DbSet<NewsPublisherRecord> NewsPublishers => Set<NewsPublisherRecord>();
     internal DbSet<NewsPreferenceRecord> NewsPreferences => Set<NewsPreferenceRecord>();
 
-    public void SetOwner(Guid ownerId)
+    internal void SetOwner(Guid ownerId)
     {
         if (ownerId == Guid.Empty)
         {
@@ -94,6 +94,34 @@ public sealed class TayOsDbContext : DbContext
         }
 
         CurrentOwnerId = ownerId;
+    }
+
+    /// <summary>Locks the current owner's row until the active transaction ends.</summary>
+    /// <exception cref="OwnerMissingException">The current owner no longer exists.</exception>
+    public async Task LockUserAsync(CancellationToken cancellationToken = default)
+    {
+        if ((await UserLockQuery().ToListAsync(cancellationToken)).Count == 0)
+        {
+            throw new OwnerMissingException();
+        }
+    }
+
+    internal void LockUser()
+    {
+        if (UserLockQuery().ToList().Count == 0)
+        {
+            throw new OwnerMissingException();
+        }
+    }
+
+    private IQueryable<Guid> UserLockQuery()
+    {
+        if (CurrentOwnerId is not Guid ownerId || Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("An owner-scoped transaction is required.");
+        }
+
+        return Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM owners WHERE "Id" = {ownerId} FOR UPDATE""");
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -138,46 +166,38 @@ public sealed class TayOsDbContext : DbContext
         modelBuilder.ApplyConfiguration(new NewsPublisherConfiguration(this));
         modelBuilder.ApplyConfiguration(new NewsPreferenceConfiguration(this));
 
-        modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration());
-    }
-
-    public override int SaveChanges()
-    {
-        ValidateOwnerScope();
-        return base.SaveChanges();
+        modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
-        ValidateOwnerScope();
+        StampAndValidateOwner();
         return base.SaveChanges(acceptAllChangesOnSuccess);
-    }
-
-    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
-    {
-        ValidateOwnerScope();
-        return base.SaveChangesAsync(cancellationToken);
     }
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
-        ValidateOwnerScope();
+        StampAndValidateOwner();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
-    private void ValidateOwnerScope()
+    private void StampAndValidateOwner()
     {
-        foreach (var entry in ChangeTracker.Entries())
+        if (CurrentOwnerId is not Guid ownerId)
         {
-            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted)
-                || entry.Entity is DataProtectionKeyRecord)
+            throw new InvalidOperationException("An owner-scoped database context is required to save application data.");
+        }
+
+        foreach (var entry in ChangeTracker.Entries().ToArray())
+        {
+            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
             {
                 continue;
             }
 
-            if (CurrentOwnerId is not Guid ownerId)
+            if (entry.Entity is DataProtectionKeyRecord)
             {
-                throw new InvalidOperationException("An owner-scoped database context is required to save application data.");
+                throw new InvalidOperationException("Shared data protection keys must be written by the system key repository.");
             }
 
             if (entry.Entity is OwnerRecord owner)
@@ -193,14 +213,21 @@ public sealed class TayOsDbContext : DbContext
                 continue;
             }
 
-            var originalOwnerId = entry.State == EntityState.Added
-                ? ownerId
-                : (Guid)entry.Property(nameof(MailboxAccount.OwnerId)).OriginalValue!;
-            var currentOwnerId = (Guid)entry.Property(nameof(MailboxAccount.OwnerId)).CurrentValue!;
-            if (originalOwnerId != ownerId || currentOwnerId != ownerId)
+            var ownerProperty = entry.Property(nameof(MailboxAccount.OwnerId));
+            var currentOwner = (Guid)ownerProperty.CurrentValue!;
+            // EF can generate a temporary owner ID when the owner foreign key is also part of a key.
+            if (entry.State == EntityState.Added && (currentOwner == Guid.Empty || ownerProperty.IsTemporary))
+            {
+                ownerProperty.CurrentValue = ownerId;
+                ownerProperty.IsTemporary = false;
+            }
+            else if (currentOwner != ownerId
+                || (entry.State != EntityState.Added && (Guid)ownerProperty.OriginalValue! != ownerId))
             {
                 throw new InvalidOperationException("Application data can only be changed within its owner scope.");
             }
         }
     }
 }
+
+public sealed class OwnerMissingException() : InvalidOperationException("The owner no longer exists.");

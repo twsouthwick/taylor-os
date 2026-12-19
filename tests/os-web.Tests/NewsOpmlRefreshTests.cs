@@ -66,7 +66,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             return Task.FromResult(Rss(uri.Host, "Excerpt"));
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher,
             new NewsOpmlListStore(contexts, TimeProvider.System));
         Assert.True(await subscriptions.AddAsync(owner, direct));

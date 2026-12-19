@@ -27,7 +27,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         var dbFactory = database.CreateContextFactory();
 
         var ownerId = await new AppUserStore(dbFactory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, CancellationToken.None);
-        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        var scopedFactory = new OwnerDatabase(dbFactory);
         var selections = new MailboxSelectionStore(scopedFactory);
         selections.Save(ownerId, new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow });
         var orchestrator = new BlockingOrchestrator();
@@ -84,7 +84,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.TakeAction, MailSuggestion.Keep),
             ("b", MailCategory.None, MailSuggestion.Archive));
 
-        var scoped = test.Services.GetRequiredService<OwnerScopedDbContextFactory>();
+        var scoped = test.Services.GetRequiredService<OwnerDatabase>();
         await using var context = new BunitContext();
         context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(test.Orchestrator);
@@ -138,7 +138,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("a", "Contract to sign"));
 
-        var scoped = test.Services.GetRequiredService<OwnerScopedDbContextFactory>();
+        var scoped = test.Services.GetRequiredService<OwnerDatabase>();
         await using var context = new BunitContext();
         context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(test.Orchestrator);

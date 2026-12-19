@@ -27,12 +27,13 @@ public sealed class JobWorkerTests
         var alice = TestClaim(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = kind, Status = WorkItemStatus.Running });
         var bob = TestClaim(alice with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() });
         var queue = Substitute.For<IJobQueue>();
-        queue.ClaimAsync(default).Returns(alice, bob);
-        var registrations = new ServiceCollection().AddScoped<IJobQueue>(sp =>
+        var claims = Substitute.For<IJobClaimStore>();
+        claims.ClaimAsync(default).Returns(alice, bob);
+        var registrations = new ServiceCollection().AddScoped<IJobClaimStore>(sp =>
         {
             sp.GetRequiredService<CurrentUserScope>().RequireSystem();
             Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
-            return queue;
+            return claims;
         });
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
@@ -75,7 +76,7 @@ public sealed class JobWorkerTests
     {
         await using var test = new Harness(options: new() { PollInterval = TimeSpan.FromSeconds(10) });
         var outage = new NpgsqlException("Synthetic connection loss.", new IOException("Connection reset."));
-        test.Queue.ClaimAsync(default).Returns(
+        test.Claims.ClaimAsync(default).Returns(
             _ => Task.FromException<JobSnapshot?>(new InvalidOperationException("Wrapped claim failure.", outage)),
             _ => Task.FromException<JobSnapshot?>(outage),
             _ => Task.FromException<JobSnapshot?>(outage),
@@ -107,14 +108,14 @@ public sealed class JobWorkerTests
     {
         await using var test = new Harness();
         using var stopping = new CancellationTokenSource();
-        test.Queue.ClaimAsync(stopping.Token).ThrowsAsync(new NpgsqlException("Synthetic outage.", new IOException()));
+        test.Claims.ClaimAsync(stopping.Token).ThrowsAsync(new NpgsqlException("Synthetic outage.", new IOException()));
 
         var claim = test.Worker.ClaimAndRunAsync(stopping.Token);
         Assert.False(claim.IsCompleted);
         await stopping.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => claim.WaitAsync(Watchdog));
-        await test.Queue.Received(1).ClaimAsync(stopping.Token);
+        await test.Claims.Received(1).ClaimAsync(stopping.Token);
     }
 
     [Theory]
@@ -262,6 +263,7 @@ public sealed class JobWorkerTests
         public FakeTimeProvider Time { get; } = new();
         public JobSignals Signals { get; } = new();
         public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
+        public IJobClaimStore Claims { get; } = Substitute.For<IJobClaimStore>();
         public IJobHandler<DashboardJobPayload> Handler { get; } = Substitute.For<IJobHandler<DashboardJobPayload>>();
         public JobWorker Worker { get; }
         public JobSnapshot Job { get; }
@@ -276,13 +278,13 @@ public sealed class JobWorkerTests
                 Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
             };
             Job = TestClaim(configureJob?.Invoke(job) ?? job);
-            Queue.ClaimAsync(default).Returns(Job);
+            Claims.ClaimAsync(default).Returns(Job);
             Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), Arg.Any<CancellationToken>())
                 .Returns(true);
             Handler.RunAsync(Arg.Any<DashboardJobPayload>(), Arg.Any<JobExecution>(), Arg.Any<CancellationToken>())
                 .Returns(call => run?.Invoke(call.ArgAt<DashboardJobPayload>(0), call.ArgAt<JobExecution>(1), call.ArgAt<CancellationToken>(2))
                     ?? Task.FromResult(new JobOutcome(Partial, "Done.")));
-            var services = new ServiceCollection().AddScoped(_ => Handler).AddSingleton(Queue);
+            var services = new ServiceCollection().AddScoped(_ => Handler).AddSingleton(Queue).AddSingleton(Claims);
             services.AddTaylorOsExecutionScopes();
             _services = services.BuildServiceProvider(validateScopes: true);
             Worker = new JobWorker(Queue, Signals, _services.GetRequiredService<IServiceScopeFactory>(),

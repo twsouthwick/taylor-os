@@ -21,7 +21,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(Now);
         var store = new CopilotSessionStore(contexts, new ProtectedCache(new EphemeralDataProtectionProvider()), time);
         var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
@@ -88,7 +88,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
         var running = await AddJobAsync(contexts, alice, WorkItemStatus.Running, attempts: 2);
         var cancelled = await AddJobAsync(contexts, alice, WorkItemStatus.Cancelled, attempts: 1);
@@ -137,7 +137,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var clock = new FakeTimeProvider(Now);
         var users = new AppUserStore(factory, clock);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
@@ -166,7 +166,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         Assert.DoesNotContain(digest, remaining);
     }
 
-    private static async Task<Guid> AddJobAsync(OwnerScopedDbContextFactory contexts, Guid owner, WorkItemStatus status, int attempts,
+    private static async Task<Guid> AddJobAsync(OwnerDatabase contexts, Guid owner, WorkItemStatus status, int attempts,
         string? alias = null)
     {
         await using var db = contexts.CreateDbContext(owner);
@@ -186,7 +186,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         return id;
     }
 
-    private static async Task<Guid> AddSessionAsync(OwnerScopedDbContextFactory contexts, Guid owner, Guid job, int attempt,
+    private static async Task<Guid> AddSessionAsync(OwnerDatabase contexts, Guid owner, Guid job, int attempt,
         CopilotSessionStatus status, DateTimeOffset? endedAt)
     {
         await using var db = contexts.CreateDbContext(owner);

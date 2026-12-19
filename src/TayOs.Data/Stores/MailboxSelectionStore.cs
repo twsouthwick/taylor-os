@@ -13,11 +13,11 @@ public interface IMailboxSelectionStore
     void Save(Guid ownerId, MailboxSelectionState state);
 }
 
-public sealed class MailboxSelectionStore : IMailboxSelectionStore
+internal sealed class MailboxSelectionStore : IMailboxSelectionStore
 {
-    private readonly OwnerScopedDbContextFactory _dbContextFactory;
+    private readonly OwnerDatabase _dbContextFactory;
 
-    public MailboxSelectionStore(OwnerScopedDbContextFactory dbContextFactory)
+    public MailboxSelectionStore(OwnerDatabase dbContextFactory)
     {
         _dbContextFactory = dbContextFactory;
     }
@@ -43,7 +43,7 @@ public sealed class MailboxSelectionStore : IMailboxSelectionStore
     {
         using var db = _dbContextFactory.CreateDbContext(ownerId);
         using var transaction = db.Database.BeginTransaction();
-        OwnerScopedDbContextFactory.LockOwner(db, ownerId);
+        db.LockUser();
 
         // Execute before SaveChanges: EF need not order tracked updates to satisfy the partial index.
         db.MailboxAccounts.Where(a => a.IsSelected && a.Alias != state.SelectedAlias)

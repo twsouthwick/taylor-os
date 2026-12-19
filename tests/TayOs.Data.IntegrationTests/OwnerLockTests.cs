@@ -6,7 +6,7 @@ using Xunit;
 
 namespace TayOs.Data.IntegrationTests;
 
-/// <summary>The owner row lock that <see cref="OwnerScopedDbContextFactory.CreateOwnerLockedAsync"/> holds for its transaction.</summary>
+/// <summary>The owner row lock that <see cref="OwnerDatabase.CreateOwnerLockedAsync"/> holds for its transaction.</summary>
 [Collection(AppHostCollection.Name)]
 public sealed class OwnerLockTests(PostgresFixture postgres)
 {
@@ -15,7 +15,7 @@ public sealed class OwnerLockTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var users = new AppUserStore(factory, TimeProvider.System);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
@@ -40,7 +40,7 @@ public sealed class OwnerLockTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
         var instruction = new CleanupInstruction
         {
@@ -61,7 +61,7 @@ public sealed class OwnerLockTests(PostgresFixture postgres)
     public async Task AMissingOwnerIsRejected()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
-        var contexts = new OwnerScopedDbContextFactory(database.CreateContextFactory());
+        var contexts = new OwnerDatabase(database.CreateContextFactory());
 
         await Assert.ThrowsAsync<OwnerMissingException>(() => contexts.CreateOwnerLockedAsync(Guid.NewGuid(), default));
     }

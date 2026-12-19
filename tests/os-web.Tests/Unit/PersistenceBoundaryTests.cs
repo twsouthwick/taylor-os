@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -63,6 +64,55 @@ public sealed class PersistenceBoundaryTests
     }
 
     [Fact]
+    public void OnlyDatabaseBootstrapAndSystemPathsMayBypassOwnerScoping()
+    {
+        string[] rawFactoryExemptions =
+        [
+            "TayOs.Data/Persistence/PostgresPersistence.cs", // Startup migrations and factory wiring.
+            "TayOs.Data/Persistence/PostgresXmlRepository.cs", // The app-wide key ring has no owner.
+            "TayOs.Data/Stores/AppUserStore.cs", // Sign-in resolves the owner before an owner scope exists.
+            "TayOs.Data/Stores/DatabaseRetentionStore.cs", // Expiry and stale attempts span all owners.
+            "TayOs.Data/Stores/PostgresJobSystemStore.cs" // The worker and schedulers consider all owners.
+        ];
+        string[] queryFilterExemptions =
+        [
+            "TayOs.Data/Stores/AppUserStore.cs",
+            "TayOs.Data/Stores/DatabaseRetentionStore.cs",
+            "TayOs.Data/Stores/PostgresJobSystemStore.cs"
+        ];
+
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "taylor-os.slnx")))
+        {
+            root = root.Parent ?? throw new InvalidOperationException("The Taylor OS source checkout could not be found.");
+        }
+
+        var source = Path.Combine(root.FullName, "src");
+        var violations = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var path = Path.GetRelativePath(source, file).Replace('\\', '/');
+            if (Path.GetExtension(path) is not (".cs" or ".razor") || path.Split('/').Any(part => part is "bin" or "obj"))
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(file);
+            if (Regex.IsMatch(text, @"\b(?:IDbContextFactory|Add(?:Pooled)?DbContextFactory)\b")
+                && !rawFactoryExemptions.Contains(path))
+            {
+                violations.Add($"{path} uses the raw context factory.");
+            }
+            if (Regex.IsMatch(text, @"\bIgnoreQueryFilters\b") && !queryFilterExemptions.Contains(path))
+            {
+                violations.Add($"{path} bypasses owner query filters.");
+            }
+        }
+
+        Assert.Empty(violations);
+    }
+
+    [Fact]
     public void PersistenceConsumersDoNotRequestConcreteStoresOrContexts()
     {
         Type[] consumers =
@@ -77,7 +127,7 @@ public sealed class PersistenceBoundaryTests
         [
             typeof(InboxStore), typeof(ConnectedAccountStore), typeof(PostgresJobQueue), typeof(NewsSubscriptions),
             typeof(MailboxSelectionStore), typeof(MailboxOperationService), typeof(MessageEmbeddingStore),
-            typeof(OwnerScopedDbContextFactory), typeof(IDbContextFactory<TayOsDbContext>), typeof(TayOsDbContext)
+            typeof(OwnerDatabase), typeof(IDbContextFactory<TayOsDbContext>), typeof(TayOsDbContext)
         ];
         const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         foreach (var consumer in consumers)

@@ -20,7 +20,7 @@ public sealed class NewsSubscriptionUnitTests
     public async Task AnotherOwnersOpmlPreviewIsRejectedBeforeAnyDatabaseAccess()
     {
         var factory = Substitute.For<IDbContextFactory<TayOsDbContext>>();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Confirming a preview must not fetch feeds."));
         var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher,
             new NewsOpmlListStore(contexts, TimeProvider.System));

@@ -25,14 +25,16 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public Guid OtherOwnerId { get; private set; }
     public FaultInterceptor Faults { get; } = new();
     public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
-    public OwnerScopedDbContextFactory Scoped => new(Factory);
+    public OwnerDatabase Scoped => new(Factory);
     public InboxStore Inbox => new(Scoped, TimeProvider.System, _cache, _changes);
     public MessageEmbeddingStore Embeddings => new(Scoped, _cache);
     public MessageDigestStore Digests => new(Scoped, _cache);
     public InboxBriefingStore Briefings => new(Scoped, _cache, TimeProvider.System);
     public CleanupPlanStore BriefingCleanup => new(Scoped, TimeProvider.System, _cache);
     public ConnectedAccountStore Accounts => new(Scoped, _tokens, TimeProvider.System, _changes);
-    public PostgresJobQueue Queue => new(Factory, Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }), _signals, _cache, _changes);
+    private static IOptions<JobRunnerOptions> QueueOptions => Options.Create(new JobRunnerOptions { MaxConcurrency = 8 });
+    public PostgresJobQueue Queue => new(Scoped, QueueOptions, _signals, _cache, _changes);
+    public PostgresJobSystemStore SystemJobs => new(Factory, QueueOptions, _changes);
 
     public static InboxMessage Message(string id, string subject, bool isRead = false) =>
         new(id, $"Sender {id} <{id}@example.test>", subject, Received.AddMinutes(id[0]), isRead, $"Preview of {subject}");
@@ -76,7 +78,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     {
         var queued = await Queue.EnqueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Sync",
             Kind: JobKind.SyncInbox, ConnectionAlias: alias), replaySafe: true, default);
-        var claimed = Assert.IsType<JobSnapshot>(await Queue.ClaimAsync(default));
+        var claimed = Assert.IsType<JobSnapshot>(await SystemJobs.ClaimAsync(default));
         Assert.Equal(queued.Id, claimed.Id);
         return (claimed, new JobLease(ownerId, claimed.Id, claimed.LeaseToken));
     }

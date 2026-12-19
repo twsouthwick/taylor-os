@@ -3,7 +3,7 @@ using TayOs.Data;
 
 namespace TayOs.Services.News;
 
-internal sealed class NewsSubscriptionStore(OwnerScopedDbContextFactory contexts, TimeProvider time)
+internal sealed class NewsSubscriptionStore(OwnerDatabase contexts, TimeProvider time)
 {
     internal sealed record ModelArticleInput(string Key, string Text, string Label);
 

@@ -16,7 +16,7 @@ public sealed class MailboxOperationServiceTests
     private readonly MailboxOperationService _operations;
 
     public MailboxOperationServiceTests() =>
-        _operations = new MailboxOperationService(new OwnerScopedDbContextFactory(_database), TimeProvider.System);
+        _operations = new MailboxOperationService(new OwnerDatabase(_database), TimeProvider.System);
 
     [Fact]
     public async Task IncompleteRequestsAreRejectedBeforeTheDatabaseIsOpened()

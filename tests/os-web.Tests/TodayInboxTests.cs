@@ -40,7 +40,8 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         var grant = await test.Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(test.OwnerId, outlook, default);
         await queue.EnqueueAsync(test.OwnerId, new("briefing", "mail", "Refresh briefing", Kind: JobKind.DigestInboxBriefing,
             ConnectionAlias: outlook), replaySafe: true, default);
-        var digestJob = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        await using var system = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+        var digestJob = Assert.IsType<JobSnapshot>(await system.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
         var briefing = new InboxBriefing(digestJob.Id, Guid.NewGuid(), grant!.Revision, outlookMessage.ReceivedAtUtc,
             [new("shared", outlookMessage.ContentVersion, outlookMessage.Sender, outlookMessage.Subject, BriefingSection.NeedsYou,
                 BriefingSection.NeedsYou, "A deadline is approaching.", "You need to approve the change.", [], false)], [], 0);
@@ -55,10 +56,10 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
         ui.Services.AddSingleton<IMailContentSource>(test.Inbox);
-        ui.Services.AddSingleton(test.Services.GetRequiredService<OwnerScopedDbContextFactory>());
+        ui.Services.AddSingleton(test.Services.GetRequiredService<OwnerDatabase>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<InboxTriageStore>());
-        ui.Services.AddSingleton(new CalendarStore(new OwnerScopedDbContextFactory(test.Factory), TimeProvider.System));
+        ui.Services.AddSingleton(new CalendarStore(new OwnerDatabase(test.Factory), TimeProvider.System));
         ui.Services.AddHybridCache();
         ui.Services.AddLogging();
         ui.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(

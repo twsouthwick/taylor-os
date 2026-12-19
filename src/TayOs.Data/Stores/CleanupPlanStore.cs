@@ -43,7 +43,7 @@ internal sealed record CleanupApplyStart(CleanupStartResult Result, Guid PlanId 
 /// <see cref="BeginApplyAsync"/>, <see cref="MarkAttemptingAsync"/> and <see cref="RecordOutcomeAsync"/> sit on the path
 /// to a provider write, and each one rechecks the plan, its confirming job and the connection's grant.
 /// </summary>
-internal sealed partial class CleanupPlanStore(OwnerScopedDbContextFactory contexts, TimeProvider time, ProtectedCache? cache = null)
+internal sealed partial class CleanupPlanStore(OwnerDatabase contexts, TimeProvider time, ProtectedCache? cache = null)
 {
     internal static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(10);
     internal const int MaxItems = 200;
@@ -159,7 +159,7 @@ internal sealed partial class CleanupPlanStore(OwnerScopedDbContextFactory conte
     private static async Task<(CleanupBuildResult? Stop, CleanupPlanView? Existing, string? Provider)> BeginPlanAsync(TayOsDbContext db,
         Guid ownerId, string alias, Guid planId, Guid grantRevision, JobLease lease, DateTimeOffset now, CancellationToken ct)
     {
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         var account = await db.ConnectedAccounts.AsNoTracking()
             .Where(a => a.ConnectionId == alias).Select(a => new { a.Revision, a.Provider, a.CleanupEnabled }).SingleOrDefaultAsync(ct);
         if (account is null || account.Revision != grantRevision)
@@ -226,7 +226,7 @@ internal sealed partial class CleanupPlanStore(OwnerScopedDbContextFactory conte
     {
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        await db.LockUserAsync(ct);
         var now = time.GetUtcNow();
         var plan = await db.CleanupPlans.Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId
             && p.MailboxAlias == alias && p.Source == CleanupPlanSource.Briefing, ct);
@@ -258,7 +258,7 @@ internal sealed partial class CleanupPlanStore(OwnerScopedDbContextFactory conte
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         var plan = await db.CleanupPlans.Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId, ct);
         if (plan is null)
         {
