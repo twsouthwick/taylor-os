@@ -21,13 +21,13 @@ public sealed class GoogleCalendarProviderTests
     [InlineData("needsAction", "notResponded", true)]
     public void UsesTheSignedInUsersOwnResponseInOutlooksVocabulary(string own, string response, bool blocksTime)
     {
-        using var doc = JsonDocument.Parse($$$"""
+        var doc = Event($$$"""
             {"id":"event","iCalUID":"meeting@google.com","summary":"Meeting","status":"confirmed",
             "start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"},
             "attendees":[{"email":"other@example.test","responseStatus":"declined"},{"email":"Me@Example.test","responseStatus":"{{{own}}}"}]}
             """);
 
-        var entry = GoogleCalendarProvider.ParseEvent(doc.RootElement, "me@example.test");
+        var entry = GoogleCalendarProvider.ParseEvent(doc, "me@example.test");
 
         Assert.Equal(response, entry.Response);
         Assert.Equal(blocksTime, entry.BlocksTime);
@@ -37,23 +37,23 @@ public sealed class GoogleCalendarProviderTests
     [Fact]
     public void WithoutAPrimaryCalendarNoAttendeeResponseIsTreatedAsTheUsers()
     {
-        using var doc = JsonDocument.Parse("""
+        var doc = Event("""
             {"id":"event","start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"},
             "attendees":[{"email":"me@example.test","self":true,"responseStatus":"declined"}]}
             """);
 
-        Assert.Equal("none", GoogleCalendarProvider.ParseEvent(doc.RootElement, null).Response);
+        Assert.Equal("none", GoogleCalendarProvider.ParseEvent(doc, null).Response);
     }
 
     [Fact]
     public void MapsTransparencyCancellationAndMissingTitles()
     {
-        using var doc = JsonDocument.Parse("""
+        var doc = Event("""
             {"id":"event","status":"cancelled","transparency":"transparent",
             "start":{"dateTime":"2026-03-09T10:00:00+01:00"},"end":{"dateTime":"2026-03-09T11:00:00+01:00"}}
             """);
 
-        var entry = GoogleCalendarProvider.ParseEvent(doc.RootElement, "me@example.test");
+        var entry = GoogleCalendarProvider.ParseEvent(doc, "me@example.test");
 
         Assert.Equal(("(No title)", "free", "none", true), (entry.Title, entry.Availability, entry.Response, entry.IsCancelled));
         Assert.Equal(Start.AddHours(9), entry.Start);
@@ -67,8 +67,8 @@ public sealed class GoogleCalendarProviderTests
     [InlineData("""{"start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"}}""")]
     public void RejectsMalformedEvents(string json)
     {
-        using var doc = JsonDocument.Parse(json);
-        Assert.Throws<JsonException>(() => GoogleCalendarProvider.ParseEvent(doc.RootElement, "me@example.test"));
+        var doc = Event(json);
+        Assert.Throws<JsonException>(() => GoogleCalendarProvider.ParseEvent(doc, "me@example.test"));
     }
 
     [Fact]
@@ -152,6 +152,24 @@ public sealed class GoogleCalendarProviderTests
         Assert.Equal(Enum.Parse<EmailProviderFailure>(failure), error.Failure);
     }
 
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("""{"items":{"id":"not-a-list"}}""")]
+    [InlineData("""{"items":null}""")]
+    [InlineData("""{"items":[null]}""")]
+    public async Task UnreadablePagesFailAsBadPayloads(string body)
+    {
+        var requests = 0;
+        using var client = new HttpClient(new StubTransport(_ =>
+        {
+            requests++;
+            return (HttpStatusCode.OK, body);
+        }));
+
+        await Assert.ThrowsAnyAsync<JsonException>(() => ReadAsync(client));
+        Assert.Equal(1, requests);
+    }
+
     [Fact]
     public async Task AGrantForAnotherClientRequiresReconnectBeforeAnyRequest()
     {
@@ -171,6 +189,9 @@ public sealed class GoogleCalendarProviderTests
         return provider.ReadCalendarsAsync(new(Guid.NewGuid(), "synthetic-account"),
             new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), default);
     }
+
+    private static Google.Apis.Calendar.v3.Data.Event Event(string json) =>
+        GoogleSdkSession.Decode<Google.Apis.Calendar.v3.Data.Event>(GoogleSdkSession.Calendar, json);
 
     private static ConnectedAccountSettings Settings() => new(key => key switch
     {

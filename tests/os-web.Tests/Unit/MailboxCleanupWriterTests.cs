@@ -116,6 +116,48 @@ public sealed class MailboxCleanupWriterTests
         Assert.Single(transport.Requests);
     }
 
+    // A Gmail write is sent once, never by the SDK's retrying transport: a server error, a transport failure or a success the
+    // SDK can't read as the changed message leaves the outcome unknown rather than retrying or reporting success.
+    [Theory]
+    [InlineData(CleanupGrouping.GmailArchive, "503")]
+    [InlineData(CleanupGrouping.GmailArchive, "throw")]
+    [InlineData(CleanupGrouping.GmailArchive, "not json")]
+    [InlineData(CleanupGrouping.GmailTrash, "503")]
+    [InlineData(CleanupGrouping.GmailTrash, "throw")]
+    [InlineData(CleanupGrouping.GmailTrash, "not json")]
+    public async Task AnUnconfirmedGmailWriteIsSentOnceAndLeftUnknown(string destination, string outcome)
+    {
+        var transport = new Transport(request =>
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) };
+            }
+            return outcome switch
+            {
+                "throw" => throw new HttpRequestException("connection reset"),
+                "503" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Headers = { RetryAfter = new(TimeSpan.Zero) } },
+                _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(outcome) }
+            };
+        });
+
+        Assert.Equal(CleanupWriteResult.Unknown, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
+            ConnectedAccountProviders.Google, "synthetic-token", "id", destination, default));
+        Assert.Single(transport.Requests, r => r.Method == HttpMethod.Post);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"labelIds\":\"INBOX\"}")]
+    public async Task AnUnreadableGmailLabelCheckTrashesNothing(string body)
+    {
+        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+
+        Assert.Equal(CleanupWriteResult.Failed, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
+            ConnectedAccountProviders.Google, "synthetic-token", "id", CleanupGrouping.GmailTrash, default));
+        Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
+    }
+
     [Fact]
     public async Task ATransportFailureLeavesTheOutcomeUnknown()
     {
