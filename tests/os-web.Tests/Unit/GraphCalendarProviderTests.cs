@@ -32,9 +32,10 @@ public sealed class GraphCalendarProviderTests
     }
 
     [Theory]
-    [InlineData("08:00:00", "07:00:00")]
-    [InlineData("00:00:00", "00:00:00")]
-    public async Task ReadsCalendarViewAndPreservesAllDayDatesAcrossAClockChange(string startTime, string endTime)
+    [InlineData("08:00:00", "07:00:00", "Pacific Standard Time")]
+    [InlineData("00:00:00", "00:00:00", "Pacific Standard Time")]
+    [InlineData("00:00:00", "00:00:00", "tzone://Microsoft/Custom")]
+    public async Task ReadsCalendarViewAndPreservesAllDayDatesAcrossAClockChange(string startTime, string endTime, string zone)
     {
         var paths = new List<string>();
         using var client = new HttpClient(new StubTransport(request =>
@@ -51,7 +52,7 @@ public sealed class GraphCalendarProviderTests
                 3 => $$"""
                      {"value":[{"id":"all-day","iCalUId":"uid","subject":"Holiday","isAllDay":true,"isCancelled":false,"showAs":"free",
                      "start":{"dateTime":"2026-03-08T{{startTime}}","timeZone":"UTC"},"end":{"dateTime":"2026-03-09T{{endTime}}","timeZone":"UTC"},
-                     "originalStartTimeZone":"Pacific Standard Time"}]}
+                     "originalStartTimeZone":"{{zone}}"}]}
                      """,
                 _ => throw new InvalidOperationException("Unexpected provider request.")
             };
@@ -67,18 +68,51 @@ public sealed class GraphCalendarProviderTests
         Assert.Equal(new DateOnly(2026, 3, 9), entry.AllDayEnd);
     }
 
+    [Fact]
+    public async Task AShiftedAllDayEventInALegacyCustomZoneKeepsItsInstantsAndDoesNotBlockRefresh()
+    {
+        using var client = new HttpClient(new StubTransport(request =>
+            request.RequestUri!.AbsolutePath.EndsWith("/calendars", StringComparison.Ordinal)
+                ? """{"value":[{"id":"cal","name":"Personal"}]}"""
+                : """
+                  {"value":[
+                    {"id":"legacy","isAllDay":true,"isCancelled":false,"showAs":"busy",
+                     "start":{"dateTime":"2026-03-08T08:00:00","timeZone":"UTC"},
+                     "end":{"dateTime":"2026-03-09T07:00:00","timeZone":"UTC"},
+                     "originalStartTimeZone":"tzone://Microsoft/Custom"},
+                    {"id":"regular","isAllDay":false,"isCancelled":false,
+                     "start":{"dateTime":"2026-03-09T10:00:00","timeZone":"UTC"},
+                     "end":{"dateTime":"2026-03-09T11:00:00","timeZone":"UTC"}}
+                  ]}
+                  """));
+
+        var calendar = Assert.Single(await ReadAsync(client));
+        Assert.Equal(2, calendar.Events.Length);
+        var legacy = calendar.Events[0];
+        Assert.Equal("legacy", legacy.Id);
+        Assert.Equal(Start.AddHours(-16), legacy.Start);
+        Assert.Equal(Start.AddHours(7), legacy.End);
+        Assert.Null(legacy.AllDayStart);
+        Assert.Null(legacy.AllDayEnd);
+        Assert.False(legacy.BlocksTime);
+        Assert.Equal("regular", calendar.Events[1].Id);
+    }
+
     [Theory]
-    [InlineData("https://outside.example/v1.0/me/calendars")]
-    [InlineData("https://graph.microsoft.com/v1.0/me/messages")]
-    public async Task RejectsContinuationsOutsideTheCalendarCollection(string nextLink)
+    [InlineData("\"https://outside.example/v1.0/me/calendars\"")]
+    [InlineData("\"https://graph.microsoft.com/v1.0/me/messages\"")]
+    [InlineData("{}")]
+    public async Task RejectsInvalidContinuationsRatherThanReturningAPartialCalendarList(string nextLink)
     {
         var requests = 0;
         using var client = new HttpClient(new StubTransport(_ =>
         {
             requests++;
-            return $$"""{"value":[],"@odata.nextLink":"{{nextLink}}"}""";
+            return $$"""{"value":[],"@odata.nextLink":{{nextLink}}}""";
         }));
-        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<OutlookCalendarPayloadException>(() => ReadAsync(client));
+        Assert.Equal("calendar list", error.Stage);
+        Assert.Equal("$['@odata.nextLink']", error.JsonPath);
         Assert.Equal(1, requests);
     }
 

@@ -40,15 +40,22 @@ internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
         var root = json.RootElement;
         var access = OAuthEmailProvider.ReadString(root, "access_token");
+        if (string.IsNullOrWhiteSpace(access) || access.Any(c => c is <= ' ' or > '~'))
+        {
+            throw InvalidTokenResponse("$.access_token");
+        }
         var seconds = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("expires_in", out var expires)
             ? expires.ValueKind == JsonValueKind.Number && expires.TryGetInt32(out var n) ? n
                 : int.TryParse(expires.ValueKind == JsonValueKind.String ? expires.GetString() : null,
                     System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var s) ? s : 0
             : 0;
-        if (string.IsNullOrWhiteSpace(access) || access.Any(c => c is <= ' ' or > '~') || seconds <= 0
-            || !string.Equals(OAuthEmailProvider.ReadString(root, "token_type"), "Bearer", StringComparison.OrdinalIgnoreCase))
+        if (seconds <= 0)
         {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw InvalidTokenResponse("$.expires_in");
+        }
+        if (!string.Equals(OAuthEmailProvider.ReadString(root, "token_type"), "Bearer", StringComparison.OrdinalIgnoreCase))
+        {
+            throw InvalidTokenResponse("$.token_type");
         }
 
         var refresh = OAuthEmailProvider.ReadString(root, "refresh_token");
@@ -59,4 +66,7 @@ internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
             ExpiresAtUtc = now.AddSeconds(seconds)
         };
     }
+
+    private static EmailProviderException InvalidTokenResponse(string path) =>
+        new(EmailProviderFailure.ReconnectRequired) { InvalidTokenResponsePath = path };
 }
