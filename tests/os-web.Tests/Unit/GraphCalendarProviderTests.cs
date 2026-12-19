@@ -137,7 +137,7 @@ public sealed class GraphCalendarProviderTests
 
         if (finalPath is not null)
         {
-            var error = await Assert.ThrowsAsync<OutlookCalendarPayloadException>(() => ReadAsync(client));
+            var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
             Assert.Equal("events", error.Stage);
             Assert.Equal("$['@odata.nextLink']", error.JsonPath);
         }
