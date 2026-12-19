@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-    assessPullRequest, buildSnapshot, fetchGitHub, parseRepository, readLedger, sessionUrl, setOrchestrator, toGate, updateLedgerFile, upsertWorkstream, withFileLock, writeLedger,
+    assessPullRequest, buildKanban, buildSnapshot, fetchGitHub, parseRepository, readLedger, sessionUrl, setOrchestrator, toGate, updateLedgerFile, upsertWorkstream, withFileLock, writeLedger,
 } from "./board.mjs";
 
 const repo = { owner: "octo", name: "app" };
@@ -19,6 +19,15 @@ function facts(overrides = {}) {
         mergeState: "CLEAN", checks: /** @type {const} */ ("green"), failingChecks: [], copilotReviews: 1, unresolvedThreads: 0, ...overrides,
     };
 }
+
+/** @param {Partial<import("./board.mjs").PullRequestFacts>} overrides @param {number[]} [closes] */
+function gate(overrides, closes = []) {
+    const pr = facts(overrides);
+    return { ...pr, ...assessPullRequest(pr), closes };
+}
+
+/** @param {number} number */
+const issue = (number) => ({ number, title: `I${number}`, url: `u${number}`, updatedAt: "", labels: [] });
 
 test("parseRepository handles HTTPS and SSH remotes", () => {
     assert.deepEqual(parseRepository("https://github.com/octo/app.git\n"), repo);
@@ -80,6 +89,7 @@ test("assessPullRequest orders the delivery gates", () => {
     assert.deepEqual(assessPullRequest(facts({ copilotReviews: 0, checks: "pending" })), { stage: 0, next: "Waiting for the Copilot review" });
     assert.deepEqual(assessPullRequest(facts({ unresolvedThreads: 2 })), { stage: 1, next: "Fix and resolve 2 review threads" });
     assert.deepEqual(assessPullRequest(facts({ checks: "failing", failingChecks: ["build"] })), { stage: 2, next: "Fix failing checks: build" });
+    assert.equal(assessPullRequest(facts({ mergeState: "DIRTY", copilotReviews: 0 })).next, "Resolve merge conflicts with main");
     assert.deepEqual(assessPullRequest(facts({ mergeState: "BEHIND" })), { stage: 3, next: "Merge main into the branch" });
     assert.deepEqual(assessPullRequest(facts()), { stage: 4, next: "Ready to squash-merge" });
 });
@@ -156,11 +166,8 @@ test("buildSnapshot puts issues first and links them to workstreams, sessions an
     setOrchestrator(ledger, { action: "claim", sessionId: "boss", name: "Issue delivery" }, now);
     upsertWorkstream(ledger, { id: "a", title: "A", status: "active", sessionId: "s1", issues: [10], prs: [1, 3] }, undefined, now);
     upsertWorkstream(ledger, { id: "b", title: "B", status: "blocked", next: "Waiting on the user", sessionId: "s2", issues: [11, 99, 200, 300] }, undefined, now);
-    /** @param {Partial<import("./board.mjs").PullRequestFacts>} f @param {number[]} closes */
-    const gate = (f, closes = []) => ({ ...facts(f), ...assessPullRequest(facts(f)), closes });
-    const issue = (/** @type {number} */ number) => ({ number, title: `I${number}`, url: `u${number}`, updatedAt: "", labels: [] });
     const github = {
-        pullRequests: [gate({ number: 1, checks: "failing", failingChecks: ["build"] }), gate({ number: 2 }, [11]), gate({ number: 4 })],
+        pullRequests: [gate({ number: 1, checks: "failing", failingChecks: ["build"] }, [10]), gate({ number: 2 }, [11]), gate({ number: 4 })],
         merged: [{ number: 3, title: "Done", url: "u3", mergedAt: "", commit: "abc1234" }],
         issues: [issue(10), issue(11), issue(12)],
         openIssueCount: 120,
@@ -177,10 +184,76 @@ test("buildSnapshot puts issues first and links them to workstreams, sessions an
     assert.deepEqual(snap.backlog.map((i) => i.number), [12]);
     const b = snap.workstreams.find((item) => item.id === "b");
     assert.deepEqual(b?.trackingIssues.map((i) => [i.number, i.state]), [[11, "open"], [99, "closed"], [200, "open"], [300, "unknown"]]);
+    assert.deepEqual(b?.pullRequests.map((pr) => pr.number), [2]);
     const a = snap.workstreams.find((item) => item.id === "a");
     assert.deepEqual(a?.pullRequests.map((pr) => [pr.number, pr.state, pr.stage]), [[1, "open", 2], [3, "merged", 5]]);
     assert.equal(snap.pullRequests.find((pr) => pr.number === 2)?.sessionUrl, "ghapp://sessions/s2");
     assert.deepEqual(snap.attention.map((item) => [item.kind, item.title]), [
         ["pr", "#1 t"], ["workstream", "B"], ["unowned", "#4 t"],
     ]);
+});
+
+test("kanban places each workstream once and keeps unqueued issues in Backlog", () => {
+    const ledger = empty();
+    upsertWorkstream(ledger, { id: "queued", title: "Queued", issues: [10] }, undefined, now);
+    upsertWorkstream(ledger, { id: "active", title: "Active", status: "active", issues: [11], prs: [1] }, undefined, now);
+    upsertWorkstream(ledger, { id: "waiting", title: "Waiting", status: "waiting", issues: [12] }, undefined, now);
+    upsertWorkstream(ledger, { id: "blocked", title: "Blocked", status: "blocked", issues: [13] }, undefined, now);
+    upsertWorkstream(ledger, { id: "done", title: "Done", status: "done", issues: [14] }, undefined, now);
+    const snapshot = buildSnapshot(repo, ledger, {
+        issues: [10, 11, 12, 13, 15].map(issue),
+        pullRequests: [gate({ number: 2 }, [12])],
+        merged: [{ number: 1, title: "Partially delivered", url: "u1", mergedAt: "", commit: "abc1234" }],
+    });
+    const cards = buildKanban(snapshot);
+
+    assert.deepEqual(Object.fromEntries(Object.entries(cards).map(([column, entries]) => [
+        column, entries.map((entry) => entry.kind === "issue" ? entry.item.number : entry.item.id),
+    ])), {
+        backlog: [15],
+        ready: ["queued"],
+        inProgress: ["active"],
+        inReview: [],
+        readyToMerge: [],
+        blocked: ["waiting", "blocked"],
+        done: ["done"],
+    });
+});
+
+test("kanban uses the least advanced live PR and leaves draft PRs in progress", () => {
+    const ledger = empty();
+    upsertWorkstream(ledger, { id: "review", title: "Under review", status: "active", issues: [10], prs: [1, 2], next: "Address review", sessionId: "s1" }, undefined, now);
+    const snapshot = buildSnapshot(repo, ledger, {
+        issues: [10, 11, 12, 13].map(issue),
+        pullRequests: [
+            gate({ number: 1 }),
+            gate({ number: 2, copilotReviews: 0 }),
+            gate({ number: 3, draft: true }, [11]),
+            gate({ number: 4 }, [12]),
+            gate({ number: 5, mergeState: "DIRTY" }, [13]),
+        ],
+        merged: [],
+    });
+    const cards = buildKanban(snapshot);
+
+    assert.deepEqual(cards.inReview, [{ kind: "workstream", item: snapshot.workstreams[0] }]);
+    assert.deepEqual(cards.inProgress, [{ kind: "issue", item: snapshot.issuesInFlight[1] }]);
+    assert.deepEqual(cards.readyToMerge, [{ kind: "issue", item: snapshot.issuesInFlight[2] }]);
+    assert.deepEqual(cards.blocked, [{ kind: "issue", item: snapshot.issuesInFlight[3] }]);
+    assert.equal(snapshot.counts.readyToMerge, 2);
+});
+
+test("kanban shows a PR on every workstream whose tracking issues it closes", () => {
+    const ledger = empty();
+    upsertWorkstream(ledger, { id: "a", title: "A", status: "active", issues: [10], prs: [1] }, undefined, now);
+    upsertWorkstream(ledger, { id: "b", title: "B", status: "active", issues: [11] }, undefined, now);
+    const snapshot = buildSnapshot(repo, ledger, {
+        issues: [10, 11].map(issue),
+        pullRequests: [gate({ number: 1 }, [10, 11])],
+        merged: [],
+    });
+    const cards = buildKanban(snapshot);
+
+    assert.deepEqual(cards.readyToMerge.map(({ item }) => item.pullRequests.map((pr) => pr.number)), [[1], [1]]);
+    assert.deepEqual(cards.inProgress, []);
 });

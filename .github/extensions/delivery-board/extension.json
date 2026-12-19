@@ -5,7 +5,7 @@
         {
             "id": "delivery-board",
             "displayName": "Delivery board",
-            "description": "Live progress of agentic issue delivery in this repo: the main orchestrator, issues in flight with their sessions and PR pipeline stages, the backlog and activity.",
+            "description": "Kanban view of issue delivery, with workstreams and their PRs, the backlog, the orchestrator, needed attention and recent activity.",
             "actions": [
                 {
                     "name": "refresh",
@@ -18,12 +18,12 @@
     "tools": [
         {
             "name": "delivery_board_status",
-            "description": "Read this repository's delivery state: the main orchestrator session, recorded workstreams with their sessions and PR stages, open PRs with the next gate (checks, Copilot review, threads, merge state), open issues and recent activity. Read-only. Call before starting delivery work to find out whether a main orchestrator already exists.",
+            "description": "Read the main orchestrator, workstreams and sessions, PR gates, backlog and recent activity. Call before starting delivery of a ready tracking issue. On each check-in, compare the whole backlog and in-flight work by user priorities, dependencies, blockers and readiness; new work does not jump the queue. Read-only.",
             "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
         },
         {
             "name": "delivery_board_orchestrator",
-            "description": "Claim or release this repository's main delivery orchestrator role. Claim defaults to the calling session. Claiming fails when another session holds the role; route new work to that session instead, or set force only after confirming the holder is archived.",
+            "description": "Claim or release this repository's main delivery orchestrator role. Route only delivery of ready tracking issues to the orchestrator; scoping, stories, mockups and design decisions belong in a separate session. Claim defaults to the calling session. If another session holds the role, route ready issues to it, or set force only after confirming the holder is archived.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -38,7 +38,7 @@
         },
         {
             "name": "delivery_board_record",
-            "description": "Create or update a delivery workstream on the board and optionally log an activity note. Every workstream is tracked by GitHub issues: before creating one, search open and closed issues for the requested work, align a matching issue with the request or create a new one, and pass its number in issues. Record the owning session so the board links to it, the PRs, the status and the next step. Omitted fields keep their saved values.",
+            "description": "Create or update a delivery workstream and optionally log an activity note. Create one only for a tracking issue that's ready to build; do any issue design in a separate session. Pass the issue number in issues and record the owning session, PRs, status and next step. Queuing new work does not give it precedence. Omitted fields keep their saved values.",
             "parameters": {
                 "type": "object",
                 "properties": {
