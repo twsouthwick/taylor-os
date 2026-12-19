@@ -3,15 +3,33 @@
     <p class="news-hint">For supported publishers only. Sign-in opens a separate, isolated browser window where you complete every
         step yourself, including MFA. Taylor OS doesn't fill in forms, solve CAPTCHAs or get around paywalls,
         and other publishers stay excerpt-only.</p>
+    @if (Publishers.Count == 0)
+    {
+        <p>No publishers are on your supported sign-in list yet.</p>
+    }
     <ul class="news-publisher-list">
         @foreach (var publisher in Publishers)
         {
             <PublisherCard @key="publisher.Id" Publisher="publisher" Busy="Busy"
+                           Editing="@(Editing == publisher.Id)" Removing="@(Removing == publisher.Id)"
                            OnStart="() => OnStart.InvokeAsync(publisher)" OnFinish="() => OnFinish.InvokeAsync(publisher)"
                            OnCancel="() => OnCancel.InvokeAsync(publisher)" OnSignOut="() => OnSignOut.InvokeAsync(publisher)"
-                           OnConsent="() => OnConsent.InvokeAsync(publisher)" />
+                           OnConsent="() => OnConsent.InvokeAsync(publisher)"
+                           OnStartEdit="() => OnStartEdit.InvokeAsync(publisher)" OnCancelEdit="OnCancelEdit"
+                           OnSave="input => OnSave.InvokeAsync((publisher, input))"
+                           OnStartRemove="() => OnStartRemove.InvokeAsync(publisher)" OnCancelRemove="OnCancelRemove"
+                           OnRemove="() => OnRemove.InvokeAsync(publisher)" />
         }
     </ul>
+    @if (CanAdd)
+    {
+        <section class="news-publisher-add" aria-labelledby="news-publisher-add-heading">
+            <h4 id="news-publisher-add-heading">Add a publisher</h4>
+            <p class="news-hint">Add a publisher you subscribe to so you can sign in to it. Signing in still opens the isolated
+                window where you complete every step yourself.</p>
+            <PublisherForm @key="FormKey" Busy="Busy" OnSave="OnAdd" />
+        </section>
+    }
 </section>
 
 @code {
@@ -28,4 +46,28 @@
     [Parameter] public EventCallback<NewsPublisherView> OnSignOut { get; set; }
 
     [Parameter] public EventCallback<NewsPublisherView> OnConsent { get; set; }
+
+    /// <summary>Whether the owner can add, edit and remove their own publishers.</summary>
+    [Parameter] public bool CanAdd { get; set; }
+
+    /// <summary>Change to reset the add form after a publisher is added.</summary>
+    [Parameter] public int FormKey { get; set; }
+
+    [Parameter] public string? Editing { get; set; }
+
+    [Parameter] public string? Removing { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherInput> OnAdd { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherView> OnStartEdit { get; set; }
+
+    [Parameter] public EventCallback OnCancelEdit { get; set; }
+
+    [Parameter] public EventCallback<(NewsPublisherView Publisher, NewsPublisherInput Input)> OnSave { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherView> OnStartRemove { get; set; }
+
+    [Parameter] public EventCallback OnCancelRemove { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherView> OnRemove { get; set; }
 }

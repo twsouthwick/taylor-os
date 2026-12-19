@@ -27,20 +27,19 @@ internal sealed record NewsPublisher(string Id, string Name, string Origin, stri
     IReadOnlyList<string> NavigationOrigins, string? AuthorizedApiUrl)
 {
     internal bool UsesBrowserSignIn => AuthorizedApiUrl is null && SignInUrl is not null;
+
+    /// <summary>True when the owner added this publisher at runtime; configured publishers can't be changed.</summary>
+    internal bool IsCustom { get; init; }
 }
 
-/// <summary>
-/// The supported-publisher list. It is empty unless configured: no publisher is built in or advertised as validated.
-/// Publishers that aren't listed stay excerpt-only.
-/// </summary>
-internal sealed partial class NewsPublisherCatalog
+/// <summary>One owner's supported publishers: the configured list plus any the owner added.</summary>
+internal sealed class NewsPublisherSet
 {
     private readonly Dictionary<string, NewsPublisher> _byId;
     private readonly Dictionary<string, NewsPublisher> _byOrigin;
 
-    public NewsPublisherCatalog(IOptions<NewsPublishersOptions> options)
+    internal NewsPublisherSet(IReadOnlyList<NewsPublisher> publishers)
     {
-        var publishers = options.Value.Publishers.Select(Parse).ToArray();
         _byId = publishers.ToDictionary(publisher => publisher.Id, StringComparer.Ordinal);
         _byOrigin = publishers.ToDictionary(publisher => publisher.Origin, StringComparer.Ordinal);
         All = publishers;
@@ -53,6 +52,102 @@ internal sealed partial class NewsPublisherCatalog
     internal NewsPublisher? FindForUrl(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
             ? _byOrigin.GetValueOrDefault(uri.GetLeftPart(UriPartial.Authority)) : null;
+
+    internal bool ContainsOrigin(string origin) => _byOrigin.ContainsKey(origin);
+}
+
+/// <summary>
+/// The supported-publisher list. It is empty unless configured or added by the owner: no publisher is built in or
+/// advertised as validated. Publishers that aren't listed stay excerpt-only. Configured <c>News:Publishers</c> entries
+/// apply to every owner and can't be changed at runtime; owner-added entries pass the same validation.
+/// </summary>
+internal sealed partial class NewsPublisherCatalog
+{
+    internal const int MaxNavigationOrigins = 10;
+
+    private readonly INewsPublisherEntries? _entries;
+
+    public NewsPublisherCatalog(IOptions<NewsPublishersOptions> options, INewsPublisherEntries? entries = null)
+    {
+        Configured = new NewsPublisherSet(options.Value.Publishers.Select(publisher => Parse(publisher)).ToArray());
+        _entries = entries;
+    }
+
+    /// <summary>The configured publishers, shared by every owner.</summary>
+    internal NewsPublisherSet Configured { get; }
+
+    internal IReadOnlyList<NewsPublisher> All => Configured.All;
+
+    internal NewsPublisher? Find(string id) => Configured.Find(id);
+
+    internal NewsPublisher? FindForUrl(string? url) => Configured.FindForUrl(url);
+
+    /// <summary>
+    /// The owner's supported publishers. Owner-added entries are revalidated on every read, and any that are no
+    /// longer valid or that collide with a configured publisher are left out.
+    /// </summary>
+    internal async Task<NewsPublisherSet> ForOwnerAsync(Guid owner, CancellationToken ct)
+    {
+        if (_entries is null)
+        {
+            return Configured;
+        }
+        var added = new List<NewsPublisher>();
+        foreach (var entry in await _entries.ListAsync(owner, ct))
+        {
+            if (Configured.Find(entry.Id) is not null || TryParse(entry) is not { } publisher
+                || Configured.ContainsOrigin(publisher.Origin) || added.Any(other => other.Origin == publisher.Origin))
+            {
+                continue;
+            }
+            added.Add(publisher);
+        }
+        return added.Count == 0 ? Configured : new NewsPublisherSet([.. Configured.All, .. added]);
+    }
+
+    /// <summary>
+    /// Validates an owner-added publisher with the same rules as configured ones. Owner-added publishers always use
+    /// browser sign-in, so they need a sign-in URL.
+    /// </summary>
+    /// <exception cref="FormatException">The entry is invalid; the message says why.</exception>
+    internal static NewsPublisherEntry ValidateEntry(string id, NewsPublisherInput input)
+    {
+        if (string.IsNullOrWhiteSpace(input.SignInUrl))
+        {
+            throw new FormatException("Enter the HTTPS page where you start signing in to this publisher.");
+        }
+        var origins = input.NavigationOrigins.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim()).ToList();
+        if (origins.Count > MaxNavigationOrigins)
+        {
+            throw new FormatException($"A publisher can allow up to {MaxNavigationOrigins} other sign-in origins.");
+        }
+        var publisher = Parse(new NewsPublisherOptions
+        {
+            Id = id, Name = input.Name ?? "", Origin = input.Origin?.Trim() ?? "", SignInUrl = input.SignInUrl.Trim(),
+            NavigationOrigins = origins
+        }, "This publisher");
+        return new NewsPublisherEntry(publisher.Id, publisher.Name, publisher.Origin, publisher.SignInUrl!,
+            [.. publisher.NavigationOrigins.Skip(1)]);
+    }
+
+    /// <summary>A new id for an owner-added publisher.</summary>
+    internal static string NewId() => "custom-" + Guid.NewGuid().ToString("N");
+
+    private static NewsPublisher? TryParse(NewsPublisherEntry entry)
+    {
+        try
+        {
+            var valid = ValidateEntry(entry.Id, new NewsPublisherInput(entry.Name, entry.Origin, entry.SignInUrl, entry.NavigationOrigins));
+            return new NewsPublisher(valid.Id, valid.Name, valid.Origin, valid.SignInUrl, [valid.Origin, .. valid.NavigationOrigins], null)
+            {
+                IsCustom = true
+            };
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Binds the host configuration for the supported-publisher list and the browser worker.</summary>
     internal static void AddNewsPublishers(IServiceCollection services)
@@ -67,7 +162,7 @@ internal sealed partial class NewsPublisherCatalog
     {
         try
         {
-            var publishers = options.Publishers.Select(Parse).ToArray();
+            var publishers = options.Publishers.Select(publisher => Parse(publisher)).ToArray();
             if (publishers.DistinctBy(publisher => publisher.Id).Count() != publishers.Length
                 || publishers.DistinctBy(publisher => publisher.Origin).Count() != publishers.Length)
             {
@@ -81,18 +176,19 @@ internal sealed partial class NewsPublisherCatalog
         }
     }
 
-    private static NewsPublisher Parse(NewsPublisherOptions options)
+    private static NewsPublisher Parse(NewsPublisherOptions options, string? label = null)
     {
+        label ??= $"Publisher {options.Id}";
         if (!IdPattern().IsMatch(options.Id))
         {
             throw new FormatException("A publisher id must be 1-64 lowercase letters, digits or hyphens.");
         }
         if (options.Name.Trim() is not { Length: > 0 and <= 128 } name)
         {
-            throw new FormatException($"Publisher {options.Id} needs a name of up to 128 characters.");
+            throw new FormatException($"{label} needs a name of up to 128 characters.");
         }
-        var origin = Origin(options.Origin, options.Id);
-        var navigation = options.NavigationOrigins.Select(value => Origin(value, options.Id)).Prepend(origin).Distinct().ToArray();
+        var origin = Origin(options.Origin, label);
+        var navigation = options.NavigationOrigins.Select(value => Origin(value, label)).Prepend(origin).Distinct().ToArray();
         string? signIn = null;
         if (options.SignInUrl is { Length: > 0 } value)
         {
@@ -100,7 +196,7 @@ internal sealed partial class NewsPublisherCatalog
                 || !PublicDestinationPolicy.TryNormalize(uri, requireHttps: true, out var normalized)
                 || !navigation.Contains(normalized.GetLeftPart(UriPartial.Authority), StringComparer.Ordinal))
             {
-                throw new FormatException($"Publisher {options.Id} needs an HTTPS sign-in URL on one of its origins.");
+                throw new FormatException($"{label} needs an HTTPS sign-in URL on its origin or one of its other sign-in origins.");
             }
             signIn = normalized.AbsoluteUri;
         }
@@ -109,20 +205,22 @@ internal sealed partial class NewsPublisherCatalog
         {
             api = Uri.TryCreate(apiUrl, UriKind.Absolute, out var uri) && PublicDestinationPolicy.TryNormalize(uri, true, out var normalized)
                 ? normalized.AbsoluteUri
-                : throw new FormatException($"Publisher {options.Id} has an invalid authorized API URL.");
+                : throw new FormatException($"{label} has an invalid authorized API URL.");
         }
         if (signIn is null && api is null)
         {
-            throw new FormatException($"Publisher {options.Id} needs a sign-in URL or an authorized API URL.");
+            throw new FormatException($"{label} needs a sign-in URL or an authorized API URL.");
         }
         return new NewsPublisher(options.Id, name, origin, signIn, navigation, api);
     }
 
-    private static string Origin(string value, string id) =>
+    private static string Origin(string value, string label) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri) && PublicDestinationPolicy.TryNormalize(uri, true, out var normalized)
             && normalized.GetLeftPart(UriPartial.Authority) is var origin && value.TrimEnd('/') == origin
             ? origin
-            : throw new FormatException($"Publisher {id} has an invalid origin; use https://host[:port] without a path.");
+            : throw new FormatException($"{label} has an invalid origin {Quote(value)}; use a public https://host[:port] without a path.");
+
+    private static string Quote(string value) => value.Length <= 80 ? $"'{value}'" : $"'{value[..80]}…'";
 
     [GeneratedRegex("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")]
     private static partial Regex IdPattern();
