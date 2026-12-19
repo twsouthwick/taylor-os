@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Microsoft.Kiota.Abstractions;
 
 namespace TayOs.Services;
 
@@ -22,6 +23,12 @@ internal static class InboxReaderHttp
 
         // Buffer the whole body inside SendAsync, so the client's timeout and buffer limit also bound a stalled or huge body.
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
+        return await ReadAsync(response, ct);
+    }
+
+    /// <summary>Maps a buffered provider response to its status and JSON body, shared by every Inbox reader.</summary>
+    public static async Task<(HttpStatusCode Status, JsonDocument? Body)> ReadAsync(HttpResponseMessage response, CancellationToken ct)
+    {
         OAuthEmailProvider.ThrowIfUnavailable(response);
         if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.MovedPermanently or HttpStatusCode.TemporaryRedirect)
         {
@@ -49,38 +56,60 @@ internal static class InboxReaderHttp
         && body.RootElement.TryGetProperty("error", out var error) ? error.ToString() : string.Empty;
 }
 
+/// <summary>
+/// Reads the Outlook Inbox with Microsoft Graph delta queries through the Graph SDK. Cursors are the provider's own
+/// next and delta links, so cursors stored before the SDK keep working.
+/// </summary>
 internal static class GraphInboxReader
 {
-    internal const string Origin = "https://graph.microsoft.com/";
-    internal const string DeltaUrl =
-        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$select=subject,from,receivedDateTime,isRead,bodyPreview,conversationId";
+    internal static readonly string[] Fields = ["subject", "from", "receivedDateTime", "isRead", "bodyPreview", "conversationId"];
 
     /// <summary>A snapshot covers this window so a large Inbox still finishes; the delta link then tracks later changes.</summary>
     internal static readonly TimeSpan SnapshotWindow = TimeSpan.FromDays(30);
 
-    internal static string InitialUrl(DateTimeOffset now) =>
-        DeltaUrl + "&$filter=receivedDateTime+ge+" + (now - SnapshotWindow).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+    internal static RequestInformation InitialRequest(GraphSdkSession graph, DateTimeOffset now) =>
+        graph.Client.Me.MailFolders["inbox"].Messages.Delta.ToGetRequestInformation(config =>
+        {
+            config.QueryParameters.Select = Fields;
+            config.QueryParameters.Filter = "receivedDateTime ge "
+                + (now - SnapshotWindow).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        });
     private const string FullPrefix = "full:";
     private const string DeltaPrefix = "delta:";
 
     public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, TimeProvider time, CancellationToken ct)
     {
+        var graph = new GraphSdkSession(client, request.AccessToken);
         var (url, full) = request.Cursor switch
         {
-            null => (InitialUrl(time.GetUtcNow()), true),
+            null => (null, true),
             { } c when c.StartsWith(FullPrefix, StringComparison.Ordinal) => (c[FullPrefix.Length..], true),
             { } c when c.StartsWith(DeltaPrefix, StringComparison.Ordinal) => (c[DeltaPrefix.Length..], false),
             _ => throw new EmailProviderException(EmailProviderFailure.CursorExpired)
         };
+        RequestInformation page;
+        if (url is null)
+        {
+            page = InitialRequest(graph, time.GetUtcNow());
+        }
         // Cursors are provider links. Never send the delegated token anywhere except Graph.
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !url.StartsWith(Origin, StringComparison.Ordinal)
-            || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0)
+        else if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && GraphSdkSession.IsGraphEndpoint(uri))
+        {
+            page = GraphSdkSession.Get(uri);
+        }
+        else
         {
             throw new EmailProviderException(EmailProviderFailure.CursorExpired);
         }
+        page.Headers.Add("Prefer", "odata.maxpagesize=50");
+        page.Headers.Add("Prefer", "IdType=\"ImmutableId\"");
 
-        var (status, body) = await InboxReaderHttp.GetAsync(client, url, request.AccessToken, ct,
-            "odata.maxpagesize=50", "IdType=\"ImmutableId\"");
+        HttpStatusCode status;
+        JsonDocument? body;
+        using (var response = await graph.SendRawAsync(page, ct))
+        {
+            (status, body) = await InboxReaderHttp.ReadAsync(response, ct);
+        }
         using (body)
         {
             if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
