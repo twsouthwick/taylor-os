@@ -26,6 +26,7 @@ if (isRunMode)
     // Keep local OAuth redirects stable; the disposable sign-in test uses dynamic ports.
     int? webPort = isSignInTest ? null : builder.Configuration.GetValue<int?>("Web:HttpsPort") ?? 7097;
     web.WithHttpsEndpoint(port: webPort)
+        .WithHttpHealthCheck("/health", endpointName: "https")
         .WithReference(authelia);
 
     EndpointReference? wrongIssuerCallback = null;
@@ -36,6 +37,7 @@ if (isRunMode)
             .WaitFor(db)
             .WithReference(cache)
             .WithHttpsEndpoint()
+            .WithHttpHealthCheck("/health", endpointName: "https")
             .WithReference(authelia, expectWrongIssuer: true);
 
         wrongIssuerCallback = wrongIssuerWeb.GetEndpoint("https", KnownNetworkIdentifiers.LocalhostNetwork);
@@ -57,10 +59,11 @@ if (!isSignInTest)
         var key = builder.AddParameter("news-browser-key", new GenerateParameterDefault { MinLength = 32, Special = false },
             secret: true, persist: true);
         var browser = builder.AddDotnetProject("news-browser", "../TayOs.NewsBrowser/TayOs.NewsBrowser.csproj")
-            .WithEnvironment("NewsBrowser__Key", key);
-        web.WithEnvironment("NewsBrowser__Url", browser.GetEndpoint("http"))
             .WithEnvironment("NewsBrowser__Key", key)
-            .WithReferenceRelationship(browser.Resource);
+            .WithHttpHealthCheck("/health", endpointName: "http");
+        web.WithReference(browser)
+            .WithEnvironment("NewsBrowser__Url", $"http://{browser.Resource.Name}")
+            .WithEnvironment("NewsBrowser__Key", key);
     }
 
     foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS", "EMBEDDINGS_SIMILARITY_THRESHOLD" })

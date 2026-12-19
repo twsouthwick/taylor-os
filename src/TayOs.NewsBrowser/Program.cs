@@ -1,14 +1,18 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Microsoft.Playwright;
 using TayOs.NewsBrowser;
+using TayOs.ServiceDefaults;
 using TayOs.Services.News;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.AddServiceDefaults();
 builder.Services.AddNewsBrowserWorker();
 var app = builder.Build();
+app.MapDefaultEndpoints();
 app.MapNewsBrowserSignIn();
 app.Run();
 
@@ -25,12 +29,19 @@ namespace TayOs.NewsBrowser
                 .Validate(options => options.MaxWindows > 0 && options.WindowLifetime > TimeSpan.Zero
                     && options.MaxConcurrentRequests > 0,
                     "NewsBrowser requires a positive window limit, lifetime and request limit.");
+            services.AddHealthChecks().AddCheck<BrowserConfigurationHealthCheck>("browser-configured");
             services.TryAddSingleton(services => new BrowserUpstream(new HttpMessageInvoker(BrowserUpstream.CreateHandler()),
                 services.GetRequiredService<TimeProvider>(),
                 services.GetRequiredService<IOptions<NewsBrowserWorkerOptions>>().Value.MaxConcurrentRequests));
             services.TryAddSingleton<IBrowserHost, PlaywrightBrowserHost>();
             services.TryAddSingleton<SignInWindows>();
             return services;
+        }
+
+        private sealed class BrowserConfigurationHealthCheck(IOptions<NewsBrowserWorkerOptions> options) : IHealthCheck
+        {
+            public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken) =>
+                Task.FromResult(string.IsNullOrEmpty(options.Value.Key) ? HealthCheckResult.Unhealthy() : HealthCheckResult.Healthy());
         }
 
         internal static IEndpointRouteBuilder MapNewsBrowserSignIn(this IEndpointRouteBuilder app)

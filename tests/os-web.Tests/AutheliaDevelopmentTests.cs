@@ -99,7 +99,8 @@ public sealed class AutheliaDevelopmentTests
         Assert.Equal(authEnvironment["LOCAL_ISSUER"], webEnvironment["TAYOS_OIDC_ISSUER"]);
         Assert.Equal(clientSecretOverride, webEnvironment["TAYOS_OIDC_CLIENT_SECRET"]);
         var browserEnvironment = await GetEnvironmentAsync(newsBrowser);
-        Assert.Equal("http://localhost:15098", webEnvironment["NewsBrowser__Url"]);
+        Assert.Equal("http://news-browser", webEnvironment["NewsBrowser__Url"]);
+        Assert.Equal(new Uri("http://localhost:15098"), new Uri(webEnvironment["services__news-browser__http__0"]));
         Assert.True(browserEnvironment["NewsBrowser__Key"].Length >= 32);
         Assert.Equal(browserEnvironment["NewsBrowser__Key"], webEnvironment["NewsBrowser__Key"]);
         Assert.DoesNotContain(browserEnvironment.Keys, name => name.StartsWith("ConnectionStrings__", StringComparison.Ordinal));

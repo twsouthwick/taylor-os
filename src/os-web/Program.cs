@@ -4,12 +4,12 @@ using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Services.News;
 
 var builder = WebApplication.CreateBuilder(args);
-// The hosting diagnostics include raw query strings, including OAuth callback codes and state.
-builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+builder.AddServiceDefaults();
 
 // Add services to the container.
 // Services read the current time through TimeProvider so tests can control it.
@@ -98,6 +98,7 @@ builder.Services.AddTayOsCopilotSessions();
 var embeddingDiagnostic = builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
 builder.Services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddHealthChecks().AddCheck<TaylorOsDatabaseHealthCheck>("postgres", timeout: TimeSpan.FromSeconds(3));
 builder.Services.AddSingleton<DatabaseRetentionStore>();
 builder.Services.AddHostedService<DatabaseRetention>();
 // Shared owner-scoped cache (#99). Redis comes from the AppHost's "cache" reference; it is optional.
@@ -133,6 +134,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
 app.Use(OwnerCircuitFilter.AuthorizeDisconnectAsync);
+app.MapDefaultEndpoints();
 app.MapStaticAssets();
 OidcSignIn.MapTaylorOsSignIn(app);
 app.MapConnectedAccounts();
