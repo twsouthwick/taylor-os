@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Graph.Me.MailFolders.Item.Messages.Item.Move;
 
 namespace TayOs.Services;
 
@@ -19,9 +20,6 @@ internal interface IMailboxCleanupWriter
 
 internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
 {
-    // Inbox-scoped, so a message the owner already filed elsewhere isn't found and can't be moved again.
-    internal const string GraphInboxMessages = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/";
-
     /// <summary>
     /// Moving mail needs write access, requested only when the owner enables cleanup for a connection. Mail.ReadWrite never
     /// sends (Mail.Send); gmail.modify changes labels and moves mail to Trash, but can't send or permanently delete.
@@ -35,6 +33,10 @@ internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
     public async Task<CleanupWriteResult> MoveAsync(HttpClient client, string provider, string accessToken, string messageId,
         string destinationId, CancellationToken ct)
     {
+        if (provider == ConnectedAccountProviders.Graph)
+        {
+            return await GraphMoveAsync(client, accessToken, messageId, destinationId, ct);
+        }
         using var request = Build(provider, messageId, destinationId);
         if (provider == ConnectedAccountProviders.Google && destinationId == CleanupGrouping.GmailTrash)
         {
@@ -54,16 +56,40 @@ internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
         return (await SendAsync(client, request, accessToken, ct)).Result;
     }
 
-    // Moved means a 2xx response. The response is buffered within the client's timeout and size limit.
-    private static async Task<(CleanupWriteResult Result, string Body)> SendAsync(HttpClient client, HttpRequestMessage request,
+    // The Microsoft Graph SDK sends the Outlook move once: the client has no SDK retry middleware and a claims challenge
+    // returns its 401 rather than re-sending the move.
+    private static async Task<CleanupWriteResult> GraphMoveAsync(HttpClient client, string accessToken, string messageId,
+        string destinationId, CancellationToken ct)
+    {
+        ValidateMessageId(messageId);
+        if (destinationId is not (CleanupGrouping.OutlookArchive or CleanupGrouping.OutlookDeletedItems))
+        {
+            throw NotAllowed(destinationId);
+        }
+        var graph = new GraphSdkSession(client, accessToken);
+        // Inbox-scoped, so a message the owner already filed elsewhere isn't found and can't be moved again.
+        var request = graph.Client.Me.MailFolders["inbox"].Messages[messageId].Move
+            .ToPostRequestInformation(new MovePostRequestBody { DestinationId = destinationId });
+        request.Headers.Add("Prefer", "IdType=\"ImmutableId\"");
+        return (await SendAsync(() => graph.SendRawAsync(request, ct), ct)).Result;
+    }
+
+    private static Task<(CleanupWriteResult Result, string Body)> SendAsync(HttpClient client, HttpRequestMessage request,
         string accessToken, CancellationToken ct)
     {
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return SendAsync(() => client.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct), ct);
+    }
+
+    // Moved means a 2xx response. The response is buffered within the client's timeout and size limit.
+    private static async Task<(CleanupWriteResult Result, string Body)> SendAsync(Func<Task<HttpResponseMessage>> send,
+        CancellationToken ct)
+    {
         HttpResponseMessage response;
         try
         {
-            response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
+            response = await send();
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
@@ -111,17 +137,23 @@ internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
         }
     }
 
-    internal static HttpRequestMessage Build(string provider, string messageId, string destinationId)
+    private static void ValidateMessageId(string messageId)
     {
         if (string.IsNullOrEmpty(messageId) || messageId.Length > 512)
         {
             throw new ArgumentException("A provider message ID is required.", nameof(messageId));
         }
+    }
+
+    private static ArgumentOutOfRangeException NotAllowed(string destinationId) =>
+        new(nameof(destinationId), "Cleanup can only archive or move mail to Deleted Items or Trash.");
+
+    private static HttpRequestMessage Build(string provider, string messageId, string destinationId)
+    {
+        ValidateMessageId(messageId);
         var id = Uri.EscapeDataString(messageId);
         return (provider, destinationId) switch
         {
-            (ConnectedAccountProviders.Graph, CleanupGrouping.OutlookArchive or CleanupGrouping.OutlookDeletedItems) =>
-                GraphMove(id, destinationId),
             (ConnectedAccountProviders.Google, CleanupGrouping.GmailArchive) =>
                 new HttpRequestMessage(HttpMethod.Post, $"{GmailInboxReader.Api}messages/{id}/modify")
                 {
@@ -129,17 +161,7 @@ internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
                 },
             (ConnectedAccountProviders.Google, CleanupGrouping.GmailTrash) =>
                 new HttpRequestMessage(HttpMethod.Post, $"{GmailInboxReader.Api}messages/{id}/trash"),
-            _ => throw new ArgumentOutOfRangeException(nameof(destinationId), "Cleanup can only archive or move mail to Deleted Items or Trash.")
+            _ => throw NotAllowed(destinationId)
         };
-    }
-
-    private static HttpRequestMessage GraphMove(string id, string destinationId)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, $"{GraphInboxMessages}{id}/move")
-        {
-            Content = JsonContent.Create(new { destinationId })
-        };
-        request.Headers.TryAddWithoutValidation("Prefer", "IdType=\"ImmutableId\"");
-        return request;
     }
 }

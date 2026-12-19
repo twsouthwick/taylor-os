@@ -8,11 +8,12 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class MailboxCleanupWriterTests
 {
+    // The Graph SDK names the move action's parameter as Graph's metadata does (DestinationId); Graph matches it case-insensitively.
     [Theory]
     [InlineData(ConnectedAccountProviders.Graph, CleanupGrouping.OutlookArchive,
-        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"destinationId\":\"archive\"}")]
+        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"DestinationId\":\"archive\"}")]
     [InlineData(ConnectedAccountProviders.Graph, CleanupGrouping.OutlookDeletedItems,
-        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"destinationId\":\"deleteditems\"}")]
+        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"DestinationId\":\"deleteditems\"}")]
     [InlineData(ConnectedAccountProviders.Google, CleanupGrouping.GmailArchive,
         "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1/modify", "{\"removeLabelIds\":[\"INBOX\"]}")]
     [InlineData(ConnectedAccountProviders.Google, CleanupGrouping.GmailTrash,
@@ -75,6 +76,44 @@ public sealed class MailboxCleanupWriterTests
 
         Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport), ConnectedAccountProviders.Google,
             "synthetic-token", "id", CleanupGrouping.GmailArchive, default));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "NotFound")]
+    [InlineData(HttpStatusCode.Unauthorized, "ReconnectRequired")]
+    [InlineData(HttpStatusCode.Forbidden, "ReconnectRequired")]
+    [InlineData(HttpStatusCode.TooManyRequests, "Throttled")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "Unknown")]
+    [InlineData(HttpStatusCode.BadRequest, "Failed")]
+    public async Task OutlookMovesAreSentOnceAndMapToOutcomes(HttpStatusCode status, string expected)
+    {
+        var transport = new Transport(request =>
+        {
+            Assert.Equal("IdType=\"ImmutableId\"", Assert.Single(request.Headers.GetValues("Prefer")));
+            var response = new HttpResponseMessage(status) { Content = new StringContent("{\"error\":{\"code\":\"synthetic\"}}") };
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero);
+            return response;
+        });
+
+        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
+            ConnectedAccountProviders.Graph, "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
+        Assert.Single(transport.Requests);
+    }
+
+    [Fact]
+    public async Task AClaimsChallengedOutlookMoveIsNotResent()
+    {
+        var transport = new Transport(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            response.Headers.WwwAuthenticate.ParseAdd(
+                "Bearer realm=\"\", error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
+            return response;
+        });
+
+        Assert.Equal(CleanupWriteResult.ReconnectRequired, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
+            ConnectedAccountProviders.Graph, "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
+        Assert.Single(transport.Requests);
     }
 
     [Fact]
