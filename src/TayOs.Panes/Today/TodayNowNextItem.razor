@@ -1,0 +1,52 @@
+@inherits PaneComponent
+
+<TodayCard Title="Now / Next" HeadingId="today-now-next-heading">
+    @if (Host.Agenda is { } agenda)
+    {
+        var next = agenda.Days.SelectMany(day => day.Events).Where(e => !TodaySchedule.IsAllDay(e) && e.End > Host.Now
+            && !string.Equals(e.Response, "declined", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(e => e.Start).ThenBy(e => e.End).FirstOrDefault();
+        var overlap = next is null ? null : agenda.Conflicts
+            .Select(pair => pair.First == next ? pair.Second : pair.Second == next ? pair.First : null)
+            .FirstOrDefault(other => other is not null && other.End > Host.Now);
+        var free = agenda.Days.SelectMany(day => day.FreeTime).FirstOrDefault();
+        <div class="now-next">
+            <div>
+                <span class="now-next__label">@(next?.Start <= Host.Now ? "Happening now" : "Next event")</span>
+                @if (next is null)
+                {
+                    <p>No upcoming meetings.</p>
+                }
+                else
+                {
+                    <p><strong>@next.Title</strong> · @(next.Start <= Host.Now ? "ends in" : "in") @TodayTime.Duration((next.Start <= Host.Now ? next.End : next.Start) - Host.Now)</p>
+                    @if (overlap is not null)
+                    {
+                        <span class="now-next__overlap">Overlaps @overlap.Title</span>
+                    }
+                }
+            </div>
+            <div>
+                <span class="now-next__label">Next free block</span>
+                <p>@(free is null ? agenda.HasCoverage ? "No free time in working hours." : "Calendar coverage is incomplete."
+                    : $"{Host.State.Time.Format(free.Start, "ddd")}, {Host.State.Time.Format(free.Start, "t")} – {Host.State.Time.Format(free.End, "t")}")</p>
+            </div>
+        </div>
+    }
+    else if (Host.State.Accounts is null && Host.State.CalendarError is null || Host.State.Accounts is { Length: > 0 } && Host.State.Time.Zone is null)
+    {
+        <TodaySkeleton Label="Loading calendar highlights" />
+    }
+    else
+    {
+        <p class="today-card__empty">No calendar highlights available.</p>
+    }
+    <nav class="now-next__links" aria-label="Today shortcuts">
+        <a href="#today-needs-you-heading">Needs you · @(Host.State.DisplayedInbox?.NeedsYou.Total.ToString() ?? "—")</a>
+        <a href="#today-week-heading">This week’s conflicts · @(Host.Agenda?.Conflicts.Length.ToString() ?? "—")</a>
+    </nav>
+</TodayCard>
+
+@code {
+    [CascadingParameter] public TodayItemHost Host { get; set; } = default!;
+}

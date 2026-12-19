@@ -20,6 +20,99 @@ public sealed class MailTabTests
     private static readonly PaneInboxMailbox CleanupGmail = Gmail with { CleanupEnabled = true };
 
     [Fact]
+    public async Task DigestKeepsRefreshAndCleanupReviewScopedToTheSelectedMailbox()
+    {
+        var inputs = new FakeBriefing();
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(new FakeInbox(Overview()), orchestrator: orchestrator);
+        context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
+        PaneDestination? selected = null;
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
+            new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, destination => selected = destination))));
+        var digest = context.Render<InboxDigestCard>(p => p.Add(c => c.Context, PaneContext()));
+
+        Assert.Equal(["1", "1"], digest.FindAll(".digest-counts strong").Select(count => count.TextContent));
+        await digest.Find("select").ChangeAsync(new ChangeEventArgs { Value = "gmail-1" });
+        Assert.Empty(digest.FindAll(".digest-counts"));
+        Assert.Contains("No saved briefing yet.", digest.Markup);
+        await digest.FindAll("button")[0].ClickAsync(new());
+        Assert.Equal(PaneDestination.MailBriefing("gmail-1"), selected);
+        Assert.Empty(orchestrator.Requests);
+        await digest.FindAll("button")[1].ClickAsync(new());
+        var request = Assert.Single(orchestrator.Requests);
+        Assert.Equal((OwnerId, "gmail-1", JobKind.DigestInboxBriefing), (request.OwnerId, request.Request.ConnectionAlias, request.Request.Kind));
+    }
+
+    [Fact]
+    public async Task BriefingRailOpensAccountScopedReviewAndOnlyApplyQueuesChanges()
+    {
+        var inputs = new FakeBriefing();
+        var orchestrator = new FakeOrchestrator { PreviewId = inputs.Plan.Id };
+        await using var context = CreateContext(new FakeInbox(Overview()), orchestrator: orchestrator);
+        context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
+        var tab = Render(context);
+
+        ShowView(tab, "Briefing");
+        Assert.Equal("page", RailItem(tab, "Briefing").GetAttribute("aria-current"));
+        Assert.Contains("Why it needs you: You were asked to sign.", tab.Find(".inbox-briefing").TextContent);
+        Assert.Contains("Junk to approve", tab.Find(".inbox-briefing").TextContent);
+        await tab.Find(".inbox-briefing details button").ClickAsync(new());
+        Assert.Contains("Synthetic &lt;preview&gt;", tab.Markup);
+        Assert.Equal((OwnerId, "outlook-1", "needs"), Assert.Single(inputs.Originals));
+
+        await Button(tab, "Apply all").ClickAsync(new());
+        var prepare = Assert.Single(orchestrator.Requests);
+        Assert.Equal((OwnerId, "outlook-1", JobKind.PrepareBriefingCleanup),
+            (prepare.OwnerId, prepare.Request.ConnectionAlias, prepare.Request.Kind));
+        Assert.Equal(new BriefingCleanupRequest(inputs.Briefing.JobId, inputs.Briefing.Revision, BriefingCleanupScope.All, false), prepare.Request.BriefingCleanup);
+        Assert.Contains("Preparing the review", tab.Markup);
+
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
+            new WorkItemProgress(inputs.Plan.Id.ToString(), "mail", "Review", WorkItemStatus.Completed, 100,
+                "Ready", Now, [], [], JobKind.PrepareBriefingCleanup, "outlook-1"))));
+        var review = tab.Find(".briefing-review");
+        Assert.Contains("Move to Archive", review.TextContent);
+        Assert.Contains("Move to Deleted Items", review.TextContent);
+        Assert.DoesNotContain("Budget", review.TextContent);
+        await review.QuerySelectorAll("input")[1].ChangeAsync(new ChangeEventArgs { Value = false });
+
+        await Button(tab, "Apply").ClickAsync(new());
+        var apply = orchestrator.Requests[1].Request;
+        Assert.Equal((JobKind.ApplyCleanupPlan, "outlook-1", inputs.Plan.Id, "updated-digest"),
+            (apply.Kind, apply.ConnectionAlias, apply.PreviewJobId, apply.ConfirmationDigest));
+    }
+
+    [Fact]
+    public async Task BriefingDestinationSelectsTheRequestedMailbox()
+    {
+        var inputs = new FakeBriefing();
+        await using var context = CreateContext(new FakeInbox(Overview()));
+        context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value, new(PaneDestination.MailBriefing("gmail-1"), default)));
+
+        var tab = Render(context);
+
+        Assert.Equal("page", RailItem(tab, "Briefing").GetAttribute("aria-current"));
+        Assert.Equal((OwnerId, "gmail-1"), Assert.Single(inputs.Reads));
+        Assert.DoesNotContain("Sign budget", tab.Markup);
+    }
+
+    [Fact]
+    public async Task NeedsYouDestinationSelectsTheMessageInTheRequestedMailbox()
+    {
+        var message = Message("same", "Personal version", "Reply");
+        await using var context = CreateContext(new FakeInbox(Overview((PaneInboxGroup.NeedsYou,
+            [message with { MailboxAlias = "outlook-1", Subject = "Work version" }, message]))));
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
+            new(PaneDestination.MailNeedsYou(message.MailboxAlias, message.MessageId), default)));
+
+        var tab = Render(context);
+
+        Assert.Equal("page", RailItem(tab, "Needs you").GetAttribute("aria-current"));
+        Assert.Equal("Personal version", tab.Find(".pane-detail__header h3").TextContent);
+    }
+
+    [Fact]
     public async Task InboxRendersGroupsAndMarkHandledChangesOnlyTaylorOsState()
     {
         var inbox = new FakeInbox(Overview(
@@ -779,11 +872,13 @@ public sealed class MailTabTests
     private sealed class FakeOrchestrator : IAgentOrchestratorService
     {
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
+        public Guid? PreviewId { get; init; }
 
         public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
         {
             Requests.Add((ownerId, request));
-            return Task.FromResult(new WorkItemProgress(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
+            var id = request.Kind == JobKind.PrepareBriefingCleanup && PreviewId is { } preview ? preview.ToString() : request.Id;
+            return Task.FromResult(new WorkItemProgress(id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind, request.ConnectionAlias));
         }
 

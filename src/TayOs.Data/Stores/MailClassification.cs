@@ -6,7 +6,9 @@ public enum MailCategory
     TakeAction,
     Verify,
     Read,
-    None
+    None,
+    // Saved user feedback, not a classification outcome.
+    NotForMe
 }
 
 /// <summary>The only cleanup suggestions a classification may return. Suggestions are never applied automatically.</summary>

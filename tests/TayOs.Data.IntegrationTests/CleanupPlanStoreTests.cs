@@ -32,9 +32,19 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             ("b", MailCategory.None, MailSuggestion.Archive));
 
         var first = await SaveBriefingAsync(2);
+        var revision = Assert.Single(first.Messages, m => m.Id == "a").ContentVersion;
+        var undo = Assert.IsType<InboxAttentionUndo>(await data.Inbox.DismissAsync(data.OwnerId, alias, "a", revision,
+            InboxDisposition.NotForMe, default));
+        var dismissed = Assert.Single((await data.Briefings.ReadAsync(data.OwnerId, alias, default))!.Messages, m => m.Id == "a");
+        Assert.Equal(BriefingSection.Fyi, dismissed.Section);
+        Assert.False(dismissed.CanMove);
+        Assert.True(await data.Inbox.UndoDismissalAsync(data.OwnerId, undo, default));
+        Assert.Equal(BriefingSection.NeedsYou, Assert.Single((await data.Briefings.ReadAsync(data.OwnerId, alias, default))!.Messages,
+            m => m.Id == "a").Section);
         Assert.True(await data.Briefings.UpdateAsync(data.OwnerId, alias, first.Revision, current =>
             current with { Messages = current.Messages.Select(m => m.Id == "a"
                 ? m with { Section = BriefingSection.Handled } : m with { Keep = true }).ToArray() }, default));
+        Assert.Empty((await data.Inbox.GetTodayAsync(data.OwnerId, default)).NeedsYou.Messages);
 
         await data.SeedAsync(data.OwnerId, alias, handled, kept, newcomer);
         await data.ClassifyAsync(data.OwnerId, alias, ("c", MailCategory.Reply, MailSuggestion.Keep));
@@ -51,6 +61,9 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         await data.SeedAsync(data.OwnerId, alias, handled, kept with { Preview = "Delivery update changed." });
         var changed = Assert.IsType<BriefingSnapshot>(await data.Briefings.ReadInputsAsync(data.OwnerId, alias, 1, default));
         Assert.DoesNotContain("b", changed.Corrections.Keys);
+        Assert.True(await data.Briefings.UpdateAsync(data.OwnerId, alias, second.Revision, current =>
+            current with { Messages = current.Messages.Select(m => m with { Section = BriefingSection.Fyi, Keep = true }).ToArray() }, default));
+        Assert.Empty((await data.Inbox.GetTodayAsync(data.OwnerId, default)).NeedsYou.Messages);
 
         async Task<InboxBriefing> SaveBriefingAsync(int limit)
         {

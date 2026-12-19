@@ -1,5 +1,6 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components;
@@ -31,6 +32,46 @@ public sealed class PaneViewCompositionTests
 
         Assert.Equal("Mail", shell.Find("nav [aria-current=true]").TextContent.Trim());
         Assert.Equal("Inbox", shell.Find("main").TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task APaneCanOpenAnotherPaneAtASection()
+    {
+        await using var context = new BunitContext();
+        var view = new NavigationTestPaneView();
+        DashboardTab[] tabs =
+        [
+            new() { Id = "today", Title = "Today", Icon = "", Content = view.Render(new([], null, default, default)) },
+            new() { Id = "mail", Title = "Mail", Icon = "", Content = view.Render(new([], null, default, default)) }
+        ];
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs).Add(c => c.DefaultTabId, "today"));
+
+        await shell.Find("main button").ClickAsync(new MouseEventArgs());
+
+        Assert.Equal("Mail", shell.Find("nav [aria-current=true]").TextContent.Trim());
+        Assert.Equal("mail:briefing:work", shell.Find("main output").TextContent);
+    }
+
+    private sealed class NavigationTestPaneView : PaneView<NavigationTestPane>
+    {
+        public override string Id => "navigation-test";
+        public override string Title => "Navigation test";
+        public override string Icon => "";
+    }
+
+    private sealed class NavigationTestPane : PaneComponent
+    {
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            builder.OpenElement(0, "button");
+            builder.AddAttribute(1, "onclick", EventCallback.Factory.Create(this, () =>
+                Navigation!.Navigate.InvokeAsync(PaneDestination.MailBriefing("work"))));
+            builder.AddContent(2, "Open Briefing");
+            builder.CloseElement();
+            builder.OpenElement(3, "output");
+            builder.AddContent(4, $"{Navigation?.Current.PaneId}:{Navigation?.Current.Section}:{Navigation?.Current.Account}");
+            builder.CloseElement();
+        }
     }
 
     [Fact]

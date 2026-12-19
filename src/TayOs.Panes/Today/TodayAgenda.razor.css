@@ -1,24 +1,2 @@
-.today-agenda__later summary {
-    cursor: pointer;
-    color: var(--text-muted);
-}
-
-.today-agenda__notes h4 {
-    margin: 0.75rem 0 0.25rem;
-    font-size: 0.875rem;
-}
-
-.today-agenda__notes p,
-.today-agenda__conflicts {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-}
-
-.today-agenda__conflicts {
-    padding-inline-start: 1.25rem;
-}
-
-.today-agenda__free {
-    margin-block-start: 0.5rem !important;
-}
+.today-agenda__warning { margin: 0; color: var(--warning); }
+.today-agenda__tomorrow { margin: 0; color: var(--text-muted); font-size: 0.875rem; overflow-wrap: anywhere; }

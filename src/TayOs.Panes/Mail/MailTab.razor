@@ -25,6 +25,9 @@
         case MailView.Settings:
             <SettingsView Selection="_selection" />
             break;
+        case MailView.Briefing:
+            <InboxBriefingCard @key="_briefingMailbox" Context="Context" InitialMailbox="@_briefingMailbox" AttentionChanged="ReloadAsync" />
+            break;
         default:
             @if (_session.OwnerId is null)
             {
@@ -63,6 +66,8 @@
     private MailView _view = MailView.Inbox;
     private MessageList? _list;
     private string? _jobFingerprint;
+    private PaneDestination? _destination;
+    private string? _briefingMailbox;
 
     private bool ShowsFolder => _view == MailView.Inbox && _inbox.HasMailboxes;
 
@@ -127,6 +132,28 @@
             await ReloadAsync();
         }
         _jobFingerprint = fingerprint;
+
+        if (Navigation?.Current != _destination)
+        {
+            _destination = Navigation?.Current;
+            switch (_destination?.Section)
+            {
+                case "briefing":
+                    _briefingMailbox = _destination.Account;
+                    ShowView(MailView.Briefing);
+                    break;
+                case "needs-you":
+                    OpenFolder(PaneInboxGroup.NeedsYou);
+                    if (_destination is { Account: { } alias, ItemId: { } id })
+                    {
+                        var message = _inbox.Overview.Group(PaneInboxGroup.NeedsYou).Messages
+                            .FirstOrDefault(m => m.MailboxAlias == alias && m.MessageId == id);
+                        if (message is not null) _inbox.Select(message);
+                        else _inbox.Message = "That message is no longer on the Needs you list.";
+                    }
+                    break;
+            }
+        }
     }
 
     private async Task ReloadAsync()

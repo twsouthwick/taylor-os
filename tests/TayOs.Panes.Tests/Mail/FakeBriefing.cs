@@ -1,0 +1,58 @@
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Mail;
+using TayOs.Models;
+using Xunit;
+
+namespace TayOs.Panes.Tests.Mail;
+
+internal sealed class FakeBriefing : IInboxBriefingInputs
+{
+    private static readonly DateTimeOffset Now = new(2026, 3, 9, 8, 0, 0, TimeSpan.Zero);
+    public List<(Guid, string, string)> Originals { get; } = [];
+    public List<(Guid, string)> Reads { get; } = [];
+
+    public InboxBriefing Briefing { get; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Now,
+        [
+            new("needs", 1, "Finance", "Budget", BriefingSection.NeedsYou, BriefingSection.NeedsYou, "Sign budget.",
+                "You were asked to sign.", [new("Review budget")], false),
+            new("fyi", 1, "Store", "Order", BriefingSection.Fyi, BriefingSection.Fyi, "Shipped.", "", [], true),
+            new("junk", 1, "Deals", "Promo", BriefingSection.Junk, BriefingSection.Junk, "Sale.", "", [], true)
+        ], [new("Shipping", "The order is on its way.", ["fyi"])], 0);
+
+    public PaneCleanupPlan Plan { get; private set; } = new(Guid.NewGuid(), "outlook-1", PaneCleanupStatus.Prepared, Now.AddMinutes(10),
+        "digest", 0, [
+            new("f", "Store", "Order", "Move to Archive", 1, false, 0, 0, 0, 0),
+            new("j", "Deals", "Promo", "Move to Deleted Items", 1, false, 0, 0, 0, 0)
+        ]);
+
+    public Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<PaneInboxMailbox>>([
+            new("outlook-1", "Work", "Outlook", Now, null, false, false, true),
+            new("gmail-1", "Personal", "Gmail", Now, null, false, false)
+        ]);
+
+    public Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct)
+    {
+        Reads.Add((owner, alias));
+        return Task.FromResult<InboxBriefing?>(alias == "outlook-1" ? Briefing : null);
+    }
+
+    public Task<BriefingOriginal?> ReadOriginalAsync(Guid owner, string alias, BriefingMessage message, CancellationToken ct)
+    {
+        Originals.Add((owner, alias, message.Id));
+        return Task.FromResult<BriefingOriginal?>(new("Synthetic <preview>", "https://outlook.office.com/mail/inbox/id/test"));
+    }
+
+    public Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct) =>
+        throw new NotSupportedException();
+
+    public Task<PaneCleanupPlan?> ReadPlanAsync(Guid owner, string alias, Guid planId, CancellationToken ct) =>
+        Task.FromResult<PaneCleanupPlan?>(alias == Plan.MailboxAlias && planId == Plan.Id ? Plan : null);
+
+    public Task<PaneCleanupPlan?> SelectAsync(Guid owner, string alias, Guid planId, string key, bool selected, CancellationToken ct)
+    {
+        Assert.Equal(("outlook-1", Plan.Id, "j", false), (alias, planId, key, selected));
+        Plan = Plan with { Digest = "updated-digest", Groups = [Plan.Groups[0], Plan.Groups[1] with { Excluded = true }] };
+        return Task.FromResult<PaneCleanupPlan?>(Plan);
+    }
+}

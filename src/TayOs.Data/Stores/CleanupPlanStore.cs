@@ -724,6 +724,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         message is null ? "No longer in the synced Inbox."
         : message.ContentVersion != item.ContentVersion ? "Changed since the preview."
         : message.HandledAtUtc is not null ? "Marked handled after the preview."
+        : message.Attention == MailCategory.NotForMe ? "Marked as not for you after the preview."
         : message.Attention != MailCategory.None ? "Now needs you."
         // Agent and briefing plans may choose an action other than the suggestion, but never another destination.
         : plan.Source is CleanupPlanSource.Agent or CleanupPlanSource.Briefing

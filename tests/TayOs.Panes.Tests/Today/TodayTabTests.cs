@@ -7,6 +7,7 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
 using TayOs.Models;
+using TayOs.Panes.Tests.Mail;
 using TayOs.Services;
 using Xunit;
 
@@ -25,7 +26,7 @@ public sealed class TodayTabTests
     public async Task AgendaShowsOwnedEventsConflictsAndFreeTimeInTheDeviceTimeZone()
     {
         var calendars = new FakeCalendars(Account(
-            ("work", "Work", [Event("Standup", 10, 11), Event("Design review", 10.5, 11.5)]),
+            ("work", "Work", [Event("Early call", 7, 7.5), Event("Standup", 10, 11), Event("Design review", 10.5, 11.5)]),
             ("home", "Home", [Event("Dentist", 14, 15)])));
         await using var context = CreateContext(calendars);
 
@@ -37,13 +38,16 @@ public sealed class TodayTabTests
         Assert.Contains("Time zone: UTC", tab.Markup);
         Assert.Contains("Standup", tab.Markup);
         Assert.Contains("Dentist", tab.Markup);
-        Assert.Contains("Standup overlaps Design review", tab.Markup);
-        Assert.Contains("Based on saved timed events.", tab.Markup);
+        Assert.Contains("Standup · in 2 h", tab.Find(".now-next").TextContent);
+        Assert.Contains("Overlaps Design review", tab.Find(".now-next").TextContent);
+        Assert.Contains(Now.AddHours(1).ToString("t"), tab.Find(".now-next").TextContent);
+        Assert.EndsWith("1", tab.Find("a[href='#today-week-heading']").TextContent);
         Assert.Equal("Mon, Mar 9", tab.Find(".pane-command-bar__badge").TextContent);
         var today = tab.Find(".agenda-day");
-        Assert.StartsWith("Today: ", today.QuerySelector("h4")!.TextContent);
-        Assert.Equal(["Overlap", "Overlap", null], today.QuerySelectorAll(".agenda-event")
-            .Select(item => item.QuerySelector(".status-chip")?.TextContent));
+        Assert.Contains("Early call", today.QuerySelector(".agenda-event[data-past]")!.TextContent);
+        Assert.Contains("Now", today.QuerySelector(".agenda-now")!.TextContent);
+        Assert.Equal(2, today.QuerySelector(".agenda-overlap")!.QuerySelectorAll(".agenda-event").Length);
+        Assert.Contains("Free", today.QuerySelector(".agenda-free")!.TextContent);
         Assert.Empty(tab.FindAll("label.calendar-inclusion"));
     }
 
@@ -55,54 +59,35 @@ public sealed class TodayTabTests
 
         var tab = Render(context);
 
-        Assert.Equal(["today-agenda-heading"], tab.FindAll(".today-dashboard__main h3").Select(heading => heading.Id));
-        Assert.Equal(["contributed-item", "today-needs-you-heading", "today-jobs-heading"],
-            tab.FindAll(".today-dashboard__side h3").Select(heading => heading.Id));
+        Assert.Equal(["today-now-next-heading", "today-needs-you-heading", "today-agenda-heading", "today-week-heading", "contributed-item"],
+            tab.FindAll(".today-dashboard h3").Select(heading => heading.Id));
     }
 
     [Fact]
-    public async Task MailContributionDrillsIntoSyncedMailAndQueuesOnlyReviewedCleanup()
+    public async Task MailContributionShowsOnlyDigestCountsAndNavigatesToTheSelectedBriefing()
     {
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(orchestrator: orchestrator);
-        var inputs = new FakeOrchestrator.FakeBriefing();
+        var inputs = new FakeBriefing();
         context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
         context.Services.AddSingleton(new PaneViewManager([new TodayPaneView(), new MailPaneView()]));
-        orchestrator.QueueResult = request => request.Kind == JobKind.PrepareBriefingCleanup ? inputs.Plan.Id.ToString() : request.Id;
+        PaneDestination? destination = null;
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
+            new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
 
         var tab = Render(context);
-        Assert.Equal(["today-agenda-heading", "inbox-briefing-title"], tab.FindAll(".today-dashboard__main h3").Select(h => h.Id));
-        var card = tab.Find(".inbox-briefing");
-        Assert.Contains("Why it needs you: You were asked to sign.", card.TextContent);
-        Assert.Contains("Just so you know", card.TextContent);
-        Assert.Contains("Junk to approve", card.TextContent);
-        Assert.DoesNotContain("Synthetic <preview>", card.TextContent);
+        Assert.Contains("1 FYI", tab.Find(".digest-counts").TextContent);
+        Assert.Contains("1 junk", tab.Find(".digest-counts").TextContent);
+        Assert.Empty(tab.FindAll(".inbox-briefing"));
+        Assert.DoesNotContain("Sign budget", tab.Markup);
+        await tab.InvokeAsync(() => Button(tab, "Review cleanup").Click());
+        Assert.Equal(PaneDestination.MailBriefing("outlook-1"), destination);
+        Assert.Empty(orchestrator.Requests);
 
-        await tab.InvokeAsync(() => tab.Find(".inbox-briefing details button").Click());
-        Assert.Contains("Synthetic &lt;preview&gt;", tab.Markup);
-        Assert.Equal((OwnerId, "outlook-1", "needs"), Assert.Single(inputs.Originals));
-
-        await tab.InvokeAsync(() => Button(tab, "Apply all").Click());
-        var prepare = Assert.Single(orchestrator.Requests);
-        Assert.Equal(OwnerId, prepare.OwnerId);
-        Assert.Equal(JobKind.PrepareBriefingCleanup, prepare.Request.Kind);
-        Assert.Equal(new BriefingCleanupRequest(inputs.Briefing.JobId, inputs.Briefing.Revision, BriefingCleanupScope.All, false), prepare.Request.BriefingCleanup);
-        Assert.Contains("Preparing the review", tab.Markup);
-
-        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext(
-            [Job(inputs.Plan.Id.ToString(), JobKind.PrepareBriefingCleanup, "outlook-1", WorkItemStatus.Completed)], null, default, default)));
-        var review = tab.Find(".briefing-review");
-        Assert.Contains("Move to Archive", review.TextContent);
-        Assert.Contains("Move to Deleted Items", review.TextContent);
-        Assert.DoesNotContain("Budget", review.TextContent);
-        await tab.InvokeAsync(() => review.QuerySelectorAll("input")[1].Change(false));
-
-        await tab.InvokeAsync(() => Button(tab, "Apply").Click());
-        var apply = orchestrator.Requests[1].Request;
-        Assert.Equal(JobKind.ApplyCleanupPlan, apply.Kind);
-        Assert.Equal("outlook-1", apply.ConnectionAlias);
-        Assert.Equal(inputs.Plan.Id, apply.PreviewJobId);
-        Assert.Equal("updated-digest", apply.ConfirmationDigest);
+        await tab.InvokeAsync(() => Button(tab, "Refresh briefing").Click());
+        var refresh = Assert.Single(orchestrator.Requests);
+        Assert.Equal((OwnerId, JobKind.DigestInboxBriefing, "outlook-1"),
+            (refresh.OwnerId, refresh.Request.Kind, refresh.Request.ConnectionAlias));
     }
 
     [Fact]
@@ -114,8 +99,8 @@ public sealed class TodayTabTests
         var tab = Render(context);
 
         Assert.Contains("This card couldn't be shown.", tab.Find(".today-dashboard__side").TextContent);
-        Assert.Equal(["today-needs-you-heading", "today-jobs-heading"], tab.FindAll(".today-dashboard__side h3").Select(heading => heading.Id));
-        Assert.Single(tab.FindAll(".today-dashboard__main h3"));
+        Assert.Single(tab.FindAll(".today-dashboard__primary h3"));
+        Assert.Equal(2, tab.FindAll(".today-dashboard__main h3").Count);
     }
 
     [Fact]
@@ -127,35 +112,47 @@ public sealed class TodayTabTests
         await using var context = CreateContext(calendars);
         var tab = Render(context);
 
-        await ToggleSources(tab, "Sources");
-        Assert.Equal("true", tab.Find(".today-sources-toggle").GetAttribute("aria-pressed"));
+        Assert.Equal("Synced 10 min ago", tab.Find(".today-sources-toggle").TextContent);
+        await ToggleSources(tab);
+        Assert.Equal("true", tab.Find(".today-sources-toggle").GetAttribute("aria-expanded"));
+        Assert.Contains("Dentist", tab.Find(".today-dashboard").TextContent);
         await tab.InvokeAsync(() => tab.FindAll("label.calendar-inclusion input")[1].Change(false));
 
         Assert.Equal((OwnerId, "outlook-1", "home", false), Assert.Single(calendars.Inclusions));
         Assert.Contains("Calendar inclusion updated.", tab.Markup);
-        await ToggleSources(tab, "Back to Today");
+        await ToggleSources(tab);
+        Assert.Empty(tab.FindAll("#today-sources"));
         Assert.Contains("Standup", tab.Markup);
         Assert.DoesNotContain("Dentist", tab.Markup);
     }
 
-    [Fact]
-    public async Task NeedsYouMarkHandledChangesOnlyTaylorOsStateForTheOwner()
+    [Theory]
+    [InlineData("Handled", PaneInboxDismissal.Handled)]
+    [InlineData("Not for me", PaneInboxDismissal.NotForMe)]
+    public async Task NeedsYouDismissesImmediatelyAndOffersUndo(string label, PaneInboxDismissal disposition)
     {
+        var message = Message("a", "Contract to sign") with { BriefingWhy = "The contract requires your signature.", BriefingSummary = "Legal sent a contract." };
         var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 2,
-            [Message("a", "Contract to sign"), Message("b", "Reply to Bob")])));
+            [message, Message("b", "Reply to Bob")]))) { PauseDismissal = new() };
         await using var context = CreateContext(inbox: inbox);
         var tab = Render(context);
 
-        Assert.Contains("Contract to sign", tab.Markup);
-        Assert.Contains("Alice Gmail", tab.Markup);
+        Assert.Contains(message.BriefingWhy, tab.Find(".today-message__why").TextContent);
+        Assert.Contains(message.BriefingSummary, tab.Find(".today-message__summary").TextContent);
+        Assert.Equal("1 h ago", tab.Find(".today-message time").TextContent);
 
-        await tab.InvokeAsync(() => tab.FindAll("button").First(button => button.TextContent.Trim() == "Mark handled").Click());
+        var click = tab.FindAll(".today-row-actions button").First(button => button.TextContent.Trim() == label).ClickAsync(new());
+        tab.WaitForAssertion(() => Assert.DoesNotContain("Contract to sign", tab.Markup));
+        inbox.PauseDismissal.SetResult();
+        await click;
 
-        Assert.Equal((OwnerId, "gmail-1", "a", true), Assert.Single(inbox.Handled));
+        Assert.Equal((OwnerId, "gmail-1", "a", disposition), Assert.Single(inbox.Dismissed));
         Assert.All(inbox.Reads, owner => Assert.Equal(OwnerId, owner));
         Assert.DoesNotContain("Contract to sign", tab.Markup);
         Assert.Contains("Reply to Bob", tab.Markup);
-        Assert.Contains("Your mailbox was not changed.", tab.Find("[role=status]").TextContent);
+        await tab.InvokeAsync(() => Button(tab, "Undo").Click());
+        Assert.Contains("Contract to sign", tab.Markup);
+        Assert.Empty(tab.FindAll(".today-undo"));
     }
 
     [Fact]
@@ -165,11 +162,14 @@ public sealed class TodayTabTests
         var jobsChanged = 0;
         var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
         await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox, orchestrator);
+        PaneDestination? destination = null;
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
+            new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
         var paneContext = new PaneViewContext([], null, default, default,
             EventCallback.Factory.Create(this, () => jobsChanged++));
         var tab = Render(context, paneContext);
-        await ToggleSources(tab, "Sources");
 
+        await ToggleSources(tab);
         await tab.InvokeAsync(() => Button(tab, "Refresh calendars").Click());
         await tab.InvokeAsync(() => Button(tab, "Refresh Inbox").Click());
 
@@ -187,12 +187,10 @@ public sealed class TodayTabTests
 
         Assert.True(Button(tab, "Refresh calendars").HasAttribute("disabled"));
         Assert.True(Button(tab, "Refreshing Inbox…").HasAttribute("disabled"));
-        await ToggleSources(tab, "Back to Today");
-        Assert.Equal("2", tab.Find(".today-jobs .today-card__count").TextContent);
-        var active = tab.Find(".today-jobs").TextContent;
-        Assert.Contains("SyncCalendar — Running", active);
-        Assert.Contains("SyncInbox — Queued", active);
-        Assert.DoesNotContain("Completed", active);
+        await ToggleSources(tab);
+        Assert.Equal("Running · 2", tab.Find(".today-jobs-pill").TextContent.Trim());
+        await tab.Find(".today-jobs-pill").ClickAsync(new());
+        Assert.Equal(new PaneDestination("workstreams"), destination);
     }
 
     [Fact]
@@ -268,11 +266,27 @@ public sealed class TodayTabTests
 
         Assert.Contains("Calendar data is temporarily unavailable.", tab.Markup);
         Assert.Contains("Inbox data is temporarily unavailable.", tab.Markup);
-        Assert.Contains("No active jobs.", tab.Markup);
+        Assert.Equal("true", tab.Find(".today-sources-toggle").GetAttribute("data-warning"));
+        Assert.Empty(tab.FindAll(".today-jobs-pill"));
+    }
+
+    [Fact]
+    public async Task CurrentEventAndDismissibleZoneFallbackUseTheSameClock()
+    {
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", [Event("Current call", 7.5, 8.5)]))),
+            zone: "not-a-zone");
+        var tab = Render(context);
+
+        Assert.Contains("Happening now", tab.Find(".now-next").TextContent);
+        Assert.Contains("Current call · ends in 30 min", tab.Find(".now-next").TextContent);
+        Assert.Contains("Times are shown in UTC", tab.Find("[data-state=time-zone]").TextContent);
+        await Button(tab, "Dismiss").ClickAsync(new());
+        Assert.Empty(tab.FindAll("[data-state=time-zone]"));
+        Assert.Contains("Time zone: UTC", tab.Markup);
     }
 
     private static BunitContext CreateContext(FakeCalendars? calendars = null, FakeInbox? inbox = null,
-        FakeOrchestrator? orchestrator = null)
+        FakeOrchestrator? orchestrator = null, string zone = "UTC")
     {
         var context = new BunitContext();
         context.Services.AddSingleton<ICalendarPaneSource>(calendars ?? new FakeCalendars([]));
@@ -283,15 +297,15 @@ public sealed class TodayTabTests
         context.Services.AddLogging();
         context.Services.TryAddSingleton(new PaneViewManager([new TodayPaneView()]));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
-        context.JSInterop.SetupModule(ModulePath).Setup<string>("getTimeZone").SetResult("UTC");
+        context.JSInterop.SetupModule(ModulePath).Setup<string>("getTimeZone").SetResult(zone);
         return context;
     }
 
     private static IRenderedComponent<TodayTab> Render(BunitContext context, PaneViewContext? paneContext = null) =>
         context.Render<TodayTab>(parameters => parameters.Add(p => p.Context, paneContext ?? new PaneViewContext([], null, default, default)));
 
-    private static Task ToggleSources(IRenderedComponent<TodayTab> tab, string text) =>
-        tab.InvokeAsync(() => Button(tab, text).Click());
+    private static Task ToggleSources(IRenderedComponent<TodayTab> tab) =>
+        tab.InvokeAsync(() => tab.Find(".today-sources-toggle").Click());
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<TodayTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
@@ -335,7 +349,8 @@ public sealed class TodayTabTests
     {
         private PaneInboxToday? _today = today;
         public List<Guid> Reads { get; } = [];
-        public List<(Guid, string, string, bool)> Handled { get; } = [];
+        public List<(Guid, string, string, PaneInboxDismissal)> Dismissed { get; } = [];
+        public TaskCompletionSource? PauseDismissal { get; init; }
 
         public Task<PaneInboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct)
         {
@@ -343,12 +358,19 @@ public sealed class TodayTabTests
             return failure is null ? Task.FromResult(_today!) : Task.FromException<PaneInboxToday>(failure);
         }
 
-        public Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct)
+        public async Task<Func<CancellationToken, Task<bool>>?> DismissAsync(Guid ownerId, PaneInboxMessage message,
+            PaneInboxDismissal action, CancellationToken ct)
         {
-            Handled.Add((ownerId, alias, messageId, handled));
-            var remaining = _today!.NeedsYou.Messages.Where(m => m.MessageId != messageId).ToArray();
-            _today = _today with { NeedsYou = _today.NeedsYou with { Messages = remaining, Total = remaining.Length } };
-            return Task.FromResult(true);
+            Dismissed.Add((ownerId, message.MailboxAlias, message.MessageId, action));
+            if (PauseDismissal is not null) await PauseDismissal.Task;
+            var before = _today!;
+            var remaining = before.NeedsYou.Messages.Where(m => m != message).ToArray();
+            _today = before with { NeedsYou = before.NeedsYou with { Messages = remaining, Total = remaining.Length } };
+            return _ =>
+            {
+                _today = before;
+                return Task.FromResult(true);
+            };
         }
     }
 
@@ -356,7 +378,6 @@ public sealed class TodayTabTests
     {
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
         public Exception? Failure { get; set; }
-        public Func<TabWorkRequest, string>? QueueResult { get; set; }
 
         public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
         {
@@ -366,51 +387,8 @@ public sealed class TodayTabTests
                 return Task.FromException<WorkItemProgress>(failure);
             }
             Requests.Add((ownerId, request));
-            return Task.FromResult(new WorkItemProgress(QueueResult?.Invoke(request) ?? request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
+            return Task.FromResult(new WorkItemProgress(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind, request.ConnectionAlias));
-        }
-
-        public sealed class FakeBriefing : IInboxBriefingInputs
-        {
-            public List<(Guid, string, string)> Originals { get; } = [];
-
-            public InboxBriefing Briefing { get; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Now,
-                [
-                    new("needs", 1, "Finance", "Budget", BriefingSection.NeedsYou, BriefingSection.NeedsYou, "Sign budget.",
-                        "You were asked to sign.", [new("Review budget")], false),
-                    new("fyi", 1, "Store", "Order", BriefingSection.Fyi, BriefingSection.Fyi, "Shipped.", "", [], true),
-                    new("junk", 1, "Deals", "Promo", BriefingSection.Junk, BriefingSection.Junk, "Sale.", "", [], true)
-                ], [new("Shipping", "The order is on its way.", ["fyi"])], 0);
-
-            public PaneCleanupPlan Plan { get; private set; } = new(Guid.NewGuid(), "outlook-1", PaneCleanupStatus.Prepared, Now.AddMinutes(10),
-                "digest", 0, [
-                    new("f", "Store", "Order", "Move to Archive", 1, false, 0, 0, 0, 0),
-                    new("j", "Deals", "Promo", "Move to Deleted Items", 1, false, 0, 0, 0, 0)
-                ]);
-
-            public Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
-                Task.FromResult<IReadOnlyList<PaneInboxMailbox>>([new("outlook-1", "Work", "Outlook", Now, null, false, false, true)]);
-
-            public Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct) => Task.FromResult<InboxBriefing?>(Briefing);
-
-            public Task<BriefingOriginal?> ReadOriginalAsync(Guid owner, string alias, BriefingMessage message, CancellationToken ct)
-            {
-                Originals.Add((owner, alias, message.Id));
-                return Task.FromResult<BriefingOriginal?>(new("Synthetic <preview>", "https://outlook.office.com/mail/inbox/id/test"));
-            }
-
-            public Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct) =>
-                throw new NotSupportedException();
-
-            public Task<PaneCleanupPlan?> ReadPlanAsync(Guid owner, string alias, Guid planId, CancellationToken ct) =>
-                Task.FromResult<PaneCleanupPlan?>(Plan);
-
-            public Task<PaneCleanupPlan?> SelectAsync(Guid owner, string alias, Guid planId, string key, bool selected, CancellationToken ct)
-            {
-                Assert.Equal((OwnerId, "outlook-1", Plan.Id, "j", false), (owner, alias, planId, key, selected));
-                Plan = Plan with { Digest = "updated-digest", Groups = [Plan.Groups[0], Plan.Groups[1] with { Excluded = true }] };
-                return Task.FromResult<PaneCleanupPlan?>(Plan);
-            }
         }
 
         public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default) =>

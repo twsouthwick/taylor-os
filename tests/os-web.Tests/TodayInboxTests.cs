@@ -35,6 +35,17 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await test.ClassifyAsync(test.OtherOwnerId, other, ("shared", MailCategory.Reply, MailSuggestion.Keep));
         var savedToday = await test.Inbox.GetTodayAsync(test.OwnerId, default);
         Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
+        var outlookMessage = Assert.Single(savedToday.NeedsYou.Messages, message => message.MailboxAlias == outlook);
+        var queue = test.Services.GetRequiredService<PostgresJobQueue>();
+        var grant = await test.Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(test.OwnerId, outlook, default);
+        await queue.EnqueueAsync(test.OwnerId, new("briefing", "mail", "Refresh briefing", Kind: JobKind.DigestInboxBriefing,
+            ConnectionAlias: outlook), replaySafe: true, default);
+        var digestJob = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        var briefing = new InboxBriefing(digestJob.Id, Guid.NewGuid(), grant!.Revision, outlookMessage.ReceivedAtUtc,
+            [new("shared", outlookMessage.ContentVersion, outlookMessage.Sender, outlookMessage.Subject, BriefingSection.NeedsYou,
+                BriefingSection.NeedsYou, "A deadline is approaching.", "You need to approve the change.", [], false)], [], 0);
+        Assert.True(await queue.FinishAsync(digestJob, WorkItemStatus.Completed, "Done.", null,
+            new JobResult([], [], 1, 0) { InboxBriefing = briefing }, TimeSpan.Zero, default));
         Assert.True(await test.WithSyntheticLeaseAsync(test.OwnerId, gmail, fence =>
             test.Inbox.RecordFailureAsync(test.OwnerId, gmail, InboxSyncStatus.Failed, "Inbox refresh failed.", fence, default)));
         await test.Orchestrator.QueueAsync(test.OtherOwnerId, new TabWorkRequest("bob-refresh", "mail", "Private job",
@@ -69,11 +80,17 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
             .Add(component => component.WorkItems, paneContext.WorkItems));
         tab.WaitForAssertion(() =>
         {
-            Assert.Contains("Inbox briefing", tab.Markup);
+            Assert.Contains("Inbox digest", tab.Markup);
             Assert.Contains("Gmail needs a reply", tab.Markup);
             Assert.Contains("Outlook needs action", tab.Markup);
             Assert.Contains("An Inbox couldn't be refreshed. See Sources for details.", tab.Markup);
         });
+        var outlookRow = Assert.Single(tab.FindAll(".today-message"), row => row.TextContent.Contains("Outlook needs action", StringComparison.Ordinal));
+        Assert.Contains("You need to approve the change.", outlookRow.TextContent);
+        Assert.Contains("A deadline is approaching.", outlookRow.TextContent);
+        var gmailRow = Assert.Single(tab.FindAll(".today-message"), row => row.TextContent.Contains("Gmail needs a reply", StringComparison.Ordinal));
+        Assert.Contains("Reason.", gmailRow.TextContent);
+        Assert.DoesNotContain("You need to approve the change.", gmailRow.TextContent);
         Assert.DoesNotContain("Unclassified mail", tab.Markup);
         Assert.DoesNotContain("Other owner's mail", tab.Markup);
         Assert.DoesNotContain("bob-gmail", tab.Markup);
@@ -88,17 +105,17 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await gmailAccount.QuerySelector("button")!.ClickAsync(new MouseEventArgs());
         Assert.Equal(1, refreshCount);
         var jobs = await test.Orchestrator.GetAllAsync(test.OwnerId);
-        var refresh = Assert.Single(jobs);
+        var refresh = Assert.Single(jobs, job => job.Kind == JobKind.SyncInbox);
         Assert.Equal((JobKind.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
         paneContext = paneContext with { WorkItems = jobs };
         tab.Render(parameters => parameters
             .Add(component => component.Tabs, paneViews.Compose(paneContext))
             .Add(component => component.WorkItems, paneContext.WorkItems));
         await tab.Find(".today-sources-toggle").ClickAsync(new MouseEventArgs());
-        tab.WaitForAssertion(() => Assert.Contains($"{refresh.Title} — Queued: {refresh.Message}", tab.FindAll("li").Select(li => li.TextContent)));
+        tab.WaitForAssertion(() => Assert.Equal("Running · 1", tab.Find(".today-jobs-pill").TextContent.Trim()));
 
-        var gmailMessage = Assert.Single(tab.FindAll("li"), row => row.TextContent.Contains("Gmail needs a reply", StringComparison.Ordinal));
-        await gmailMessage.QuerySelector("button")!.ClickAsync(new MouseEventArgs());
+        var gmailMessage = Assert.Single(tab.FindAll(".today-message"), row => row.TextContent.Contains("Gmail needs a reply", StringComparison.Ordinal));
+        await gmailMessage.QuerySelector(".today-row-actions button")!.ClickAsync(new MouseEventArgs());
         Assert.DoesNotContain("Gmail needs a reply", tab.Markup);
         Assert.Contains("Outlook needs action", tab.Markup);
         var handled = Assert.Single((await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(Mailbox: gmail), default)).Messages,

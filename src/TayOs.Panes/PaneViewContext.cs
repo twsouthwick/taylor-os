@@ -15,4 +15,7 @@ public abstract class PaneComponent : ComponentBase
 {
     [Parameter, EditorRequired]
     public PaneViewContext Context { get; set; } = default!;
+
+    [CascadingParameter]
+    public PaneNavigation? Navigation { get; set; }
 }

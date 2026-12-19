@@ -1,21 +1,14 @@
-<TodayCard Title="Running" HeadingId="today-jobs-heading" Class="today-jobs" Count="@Active.Count">
-    @if (Active.Count == 0)
-    {
-        <p class="today-card__empty">No active jobs.</p>
-    }
-    else
-    {
-        <ul class="today-jobs__list">
-            @foreach (var item in Active)
-            {
-                <li @key="item.Id">@item.Title — @item.StatusLabel: @item.Message</li>
-            }
-        </ul>
-    }
-</TodayCard>
+@if (Active > 0)
+{
+    <button type="button" class="today-jobs-pill" @onclick="OnOpen" aria-label="@($"{Active} active jobs. Open Workstreams")">
+        Running · @Active
+    </button>
+}
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<WorkItemProgress> Jobs { get; set; } = [];
 
-    private IReadOnlyList<WorkItemProgress> Active => Jobs.Where(item => !item.IsTerminal).ToArray();
+    [Parameter] public EventCallback OnOpen { get; set; }
+
+    private int Active => Jobs.Count(item => !item.IsTerminal);
 }

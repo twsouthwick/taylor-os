@@ -176,6 +176,8 @@
 
 @code {
     [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
+    [Parameter] public string? InitialMailbox { get; set; }
+    [Parameter] public EventCallback AttentionChanged { get; set; }
 
     private IReadOnlyList<PaneInboxMailbox> _mailboxes = [];
     private InboxBriefing? _briefing;
@@ -189,6 +191,8 @@
     private bool ReviewOpen => _previewId is not null;
     private bool CanReview => !_busy && !ReviewOpen && Mailbox?.CleanupEnabled == true;
     private bool Active(JobKind kind) => Context.WorkItems.Any(j => j.Kind == kind && j.ConnectionAlias == _alias && !j.IsTerminal);
+
+    protected override void OnInitialized() => _alias = InitialMailbox;
 
     protected override Task OnParametersSetAsync() => _busy ? Task.CompletedTask : RunAsync(LoadAsync, clearNotice: false);
 
@@ -251,6 +255,10 @@
         if (!await Inputs.UpdateAsync(owner, _alias, _briefing.Revision, new(kind, ids, index), default))
         {
             _notice = "The briefing changed or is refreshing. Review the latest version and try again.";
+        }
+        else if (kind is BriefingEditKind.Handled or BriefingEditKind.NotForMe or BriefingEditKind.NeedsMe)
+        {
+            await AttentionChanged.InvokeAsync();
         }
         await LoadAsync(owner);
     });

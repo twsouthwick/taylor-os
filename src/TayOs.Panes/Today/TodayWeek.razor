@@ -1,0 +1,48 @@
+<TodayCard Title="This week" HeadingId="today-week-heading">
+    @if (Agenda is { } agenda)
+    {
+        <ul class="week-strip">
+            @foreach (var day in agenda.Days)
+            {
+                var (busy, conflict) = TodaySchedule.Load(day);
+                <li @key="day.Date">
+                    <button type="button" aria-expanded="@(_selected == day.Date ? "true" : "false")" aria-controls="today-week-detail"
+                            @onclick="() => _selected = _selected == day.Date ? null : day.Date">
+                        <strong>@day.Date.ToString("ddd d")</strong>
+                        <meter min="0" max="100" value="@busy" aria-label="@($"{busy}% busy in saved calendar")"></meter>
+                        <span>@TodayAgenda.EventCount(day.Events.Length)</span>
+                        @if (conflict)
+                        {
+                            <span class="week-conflict">Overlap</span>
+                        }
+                    </button>
+                </li>
+            }
+        </ul>
+        <div id="today-week-detail">
+            @if (agenda.Days.FirstOrDefault(day => day.Date == _selected) is { } selected)
+            {
+                <strong>@selected.Date.ToString("dddd, MMM d")</strong>
+                <AgendaDayView Day="selected" Time="Time" />
+            }
+        </div>
+    }
+    else if (Loading)
+    {
+        <TodaySkeleton Label="Loading the week" />
+    }
+    else
+    {
+        <p class="today-card__empty">No weekly agenda available.</p>
+    }
+    <div><button type="button" @onclick="OnCalendar">Open Calendar</button></div>
+</TodayCard>
+
+@code {
+    [Parameter] public CalendarAgenda? Agenda { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
+    [Parameter] public EventCallback OnCalendar { get; set; }
+
+    private DateOnly? _selected;
+}

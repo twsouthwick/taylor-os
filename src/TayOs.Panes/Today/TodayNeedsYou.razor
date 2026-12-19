@@ -1,47 +1,91 @@
 <TodayCard Title="Needs you" HeadingId="today-needs-you-heading" Class="today-needs-you" Count="@Inbox?.NeedsYou.Total">
-    @if (Inbox is { } inbox)
+    @if (Error is not null)
     {
-        @if (inbox.Mailboxes.Count == 0)
+        <p class="today-card__warning" role="status">@Error</p>
+    }
+    @if (DismissalError is not null)
+    {
+        <p class="today-card__warning" role="status">@DismissalError</p>
+    }
+    @if (UndoLabel is not null)
+    {
+        <div class="today-undo" role="status">
+            @UndoLabel <button type="button" disabled="@Busy" @onclick="OnUndo">Undo</button>
+        </div>
+    }
+    @if (Inbox is null)
+    {
+        if (Error is null)
         {
-            <p class="today-card__empty">Connect Outlook or Gmail in Accounts to see saved Inbox mail.</p>
+            <TodaySkeleton Label="Loading Needs you" />
         }
-        else if (inbox.NeedsYou.Messages.Count == 0)
+    }
+    else
+    {
+        @if (Inbox.Mailboxes.Any(mailbox => mailbox.SyncFailed || mailbox.LastError is not null))
         {
-            <p class="today-card__empty">No saved Inbox messages are marked as needing your attention.</p>
+            <p class="today-card__warning">An Inbox couldn't be refreshed. See Sources for details.</p>
+        }
+        @if (Inbox.Mailboxes.Count == 0)
+        {
+            <p class="today-card__empty">Connect a mailbox in Accounts to get started.</p>
+        }
+        else if (Inbox.NeedsYou.Messages.Count == 0)
+        {
+            <p class="today-card__empty">Nothing needs your attention.</p>
         }
         else
         {
+            var messages = Inbox.NeedsYou.Messages.Take(PaneInboxToday.DisplayLimit).ToArray();
             <ul class="today-messages">
-                @foreach (var message in inbox.NeedsYou.Messages)
+                @foreach (var message in messages)
                 {
                     <li class="today-message" @key="(message.MailboxAlias, message.MessageId)">
-                        <span class="today-message__text">
-                            <strong>@(string.IsNullOrEmpty(message.Subject) ? "(No subject)" : message.Subject)</strong>
-                            <span class="today-message__meta">@message.Sender · @inbox.Mailboxes.FirstOrDefault(mailbox => mailbox.Alias == message.MailboxAlias)?.DisplayName</span>
-                            <span class="today-message__meta">@message.StatusLabel · @Time.Format(message.ReceivedAtUtc, "g")</span>
-                        </span>
-                        <button type="button" disabled="@Busy" @onclick="() => OnMarkHandled.InvokeAsync(message)">Mark handled</button>
+                        <div class="today-message__text">
+                            <div class="today-message__meta">
+                                <span>@(string.IsNullOrWhiteSpace(message.Sender) ? "(Unknown sender)" : message.Sender)</span>
+                                <time datetime="@message.ReceivedAtUtc.ToString("O")">@TodayTime.Age(Now - message.ReceivedAtUtc)</time>
+                            </div>
+                            <strong>@(string.IsNullOrWhiteSpace(message.Subject) ? "(No subject)" : message.Subject)</strong>
+                            <span class="today-message__why">@Why(message)</span>
+                            @if (!string.IsNullOrWhiteSpace(message.BriefingSummary))
+                            {
+                                <span class="today-message__summary">@message.BriefingSummary</span>
+                            }
+                        </div>
+                        <div class="today-row-actions">@Actions(message)</div>
+                        <details class="today-row-menu">
+                            <summary>Actions</summary>
+                            @Actions(message)
+                        </details>
                     </li>
                 }
             </ul>
-            @if (inbox.NeedsYou.HasMore)
+            @if (Inbox.NeedsYou.Total > messages.Length)
             {
-                <p class="today-card__more">Showing @inbox.NeedsYou.Messages.Count of @inbox.NeedsYou.Total. See the rest in Mail.</p>
+                <div><button type="button" class="today-mail-link" @onclick="() => OnMail.InvokeAsync(PaneDestination.MailNeedsYou())">View all @Inbox.NeedsYou.Total in Mail</button></div>
             }
-        }
-        @if (inbox.Mailboxes.Any(mailbox => mailbox.LastError is not null))
-        {
-            <p class="today-card__warning">An Inbox couldn't be refreshed. See Sources for details.</p>
         }
     }
 </TodayCard>
 
 @code {
     [Parameter] public PaneInboxToday? Inbox { get; set; }
-
     [Parameter] public bool Busy { get; set; }
+    [Parameter] public DateTimeOffset Now { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string? DismissalError { get; set; }
+    [Parameter] public string? UndoLabel { get; set; }
+    [Parameter] public EventCallback<(PaneInboxMessage, PaneInboxDismissal)> OnDismiss { get; set; }
+    [Parameter] public EventCallback OnUndo { get; set; }
+    [Parameter] public EventCallback<PaneDestination> OnMail { get; set; }
 
-    [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
+    private static string Why(PaneInboxMessage m) => !string.IsNullOrWhiteSpace(m.BriefingWhy) ? m.BriefingWhy
+        : !string.IsNullOrWhiteSpace(m.Rationale) ? m.Rationale : m.StatusLabel;
 
-    [Parameter] public EventCallback<PaneInboxMessage> OnMarkHandled { get; set; }
+    private RenderFragment Actions(PaneInboxMessage message) => @<text>
+        <button type="button" disabled="@Busy" @onclick="() => OnDismiss.InvokeAsync((message, PaneInboxDismissal.Handled))">Handled</button>
+        <button type="button" disabled="@Busy" @onclick="() => OnDismiss.InvokeAsync((message, PaneInboxDismissal.NotForMe))">Not for me</button>
+        <button type="button" @onclick="() => OnMail.InvokeAsync(PaneDestination.MailNeedsYou(message.MailboxAlias, message.MessageId))">Open in Mail</button>
+    </text>;
 }

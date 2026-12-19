@@ -76,5 +76,9 @@ public sealed class PaneViewRegistrationTests
             [("today", "Today"), ("calendar", "Calendar"), ("overview", "Overview"), ("mail", "Mail"), ("news", "News"), ("messages", "Messages"),
                 ("workstreams", "Workstreams"), ("accounts", "Accounts")],
             tabs.Select(tab => (tab.Id, tab.Title)).ToArray());
+
+        Assert.Equal([("today-now-next", TodayItemPlacement.Top), ("today-needs-you", TodayItemPlacement.Primary),
+                ("today-agenda", TodayItemPlacement.Main), ("inbox-digest", TodayItemPlacement.Side)],
+            scope.ServiceProvider.GetRequiredService<PaneViewManager>().TodayItems().Select(item => (item.Id, item.Placement)).ToArray());
     }
 }
