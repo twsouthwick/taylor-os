@@ -142,7 +142,7 @@ public sealed class SharedCacheTests
     {
         using var cache = new CacheHarness();
         var shared = cache.Shared();
-        var release = new TaskCompletionSource();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         async ValueTask<string> Fetch(CancellationToken ct)
         {
@@ -152,9 +152,9 @@ public sealed class SharedCacheTests
         }
 
         var scope = CacheScope.Connection(Alice, "conn1", 0);
+        // Issue every request before allowing the factory to complete.
         var fetches = Enumerable.Range(0, 10)
             .Select(_ => shared.GetOrCreateAsync(CacheFeature.Agenda, scope, "week", Fetch).AsTask()).ToArray();
-        await Task.Delay(100);
         release.SetResult();
 
         Assert.All(await Task.WhenAll(fetches), value => Assert.Equal("agenda", value));
@@ -166,7 +166,7 @@ public sealed class SharedCacheTests
     {
         using var cache = new CacheHarness();
         var shared = cache.Shared();
-        var release = new TaskCompletionSource();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         async ValueTask<string> Fetch(CancellationToken ct)
         {
@@ -178,7 +178,6 @@ public sealed class SharedCacheTests
         var scope = CacheScope.Connection(Alice, "conn1", 0);
         var fetches = Enumerable.Range(0, 10)
             .Select(_ => shared.GetOrCreateAsync(CacheFeature.Agenda, scope, "week", Fetch).AsTask()).ToArray();
-        await Task.Delay(100);
         release.SetResult();
 
         foreach (var fetch in fetches)
@@ -197,11 +196,11 @@ public sealed class SharedCacheTests
         await cache.Shared().GetOrCreateAsync(CacheFeature.MailBody, scope, "m1", _ => ValueTask.FromResult("a"), TimeSpan.FromDays(7));
         await cache.Shared().GetOrCreateAsync(CacheFeature.MailBody, scope, "m2", _ => ValueTask.FromResult("b"), TimeSpan.FromMinutes(1));
 
-        var ttls = cache.Distributed.Entries.Values.Select(e => e.Options.AbsoluteExpirationRelativeToNow
-            ?? e.Options.AbsoluteExpiration - DateTimeOffset.UtcNow).ToArray();
-        Assert.Equal(2, ttls.Length);
-        Assert.All(ttls, ttl => Assert.InRange(ttl!.Value, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(15)));
-        Assert.Contains(ttls, ttl => ttl <= TimeSpan.FromMinutes(1));
+        Assert.Equal(2, cache.Distributed.Entries.Count);
+        Assert.Equal(TimeSpan.FromMinutes(15),
+            cache.Distributed.Entries[SharedCacheKeys.Build(CacheFeature.MailBody, scope, "m1")].Options.AbsoluteExpirationRelativeToNow);
+        Assert.Equal(TimeSpan.FromMinutes(1),
+            cache.Distributed.Entries[SharedCacheKeys.Build(CacheFeature.MailBody, scope, "m2")].Options.AbsoluteExpirationRelativeToNow);
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
             await cache.Shared().GetOrCreateAsync(CacheFeature.MailBody, scope, "m3", _ => ValueTask.FromResult("c"), TimeSpan.Zero));
@@ -255,8 +254,7 @@ public sealed class SharedCacheTests
         await cache.Shared().SetAsync(CacheFeature.Agenda, scope, "week", "private agenda", TimeSpan.FromDays(1));
         var entry = Assert.Single(cache.Distributed.Entries.Values);
         Assert.DoesNotContain("private", Encoding.UTF8.GetString(entry.Value));
-        Assert.InRange((entry.Options.AbsoluteExpirationRelativeToNow ?? entry.Options.AbsoluteExpiration - DateTimeOffset.UtcNow)!.Value,
-            TimeSpan.FromSeconds(1), TimeSpan.FromHours(1));
+        Assert.Equal(TimeSpan.FromHours(1), entry.Options.AbsoluteExpirationRelativeToNow);
 
         // A new process reads it from the distributed layer; other owners and generations miss.
         Assert.Equal("private agenda", await cache.Shared().TryGetAsync<string>(CacheFeature.Agenda, scope, "week"));
