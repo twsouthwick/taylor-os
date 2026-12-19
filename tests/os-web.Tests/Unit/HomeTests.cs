@@ -11,6 +11,7 @@ using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -98,6 +99,8 @@ public sealed class HomeTests
         ui.Services.AddSingleton(orchestrator);
         ui.Services.AddSingleton<TimeProvider>(time);
         ui.Services.AddOwnerChanges();
+        // Home watches the signed-in user's job changes; the circuit binds that user.
+        ui.Services.AddSingleton(TestUsers.User(Guid.NewGuid()));
         ui.Services.AddSingleton(Substitute.For<ISharedCache>());
         ui.Services.AddSingleton(Substitute.For<IJobQueue>());
         ui.Services.AddSingleton<JobLogStore>();

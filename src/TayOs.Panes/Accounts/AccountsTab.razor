@@ -1,4 +1,3 @@
-@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
 @using TayOs.Models
 @inherits PaneComponent
@@ -36,7 +35,6 @@
 </PaneLayout>
 
 @code {
-    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
     private PaneAccount[] _accounts = [];
     private bool _unavailable;
@@ -53,10 +51,9 @@
     {
         // The initial load and watched reloads can overlap; only the newest read updates the pane.
         var version = ++_loadVersion;
-        var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
         try
         {
-            var accounts = await Connections.ListAsync(ownerId, CancellationToken.None);
+            var accounts = await Connections.ListAsync(CancellationToken.None);
             if (version == _loadVersion)
             {
                 _accounts = accounts;

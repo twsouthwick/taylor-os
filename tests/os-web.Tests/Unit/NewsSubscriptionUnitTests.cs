@@ -9,6 +9,7 @@ using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -22,13 +23,14 @@ public sealed class NewsSubscriptionUnitTests
         var factory = Substitute.For<IDbContextFactory<TayOsDbContext>>();
         var contexts = new OwnerDatabase(factory);
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Confirming a preview must not fetch feeds."));
-        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher,
-            new NewsOpmlListStore(contexts, TimeProvider.System));
+        var user = Guid.NewGuid();
+        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(user), TimeProvider.System), fetcher,
+            new NewsOpmlListStore(contexts.For(user), TimeProvider.System), TestUsers.User(user));
         var preview = new NewsImportPreview(Guid.NewGuid(),
             [new(1, "https://feeds.example/feed.xml", "Reading", ImportDisposition.New, "Valid",
                 new("https://feeds.example/feed.xml", new("Synthetic feed", null)))]);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => subscriptions.ConfirmAsync(Guid.NewGuid(), preview));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => subscriptions.ConfirmAsync(preview));
         Assert.Empty(factory.ReceivedCalls());
     }
 
@@ -44,7 +46,9 @@ public sealed class NewsSubscriptionUnitTests
         NewsRefreshTests.AddQueueServices(context.Services, factory);
         context.Services.AddSingleton(fetcher);
         context.Services.AddPaneViews();
-        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        var owner = Guid.NewGuid();
+        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        context.BindCurrentUser(owner);
 
         var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
 

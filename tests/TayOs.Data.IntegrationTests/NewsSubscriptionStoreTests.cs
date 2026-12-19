@@ -23,22 +23,22 @@ public sealed class NewsSubscriptionStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, time);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var store = new NewsSubscriptionStore(new OwnerDatabase(factory), time);
+        NewsSubscriptionStore store(Guid owner) => new(new OwnerDatabase(factory).For(owner), time);
 
-        var inserted = await Task.WhenAll(store.InsertAsync(alice, [(Feed, null)], default),
-            store.InsertAsync(alice, [(Feed, null)], default));
+        var inserted = await Task.WhenAll(store(alice).InsertAsync([(Feed, null)], default),
+            store(alice).InsertAsync([(Feed, null)], default));
         Assert.Equal([0, 1], inserted.Order());
-        var feed = Assert.Single(await store.ListAsync(alice));
-        Assert.Equal([Feed.Url], await store.ExistingAsync(alice, [Feed.Url], default));
-        Assert.Empty(await store.ExistingAsync(bob, [Feed.Url], default));
-        Assert.Empty(await store.ListAsync(bob));
-        Assert.Equal(NewsEditResult.Missing, await store.EditAsync(bob, feed.Id, feed.Version, "Wrong owner", null, true));
-        Assert.False(await store.RemoveAsync(bob, feed.Id));
+        var feed = Assert.Single(await store(alice).ListAsync());
+        Assert.Equal([Feed.Url], await store(alice).ExistingAsync([Feed.Url], default));
+        Assert.Empty(await store(bob).ExistingAsync([Feed.Url], default));
+        Assert.Empty(await store(bob).ListAsync());
+        Assert.Equal(NewsEditResult.Missing, await store(bob).EditAsync(feed.Id, feed.Version, "Wrong owner", null, true));
+        Assert.False(await store(bob).RemoveAsync(feed.Id));
 
-        Assert.Equal(1, await store.InsertAsync(bob, [(Feed, "Reading")], default));
-        Assert.True(await store.RemoveAsync(alice, feed.Id));
-        Assert.Empty(await store.ListAsync(alice));
-        Assert.Equal("Reading", Assert.Single(await store.ListAsync(bob)).Group);
+        Assert.Equal(1, await store(bob).InsertAsync([(Feed, "Reading")], default));
+        Assert.True(await store(alice).RemoveAsync(feed.Id));
+        Assert.Empty(await store(alice).ListAsync());
+        Assert.Equal("Reading", Assert.Single(await store(bob).ListAsync()).Group);
     }
 
     [PostgresFact]
@@ -48,20 +48,20 @@ public sealed class NewsSubscriptionStoreTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory();
         var time = new FakeTimeProvider();
         var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
-        var store = new NewsSubscriptionStore(new OwnerDatabase(factory), time);
-        Assert.Equal(1, await store.InsertAsync(owner, [(Feed, null)], default));
+        NewsSubscriptionStore store(Guid owner) => new(new OwnerDatabase(factory).For(owner), time);
+        Assert.Equal(1, await store(owner).InsertAsync([(Feed, null)], default));
 
-        var opened = Assert.Single(await store.ListAsync(owner));
+        var opened = Assert.Single(await store(owner).ListAsync());
         Assert.Equal(NewsEditResult.Updated,
-            await store.EditAsync(owner, opened.Id, opened.Version, "Renamed", null, false));
+            await store(owner).EditAsync(opened.Id, opened.Version, "Renamed", null, false));
         Assert.Equal(NewsEditResult.Conflict,
-            await store.EditAsync(owner, opened.Id, opened.Version, opened.Title, null, true));
+            await store(owner).EditAsync(opened.Id, opened.Version, opened.Title, null, true));
 
-        var current = Assert.Single(await store.ListAsync(owner));
+        var current = Assert.Single(await store(owner).ListAsync());
         Assert.Equal(("Renamed", false), (current.Title, current.IsPaused));
         Assert.NotEqual(opened.Version, current.Version);
         Assert.Equal(NewsEditResult.Updated,
-            await store.EditAsync(owner, current.Id, current.Version, current.Title, null, true));
-        Assert.True(Assert.Single(await store.ListAsync(owner)).IsPaused);
+            await store(owner).EditAsync(current.Id, current.Version, current.Title, null, true));
+        Assert.True(Assert.Single(await store(owner).ListAsync()).IsPaused);
     }
 }

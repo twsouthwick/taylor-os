@@ -25,22 +25,22 @@ internal sealed record NewsOpmlSyncResult(FeedValidators? Validators, string? Do
 
 internal interface INewsOpmlSyncStore
 {
-    Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid owner, Guid id, CancellationToken ct);
+    Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid id, CancellationToken ct);
     Task<Guid[]> FailAsync(JobLease lease, Guid id, string error, CancellationToken ct);
     Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult result, CancellationToken ct);
 }
 
-internal sealed class NewsOpmlListStore(OwnerDatabase contexts, TimeProvider time) : INewsOpmlSyncStore
+internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProvider time) : INewsOpmlSyncStore
 {
-    public Task<List<NewsOpmlListView>> ListAsync(Guid owner, CancellationToken ct = default) =>
-        WithDatabaseAsync(owner, ct, db => db.NewsOpmlLists.AsNoTracking().OrderBy(list => list.Title).ThenBy(list => list.Id)
+    public Task<List<NewsOpmlListView>> ListAsync(CancellationToken ct = default) =>
+        WithDatabaseAsync(ct, db => db.NewsOpmlLists.AsNoTracking().OrderBy(list => list.Title).ThenBy(list => list.Id)
             .Select(list => new NewsOpmlListView(list.Id, list.Url, list.Title, list.LastSuccessfulSyncAtUtc, list.SyncError))
             .ToListAsync(ct));
 
-    public Task<bool> ExistsAsync(Guid owner, string url, CancellationToken ct) =>
-        WithDatabaseAsync(owner, ct, db => db.NewsOpmlLists.AnyAsync(list => list.Url == url, ct));
+    public Task<bool> ExistsAsync(string url, CancellationToken ct) =>
+        WithDatabaseAsync(ct, db => db.NewsOpmlLists.AnyAsync(list => list.Url == url, ct));
 
-    public Task<bool> InsertAsync(Guid owner, string url, string title, CancellationToken ct) => WithDatabaseAsync(owner, ct, async db =>
+    public Task<bool> InsertAsync(string url, string title, CancellationToken ct) => WithDatabaseAsync(ct, async db =>
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
@@ -48,17 +48,17 @@ internal sealed class NewsOpmlListStore(OwnerDatabase contexts, TimeProvider tim
         {
             return false;
         }
-        db.NewsOpmlLists.Add(new NewsOpmlList { OwnerId = owner, Url = url, Title = title });
+        db.NewsOpmlLists.Add(new NewsOpmlList { Url = url, Title = title });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return true;
     });
 
     /// <summary>Unfollows the list. The database removes the feeds it added; saved digest entries are kept.</summary>
-    public Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default) => WithDatabaseAsync(owner, ct, async db =>
+    public Task<bool> RemoveAsync(Guid id, CancellationToken ct = default) => WithDatabaseAsync(ct, async db =>
         await db.NewsOpmlLists.Where(list => list.Id == id).ExecuteDeleteAsync(ct) == 1);
 
-    public Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid owner, Guid id, CancellationToken ct) => WithJobDatabaseAsync(owner, ct, async db =>
+    public Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid id, CancellationToken ct) => WithJobDatabaseAsync(ct, async db =>
     {
         var list = await db.NewsOpmlLists.AsNoTracking().SingleOrDefaultAsync(item => item.Id == id, ct);
         if (list is null)
@@ -83,8 +83,9 @@ internal sealed class NewsOpmlListStore(OwnerDatabase contexts, TimeProvider tim
         SaveAsync(lease, id, result, null, ct);
 
     private Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult? result, string? error, CancellationToken ct) =>
-        WithJobDatabaseAsync(lease.OwnerId, ct, async db =>
+        WithJobDatabaseAsync(ct, async db =>
     {
+        LeaseOwner.Require(db, lease);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var list = await db.NewsOpmlLists.SingleOrDefaultAsync(item => item.Id == id, ct);
@@ -144,7 +145,6 @@ internal sealed class NewsOpmlListStore(OwnerDatabase contexts, TimeProvider tim
                 {
                     db.NewsSubscriptions.Add(new NewsSubscription
                     {
-                        OwnerId = lease.OwnerId,
                         FeedUrl = addition.Feed.Url,
                         Title = addition.Feed.Metadata.Title,
                         SiteUrl = addition.Feed.Metadata.SiteUrl,
@@ -175,16 +175,16 @@ internal sealed class NewsOpmlListStore(OwnerDatabase contexts, TimeProvider tim
     });
 
     // Refresh jobs classify raw database failures themselves, so they're not translated here.
-    private async Task<T> WithJobDatabaseAsync<T>(Guid owner, CancellationToken ct, Func<TayOsDbContext, Task<T>> operation)
+    private async Task<T> WithJobDatabaseAsync<T>(CancellationToken ct, Func<TayOsDbContext, Task<T>> operation)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await operation(db);
     }
 
-    private Task<T> WithDatabaseAsync<T>(Guid owner, CancellationToken ct, Func<TayOsDbContext, Task<T>> operation) =>
+    private Task<T> WithDatabaseAsync<T>(CancellationToken ct, Func<TayOsDbContext, Task<T>> operation) =>
         PersistenceAccessException.TranslateAsync(async () =>
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await operation(db);
     });
 }

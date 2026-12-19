@@ -361,7 +361,7 @@ internal sealed class AgenticCleanupTurnJobHandler(IConnectedAccountStore accoun
     {
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Agentic cleanup requires a connection.");
         var chat = payload.CleanupChat ?? throw new JobFailedException("invalid_request", "Ask Copilot how to clean up this mailbox.");
-        var grant = await accounts.GetGrantAsync(execution.User.Id, alias, ct)
+        var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before cleaning up with Copilot.");
         if (!grant.CleanupEnabled)
         {

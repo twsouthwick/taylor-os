@@ -4,7 +4,7 @@ namespace TayOs.Services;
 /// The delegated access token for one job attempt. It is refreshed before it expires and at most once after a rejection.
 /// </summary>
 internal sealed class DelegatedAccessTokens(IConnectedAccountStore accounts, ConnectedAccountSettings settings,
-    IDelegatedTokenRefresher tokenRefresher, TimeProvider time, ILogger logger, Guid ownerId, AccountGrant grant, HttpClient client)
+    IDelegatedTokenRefresher tokenRefresher, TimeProvider time, ILogger logger, AccountGrant grant, HttpClient client)
     : IAccessTokenSource
 {
     private static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(2);
@@ -25,7 +25,7 @@ internal sealed class DelegatedAccessTokens(IConnectedAccountStore accounts, Con
     {
         var registration = settings.Find(grant.Provider) ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         var refreshed = await tokenRefresher.RefreshAsync(client, registration, grant.Tokens, time.GetUtcNow(), ct);
-        var saved = await accounts.SaveRefreshedTokensAsync(ownerId, grant, refreshed, ct);
+        var saved = await accounts.SaveRefreshedTokensAsync(grant, refreshed, ct);
         if (saved is null)
         {
             // The connection changed; keep using the refreshed token for this attempt. Its writes are revision-fenced.

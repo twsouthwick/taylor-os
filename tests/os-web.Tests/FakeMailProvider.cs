@@ -14,7 +14,9 @@ namespace TayOs.Tests;
 /// <summary>One owner's synthetic provider account in <see cref="FakeMailProvider"/>.</summary>
 internal sealed record ProviderAccountKey(Guid OwnerId, string ProviderAccountId)
 {
-    public static ProviderAccountKey For(AccountBinding binding) => new(binding.OwnerId, binding.Grant.ProviderAccountId);
+    /// <summary>The bound account's key, for the user whose scope bound it.</summary>
+    public static ProviderAccountKey For(AccountBinding binding) =>
+        new(binding.Services.GetRequiredService<ICurrentUser>().User.Id, binding.Grant.ProviderAccountId);
 }
 
 // From and Body are untrusted synthetic text, read only by owner-scoped jobs such as Copilot mail work (#79).
@@ -27,8 +29,8 @@ internal sealed record EmailMessage(string Id, string Subject, string Folder, st
 internal sealed class FakeMailProvider
 {
     private readonly Dictionary<ProviderAccountKey, Mailbox> _mailboxes = [];
-    private readonly Dictionary<(Guid OwnerId, string Code), AuthCode> _codes = [];
-    private readonly Dictionary<(Guid OwnerId, string Token), ProviderAccountKey> _grants = [];
+    private readonly Dictionary<string, AuthCode> _codes = [];
+    private readonly Dictionary<string, ProviderAccountKey> _grants = [];
 
     public int ExchangeAttempts { get; private set; }
     public List<(ProviderAccountKey Mailbox, string MessageId, string Destination)> AttemptedWrites { get; } = [];
@@ -49,7 +51,7 @@ internal sealed class FakeMailProvider
     }
 
     public void Authorize(string code, ProviderAccountKey mailbox, string challenge, string? scope = null) =>
-        _codes.Add((mailbox.OwnerId, code), new AuthCode(mailbox, challenge, scope));
+        _codes.Add(code, new AuthCode(mailbox, challenge, scope));
 
     public void SetFailure(ProviderAccountKey mailbox, AccountProviderFailure? failure) => _mailboxes[mailbox].Failure = failure;
 
@@ -97,12 +99,12 @@ internal sealed class FakeMailProvider
     public void FailInboxReadAfter(ProviderAccountKey mailbox, int pages, AccountProviderFailure failure) =>
         _mailboxes[mailbox].PendingFailure = (pages, failure);
 
-    public Task<OAuthTokenResponse> ExchangeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
+    public Task<OAuthTokenResponse> ExchangeAsync(HttpClient client, OAuthOptions options,
         OAuthCodeExchangeContext exchange, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         ExchangeAttempts++;
-        if (!_codes.Remove((ownerId, exchange.Code), out var code)
+        if (!_codes.Remove(exchange.Code, out var code)
             || exchange.Properties.GetString(OAuthConstants.CodeVerifierKey) is not { } verifier
             || WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))) != code.Challenge)
         {
@@ -111,7 +113,7 @@ internal sealed class FakeMailProvider
 
         GetMailbox(code.Mailbox);
         var token = $"synthetic-access-{exchange.Code}";
-        _grants.Add((ownerId, token), code.Mailbox);
+        _grants.Add(token, code.Mailbox);
         var values = new Dictionary<string, object>
         {
             ["access_token"] = token, ["refresh_token"] = $"synthetic-refresh-{exchange.Code}",
@@ -124,10 +126,10 @@ internal sealed class FakeMailProvider
         return Task.FromResult(OAuthTokenResponse.Success(JsonSerializer.SerializeToDocument(values)));
     }
 
-    public Task<ProviderAccount?> GetAccountAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct)
+    public Task<ProviderAccount?> GetAccountAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(_grants.TryGetValue((ownerId, accessToken), out var mailbox) ? GetMailbox(mailbox).Profile : null);
+        return Task.FromResult(_grants.TryGetValue(accessToken, out var mailbox) ? GetMailbox(mailbox).Profile : null);
     }
 
     public Task<IReadOnlyList<EmailMessage>> ListMessagesAsync(ProviderAccountKey mailbox, CancellationToken ct)
@@ -263,11 +265,11 @@ internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountP
     public IReadOnlyList<string> SignInScopes => [];
     public IReadOnlyCollection<Type> SupportedFeatures => [];
 
-    public Task<OAuthTokenResponse> ExchangeCodeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
-        OAuthCodeExchangeContext exchange, CancellationToken ct) => provider.ExchangeAsync(ownerId, client, options, exchange, ct);
+    public Task<OAuthTokenResponse> ExchangeCodeAsync(HttpClient client, OAuthOptions options,
+        OAuthCodeExchangeContext exchange, CancellationToken ct) => provider.ExchangeAsync(client, options, exchange, ct);
 
-    public Task<ProviderAccount?> GetUserInfoAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
-        provider.GetAccountAsync(ownerId, client, endpoint, accessToken, ct);
+    public Task<ProviderAccount?> GetUserInfoAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
+        provider.GetAccountAsync(client, endpoint, accessToken, ct);
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features) => provider.BindMailFeatures(binding, features);
 }
@@ -282,11 +284,11 @@ internal sealed class FakeCalendarAccountProvider(IAccountProvider real, FakeMai
     public IReadOnlyList<string> SignInScopes => real.SignInScopes;
     public IReadOnlyCollection<Type> SupportedFeatures => real.SupportedFeatures;
 
-    public Task<OAuthTokenResponse> ExchangeCodeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
-        OAuthCodeExchangeContext exchange, CancellationToken ct) => real.ExchangeCodeAsync(ownerId, client, options, exchange, ct);
+    public Task<OAuthTokenResponse> ExchangeCodeAsync(HttpClient client, OAuthOptions options,
+        OAuthCodeExchangeContext exchange, CancellationToken ct) => real.ExchangeCodeAsync(client, options, exchange, ct);
 
-    public Task<ProviderAccount?> GetUserInfoAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
-        real.GetUserInfoAsync(ownerId, client, endpoint, accessToken, ct);
+    public Task<ProviderAccount?> GetUserInfoAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
+        real.GetUserInfoAsync(client, endpoint, accessToken, ct);
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
@@ -305,10 +307,10 @@ internal sealed class TestAccountProvider(Action<AccountBinding, IFeatureCollect
     public IReadOnlyList<string> SignInScopes => [];
     public IReadOnlyCollection<Type> SupportedFeatures => [];
 
-    public Task<OAuthTokenResponse> ExchangeCodeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
+    public Task<OAuthTokenResponse> ExchangeCodeAsync(HttpClient client, OAuthOptions options,
         OAuthCodeExchangeContext exchange, CancellationToken ct) => throw new NotSupportedException();
 
-    public Task<ProviderAccount?> GetUserInfoAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
+    public Task<ProviderAccount?> GetUserInfoAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
         throw new NotSupportedException();
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features) => bind(binding, features);

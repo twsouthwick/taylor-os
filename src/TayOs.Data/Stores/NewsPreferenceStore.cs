@@ -5,22 +5,22 @@ using TayOs.Models;
 namespace TayOs.Services.News;
 
 /// <summary>Owner-scoped News topic and source preferences. They change how What matters ranks, not what refreshes.</summary>
-internal sealed class NewsPreferenceStore(OwnerDatabase contexts, TimeProvider time)
+internal sealed class NewsPreferenceStore(IUserDbContextFactory contexts, TimeProvider time)
 {
-    public Task<List<NewsPreference>> ListAsync(Guid owner, CancellationToken ct) => WithDatabaseAsync(owner, ct, db =>
+    public Task<List<NewsPreference>> ListAsync(CancellationToken ct) => WithDatabaseAsync(ct, db =>
         db.NewsPreferences.AsNoTracking().OrderBy(preference => preference.Kind).ThenBy(preference => preference.Value)
             .Select(preference => new NewsPreference(preference.Kind, preference.Value, preference.Weight)).ToListAsync(ct));
 
     /// <summary>Boosts or mutes a topic or source, or clears it when <paramref name="weight"/> is null.</summary>
     /// <returns>False when the owner already has <see cref="NewsPreferences.MaxPreferences"/> other preferences.</returns>
-    public Task<bool> SetAsync(Guid owner, NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight,
+    public Task<bool> SetAsync(NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight,
         CancellationToken ct)
     {
         var normalized = NewsPreferences.Normalize(kind, value)
             ?? throw new ArgumentException(kind == NewsPreferenceKind.Topic
                 ? $"Enter a topic of up to {NewsPreferences.MaxTopicLength} characters."
                 : "Enter a publisher host such as example.com.", nameof(value));
-        return WithDatabaseAsync(owner, ct, async db =>
+        return WithDatabaseAsync(ct, async db =>
         {
             if (weight is not { } newWeight)
             {
@@ -39,7 +39,7 @@ internal sealed class NewsPreferenceStore(OwnerDatabase contexts, TimeProvider t
                 {
                     return false;
                 }
-                existing = new NewsPreferenceRecord { OwnerId = owner, Kind = kind, Value = normalized };
+                existing = new NewsPreferenceRecord { Kind = kind, Value = normalized };
                 db.NewsPreferences.Add(existing);
             }
             existing.Weight = newWeight;
@@ -50,13 +50,13 @@ internal sealed class NewsPreferenceStore(OwnerDatabase contexts, TimeProvider t
         });
     }
 
-    public Task<int> ResetAsync(Guid owner, CancellationToken ct) =>
-        WithDatabaseAsync(owner, ct, db => db.NewsPreferences.ExecuteDeleteAsync(ct));
+    public Task<int> ResetAsync(CancellationToken ct) =>
+        WithDatabaseAsync(ct, db => db.NewsPreferences.ExecuteDeleteAsync(ct));
 
-    private Task<T> WithDatabaseAsync<T>(Guid owner, CancellationToken ct, Func<TayOsDbContext, Task<T>> operation) =>
+    private Task<T> WithDatabaseAsync<T>(CancellationToken ct, Func<TayOsDbContext, Task<T>> operation) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(owner, ct);
+            await using var db = await contexts.CreateDbContextAsync(ct);
             return await operation(db);
         });
 }

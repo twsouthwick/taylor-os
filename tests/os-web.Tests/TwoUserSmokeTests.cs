@@ -220,8 +220,8 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
         services.Configure<JobRunnerOptions>(options => options.PollInterval = TimeSpan.FromMilliseconds(20));
         services.AddSingleton(TimeProvider.System);
-        services.AddSingleton(test.Services.GetRequiredService<ConnectedAccountStore>());
-        services.AddSingleton<IConnectedAccountStore>(provider => provider.GetRequiredService<ConnectedAccountStore>());
+        services.AddScoped<ConnectedAccountStore>();
+        services.AddScoped<IConnectedAccountStore>(provider => provider.GetRequiredService<ConnectedAccountStore>());
         services.AddSingleton(new ConnectedAccountSettings(name => name switch
         {
             "GOOGLE_CLIENT_ID" => InboxDatabaseTest.GoogleClientId,

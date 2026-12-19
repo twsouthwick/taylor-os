@@ -9,12 +9,13 @@ internal interface IOwnerChangePublisher
     void Publish(Guid ownerId, ChangeTopic topic);
 }
 
-internal sealed class OwnerChanges(TimeProvider time, ILogger<OwnerChanges> logger) : IOwnerChanges, IOwnerChangePublisher
+internal sealed class OwnerChanges(TimeProvider time, ILogger<OwnerChanges> logger) : IOwnerChangePublisher
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private readonly Dictionary<(Guid Owner, ChangeTopic Topic), Pending> _pending = new();
 
-    public IChangeToken Watch(Guid ownerId, ChangeTopic topic)
+    /// <summary>Watches one owner's topic. User code watches through <see cref="IOwnerChanges"/>, which takes the current user.</summary>
+    internal IChangeToken Watch(Guid ownerId, ChangeTopic topic)
     {
         var key = (ownerId, topic);
         lock (_pending)
@@ -89,12 +90,18 @@ internal sealed class OwnerChanges(TimeProvider time, ILogger<OwnerChanges> logg
     }
 }
 
+/// <summary>Watches the current user's changes.</summary>
+internal sealed class CurrentUserChanges(OwnerChanges changes, ICurrentUser currentUser) : IOwnerChanges
+{
+    public IChangeToken Watch(ChangeTopic topic) => changes.Watch(currentUser.User.Id, topic);
+}
+
 internal static class OwnerChangeRegistration
 {
     public static IServiceCollection AddOwnerChanges(this IServiceCollection services)
     {
         services.TryAddSingleton<OwnerChanges>();
-        services.TryAddSingleton<IOwnerChanges>(sp => sp.GetRequiredService<OwnerChanges>());
+        services.TryAddScoped<IOwnerChanges, CurrentUserChanges>();
         services.TryAddSingleton<IOwnerChangePublisher>(sp => sp.GetRequiredService<OwnerChanges>());
         return services;
     }

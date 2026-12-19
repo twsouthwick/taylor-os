@@ -78,7 +78,7 @@ internal sealed class DashboardJobWatcher(
             (IReadOnlyList<WorkItemProgress> Items, string? Error)? rendered = null;
             while (!ct.IsCancellationRequested)
             {
-                var token = changes.Watch(owner.Id, ChangeTopic.Jobs);
+                var token = changes.Watch(ChangeTopic.Jobs);
                 var wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var registration = token.RegisterChangeCallback(static state => ((TaskCompletionSource)state!).TrySetResult(), wake);
 

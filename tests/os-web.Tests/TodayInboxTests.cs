@@ -1,3 +1,4 @@
+using NSubstitute;
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -37,7 +38,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
         var outlookMessage = Assert.Single(savedToday.NeedsYou.Messages, message => message.MailboxAlias == outlook);
         var queue = test.Alice.GetRequiredService<PostgresJobQueue>();
-        var grant = await test.Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(test.OwnerId, outlook, default);
+        var grant = await test.Services.For<ConnectedAccountStore>(test.OwnerId).GetGrantAsync(outlook, default);
         await queue.EnqueueAsync(new("briefing", "mail", "Refresh briefing", Kind: JobKind.DigestInboxBriefing,
             ConnectionAlias: outlook), replaySafe: true, default);
         await using var system = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
@@ -56,14 +57,15 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
         ui.Services.AddSingleton<IMailContentSource>(test.Inbox);
-        ui.Services.AddSingleton(test.Services.GetRequiredService<IOwnerChanges>());
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
+        ui.Services.AddSingleton(Substitute.For<IConnectedAccountResolver>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<OwnerDatabase>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxTriageStore>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxBriefingStore>());
-        ui.Services.AddSingleton(new CalendarStore(new OwnerDatabase(test.Factory), TimeProvider.System));
+        ui.Services.AddSingleton(new CalendarStore(new OwnerDatabase(test.Factory).For(test.OwnerId), TimeProvider.System));
         ui.Services.AddHybridCache();
         ui.Services.AddLogging();
         ui.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(

@@ -23,7 +23,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
     public static void Register(IServiceCollection services)
     {
         AddConnectedAccountScopes(services);
-        services.AddSingleton<ICalendarChangeSafety, CalendarChangeSafety>();
+        services.AddScoped<ICalendarChangeSafety, CalendarChangeSafety>();
         services.AddHttpClient<GraphCalendarChanges>(client => client.Timeout = TimeSpan.FromSeconds(25))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
@@ -75,16 +75,16 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             throw Stale();
         }
 
-        var destination = await RequireScopeAsync(execution.OwnerId, request.Destination.Connection, ct);
+        var destination = await RequireScopeAsync(request.Destination.Connection, ct);
         var source = request.Source is null ? null : request.Source.Connection == destination.Alias ? destination
-            : await RequireScopeAsync(execution.OwnerId, request.Source.Connection, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(execution.OwnerId, destination, source, ct);
+            : await RequireScopeAsync(request.Source.Connection, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(destination, source, ct);
         var changes = await destinationCalendar.PreviewAsync(request, sourceCalendar, ct);
-        await RequireCurrentAsync(execution.OwnerId, destination, source, ct);
+        await RequireCurrentAsync(destination, source, ct);
         var plan = new CalendarChangePlan(execution.OwnerId, execution.Id, clock.GetUtcNow() + PreviewLifetime,
             request, destination, source, changes);
         var (_, end) = request.GetWindow();
-        var names = (await accounts.ListAsync(execution.OwnerId, ct)).ToDictionary(account => account.Id, account => account.DisplayName);
+        var names = (await accounts.ListAsync(ct)).ToDictionary(account => account.Id, account => account.DisplayName);
         var destinationLabel = $"{names.GetValueOrDefault(destination.Alias, _label)} / {changes.DestinationName}";
         var scope = source is not null
             ? $"{names.GetValueOrDefault(source.Alias, _label)} / {changes.SourceName} → {destinationLabel}" : destinationLabel;
@@ -110,8 +110,8 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         {
             throw Stale();
         }
-        await RequireCurrentAsync(plan.Owner, plan.Destination, plan.Source, ct);
-        var (destinationCalendar, sourceCalendar) = await BindAsync(plan.Owner, plan.Destination, plan.Source, ct);
+        await RequireCurrentAsync(plan.Destination, plan.Source, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(plan.Destination, plan.Source, ct);
         var current = await destinationCalendar.PreviewAsync(plan.Request, sourceCalendar, ct);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(plan.Changes), JsonSerializer.SerializeToElement(current)))
         {
@@ -197,24 +197,24 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         return new(result, $"{_label} calendar changes applied.");
     }
 
-    private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(Guid owner,
+    private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(
         CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
     {
-        var destinationCalendar = await BindAsync(owner, destination, ct, destination: true);
+        var destinationCalendar = await BindAsync(destination, ct, destination: true);
         return (destinationCalendar,
-            source is null ? null : source == destination ? destinationCalendar : await BindAsync(owner, source, ct));
+            source is null ? null : source == destination ? destinationCalendar : await BindAsync(source, ct));
     }
 
-    private async Task<ICalendarWriteFeature> BindAsync(Guid owner, CalendarConnection scope, CancellationToken ct,
+    private async Task<ICalendarWriteFeature> BindAsync(CalendarConnection scope, CancellationToken ct,
         bool destination = false)
     {
-        var grant = await accounts.GetGrantAsync(owner, scope.Alias, ct);
+        var grant = await accounts.GetGrantAsync(scope.Alias, ct);
         if (grant is null || grant.Revision != scope.Revision)
         {
             throw Stale();
         }
         // The account has calendar changes only where its provider supports them and the grant includes calendar access.
-        var account = binder.Bind(owner, grant) ?? throw Reconnect();
+        var account = binder.Bind(grant) ?? throw Reconnect();
         if (destination)
         {
             _label = account.Provider.CalendarLabel;
@@ -222,13 +222,13 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         return account.Require<ICalendarWriteFeature>();
     }
 
-    private async Task<CalendarConnection> RequireScopeAsync(Guid owner, string alias, CancellationToken ct) =>
-        await safety.ReadAsync(owner, alias, ct) ?? throw Stale();
+    private async Task<CalendarConnection> RequireScopeAsync(string alias, CancellationToken ct) =>
+        await safety.ReadAsync(alias, ct) ?? throw Stale();
 
-    private async Task RequireCurrentAsync(Guid owner, CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
+    private async Task RequireCurrentAsync(CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
     {
-        if (destination != await RequireScopeAsync(owner, destination.Alias, ct)
-            || source is not null && source != await RequireScopeAsync(owner, source.Alias, ct))
+        if (destination != await RequireScopeAsync(destination.Alias, ct)
+            || source is not null && source != await RequireScopeAsync(source.Alias, ct))
         {
             throw Stale();
         }

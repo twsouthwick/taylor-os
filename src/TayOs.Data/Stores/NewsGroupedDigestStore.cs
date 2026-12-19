@@ -22,18 +22,18 @@ internal sealed record NewsDigestCandidate(Uri Url, string Text, bool ExcerptOnl
 
 internal interface INewsGroupedDigestStore
 {
-    Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(Guid owner, DateTimeOffset start, DateTimeOffset end,
+    Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(DateTimeOffset start, DateTimeOffset end,
         string[] excludedFeeds, int limit, CancellationToken ct);
-    Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct);
+    Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct);
 }
 
-internal sealed class NewsGroupedDigestStore(OwnerDatabase contexts, ProtectedCache cache) : INewsGroupedDigestStore
+internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, ProtectedCache cache) : INewsGroupedDigestStore
 {
-    public Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(Guid owner, DateTimeOffset start, DateTimeOffset end,
+    public Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(DateTimeOffset start, DateTimeOffset end,
         string[] excludedFeeds, int limit, CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync<IReadOnlyList<NewsDigestCandidate>>(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(owner, ct);
+            await using var db = await contexts.CreateDbContextAsync(ct);
             var rows =
                 from entry in db.NewsEntries.AsNoTracking()
                 join feed in db.NewsSubscriptions on entry.SubscriptionId equals feed.Id
@@ -60,10 +60,10 @@ internal sealed class NewsGroupedDigestStore(OwnerDatabase contexts, ProtectedCa
             return candidates;
         });
 
-    public Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct) =>
+    public Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(owner, ct);
+            await using var db = await contexts.CreateDbContextAsync(ct);
             var latest = await db.Jobs.AsNoTracking()
                 .Where(job => job.Kind == JobKind.DigestNews && job.Status == WorkItemStatus.Completed)
                 .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct);

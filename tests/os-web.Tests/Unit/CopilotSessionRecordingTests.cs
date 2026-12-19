@@ -164,10 +164,11 @@ public sealed class CopilotSessionRecordingTests
         {
             var services = new ServiceCollection()
                 .AddSingleton<IAgentFactory>(new ScriptedFactory(this, failure))
-                .AddSingleton<ICopilotSessionStore>(Store)
+                .AddScoped<ICopilotSessionStore>(sp => Store.For(sp.GetRequiredService<ICurrentUser>()))
                 .AddSingleton(logger ?? NullLogger<CopilotSessionJournal>.Instance)
                 .Configure<CopilotOptions>(options => options.Model = "synthetic-model");
             services.AddTayOsCopilotSessions();
+            services.AddTaylorOsExecutionScopes();
             _services = services.BuildServiceProvider(validateScopes: true);
         }
 
@@ -177,11 +178,15 @@ public sealed class CopilotSessionRecordingTests
         public IAgentFactory Agents => _services.GetRequiredService<IAgentFactory>();
         public CopilotSessionJournal Journal => _services.GetRequiredService<CopilotSessionJournal>();
 
-        public JobSnapshot Job() => new()
+        public JobSnapshot Job()
         {
-            Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.ClassifyMessages, Attempts = 2, ReplaySafe = true,
-            Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
-        };
+            var owner = Guid.NewGuid();
+            return new()
+            {
+                Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TayOsUser.ForTest(owner), Kind = JobKind.ClassifyMessages, Attempts = 2, ReplaySafe = true,
+                Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
+            };
+        }
 
         public ValueTask DisposeAsync() => _services.DisposeAsync();
     }
@@ -210,14 +215,17 @@ public sealed class CopilotSessionRecordingTests
         }
     }
 
-    internal sealed class FakeSessionStore : ICopilotSessionStore
+    /// <summary>Records what each user's scoped session store saves.</summary>
+    internal sealed class FakeSessionStore
     {
         public List<CopilotSession> Sessions { get; } = [];
         public List<(Guid OwnerId, Guid SessionId, long Sequence, CopilotSessionEventType Type, JsonObject Payload)> Events { get; } = [];
         public bool FailAppends { get; set; }
         public bool RefuseAppends { get; set; }
 
-        public Task<Guid> StartAsync(Guid ownerId, Guid jobId, int attempt, string agent, string? model, CancellationToken ct)
+        public ICopilotSessionStore For(ICurrentUser user) => new Scoped(this, user);
+
+        private Task<Guid> StartAsync(Guid ownerId, Guid jobId, int attempt, string agent, string? model, CancellationToken ct)
         {
             var session = new CopilotSession
             {
@@ -227,8 +235,7 @@ public sealed class CopilotSessionRecordingTests
             return Task.FromResult(session.Id);
         }
 
-        public Task<bool> AppendAsync(Guid ownerId, Guid sessionId, long sequence, CopilotSessionEventType type, JsonObject payload,
-            CancellationToken ct)
+        private Task<bool> AppendAsync(Guid ownerId, Guid sessionId, long sequence, CopilotSessionEventType type, JsonObject payload)
         {
             if (FailAppends)
             {
@@ -244,13 +251,21 @@ public sealed class CopilotSessionRecordingTests
             return Task.FromResult(true);
         }
 
-        public Task<IReadOnlyList<CopilotSessionView>> ListAsync(Guid ownerId, int limit, CancellationToken ct) =>
-            throw new NotSupportedException();
+        private sealed class Scoped(FakeSessionStore log, ICurrentUser user) : ICopilotSessionStore
+        {
+            public Task<Guid> StartAsync(Guid jobId, int attempt, string agent, string? model, CancellationToken ct) =>
+                log.StartAsync(user.User.Id, jobId, attempt, agent, model, ct);
 
-        public Task<CopilotSessionView?> GetAsync(Guid ownerId, Guid sessionId, CancellationToken ct) =>
-            throw new NotSupportedException();
+            public Task<bool> AppendAsync(Guid sessionId, long sequence, CopilotSessionEventType type, JsonObject payload,
+                CancellationToken ct) => log.AppendAsync(user.User.Id, sessionId, sequence, type, payload);
 
-        public Task<IReadOnlyList<CopilotSessionEventView>> ReadEventsAsync(Guid ownerId, Guid sessionId, long afterSequence,
-            int limit, CancellationToken ct) => throw new NotSupportedException();
+            public Task<IReadOnlyList<CopilotSessionView>> ListAsync(int limit, CancellationToken ct) =>
+                throw new NotSupportedException();
+
+            public Task<CopilotSessionView?> GetAsync(Guid sessionId, CancellationToken ct) => throw new NotSupportedException();
+
+            public Task<IReadOnlyList<CopilotSessionEventView>> ReadEventsAsync(Guid sessionId, long afterSequence, int limit,
+                CancellationToken ct) => throw new NotSupportedException();
+        }
     }
 }

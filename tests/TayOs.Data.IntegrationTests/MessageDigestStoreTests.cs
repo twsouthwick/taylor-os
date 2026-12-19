@@ -56,7 +56,7 @@ public sealed class MessageDigestStoreTests(PostgresFixture postgres)
         Assert.Equal([dinner.Key], (await test.Digests.ReadAsync(default))!.Threads.Select(thread => thread.Key));
 
         // Removing a connection removes its summaries and empties their topics.
-        await test.Accounts.RemoveAsync(test.OwnerId, home, default);
+        await test.Accounts(test.OwnerId).RemoveAsync(home, default);
         var afterRemoval = (await test.Digests.ReadAsync(default))!;
         Assert.Empty(afterRemoval.Threads);
         Assert.Empty(afterRemoval.Topics);
@@ -190,7 +190,7 @@ public sealed class MessageDigestStoreTests(PostgresFixture postgres)
         Assert.Equal([reply.Key], (await test.Digests.ReadActionItemStatesAsync(default)).Keys);
 
         // Removing the connection removes its items with their threads.
-        await test.Accounts.RemoveAsync(test.OwnerId, work, default);
+        await test.Accounts(test.OwnerId).RemoveAsync(work, default);
         Assert.Empty((await test.Digests.ReadAsync(default))!.ActionItems);
     }
 

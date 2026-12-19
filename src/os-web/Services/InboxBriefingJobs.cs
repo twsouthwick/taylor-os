@@ -131,7 +131,7 @@ internal sealed class PrepareBriefingCleanupJobHandler(IConnectedAccountStore ac
     {
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("A briefing preview requires a connection.");
         var request = payload.BriefingCleanup ?? throw new InvalidOperationException("A briefing preview requires a selection.");
-        var grant = await accounts.GetGrantAsync(execution.User.Id, alias, ct)
+        var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
         var (result, plan, dropped) = await plans.SaveBriefingAsync(alias, execution.Id,
             grant.Revision, execution.Lease, request, ct, embeddings?.Cleanup);

@@ -43,7 +43,7 @@ public sealed class DigestNewsJobHandlerTests
 
         var result = await RunAsync(store, agents);
 
-        Assert.Equal((Owner, Now.AddHours(-24), Now, DigestNewsJobHandler.MaxArticles + 1), Assert.Single(store.Reads));
+        Assert.Equal((Now.AddHours(-24), Now, DigestNewsJobHandler.MaxArticles + 1), Assert.Single(store.Reads));
         Assert.Equal((Now.AddHours(-24), Now, "fixture-model", "news-digest.v2"),
             (result.WindowStartUtc, result.WindowEndUtc, result.Model, result.PromptVersion));
         Assert.Equal([2, 1, 1], result.Developments.Select(item => item.SourceCount));
@@ -167,15 +167,15 @@ public sealed class DigestNewsJobHandlerTests
 
     private sealed class FakeStore(IReadOnlyList<NewsDigestCandidate> candidates) : INewsGroupedDigestStore
     {
-        public List<(Guid Owner, DateTimeOffset Start, DateTimeOffset End, int Limit)> Reads { get; } = [];
+        public List<(DateTimeOffset Start, DateTimeOffset End, int Limit)> Reads { get; } = [];
 
-        public Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(Guid owner, DateTimeOffset start, DateTimeOffset end,
+        public Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(DateTimeOffset start, DateTimeOffset end,
             string[] excludedFeeds, int limit, CancellationToken ct)
         {
-            Reads.Add((owner, start, end, limit));
+            Reads.Add((start, end, limit));
             return Task.FromResult(candidates);
         }
 
-        public Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct) => throw new NotSupportedException();
+        public Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct) => throw new NotSupportedException();
     }
 }

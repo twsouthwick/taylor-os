@@ -29,20 +29,20 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
-        var sessions = new NewsPublisherSessionStore(contexts, new EphemeralDataProtectionProvider(), time);
-        var subscriptions = new NewsSubscriptionStore(contexts, time);
-        Assert.Equal(1, await subscriptions.InsertAsync(alice,
-            [(new("https://feeds.example.test/fixture.xml", new("Fixture", null)), null)], default));
-        var subscription = Assert.Single(await subscriptions.ListAsync(alice)).Id;
+        var protection = new EphemeralDataProtectionProvider();
+        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, time);
+        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner), time);
+        Assert.Equal(1, await subscriptions(alice).InsertAsync(            [(new("https://feeds.example.test/fixture.xml", new("Fixture", null)), null)], default));
+        var subscription = Assert.Single(await subscriptions(alice).ListAsync()).Id;
         NewsPublisherCookie[] cookies = [new("session", secret, "publisher.example.test", "/", time.GetUtcNow().AddDays(1), true, true)];
 
-        Assert.False(await sessions.SaveAsync(alice, "fixture-news", origin,
+        Assert.False(await sessions(alice).SaveAsync("fixture-news", origin,
             [new("other", secret, "elsewhere.example.test", "/", null, true, true)], default));
-        Assert.True(await sessions.SaveAsync(alice, "fixture-news", origin, cookies, default));
-        Assert.Empty(await sessions.ListAsync(bob, default));
-        Assert.Null(await sessions.ReadForFetchAsync(bob, "fixture-news", origin, default));
-        Assert.Null(await sessions.ReadForFetchAsync(alice, "fixture-news", "https://other.example.test", default));
-        var fetch = Assert.IsType<NewsPublisherFetchSession>(await sessions.ReadForFetchAsync(alice, "fixture-news", origin, default));
+        Assert.True(await sessions(alice).SaveAsync("fixture-news", origin, cookies, default));
+        Assert.Empty(await sessions(bob).ListAsync(default));
+        Assert.Null(await sessions(bob).ReadForFetchAsync("fixture-news", origin, default));
+        Assert.Null(await sessions(alice).ReadForFetchAsync("fixture-news", "https://other.example.test", default));
+        var fetch = Assert.IsType<NewsPublisherFetchSession>(await sessions(alice).ReadForFetchAsync("fixture-news", origin, default));
         Assert.Equal(secret, Assert.Single(fetch.Cookies).Value);
         await using var db = contexts.CreateDbContext(alice);
         Assert.DoesNotContain(secret, Encoding.UTF8.GetString((await db.NewsPublisherSessions.AsNoTracking().SingleAsync()).ProtectedState!));
@@ -54,20 +54,20 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
             ArticleText = fullText, ArticleCredentialOrigin = origin, ArticlePublisherId = "fixture-news"
         });
         await db.SaveChangesAsync();
-        Assert.Equal(new("article", excerpt, "Feed excerpt only"), await subscriptions.ReadModelInputAsync(alice, subscription, "article", default));
-        Assert.False(await sessions.SetConsentAsync(bob, "fixture-news", true, default));
-        Assert.True(await sessions.SetConsentAsync(alice, "fixture-news", true, default));
-        Assert.Equal(new("article", fullText, "Full article"), await subscriptions.ReadModelInputAsync(alice, subscription, "article", default));
+        Assert.Equal(new("article", excerpt, "Feed excerpt only"), await subscriptions(alice).ReadModelInputAsync(subscription, "article", default));
+        Assert.False(await sessions(bob).SetConsentAsync("fixture-news", true, default));
+        Assert.True(await sessions(alice).SetConsentAsync("fixture-news", true, default));
+        Assert.Equal(new("article", fullText, "Full article"), await subscriptions(alice).ReadModelInputAsync(subscription, "article", default));
 
         time.Advance(TimeSpan.FromDays(2));
-        Assert.Empty(Assert.IsType<NewsPublisherFetchSession>(await sessions.ReadForFetchAsync(alice, "fixture-news", origin, default)).Cookies);
+        Assert.Empty(Assert.IsType<NewsPublisherFetchSession>(await sessions(alice).ReadForFetchAsync("fixture-news", origin, default)).Cookies);
         // Every cookie has expired: dispatch uses the excerpt even before any refresh expires the session.
-        Assert.Equal(new("article", excerpt, "Feed excerpt only"), await subscriptions.ReadModelInputAsync(alice, subscription, "article", default));
+        Assert.Equal(new("article", excerpt, "Feed excerpt only"), await subscriptions(alice).ReadModelInputAsync(subscription, "article", default));
         Assert.Equal(new NewsPublisherSessionView("fixture-news", origin, NewsCredentialStatus.SignInRequired, false),
-            Assert.Single(await sessions.ListAsync(alice, default)));
-        Assert.Equal(0, await sessions.ExpireDueAsync(bob, default));
-        Assert.Equal(1, await sessions.ExpireDueAsync(alice, default));
-        Assert.Equal(0, await sessions.ExpireDueAsync(alice, default));
+            Assert.Single(await sessions(alice).ListAsync(default)));
+        Assert.Equal(0, await sessions(bob).ExpireDueAsync(default));
+        Assert.Equal(1, await sessions(alice).ExpireDueAsync(default));
+        Assert.Equal(0, await sessions(alice).ExpireDueAsync(default));
 
         var expired = await db.NewsPublisherSessions.AsNoTracking().SingleAsync();
         Assert.Equal((NewsCredentialStatus.SignInRequired, false), (expired.Status, expired.AllowRemoteArticleText));
@@ -75,13 +75,13 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var article = await db.NewsEntries.AsNoTracking().SingleAsync();
         Assert.Equal((ArticleAvailability.SignInRequired, NewsPublisherSessionStore.SignInReason, (string?)null),
             (article.ArticleStatus, article.ArticleReason, article.ArticleText));
-        Assert.Equal(new("article", excerpt, "Feed excerpt only"), await subscriptions.ReadModelInputAsync(alice, subscription, "article", default));
+        Assert.Equal(new("article", excerpt, "Feed excerpt only"), await subscriptions(alice).ReadModelInputAsync(subscription, "article", default));
 
-        Assert.True(await sessions.SaveAsync(alice, "fixture-news", origin, cookies, default));
+        Assert.True(await sessions(alice).SaveAsync("fixture-news", origin, cookies, default));
         Assert.Null((await db.NewsEntries.AsNoTracking().SingleAsync()).ArticleStatus);
-        Assert.True(await sessions.SignOutAsync(alice, "fixture-news", default));
-        Assert.Null(await sessions.ReadForFetchAsync(alice, "fixture-news", origin, default));
-        Assert.Equal(NewsCredentialStatus.Revoked, Assert.Single(await sessions.ListAsync(alice, default)).Status);
+        Assert.True(await sessions(alice).SignOutAsync("fixture-news", default));
+        Assert.Null(await sessions(alice).ReadForFetchAsync("fixture-news", origin, default));
+        Assert.Equal(NewsCredentialStatus.Revoked, Assert.Single(await sessions(alice).ListAsync(default)).Status);
     }
 
     [PostgresFact]
@@ -94,13 +94,13 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var alice = await new AppUserStore(factory, new FakeTimeProvider()).ResolveAsync("https://login.example.test", "alice", null, default);
         var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
-        var sessions = new NewsPublisherSessionStore(contexts, new EphemeralDataProtectionProvider(), time);
-        var subscriptions = new NewsSubscriptionStore(contexts, time);
+        var protection = new EphemeralDataProtectionProvider();
+        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, time);
+        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner), time);
         var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var refresh = new NewsRefreshStore(contexts, time, changes);
-        Assert.Equal(1, await subscriptions.InsertAsync(alice,
-            [(new("https://feeds.example.test/fixture.xml", new("Fixture", null)), null)], default));
-        var subscription = Assert.Single(await subscriptions.ListAsync(alice)).Id;
+        NewsRefreshStore refresh(Guid owner) => new(contexts.For(owner), time, changes);
+        Assert.Equal(1, await subscriptions(alice).InsertAsync(            [(new("https://feeds.example.test/fixture.xml", new("Fixture", null)), null)], default));
+        var subscription = Assert.Single(await subscriptions(alice).ListAsync()).Id;
         await using var db = contexts.CreateDbContext(alice);
         db.NewsEntries.Add(new NewsEntry
         {
@@ -112,11 +112,11 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         NewsPublisherCookie[] cookies = [new("session", "synthetic-session", "publisher.example.test", "/", null, true, true)];
 
         // Signing in rechecks articles that were read without the session and kept only their excerpt.
-        Assert.True(await sessions.SaveAsync(alice, publisher, origin, cookies, default));
+        Assert.True(await sessions(alice).SaveAsync(publisher, origin, cookies, default));
         Assert.Null(await Status());
-        var first = Assert.IsType<NewsPublisherFetchSession>(await sessions.ReadForFetchAsync(alice, publisher, origin, default)).Revision;
-        Assert.True(await sessions.SaveAsync(alice, publisher, origin, cookies, default));
-        var second = Assert.IsType<NewsPublisherFetchSession>(await sessions.ReadForFetchAsync(alice, publisher, origin, default)).Revision;
+        var first = Assert.IsType<NewsPublisherFetchSession>(await sessions(alice).ReadForFetchAsync(publisher, origin, default)).Revision;
+        Assert.True(await sessions(alice).SaveAsync(publisher, origin, cookies, default));
+        var second = Assert.IsType<NewsPublisherFetchSession>(await sessions(alice).ReadForFetchAsync(publisher, origin, default)).Revision;
         var options = Options.Create(new JobRunnerOptions());
         var currentUser = new TestCurrentUser(alice);
         var jobSignals = new JobSignals();
@@ -139,7 +139,7 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         Assert.Equal((NewsCredentialStatus.SignInRequired, (byte[]?)null), (session.Status, session.ProtectedState));
 
         Task<NewsRefreshOutcome?> SaveAsync(SourceArticle article, PublisherSessionFence[]? expired = null) =>
-            refresh.SaveAsync(lease, Guid.NewGuid(), subscription, new FeedValidators("https://feeds.example.test/fixture.xml", null, null),
+            refresh(alice).SaveAsync(lease, Guid.NewGuid(), subscription, new FeedValidators("https://feeds.example.test/fixture.xml", null, null),
                 null, [], new Dictionary<string, SourceArticle> { ["story"] = article }, null, false, default, null, expired);
 
         SourceArticle Read(Guid? revision) => new(ArticleAvailability.FullArticle, "Full article.",

@@ -18,8 +18,8 @@ shared data protection key ring, system job operations, and system retention.
 `IJobQueue` uses the current-user scope for admission, listing, cancellation, and retry.
 Claim, scheduling, lease renewal, checkpointing, and finalization use an explicit system scope.
 The worker opens a separate user scope bound to `JobExecution.User` for the handler.
-The internal `OwnerDatabase` bridge remains for transitional callers; new user stores use
-`IUserDbContextFactory` rather than taking an owner ID.
+User stores take `IUserDbContextFactory` (and `ICurrentUser` when they need the owner ID) rather
+than an owner ID. The internal `OwnerDatabase` bridge remains only for `MailboxOperationService`.
 
 The web app applies EF Core migrations from `src/TayOs.Data/Persistence/Migrations` at
 startup under a PostgreSQL advisory lock that also

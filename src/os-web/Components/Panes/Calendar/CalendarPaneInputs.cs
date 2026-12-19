@@ -8,22 +8,22 @@ internal static class CalendarPaneInputs
     internal static IServiceCollection AddCalendarPaneInputs(this IServiceCollection services)
     {
         services.TryAddSingleton<CalendarAgendaCache>();
-        services.TryAddSingleton<ICalendarPaneSource, CalendarPaneSource>();
+        services.TryAddScoped<ICalendarPaneSource, CalendarPaneSource>();
         return services;
     }
 
     private sealed class CalendarPaneSource(CalendarStore store, CalendarAgendaCache agenda, TimeProvider clock,
-        IServiceProvider services) : ICalendarPaneSource
+        ICurrentUser currentUser, IServiceProvider services) : ICalendarPaneSource
     {
         // Durable settings come from PostgreSQL; events only from the shared cache, so a miss reads as null.
-        public async Task<CalendarAccount[]> ReadAsync(Guid ownerId, CancellationToken ct)
+        public async Task<CalendarAccount[]> ReadAsync(CancellationToken ct)
         {
-            var connections = await store.ReadAsync(ownerId, ct);
+            var connections = await store.ReadAsync(ct);
             var accounts = new CalendarAccount[connections.Length];
             for (var i = 0; i < connections.Length; i++)
             {
                 var connection = connections[i];
-                var snapshot = await agenda.ReadAsync(Scope(ownerId, connection), ct);
+                var snapshot = await agenda.ReadAsync(Scope(connection), ct);
                 var now = clock.GetUtcNow();
                 var due = connection.SyncedAt is { } synced
                     && (snapshot is null || now - synced >= CalendarAgendaCache.RefreshInterval);
@@ -36,12 +36,12 @@ internal static class CalendarPaneInputs
             return accounts;
         }
 
-        public async Task<bool> SetIncludedAsync(Guid ownerId, string alias, string calendarId, bool included, CancellationToken ct)
+        public async Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct)
         {
-            var connection = (await store.ReadAsync(ownerId, ct)).SingleOrDefault(c => c.Id == alias);
-            var snapshot = connection is null ? null : await agenda.ReadAsync(Scope(ownerId, connection), ct);
+            var connection = (await store.ReadAsync(ct)).SingleOrDefault(c => c.Id == alias);
+            var snapshot = connection is null ? null : await agenda.ReadAsync(Scope(connection), ct);
             return snapshot?.Calendars.Any(c => c.Id == calendarId) == true
-                && await store.SetIncludedAsync(ownerId, alias, calendarId, included, ct);
+                && await store.SetIncludedAsync(alias, calendarId, included, ct);
         }
 
         // The Calendar pane offers changes for providers that support calendar writes. Each change job still checks that
@@ -49,7 +49,7 @@ internal static class CalendarPaneInputs
         private bool SupportsChanges(string provider) =>
             services.GetKeyedService<IAccountProvider>(provider)?.SupportedFeatures.Contains(typeof(ICalendarWriteFeature)) == true;
 
-        private static CacheScope Scope(Guid ownerId, CalendarSettings connection) =>
-            CacheScope.Connection(ownerId, connection.Id, connection.CacheGeneration);
+        private CacheScope Scope(CalendarSettings connection) =>
+            CacheScope.Connection(currentUser.User.Id, connection.Id, connection.CacheGeneration);
     }
 }

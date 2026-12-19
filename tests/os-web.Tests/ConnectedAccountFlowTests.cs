@@ -26,24 +26,26 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var clock = new FakeTimeProvider();
         var factory = database.CreateContextFactory();
         var ownerId = await new AppUserStore(factory, clock).ResolveAsync("https://login.example.test", "alice", null, default);
-        var store = new ConnectedAccountStore(new OwnerDatabase(factory),
-            new EphemeralDataProtectionProvider(), clock,
-            new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
-        await using var host = await ConnectedAccountTestHost.StartAsync(store, clock, inMemory: false);
+        var protection = new EphemeralDataProtectionProvider();
+        var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        ConnectedAccountStore storeFor(Guid owner) =>
+            new(new OwnerDatabase(factory).For(owner), TestUsers.User(owner), protection, clock, changes);
+        var store = storeFor(ownerId);
+        await using var host = await ConnectedAccountTestHost.StartAsync(storeFor, clock, inMemory: false);
         using var browser = await host.SignInAsync(ownerId);
         var mailbox = host.Provider.Seed(ownerId, "provider-subject", "synthetic@example.test");
         const string connect = "/auth/accounts/google/connect";
         var start = await host.BeginAsync(browser, connect);
         Assert.Equal("/?accounts=connected", await browser.CallbackAsync(host.Authorize(start, mailbox, "initial")));
-        var connected = Assert.Single(await store.ListAsync(ownerId, default));
-        var initial = Assert.IsType<AccountGrant>(await store.GetGrantAsync(ownerId, connected.Id, default));
+        var connected = Assert.Single(await store.ListAsync(default));
+        var initial = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.Id, default));
         Assert.Equal("provider-subject", initial.ProviderAccountId);
         Assert.Equal("synthetic-refresh-initial", initial.Tokens.RefreshToken);
 
         var reconnect = $"/auth/accounts/google/reconnect/{connected.Id}";
         start = await host.BeginAsync(browser, reconnect);
         Assert.Equal("/?accounts=reconnected", await browser.CallbackAsync(host.Authorize(start, mailbox, "new")));
-        var renewed = Assert.IsType<AccountGrant>(await store.GetGrantAsync(ownerId, connected.Id, default));
+        var renewed = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.Id, default));
         Assert.NotEqual(initial.Revision, renewed.Revision);
         Assert.Equal("synthetic-refresh-new", renewed.Tokens.RefreshToken);
         Assert.Equal(browser.Session.SessionId, (await browser.ReadSessionAsync()).SessionId);
@@ -51,7 +53,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         await AssertAccountFormsAsync(host.Settings, store, ownerId, connect, reconnect);
         using var removed = await browser.PostAsync($"/auth/accounts/remove/{connected.Id}");
         Assert.Equal("/?accounts=removed-google", removed.Headers.Location?.OriginalString);
-        Assert.Empty(await store.ListAsync(ownerId, default));
+        Assert.Empty(await store.ListAsync(default));
         Assert.Equal(2, host.Provider.ExchangeAttempts);
         Assert.Empty(host.Provider.AttemptedWrites);
     }

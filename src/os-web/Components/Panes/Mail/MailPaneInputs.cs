@@ -136,7 +136,7 @@ internal static class MailPaneInputs
     }
 
     private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
-        CleanupPlanStore plans, InboxTriageStore triage, IServiceScopeFactory scopes, ICurrentUser currentUser) : IInboxBriefingInputs
+        CleanupPlanStore plans, InboxTriageStore triage, IConnectedAccountResolver accounts) : IInboxBriefingInputs
     {
         public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(CancellationToken ct) =>
             (await briefings.MailboxesAsync(ct)).Select(ToPaneMailbox).ToArray();
@@ -163,9 +163,7 @@ internal static class MailPaneInputs
             {
                 return null;
             }
-            var user = currentUser.User;
-            await using var scope = await scopes.CreateUserScopeAsync(user);
-            var account = await scope.ServiceProvider.GetRequiredService<IConnectedAccountResolver>().GetAsync(user.Id, alias, ct);
+            var account = await accounts.GetAsync(alias, ct);
             return new(cached.Body, account?.Get<IMessageLinkFeature>()?.WebLink(message.Id));
         }
 

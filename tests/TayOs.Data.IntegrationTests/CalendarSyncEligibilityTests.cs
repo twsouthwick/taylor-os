@@ -23,7 +23,7 @@ public sealed class CalendarSyncEligibilityTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         var signals = new JobSignals();
         var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var accounts = new ConnectedAccountStore(contexts, protection, time, changes);
+        ConnectedAccountStore accounts(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, time, changes);
         var options = Options.Create(new JobRunnerOptions());
         var systemJobs = new PostgresJobSystemStore(factory, options, changes, signals, new ProtectedCache(protection));
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
@@ -41,10 +41,10 @@ public sealed class CalendarSyncEligibilityTests(PostgresFixture postgres)
 
         async Task<string> ConnectAsync(Guid owner, string provider, string subject, ConnectedAccountCapabilities capabilities)
         {
-            Assert.Equal("connected", await accounts.SaveAsync(owner, provider, null, new(subject, subject),
+            Assert.Equal("connected", await accounts(owner).SaveAsync(provider, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", time.GetUtcNow().AddMinutes(20), "synthetic-client"),
                 default, capabilities: capabilities));
-            return Assert.Single(await accounts.ListAsync(owner, default), account => account.DisplayName == subject).Id;
+            return Assert.Single(await accounts(owner).ListAsync(default), account => account.DisplayName == subject).Id;
         }
     }
 }

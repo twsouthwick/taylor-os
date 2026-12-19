@@ -77,7 +77,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton<ProtectedCache>();
-        services.AddSingleton<ConnectedAccountStore>();
+        services.AddScoped<ConnectedAccountStore>();
         services.AddScoped<InboxStore>();
         services.AddScoped<InboxTriageStore>();
         services.AddScoped<InboxBriefingStore>();
@@ -89,13 +89,13 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public async Task<(string Alias, ProviderAccountKey Mailbox)> ConnectAsync(Guid ownerId, string provider, string subject,
         bool cleanup = false)
     {
-        var store = Services.GetRequiredService<ConnectedAccountStore>();
-        Assert.Equal("connected", await store.SaveAsync(ownerId, provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
+        var store = For(ownerId).GetRequiredService<ConnectedAccountStore>();
+        Assert.Equal("connected", await store.SaveAsync(provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
             new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
             cleanupEnabled: cleanup,
             capabilities: provider == ConnectedAccountSettings.Graph
                 ? ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar : ConnectedAccountCapabilities.Mail));
-        var account = (await store.ListAsync(ownerId, default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
+        var account = (await store.ListAsync(default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
         return (account.Id, Provider.Seed(ownerId, subject, $"{subject}@example.test"));
     }
 
@@ -117,7 +117,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         await db.SaveChangesAsync();
         try
         {
-            var grant = await Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(ownerId, alias, default);
+            var grant = await For(ownerId).GetRequiredService<ConnectedAccountStore>().GetGrantAsync(alias, default);
             return await write(new InboxWriteFence(grant!.Revision, new JobLease(ownerId, id, token)));
         }
         finally

@@ -15,7 +15,7 @@ internal sealed class BuildCleanupPreviewJobHandler(IConnectedAccountStore accou
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("A cleanup preview requires a connection.");
-        var grant = await accounts.GetGrantAsync(execution.User.Id, alias, ct)
+        var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
         if (!grant.CleanupEnabled)
         {
@@ -76,14 +76,14 @@ internal sealed class ApplyCleanupPlanJobHandler(
         var finished = false;
         try
         {
-            var grant = await accounts.GetGrantAsync(ownerId, alias, ct);
+            var grant = await accounts.GetGrantAsync(alias, ct);
             IMailMoveFeature? mover = null;
             if (grant is null || grant.Revision != start.GrantRevision || !grant.CleanupEnabled)
             {
                 stop = "The account changed after you confirmed. Prepare a new preview.";
             }
             // The feature is a snapshot of the grant; each move still rechecks the plan, lease and grant before it is sent.
-            else if ((mover = binder.Bind(ownerId, grant)?.Get<IMailMoveFeature>()) is null)
+            else if ((mover = binder.Bind(grant)?.Get<IMailMoveFeature>()) is null)
             {
                 stop = ReconnectHalt;
             }

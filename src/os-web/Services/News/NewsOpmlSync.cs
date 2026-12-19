@@ -45,7 +45,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, PublicHttpFetcher f
         CancellationToken ct)
     {
         var owner = execution.OwnerId;
-        var state = await lists.ReadForSyncAsync(owner, id, ct);
+        var state = await lists.ReadForSyncAsync(id, ct);
         if (state is null)
         {
             return ([], null, false);

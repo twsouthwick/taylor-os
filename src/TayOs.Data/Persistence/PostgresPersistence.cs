@@ -33,7 +33,7 @@ internal static class PostgresPersistence
     }
 }
 
-// Bridge for stores that still take an explicit owner ID (#302 and #303). New user operations use IUserDbContextFactory.
+// Bridge for MailboxOperationService, which still takes an explicit owner ID. New user operations use IUserDbContextFactory.
 internal sealed class OwnerDatabase(IDbContextFactory<TayOsDbContext> factory)
 {
     internal TayOsDbContext CreateDbContext(Guid ownerId)

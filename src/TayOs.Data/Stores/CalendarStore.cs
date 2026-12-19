@@ -19,14 +19,14 @@ internal interface ICalendarSyncStore
     Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, AccountGrant original, CancellationToken ct);
 }
 
-internal sealed class CalendarStore(OwnerDatabase contexts, TimeProvider clock)
+internal sealed class CalendarStore(IUserDbContextFactory contexts, TimeProvider clock)
     : ICalendarSyncStore
 {
     private const int MaxCalendarIdLength = 1024;
 
-    public async Task<CalendarSettings[]> ReadAsync(Guid ownerId, CancellationToken ct)
+    public async Task<CalendarSettings[]> ReadAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var accounts = await WithCalendar(db).AsNoTracking().OrderBy(a => a.Mailbox.DisplayName).ThenBy(a => a.ConnectionId)
             .Select(a => new
             {
@@ -43,13 +43,13 @@ internal sealed class CalendarStore(OwnerDatabase contexts, TimeProvider clock)
     /// Includes or excludes one calendar for the owner's connection. The caller checks that the calendar exists;
     /// returns false when the connection does not.
     /// </summary>
-    public async Task<bool> SetIncludedAsync(Guid ownerId, string alias, string calendarId, bool included, CancellationToken ct)
+    public async Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(calendarId) || calendarId.Length > MaxCalendarIdLength)
         {
             return false;
         }
-        await using var locked = await contexts.CreateOwnerLockedAsync(ownerId, ct);
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
         var account = await WithCalendar(db).SingleOrDefaultAsync(a => a.ConnectionId == alias, ct);
         if (account is null)
@@ -77,8 +77,10 @@ internal sealed class CalendarStore(OwnerDatabase contexts, TimeProvider clock)
         Func<ConnectedAccount, CalendarWriteResult> change, CancellationToken ct)
     {
         // Owner lock first, as reconnect takes it, then this attempt's lease; nothing commits unless both still hold.
-        await using var locked = await contexts.CreateOwnerLockedAsync(lease.OwnerId, ct);
+        // The job's scope binds the lease owner as the current user.
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
+        LeaseOwner.Require(db, lease);
         if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
         {
             return CalendarWriteResult.LeaseLost;

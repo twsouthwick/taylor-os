@@ -13,32 +13,32 @@ internal sealed record NewsPublisherFetchSession(Guid Revision, IReadOnlyList<Ne
 
 internal interface INewsPublisherSessions
 {
-    Task<NewsPublisherFetchSession?> ReadForFetchAsync(Guid owner, string publisherId, string origin, CancellationToken ct);
-    Task<bool> IsCurrentAsync(Guid owner, string publisherId, Guid revision, CancellationToken ct);
+    Task<NewsPublisherFetchSession?> ReadForFetchAsync(string publisherId, string origin, CancellationToken ct);
+    Task<bool> IsCurrentAsync(string publisherId, Guid revision, CancellationToken ct);
     /// <summary>Expires the owner's sessions whose saved cookies have all expired, whether or not any article needs them.</summary>
-    Task<int> ExpireDueAsync(Guid owner, CancellationToken ct);
+    Task<int> ExpireDueAsync(CancellationToken ct);
 }
 
 internal interface INewsPublisherSessionSettings
 {
-    Task<List<NewsPublisherSessionView>> ListAsync(Guid owner, CancellationToken ct);
+    Task<List<NewsPublisherSessionView>> ListAsync(CancellationToken ct);
     /// <param name="ownerAdded">True for a publisher the owner added; the session is saved only while it's still listed at this origin.</param>
-    Task<bool> SaveAsync(Guid owner, string publisherId, string origin, IReadOnlyList<NewsPublisherCookie> cookies, CancellationToken ct,
+    Task<bool> SaveAsync(string publisherId, string origin, IReadOnlyList<NewsPublisherCookie> cookies, CancellationToken ct,
         bool ownerAdded = false);
-    Task<bool> SignOutAsync(Guid owner, string publisherId, CancellationToken ct);
-    Task<bool> SetConsentAsync(Guid owner, string publisherId, bool allow, CancellationToken ct);
+    Task<bool> SignOutAsync(string publisherId, CancellationToken ct);
+    Task<bool> SetConsentAsync(string publisherId, bool allow, CancellationToken ct);
 }
 
-internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataProtectionProvider protection,
+internal sealed class NewsPublisherSessionStore(IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection,
     TimeProvider time) : INewsPublisherSessions, INewsPublisherSessionSettings
 {
     internal const string SignInReason = "Publisher sign-in required. Sign in to the publisher again to read full articles.";
     internal const string SignedOutReason = "Signed out of the publisher. Sign in again to read full articles.";
 
-    public Task<List<NewsPublisherSessionView>> ListAsync(Guid owner, CancellationToken ct) =>
+    public Task<List<NewsPublisherSessionView>> ListAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(owner, ct);
+            await using var db = await contexts.CreateDbContextAsync(ct);
             var now = time.GetUtcNow();
             var rows = await db.NewsPublisherSessions.AsNoTracking().OrderBy(row => row.PublisherId)
                 .Select(row => new { row.PublisherId, row.Origin, row.Status, row.AllowRemoteArticleText, row.ExpiresAtUtc })
@@ -49,8 +49,8 @@ internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataPro
                 : new NewsPublisherSessionView(row.PublisherId, row.Origin, row.Status, row.AllowRemoteArticleText)).ToList();
         });
 
-    public Task<bool> SaveAsync(Guid owner, string publisherId, string origin, IReadOnlyList<NewsPublisherCookie> cookies,
-        CancellationToken ct, bool ownerAdded = false) => ChangeAsync(owner, async db =>
+    public Task<bool> SaveAsync(string publisherId, string origin, IReadOnlyList<NewsPublisherCookie> cookies,
+        CancellationToken ct, bool ownerAdded = false) => ChangeAsync(async db =>
     {
         if (PublicDestinationPolicy.HttpsOrigin(origin) != origin || cookies.Count is 0 or > NewsPublisherCookie.MaxCookies
             || cookies.Any(cookie => !cookie.IsValidFor(new Uri(origin).IdnHost))
@@ -61,11 +61,11 @@ internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataPro
         var session = await db.NewsPublisherSessions.SingleOrDefaultAsync(row => row.PublisherId == publisherId, ct);
         if (session is null)
         {
-            session = new NewsPublisherSession { OwnerId = owner, PublisherId = publisherId, Origin = origin };
+            session = new NewsPublisherSession { PublisherId = publisherId, Origin = origin };
             db.NewsPublisherSessions.Add(session);
         }
         session.Origin = origin;
-        session.ProtectedState = Protector(owner, publisherId, origin).Protect(JsonSerializer.SerializeToUtf8Bytes(cookies));
+        session.ProtectedState = Protector(publisherId, origin).Protect(JsonSerializer.SerializeToUtf8Bytes(cookies));
         session.Status = NewsCredentialStatus.Connected;
         session.Revision = Guid.NewGuid();
         session.ExpiresAtUtc = cookies.All(cookie => cookie.ExpiresAtUtc is not null) ? cookies.Max(cookie => cookie.ExpiresAtUtc) : null;
@@ -85,7 +85,7 @@ internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataPro
         return true;
     }, ct);
 
-    public Task<bool> SignOutAsync(Guid owner, string publisherId, CancellationToken ct) => ChangeAsync(owner, async db =>
+    public Task<bool> SignOutAsync(string publisherId, CancellationToken ct) => ChangeAsync(async db =>
     {
         var session = await db.NewsPublisherSessions.SingleOrDefaultAsync(row => row.PublisherId == publisherId, ct);
         if (session is null || session.Status == NewsCredentialStatus.Revoked)
@@ -100,8 +100,8 @@ internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataPro
         return true;
     }, ct);
 
-    public Task<bool> SetConsentAsync(Guid owner, string publisherId, bool allow, CancellationToken ct) =>
-        ChangeAsync(owner, async db =>
+    public Task<bool> SetConsentAsync(string publisherId, bool allow, CancellationToken ct) =>
+        ChangeAsync(async db =>
         {
             var session = await db.NewsPublisherSessions.SingleOrDefaultAsync(
                 row => row.PublisherId == publisherId && row.Status == NewsCredentialStatus.Connected, ct);
@@ -113,9 +113,9 @@ internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataPro
             return true;
         }, ct);
 
-    public async Task<NewsPublisherFetchSession?> ReadForFetchAsync(Guid owner, string publisherId, string origin, CancellationToken ct)
+    public async Task<NewsPublisherFetchSession?> ReadForFetchAsync(string publisherId, string origin, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var row = await db.NewsPublisherSessions.AsNoTracking()
             .Where(row => row.PublisherId == publisherId && row.Origin == origin
                 && row.Status == NewsCredentialStatus.Connected && row.ProtectedState != null)
@@ -127,7 +127,7 @@ internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataPro
         NewsPublisherCookie[]? cookies;
         try
         {
-            cookies = JsonSerializer.Deserialize<NewsPublisherCookie[]>(Protector(owner, publisherId, origin).Unprotect(row.ProtectedState!));
+            cookies = JsonSerializer.Deserialize<NewsPublisherCookie[]>(Protector(publisherId, origin).Unprotect(row.ProtectedState!));
         }
         catch (Exception ex) when (ex is CryptographicException or JsonException)
         {
@@ -138,9 +138,9 @@ internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataPro
         return new NewsPublisherFetchSession(row.Revision, live);
     }
 
-    public async Task<bool> IsCurrentAsync(Guid owner, string publisherId, Guid revision, CancellationToken ct)
+    public async Task<bool> IsCurrentAsync(string publisherId, Guid revision, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var now = time.GetUtcNow();
         return await db.NewsPublisherSessions.AnyAsync(row => row.PublisherId == publisherId && row.Revision == revision
             && row.Status == NewsCredentialStatus.Connected && row.ProtectedState != null
@@ -168,10 +168,10 @@ internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataPro
         return true;
     }
 
-    public async Task<int> ExpireDueAsync(Guid owner, CancellationToken ct)
+    public async Task<int> ExpireDueAsync(CancellationToken ct)
     {
         var count = 0;
-        await ChangeAsync(owner, async db =>
+        await ChangeAsync(async db =>
         {
             count = 0;
             var now = time.GetUtcNow();
@@ -197,13 +197,13 @@ internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataPro
             .SetProperty(row => row.ArticlePublishedAtUtc, (DateTimeOffset?)null)
             .SetProperty(row => row.ArticleRetryAtUtc, (DateTimeOffset?)null), ct);
 
-    private IDataProtector Protector(Guid owner, string publisherId, string origin) =>
-        protection.CreateProtector("TaylorOS.NewsPublisherSession.v1", owner.ToString("N"), publisherId, origin);
+    private IDataProtector Protector(string publisherId, string origin) =>
+        protection.CreateProtector("TaylorOS.NewsPublisherSession.v1", currentUser.User.Id.ToString("N"), publisherId, origin);
 
-    private Task<bool> ChangeAsync(Guid owner, Func<TayOsDbContext, Task<bool>> change, CancellationToken ct) =>
+    private Task<bool> ChangeAsync(Func<TayOsDbContext, Task<bool>> change, CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(owner, ct);
+            await using var db = await contexts.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await db.LockUserAsync(ct);
             if (!await change(db))

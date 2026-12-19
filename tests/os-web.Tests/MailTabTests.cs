@@ -44,7 +44,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         var cache = new ProtectedCache(new EphemeralDataProtectionProvider());
         var changes = new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance);
         context.Services.AddSingleton(cache);
-        context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.Services.AddSingleton<IOwnerChanges>(new CurrentUserChanges(changes, user));
         context.Services.AddSingleton<IMailboxSelectionStore>(selections);
         context.Services.AddSingleton<IInboxStore>(new InboxStore(contexts, TimeProvider.System, cache, changes, user));
         context.Services.AddSingleton(TimeProvider.System);
@@ -100,7 +100,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
         context.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
         context.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
-        context.Services.AddSingleton(test.Services.GetRequiredService<IOwnerChanges>());
+        context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
         context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(test.Alice.GetRequiredService<IUserDbContextFactory>()));
         context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
@@ -163,7 +163,8 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         var poll = new FakeTimeProvider();
-        context.Services.AddSingleton<IOwnerChanges>(new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance));
+        context.Services.AddSingleton<IOwnerChanges>(
+            new CurrentUserChanges(new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance), TestUsers.User(test.OwnerId)));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         test.Faults.Arm(sql => sql.Contains("inbox_sync_states", StringComparison.Ordinal));
         var paneContext = EmptyPaneContext() with { OwnerId = test.OwnerId };

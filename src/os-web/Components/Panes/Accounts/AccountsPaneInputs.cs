@@ -10,7 +10,7 @@ internal static class AccountsPaneInputs
     {
         services.AddOptions<ConnectedAccountScopeOptions>();
         services.TryAddSingleton<ConnectedAccountScopes>();
-        services.TryAddSingleton<IAccountsPaneSource, AccountsPaneSource>();
+        services.TryAddScoped<IAccountsPaneSource, AccountsPaneSource>();
         return services;
     }
 
@@ -21,8 +21,8 @@ internal static class AccountsPaneInputs
                 $"{ConnectedAccountOAuth.RoutePrefix}/{provider.Provider}/connect",
                 scopes.HasOptional(provider.Provider) ? $"{ConnectedAccountOAuth.RoutePrefix}/{provider.Provider}/connect-mail" : null)).ToArray();
 
-        public async Task<PaneAccount[]> ListAsync(Guid ownerId, CancellationToken ct) =>
-            (await store.ListAsync(ownerId, ct)).Select(account =>
+        public async Task<PaneAccount[]> ListAsync(CancellationToken ct) =>
+            (await store.ListAsync(ct)).Select(account =>
             {
                 var registration = settings.Find(account.Provider);
                 var reconnect = registration is null ? null : $"{ConnectedAccountOAuth.RoutePrefix}/{account.Provider}/reconnect/{account.Id}";

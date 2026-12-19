@@ -55,6 +55,7 @@ public sealed class MessagesPaneSourceTests
             .AddSingleton<IAgentFactory>(new FakeAgentFactory(agent))
             .AddSingleton<IMessageThreadSource>(new FakeThreadSource(new TayOs.Tests.Infrastructure.TestCurrentUser(Alice)).Add(Alice, chat, mail))
             .AddSingleton<IMessageDigestStore>(store)
+            .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(Alice))
             .AddSingleton(Substitute.For<IAgentOrchestratorService>())
             .AddSharedPaneInputs()
             .AddMessagesPaneInputs()

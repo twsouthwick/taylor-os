@@ -594,7 +594,7 @@ public sealed class MessagesTabTests
     {
         var source = new FakeSource(OneThread);
         var digest = new FakeDigest(null) { Failure = new TimeoutException() };
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(source, digest);
         context.Services.AddSingleton<IOwnerChanges>(changes);
         var tab = context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,

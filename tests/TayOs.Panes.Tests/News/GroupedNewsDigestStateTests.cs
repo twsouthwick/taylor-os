@@ -104,6 +104,7 @@ public sealed class GroupedNewsDigestStateTests
 
         store.Read = (owner, _) => Task.FromResult(owner == Owner ? current : null);
         store.List = (owner, _) => Task.FromResult<IReadOnlyList<NewsPreference>>(owner == Owner ? [Preference] : []);
+        store.CurrentUser = OtherOwner;
         await state.UpdateAsync(OtherOwner, null);
         Assert.True(readToken.IsCancellationRequested);
         Assert.True(saveToken.IsCancellationRequested);
@@ -111,6 +112,7 @@ public sealed class GroupedNewsDigestStateTests
         Assert.Empty(state.Preferences!);
         Assert.False(state.Saving);
 
+        store.CurrentUser = Owner;
         await state.UpdateAsync(Owner, null);
         Assert.True(state.Saving);
         await state.ChangeAsync(Boost, () => added = true);
@@ -238,28 +240,30 @@ public sealed class GroupedNewsDigestStateTests
             (_, _) => Task.FromResult<IReadOnlyList<NewsPreference>>([]);
         public Func<Guid, CancellationToken, Task<bool>> Set { get; set; } = (_, _) => Task.FromResult(true);
         public Func<Guid, CancellationToken, Task> Reset { get; set; } = (_, _) => Task.CompletedTask;
+        /// <summary>The signed-in user the real store is scoped to.</summary>
+        public Guid CurrentUser { get; set; } = Owner;
         public int Reads { get; private set; }
         public int Sets { get; private set; }
         public int Resets { get; private set; }
 
-        public Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct)
+        public Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct)
         {
             Reads++;
-            return Read(owner, ct);
+            return Read(CurrentUser, ct);
         }
 
-        public Task<IReadOnlyList<NewsPreference>> ListAsync(Guid owner, CancellationToken ct) => List(owner, ct);
+        public Task<IReadOnlyList<NewsPreference>> ListAsync(CancellationToken ct) => List(CurrentUser, ct);
 
-        public Task<bool> SetAsync(Guid owner, NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight, CancellationToken ct)
+        public Task<bool> SetAsync(NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight, CancellationToken ct)
         {
             Sets++;
-            return Set(owner, ct);
+            return Set(CurrentUser, ct);
         }
 
-        public Task ResetAsync(Guid owner, CancellationToken ct)
+        public Task ResetAsync(CancellationToken ct)
         {
             Resets++;
-            return Reset(owner, ct);
+            return Reset(CurrentUser, ct);
         }
     }
 

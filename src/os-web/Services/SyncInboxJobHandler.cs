@@ -37,11 +37,11 @@ internal sealed class SyncInboxJobHandler(
         var fence = new InboxWriteFence(null, execution.Lease);
         try
         {
-            var grant = await accounts.GetGrantAsync(ownerId, alias, ct)
+            var grant = await accounts.GetGrantAsync(alias, ct)
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             fence = fence with { GrantRevision = grant.Revision };
             // An unknown provider, or a grant without mail, has no Inbox to read until the owner reconnects.
-            var changes = binder.Bind(ownerId, grant)?.Get<IInboxChangesFeature>()
+            var changes = binder.Bind(grant)?.Get<IInboxChangesFeature>()
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 
             var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(alias, grant.Revision, ct);
@@ -107,7 +107,7 @@ internal sealed class SyncInboxJobHandler(
             if (status == InboxSyncStatus.Reconnect)
             {
                 // The grant was rejected or revoked; cached content read with it must not be served again.
-                await accounts.BumpCacheGenerationAsync(ownerId, alias, CancellationToken.None);
+                await accounts.BumpCacheGenerationAsync(alias, CancellationToken.None);
                 throw new JobReconnectException();
             }
             if (ex.Failure == AccountProviderFailure.Incomplete)

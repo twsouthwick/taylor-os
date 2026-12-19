@@ -21,7 +21,7 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
     {
         await using var test = await CreateAsync(postgres);
         var mailbox = await test.ConnectAsync(test.OwnerId, "google", "mail");
-        Assert.Equal("connected", await test.Accounts.SaveAsync(test.OwnerId, "graph", null,
+        Assert.Equal("connected", await test.Accounts(test.OwnerId).SaveAsync("graph", null,
             new("calendar", "Calendar only"), new("synthetic-access", "synthetic-refresh", Received.AddHours(1), "synthetic-client"),
             default, capabilities: ConnectedAccountCapabilities.Calendar));
         var today = await test.Inbox.GetTodayAsync(default);
@@ -268,7 +268,7 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
             default, onlyIfCancelRequested: true));
 
         // The owner's own lease and Bob's exact grant revision still can't reach Bob's connection.
-        var bobRevision = (await test.Accounts.GetGrantAsync(test.OtherOwnerId, bobAlias, default))!.Revision;
+        var bobRevision = (await test.Accounts(test.OtherOwnerId).GetGrantAsync(bobAlias, default))!.Revision;
         Assert.Equal(InboxWriteResult.ConnectionChanged,
             (await test.Inbox.ApplyAsync(bobAlias, batch, fence with { GrantRevision = bobRevision }, default)).Result);
 
@@ -314,11 +314,11 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
         await test.SystemJobs.FinishAsync(job, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default);
 
         // A reconnect racing revocations never loses an increment, so no earlier generation is reused.
-        var before = (await test.Accounts.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation;
+        var before = (await test.Accounts(test.OwnerId).GetCacheScopeAsync(alias, default))!.Value.Generation;
         Assert.Equal(1, before);
-        await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => test.Accounts.BumpCacheGenerationAsync(test.OwnerId, alias, default))
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => test.Accounts(test.OwnerId).BumpCacheGenerationAsync(alias, default))
             .Append(test.ReconnectAsync(test.OwnerId, alias, "google", "alice-gmail")));
-        Assert.Equal(before + 21, (await test.Accounts.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
+        Assert.Equal(before + 21, (await test.Accounts(test.OwnerId).GetCacheScopeAsync(alias, default))!.Value.Generation);
     }
 
     [PostgresFact]
@@ -339,13 +339,13 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
         Assert.Equal("cursor", await test.Inbox.GetCursorAsync(alias, default));
         Assert.Equal(["a"], (await test.Inbox.GetOverviewAsync(default)).Messages.Select(m => m.MessageId));
 
-        await test.Accounts.BumpCacheGenerationAsync(test.OwnerId, alias, default);
-        Assert.Equal(1, (await test.Accounts.GetCacheScopeAsync(test.OwnerId, alias, default))!.Value.Generation);
-        Assert.Null(await test.Accounts.GetCacheScopeAsync(test.OtherOwnerId, alias, default));
+        await test.Accounts(test.OwnerId).BumpCacheGenerationAsync(alias, default);
+        Assert.Equal(1, (await test.Accounts(test.OwnerId).GetCacheScopeAsync(alias, default))!.Value.Generation);
+        Assert.Null(await test.Accounts(test.OtherOwnerId).GetCacheScopeAsync(alias, default));
 
         // Disconnecting bumps the generation too, and the bump outlives the deleted connection and its Inbox.
-        Assert.Equal("google", await test.Accounts.RemoveAsync(test.OwnerId, alias, default));
-        Assert.Null(await test.Accounts.GetCacheScopeAsync(test.OwnerId, alias, default));
+        Assert.Equal("google", await test.Accounts(test.OwnerId).RemoveAsync(alias, default));
+        Assert.Null(await test.Accounts(test.OwnerId).GetCacheScopeAsync(alias, default));
         Assert.Null(await test.Inbox.GetCursorAsync(alias, default));
         Assert.Empty((await test.Inbox.GetOverviewAsync(default)).Messages);
         await using var db = await test.Scoped.CreateDbContextAsync(test.OwnerId);

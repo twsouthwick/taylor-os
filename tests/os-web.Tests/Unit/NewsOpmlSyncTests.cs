@@ -161,8 +161,8 @@ public sealed class NewsOpmlSyncTests
         var legacy = JsonSerializer.Deserialize<NewsRefreshPayload>($$"""{"SubscriptionIds":["{{listed}}"]}""")!;
         await handler.RunAsync(legacy, test.Execution, default);
 
-        await refresh.Received(2).ReadAsync(test.Job.OwnerId, listed, Arg.Any<CancellationToken>());
-        await test.Store.Received(1).ReadForSyncAsync(test.Job.OwnerId, test.ListId, Arg.Any<CancellationToken>());
+        await refresh.Received(2).ReadAsync(listed, Arg.Any<CancellationToken>());
+        await test.Store.Received(1).ReadForSyncAsync(test.ListId, Arg.Any<CancellationToken>());
     }
 
     private static HttpResponseMessage Ok(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body) };
@@ -184,7 +184,7 @@ public sealed class NewsOpmlSyncTests
             Execution = new(Job, queue);
             var state = new NewsOpmlSyncState(ListUrl, "Reading list", null, null, null, null,
                 new HashSet<string>(), new HashSet<string>(), new HashSet<string>());
-            Store.ReadForSyncAsync(Job.OwnerId, ListId, Arg.Any<CancellationToken>()).Returns(configure?.Invoke(state) ?? state);
+            Store.ReadForSyncAsync(ListId, Arg.Any<CancellationToken>()).Returns(configure?.Invoke(state) ?? state);
         }
 
         public Task<(Guid[] Feeds, string? Error, bool ErrorIsTransient)> SyncAsync(PublicHttpFetcher fetcher) =>

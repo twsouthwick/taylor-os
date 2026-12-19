@@ -120,7 +120,8 @@ public sealed class CopilotSessionExportTests
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton<ICopilotSessionStore>(store);
+        builder.Services.AddTaylorOsExecutionScopes();
+        builder.Services.AddScoped<ICopilotSessionStore>(sp => store.For(sp.GetRequiredService<ICurrentUser>()));
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
             options.Events.OnRedirectToLogin = context =>
             {
@@ -131,6 +132,7 @@ public sealed class CopilotSessionExportTests
             policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
         var app = builder.Build();
         app.UseAuthentication();
+        app.Use(HttpCurrentUser.BindAsync);
         app.UseAuthorization();
         app.MapCopilotSessionExport();
         app.MapGet("/test/sign-in/{owner:guid}", (Guid owner, HttpContext context) => context.SignInAsync(
@@ -151,7 +153,7 @@ public sealed class CopilotSessionExportTests
     }
 
     /// <summary>Stores payloads the way the journal does: validated and redacted before they're saved.</summary>
-    private sealed class FakeStore : ICopilotSessionStore
+    private sealed class FakeStore
     {
         private readonly Dictionary<Guid, (Guid Owner, CopilotSessionView View, List<CopilotSessionEventView> Events)> _sessions = [];
 
@@ -178,14 +180,15 @@ public sealed class CopilotSessionExportTests
             events.Add(new(events.Count + 1, type, Started.AddSeconds(events.Count), null));
         }
 
-        public Task<CopilotSessionView?> GetAsync(Guid ownerId, Guid sessionId, CancellationToken ct)
+        public ICopilotSessionStore For(ICurrentUser user) => new Scoped(this, user);
+
+        private Task<CopilotSessionView?> GetAsync(Guid ownerId, Guid sessionId)
         {
             SessionReads.Add(sessionId);
             return Task.FromResult(_sessions.TryGetValue(sessionId, out var s) && s.Owner == ownerId ? s.View : null);
         }
 
-        public Task<IReadOnlyList<CopilotSessionEventView>> ReadEventsAsync(Guid ownerId, Guid sessionId, long afterSequence, int limit,
-            CancellationToken ct)
+        private Task<IReadOnlyList<CopilotSessionEventView>> ReadEventsAsync(Guid ownerId, Guid sessionId, long afterSequence, int limit)
         {
             EventReads.Add(sessionId);
             IReadOnlyList<CopilotSessionEventView> page = _sessions.TryGetValue(sessionId, out var s) && s.Owner == ownerId
@@ -194,13 +197,22 @@ public sealed class CopilotSessionExportTests
             return Task.FromResult(page);
         }
 
-        public Task<Guid> StartAsync(Guid ownerId, Guid jobId, int attempt, string agent, string? model, CancellationToken ct) =>
-            throw new NotSupportedException();
+        /// <summary>The store as the signed-in user's request scope sees it.</summary>
+        private sealed class Scoped(FakeStore store, ICurrentUser user) : ICopilotSessionStore
+        {
+            public Task<CopilotSessionView?> GetAsync(Guid sessionId, CancellationToken ct) => store.GetAsync(user.User.Id, sessionId);
 
-        public Task<bool> AppendAsync(Guid ownerId, Guid sessionId, long sequence, CopilotSessionEventType type, JsonObject payload,
-            CancellationToken ct) => throw new NotSupportedException();
+            public Task<IReadOnlyList<CopilotSessionEventView>> ReadEventsAsync(Guid sessionId, long afterSequence, int limit,
+                CancellationToken ct) => store.ReadEventsAsync(user.User.Id, sessionId, afterSequence, limit);
 
-        public Task<IReadOnlyList<CopilotSessionView>> ListAsync(Guid ownerId, int limit, CancellationToken ct) =>
-            throw new NotSupportedException();
+            public Task<Guid> StartAsync(Guid jobId, int attempt, string agent, string? model, CancellationToken ct) =>
+                throw new NotSupportedException();
+
+            public Task<bool> AppendAsync(Guid sessionId, long sequence, CopilotSessionEventType type, JsonObject payload,
+                CancellationToken ct) => throw new NotSupportedException();
+
+            public Task<IReadOnlyList<CopilotSessionView>> ListAsync(int limit, CancellationToken ct) =>
+                throw new NotSupportedException();
+        }
     }
 }

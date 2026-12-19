@@ -6,15 +6,15 @@ namespace TayOs.Services;
 
 internal interface ICalendarChangeSafety
 {
-    Task<CalendarConnection?> ReadAsync(Guid owner, string alias, CancellationToken ct);
+    Task<CalendarConnection?> ReadAsync(string alias, CancellationToken ct);
     Task<IAsyncDisposable> GuardWriteAsync(JobLease lease, CalendarChangePlan plan, CancellationToken ct);
 }
 
-internal sealed class CalendarChangeSafety(OwnerDatabase contexts, TimeProvider clock) : ICalendarChangeSafety
+internal sealed class CalendarChangeSafety(IUserDbContextFactory contexts, TimeProvider clock) : ICalendarChangeSafety
 {
-    public async Task<CalendarConnection?> ReadAsync(Guid owner, string alias, CancellationToken ct)
+    public async Task<CalendarConnection?> ReadAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await ReadAsync(db, alias, ct);
     }
 
@@ -32,10 +32,11 @@ internal sealed class CalendarChangeSafety(OwnerDatabase contexts, TimeProvider 
 
     public async Task<IAsyncDisposable> GuardWriteAsync(JobLease lease, CalendarChangePlan plan, CancellationToken ct)
     {
-        var db = await contexts.CreateDbContextAsync(lease.OwnerId, ct);
+        var db = await contexts.CreateDbContextAsync(ct);
         var held = false;
         try
         {
+            LeaseOwner.Require(db, lease);
             // Hold the owner lock through the request so an app reconnect or disconnect cannot replace its grant mid-write.
             await db.Database.BeginTransactionAsync(ct);
             await db.LockUserAsync(ct);

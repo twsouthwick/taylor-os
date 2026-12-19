@@ -35,14 +35,14 @@ public sealed class NewsRefreshJobHandlerTests
         const string password = "fixture&grant";
         var test = new Harness();
         var revision = Guid.NewGuid();
-        test.Store.ReadAsync(test.Job.OwnerId, test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
+        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
         {
             CredentialRevision = revision,
             FeedAccess = new(test.FeedId, NewsCredentialUse.Feed, origin, NewsCredentialStatus.Connected, false)
         });
-        test.Credentials.ReadForFetchAsync(test.Job.OwnerId, test.FeedId, revision, NewsCredentialUse.Feed, origin,
+        test.Credentials.ReadForFetchAsync(test.FeedId, revision, NewsCredentialUse.Feed, origin,
             Arg.Any<CancellationToken>()).Returns(new NewsCredentialInput(NewsCredentialScheme.Basic, "fixture", password));
-        test.Credentials.IsCurrentAsync(test.Job.OwnerId, test.FeedId, revision, NewsCredentialUse.Feed, origin,
+        test.Credentials.IsCurrentAsync(test.FeedId, revision, NewsCredentialUse.Feed, origin,
             Arg.Any<CancellationToken>()).Returns(true);
         test.Save().Returns(new NewsRefreshOutcome(0, NewsRequestCredential.ReflectedResponse, false));
         using var fetcher = NewsFeedTests.FakeFetcher(uri =>
@@ -63,7 +63,7 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.Equal(1, outcome.Result.FailedSteps);
         Assert.DoesNotContain(password, outcome.ToString());
         Assert.Empty(test.Reader.ReceivedCalls());
-        await test.Store.DidNotReceiveWithAnyArgs().ReadCandidatesAsync(default, default, null, default);
+        await test.Store.DidNotReceiveWithAnyArgs().ReadCandidatesAsync(default, null, default);
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
             Arg.Any<FeedValidators?>(), Arg.Any<string?>(), null, null, NewsRequestCredential.ReflectedResponse, false,
             Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, false, origin, null), Arg.Any<IReadOnlyCollection<PublisherSessionFence>?>());
@@ -84,10 +84,10 @@ public sealed class NewsRefreshJobHandlerTests
             CredentialRevision = revision,
             FeedAccess = new(test.FeedId, NewsCredentialUse.Feed, origin, NewsCredentialStatus.Connected, false)
         };
-        test.Store.ReadAsync(test.Job.OwnerId, test.FeedId, Arg.Any<CancellationToken>()).Returns(state);
-        test.Credentials.ReadForFetchAsync(test.Job.OwnerId, test.FeedId, revision, NewsCredentialUse.Feed, origin,
+        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(state);
+        test.Credentials.ReadForFetchAsync(test.FeedId, revision, NewsCredentialUse.Feed, origin,
             Arg.Any<CancellationToken>()).Returns(new NewsCredentialInput(NewsCredentialScheme.Bearer, null, token));
-        test.Credentials.IsCurrentAsync(test.Job.OwnerId, test.FeedId, revision, NewsCredentialUse.Feed, origin,
+        test.Credentials.IsCurrentAsync(test.FeedId, revision, NewsCredentialUse.Feed, origin,
             Arg.Any<CancellationToken>()).Returns(true);
         test.Save().Returns(new NewsRefreshOutcome(0, NewsCredentialStore.SignInReason, false));
         var requests = 0;
@@ -112,7 +112,7 @@ public sealed class NewsRefreshJobHandlerTests
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
             Arg.Any<FeedValidators?>(), null, null, null, NewsCredentialStore.SignInReason, false,
             Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, true, origin, null), Arg.Any<IReadOnlyCollection<PublisherSessionFence>?>());
-        test.Store.ReadAsync(test.Job.OwnerId, test.FeedId, Arg.Any<CancellationToken>()).Returns(state with { FeedSignInRequired = true });
+        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(state with { FeedSignInRequired = true });
         await test.RunAsync(fetcher, test.FeedId);
         Assert.Equal(1, requests);
     }
@@ -141,7 +141,7 @@ public sealed class NewsRefreshJobHandlerTests
     {
         var test = new Harness();
         var missing = Guid.NewGuid();
-        test.Store.ReadAsync(test.Job.OwnerId, missing, Arg.Any<CancellationToken>()).Returns((NewsRefreshState?)null);
+        test.Store.ReadAsync(missing, Arg.Any<CancellationToken>()).Returns((NewsRefreshState?)null);
         var requests = new List<Uri>();
         using var fetcher = NewsFeedTests.FakeFetcher(url =>
         {
@@ -155,8 +155,8 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.Equal(Feed.FeedUrl, Assert.Single(requests).AbsoluteUri);
         Assert.Equal(1, outcome.Result.SuccessfulSteps);
         Assert.Equal("1 new or updated news entry.", outcome.Message);
-        await test.Store.Received(1).ReadAsync(test.Job.OwnerId, missing, Arg.Any<CancellationToken>());
-        await test.Store.Received(1).ReadCandidatesAsync(test.Job.OwnerId, test.FeedId,
+        await test.Store.Received(1).ReadAsync(missing, Arg.Any<CancellationToken>());
+        await test.Store.Received(1).ReadCandidatesAsync(test.FeedId,
             Arg.Is<IReadOnlyCollection<FeedItem>?>(items => items != null && items.Count == 1), Arg.Any<CancellationToken>());
         await test.Store.ReceivedWithAnyArgs(1).SaveAsync(default, default, default, null, null, null, null, null, false, default);
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
@@ -198,7 +198,7 @@ public sealed class NewsRefreshJobHandlerTests
         var test = new Harness();
         var candidate = new ArticleCandidate("sample", "https://article.example.test/story", "Feed excerpt");
         var article = new SourceArticle(ArticleAvailability.FeedExcerptOnly, "Temporarily unavailable", null, Retryable: true);
-        test.Store.ReadCandidatesAsync(test.Job.OwnerId, test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
             .Returns(new[] { candidate });
         test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>()).Returns(article);
         test.Save().Returns(new NewsRefreshOutcome(1, null, false));
@@ -222,11 +222,11 @@ public sealed class NewsRefreshJobHandlerTests
     {
         var test = new Harness();
         var completed = Guid.NewGuid();
-        test.Store.ReadAsync(test.Job.OwnerId, completed, Arg.Any<CancellationToken>()).Returns(Feed with
+        test.Store.ReadAsync(completed, Arg.Any<CancellationToken>()).Returns(Feed with
         {
             FeedUrl = "https://news.example.test/committed", LastRefreshExecutionId = test.Job.ExecutionId, LastRefreshChangedEntries = 1
         });
-        test.Store.ReadAsync(test.Job.OwnerId, test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
+        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
         {
             LastRefreshExecutionId = test.Job.ExecutionId, LastRefreshJobId = test.Job.Id,
             RefreshError = "Temporary failure.", RefreshErrorIsTransient = true
@@ -279,9 +279,9 @@ public sealed class NewsRefreshJobHandlerTests
         var first = new ArticleCandidate("first", PublisherOrigin + "/one", "First excerpt");
         var second = new ArticleCandidate("second", PublisherOrigin + "/two", "Second excerpt");
         var other = new ArticleCandidate("other", "https://other.example.test/story", "Other excerpt");
-        test.Store.ReadCandidatesAsync(test.Job.OwnerId, test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
             .Returns(new[] { first, second, other });
-        test.PublisherSessions.ReadForFetchAsync(test.Job.OwnerId, "fixture-news", PublisherOrigin, Arg.Any<CancellationToken>())
+        test.PublisherSessions.ReadForFetchAsync("fixture-news", PublisherOrigin, Arg.Any<CancellationToken>())
             .Returns(new NewsPublisherFetchSession(revision,
                 [new("session", "synthetic-session-value", "publisher.example.test", "/", null, true, true)]));
         NewsRequestCredential? used = null;
@@ -330,14 +330,14 @@ public sealed class NewsRefreshJobHandlerTests
             // The same publisher added by this owner at runtime is used for their refresh.
             publisher = "custom-fixture";
             var entries = Substitute.For<INewsPublisherEntries>();
-            entries.ListAsync(test.Job.OwnerId, Arg.Any<CancellationToken>()).Returns(
+            entries.ListAsync(Arg.Any<CancellationToken>()).Returns(
                 [new NewsPublisherEntry(publisher, "Fixture News", PublisherOrigin, PublisherOrigin + "/sign-in", [])]);
             test.Publishers = new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions()), entries);
         }
         var candidate = new ArticleCandidate("story", PublisherOrigin + "/story", "Excerpt");
-        test.Store.ReadCandidatesAsync(test.Job.OwnerId, test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
             .Returns(new[] { candidate });
-        test.PublisherSessions.ReadForFetchAsync(test.Job.OwnerId, publisher, PublisherOrigin, Arg.Any<CancellationToken>())
+        test.PublisherSessions.ReadForFetchAsync(publisher, PublisherOrigin, Arg.Any<CancellationToken>())
             .Returns((NewsPublisherFetchSession?)null);
         test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>())
             .Returns(new SourceArticle(ArticleAvailability.FeedExcerptOnly, "The page had no readable article.", null));
@@ -357,7 +357,7 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.Equal(new PublisherSessionFence(publisher, null), saved?[candidate.Key].Fence);
         Assert.Null(saved?[candidate.Key].PublisherId);
         Assert.Null(expired);
-        await test.PublisherSessions.Received(1).ReadForFetchAsync(test.Job.OwnerId, publisher, PublisherOrigin, Arg.Any<CancellationToken>());
+        await test.PublisherSessions.Received(1).ReadForFetchAsync(publisher, PublisherOrigin, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -367,12 +367,12 @@ public sealed class NewsRefreshJobHandlerTests
         var later = Guid.NewGuid();
         var entries = Substitute.For<INewsPublisherEntries>();
         // The owner adds the publisher while the first feed is refreshing.
-        entries.ListAsync(test.Job.OwnerId, Arg.Any<CancellationToken>()).Returns(
+        entries.ListAsync(Arg.Any<CancellationToken>()).Returns(
             [], [new NewsPublisherEntry("custom-fixture", "Fixture News", PublisherOrigin, PublisherOrigin + "/sign-in", [])]);
         test.Publishers = new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions()), entries);
         var candidate = new ArticleCandidate("story", PublisherOrigin + "/story", "Excerpt");
-        test.Store.ReadAsync(test.Job.OwnerId, later, Arg.Any<CancellationToken>()).Returns(Feed);
-        test.Store.ReadCandidatesAsync(test.Job.OwnerId, later, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+        test.Store.ReadAsync(later, Arg.Any<CancellationToken>()).Returns(Feed);
+        test.Store.ReadCandidatesAsync(later, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
             .Returns(new[] { candidate });
         test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>())
             .Returns(new SourceArticle(ArticleAvailability.FeedExcerptOnly, "Public", null));
@@ -380,8 +380,8 @@ public sealed class NewsRefreshJobHandlerTests
 
         await test.RunAsync(fetcher, test.FeedId, later);
 
-        await entries.Received(2).ListAsync(test.Job.OwnerId, Arg.Any<CancellationToken>());
-        await test.PublisherSessions.Received(1).ReadForFetchAsync(test.Job.OwnerId, "custom-fixture", PublisherOrigin,
+        await entries.Received(2).ListAsync(Arg.Any<CancellationToken>());
+        await test.PublisherSessions.Received(1).ReadForFetchAsync("custom-fixture", PublisherOrigin,
             Arg.Any<CancellationToken>());
     }
 
@@ -393,7 +393,7 @@ public sealed class NewsRefreshJobHandlerTests
 
         await test.RunAsync(fetcher);
 
-        await test.PublisherSessions.Received(1).ExpireDueAsync(test.Job.OwnerId, Arg.Any<CancellationToken>());
+        await test.PublisherSessions.Received(1).ExpireDueAsync(Arg.Any<CancellationToken>());
     }
     [Fact]
     public void TheHandlerRegistersThePublisherServicesItNeeds()
@@ -407,6 +407,8 @@ public sealed class NewsRefreshJobHandlerTests
         services.AddSingleton(new PublicHttpFetcher(new HttpClient(), TimeProvider.System));
         services.AddSingleton<NewsFetchCancellation>();
         services.AddSingleton(new OwnerDatabase(Substitute.For<IDbContextFactory<TayOsDbContext>>()));
+        services.AddScoped(_ => Substitute.For<IUserDbContextFactory>());
+        services.AddScoped(_ => Substitute.For<ICurrentUser>());
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
 
         NewsRefreshJobHandler.AddServices(services);
@@ -450,8 +452,8 @@ public sealed class NewsRefreshJobHandlerTests
         public Harness()
         {
             Execution = new(Job, Queue);
-            Store.ReadAsync(Job.OwnerId, FeedId, Arg.Any<CancellationToken>()).Returns(Feed);
-            Store.ReadCandidatesAsync(Job.OwnerId, FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+            Store.ReadAsync(FeedId, Arg.Any<CancellationToken>()).Returns(Feed);
+            Store.ReadCandidatesAsync(FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
                 .Returns(Array.Empty<ArticleCandidate>());
             Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
         }

@@ -31,45 +31,46 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var contexts = new OwnerDatabase(factory);
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock, changes);
+        var protection = new EphemeralDataProtectionProvider();
+        ConnectedAccountStore store(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, clock, changes);
         var operations = new MailboxOperationService(contexts, clock);
         var firstProfile = new ProviderAccount("first-subject", "same-label@example.test");
         var secondProfile = firstProfile with { Id = "second-subject" };
         var initial = new DelegatedTokens("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddHours(1), "client");
         var updated = initial with { RefreshToken = "synthetic-updated-refresh" };
-        Assert.Equal("connected", await store.SaveAsync(alice, provider, null, firstProfile, initial, default));
-        Assert.Equal("connected", await store.SaveAsync(alice, provider, null, secondProfile, initial, default));
-        Assert.Equal("connected", await store.SaveAsync(bob, provider, null, firstProfile, initial, default));
-        Assert.Equal("already-connected", await store.SaveAsync(alice, provider, null, firstProfile, updated, default));
+        Assert.Equal("connected", await store(alice).SaveAsync(provider, null, firstProfile, initial, default));
+        Assert.Equal("connected", await store(alice).SaveAsync(provider, null, secondProfile, initial, default));
+        Assert.Equal("connected", await store(bob).SaveAsync(provider, null, firstProfile, initial, default));
+        Assert.Equal("already-connected", await store(alice).SaveAsync(provider, null, firstProfile, updated, default));
         await using var aliceDb = contexts.CreateDbContext(alice);
         var first = await aliceDb.ConnectedAccounts.AsNoTracking().SingleAsync(a => a.ProviderAccountId == firstProfile.Id);
         var second = await aliceDb.ConnectedAccounts.AsNoTracking().SingleAsync(a => a.ProviderAccountId == secondProfile.Id);
-        var bobs = Assert.Single(await store.ListAsync(bob, default));
+        var bobs = Assert.Single(await store(bob).ListAsync(default));
         Assert.NotEqual(first.ConnectionId, second.ConnectionId);
         Assert.NotEqual(first.ConnectionId, bobs.Id);
         Assert.DoesNotContain(initial.AccessToken, Encoding.UTF8.GetString(first.ProtectedTokens), StringComparison.Ordinal);
-        var grant = Assert.IsType<AccountGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default));
+        var grant = Assert.IsType<AccountGrant>(await store(alice).GetGrantAsync(first.ConnectionId, default));
         Assert.Equal(initial, grant.Tokens);
         Assert.Equal(firstProfile.DisplayName, grant.DisplayName);
-        Assert.Throws<CryptographicException>(() => store.TokenProtector(bob, provider, firstProfile.Id).Unprotect(first.ProtectedTokens));
-        Assert.Throws<CryptographicException>(() => store.TokenProtector(alice, provider, secondProfile.Id).Unprotect(first.ProtectedTokens));
+        Assert.Throws<CryptographicException>(() => store(alice).TokenProtector(bob, provider, firstProfile.Id).Unprotect(first.ProtectedTokens));
+        Assert.Throws<CryptographicException>(() => store(alice).TokenProtector(alice, provider, secondProfile.Id).Unprotect(first.ProtectedTokens));
         var otherProvider = provider == "google" ? "graph" : "google";
-        Assert.Throws<CryptographicException>(() => store.TokenProtector(alice, otherProvider, firstProfile.Id).Unprotect(first.ProtectedTokens));
-        Assert.Null(await store.GetGrantAsync(bob, first.ConnectionId, default));
-        Assert.Null(await store.GetReconnectTargetAsync(bob, provider, first.ConnectionId, default));
-        Assert.Null(await store.RemoveAsync(bob, first.ConnectionId, default));
+        Assert.Throws<CryptographicException>(() => store(alice).TokenProtector(alice, otherProvider, firstProfile.Id).Unprotect(first.ProtectedTokens));
+        Assert.Null(await store(bob).GetGrantAsync(first.ConnectionId, default));
+        Assert.Null(await store(bob).GetReconnectTargetAsync(provider, first.ConnectionId, default));
+        Assert.Null(await store(bob).RemoveAsync(first.ConnectionId, default));
 
         var preview = await SeedPreviewAsync(alice, first.ConnectionId);
         var secondPreview = await SeedPreviewAsync(alice, second.ConnectionId);
         var bobsPreview = await SeedPreviewAsync(bob, bobs.Id);
-        var target = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(alice, provider, first.ConnectionId, default));
-        Assert.Equal("account-mismatch", await store.SaveAsync(alice, provider, target, secondProfile, updated, default));
-        Assert.Equal(initial, Assert.IsType<AccountGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
+        var target = Assert.IsType<ReconnectTarget>(await store(alice).GetReconnectTargetAsync(provider, first.ConnectionId, default));
+        Assert.Equal("account-mismatch", await store(alice).SaveAsync(provider, target, secondProfile, updated, default));
+        Assert.Equal(initial, Assert.IsType<AccountGrant>(await store(alice).GetGrantAsync(first.ConnectionId, default)).Tokens);
         await AssertPreviewAsync(alice, preview, exists: true);
 
-        Assert.Equal("reconnected", await store.SaveAsync(alice, provider, target, firstProfile, updated, default));
-        Assert.Equal("connection-changed", await store.SaveAsync(alice, provider, target, firstProfile, initial, default));
-        Assert.Equal(updated, Assert.IsType<AccountGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
+        Assert.Equal("reconnected", await store(alice).SaveAsync(provider, target, firstProfile, updated, default));
+        Assert.Equal("connection-changed", await store(alice).SaveAsync(provider, target, firstProfile, initial, default));
+        Assert.Equal(updated, Assert.IsType<AccountGrant>(await store(alice).GetGrantAsync(first.ConnectionId, default)).Tokens);
         await AssertPreviewAsync(alice, preview, exists: false);
         await AssertPreviewAsync(alice, secondPreview, exists: true);
         await AssertPreviewAsync(bob, bobsPreview, exists: true);
@@ -82,7 +83,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
             replaySafe: true, default));
 
         var toRemove = await SeedPreviewAsync(alice, first.ConnectionId);
-        Assert.Equal(provider, await store.RemoveAsync(alice, first.ConnectionId, default));
+        Assert.Equal(provider, await store(alice).RemoveAsync(first.ConnectionId, default));
         Assert.False(await aliceDb.ConnectedAccounts.AnyAsync(a => a.ConnectionId == first.ConnectionId));
         Assert.False(await aliceDb.MailboxAccounts.AnyAsync(a => a.Alias == first.ConnectionId));
         await AssertPreviewAsync(alice, toRemove, exists: false);
@@ -141,7 +142,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         await using var test = await PreviewRace.CreateAsync(postgres);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
-        var target = await test.Store.GetReconnectTargetAsync(test.Owner, "google", test.ConnectionId, ct);
+        var target = await test.Store.GetReconnectTargetAsync("google", test.ConnectionId, ct);
         Assert.NotNull(target);
         var paused = new PauseInsertInterceptor();
         var racing = new MailboxOperationService(new OwnerDatabase(test.Database.CreateContextFactory(paused)), test.Clock);
@@ -150,7 +151,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         try
         {
             var preparingBackend = await paused.Reached.Task.WaitAsync(ct);
-            reconnect = test.Store.SaveAsync(test.Owner, "google", target, test.Profile, test.Tokens, ct);
+            reconnect = test.Store.SaveAsync("google", target, test.Profile, test.Tokens, ct);
             await using var observer = new NpgsqlConnection(test.Database.ConnectionString);
             await observer.OpenAsync(ct);
             await using var command = new NpgsqlCommand("""
@@ -204,12 +205,12 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
                 var factory = database.CreateContextFactory();
                 var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
                 var contexts = new OwnerDatabase(factory);
-                var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), time,
+                var store = new ConnectedAccountStore(contexts.For(owner), new TestCurrentUser(owner), new EphemeralDataProtectionProvider(), time,
                     new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
                 var profile = new ProviderAccount("synthetic-subject", "synthetic@example.test");
                 var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", time.GetUtcNow().AddHours(1), "client");
-                Assert.Equal("connected", await store.SaveAsync(owner, "google", null, profile, tokens, default));
-                var connection = Assert.Single(await store.ListAsync(owner, default));
+                Assert.Equal("connected", await store.SaveAsync("google", null, profile, tokens, default));
+                var connection = Assert.Single(await store.ListAsync(default));
                 return new PreviewRace(database, contexts, store, owner, connection.Id, time, profile, tokens);
             }
             catch

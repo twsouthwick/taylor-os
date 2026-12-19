@@ -32,33 +32,33 @@ internal static class ConnectedAccountProviders
 
 internal interface IConnectedAccountStore
 {
-    Task<ConnectedAccountInfo[]> ListAsync(Guid ownerId, CancellationToken ct);
-    Task<ReconnectTarget?> GetReconnectTargetAsync(Guid ownerId, string provider, string id, CancellationToken ct);
-    Task<string> SaveAsync(Guid ownerId, string provider, ReconnectTarget? target,
+    Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct);
+    Task<ReconnectTarget?> GetReconnectTargetAsync(string provider, string id, CancellationToken ct);
+    Task<string> SaveAsync(string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false,
         ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail);
-    Task<string?> RemoveAsync(Guid ownerId, string id, CancellationToken ct);
-    Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct);
-    Task<CacheScope?> GetCacheScopeAsync(Guid ownerId, string connectionId, CancellationToken ct);
-    Task<AccountGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct);
-    Task<AccountGrant?> SaveRefreshedTokensAsync(Guid ownerId, AccountGrant grant, DelegatedTokens tokens, CancellationToken ct);
+    Task<string?> RemoveAsync(string id, CancellationToken ct);
+    Task BumpCacheGenerationAsync(string connectionId, CancellationToken ct);
+    Task<CacheScope?> GetCacheScopeAsync(string connectionId, CancellationToken ct);
+    Task<AccountGrant?> GetGrantAsync(string connectionId, CancellationToken ct);
+    Task<AccountGrant?> SaveRefreshedTokensAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct);
 }
 
 internal sealed class ConnectedAccountStore(
-    OwnerDatabase contexts, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes) : IConnectedAccountStore
+    IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes) : IConnectedAccountStore
 {
-    public async Task<ConnectedAccountInfo[]> ListAsync(Guid ownerId, CancellationToken ct)
+    public async Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName)
             .ThenBy(a => a.ConnectionId)
             .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!, a.CleanupEnabled, a.Capabilities))
             .ToArrayAsync(ct);
     }
 
-    public async Task<ReconnectTarget?> GetReconnectTargetAsync(Guid ownerId, string provider, string id, CancellationToken ct)
+    public async Task<ReconnectTarget?> GetReconnectTargetAsync(string provider, string id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await db.ConnectedAccounts.Where(a => a.Provider == provider && a.ConnectionId == id)
             .Select(a => new ReconnectTarget(a.ConnectionId, a.Revision)).SingleOrDefaultAsync(ct);
     }
@@ -68,11 +68,12 @@ internal sealed class ConnectedAccountStore(
     /// scope for confirmed cleanup; a reconnect without it turns cleanup off again. <paramref name="capabilities"/>
     /// records what the grant can read, replacing what an earlier grant allowed.
     /// </summary>
-    public async Task<string> SaveAsync(Guid ownerId, string provider, ReconnectTarget? target,
+    public async Task<string> SaveAsync(string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct, bool cleanupEnabled = false,
         ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var ownerId = currentUser.User.Id;
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
 
@@ -146,9 +147,10 @@ internal sealed class ConnectedAccountStore(
         return target is null ? "connected" : "reconnected";
     }
 
-    public async Task<string?> RemoveAsync(Guid ownerId, string id, CancellationToken ct)
+    public async Task<string?> RemoveAsync(string id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var ownerId = currentUser.User.Id;
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var account = await db.ConnectedAccounts.Include(a => a.Mailbox).SingleOrDefaultAsync(a => a.ConnectionId == id, ct);
@@ -178,9 +180,10 @@ internal sealed class ConnectedAccountStore(
     /// The shared-cache scope for one owner's connection at its current generation, or null when the
     /// connection no longer exists (disconnected), so nothing can be cached for it.
     /// </summary>
-    public async Task<CacheScope?> GetCacheScopeAsync(Guid ownerId, string connectionId, CancellationToken ct)
+    public async Task<CacheScope?> GetCacheScopeAsync(string connectionId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var ownerId = currentUser.User.Id;
+        await using var db = await contexts.CreateDbContextAsync(ct);
         if (!await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == connectionId, ct))
         {
             return null;
@@ -191,9 +194,10 @@ internal sealed class ConnectedAccountStore(
     }
 
     /// <summary>Makes the connection's cached entries unreachable, for example after its credentials were revoked.</summary>
-    public async Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct)
+    public async Task BumpCacheGenerationAsync(string connectionId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var ownerId = currentUser.User.Id;
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         await BumpCacheGenerationAsync(db, ownerId, connectionId, ct);
@@ -210,9 +214,10 @@ internal sealed class ConnectedAccountStore(
             """, ct);
 
     /// <summary>Reads the delegated grant for one owner's connection, or null when it is missing or unreadable.</summary>
-    public async Task<AccountGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct)
+    public async Task<AccountGrant?> GetGrantAsync(string connectionId, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var ownerId = currentUser.User.Id;
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var account = await db.ConnectedAccounts.AsNoTracking().Include(a => a.Mailbox)
             .SingleOrDefaultAsync(a => a.ConnectionId == connectionId, ct);
         if (account is null)
@@ -239,9 +244,10 @@ internal sealed class ConnectedAccountStore(
     /// is kept so an in-progress reconnect is not invalidated by a background refresh. Returns the grant
     /// to use for the next refresh, or null when the connection changed and the newer grant was kept.
     /// </summary>
-    public async Task<AccountGrant?> SaveRefreshedTokensAsync(Guid ownerId, AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
+    public async Task<AccountGrant?> SaveRefreshedTokensAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var ownerId = currentUser.User.Id;
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var ciphertext = TokenProtector(ownerId, grant.Provider, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));

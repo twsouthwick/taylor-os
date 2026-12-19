@@ -23,38 +23,39 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory();
         var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(Now);
-        var store = new CopilotSessionStore(contexts, new ProtectedCache(new EphemeralDataProtectionProvider()), time);
+        var protection = new EphemeralDataProtectionProvider();
+        CopilotSessionStore store(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), new ProtectedCache(protection), time);
         var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
         var aliceJob = await AddJobAsync(contexts, alice, WorkItemStatus.Running, attempts: 1);
         var bobJob = await AddJobAsync(contexts, bob, WorkItemStatus.Running, attempts: 1);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => store.StartAsync(bob, aliceJob, 1, "agent", null, default));
-        var session = await store.StartAsync(alice, aliceJob, 1, "synthetic-agent", "synthetic-model", default);
-        var bobSession = await store.StartAsync(bob, bobJob, 1, "synthetic-agent", null, default);
-        Assert.True(await store.AppendAsync(alice, session, 1, CopilotSessionEventType.UserMessage,
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store(bob).StartAsync(aliceJob, 1, "agent", null, default));
+        var session = await store(alice).StartAsync(aliceJob, 1, "synthetic-agent", "synthetic-model", default);
+        var bobSession = await store(bob).StartAsync(bobJob, 1, "synthetic-agent", null, default);
+        Assert.True(await store(alice).AppendAsync(session, 1, CopilotSessionEventType.UserMessage,
             new JsonObject { ["text"] = $"Synthetic prompt. Authorization: Bearer {Secret}" }, default));
         time.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(await store.AppendAsync(alice, session, 2, CopilotSessionEventType.ToolCall,
+        Assert.True(await store(alice).AppendAsync(session, 2, CopilotSessionEventType.ToolCall,
             new JsonObject { ["tool"] = "count", ["arguments"] = new JsonObject { ["api_key"] = Secret, ["sender"] = "a@example.test" } }, default));
-        Assert.True(await store.AppendAsync(alice, session, 3, CopilotSessionEventType.AssistantMessage,
+        Assert.True(await store(alice).AppendAsync(session, 3, CopilotSessionEventType.AssistantMessage,
             new JsonObject { ["text"] = "Synthetic reply." }, default));
 
         // Another owner can't append to, list, read or find the session, and a sequence can't be written twice.
-        Assert.False(await store.AppendAsync(bob, session, 4, CopilotSessionEventType.AssistantMessage,
+        Assert.False(await store(bob).AppendAsync(session, 4, CopilotSessionEventType.AssistantMessage,
             new JsonObject { ["text"] = "Intruder." }, default));
-        await Assert.ThrowsAsync<DbUpdateException>(() => store.AppendAsync(alice, session, 2, CopilotSessionEventType.AssistantMessage,
+        await Assert.ThrowsAsync<DbUpdateException>(() => store(alice).AppendAsync(session, 2, CopilotSessionEventType.AssistantMessage,
             new JsonObject { ["text"] = "Duplicate." }, default));
-        await Assert.ThrowsAsync<ArgumentException>(() => store.AppendAsync(alice, session, 4, CopilotSessionEventType.RunFailed,
+        await Assert.ThrowsAsync<ArgumentException>(() => store(alice).AppendAsync(session, 4, CopilotSessionEventType.RunFailed,
             new JsonObject { ["error"] = "timeout", ["message"] = Secret }, default));
-        Assert.Empty(await store.ReadEventsAsync(bob, session, 0, 10, default));
-        Assert.Null(await store.GetAsync(bob, session, default));
-        Assert.Equal([bobSession], (await store.ListAsync(bob, 10, default)).Select(s => s.Id));
+        Assert.Empty(await store(bob).ReadEventsAsync(session, 0, 10, default));
+        Assert.Null(await store(bob).GetAsync(session, default));
+        Assert.Equal([bobSession], (await store(bob).ListAsync(10, default)).Select(s => s.Id));
 
-        var events = await store.ReadEventsAsync(alice, session, 0, 10, default);
+        var events = await store(alice).ReadEventsAsync(session, 0, 10, default);
         Assert.Equal([1L, 2L, 3L], events.Select(e => e.Sequence));
         Assert.Equal(Now.AddSeconds(1), events[1].TimestampUtc);
         Assert.Equal("a@example.test", (string?)events[1].Payload!["arguments"]!["sender"]);
-        Assert.Equal([3L], (await store.ReadEventsAsync(alice, session, 2, 10, default)).Select(e => e.Sequence));
+        Assert.Equal([3L], (await store(alice).ReadEventsAsync(session, 2, 10, default)).Select(e => e.Sequence));
         Assert.DoesNotContain(Secret, string.Join('\n', events.Select(e => e.Payload!.ToJsonString())), StringComparison.Ordinal);
         await using (var raw = await factory.CreateDbContextAsync())
         {
@@ -67,20 +68,20 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
             });
         }
 
-        var view = await store.GetAsync(alice, session, default);
+        var view = await store(alice).GetAsync(session, default);
         Assert.Equal((CopilotSessionStatus.Running, "synthetic-model", aliceJob), (view!.Status, view.Model, view.JobId));
-        Assert.Equal(CopilotSessionStatus.Running, (await store.GetAsync(bob, bobSession, default))!.Status);
+        Assert.Equal(CopilotSessionStatus.Running, (await store(bob).GetAsync(bobSession, default))!.Status);
 
         // A running session is listed before newer finished ones, even when the limit would otherwise drop it.
-        var finished = await store.StartAsync(alice, await AddJobAsync(contexts, alice, WorkItemStatus.Completed, attempts: 1),
+        var finished = await store(alice).StartAsync(await AddJobAsync(contexts, alice, WorkItemStatus.Completed, attempts: 1),
             1, "synthetic-agent", null, default);
         await using (var db = contexts.CreateDbContext(alice))
         {
             await db.CopilotSessions.Where(s => s.Id == finished).ExecuteUpdateAsync(setters => setters
                 .SetProperty(s => s.Status, CopilotSessionStatus.Completed).SetProperty(s => s.EndedAtUtc, Now.AddSeconds(2)));
         }
-        Assert.Equal([session], (await store.ListAsync(alice, 1, default)).Select(s => s.Id));
-        Assert.Equal([session, finished], (await store.ListAsync(alice, 10, default)).Select(s => s.Id));
+        Assert.Equal([session], (await store(alice).ListAsync(1, default)).Select(s => s.Id));
+        Assert.Equal([session, finished], (await store(alice).ListAsync(10, default)).Select(s => s.Id));
     }
 
     [PostgresFact]
@@ -142,12 +143,13 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, clock);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var accounts = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock,
-            new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
+        var protection = new EphemeralDataProtectionProvider();
+        var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        ConnectedAccountStore accounts(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, clock, changes);
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
-        await accounts.SaveAsync(alice, "graph", null, new ProviderAccount("first", "first@example.test"), tokens, default);
-        await accounts.SaveAsync(alice, "graph", null, new ProviderAccount("second", "second@example.test"), tokens, default);
-        var connections = (await accounts.ListAsync(alice, default)).Select(a => a.Id).ToList();
+        await accounts(alice).SaveAsync("graph", null, new ProviderAccount("first", "first@example.test"), tokens, default);
+        await accounts(alice).SaveAsync("graph", null, new ProviderAccount("second", "second@example.test"), tokens, default);
+        var connections = (await accounts(alice).ListAsync(default)).Select(a => a.Id).ToList();
         var removed = await AddSessionAsync(contexts, alice,
             await AddJobAsync(contexts, alice, WorkItemStatus.Completed, 1, connections[0]), 1, CopilotSessionStatus.Completed, Now);
         var kept = await AddSessionAsync(contexts, alice,
@@ -157,7 +159,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var bobDigest = await AddSessionAsync(contexts, bob,
             await AddJobAsync(contexts, bob, WorkItemStatus.Completed, 1), 1, CopilotSessionStatus.Completed, Now);
 
-        Assert.Equal("graph", await accounts.RemoveAsync(alice, connections[0], default));
+        Assert.Equal("graph", await accounts(alice).RemoveAsync(connections[0], default));
 
         await using var all = await factory.CreateDbContextAsync();
         var remaining = await all.CopilotSessions.IgnoreQueryFilters().Select(s => s.Id).ToListAsync();

@@ -1,5 +1,4 @@
 @namespace TayOs.Components.Panes.Calendar
-@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Components.Web
 @using Microsoft.Extensions.Logging
 @using TayOs.Models
@@ -124,7 +123,6 @@
 </section>
 
 @code {
-    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
     private CalendarAccount[]? _accounts;
     private IReadOnlyList<Choice>? _choices;
@@ -150,11 +148,10 @@
     {
         // The initial load and watched reloads can overlap; only the newest read updates the pane.
         var version = ++_loadVersion;
-        var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
         try
         {
             // Only Outlook calendars can be changed; other connected calendars are read-only and appear in Today.
-            var accounts = await Calendars.ReadAsync(owner, CancellationToken.None);
+            var accounts = await Calendars.ReadAsync(CancellationToken.None);
             if (version != _loadVersion)
             {
                 return;

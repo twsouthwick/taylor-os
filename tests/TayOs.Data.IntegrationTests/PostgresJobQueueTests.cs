@@ -114,9 +114,9 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.True(await systemJobs.FinishAsync(second, WorkItemStatus.Failed, "Invalid citations.", "invalid_ai_output",
             null, TimeSpan.Zero, default));
 
-        var saved = Assert.IsType<NewsGroupedDigest>(await test.NewsDigests.ReadLatestAsync(test.OwnerId, default));
+        var saved = Assert.IsType<NewsGroupedDigest>(await test.NewsDigests(test.OwnerId).ReadLatestAsync(default));
         Assert.Equal(JsonSerializer.Serialize(digest), JsonSerializer.Serialize(saved));
-        Assert.Null(await test.NewsDigests.ReadLatestAsync(test.OtherOwnerId, default));
+        Assert.Null(await test.NewsDigests(test.OtherOwnerId).ReadLatestAsync(default));
 
         static TabWorkRequest Request(string id) => new(id, "news", "Refresh News digest", Kind: JobKind.DigestNews);
     }
@@ -146,7 +146,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
             await db.SaveChangesAsync();
         }
 
-        var articles = await test.NewsDigests.ReadInputsAsync(test.OwnerId, end.AddDays(-1), end, [internalUrl], 2, default);
+        var articles = await test.NewsDigests(test.OwnerId).ReadInputsAsync(end.AddDays(-1), end, [internalUrl], 2, default);
 
         Assert.Equal(["https://news.example/end", "https://news.example/start"], articles.Select(article => article.Url.AbsoluteUri));
 
@@ -450,14 +450,15 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         bool requireCancellation, string expected)
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var sessions = new CopilotSessionStore(new OwnerDatabase(test.Factory),
-            new ProtectedCache(new EphemeralDataProtectionProvider()), TimeProvider.System);
+        var cache = new ProtectedCache(new EphemeralDataProtectionProvider());
+        CopilotSessionStore sessions(Guid owner) =>
+            new(new OwnerDatabase(test.Factory).For(owner), new TestCurrentUser(owner), cache, TimeProvider.System);
         await test.EnqueueAsync("Classify", "personal");
         var claim = (await test.SystemJobs.ClaimAsync(default))!;
-        var session = await sessions.StartAsync(test.OwnerId, claim.Id, claim.Attempts, "synthetic-agent", null, default);
+        var session = await sessions(test.OwnerId).StartAsync(claim.Id, claim.Attempts, "synthetic-agent", null, default);
         var otherJob = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("other", "mail", "Other",
             Kind: JobKind.ClassifyMessages, ConnectionAlias: "personal"), replaySafe: true, default);
-        var other = await sessions.StartAsync(test.OtherOwnerId, otherJob.Id, 1, "synthetic-agent", null, default);
+        var other = await sessions(test.OtherOwnerId).StartAsync(otherJob.Id, 1, "synthetic-agent", null, default);
         if (cancel)
         {
             Assert.True(await test.Queue.CancelAsync(claim.Id, default));
@@ -466,12 +467,12 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.Equal(expected != "Running", await test.SystemJobs.FinishAsync(claim, status, "Done.", null, null, TimeSpan.Zero, default,
             requireCancellation));
 
-        var view = (await sessions.GetAsync(test.OwnerId, session, default))!;
+        var view = (await sessions(test.OwnerId).GetAsync(session, default))!;
         Assert.Equal(expected, view.Status.ToString());
         Assert.Equal(expected != "Running", view.EndedAtUtc is not null);
-        Assert.Equal(expected == "Running", await sessions.AppendAsync(test.OwnerId, session, 1,
+        Assert.Equal(expected == "Running", await sessions(test.OwnerId).AppendAsync(session, 1,
             CopilotSessionEventType.AssistantMessage, new System.Text.Json.Nodes.JsonObject { ["text"] = "Late." }, default));
-        Assert.Equal(CopilotSessionStatus.Running, (await sessions.GetAsync(test.OtherOwnerId, other, default))!.Status);
+        Assert.Equal(CopilotSessionStatus.Running, (await sessions(test.OtherOwnerId).GetAsync(other, default))!.Status);
     }
 
     private sealed class JobTest(PostgresTestDatabase database) : IAsyncDisposable
@@ -484,7 +485,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory();
         public PostgresJobQueue Queue => QueueFor(OwnerId);
         public PostgresJobSystemStore SystemJobs => CreateSystemJobs(1);
-        public NewsGroupedDigestStore NewsDigests => new(new OwnerDatabase(Factory), _cache);
+        public NewsGroupedDigestStore NewsDigests(Guid owner) => new(new OwnerDatabase(Factory).For(owner), _cache);
 
         public PostgresJobQueue QueueFor(Guid ownerId)
         {
