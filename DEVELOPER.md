@@ -1,6 +1,24 @@
 # Developing Taylor OS
 
-For installing and running Taylor OS, see [README.md](README.md).
+For self-hosting, see [README.md](README.md).
+
+## Developer quick start
+
+1. Clone the repository and open a terminal at its root. Install the [prerequisites](#prerequisites).
+2. Build the dashboard and run the database-free unit suite:
+
+   ```bash
+   dotnet build src/os-web/os-web.csproj --nologo
+   dotnet test taylor-os.slnx --filter 'Category!=Integration'
+   ```
+
+3. [Start the AppHost and sign in](#run-locally). Start with development Authelia and no
+   connected accounts. Add an [optional integration](#configure-optional-integrations) only
+   if your work needs it; tests use fake providers, not real accounts.
+4. Use the [architecture decisions](#architecture-decisions) to choose the right project and the
+   [test guide](tests/os-web.Tests/README.md) to select targeted checks. The extension points are
+   [panes and Today cards](#dashboard-panes), [durable jobs](#durable-jobs), and
+   [connected-account providers and features](#connected-accounts-and-features).
 
 ## Repository layout
 
@@ -45,7 +63,18 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `.github/extensions/delivery-board` | Copilot Delivery board canvas, orchestration tools and colocated tests. Separate from the dashboard. |
 | `.github/workflows` | CI for .NET, the Delivery board extension and the container image. |
 
-## Application workflows
+## Architecture decisions
+
+| Decision | Why |
+|---|---|
+| Compose registered pane descriptors in the Blazor host. | `Home.razor` gives `PaneViewManager` a `PaneViewContext` with live job state and callbacks. The manager turns descriptors into tabs for `DashboardShell`. Panes use narrow inputs instead of reaching into the host or another pane, so they can render with fakes. |
+| Put long-running work behind `IAgentOrchestratorService` and a PostgreSQL queue. | Jobs, progress, and outcomes outlive a Blazor circuit. The worker owns execution and retries; the pane submits work and renders its status. |
+| Bind the user at the request, circuit or job boundary. | Normal stores and topic subscribers take their owner from the scope, not from an ID supplied by UI code or a job payload. Cross-owner operations require a separate system scope. |
+| Bind provider capabilities to each connected account. | A provider can support a feature that a particular grant doesn't allow. Callers ask for the typed feature instead of branching on Outlook versus Gmail. |
+| Invalidate saved data by owner and topic. | Panes reread only their inputs when data changes; PostgreSQL records, not process-local notifications, are the source of truth. |
+| Keep runtime wiring in Aspire and provider SDKs in the web host. | Libraries can be tested without running the stack. Hosted environments supply the same web-host configuration without depending on local development resources. |
+
+### Application workflows
 
 `os-web` composes `TayOs.Application`, `TayOs.Data`, and `TayOs.Panes`. Each of those three
 projects points inward to `TayOs.Core`, not to the host or to each other. The Aspire AppHost
@@ -53,26 +82,40 @@ owns runtime resources and supplies their configuration to `os-web`.
 
 Under `os-web/Services`, keep worker activation and job registration, owner/session and OAuth
 checks, provider SDK adapters, deadlines and job failure mapping in the host. Keep database stores,
-queue leases and encrypted persistence in Data. For example, the Messages job handler reads the
-last digest for the lease owner, invokes the application workflow with that owner and a tool-free
-Copilot callback, and saves the validated digest using the original lease. Only the conversation
-and digest contracts cross layers; the use-case and prompt policy stay out of Core. Routes,
-approval gates, scheduling, and deployment configuration did not move.
+queue leases and encrypted persistence in Data. For example, the Messages job handler loads the
+current user's last digest, invokes the application workflow with a tool-free Copilot callback,
+and saves the validated digest using the original lease. Use-case and prompt policy stay out of
+Core; only shared contracts cross layers.
 
-Scoped follow-ups (not part of the Messages extraction):
+### Durable jobs
 
-- **News digest:** Extract article selection and reply reference validation from `DigestNewsJobHandler`.
-  Keep feed fetching, the periodic scheduler, Copilot execution, and lease-checked publishing in their current layers.
-- **Calendar changes:** Extract the deterministic stale-preview and change-matching decisions from
-  `CalendarChangeJobHandler` behind fakeable inputs. Leave approval enforcement, OAuth and Graph
-  calls, cancellation receipts, and persistence in the host and Data.
-- **Inbox workflows:** Reassess orchestration seams only after [#247](https://github.com/twsouthwick/taylor-os/issues/247)
-  settles the Inbox/cleanup/queue persistence boundaries; do not move triage or unsubscribe code as part of this slice.
+Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `PostgresAgentOrchestrator`
+uses `PostgresJobQueue` for user-scoped enqueue, reads, cancellation and retry. `JobWorker`
+claims work in a system scope, then binds the claimed owner in a separate scope before resolving
+and running the handler. `JobExecution.User` is that same `TayOsUser`, not an identity from the
+payload. The worker keeps lease maintenance separate; progress checkpoints and results are fenced
+by the lease so an expired attempt cannot overwrite a newer one.
+
+To add a job:
+
+1. Define its kind and any shared request/result changes in Core. Reuse `DashboardJobPayload`
+   if it carries the inputs you need. Otherwise update serialization in `PostgresJobQueue`
+   and progress projection in `PostgresAgentOrchestrator` to handle the new payload, as for
+   `RefreshNews`. Handler registration alone does not change what the queue stores.
+2. Check `JobAdmission.RequireConnectionRules`: connection-bound jobs need an alias, and new
+   owner-wide kinds need an explicit rule allowing no alias and rejecting requests with one.
+3. Implement `IJobHandler<TPayload>` in the web host and register the scoped handler and its
+   `JobHandlerRegistration.For<TPayload, THandler>(...)` entry in the feature's DI setup. Mark it
+   replay-safe only if it's safe to resume or retry, and keep approval and grant rechecks at
+   the point of an external write.
+
+See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue contract and
+[Copilot job handlers](src/os-web/Data/README.md#copilot-job-handlers) for the SDK adapter.
 
 ## Dashboard panes
 
 1. Put the component, descriptor, and any pane-specific styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Use `PaneComponent` for the shared `Context` and `PaneView<TComponent>` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace.
-2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order is tab order: Today, Calendar, Overview, Mail, News, Messages, Workstreams, Accounts. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. Keep owner IDs explicit, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
+2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order is tab order. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
 3. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Add the new namespace segment to the `Panes` set and the descriptor/component pair to the colocation theory in [`PaneNamespaceBoundaryTests`](tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs). Update the host's [`PaneViewRegistrationTests`](tests/os-web.Tests/PaneViewRegistrationTests.cs) for the new tab and its position. No route, `Home.razor`, project, solution, or container changes are needed just to add a pane.
 
 To add a card to Today, return it from the descriptor's `TodayItems` (declared on [`IPaneView`](src/TayOs.Panes/IPaneView.cs)), for example `TodayItem.For<YourCard>("your-card")`. The card component inherits `PaneComponent`. `Top` spans the dashboard, `Primary` is the action area, `Main` is the schedule column, and the default `Side` follows the primary area on wide screens and the schedule on narrow screens. Within a placement, items render in pane registration order and then item order. Today doesn't reference other panes. To open another pane, use the shell's cascaded `PaneNavigation` callback with a `PaneDestination`.
@@ -91,23 +134,46 @@ Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace
 | `CopilotOutput` | Container that marks content as generated by Copilot. |
 | `StatusChip`, `StatusTones` | Status pills, plus one tone per job status. |
 
-Keep components small and single-purpose. The pane component composes the layout and owns rendering and lifecycle. Presentational child components (rows, lists and details) take only parameters and `EventCallback`s. Put async workflow state in a plain class owned by the component (for example [`InboxBriefingState`](src/TayOs.Panes/Mail/InboxBriefingState.cs)); pass owner and selection explicitly and cancel obsolete work on input changes or disposal. Test those transitions with fake inputs and use bUnit for the rendered behavior. Use CSS isolation per component and `Virtualize` for long lists.
+Keep components small and single-purpose. The pane component composes the layout and owns rendering and lifecycle. Presentational child components (rows, lists and details) take only parameters and `EventCallback`s. Put async workflow state in a plain class owned by the component (for example [`InboxBriefingState`](src/TayOs.Panes/Mail/InboxBriefingState.cs)); track selection changes and cancel obsolete work on input changes or disposal. Test those transitions with fake inputs and use bUnit for the rendered behavior. Use CSS isolation per component and `Virtualize` for long lists.
 
 `JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot. It watches only the Jobs topic and re-renders the dashboard only when the snapshot changes. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
 
 Panes reload their own saved data by watching the topics it comes from. Call `PaneComponent.Watch(topic, reload)`, or pass several topics to reload once for any of them, when the pane initializes, usually with a method on its state class. The watch follows the current user's changes, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Workstreams and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. A pane that overrides disposal overrides `Dispose(bool)` rather than implementing `IDisposable` itself.
 
-Stores publish through `IOwnerChangePublisher` after the write commits. Consumers use the scoped `IOwnerChanges.Watch(topic)`, which watches the current user's topic, before reading, then get a fresh token after each invalidation. An alias-specific publish also wakes the owner's broad topic, but not another alias. Signals are local to the process; tokens also expire after five seconds so reads catch changes from other replicas. A bound `IConnectedAccount` carries its account topic's `ChangeToken`, so anything that keeps a bound account drops it when the account is reconnected, disconnected or its settings change. The job worker and Inbox scheduler keep separate wake-up signals.
+Stores publish through `IOwnerChangePublisher` after the write commits. `ChangeTopic` is a
+case-sensitive name, optionally narrowed to one connection alias. Consumers use the scoped
+`IOwnerChanges.Watch(topic)` before reading, then get a fresh one-shot token after each
+invalidation. An alias-specific publish also wakes the owner's broad topic, but not another
+alias or user. Signals are local to the process; tokens also expire after five seconds so reads
+catch changes from other replicas. For example, Mail watches Inbox and Account to refresh its
+saved Inbox and the available connections. A bound `IConnectedAccount` carries its account
+topic's `ChangeToken`; discard it on invalidation and resolve it again. The job worker and Inbox
+scheduler keep separate wake-up signals.
 
-### Current user
+`TayOs.Panes` ships its scoped CSS as static web assets. [`App.razor`](src/os-web/Components/App.razor)
+loads the host's `TayOs.styles.css` bundle, which imports the pane styles from `_content/`, alongside
+`theme.js` and `themes.css`. Today serves its time-zone module at `_content/TayOs.Panes/today.js`.
 
-Inject scoped `ICurrentUser` and read `User` for the `TayOsUser` bound to the current request, Blazor circuit, or job. `User` throws `UnauthorizedAccessException` when there is no valid owner. In an HTTP handler you can also use `HttpContext.GetTayOsUser()` to read the authenticated claims directly. Panes can use `PaneComponent.User`; a circuit stays bound to its original owner and rejects activity if that owner changes. Job handlers can use `JobExecution.User`, the same user bound in their job scope. Keep using `.Id` when calling an existing API that takes an owner ID.
+## Current user and persistence
 
-Cross-owner work starts a separate, explicit system scope (for example with `IServiceScopeFactory.CreateSystemScopeAsync()` in a background service) and resolves its dependencies there. A system scope does not have a `TayOsUser`. Do not substitute an empty GUID or pass a user scope into maintenance work.
+Inject scoped `ICurrentUser` and read `User` for the `TayOsUser` bound to the current request,
+Blazor circuit, or job. `User` throws `UnauthorizedAccessException` when there is no valid owner.
+In an HTTP handler you can also use `HttpContext.GetTayOsUser()` to read the authenticated claims
+directly. Panes can use `PaneComponent.User`; a circuit stays bound to its original owner and
+rejects activity if that owner changes. In job handlers use `JobExecution.User` when the identity
+itself is needed. Don't accept a caller-provided owner ID to select a user's data.
 
-`TayOs.Panes` ships the scoped CSS of the layout and pane components as static
-web assets, which the host's `TayOs.styles.css` bundle imports from `_content/`. The host still serves
-`TayOs.styles.css` (including the dashboard shell styles), and [`App.razor`](src/os-web/Components/App.razor) loads it alongside the host's `theme.js` and `themes.css`. The Today pane's `today.js` module is an RCL static web asset served at `_content/TayOs.Panes/today.js`.
+User stores inject [`IUserDbContextFactory`](src/TayOs.Data/Persistence/IUserDbContextFactory.cs)
+and open and dispose a context per operation. The factory binds the current owner to the context;
+EF query filters restrict reads of owner-scoped entities and `SaveChanges` stamps or validates
+their owner on writes. Use resource keys such as a connection alias or job ID within that scope;
+don't add an owner parameter to a normal store API or bypass those filters.
+
+Cross-owner work such as claiming jobs or retention starts a separate, explicit system scope
+with `CreateSystemScopeAsync()` and resolves the relevant system service there. A system scope
+has no `TayOsUser` and can't open a user context. When a scheduler finds work for one owner,
+start a user scope with the user returned from the system query before calling ordinary stores.
+Never substitute an empty GUID for either scope.
 
 ## Dashboard themes
 
@@ -123,25 +189,35 @@ form controls and check text, controls, and focus contrast on every surface.
 - .NET 11 SDK. `global.json` selects `11.0.101` or a newer 11.0 feature band.
 - [Aspire CLI 17.0.2](https://aspire.dev/get-started/install-cli/) for building and running the AppHost
   and running the .NET tests. The CLI bundle supplies the Aspire dashboard and orchestrator.
-- A container runtime for Aspire's PostgreSQL and Redis and the Authelia sign-in test.
+- A running container runtime (Docker or Podman) for the local AppHost and container-backed tests.
+  The database-free unit suite does not start containers.
 - Node.js 24, for the Delivery board extension tests (`npm test`) and typecheck (`npm run typecheck`).
 
 ## Run locally
 
+From the repository root, trust the development HTTPS certificate and start the AppHost.
+Use `--isolated` in a worktree so Aspire can allocate ports and keep secrets separate:
+
 ```bash
-aspire start
+dotnet dev-certs https --trust
+env Copilot__UseGitHubCliToken=false 'Parameters__authelia-password=taylor-os-local-only' \
+  aspire start --isolated
 ```
+
+On an ordinary checkout, `aspire start` also works and keeps the dashboard OAuth port stable
+(`7097` by default). The example password is only for the loopback development issuer; never
+reuse it on a shared server. The example disables the GitHub CLI token fallback. To leave Copilot
+unconfigured, also leave its explicit token environment variable and secret parameter unset.
 
 For Visual Studio debugging, select `TayOs.AppHost` and its `https` launch profile. It loads
 the AppHost's Development user secrets and opens the Aspire dashboard at `https://localhost:17097`.
-Use `aspire start --isolated` in worktrees so they can run alongside the IDE without competing for ports.
 
-Aspire starts PostgreSQL, Redis (`cache`), Authelia and the web app and prints the dashboard URL. Open the **HTTPS**
-`os-web` endpoint and sign in as `developer`. Aspire generates the password on first run and saves it
-in the AppHost's .NET user secrets. Find `Parameters:authelia-password` with
-`dotnet user-secrets list --project src/TayOs.AppHost` (this prints other AppHost secrets too).
-Override it with `dotnet user-secrets set "Parameters:authelia-password" "<your-password>" --project src/TayOs.AppHost`
-or the `Parameters__authelia-password` environment variable, then restart Aspire.
+Aspire starts PostgreSQL, Redis (`cache`), Authelia, the News browser worker and the web app,
+and prints the dashboard URL. In Aspire's dashboard, open the **HTTPS** `os-web` endpoint
+and sign in as `developer`. To set a known local password for either start mode, supply
+`Parameters__authelia-password` in the AppHost environment before starting. Otherwise Aspire
+generates it. For a non-isolated run, find `Parameters:authelia-password` with
+`dotnet user-secrets list --project src/TayOs.AppHost` (this also prints other AppHost secrets).
 To replace the default account, configure `Authelia:Users` entries with `Username`,
 `DisplayName`, and `Email`. These local accounts share the `authelia-password` parameter.
 The Redis container is used only by this AppHost; see
@@ -152,14 +228,32 @@ Local runs add Authelia with `AddAuthelia()` and connect the dashboard with `Wit
 `TaylorOsTestOidc:Enabled` adds a second web client for wrong-issuer checks; normal runs don't
 register that client.
 
-Both HTTPS endpoints use the ASP.NET Core development certificate. If the browser does not trust
-it, run `dotnet dev-certs https --trust` and restart the browser. Aspire allocates the Authelia
+Both HTTPS endpoints use the ASP.NET Core development certificate. If the browser still does not
+trust it, restart the browser after trusting it. Aspire allocates the Authelia
 port by default; set `Authelia__Port` to an available port if you need a stable issuer across
 runs. This local one-factor account is not part of the production stack. Use `aspire stop` to
 stop the local app.
 
 Keep runtime dependencies in the AppHost (`AddDotnetProject`, `AddContainer`, `WithReference`) instead of
 hardcoding URLs or connection strings in the app.
+
+## Configure optional integrations
+
+- **Connected accounts:** Development Authelia signs you into Taylor OS; it does not grant mailbox
+  or calendar access. To try those integrations locally, configure the Microsoft or Google OAuth
+  parameters in the [connected-account setup](src/os-web/Data/README.md#connected-outlook-and-gmail-accounts).
+  Register the exact callback origin shown by the `os-web` endpoint and connect an account in
+  **Accounts**. A randomized port changes that callback, so use a stable local endpoint for
+  repeated OAuth testing. Use fake providers for automated tests.
+- **Copilot SDK:** The host's `CopilotAgentFactory` adapts the SDK to `AIAgent` for job handlers.
+  The AppHost prefers the `Parameters:copilot-github-token` secret, then `COPILOT_GITHUB_TOKEN`,
+  then, in local run mode only, the optional `gh auth token` fallback. Hosted containers use
+  `COPILOT_GITHUB_TOKEN`. It's one server credential with Copilot access, not the dashboard
+  user's OIDC identity or connected-account grant. Unconfigured Copilot jobs fail with an
+  actionable message. See the [SDK and token policy](src/os-web/Data/README.md#copilot-job-handlers).
+- **News:** Public RSS and Atom feeds don't require a provider token. For private feeds or
+  the local browser worker, see [News data sources](src/os-web/Data/README.md#news-subscriptions)
+  and [publisher sign-in](src/TayOs.NewsBrowser/README.md).
 
 The Inbox semantic index is off by default. To enable it, supply `EMBEDDINGS_ENDPOINT`
 (the complete HTTPS OpenAI-compatible embeddings API URL, or loopback HTTP for local
@@ -307,7 +401,8 @@ To add a feature:
    example `binding.Allows(ConnectedAccountCapabilities.Mail)` for granted scopes,
    `binding.Allows(capability, scope)` when the feature needs one scope of that capability, or
    `binding.AllowsCleanup` for cleanup moves, and add it to `SupportedFeatures`.
-3. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`.
+3. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an
+   allowed grant and a missing scope or setting; don't treat `SupportedFeatures` as permission.
 
 ## Outlook requests
 
@@ -342,7 +437,7 @@ part of the OAuth flow and don't use the SDK.
 
 ## Container image
 
-Build and run the image locally:
+Build the web image locally:
 
 ```bash
 docker build -t taylor-os:local .
@@ -386,6 +481,28 @@ publishes `1.2.3` and `1.2`.
 The package is created private on first publish. To let others pull without signing in, change its
 visibility in the package settings on GitHub.
 
+### Hosted container platforms
+
+The AppHost describes how the web project references PostgreSQL (`taylordb`) and Redis (`cache`).
+Development Authelia and the News browser worker are run-mode resources, not production
+dependencies provisioned by the image. The repository ships a Compose stack, not a ready-made
+Kubernetes or managed-cloud deployment. For an existing container platform, run the published web
+image and supply the equivalent runtime configuration:
+
+- Provide persistent PostgreSQL with pgvector and `ConnectionStrings__taylordb`. Redis is
+  optional via `ConnectionStrings__cache`.
+- Mount the Data Protection certificate and supply its settings from your secret store. The
+  application stores its encrypted key ring in PostgreSQL.
+- Configure an HTTPS ingress that supports Blazor WebSockets and a trusted OIDC provider with
+  the exact external `/signin-oidc` callback. Follow the [proxy requirements](README.md#use-your-own-reverse-proxy-or-sign-in-provider)
+  and keep port 8080 private behind ingress.
+- Supply optional credentials only for integrations you enable. Follow the
+  [operations guide](deploy/OPERATIONS.md) for configuration, migration and backup procedures.
+
+Hosted publisher sign-in ([#240](https://github.com/twsouthwick/taylor-os/issues/240)) and
+DKIM verification for one-click unsubscribe ([#260](https://github.com/twsouthwick/taylor-os/issues/260))
+are not implemented.
+
 ### Self-hosting stack
 
 `deploy/compose.yaml` runs Caddy, Authelia 4.39, PostgreSQL 18, Redis 8 and the app. Operators'
@@ -402,7 +519,7 @@ Notes for changing it:
 - Authelia stores only a PBKDF2 hash of the OIDC client secret. `init-secrets.sh` generates the
   plain value into `.env` for the app and the hash into `secrets/`.
 - Pin image versions. Bump the Authelia version in `compose.yaml`, `init-secrets.sh`, the README and
-  `src/TayOs.AppHost/Program.cs` together.
+  `src/TayOs.AppHost/AutheliaHostingExtensions.cs` together.
 - `init-secrets.sh` writes `secrets/redis-users.acl` from `REDIS_PASSWORD` on every run (only the
   password's SHA-256 hash). StackExchange.Redis needs the `__Booksleeve_MasterChanged` channel; if
   you tighten the ACL, keep HSET/HMGET/EXPIRE/UNLINK on `tayos:*` keys working.

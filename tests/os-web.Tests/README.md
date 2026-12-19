@@ -4,6 +4,8 @@ The suite is unit-first: most behavior is covered by fast tests that need no con
 database, Aspire, network or credentials, and a small, explicitly marked set runs against
 PostgreSQL or the Aspire AppHost.
 
+New to the repository? Start with the [developer quick start](../../DEVELOPER.md#developer-quick-start).
+
 ## Test projects
 
 | Project | Contents | Needs |
@@ -230,6 +232,16 @@ Tests must not contact real providers or use real accounts.
 For consumer tests, substitute the persistence interface (for example `INewsSubscriptionStore`
 or `IJobQueue`) without registering an EF context. Keep tests of owner scopes, grant and lease
 fences, and database transactions on the real implementations with the PostgreSQL fixture.
+
+For request, circuit and job tests, bind a synthetic `TayOsUser` to the test scope rather than
+passing an owner ID to user stores. [`CurrentUserTests`](Unit/CurrentUserTests.cs) covers request
+and circuit identity, [`JobWorkerTests`](Unit/JobWorkerTests.cs) and
+[`JobExecutionTests`](Unit/JobExecutionTests.cs) cover job execution, and
+[`UserDbContextFactoryTests`](../TayOs.Data.IntegrationTests/UserDbContextFactoryTests.cs)
+exercises the real user and system boundaries with two owners. For a pane reload, raise the
+matching `ChangeTopic` through [`FakeOwnerChanges`](../TayOs.Panes.Tests/FakeOwnerChanges.cs)
+and assert the pane rereads its inputs; don't force a shell refresh. For account features, test
+the resolver's grants and settings in [`ConnectedAccountResolverTests`](Unit/ConnectedAccountResolverTests.cs).
 
 Application code uses the BCL `TimeProvider` for current time, elapsed time, delays, timers and
 deadlines. Inject it rather than reading `DateTime.UtcNow`, `DateTimeOffset.UtcNow` or

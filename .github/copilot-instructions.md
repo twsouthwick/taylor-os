@@ -2,11 +2,15 @@
 
 The .NET 11 Blazor dashboard is the supported Taylor OS surface. The separate Node-based Delivery board extension coordinates development work in Copilot.
 
+Start with the [developer quick start](../DEVELOPER.md#developer-quick-start). For hosted configuration, use the [operations guide](../deploy/OPERATIONS.md).
+
 ## Architecture
 - `src/os-web` is the main application. It is a Razor Components app (`Program.cs` wires up interactive server rendering and the app-level service registrations).
 - `src/TayOs.AppHost` is the composition root for local runtime wiring. Register dependencies here with Aspire patterns such as `builder.AddDotnetProject(...)`, `builder.AddContainer(...)`, `AddRedis(...)`, etc., rather than hard-coding local service URLs or connection strings in app code.
 - The reusable dashboard shell lives in `src/os-web/Components/DashboardShell.razor`. `Home.razor` passes live state in a `PaneViewContext` to `PaneViewManager`, which composes the registered panes into `DashboardTab` entries.
 - Dashboard tabs submit `TabWorkRequest` and display `WorkItemProgress` (`src/TayOs.Core/Models/WorkItemContracts.cs`) through `IAgentOrchestratorService`. Its `PostgresAgentOrchestrator` implementation uses `PostgresJobQueue` for durable, owner-scoped job operations; `JobWorker` executes queued jobs and records their progress and outcomes.
+- Use scoped `ICurrentUser`/`TayOsUser` and `IUserDbContextFactory` for user stores, not caller-supplied owner IDs. Use a separate system scope for cross-owner work. The worker claims jobs there, then runs each handler in the user scope exposed by `JobExecution.User`. See [current user and persistence](../DEVELOPER.md#current-user-and-persistence).
+- Resolve a connected account by alias in the current user scope and ask for its typed features. Add provider-specific OAuth and feature binding behind `IAccountProvider`; keep grant and approval checks at write time. See [connected accounts and features](../DEVELOPER.md#connected-accounts-and-features).
 
 ## Aspire rules
 
@@ -39,7 +43,7 @@ The .NET 11 Blazor dashboard is the supported Taylor OS surface. The separate No
 
 All dashboard panes live in the `TayOs.Panes` Razor Class Library, with one folder per pane under `src/TayOs.Panes/` and matching bUnit test folders under `tests/TayOs.Panes.Tests/`. [DEVELOPER.md](../DEVELOPER.md#dashboard-panes) is the full guide.
 
-1. Put the component and descriptor in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. The component uses `@inherits PaneComponent` and reads dashboard state and callbacks from the shared `Context` parameter. It reloads saved data with `Watch(ChangeTopic, reload)` for the topics it shows; the dashboard re-renders only when jobs change. The descriptor inherits `PaneView<YourComponent>`, with a unique, stable `Id`, a `Title` and an `Icon`.
+1. Put the component and descriptor in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. The component uses `@inherits PaneComponent` and reads dashboard state and callbacks from the shared `Context` parameter. Reload saved inputs with `Watch(ChangeTopic, reload)` over the scoped `IOwnerChanges`; don't use job updates to refresh unrelated data. The descriptor inherits `PaneView<YourComponent>`, with a unique, stable `Id`, a `Title` and an `Icon`.
 2. Put pane-specific input contracts in the pane folder and shared inputs in the root `TayOs.Components.Panes` namespace. Do not depend on another pane's namespace; the root namespace and `Layout` stay shared. A build check restricts `TayOs.Panes` to Core and the .NET and ASP.NET Core shared frameworks.
 3. Add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/Panes/PaneViewExtensions.cs`. Registration order is tab order. If production input adapters are needed, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. No route, `Home.razor`, project, solution or container changes are needed just to add a pane.
 4. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Update the pane list and colocation theory in `tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs`, and update the host's `PaneViewRegistrationTests` for tab registration and order.

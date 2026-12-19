@@ -42,7 +42,7 @@ cosine index for 1536-dimensional vectors. Other dimensions use exact search. A 
 embedding model and its dimensions are stored with each row; changing either triggers
 regeneration on the next sync. Without `EMBEDDINGS_DIMENSIONS`, unchanged messages are also
 regenerated so a provider-side dimension change cannot leave stale vectors. See
-[embedding configuration](../../../DEVELOPER.md#run-locally).
+[embedding configuration](../../../DEVELOPER.md#configure-optional-integrations).
 
 Automatic Inbox triage stores consent and sweep progress per owner, mailbox and grant in
 `inbox_triage_states`. The durable job payload contains the consent generation, not mail
@@ -436,7 +436,7 @@ mailbox's rules; neither changes provider mail.
 
 ### Grouping and protecting by meaning
 
-When the [semantic Inbox index](../../../DEVELOPER.md#run-locally) is configured, `BuildCleanupPreview` also reads the
+When the [semantic Inbox index](../../../DEVELOPER.md#configure-optional-integrations) is configured, `BuildCleanupPreview` also reads the
 vectors already saved in `message_embeddings` (it never calls the embedding service). Exact-pattern groups with
 the same destination are joined when any message is at least `EMBEDDINGS_SIMILARITY_THRESHOLD` (default 0.85)
 cosine-similar to an item of the larger, anchoring group; joins never chain through another joined group. Each
