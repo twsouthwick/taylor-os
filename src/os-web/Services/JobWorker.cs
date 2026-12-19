@@ -59,7 +59,8 @@ internal sealed class JobWorker(
         JobSnapshot? job;
         try
         {
-            job = await queue.ClaimAsync(stoppingToken);
+            await using var claimScope = await scopes.CreateSystemScopeAsync();
+            job = await claimScope.ServiceProvider.GetRequiredService<IJobQueue>().ClaimAsync(stoppingToken);
             _claimFailures = 0;
         }
         catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
@@ -120,6 +121,7 @@ internal sealed class JobWorker(
                 {
                     var handler = _handlers[job.Kind];
                     var jobExecution = new JobExecution(job, queue, log);
+                    scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(jobExecution.User);
                     jobExecution.Log.LogInformation("Started.");
                     try
                     {

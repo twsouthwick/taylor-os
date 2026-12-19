@@ -40,6 +40,19 @@ internal static class JobAdmission
 
     internal static string FirstCalendarSyncRequestId(string alias, Guid revision) => $"calendar-first-sync:{alias}:{revision:N}";
 
+    internal static TabWorkRequest FirstCalendarSync(string alias, Guid revision) =>
+        new(FirstCalendarSyncRequestId(alias, revision), "Today", "Initial calendar refresh",
+            Kind: JobKind.SyncCalendar, ConnectionAlias: alias)
+        {
+            FirstCalendarSyncRevision = revision
+        };
+
+    internal static TabWorkRequest ScheduledNewsRefresh(long slot, DateTimeOffset dueBefore) =>
+        new($"scheduled-news:{slot}", NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews)
+        {
+            ScheduledNewsDueBeforeUtc = dueBefore
+        };
+
     /// <summary>
     /// Checks a cleanup chat and that the request names a connection exactly when its kind uses one. Owner-wide jobs
     /// (News refresh and both digests) must not name one.

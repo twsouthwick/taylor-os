@@ -2,7 +2,7 @@ using TayOs.Data;
 
 namespace TayOs.Services;
 
-internal sealed class DatabaseRetention(DatabaseRetentionStore store, TimeProvider time, ILogger<DatabaseRetention> logger)
+internal sealed class DatabaseRetention(IServiceScopeFactory scopes, TimeProvider time, ILogger<DatabaseRetention> logger)
     : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromHours(1);
@@ -14,7 +14,8 @@ internal sealed class DatabaseRetention(DatabaseRetentionStore store, TimeProvid
         {
             try
             {
-                await store.PruneAsync(stoppingToken);
+                await using var scope = await scopes.CreateSystemScopeAsync();
+                await scope.ServiceProvider.GetRequiredService<DatabaseRetentionStore>().PruneAsync(stoppingToken);
             }
             catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
             {

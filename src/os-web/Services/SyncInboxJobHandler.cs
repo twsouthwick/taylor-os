@@ -214,12 +214,10 @@ internal sealed class InboxSyncOptions
 /// calendar access. It never reads mail or calendars itself.
 /// </summary>
 internal sealed class InboxSyncScheduler(
-    IInboxSyncScheduleStore schedule,
-    IAgentOrchestratorService orchestrator,
+    IServiceScopeFactory scopes,
     IOptions<InboxSyncOptions> options,
     TimeProvider time,
     ILogger<InboxSyncScheduler> logger,
-    InboxTriageStore? triage = null,
     JobSignals? signals = null) : BackgroundService
 {
     private readonly InboxSyncOptions _options = options.Value;
@@ -241,8 +239,11 @@ internal sealed class InboxSyncScheduler(
                 try
                 {
                     await EnqueueDueAsync(stoppingToken);
+                    await using var scope = await scopes.CreateSystemScopeAsync();
+                    var triage = scope.ServiceProvider.GetService<InboxTriageStore>();
                     if (triage is not null)
                     {
+                        var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
                         foreach (var (owner, alias) in await triage.ListPendingAsync(stoppingToken))
                         {
                             try
@@ -273,6 +274,10 @@ internal sealed class InboxSyncScheduler(
 
     public async Task<int> EnqueueDueAsync(CancellationToken ct)
     {
+        await using var scope = await scopes.CreateSystemScopeAsync();
+        var schedule = scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>();
+        var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var triage = scope.ServiceProvider.GetService<InboxTriageStore>();
         var now = time.GetUtcNow();
         var dueBefore = now - _options.Interval;
         var due = await schedule.ListDueAsync(dueBefore, ct);
@@ -303,16 +308,15 @@ internal sealed class InboxSyncScheduler(
     /// </summary>
     public async Task<int> EnqueueFirstCalendarSyncsAsync(CancellationToken ct)
     {
+        await using var scope = await scopes.CreateSystemScopeAsync();
+        var schedule = scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>();
+        var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var queued = 0;
         foreach (var (ownerId, alias, revision) in await schedule.ListFirstCalendarSyncsAsync(ct))
         {
             try
             {
-                await orchestrator.QueueAsync(ownerId, new TabWorkRequest(JobAdmission.FirstCalendarSyncRequestId(alias, revision),
-                    "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: alias)
-                {
-                    FirstCalendarSyncRevision = revision
-                }, ct);
+                await orchestrator.QueueAsync(ownerId, JobAdmission.FirstCalendarSync(alias, revision), ct);
                 queued++;
             }
             catch (InvalidOperationException)

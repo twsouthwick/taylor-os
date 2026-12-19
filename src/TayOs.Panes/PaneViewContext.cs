@@ -27,6 +27,12 @@ public abstract class PaneComponent : ComponentBase, IDisposable
     [CascadingParameter]
     public PaneNavigation? Navigation { get; set; }
 
+    [CascadingParameter]
+    protected ICurrentUser? CurrentUser { get; set; }
+
+    protected TayOsUser User => CurrentUser?.User
+        ?? throw new UnauthorizedAccessException("A signed-in Taylor OS owner is required.");
+
     [Inject]
     private IServiceProvider Services { get; set; } = default!;
 

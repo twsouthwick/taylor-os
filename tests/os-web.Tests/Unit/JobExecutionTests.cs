@@ -1,5 +1,6 @@
 using NSubstitute;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
@@ -15,6 +16,17 @@ public sealed class JobExecutionTests
         Checkpoint = 1, Progress = 50, Result = "saved"
     };
     private static readonly JobResult Partial = new([new("sample", "Read", "Read sample")], [], 1, 0);
+
+    [Fact]
+    public void UserRequiresAClaimForTheSnapshotOwner()
+    {
+        var user = TayOsUser.ForTest(_job.OwnerId);
+        var claimed = _job with { ExecutionUser = user };
+
+        Assert.Same(user, new JobExecution(claimed, _queue).User);
+        Assert.Throws<UnauthorizedAccessException>(() => new JobExecution(_job, _queue).User);
+        Assert.Throws<UnauthorizedAccessException>(() => new JobExecution(claimed with { OwnerId = Guid.NewGuid() }, _queue).User);
+    }
 
     [Fact]
     public async Task ResumedExecutionAdvancesOnlyAfterPersistingWithItsOriginalLease()
