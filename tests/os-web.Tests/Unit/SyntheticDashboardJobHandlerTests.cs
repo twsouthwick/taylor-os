@@ -12,7 +12,7 @@ public sealed class SyntheticDashboardJobHandlerTests
     [Fact]
     public async Task DashboardAnalysisIsSyntheticAndReportsAResult()
     {
-        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.AnalyzeDashboard };
+        var job = new JobSnapshot { Id = Guid.NewGuid(), Kind = JobKind.AnalyzeDashboard };
         var queue = Substitute.For<IJobQueue>();
         queue.CheckpointAsync(job, 1, 90, Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
 

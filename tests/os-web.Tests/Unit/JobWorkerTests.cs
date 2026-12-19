@@ -24,8 +24,8 @@ public sealed class JobWorkerTests
     public async Task ClaimUsesSystemScopeAndOverlappingJobsHaveIndependentUsers()
     {
         var kind = JobKind.AnalyzeDashboard;
-        var alice = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = kind, Status = WorkItemStatus.Running };
-        var bob = alice with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() };
+        var alice = TestClaim(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = kind, Status = WorkItemStatus.Running });
+        var bob = TestClaim(alice with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() });
         var queue = Substitute.For<IJobQueue>();
         queue.ClaimAsync(default).Returns(alice, bob);
         var registrations = new ServiceCollection().AddScoped<IJobQueue>(sp =>
@@ -254,6 +254,8 @@ public sealed class JobWorkerTests
         await test.Queue.Received(2).RenewAsync(test.Job, Arg.Any<CancellationToken>());
     }
 
+    private static JobSnapshot TestClaim(JobSnapshot job) => job with { ExecutionUser = TayOsUser.ForTest(job.OwnerId) };
+
     private sealed class Harness : IAsyncDisposable
     {
         private readonly ServiceProvider _services;
@@ -273,7 +275,7 @@ public sealed class JobWorkerTests
                 Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.ClassifyMessages, Attempts = 1, ReplaySafe = true,
                 Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
             };
-            Job = configureJob?.Invoke(job) ?? job;
+            Job = TestClaim(configureJob?.Invoke(job) ?? job);
             Queue.ClaimAsync(default).Returns(Job);
             Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), Arg.Any<CancellationToken>())
                 .Returns(true);

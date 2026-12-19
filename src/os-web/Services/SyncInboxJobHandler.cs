@@ -316,11 +316,7 @@ internal sealed class InboxSyncScheduler(
         {
             try
             {
-                await orchestrator.QueueAsync(ownerId, new TabWorkRequest(JobAdmission.FirstCalendarSyncRequestId(alias, revision),
-                    "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: alias)
-                {
-                    FirstCalendarSyncRevision = revision
-                }, ct);
+                await orchestrator.QueueAsync(ownerId, JobAdmission.FirstCalendarSync(alias, revision), ct);
                 queued++;
             }
             catch (InvalidOperationException)

@@ -22,5 +22,5 @@ internal sealed record JobSnapshot
     public Guid? LeaseToken { get; init; }
     public bool CancelRequested { get; init; }
 
-    internal TayOsUser CreateUserForExecution() => TayOsUser.FromClaimedJob(OwnerId);
+    internal TayOsUser? ExecutionUser { get; init; }
 }

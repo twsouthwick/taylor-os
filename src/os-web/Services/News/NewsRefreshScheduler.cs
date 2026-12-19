@@ -72,11 +72,7 @@ internal sealed class NewsRefreshScheduler(
         {
             try
             {
-                await orchestrator.QueueAsync(owner, new TabWorkRequest($"scheduled-news:{slot}",
-                    NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews)
-                {
-                    ScheduledNewsDueBeforeUtc = dueBefore
-                }, ct);
+                await orchestrator.QueueAsync(owner, JobAdmission.ScheduledNewsRefresh(slot, dueBefore), ct);
             }
             catch (OwnerMissingException)
             {

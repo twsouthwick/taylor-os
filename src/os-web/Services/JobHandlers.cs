@@ -17,7 +17,9 @@ internal sealed class JobExecution(JobSnapshot job, IJobQueue queue, ILogger? lo
     public Guid Id => job.Id;
     public Guid ExecutionId => job.ExecutionId;
     public Guid OwnerId => job.OwnerId;
-    public TayOsUser User { get; } = job.CreateUserForExecution();
+    public TayOsUser User => job.ExecutionUser is { } user && user.Id == job.OwnerId
+        ? user
+        : throw new UnauthorizedAccessException("A claimed Taylor OS job owner is required.");
     public string? ConnectionAlias => job.ConnectionAlias;
     public JobKind Kind => job.Kind;
     internal JobLease Lease => new(job.OwnerId, job.Id, job.LeaseToken);

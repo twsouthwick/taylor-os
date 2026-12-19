@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -92,6 +93,9 @@ public sealed class CurrentUserTests
             constructor => Assert.True(constructor.IsPrivate));
         Assert.DoesNotContain(typeof(TayOsUser).GetMethods(BindingFlags.Public | BindingFlags.Static),
             method => method.ReturnType == typeof(TayOsUser) && method.GetParameters().Any(p => p.ParameterType == typeof(Guid)));
+        Assert.Equal(["os-web.Tests", "TayOs.Data"], typeof(TayOsUser).Assembly
+            .GetCustomAttributes<InternalsVisibleToAttribute>().Select(friend => friend.AssemblyName)
+            .Order(StringComparer.OrdinalIgnoreCase));
     }
 
     private static ClaimsPrincipal Principal(Guid owner) =>

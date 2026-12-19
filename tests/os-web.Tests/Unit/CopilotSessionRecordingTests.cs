@@ -128,6 +128,7 @@ public sealed class CopilotSessionRecordingTests
     {
         await using var test = new Harness();
         var job = test.Job();
+        job = job with { ExecutionUser = TayOsUser.ForTest(job.OwnerId) };
         var queue = Substitute.For<IJobQueue>();
         queue.ClaimAsync(default).Returns(job);
         var handler = Substitute.For<IJobHandler<DashboardJobPayload>>();
