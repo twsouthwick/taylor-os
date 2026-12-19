@@ -17,14 +17,23 @@
                     <option value="@mailbox.Alias">@mailbox.DisplayName (@mailbox.ProviderLabel)</option>
                 }
             </select>
-            <button type="button" @onclick="RefreshAsync" disabled="@(_busy || Active(JobKind.DigestInboxBriefing))">Refresh briefing</button>
+            @if (_triage?.Enabled == true)
+            {
+                <button type="button" @onclick="RefreshAsync" disabled="@(_busy || Active(JobKind.SyncInbox))">Sync Inbox now</button>
+            }
+            else if (_briefing?.Automatic != true)
+            {
+                <button type="button" @onclick="RefreshAsync" disabled="@(_busy || Active(JobKind.DigestInboxBriefing))">Refresh briefing</button>
+            }
         }
     </header>
     @if (_mailboxes.Count > 0)
     {
         <details class="briefing-disclosure">
             <summary>What Copilot sees</summary>
-            <p>@CopilotDisclosure.InboxBriefing</p>
+            <p>@(_triage?.Enabled == true || _briefing?.Automatic == true
+                ? "Full conversation triage can be turned on or off for this mailbox in Today's Inbox digest."
+                : CopilotDisclosure.InboxBriefing)</p>
         </details>
     }
     @if (_notice is not null)
@@ -41,7 +50,7 @@
     }
     else if (_briefing is null)
     {
-        <p>Refresh the briefing to summarize your synced Inbox.</p>
+        <p>@(_triage?.Enabled == true ? "Waiting for the first automatic briefing." : "Refresh the briefing to summarize your synced Inbox.")</p>
     }
     else
     {
@@ -65,6 +74,10 @@
                 <div class="briefing-details">
                     <p><strong>@MailFormat.Subject(message.Subject)</strong></p>
                     <p>Why it needs you: @message.Why</p>
+                    @if (_briefing.Automatic && message.Actions.Count == 0)
+                    {
+                        <p>No action suggested.</p>
+                    }
                     @for (var i = 0; i < message.Actions.Count; i++)
                     {
                         var index = i;
@@ -186,6 +199,7 @@
 
     private IReadOnlyList<PaneInboxMailbox> _mailboxes = [];
     private InboxBriefing? _briefing;
+    private InboxTriageStatus? _triage;
     private string? _alias, _notice, _previewId, _reviewStatus, _refreshStatus;
     private string _fyiAction = "Archive";
     private PaneCleanupPlan? _plan;
@@ -209,6 +223,7 @@
             Reset(_mailboxes.FirstOrDefault()?.Alias);
         }
         var briefing = _alias is null ? null : await Inputs.ReadAsync(owner, _alias, default);
+        _triage = _alias is null ? null : await Inputs.TriageStatusAsync(owner, _alias, default);
         if (briefing?.Revision != _briefing?.Revision)
         {
             CloseReview();
@@ -226,8 +241,9 @@
             _reviewStatus = _plan is { Status: not PaneCleanupStatus.Prepared } ? "The preview is no longer available. Open a new review."
                 : job?.Message;
         }
-        var refresh = Context.WorkItems.FirstOrDefault(j => j.Kind == JobKind.DigestInboxBriefing && j.ConnectionAlias == _alias);
-        _refreshStatus = refresh is not null && refresh.Status != WorkItemStatus.Completed ? refresh.Message : null;
+        var refresh = Context.WorkItems.FirstOrDefault(j => j.Kind == (_triage?.Enabled == true ? JobKind.TriageInbox : JobKind.DigestInboxBriefing)
+            && j.ConnectionAlias == _alias);
+        _refreshStatus = _triage?.Error ?? (refresh is not null && refresh.Status != WorkItemStatus.Completed ? refresh.Message : null);
     }
 
     private Task ChangeMailboxAsync(ChangeEventArgs e) => RunAsync(async owner =>
@@ -240,6 +256,7 @@
     {
         _alias = alias;
         _briefing = null;
+        _triage = null;
         _refreshStatus = null;
         _originals.Clear();
         CloseReview();
@@ -247,10 +264,11 @@
 
     private Task RefreshAsync() => RunAsync(async owner =>
     {
-        if (_alias is null || Active(JobKind.DigestInboxBriefing)) return;
+        var kind = _triage?.Enabled == true ? JobKind.SyncInbox : JobKind.DigestInboxBriefing;
+        if (_alias is null || Active(kind)) return;
         CloseReview();
-        _refreshStatus = (await Jobs.QueueAsync(owner, new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing",
-            Kind: JobKind.DigestInboxBriefing, ConnectionAlias: _alias))).Message;
+        _refreshStatus = (await Jobs.QueueAsync(owner, new(Guid.NewGuid().ToString("N"), "mail",
+            kind == JobKind.SyncInbox ? "Refresh Inbox" : "Refresh Inbox briefing", Kind: kind, ConnectionAlias: _alias))).Message;
         await Context.JobsChanged.InvokeAsync();
     });
 

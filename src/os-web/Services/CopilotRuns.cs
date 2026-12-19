@@ -18,7 +18,8 @@ internal static class CopilotRuns
     /// </summary>
     public static async Task<(TInput Input, AgentResponse? Reply)> RunAsync<TInput>(IAgentFactory agents,
         CopilotOptions options, TimeProvider timeProvider, Guid ownerId, AgentRequest request,
-        Func<CancellationToken, Task<TInput>> read, Func<TInput, string?> prompt, CancellationToken cancellationToken)
+        Func<CancellationToken, Task<TInput>> read, Func<TInput, string?> prompt, CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? beforeDispatch = null)
     {
         // WaitAsync bounds steps that don't observe the token.
         using var deadline = new CancellationTokenSource(options.RunTimeout, timeProvider);
@@ -35,6 +36,7 @@ internal static class CopilotRuns
                 }
 
                 var session = await agent.CreateSessionAsync(timeout.Token).AsTask().WaitAsync(timeout.Token);
+                if (beforeDispatch is not null) await beforeDispatch(timeout.Token).WaitAsync(timeout.Token);
                 var response = await agent.RunAsync(text, session, cancellationToken: timeout.Token).WaitAsync(timeout.Token);
                 if (response.Messages.SelectMany(message => message.Contents)
                     .Any(content => content is FunctionCallContent or FunctionResultContent))

@@ -90,6 +90,7 @@ internal sealed class PostgresJobQueue(
         await using var db = await contexts.CreateDbContextAsync(ct);
         // This cross-owner read only identifies scheduling candidates; each job runs owner-scoped.
         var due = await db.ConnectedAccounts.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
             .Where(a => !db.InboxSyncStates.IgnoreQueryFilters().Any(s => s.OwnerId == a.OwnerId && s.MailboxAlias == a.ConnectionId
                 && (s.Status == InboxSyncStatus.Reconnect || s.LastAttemptAtUtc > dueBefore)))
             .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
@@ -228,6 +229,7 @@ internal sealed class PostgresJobQueue(
 
         if (alias is not null && !await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct))
         {
+            if (request.Kind == JobKind.TriageInbox) throw new InboxTriageNotDueException();
             throw new InvalidOperationException("The selected connection does not belong to this owner.");
         }
 
@@ -307,6 +309,18 @@ internal sealed class PostgresJobQueue(
             return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeCalendar, ct);
         }
 
+        if (request.Kind is JobKind.SyncInbox or JobKind.TriageInbox
+            && await db.Jobs.Where(j => j.ConnectionAlias == alias && j.Kind == request.Kind
+                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
+            .OrderBy(j => j.Sequence).FirstOrDefaultAsync(ct) is { } activeInboxJob)
+        {
+            return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeInboxJob, ct);
+        }
+
+        Guid? triageConsent = request.Kind != JobKind.TriageInbox ? null
+            : await InboxTriageStore.Due(db).Where(s => s.MailboxAlias == alias).Select(s => s.ConsentId).SingleOrDefaultAsync(ct)
+                ?? throw new InboxTriageNotDueException();
+
         string payload;
         if (request.Kind == JobKind.RefreshNews)
         {
@@ -329,7 +343,8 @@ internal sealed class PostgresJobQueue(
                 CalendarChange = request.Kind == JobKind.PreviewCalendarChanges ? request.CalendarChange : null,
                 CalendarPreviewId = calendarPlan?.PreviewId,
                 CleanupChat = request.CleanupChat,
-                BriefingCleanup = request.BriefingCleanup
+                BriefingCleanup = request.BriefingCleanup,
+                InboxTriageConsentId = triageConsent
             });
         }
 
@@ -578,6 +593,8 @@ internal sealed class PostgresJobQueue(
         if (updated != 0)
         {
             signals.Publish(job.OwnerId, wakeWorker: true);
+            if (status == WorkItemStatus.Completed && job.Kind is JobKind.SyncInbox or JobKind.TriageInbox)
+                signals.InboxSchedule.Pulse();
         }
 
         return updated != 0;

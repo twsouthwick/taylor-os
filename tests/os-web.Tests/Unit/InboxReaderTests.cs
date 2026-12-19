@@ -14,6 +14,93 @@ public sealed class InboxReaderTests
     private static readonly EmailMailbox Mailbox = new(Guid.NewGuid(), "subject");
 
     [Fact]
+    public async Task GraphConversationUsesMailboxWidePagingAndChecksEveryPageBeforeReading()
+    {
+        const string next = "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page2";
+        var earlier = new string('x', 8_000) + "Last sentence from the sent folder.";
+        var transport = new Transport(request => request.RequestUri!.Query.Contains("skiptoken", StringComparison.Ordinal)
+            ? Json(new { value = new[] { Message("sent-id", "08", earlier) } })
+            : Json(new Dictionary<string, object>
+            {
+                ["value"] = new[] { Message("inbox-id", "09", "<p>Inbox reply</p><img src='https://example.test/tracker'><script>Hidden text</script>") },
+                ["@odata.nextLink"] = next
+            }));
+        using var client = new HttpClient(transport);
+        var checks = 0;
+        var thread = new TriageThread("t:my-thread", "my-thread", [new("inbox-id", 0, null)]);
+        var result = await new InboxConversationReader().ReadAsync(client, "graph", thread,
+            _ => Task.FromResult($"token-{++checks}"), default);
+
+        Assert.Equal(["sent-id", "inbox-id"], result.Select(m => m.Id));
+        Assert.Equal(earlier, result[0].Body);
+        Assert.Equal("Inbox reply", result[1].Body.Trim());
+        Assert.Equal(["token-1", "token-2"], transport.Requests.Select(r => r.Headers.Authorization?.Parameter));
+        Assert.All(transport.Requests, request => Assert.Equal((HttpMethod.Get, "/v1.0/me/messages"), (request.Method, request.RequestUri!.AbsolutePath)));
+        var filter = QueryHelpers.ParseQuery(transport.Requests[0].RequestUri!.Query);
+        Assert.Equal("conversationId eq 'my-thread'", filter["$filter"]);
+        Assert.Contains("body", filter["$select"].ToString().Split(','));
+        Assert.DoesNotContain("bodyPreview", filter["$select"].ToString());
+
+        static object Message(string id, string hour, string text) => new
+        {
+            id, conversationId = "my-thread", sentDateTime = $"2026-12-18T{hour}:00:00Z",
+            body = new { contentType = "html", content = text }
+        };
+    }
+
+    [Fact]
+    public async Task GmailConversationReadsAllFoldersAndOnlyFetchesExtraPartsThatAreBodyText()
+    {
+        const string end = "Reply to the archived discussion!";
+        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/gmail/v1/users/me/threads/one" => Json(new
+            {
+                id = "one",
+                messages = new[]
+                {
+                    new { id = "inbox", threadId = "one", internalDate = "2000", labelIds = new[] { "INBOX" }, payload = Plain("Inbox note") },
+                    new { id = "sent", threadId = "one", internalDate = "1000", labelIds = new[] { "SENT" }, payload = (object)new
+                    {
+                        mimeType = "multipart/mixed", parts = new object[]
+                        {
+                            new { mimeType = "text/plain", body = new { size = end.Length, attachmentId = "inline-body" } },
+                            new { mimeType = "text/plain", filename = "secret.txt", body = new { attachmentId = "file" } },
+                            new { mimeType = "image/png", body = new { attachmentId = "tracking-image" } }
+                        }
+                    } }
+                }
+            }),
+            "/gmail/v1/users/me/messages/sent/attachments/inline-body" => Json(Data(end)),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+        });
+        using var client = new HttpClient(transport);
+        var thread = new TriageThread("t:one", "one", [new("inbox", 0, null)]);
+        var result = await new InboxConversationReader().ReadAsync(client, "google", thread, _ => Task.FromResult("token"), default);
+
+        Assert.Equal(["sent", "inbox"], result.Select(m => m.Id));
+        Assert.Equal(end, result[0].Body.Trim());
+        Assert.Equal("Inbox note", result[1].Body);
+        var query = QueryHelpers.ParseQuery(transport.Requests[0].RequestUri!.Query);
+        Assert.True(!query.TryGetValue("format", out var format) || format == "full"); // Gmail's default is full.
+        Assert.Equal(2, transport.Requests.Count);
+        Assert.All(transport.Requests, r => Assert.Equal(HttpMethod.Get, r.Method));
+
+        static object Plain(string value) => new { mimeType = "text/plain", body = Data(value) };
+        static object Data(string value) => new { data = WebEncoders.Base64UrlEncode(System.Text.Encoding.UTF8.GetBytes(value)), size = value.Length };
+    }
+
+    [Fact]
+    public async Task MissingInboxMemberDoesNotProduceACompleteConversation()
+    {
+        using var client = new HttpClient(new Transport(_ => Json(new { value = Array.Empty<object>() })));
+        var thread = new TriageThread("t:one", "one", [new("inbox", 0, null)]);
+        var error = await Assert.ThrowsAsync<JobFailedException>(() =>
+            new InboxConversationReader().ReadAsync(client, "graph", thread, _ => Task.FromResult("token"), default));
+        Assert.Equal("incomplete_thread", error.ErrorCode);
+    }
+
+    [Fact]
     public async Task GraphReaderFollowsDeltaPagesWithReadOnlyRequests()
     {
         const string next = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$skiptoken=page2";
@@ -60,6 +147,26 @@ public sealed class InboxReaderTests
         Assert.All(transport.Requests, r => Assert.Equal((HttpMethod.Get, "token"), (r.Method, r.Headers.Authorization?.Parameter)));
         Assert.All(transport.Requests, r => Assert.Equal(["odata.maxpagesize=50", "IdType=\"ImmutableId\""], r.Headers.GetValues("Prefer")));
         Assert.Equal(2, transport.Requests.Count);
+    }
+
+    [Fact]
+    public async Task FullOutlookBackfillDoesNotFilterOutOlderInboxMail()
+    {
+        var transport = new Transport(request =>
+        {
+            Assert.DoesNotContain("$filter", QueryHelpers.ParseQuery(request.RequestUri!.Query).Keys);
+            return Json(new Dictionary<string, object>
+            {
+                ["value"] = new[] { new { id = "old", receivedDateTime = "2020-01-01T00:00:00Z" } },
+                ["@odata.deltaLink"] = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=done"
+            });
+        });
+        using var client = new HttpClient(transport);
+        var snapshot = await GraphInboxReader.ReadAsync(client,
+            new InboxReadRequest(Mailbox, "graph", "token", null, EntireInbox: true), TimeProvider.System, default);
+
+        Assert.True(snapshot.IsFullSnapshot);
+        Assert.Equal("old", Assert.Single(snapshot.Upserts).Id);
     }
 
     [Theory]
@@ -226,6 +333,23 @@ public sealed class InboxReaderTests
         Assert.All(transport.Requests, r => Assert.Equal(("Bearer token", HttpMethod.Get), (r.Headers.Authorization?.ToString(), r.Method)));
     }
 
+    [Fact]
+    public async Task FullGmailBackfillContinuesBeyondTheNormalSnapshotLimit()
+    {
+        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/gmail/v1/users/me/messages" => Json(new { messages = new[] { new { id = "old" } }, nextPageToken = "more" }),
+            "/gmail/v1/users/me/messages/old" => Json(Metadata("old", "INBOX")),
+            _ => throw new InvalidOperationException("Unexpected provider request.")
+        });
+        using var client = new HttpClient(transport);
+        var snapshot = await GmailInboxReader.ReadAsync(client,
+            new InboxReadRequest(Mailbox, "google", "token", "full:100:500:page6", EntireInbox: true), default);
+
+        Assert.Equal(("full:100:501:more", true, true), (snapshot.NextCursor, snapshot.HasMore, snapshot.IsFullSnapshot));
+        Assert.Equal("old", Assert.Single(snapshot.Upserts).Id);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized, "{}", nameof(EmailProviderFailure.ReconnectRequired))]
     [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"insufficientPermissions\"}]}}", nameof(EmailProviderFailure.ReconnectRequired))]
@@ -286,7 +410,7 @@ public sealed class InboxReaderTests
     };
 
     private static HttpResponseMessage Json(object value) =>
-        new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value)) };
+        new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), System.Text.Encoding.UTF8, "application/json") };
 
     private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {

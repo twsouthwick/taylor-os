@@ -398,6 +398,40 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task AutomaticNeedsYouProtectsMailAtBothApplyChecks()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        await test.SeedStandardInboxAsync(alias);
+        var plan = await test.BuildAsync(alias);
+        await test.ConfirmAsync(plan.Id, plan.Digest);
+        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
+        var owner = test.Data.OwnerId;
+        var grant = (await test.Data.Accounts.GetGrantAsync(owner, alias, default))!.Revision;
+        await using var db = await test.Data.Scoped.CreateDbContextAsync(owner);
+        db.InboxTriageStates.Add(new()
+        {
+            OwnerId = owner, MailboxAlias = alias, GrantRevision = grant, ReportId = Guid.NewGuid(),
+            Revision = Guid.NewGuid(), ReportedAtUtc = test.Clock.GetUtcNow()
+        });
+        await db.SaveChangesAsync();
+        await MarkNeedsYouAsync("n1");
+
+        var start = await test.Store.BeginApplyAsync(owner, job.Id, lease, default);
+        Assert.Equal(CleanupStartResult.Started, start.Result);
+        Assert.Equal(1, start.Skipped);
+        Assert.DoesNotContain(start.Items!, i => i.MessageId == "n1");
+        Assert.Contains(start.Items!, i => i.MessageId == "p1");
+
+        await MarkNeedsYouAsync("p1");
+        Assert.Equal(CleanupStartResult.Skipped, await test.Store.MarkAttemptingAsync(owner, plan.Id, "p1", lease, default));
+        Assert.Equal(CleanupStartResult.Started, await test.Store.MarkAttemptingAsync(owner, plan.Id, "n2", lease, default));
+
+        Task<int> MarkNeedsYouAsync(string id) => db.InboxMessages.Where(m => m.MailboxAlias == alias && m.ProviderMessageId == id)
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.Triage, "synthetic-result").SetProperty(m => m.TriageNeedsYouGrant, grant));
+    }
+
+    [PostgresFact]
     public async Task KeepAndLearnedRulesArePerMailboxAndCanBeForgottenOrReset()
     {
         await using var test = await CleanupTest.CreateAsync(postgres);

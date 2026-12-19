@@ -29,6 +29,14 @@ regeneration on the next sync. Without `EMBEDDINGS_DIMENSIONS`, unchanged messag
 regenerated so a provider-side dimension change cannot leave stale vectors. See
 [embedding configuration](../../../DEVELOPER.md#run-locally).
 
+Automatic Inbox triage stores consent and sweep progress per owner, mailbox and grant in
+`inbox_triage_states`. The durable job payload contains the consent generation, not mail
+text. Protected results live on the corresponding `inbox_messages` rows; protected user
+corrections live with the mailbox's triage state. A worker commits a thread's results and
+its sweep cursor together under the owner and job lease locks. No retrieved full bodies
+or model prompts are stored. Results for messages that leave the Inbox are removed with
+those rows; removing the connection also deletes its triage state.
+
 ## News subscriptions
 
 `news_subscriptions` stores feed URLs, display names, site links, optional groups, pause state,
@@ -679,7 +687,8 @@ write Redis or raw string keys directly.
 
 ### Copilot session journals
 
-Each Copilot session a job attempt runs is stored in PostgreSQL ([#263](https://github.com/twsouthwick/taylor-os/issues/263)).
+Copilot sessions run by jobs are stored in PostgreSQL ([#263](https://github.com/twsouthwick/taylor-os/issues/263)),
+except for automatic Inbox triage, which never journals its full-conversation prompts or replies.
 `JobWorker` begins an attempt around the handler run, and `AddTayOsCopilotSessions()` decorates the
 registered `IAgentFactory`, so sessions are captured at the `AIAgent` layer, never from Copilot SDK
 session types. Agents created outside a job aren't recorded.
