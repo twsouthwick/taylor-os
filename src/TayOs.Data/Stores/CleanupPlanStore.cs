@@ -254,7 +254,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
     internal static IQueryable<InboxMessageRecord> Eligible(TayOsDbContext db, string alias, SemanticCleanupOptions? semantic)
     {
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        var candidates = InboxStore.WithEffectiveAttention(db, db.InboxMessages.Where(m =>
+        var candidates = InboxQueries.WithEffectiveAttention(db, db.InboxMessages.Where(m =>
                 m.MailboxAlias == alias && m.ClassifiedAtUtc != null && m.HandledAtUtc == null))
             .Where(row => row.Category == MailCategory.None && (!row.Automatic || !row.Message.TriageStale)
                 && !keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey))
@@ -620,7 +620,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         var included = plan.Items.Where(i => !i.Excluded).ToList();
         var ids = included.Select(i => i.ProviderMessageId).ToList();
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        var current = await InboxStore.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
+        var current = await InboxQueries.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
                 .Where(m => m.MailboxAlias == plan.MailboxAlias && ids.Contains(m.ProviderMessageId)))
             .Select(row => new
             {
@@ -692,7 +692,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
 
         // Recheck the message now, not only when the run started: the owner may have changed it during earlier moves.
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        var current = await InboxStore.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
+        var current = await InboxQueries.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
                 .Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId))
             .Select(row => new MessageState(row.Message.ContentVersion, row.Message.HandledAtUtc, row.Category, row.Message.Suggestion,
                 keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey), false,

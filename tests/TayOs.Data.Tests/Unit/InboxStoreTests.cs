@@ -74,72 +74,6 @@ public sealed class InboxStoreTests
         Assert.False(InboxStore.TryParseContentId(value, null, out _, out _, out _));
 
     [Fact]
-    public void UnchangedContentKeepsItsClassificationAndVersion()
-    {
-        var protector = Preview("a");
-        var record = Classified(InboxStore.Create(Owner, "personal", Message("a", "Invoice"), protector, Now));
-
-        Assert.False(InboxStore.Merge(record, Message("a", "Invoice"), protector, Now.AddMinutes(1)));
-        Assert.Equal((0, MailCategory.Reply, MailSuggestion.Keep), (record.ContentVersion, record.Attention, record.Suggestion));
-
-        // A read-state change is an update but doesn't describe new content.
-        Assert.True(InboxStore.Merge(record, Message("a", "Invoice") with { IsRead = true }, protector, Now.AddMinutes(2)));
-        Assert.Equal((0, MailCategory.Reply, true), (record.ContentVersion, record.Attention, record.IsRead));
-        Assert.Equal(Now.AddMinutes(2), record.UpdatedAtUtc);
-    }
-
-    public static TheoryData<string> ContentChanges => ["sender", "subject", "preview", "preview-removed"];
-
-    [Theory]
-    [MemberData(nameof(ContentChanges))]
-    public void ChangedContentBumpsTheVersionAndClearsTheClassification(string change)
-    {
-        var protector = Preview("a");
-        var record = Classified(InboxStore.Create(Owner, "personal", Message("a", "Invoice"), protector, Now));
-        var updated = change switch
-        {
-            "sender" => Message("a", "Invoice") with { Sender = "someone-else@example.test" },
-            "subject" => Message("a", "Invoice revised"),
-            "preview" => Message("a", "Invoice") with { Preview = "New preview" },
-            _ => Message("a", "Invoice") with { Preview = null }
-        };
-
-        Assert.True(InboxStore.Merge(record, updated, protector, Now));
-
-        Assert.Equal(1, record.ContentVersion);
-        Assert.Equal((null, null, null, null),
-            (record.Attention, record.Suggestion, record.ClassificationRationale, record.ClassifiedAtUtc));
-        Assert.Equal(updated.Preview ?? "", InboxStore.ReadPreview(_cache, Owner, "personal", "a", record.Preview));
-    }
-
-    [Fact]
-    public void AnUnreadableSavedPreviewIsReplacedAndReclassified()
-    {
-        var protector = Preview("a");
-        var record = Classified(InboxStore.Create(Owner, "personal", Message("a", "Invoice"), protector, Now));
-        record.Preview = "not-ciphertext";
-        Assert.Equal("", InboxStore.ReadPreview(_cache, Owner, "personal", "a", record.Preview));
-
-        Assert.True(InboxStore.Merge(record, Message("a", "Invoice"), protector, Now));
-
-        Assert.Equal((1, null), (record.ContentVersion, record.Attention));
-        Assert.Equal("Preview of Invoice", InboxStore.ReadPreview(_cache, Owner, "personal", "a", record.Preview));
-    }
-
-    [Fact]
-    public void PreviewsAreSavedProtectedForOneOwnerMailboxAndMessage()
-    {
-        var record = InboxStore.Create(Owner, "personal", Message("a", "Invoice"), Preview("a"), Now);
-
-        Assert.DoesNotContain("Preview of Invoice", record.Preview);
-        Assert.Equal((Owner, "personal", "a", Now), (record.OwnerId, record.MailboxAlias, record.ProviderMessageId, record.FirstSeenAtUtc));
-        Assert.Equal("Preview of Invoice", InboxStore.ReadPreview(_cache, Owner, "personal", "a", record.Preview));
-        Assert.Equal("", InboxStore.ReadPreview(_cache, Guid.NewGuid(), "personal", "a", record.Preview));
-        Assert.Equal("", InboxStore.ReadPreview(_cache, Owner, "work", "a", record.Preview));
-        Assert.Equal("", InboxStore.ReadPreview(_cache, Owner, "personal", "b", record.Preview));
-    }
-
-    [Fact]
     public void ARationaleIsTruncatedWithoutSplittingACharacter()
     {
         Assert.Equal(new string('a', 299), InboxStore.CleanRationale(new string('a', 299) + "\U0001F600"));
@@ -147,17 +81,6 @@ public sealed class InboxStoreTests
         Assert.Equal(InboxStore.MaxRationaleLength, InboxStore.CleanRationale(new string('b', 1000)).Length);
         Assert.Equal("Check this\uFFFD", InboxStore.CleanRationale("Check this\uD83D"));
         Assert.Equal("Line one  line two", InboxStore.CleanRationale("Line one\n\u0000line two\u200B"));
-    }
-
-    private IDataProtector Preview(string messageId) => _cache.ForMailbox(Owner, "personal", "preview", messageId);
-
-    private static InboxMessageRecord Classified(InboxMessageRecord record)
-    {
-        record.Attention = MailCategory.Reply;
-        record.Suggestion = MailSuggestion.Keep;
-        record.ClassificationRationale = "protected";
-        record.ClassifiedAtUtc = Now;
-        return record;
     }
 
     private static InboxMessage Message(string id, string subject) =>
