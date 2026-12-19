@@ -86,7 +86,11 @@ runtime use the shared PostgreSQL fixture:
   recording cleanup writer in place of the provider. It checks owner isolation, typed output and
   the preview/apply safeguards. See the [rollout gates](../../deploy/OPERATIONS.md#rollout-gates).
 - **Shared cache:** [`SharedCacheRedisTests`](SharedCacheRedisTests.cs) checks the AppHost's Redis
-  wiring against the real container.
+  wiring against the real container. It awaits `SetAsync` before inspecting the Redis key;
+  HybridCache can return a `GetOrCreateAsync` result before its distributed write finishes.
+
+For job wake-up and owner subscription behavior, run `dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj --filter FullyQualifiedName~JobSignalsTests`.
+Worker execution and retry behavior remain in `os-web.Tests` (`JobWorkerTests`).
 
 ### Focused Calendar and News tests
 
