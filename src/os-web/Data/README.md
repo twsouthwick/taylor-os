@@ -711,6 +711,11 @@ session types. Agents created outside a job aren't recorded.
 - **Connections.** Removing a connection deletes its jobs and their sessions, and also the owner's
   sessions of jobs that aren't tied to one connection (such as the Messages digest), because their
   prompts may contain that mailbox's mail.
+- **Copilot sessions pane.** The dashboard's Copilot sessions pane ([#264](https://github.com/twsouthwick/taylor-os/issues/264))
+  reads these through `ICopilotSessionsPaneSource`, always with the signed-in owner, so another owner's
+  session reads as not found. It lists the 100 most recent sessions (active first), reads events in pages
+  of 100 and polls an active session every 2 seconds until it ends. Event content is rendered only as
+  encoded plain text, never as HTML or Markdown.
 
 ### Workstreams job logs
 

@@ -1,0 +1,172 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.Logging
+@using TayOs.Services
+@inherits PaneComponent
+@implements IDisposable
+@inject ICopilotSessionsPaneSource Sessions
+@inject IPaneFailures Failures
+@inject TimeProvider Clock
+@inject ILogger<CopilotSessionsTab> Logger
+
+<PaneLayout Label="Copilot sessions">
+    <CommandBar>
+        <PaneCommandBar Title="Copilot sessions" Badge="@($"{_sessions.Count(s => s.IsActive)} active")" />
+    </CommandBar>
+    <Rail>
+        <PaneRail Label="Session filters">
+            <PaneRailSection Title="Show">
+                @foreach (var filter in CopilotSessionLabels.Filters)
+                {
+                    <PaneRailItem @key="filter" Text="@filter.Label()" Count="@_sessions.Count(s => filter.Matches(s))"
+                                  Selected="@(filter == _filter)" OnSelected="() => _filter = filter" />
+                }
+            </PaneRailSection>
+        </PaneRail>
+    </Rail>
+    <ChildContent>
+        @if (_loading)
+        {
+            <PaneState Kind="PaneStateKind.Loading" State="loading">Loading Copilot sessions…</PaneState>
+        }
+        else if (_unavailable && _sessions.Count == 0)
+        {
+            <PaneState Kind="PaneStateKind.Error" State="load-failed" ActionText="Try again" OnAction="ReloadAsync">
+                Copilot sessions are temporarily unavailable.
+            </PaneState>
+        }
+        else
+        {
+            @if (_unavailable)
+            {
+                <PaneState Kind="PaneStateKind.Notice" State="stale">Showing the last loaded sessions; they couldn't be refreshed.</PaneState>
+            }
+            @if (Visible.Count == 0)
+            {
+                <PaneState State="no-sessions">@(_filter == CopilotSessionFilter.All
+                    ? "No Copilot sessions yet. Sessions appear here when a job runs Copilot."
+                    : $"No {_filter.Label().ToLowerInvariant()} sessions.")</PaneState>
+            }
+            else
+            {
+                <div class="copilot-session-list" role="list" aria-label="Copilot sessions">
+                    <Virtualize TItem="CopilotSessionSummary" Items="@(Visible as ICollection<CopilotSessionSummary> ?? Visible.ToArray())"
+                                ItemSize="76" Context="session">
+                        <div role="listitem" @key="session.Id">
+                            <CopilotSessionRow Session="session" Now="@Clock.GetUtcNow()" Selected="@(session.Id == _selectedId)"
+                                               OnSelected="() => _selectedId = session.Id" />
+                        </div>
+                    </Virtualize>
+                </div>
+            }
+        }
+    </ChildContent>
+    <Detail>
+        @if (_selectedId is Guid id && _ownerId is Guid ownerId)
+        {
+            <CopilotSessionDetail @key="id" OwnerId="ownerId" SessionId="id" />
+        }
+        else
+        {
+            <PaneDetail EmptyText="Select a session to see its output." />
+        }
+    </Detail>
+</PaneLayout>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<CopilotSessionSummary> _sessions = [];
+    private int? _loadedFor;
+    private int _loadVersion;
+    private PaneDestination? _destination;
+    private CopilotSessionFilter _filter = CopilotSessionFilter.All;
+    private Guid? _ownerId;
+    private Guid? _selectedId;
+    private bool _loading = true;
+    private bool _unavailable;
+
+    private IReadOnlyList<CopilotSessionSummary> Visible => [.. _sessions.Where(s => _filter.Matches(s))];
+
+    protected override async Task OnInitializedAsync() =>
+        _ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Only a new destination selects its session, so dashboard refreshes don't undo the owner's own selection.
+        if (Navigation?.Current is { } destination && destination != _destination)
+        {
+            _destination = destination;
+            if (destination is { PaneId: CopilotSessionsPaneView.PaneId, ItemId: { } itemId } && Guid.TryParse(itemId, out var requested))
+            {
+                _selectedId = requested;
+            }
+        }
+
+        // Sessions start and end with their job's attempt, so a change to the dashboard's jobs is the cue to refresh them.
+        // A running job may start its session after its last update, so every dashboard refresh reloads while one runs.
+        var jobs = JobsVersion(Context.WorkItems);
+        if (_loadedFor != jobs || Context.WorkItems.Any(job => !job.IsTerminal))
+        {
+            _loadedFor = jobs;
+            await LoadAsync();
+        }
+    }
+
+    private static int JobsVersion(IReadOnlyList<TayOs.Models.WorkItemProgress> jobs)
+    {
+        var hash = new HashCode();
+        foreach (var job in jobs)
+        {
+            hash.Add(job.Id);
+            hash.Add(job.Status);
+            hash.Add(job.UpdatedAt);
+        }
+        return hash.ToHashCode();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _loading = true;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (_ownerId is not Guid ownerId)
+        {
+            return;
+        }
+
+        // A newer load may finish first; an older response must not replace it.
+        var version = ++_loadVersion;
+        try
+        {
+            var sessions = await Sessions.ListAsync(ownerId, _lifetime.Token);
+            if (version == _loadVersion)
+            {
+                _sessions = CopilotSessionLabels.Ordered(sessions);
+                _unavailable = false;
+                _loading = false;
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception))
+        {
+            Logger.LogWarning("Could not load Copilot sessions ({ExceptionType}).", exception.GetType().Name);
+            if (version == _loadVersion)
+            {
+                _unavailable = true;
+                _loading = false;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}
