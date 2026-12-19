@@ -121,6 +121,7 @@ internal sealed class NewsRequestCredential
 internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProvider, TimeSpan? minimumSpacing = null,
     InternalFeeds? internalFeeds = null) : IDisposable
 {
+    internal const string HttpClientName = "news-public";
     internal const string Crawler = "TaylorOS";
     internal const int MaxBytes = 1024 * 1024;
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
