@@ -33,7 +33,7 @@ public sealed class TodayTabTests
 
         var tab = Render(context);
 
-        Assert.Equal(1, calendars.Reads.Count);
+        Assert.Single(calendars.Reads);
         Assert.Single(context.JSInterop.Invocations, invocation =>
             invocation.Identifier == "import" && Equals(invocation.Arguments[0], ModulePath));
         Assert.Contains("Time zone: UTC", tab.Markup);
