@@ -27,7 +27,7 @@ synced Inbox. The briefing uses Mail's saved classifications, so classify the In
 to see cleanup suggestions. Open a line for details and **Show email** for its synced preview.
 Action checkboxes and corrections change only the briefing in Taylor OS. **Apply all** prepares one
 review of the selected account's archive and delete changes, with Needs you protected. Nothing
-moves until you confirm that review. Unsubscribe isn't available from the briefing yet.
+moves until you confirm that review. Unsubscribe isn't available from the briefing or Mail cleanup yet.
 
 Open **Calendar** after refreshing Outlook in Today to preview an import or clear. The date
 range is UTC, includes From, excludes Until, and defaults to 366 days when Until is blank.
