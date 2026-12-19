@@ -5,11 +5,13 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Trace;
 using StackExchange.Redis;
+using TayOs.Components.Panes.News;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Services.News;
@@ -135,6 +137,38 @@ public sealed class ServiceDefaultsTests
 
         await Assert.ThrowsAsync<FeedInputException>(() => worker.StartAsync(
             new("https://publisher.example.test/sign-in", ["https://publisher.example.test"], "publisher.example.test"), default));
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task PublicNewsUsesItsFactoryClientAndLeavesRetryAfterToTheFetcher()
+    {
+        var builder = CreateBuilder();
+        builder.AddServiceDefaults();
+        var time = new FakeTimeProvider();
+        builder.Services.AddSingleton<TimeProvider>(time);
+        builder.Services.AddNewsPaneInputs();
+        var requests = 0;
+        builder.Services.AddHttpClient(PublicHttpFetcher.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new StubTransport(request =>
+            {
+                requests++;
+                Assert.Equal("https://publisher.example.test/robots.txt", request.RequestUri!.AbsoluteUri);
+                return new(HttpStatusCode.ServiceUnavailable)
+                {
+                    Headers = { RetryAfter = new(TimeSpan.FromMinutes(2)) }
+                };
+            }));
+        await using var app = builder.Build();
+        var fetcher = app.Services.GetRequiredService<PublicHttpFetcher>();
+        var feed = new Uri("https://publisher.example.test/feed");
+
+        var failure = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(feed, default));
+        Assert.Contains("crawl policy could not be checked (HTTP 503)", failure.Message);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var backedOff = await Assert.ThrowsAsync<FeedInputException>(() => fetcher.FetchAsync(feed, default));
+
+        Assert.Contains("requested a pause", backedOff.Message);
         Assert.Equal(1, requests);
     }
 

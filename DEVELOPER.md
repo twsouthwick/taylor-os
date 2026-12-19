@@ -155,11 +155,20 @@ still go to the normal process output. See [Monitoring](deploy/OPERATIONS.md#mon
 
 Standard HTTP resilience is opt-in, not a factory default. Only the dedicated Graph and Google
 calendar read clients use it: one retry for transient GET/HEAD failures, leaving HTTP 429 to
-the existing job policy. Calendar refresh exchanges use a separate client without resilience.
-Mailbox and calendar writes, OAuth backchannels and refreshes, and embedding POSTs don't use the
-standard handler. Neither do the News clients: publisher sign-in requests aren't replayed, and feed
-and browser fetches keep their own SSRF checks, manual redirects, per-origin pacing, Retry-After and
-deadlines.
+the existing job policy. Keep their handlers separate so a circuit opened for one provider doesn't
+affect the other. Calendar grant refresh already shares one client across both providers; it and
+the Outlook preview/apply client each have their own deadlines and no retry pipeline because token
+exchanges and confirmed writes must not be replayed. Mailbox writes, OAuth backchannels, and
+embedding POSTs also stay outside standard resilience.
+
+Public News uses a dedicated named `IHttpClientFactory` client with no automatic redirects,
+cookies, proxies, service discovery, or request logging. The singleton fetcher keeps one handler
+and its sockets recycle after two minutes. Configured internal feeds instead keep a separate
+handler and socket pool per owner and exact allowlisted URL, pinned to its configured LAN address
+without DNS or redirects. Neither feed transport uses standard resilience: the fetcher owns
+redirect validation, per-origin pacing and Retry-After, its end-to-end deadline, and deciding
+when to attach credentials. The separate News browser client uses service discovery but no
+standard resilience, so publisher sign-in requests aren't replayed.
 
 ## Build and test
 
