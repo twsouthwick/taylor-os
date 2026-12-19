@@ -38,7 +38,6 @@ internal static class ConnectedAccountOAuth
         var auth = services.AddAuthentication();
         foreach (var registration in settings.Enabled)
         {
-            services.TryAddKeyedSingleton<IEmailProvider, OAuthEmailProvider>(registration.Provider);
             auth.AddOAuth<OAuthOptions, ConnectedAccountOAuthHandler>(registration.Scheme, options =>
             {
                 options.ClientId = registration.ClientId;

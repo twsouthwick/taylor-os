@@ -36,14 +36,14 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var start = await host.BeginAsync(browser, connect);
         Assert.Equal("/?accounts=connected", await browser.CallbackAsync(host.Authorize(start, mailbox, "initial")));
         var connected = Assert.Single(await store.ListAsync(ownerId, default));
-        var initial = Assert.IsType<MailboxGrant>(await store.GetGrantAsync(ownerId, connected.Id, default));
+        var initial = Assert.IsType<AccountGrant>(await store.GetGrantAsync(ownerId, connected.Id, default));
         Assert.Equal("provider-subject", initial.ProviderAccountId);
         Assert.Equal("synthetic-refresh-initial", initial.Tokens.RefreshToken);
 
         var reconnect = $"/auth/accounts/google/reconnect/{connected.Id}";
         start = await host.BeginAsync(browser, reconnect);
         Assert.Equal("/?accounts=reconnected", await browser.CallbackAsync(host.Authorize(start, mailbox, "new")));
-        var renewed = Assert.IsType<MailboxGrant>(await store.GetGrantAsync(ownerId, connected.Id, default));
+        var renewed = Assert.IsType<AccountGrant>(await store.GetGrantAsync(ownerId, connected.Id, default));
         Assert.NotEqual(initial.Revision, renewed.Revision);
         Assert.Equal("synthetic-refresh-new", renewed.Tokens.RefreshToken);
         Assert.Equal(browser.Session.SessionId, (await browser.ReadSessionAsync()).SessionId);

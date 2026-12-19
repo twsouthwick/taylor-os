@@ -43,17 +43,16 @@ internal interface IAccessTokenSource
 /// What a provider binds one owner's account from: its stored grant, a token source and the services its features use.
 /// Features own auth through <see cref="Tokens"/>, so their methods take no client or token.
 /// </summary>
-internal sealed class AccountBinding(Guid ownerId, MailboxGrant grant, IAccessTokenSource tokens, HttpClient mailClient,
+internal sealed class AccountBinding(Guid ownerId, AccountGrant grant, IAccessTokenSource tokens, HttpClient mailClient,
     ConnectedAccountScopes scopes, IServiceProvider services, ConnectedAccountRegistration? registration = null)
 {
     public Guid OwnerId => ownerId;
-    public MailboxGrant Grant => grant;
+    public AccountGrant Grant => grant;
     public IAccessTokenSource Tokens => tokens;
 
     /// <summary>The client mail features and token refresh share, as Inbox sync and cleanup do today.</summary>
     public HttpClient MailClient => mailClient;
     public IServiceProvider Services => services;
-    public EmailMailbox Mailbox => new(ownerId, grant.ProviderAccountId);
 
     /// <summary>True when the grant includes <paramref name="capability"/> and a registered component uses it.</summary>
     public bool Allows(ConnectedAccountCapabilities capability) =>
@@ -79,7 +78,8 @@ internal sealed class AccountBinding(Guid ownerId, MailboxGrant grant, IAccessTo
 /// <summary>The standard OAuth 2.0 code exchange with PKCE and OpenID Connect user info, shared by both providers.</summary>
 internal abstract class OAuthAccountProvider : IAccountProvider
 {
-    protected static readonly Type[] Features = [typeof(IInboxChangesFeature), typeof(ICalendarReadFeature), typeof(IMailMoveFeature)];
+    protected static readonly Type[] Features =
+        [typeof(IInboxChangesFeature), typeof(IConversationFeature), typeof(ICalendarReadFeature), typeof(IMailMoveFeature)];
 
     public abstract AccountProviderKind Kind { get; }
     public abstract IReadOnlyList<string> SignInScopes { get; }
@@ -107,7 +107,7 @@ internal abstract class OAuthAccountProvider : IAccountProvider
         };
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         using var response = await client.SendAsync(request, ct);
-        OAuthEmailProvider.ThrowIfUnavailable(response);
+        ProviderResponses.ThrowIfUnavailable(response);
         if (!response.IsSuccessStatusCode)
         {
             return Rejected();
@@ -129,7 +129,7 @@ internal abstract class OAuthAccountProvider : IAccountProvider
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         using var response = await client.SendAsync(request, ct);
-        OAuthEmailProvider.ThrowIfUnavailable(response);
+        ProviderResponses.ThrowIfUnavailable(response);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
@@ -141,23 +141,33 @@ internal abstract class OAuthAccountProvider : IAccountProvider
 
         using var body = await response.Content.ReadAsStreamAsync(ct);
         using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
-        var subject = OAuthEmailProvider.ReadString(json.RootElement, "sub");
+        var subject = ProviderResponses.ReadString(json.RootElement, "sub");
         if (subject is not { Length: > 0 and <= 255 } || subject.Any(c => c is <= ' ' or > '~'))
         {
             return null;
         }
 
-        var email = DisplayText(OAuthEmailProvider.ReadString(json.RootElement, "email"));
-        var name = DisplayText(OAuthEmailProvider.ReadString(json.RootElement, "name"));
+        var email = DisplayText(ProviderResponses.ReadString(json.RootElement, "email"));
+        var name = DisplayText(ProviderResponses.ReadString(json.RootElement, "name"));
         return new ProviderAccount(subject, email ?? name ?? "Connected account");
     }
 
     public abstract void BindFeatures(AccountBinding binding, IFeatureCollection features);
 
-    /// <summary>Binds cleanup moves when the owner enabled cleanup. Both providers move mail through the cleanup writer.</summary>
-    protected static void BindMailMove(AccountBinding binding, IFeatureCollection features)
+    /// <summary>Binds Inbox sync and conversation reads when the grant includes mail.</summary>
+    protected static void BindMailReads(AccountBinding binding, IFeatureCollection features, InboxRead inbox, ConversationRead conversations)
     {
-        if (binding.AllowsCleanup && binding.Services.GetService<IMailboxCleanupWriter>() is { } writer)
+        if (binding.Allows(ConnectedAccountCapabilities.Mail))
+        {
+            features.Set<IInboxChangesFeature>(new InboxChangesFeature(binding, inbox));
+            features.Set<IConversationFeature>(new ConversationFeature(binding, conversations));
+        }
+    }
+
+    /// <summary>Binds cleanup moves when the owner enabled cleanup and the provider's cleanup writer is registered.</summary>
+    protected void BindMailMove(AccountBinding binding, IFeatureCollection features)
+    {
+        if (binding.AllowsCleanup && binding.Services.GetKeyedService<IMailboxCleanupWriter>(Kind.Id) is { } writer)
         {
             features.Set<IMailMoveFeature>(new MailMoveFeature(binding, writer));
         }
@@ -187,7 +197,7 @@ internal sealed class GraphAccountProvider(TimeProvider time) : OAuthAccountProv
         Service = "Microsoft"
     };
     internal static readonly string[] Scopes = ["openid", "profile", "email", "offline_access"];
-    private static readonly Type[] GraphFeatures = [.. Features, typeof(ICalendarWriteFeature)];
+    private static readonly Type[] GraphFeatures = [.. Features, typeof(ICalendarWriteFeature), typeof(IMessageLinkFeature)];
 
     public override AccountProviderKind Kind => ProviderKind;
     public override IReadOnlyList<string> SignInScopes => Scopes;
@@ -195,10 +205,11 @@ internal sealed class GraphAccountProvider(TimeProvider time) : OAuthAccountProv
 
     public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
+        BindMailReads(binding, features, (client, request, ct) => GraphInboxReader.ReadAsync(client, request, time, ct),
+            InboxConversationReader.GraphAsync);
         if (binding.Allows(ConnectedAccountCapabilities.Mail))
         {
-            features.Set<IInboxChangesFeature>(new InboxChangesFeature(binding,
-                (client, request, ct) => GraphInboxReader.ReadAsync(client, request, time, ct)));
+            features.Set<IMessageLinkFeature>(OutlookMessageLink.Instance);
         }
         BindCalendarRead(binding, features,
             binding.Services.GetService<GraphCalendarProvider>() is { } reader ? reader.ReadCalendarsAsync : null);
@@ -210,6 +221,14 @@ internal sealed class GraphAccountProvider(TimeProvider time) : OAuthAccountProv
         }
         BindMailMove(binding, features);
     }
+}
+
+/// <summary>Links to a message in Outlook on the web by its immutable ID, which Inbox sync requests.</summary>
+internal sealed class OutlookMessageLink : IMessageLinkFeature
+{
+    public static readonly OutlookMessageLink Instance = new();
+
+    public string WebLink(string messageId) => $"https://outlook.office.com/mail/inbox/id/{Uri.EscapeDataString(messageId)}";
 }
 
 /// <summary>Gmail and Google Calendar accounts.</summary>
@@ -227,10 +246,7 @@ internal sealed class GoogleAccountProvider : OAuthAccountProvider
 
     public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
-        if (binding.Allows(ConnectedAccountCapabilities.Mail))
-        {
-            features.Set<IInboxChangesFeature>(new InboxChangesFeature(binding, GmailInboxReader.ReadAsync));
-        }
+        BindMailReads(binding, features, GmailInboxReader.ReadAsync, InboxConversationReader.GmailAsync);
         BindCalendarRead(binding, features,
             binding.Services.GetService<GoogleCalendarProvider>() is { } reader ? reader.ReadCalendarsAsync : null);
         BindMailMove(binding, features);

@@ -175,7 +175,7 @@ Tests must not contact real providers or use real accounts.
   returns a Microsoft Agent Framework `AIAgent` ([#79](https://github.com/twsouthwick/taylor-os/issues/79)).
   Tests use `Fakes/FakeAIAgent`, which returns scripted replies, `AgentResponse`s (for example a
   tool call) or exceptions, records its input, and honors cancellation. `FakeMailContentSource`
-  reads owner-keyed synthetic mail from a `FakeEmailProvider` (the connected-account fake), can
+  reads owner-keyed synthetic mail from a `FakeMailProvider` (the connected-account fake), can
   simulate its connection failures, and records reads. `FakeAgentFactory` can stall agent
   start-up. `CopilotJobHandlerTests` cover typed output, malformed output, tool-call attempts,
   cancellation, start-up and run timeouts, sender minimization, failure mapping and cross-owner
@@ -198,11 +198,14 @@ Tests must not contact real providers or use real accounts.
   `CopilotAgentFactory`, which throws `AiProviderNotConfiguredException` before any runtime starts
   when `COPILOT_GITHUB_TOKEN` isn't set. Register fakes before calling
   either; earlier registrations take precedence.
-- **Graph and Google:** `ConnectedAccountTestHost` injects `FakeEmailProvider` through the same keyed
-  DI interface as the hosted providers. The fake seeds synthetic mailboxes and messages per owner
-  and account, simulates connection failures, and records write attempts. `SyncInboxJobHandlerTests`
-  call the handler directly with its deterministic Inbox change log (paging, cursor expiry and
-  mid-sync failures), NSubstitute doubles of `IInboxStore` and `IConnectedAccountStore`,
+- **Graph and Google:** `ConnectedAccountTestHost` registers `FakeAccountProvider`, keyed like the
+  hosted `IAccountProvider`s, over `FakeMailProvider`. The fake seeds synthetic mailboxes and
+  messages per owner and account, simulates connection failures, and records write attempts. Its
+  accounts get Inbox reads and cleanup moves through the real `InboxChangesFeature` and
+  `MailMoveFeature`, so the account's token source runs as it does in production.
+  `TestAccountResolver` binds a real resolver whose accounts get the features a test sets.
+  `SyncInboxJobHandlerTests` call the handler directly with its deterministic Inbox change log
+  (paging, cursor expiry and mid-sync failures), NSubstitute doubles of `IInboxStore` and `IConnectedAccountStore`,
   `Fakes/FakeTokenEndpoint` and a `FakeTimeProvider`. `EmbedMessagesJobHandlerTests` drive the real
   `EndpointEmbeddingGenerator` against `Fakes/FakeEmbeddingEndpoint`. The Inbox and embedding
   stores' owner isolation, paging, write fences and rollback run against PostgreSQL in
@@ -256,7 +259,7 @@ Use NSubstitute for narrow interaction doubles: an interface with one or two mem
 only needs to return a canned value, throw, or verify a call (for example
 `Substitute.For<IMailClassificationStore>()` in `ClassifyMessagesJobHandlerTests`). Keep or extend a
 hand-written fake under `Fakes/` when the double has behavior that several tests share, such as
-`FakeEmailProvider`'s owner-keyed mailboxes and scripted Inbox change log, `FakeAIAgent`'s scripted
+`FakeMailProvider`'s owner-keyed mailboxes and scripted Inbox change log, `FakeAIAgent`'s scripted
 replies and cancellation, or `InMemoryDistributedCache`. Don't replace those behavioral fakes with
 substitutes configured inline.
 

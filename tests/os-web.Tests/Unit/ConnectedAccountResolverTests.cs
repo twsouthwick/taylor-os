@@ -53,6 +53,8 @@ public sealed class ConnectedAccountResolverTests
         Assert.Equal(calendar, account.Has<ICalendarReadFeature>());
         Assert.Equal(calendarWrite, account.Has<ICalendarWriteFeature>());
         Assert.Equal(move, account.Has<IMailMoveFeature>());
+        Assert.Equal(inbox, account.Has<IConversationFeature>());
+        Assert.Equal(inbox && provider == ConnectedAccountProviders.Graph, account.Has<IMessageLinkFeature>());
     }
 
     [Fact]
@@ -168,7 +170,7 @@ public sealed class ConnectedAccountResolverTests
     public async Task MovesUseTheAccountsTokenAndRecheckAuthorizationBeforeSending()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: true);
-        _writer.MoveAsync(default!, default!, default!, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Moved);
+        _writer.MoveAsync(default!, default!, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Moved);
         var move = (await CreateResolver().GetAsync(Owner, "alias-1", default))!.Require<IMailMoveFeature>();
         List<bool> checks = [];
 
@@ -177,9 +179,9 @@ public sealed class ConnectedAccountResolverTests
         Assert.Null(await move.MoveAsync("message-2", CleanupGrouping.GmailArchive, (_, _) => Task.FromResult(false), default));
 
         Assert.Equal([false], checks);
-        await _writer.Received(1).MoveAsync(Arg.Any<HttpClient>(), ConnectedAccountProviders.Google, "synthetic-access",
+        await _writer.Received(1).MoveAsync(Arg.Any<HttpClient>(), "synthetic-access",
             "message-1", CleanupGrouping.GmailArchive, Arg.Any<CancellationToken>());
-        await _writer.DidNotReceive().MoveAsync(Arg.Any<HttpClient>(), Arg.Any<string>(), Arg.Any<string>(),
+        await _writer.DidNotReceive().MoveAsync(Arg.Any<HttpClient>(), Arg.Any<string>(),
             "message-2", Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
@@ -189,9 +191,9 @@ public sealed class ConnectedAccountResolverTests
     public async Task ARejectedMoveIsSentOnceMoreWithARefreshedTokenOnlyIfStillAuthorized(bool stillAuthorized, bool resent)
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: true);
-        _writer.MoveAsync(Arg.Any<HttpClient>(), Arg.Any<string>(), "synthetic-access", Arg.Any<string>(), Arg.Any<string>(),
+        _writer.MoveAsync(Arg.Any<HttpClient>(), "synthetic-access", Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<CancellationToken>()).Returns(CleanupWriteResult.ReconnectRequired);
-        _writer.MoveAsync(Arg.Any<HttpClient>(), Arg.Any<string>(), "synthetic-refreshed", Arg.Any<string>(), Arg.Any<string>(),
+        _writer.MoveAsync(Arg.Any<HttpClient>(), "synthetic-refreshed", Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<CancellationToken>()).Returns(CleanupWriteResult.Moved);
         var move = (await CreateResolver(refresher: Refresher()).GetAsync(Owner, "alias-1", default))!.Require<IMailMoveFeature>();
         List<bool> checks = [];
@@ -201,7 +203,7 @@ public sealed class ConnectedAccountResolverTests
 
         Assert.Equal(resent ? CleanupWriteResult.Moved : null, result);
         Assert.Equal([false, true], checks);
-        await _writer.Received(resent ? 1 : 0).MoveAsync(Arg.Any<HttpClient>(), Arg.Any<string>(), "synthetic-refreshed",
+        await _writer.Received(resent ? 1 : 0).MoveAsync(Arg.Any<HttpClient>(), "synthetic-refreshed",
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
@@ -209,15 +211,47 @@ public sealed class ConnectedAccountResolverTests
     public async Task AnUnconfirmedMoveIsNeverRetried()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: true);
-        _writer.MoveAsync(default!, default!, default!, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Unknown);
+        _writer.MoveAsync(default!, default!, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Unknown);
         var refresher = Refresher();
         var move = (await CreateResolver(refresher: refresher).GetAsync(Owner, "alias-1", default))!.Require<IMailMoveFeature>();
 
         Assert.Equal(CleanupWriteResult.Unknown,
             await move.MoveAsync("message-1", CleanupGrouping.GmailArchive, (_, _) => Task.FromResult(true), default));
 
-        await _writer.ReceivedWithAnyArgs(1).MoveAsync(default!, default!, default!, default!, default!, default);
+        await _writer.ReceivedWithAnyArgs(1).MoveAsync(default!, default!, default!, default!, default);
         await refresher.DidNotReceiveWithAnyArgs().RefreshAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task ARejectedConversationReadIsReauthorizedAndRetriedOnceWithARefreshedToken()
+    {
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: false);
+        List<string?> tokens = [];
+        var mail = new StubTransport(request =>
+        {
+            var token = request.Headers.Authorization?.Parameter;
+            tokens.Add(token);
+            return token == "synthetic-access"
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized)
+                : new HttpResponseMessage
+                {
+                    Content = new StringContent("""
+                        {"id":"thread-1","messages":[{"id":"message-1","threadId":"thread-1","internalDate":"0",
+                          "payload":{"mimeType":"text/plain","body":{"size":2,"data":"aGk"}}}]}
+                        """, System.Text.Encoding.UTF8, "application/json")
+                };
+        });
+        var conversations = (await CreateResolver(refresher: Refresher(), mail: mail).GetAsync(Owner, "alias-1", default))!
+            .Require<IConversationFeature>();
+        var checks = 0;
+
+        var messages = await conversations.ReadAsync(new TriageThread("t:thread-1", "thread-1", [new("message-1", 0, null)]),
+            _ => { checks++; return Task.CompletedTask; }, default);
+
+        Assert.Equal("hi", Assert.Single(messages).Body);
+        Assert.Equal(["synthetic-access", "synthetic-refreshed"], tokens);
+        // Around each token, and once more before the rejected token is renewed.
+        Assert.Equal(5, checks);
     }
 
     [Fact]
@@ -271,13 +305,14 @@ public sealed class ConnectedAccountResolverTests
     private void Seed(Guid owner, string alias, string provider, ConnectedAccountCapabilities capabilities, bool cleanupEnabled) =>
         _accounts.GetGrantAsync(owner, alias, Arg.Any<CancellationToken>()).Returns(Grant(alias, provider, capabilities, cleanupEnabled));
 
-    private MailboxGrant Grant(string alias, string provider, ConnectedAccountCapabilities capabilities, bool cleanupEnabled) =>
+    private AccountGrant Grant(string alias, string provider, ConnectedAccountCapabilities capabilities, bool cleanupEnabled) =>
         new(alias, provider, "synthetic-subject", Guid.NewGuid(),
             new DelegatedTokens("synthetic-access", "synthetic-refresh", _time.GetUtcNow().AddHours(1), "synthetic-client.apps.googleusercontent.com"), [],
             cleanupEnabled, capabilities, "synthetic@example.test");
 
     private ConnectedAccountResolver CreateResolver(bool registerCalendar = true, bool registerCleanup = true,
-        IDelegatedTokenRefresher? refresher = null, HttpClient? googleCalendar = null, bool registerCalendarChanges = true)
+        IDelegatedTokenRefresher? refresher = null, HttpClient? googleCalendar = null, bool registerCalendarChanges = true,
+        HttpMessageHandler? mail = null)
     {
         var settings = new ConnectedAccountSettings(key => key switch
         {
@@ -305,11 +340,12 @@ public sealed class ConnectedAccountResolverTests
         if (registerCleanup)
         {
             MailboxCleanupWriter.AddConnectedAccountScopes(services);
-            services.AddSingleton(_writer);
+            services.AddKeyedSingleton(ConnectedAccountProviders.Graph, _writer);
+            services.AddKeyedSingleton(ConnectedAccountProviders.Google, _writer);
         }
         var provider = services.BuildServiceProvider();
         var http = Substitute.For<IHttpClientFactory>();
-        http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
+        http.CreateClient(Arg.Any<string>()).Returns(_ => mail is null ? new HttpClient() : new HttpClient(mail, disposeHandler: false));
         return new ConnectedAccountResolver(_accounts, settings,
             provider.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, provider, _time,
             NullLogger<ConnectedAccountResolver>.Instance);

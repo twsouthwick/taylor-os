@@ -13,7 +13,7 @@ internal static class InboxReaderHttp
     /// <summary>Maps a buffered provider response to its status and JSON body, shared by every Inbox reader.</summary>
     public static async Task<(HttpStatusCode Status, JsonDocument? Body)> ReadAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        OAuthEmailProvider.ThrowIfUnavailable(response);
+        ProviderResponses.ThrowIfUnavailable(response);
         if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.MovedPermanently or HttpStatusCode.TemporaryRedirect)
         {
             throw new AccountProviderException(AccountProviderFailure.Transient);
@@ -120,7 +120,7 @@ internal static class GraphInboxReader
             {
                 foreach (var item in values.EnumerateArray())
                 {
-                    if (OAuthEmailProvider.ReadString(item, "id") is not { Length: > 0 and <= 512 } id)
+                    if (ProviderResponses.ReadString(item, "id") is not { Length: > 0 and <= 512 } id)
                     {
                         if (request.EntireInbox) throw new AccountProviderException(AccountProviderFailure.Incomplete);
                         continue;
@@ -131,12 +131,12 @@ internal static class GraphInboxReader
                         continue;
                     }
                     upserts.Add(new InboxMessage(id, Sender(item),
-                        InboxText.Clean(OAuthEmailProvider.ReadString(item, "subject"), 512),
-                        DateTimeOffset.TryParse(OAuthEmailProvider.ReadString(item, "receivedDateTime"), CultureInfo.InvariantCulture,
+                        InboxText.Clean(ProviderResponses.ReadString(item, "subject"), 512),
+                        DateTimeOffset.TryParse(ProviderResponses.ReadString(item, "receivedDateTime"), CultureInfo.InvariantCulture,
                             DateTimeStyles.AssumeUniversal, out var received) ? received : DateTimeOffset.UnixEpoch,
                         item.TryGetProperty("isRead", out var read) && read.ValueKind == JsonValueKind.True,
-                        InboxText.Clean(OAuthEmailProvider.ReadString(item, "bodyPreview"), 1024),
-                        ThreadId(OAuthEmailProvider.ReadString(item, "conversationId"))));
+                        InboxText.Clean(ProviderResponses.ReadString(item, "bodyPreview"), 1024),
+                        ThreadId(ProviderResponses.ReadString(item, "conversationId"))));
                 }
             }
             else if (request.EntireInbox)
@@ -144,11 +144,11 @@ internal static class GraphInboxReader
                 throw new AccountProviderException(AccountProviderFailure.Incomplete);
             }
 
-            if (OAuthEmailProvider.ReadString(root, "@odata.nextLink") is { } next)
+            if (ProviderResponses.ReadString(root, "@odata.nextLink") is { } next)
             {
                 return new InboxChanges(upserts, removed, (full ? FullPrefix : DeltaPrefix) + next, true, full);
             }
-            if (OAuthEmailProvider.ReadString(root, "@odata.deltaLink") is { } delta)
+            if (ProviderResponses.ReadString(root, "@odata.deltaLink") is { } delta)
             {
                 return new InboxChanges(upserts, removed, DeltaPrefix + delta, false, full);
             }
@@ -166,11 +166,11 @@ internal static class GraphInboxReader
         {
             return string.Empty;
         }
-        var email = InboxText.Clean(OAuthEmailProvider.ReadString(address, "address"), 254);
+        var email = InboxText.Clean(ProviderResponses.ReadString(address, "address"), 254);
         // The stored sender is at most 256 characters, so the name gets whatever "name <email>" leaves.
-        var name = InboxText.Clean(OAuthEmailProvider.ReadString(address, "name"), Math.Max(0, 256 - email.Length - 3));
+        var name = InboxText.Clean(ProviderResponses.ReadString(address, "name"), Math.Max(0, 256 - email.Length - 3));
         return name.Length == 0 || name == email ? email : email.Length == 0
-            ? InboxText.Clean(OAuthEmailProvider.ReadString(address, "name"), 256) : $"{name} <{email}>";
+            ? InboxText.Clean(ProviderResponses.ReadString(address, "name"), 256) : $"{name} <{email}>";
     }
 }
 

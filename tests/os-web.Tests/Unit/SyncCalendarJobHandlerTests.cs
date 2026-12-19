@@ -112,7 +112,7 @@ public sealed class SyncCalendarJobHandlerTests
     {
         var test = new Harness();
         var other = new JobExecution(test.Job with { OwnerId = Guid.NewGuid() }, test.Queue);
-        test.Accounts.GetGrantAsync(other.OwnerId, test.Grant.ConnectionId, default).Returns((MailboxGrant?)null);
+        test.Accounts.GetGrantAsync(other.OwnerId, test.Grant.ConnectionId, default).Returns((AccountGrant?)null);
 
         var reconnect = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync(other));
 
@@ -341,7 +341,7 @@ public sealed class SyncCalendarJobHandlerTests
         public JobSnapshot Job { get; } = new() { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.SyncCalendar,
             LeaseToken = Guid.NewGuid(), ConnectionAlias = "synthetic-outlook" };
         public JobExecution Execution { get; }
-        public MailboxGrant Grant { get; }
+        public AccountGrant Grant { get; }
         public DateTimeOffset From { get; } = new(2026, 12, 15, 0, 0, 0, TimeSpan.Zero);
         public DateTimeOffset Until { get; } = new(2026, 12, 26, 0, 0, 0, TimeSpan.Zero);
         public IOwnerChangePublisher Changes { get; } = Substitute.For<IOwnerChangePublisher>();

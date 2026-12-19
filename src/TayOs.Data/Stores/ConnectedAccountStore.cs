@@ -40,8 +40,8 @@ internal interface IConnectedAccountStore
     Task<string?> RemoveAsync(Guid ownerId, string id, CancellationToken ct);
     Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct);
     Task<CacheScope?> GetCacheScopeAsync(Guid ownerId, string connectionId, CancellationToken ct);
-    Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct);
-    Task<MailboxGrant?> SaveRefreshedTokensAsync(Guid ownerId, MailboxGrant grant, DelegatedTokens tokens, CancellationToken ct);
+    Task<AccountGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct);
+    Task<AccountGrant?> SaveRefreshedTokensAsync(Guid ownerId, AccountGrant grant, DelegatedTokens tokens, CancellationToken ct);
 }
 
 internal sealed class ConnectedAccountStore(
@@ -210,7 +210,7 @@ internal sealed class ConnectedAccountStore(
             """, ct);
 
     /// <summary>Reads the delegated grant for one owner's connection, or null when it is missing or unreadable.</summary>
-    public async Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct)
+    public async Task<AccountGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         var account = await db.ConnectedAccounts.AsNoTracking().Include(a => a.Mailbox)
@@ -225,7 +225,7 @@ internal sealed class ConnectedAccountStore(
             var tokens = JsonSerializer.Deserialize<DelegatedTokens>(
                 TokenProtector(ownerId, account.Provider, account.ProviderAccountId).Unprotect(account.ProtectedTokens));
             return tokens is null ? null
-                : new MailboxGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens,
+                : new AccountGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens,
                     account.ProtectedTokens, account.CleanupEnabled, account.Capabilities, account.Mailbox.DisplayName);
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
@@ -239,7 +239,7 @@ internal sealed class ConnectedAccountStore(
     /// is kept so an in-progress reconnect is not invalidated by a background refresh. Returns the grant
     /// to use for the next refresh, or null when the connection changed and the newer grant was kept.
     /// </summary>
-    public async Task<MailboxGrant?> SaveRefreshedTokensAsync(Guid ownerId, MailboxGrant grant, DelegatedTokens tokens, CancellationToken ct)
+    public async Task<AccountGrant?> SaveRefreshedTokensAsync(Guid ownerId, AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -254,10 +254,11 @@ internal sealed class ConnectedAccountStore(
     }
 }
 
-internal sealed record MailboxGrant(
+/// <summary>A connected account's stored grant: its provider identity, tokens, granted capabilities and settings.</summary>
+internal sealed record AccountGrant(
     string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens,
     bool CleanupEnabled = false, ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail,
     string? DisplayName = null)
 {
-    public override string ToString() => $"{nameof(MailboxGrant)} {{ {Provider} }}";
+    public override string ToString() => $"{nameof(AccountGrant)} {{ {Provider} }}";
 }

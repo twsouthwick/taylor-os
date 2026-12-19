@@ -2,6 +2,7 @@ using System.Net;
 using Google.Apis.Gmail.v1;
 using Google.Apis.Gmail.v1.Data;
 using Google.Apis.Requests;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Graph.Me.MailFolders.Item.Messages.Item.Move;
 
 namespace TayOs.Services;
@@ -9,55 +10,60 @@ namespace TayOs.Services;
 internal enum CleanupWriteResult { Moved, NotFound, NotInInbox, ReconnectRequired, Throttled, Failed, Unknown }
 
 /// <summary>
-/// Moves one confirmed message for cleanup. It is the only provider write Taylor OS makes: an Outlook move to Archive or
-/// Deleted Items, or a Gmail archive (remove the INBOX label) or move to Trash. It never sends, and never permanently deletes.
+/// Moves one confirmed message for cleanup in one provider's mailbox. It is the only provider write Taylor OS makes: an
+/// Outlook move to Archive or Deleted Items, or a Gmail archive (remove the INBOX label) or move to Trash. It never sends,
+/// and never permanently deletes. Each provider registers its writer keyed by its provider ID, and its
+/// <see cref="IMailMoveFeature"/> uses it.
 /// </summary>
 internal interface IMailboxCleanupWriter
 {
-    Task<CleanupWriteResult> MoveAsync(HttpClient client, string provider, string accessToken, string messageId, string destinationId,
-        CancellationToken ct);
+    Task<CleanupWriteResult> MoveAsync(HttpClient client, string accessToken, string messageId, string destinationId, CancellationToken ct);
 }
 
-internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
+/// <summary>Outlook cleanup moves through Microsoft Graph.</summary>
+internal sealed class GraphMailboxCleanupWriter : IMailboxCleanupWriter
 {
-    /// <summary>
-    /// Moving mail needs write access, requested only when the owner enables cleanup for a connection. Mail.ReadWrite never
-    /// sends (Mail.Send); gmail.modify changes labels and moves mail to Trash, but can't send or permanently delete.
-    /// </summary>
-    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
-        .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
-            ConnectedAccountScopeUse.Cleanup, "Mail.ReadWrite")
-        .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Mail,
-            ConnectedAccountScopeUse.Cleanup, "https://www.googleapis.com/auth/gmail.modify");
-
-    public async Task<CleanupWriteResult> MoveAsync(HttpClient client, string provider, string accessToken, string messageId,
+    // The Microsoft Graph SDK sends the Outlook move once: the client has no SDK retry middleware and a claims challenge
+    // returns its 401 rather than re-sending the move.
+    public async Task<CleanupWriteResult> MoveAsync(HttpClient client, string accessToken, string messageId,
         string destinationId, CancellationToken ct)
     {
-        if (provider == ConnectedAccountProviders.Graph)
+        MailboxCleanupWriter.ValidateMessageId(messageId);
+        if (destinationId is not (CleanupGrouping.OutlookArchive or CleanupGrouping.OutlookDeletedItems))
         {
-            return await GraphMoveAsync(client, accessToken, messageId, destinationId, ct);
+            throw MailboxCleanupWriter.NotAllowed(destinationId);
         }
-        if (provider != ConnectedAccountProviders.Google
-            || destinationId is not (CleanupGrouping.GmailArchive or CleanupGrouping.GmailTrash))
-        {
-            throw NotAllowed(destinationId);
-        }
-        return await GmailMoveAsync(client, accessToken, messageId, destinationId, ct);
+        var graph = new GraphSdkSession(client, accessToken);
+        // Inbox-scoped, so a message the owner already filed elsewhere isn't found and can't be moved again.
+        var request = graph.Client.Me.MailFolders["inbox"].Messages[messageId].Move
+            .ToPostRequestInformation(new MovePostRequestBody { DestinationId = destinationId });
+        request.Headers.Add("Prefer", "IdType=\"ImmutableId\"");
+        return (await MailboxCleanupWriter.SendAsync(() => graph.SendRawAsync(request, ct), ct)).Result;
     }
+}
+
+/// <summary>Gmail cleanup archives and moves to Trash.</summary>
+internal sealed class GmailMailboxCleanupWriter : IMailboxCleanupWriter
+{
+    private const string GmailUser = "me";
 
     // The Gmail SDK builds the label check and the write, and GoogleSdkSession sends each once through this client: the
     // SDK's own retrying transport is never used.
-    private static async Task<CleanupWriteResult> GmailMoveAsync(HttpClient client, string accessToken, string messageId,
+    public async Task<CleanupWriteResult> MoveAsync(HttpClient client, string accessToken, string messageId,
         string destinationId, CancellationToken ct)
     {
-        ValidateMessageId(messageId);
+        MailboxCleanupWriter.ValidateMessageId(messageId);
+        if (destinationId is not (CleanupGrouping.GmailArchive or CleanupGrouping.GmailTrash))
+        {
+            throw MailboxCleanupWriter.NotAllowed(destinationId);
+        }
         var messages = GoogleSdkSession.Gmail.Users.Messages;
         if (destinationId == CleanupGrouping.GmailTrash)
         {
             // The synced copy may be stale: only trash mail that is still in the Gmail Inbox.
             var labels = messages.Get(GmailUser, messageId);
             labels.Format = UsersResource.MessagesResource.GetRequest.FormatEnum.Minimal;
-            var check = await SendAsync(() => GoogleSdkSession.SendRawAsync(client, labels, accessToken, ct), ct);
+            var check = await MailboxCleanupWriter.SendAsync(() => GoogleSdkSession.SendRawAsync(client, labels, accessToken, ct), ct);
             if (check.Result != CleanupWriteResult.Moved)
             {
                 // The read changed nothing, so an ambiguous read is a plain failure.
@@ -76,31 +82,47 @@ internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
         IClientServiceRequest<Message> write = destinationId == CleanupGrouping.GmailArchive
             ? messages.Modify(new ModifyMessageRequest { RemoveLabelIds = ["INBOX"] }, GmailUser, messageId)
             : messages.Trash(GmailUser, messageId);
-        var result = await SendAsync(() => GoogleSdkSession.SendRawAsync(client, write, accessToken, ct), ct);
+        var result = await MailboxCleanupWriter.SendAsync(() => GoogleSdkSession.SendRawAsync(client, write, accessToken, ct), ct);
         // A success the SDK can't read as the changed message doesn't confirm the move, and it isn't safe to retry.
         return result.Result == CleanupWriteResult.Moved && Decode(result.Body) is null ? CleanupWriteResult.Unknown : result.Result;
     }
 
-    // The Microsoft Graph SDK sends the Outlook move once: the client has no SDK retry middleware and a claims challenge
-    // returns its 401 rather than re-sending the move.
-    private static async Task<CleanupWriteResult> GraphMoveAsync(HttpClient client, string accessToken, string messageId,
-        string destinationId, CancellationToken ct)
+    private static Message? Decode(string body)
     {
-        ValidateMessageId(messageId);
-        if (destinationId is not (CleanupGrouping.OutlookArchive or CleanupGrouping.OutlookDeletedItems))
+        try
         {
-            throw NotAllowed(destinationId);
+            return GoogleSdkSession.Decode<Message>(GoogleSdkSession.Gmail, body);
         }
-        var graph = new GraphSdkSession(client, accessToken);
-        // Inbox-scoped, so a message the owner already filed elsewhere isn't found and can't be moved again.
-        var request = graph.Client.Me.MailFolders["inbox"].Messages[messageId].Move
-            .ToPostRequestInformation(new MovePostRequestBody { DestinationId = destinationId });
-        request.Headers.Add("Prefer", "IdType=\"ImmutableId\"");
-        return (await SendAsync(() => graph.SendRawAsync(request, ct), ct)).Result;
+        catch (GooglePayloadException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>The cleanup scopes and the send and validation rules both providers' cleanup writers share.</summary>
+internal static class MailboxCleanupWriter
+{
+    /// <summary>
+    /// Moving mail needs write access, requested only when the owner enables cleanup for a connection. Mail.ReadWrite never
+    /// sends (Mail.Send); gmail.modify changes labels and moves mail to Trash, but can't send or permanently delete.
+    /// </summary>
+    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
+        .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
+            ConnectedAccountScopeUse.Cleanup, "Mail.ReadWrite")
+        .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Mail,
+            ConnectedAccountScopeUse.Cleanup, "https://www.googleapis.com/auth/gmail.modify");
+
+    /// <summary>Registers each provider's cleanup writer under its provider ID.</summary>
+    public static IServiceCollection AddMailboxCleanupWriters(IServiceCollection services)
+    {
+        services.TryAddKeyedSingleton<IMailboxCleanupWriter, GraphMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
+        services.TryAddKeyedSingleton<IMailboxCleanupWriter, GmailMailboxCleanupWriter>(ConnectedAccountProviders.Google);
+        return services;
     }
 
     // Moved means a 2xx response. The response is buffered within the client's timeout and size limit.
-    private static async Task<(CleanupWriteResult Result, string Body)> SendAsync(Func<Task<HttpResponseMessage>> send,
+    internal static async Task<(CleanupWriteResult Result, string Body)> SendAsync(Func<Task<HttpResponseMessage>> send,
         CancellationToken ct)
     {
         HttpResponseMessage response;
@@ -137,21 +159,7 @@ internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
         }
     }
 
-    private const string GmailUser = "me";
-
-    private static Message? Decode(string body)
-    {
-        try
-        {
-            return GoogleSdkSession.Decode<Message>(GoogleSdkSession.Gmail, body);
-        }
-        catch (GooglePayloadException)
-        {
-            return null;
-        }
-    }
-
-    private static void ValidateMessageId(string messageId)
+    internal static void ValidateMessageId(string messageId)
     {
         if (string.IsNullOrEmpty(messageId) || messageId.Length > 512)
         {
@@ -159,6 +167,6 @@ internal sealed class MailboxCleanupWriter : IMailboxCleanupWriter
         }
     }
 
-    private static ArgumentOutOfRangeException NotAllowed(string destinationId) =>
+    internal static ArgumentOutOfRangeException NotAllowed(string destinationId) =>
         new(nameof(destinationId), "Cleanup can only archive or move mail to Deleted Items or Trash.");
 }
