@@ -111,6 +111,47 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         }
     }
 
+    [PostgresFact]
+    public async Task AConfirmedCleanupStopsBeforeAnyWriteWhenTheAccountCantMoveMail()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var alice = test.OwnerId;
+        var (aliceMail, _) = await test.ConnectAsync(alice, ConnectedAccountSettings.Google, "alice-gmail", cleanup: true);
+        await test.SeedAsync(alice, aliceMail,
+            InboxDatabaseTest.Message("n1", "Weekly newsletter 1") with { Sender = "News <news@example.test>" },
+            InboxDatabaseTest.Message("n2", "Weekly newsletter 2") with { Sender = "News <news@example.test>" });
+        FakeAIAgent agent = null!;
+        agent = new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(_ => Task.FromResult(Classify(agent.Runs[^1]))));
+        var writer = new RecordingCleanupWriter();
+        // Cleanup is enabled, but no Gmail cleanup writer is registered, so the account binds no move feature.
+        await using var services = WorkerServices(test, new FakeAgentFactory(agent), writer, registerWriters: false);
+        var jobs = services.GetRequiredService<IAgentOrchestratorService>();
+        var plans = services.GetRequiredService<CleanupPlanStore>();
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            AssertCompleted(await RunAsync(jobs, alice, new TabWorkRequest("classify", "mail", "Classify",
+                Kind: JobKind.ClassifyMessages, ConnectionAlias: aliceMail)));
+            AssertCompleted(await RunAsync(jobs, alice, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
+                Kind: JobKind.BuildCleanupPreview, ConnectionAlias: aliceMail)));
+            var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(alice, aliceMail, default));
+            Assert.Equal(2, plan.Included);
+
+            var apply = await RunAsync(jobs, alice, Apply(aliceMail, plan, plan.Digest));
+
+            Assert.Contains("Reconnect the account and enable cleanup again", apply.Message, StringComparison.Ordinal);
+            Assert.Empty(writer.Moves);
+            var finished = Assert.IsType<CleanupPlanView>(await plans.GetAsync(alice, plan.Id, default));
+            Assert.All(finished.Groups.Where(g => !g.Excluded), g => Assert.Equal((0, 0), (g.Moved, g.Unknown)));
+            Assert.Equal(["n1", "n2"], await GroupAsync(test, alice, aliceMail, InboxGroup.SuggestedCleanup));
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+
     private static void AssertCompleted(WorkItemProgress job) =>
         Assert.True(job.Status == WorkItemStatus.Completed, $"{job.Title}: {job.Status}: {job.Message}");
 
@@ -161,7 +202,8 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         [.. (await test.Inbox.GetOverviewAsync(owner, new InboxQuery(Mailbox: alias), default)).Group(group).Messages
             .Select(message => message.MessageId).Order()];
 
-    private static ServiceProvider WorkerServices(InboxDatabaseTest test, IAgentFactory agents, IMailboxCleanupWriter writer)
+    private static ServiceProvider WorkerServices(InboxDatabaseTest test, IAgentFactory agents, RecordingCleanupWriter writer,
+        bool registerWriters = true)
     {
         var services = new ServiceCollection();
         NewsRefreshTests.AddQueueServices(services, test.Factory);
@@ -190,7 +232,18 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddTayOsCopilotJobs();
         services.AddSingleton<CleanupPlanStore>();
-        services.AddSingleton(writer);
+        // Cleanup moves go through each account's real move feature, bound by the real providers, to the recording writer.
+        services.AddOptions().AddSingleton<ConnectedAccountScopes>();
+        SyncInboxJobHandler.AddConnectedAccountScopes(services);
+        MailboxCleanupWriter.AddConnectedAccountScopes(services);
+        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Graph, (provider, _) =>
+            new GraphAccountProvider(provider.GetRequiredService<TimeProvider>()));
+        services.AddKeyedSingleton<IAccountProvider, GoogleAccountProvider>(ConnectedAccountProviders.Google);
+        foreach (var provider in registerWriters ? [ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google] : Array.Empty<string>())
+        {
+            services.AddKeyedSingleton(provider, writer.For(provider));
+        }
+        ConnectedAccountResolver.Register(services);
         services.AddScoped<BuildCleanupPreviewJobHandler>();
         services.AddScoped<ApplyCleanupPlanJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, BuildCleanupPreviewJobHandler>(
@@ -201,7 +254,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         return services.BuildServiceProvider(validateScopes: true);
     }
 
-    private sealed class RecordingCleanupWriter : IMailboxCleanupWriter
+    private sealed class RecordingCleanupWriter
     {
         private readonly Lock _gate = new();
         private readonly List<(string Provider, string AccessToken, string MessageId, string DestinationId)> _moves = [];
@@ -211,14 +264,19 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             get { lock (_gate) { return [.. _moves]; } }
         }
 
-        public Task<CleanupWriteResult> MoveAsync(HttpClient client, string provider, string accessToken, string messageId,
-            string destinationId, CancellationToken ct)
+        public IMailboxCleanupWriter For(string provider) => new Writer(this, provider);
+
+        private sealed class Writer(RecordingCleanupWriter recording, string provider) : IMailboxCleanupWriter
         {
-            lock (_gate)
+            public Task<CleanupWriteResult> MoveAsync(HttpClient client, string accessToken, string messageId, string destinationId,
+                CancellationToken ct)
             {
-                _moves.Add((provider, accessToken, messageId, destinationId));
+                lock (recording._gate)
+                {
+                    recording._moves.Add((provider, accessToken, messageId, destinationId));
+                }
+                return Task.FromResult(CleanupWriteResult.Moved);
             }
-            return Task.FromResult(CleanupWriteResult.Moved);
         }
     }
 }

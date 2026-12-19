@@ -154,7 +154,7 @@ public sealed class CalendarChangeJobHandlerTests
         public SyntheticOutlook Outlook { get; } = new();
         public ICalendarWriteFeature SourceCalendar { get; } = Substitute.For<ICalendarWriteFeature>();
         public IConnectedAccountBinder Binder { get; } = Substitute.For<IConnectedAccountBinder>();
-        private readonly Dictionary<string, MailboxGrant> _grants = [];
+        private readonly Dictionary<string, AccountGrant> _grants = [];
         public CalendarChangeJobHandler Handler { get; }
         public string[] LastReceipt { get; private set; } = [];
 
@@ -163,7 +163,7 @@ public sealed class CalendarChangeJobHandlerTests
             var accounts = Substitute.For<IConnectedAccountStore>();
             foreach (var connection in new[] { Source, Destination })
             {
-                var grant = new MailboxGrant(connection.Alias, "graph", $"test-{connection.Alias}", connection.Revision,
+                var grant = new AccountGrant(connection.Alias, "graph", $"test-{connection.Alias}", connection.Revision,
                     new("test-access", "test-refresh", Clock.GetUtcNow().AddHours(1), "test-client"), [],
                     Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar);
                 _grants[connection.Alias] = grant;

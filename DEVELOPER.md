@@ -279,6 +279,15 @@ registered `Calendars.ReadWrite` as part of it; the Calendar
 pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
+Mail code uses four features from the same file. Both providers bind `IInboxChangesFeature` (Graph
+delta or Gmail history from a cursor, read by `SyncInboxJobHandler`) and `IConversationFeature`
+(whole conversations for Inbox triage) when the grant includes mail. `IMailMoveFeature` moves one
+confirmed message for cleanup. It's bound only when the owner enabled cleanup, a component
+registered the cleanup scopes and the provider's `IMailboxCleanupWriter` is registered under its
+provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`
+callback, so the plan, lease and grant are rechecked before every send. Only Outlook binds
+`IMessageLinkFeature`, which the Mail pane uses to link to the original message.
+
 To add a provider:
 
 1. Add an `IAccountProvider` (usually deriving from `OAuthAccountProvider`) with its

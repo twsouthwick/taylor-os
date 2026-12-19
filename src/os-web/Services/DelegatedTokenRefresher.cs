@@ -31,7 +31,7 @@ internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
         };
         request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
         using var response = await client.SendAsync(request, ct);
-        OAuthEmailProvider.ThrowIfUnavailable(response);
+        ProviderResponses.ThrowIfUnavailable(response);
         if (!response.IsSuccessStatusCode)
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
@@ -39,7 +39,7 @@ internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
 
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
         var root = json.RootElement;
-        var access = OAuthEmailProvider.ReadString(root, "access_token");
+        var access = ProviderResponses.ReadString(root, "access_token");
         if (string.IsNullOrWhiteSpace(access) || access.Any(c => c is <= ' ' or > '~'))
         {
             throw InvalidTokenResponse("$.access_token");
@@ -53,12 +53,12 @@ internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
         {
             throw InvalidTokenResponse("$.expires_in");
         }
-        if (!string.Equals(OAuthEmailProvider.ReadString(root, "token_type"), "Bearer", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(ProviderResponses.ReadString(root, "token_type"), "Bearer", StringComparison.OrdinalIgnoreCase))
         {
             throw InvalidTokenResponse("$.token_type");
         }
 
-        var refresh = OAuthEmailProvider.ReadString(root, "refresh_token");
+        var refresh = ProviderResponses.ReadString(root, "refresh_token");
         return tokens with
         {
             AccessToken = access,

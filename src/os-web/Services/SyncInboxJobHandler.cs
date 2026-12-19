@@ -11,14 +11,10 @@ namespace TayOs.Services;
 /// </summary>
 internal sealed class SyncInboxJobHandler(
     IConnectedAccountStore accounts,
-    ConnectedAccountSettings settings,
+    IConnectedAccountBinder binder,
     IInboxStore inbox,
     IAgentOrchestratorService orchestrator,
     IEnumerable<JobHandlerRegistration> jobHandlers,
-    IServiceProvider services,
-    IHttpClientFactory http,
-    IDelegatedTokenRefresher tokenRefresher,
-    TimeProvider time,
     ILogger<SyncInboxJobHandler> logger,
     InboxTriageStore? triage = null) : IJobHandler<DashboardJobPayload>
 {
@@ -44,26 +40,22 @@ internal sealed class SyncInboxJobHandler(
             var grant = await accounts.GetGrantAsync(ownerId, alias, ct)
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             fence = fence with { GrantRevision = grant.Revision };
-            if ((grant.Capabilities & ConnectedAccountCapabilities.Mail) == 0)
-                throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
-            var provider = services.GetKeyedService<IEmailProvider>(grant.Provider)
+            // An unknown provider, or a grant without mail, has no Inbox to read until the owner reconnects.
+            var changes = binder.Bind(ownerId, grant)?.Get<IInboxChangesFeature>()
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
-            var client = http.CreateClient(HttpClientName);
-            var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
-            var mailbox = new EmailMailbox(ownerId, grant.ProviderAccountId);
 
             var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(ownerId, alias, grant.Revision, ct);
             var cursor = snapshot ? null : await inbox.GetCursorAsync(ownerId, alias, ct);
             InboxSyncBatch batch;
             try
             {
-                batch = await ReadAsync(provider, client, tokens, mailbox, grant.Provider, cursor, false, consent is not null, ct);
+                batch = await ReadAsync(changes, cursor, false, consent is not null, ct);
             }
             catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.CursorExpired && cursor is not null)
             {
                 // The provider no longer accepts the cursor. Take a fresh snapshot; it replaces the old one only if it completes.
                 logger.LogInformation("Inbox cursor for job {JobId} expired; taking a new snapshot.", execution.Id);
-                batch = await ReadAsync(provider, client, tokens, mailbox, grant.Provider, null, true, consent is not null, ct);
+                batch = await ReadAsync(changes, null, true, consent is not null, ct);
             }
 
             InboxApplyResult applied;
@@ -145,26 +137,16 @@ internal sealed class SyncInboxJobHandler(
         }
     }
 
-    private static async Task<InboxSyncBatch> ReadAsync(IEmailProvider provider, HttpClient client, DelegatedAccessTokens tokens,
-        EmailMailbox mailbox, string providerName, string? cursor, bool reset, bool entireInbox, CancellationToken ct)
+    private static async Task<InboxSyncBatch> ReadAsync(IInboxChangesFeature inboxChanges, string? cursor, bool reset, bool entireInbox,
+        CancellationToken ct)
     {
         Dictionary<string, InboxMessage> upserts = new(StringComparer.Ordinal);
         HashSet<string> removed = new(StringComparer.Ordinal);
         var full = false;
         for (var page = 0; page < MaxPages; page++)
         {
-            InboxChanges changes;
-            var token = await tokens.GetAsync(ct);
-            try
-            {
-                changes = await provider.ReadInboxChangesAsync(client, new InboxReadRequest(mailbox, providerName, token, cursor, entireInbox), ct);
-            }
-            catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && tokens.CanRetryRejected)
-            {
-                // The access token may have expired during a long read. Refresh once and retry this page.
-                token = await tokens.RefreshAsync(ct);
-                changes = await provider.ReadInboxChangesAsync(client, new InboxReadRequest(mailbox, providerName, token, cursor, entireInbox), ct);
-            }
+            // The access token may expire during a long read; the feature refreshes it once and retries the page.
+            var changes = await inboxChanges.ReadChangesAsync(cursor, entireInbox, ct);
 
             full |= changes.IsFullSnapshot;
             foreach (var message in changes.Upserts)

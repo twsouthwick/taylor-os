@@ -89,14 +89,14 @@ internal sealed class FakeAgentFactory(AIAgent agent, Func<CancellationToken, Ta
 }
 
 /// <summary>
-/// Serves owner-keyed synthetic mail to Copilot jobs from <see cref="FakeEmailProvider"/>, the same fake the
+/// Serves owner-keyed synthetic mail to Copilot jobs from <see cref="FakeMailProvider"/>, the same fake the
 /// connected-account tests use. Each owner gets its own fake mailbox; reads are recorded to prove owner scoping.
 /// </summary>
 internal sealed class FakeMailContentSource : IMailContentSource
 {
-    private readonly Dictionary<Guid, EmailMailbox> _mailboxes = [];
+    private readonly Dictionary<Guid, ProviderAccountKey> _mailboxes = [];
 
-    public FakeEmailProvider Provider { get; } = new();
+    public FakeMailProvider Provider { get; } = new();
 
     public List<(Guid OwnerId, string? Alias, int Max)> Reads { get; } = [];
 
