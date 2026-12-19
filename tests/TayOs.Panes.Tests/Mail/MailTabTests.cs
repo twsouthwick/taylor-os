@@ -458,6 +458,7 @@ public sealed class MailTabTests
         Assert.Contains("Archive (remove Inbox label): 3", confirm);
         Assert.Contains("Move to Trash: 2", confirm);
         Assert.Contains("Nothing is sent or permanently deleted", confirm);
+        Assert.Contains("Unsubscribe isn't available yet", confirm);
 
         await tab.InvokeAsync(() => tab.Find("button.confirm-cleanup").Click());
 
