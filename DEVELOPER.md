@@ -148,8 +148,8 @@ discovery. The worker remains optional for web startup.
 The Aspire dashboard receives inbound HTTP traces and HTTP-duration and .NET runtime metrics when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Request telemetry includes only the method, static route
 template and response status, not actual URLs, route values, headers, exceptions or bodies.
-The exporter does not collect outbound HTTP or database traces or application logs. Logs still go to
-the normal process output. See [Monitoring](deploy/OPERATIONS.md#monitoring) for self-hosting.
+The exporter does not collect outbound HTTP, database, or Redis traces, or application logs. Logs
+still go to the normal process output. See [Monitoring](deploy/OPERATIONS.md#monitoring) for self-hosting.
 
 Standard HTTP resilience is opt-in, not a factory default. Only the dedicated Graph and Google
 calendar read clients use it: one retry for transient GET/HEAD failures, leaving HTTP 429 to

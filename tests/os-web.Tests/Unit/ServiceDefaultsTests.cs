@@ -5,9 +5,11 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using NSubstitute;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Trace;
+using StackExchange.Redis;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Services.News;
@@ -61,21 +63,16 @@ public sealed class ServiceDefaultsTests
     public async Task ServerSpansKeepRouteTemplatesButNotRequestDetails()
     {
         var builder = CreateBuilder();
-        builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://127.0.0.1:4318";
+        var trace = ActivityTraceId.CreateRandom();
         var span = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
-        builder.AddServiceDefaults();
-        builder.Services.Configure<OtlpExporterOptions>(options =>
-        {
-            options.Protocol = OtlpExportProtocol.HttpProtobuf;
-            options.HttpClientFactory = () => new HttpClient(new StubTransport(_ => new(HttpStatusCode.OK)));
-        });
-        builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddProcessor(new CaptureSpan(span)));
+        ConfigureSyntheticTelemetry(builder, trace, span);
         await using var app = builder.Build();
         app.MapGet("/sample/{id}", () => "Synthetic response");
         await app.StartAsync();
         using var client = app.GetTestClient();
         client.BaseAddress = new Uri("http://private.example.test");
         client.DefaultRequestHeaders.Add("User-Agent", "synthetic-private-agent");
+        client.DefaultRequestHeaders.Add("traceparent", $"00-{trace}-{ActivitySpanId.CreateRandom()}-01");
         using var response = await client.GetAsync("/sample/synthetic-private-id?code=synthetic-secret");
         var activity = await span.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -85,6 +82,30 @@ public sealed class ServiceDefaultsTests
             activity.TagObjects.Select(tag => tag.Key).Order());
         Assert.Empty(activity.Events);
         Assert.Null(activity.StatusDescription);
+    }
+
+    [Fact]
+    public async Task OptionalRedisDoesNotAffectReadinessOrExportItsSpans()
+    {
+        var builder = CreateBuilder();
+        var trace = ActivityTraceId.CreateRandom();
+        var redisSpan = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ConfigureSyntheticTelemetry(builder, trace, redisSpan);
+        builder.Configuration["ConnectionStrings:cache"] = "127.0.0.1:1";
+        Assert.True(builder.AddTayOsSharedCache());
+        builder.Services.AddSingleton(Substitute.For<IConnectionMultiplexer>());
+
+        await using var app = builder.Build();
+        app.MapDefaultEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        using var response = await client.GetAsync("/health");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var redis = new ActivitySource("OpenTelemetry.Instrumentation.StackExchangeRedis");
+        var parent = new ActivityContext(trace, ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
+        using (redis.StartActivity("synthetic Redis operation", ActivityKind.Client, parent)) { }
+        Assert.False(redisSpan.Task.IsCompleted);
     }
 
     [Fact]
@@ -122,9 +143,28 @@ public sealed class ServiceDefaultsTests
         return builder;
     }
 
-    private sealed class CaptureSpan(TaskCompletionSource<Activity> span) : BaseProcessor<Activity>
+    private static void ConfigureSyntheticTelemetry(WebApplicationBuilder builder, ActivityTraceId trace,
+        TaskCompletionSource<Activity> span)
     {
-        public override void OnEnd(Activity activity) => span.TrySetResult(activity);
+        builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://127.0.0.1:4318";
+        builder.AddServiceDefaults();
+        builder.Services.Configure<OtlpExporterOptions>(options =>
+        {
+            options.Protocol = OtlpExportProtocol.HttpProtobuf;
+            options.HttpClientFactory = () => new HttpClient(new StubTransport(_ => new(HttpStatusCode.OK)));
+        });
+        builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddProcessor(new CaptureSpan(trace, span)));
+    }
+
+    private sealed class CaptureSpan(ActivityTraceId trace, TaskCompletionSource<Activity> span) : BaseProcessor<Activity>
+    {
+        public override void OnEnd(Activity activity)
+        {
+            if (activity.TraceId == trace)
+            {
+                span.TrySetResult(activity);
+            }
+        }
     }
 
     private sealed class StubTransport(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler

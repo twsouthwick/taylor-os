@@ -359,7 +359,11 @@ internal static class SharedCacheRegistration
         if (redis)
         {
             var instanceName = SharedCacheKeys.InstanceName(builder.Environment.EnvironmentName);
-            builder.AddRedisDistributedCache(ConnectionName);
+            builder.AddRedisDistributedCache(ConnectionName, settings =>
+            {
+                settings.DisableHealthChecks = true; // The cache fails open and is not a readiness dependency.
+                settings.DisableTracing = true;
+            });
             builder.Services.Configure<RedisCacheOptions>(options => options.InstanceName = instanceName);
             builder.Services.DecorateDistributedCacheFailOpen();
         }

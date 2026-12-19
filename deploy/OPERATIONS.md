@@ -174,9 +174,10 @@ image tag; older images can't read a newer schema.
 Taylor OS writes structured application logs to standard output (`docker compose logs taylor-os`).
 The Compose stack still uses PostgreSQL's `pg_isready` before starting the web container. It does not
 require an app-level probe, Aspire dashboard, or collector. For an external monitor, `GET /alive`
-checks the web process and `GET /health` checks its PostgreSQL connection. They return plain
-`Healthy` (200) or `Unhealthy` (503), with no dependency details or credentials. Probes can use the
-same HTTPS hostname as the dashboard, or the container's internal port with an allowed `Host` header.
+checks the web process and `GET /health` checks its PostgreSQL connection. The optional Redis cache
+does not affect readiness. The endpoints return plain `Healthy` (200) or `Unhealthy` (503), with no
+dependency details or credentials. Probes can use the same HTTPS hostname as the dashboard, or the
+container's internal port with an allowed `Host` header.
 
 To opt in to OpenTelemetry, pass `OTEL_EXPORTER_OTLP_ENDPOINT` and any required OTLP protocol or
 authentication settings to the `taylor-os` container environment (for example, via a Compose override).
