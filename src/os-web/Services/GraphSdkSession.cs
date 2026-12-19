@@ -36,6 +36,35 @@ internal sealed class GraphSdkSession
 
     public GraphServiceClient Client { get; }
 
+    /// <summary>
+    /// Sends one request built with the SDK's request builders (or, for a validated continuation link, its URI) and
+    /// returns the raw response for the adapter's own status and body handling. The caller disposes the response.
+    /// A continuous-access claims challenge is returned as its 401 instead of being re-sent with the same grant.
+    /// </summary>
+    public async Task<HttpResponseMessage> SendRawAsync(RequestInformation request, CancellationToken ct)
+    {
+        var handler = new NativeResponseHandler();
+        request.AddRequestOptions([new ResponseHandlerOption { ResponseHandler = handler }]);
+        try
+        {
+            await Client.RequestAdapter.SendNoContentAsync(request, cancellationToken: ct);
+        }
+        catch (ClaimsChallengeException)
+        {
+            return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        }
+        return handler.Value as HttpResponseMessage
+            ?? throw new HttpRequestException("Microsoft Graph did not return a response.");
+    }
+
+    /// <summary>A GET for a continuation link the caller has already validated with <see cref="IsGraphEndpoint"/>.</summary>
+    public static RequestInformation Get(Uri uri)
+    {
+        var request = new RequestInformation { HttpMethod = Method.GET, URI = uri };
+        request.Headers.TryAdd("Accept", "application/json");
+        return request;
+    }
+
     /// <summary>Whether <paramref name="uri"/> is a Graph endpoint the delegated grant may be sent to.</summary>
     public static bool IsGraphEndpoint(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps
         && uri.IdnHost == Host && uri.IsDefaultPort && uri.UserInfo.Length == 0;
@@ -53,6 +82,10 @@ internal sealed class GraphSdkSession
         try
         {
             result = await request(Client);
+        }
+        catch (ClaimsChallengeException)
+        {
+            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
         catch (ApiException ex)
         {
@@ -79,9 +112,19 @@ internal sealed class GraphSdkSession
         public AllowedHostsValidator AllowedHostsValidator { get; } = new([Host]);
 
         public Task<string> GetAuthorizationTokenAsync(Uri uri, Dictionary<string, object>? additionalAuthenticationContext = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(IsGraphEndpoint(uri) && AllowedHostsValidator.IsUrlHostValid(uri) ? accessToken : string.Empty);
+            CancellationToken cancellationToken = default)
+        {
+            // The SDK resends a request once with the challenge's claims. A stored grant can't satisfy them, and a
+            // resend could repeat a write, so the challenge ends the request instead.
+            if (additionalAuthenticationContext?.ContainsKey("claims") == true)
+            {
+                throw new ClaimsChallengeException();
+            }
+            return Task.FromResult(IsGraphEndpoint(uri) && AllowedHostsValidator.IsUrlHostValid(uri) ? accessToken : string.Empty);
+        }
     }
+
+    private sealed class ClaimsChallengeException() : Exception("Microsoft Graph issued a claims challenge.");
 
     // Reads every response body (success or error) once. Unreadable JSON or a non-JSON body parses as an empty object so
     // error statuses still map by status code; a successful request then fails on the missing root.
