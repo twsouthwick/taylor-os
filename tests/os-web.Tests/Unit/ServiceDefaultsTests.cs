@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,6 +9,7 @@ using OpenTelemetry;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Trace;
 using TayOs.ServiceDefaults;
+using TayOs.Services;
 using TayOs.Services.News;
 using Xunit;
 
@@ -34,6 +36,25 @@ public sealed class ServiceDefaultsTests
         Assert.Equal("Healthy", await live.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
         Assert.Equal("Unhealthy", await ready.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task DatabaseReadinessBoundsAStalledHandshakeWithoutReturningConnectionDetails()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var builder = CreateBuilder();
+        builder.Configuration["ConnectionStrings:taylordb"] =
+            $"Host=127.0.0.1;Port={((IPEndPoint)listener.LocalEndpoint).Port};Username=probe;SSL Mode=Disable;Timeout=30";
+        var check = new TaylorOsDatabaseHealthCheck(builder.Configuration);
+        using var testDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var readiness = check.CheckHealthAsync(new HealthCheckContext(), default);
+        using var connection = await listener.AcceptTcpClientAsync(testDeadline.Token);
+        var result = await readiness.WaitAsync(testDeadline.Token);
+
+        Assert.Equal(HealthStatus.Unhealthy, result.Status);
+        Assert.Null(result.Description);
+        Assert.Null(result.Exception);
     }
 
     [Fact]
