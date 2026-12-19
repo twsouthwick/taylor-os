@@ -718,7 +718,8 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         public CleanupPlanStore Store => new(Data.Scoped, Clock);
 
         private PostgresJobQueue Queue => new(Data.Factory, Data.Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }),
-            new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()), Clock);
+            new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()),
+            new OwnerChanges(Clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance), Clock);
 
         public static async Task<CleanupTest> CreateAsync(PostgresFixture postgres) => new(await InboxDataTest.CreateAsync(postgres));
 

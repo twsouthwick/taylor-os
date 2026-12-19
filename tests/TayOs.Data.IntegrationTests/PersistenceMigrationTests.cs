@@ -470,7 +470,8 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             Assert.Equal((alias, "personal"), (restoredSelection.Load(signedInAgain).SelectedAlias, restoredSelection.Load(signedInAgain).Provider));
             Assert.Equal("workiq", restoredSelection.Load(bob).SelectedAlias);
 
-            var inbox = new InboxStore(restartedContexts, TimeProvider.System, cache);
+            var changes = new OwnerChanges(TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+            var inbox = new InboxStore(restartedContexts, TimeProvider.System, cache, changes);
             Assert.Equal(cursor, await inbox.GetCursorAsync(signedInAgain, alias, default));
             var bodies = (await inbox.ReadMessagesAsync(signedInAgain, alias, 500, default)).ToDictionary(m => m.Id.Split(':', 3)[2], m => m.Body);
             Assert.Equal(preview, bodies[messageId]);
@@ -482,7 +483,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             Assert.Equal((MailCategory.Reply, MailSuggestion.Keep, rationale), (saved.Attention, saved.Suggestion, saved.Rationale));
             Assert.Empty((await inbox.GetOverviewAsync(bob, default)).Messages);
             Assert.Null(await inbox.GetCursorAsync(bob, alias, default));
-            var queue = new PostgresJobQueue(restartedFactory, restartedContexts, Options.Create(new JobRunnerOptions()), new JobSignals(), cache);
+            var queue = new PostgresJobQueue(restartedFactory, restartedContexts, Options.Create(new JobRunnerOptions()), new JobSignals(), cache, changes);
             var job = Assert.IsType<JobSnapshot>(await queue.GetAsync(signedInAgain, jobId, default));
             Assert.Equal(summary, Assert.Single(queue.ReadResult(job)!.Summaries).Value);
             Assert.Null(await queue.GetAsync(bob, jobId, default));

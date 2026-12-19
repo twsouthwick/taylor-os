@@ -96,7 +96,8 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
         var sessions = new NewsPublisherSessionStore(contexts, new EphemeralDataProtectionProvider(), time);
         var subscriptions = new NewsSubscriptionStore(contexts, time);
-        var refresh = new NewsRefreshStore(contexts, time);
+        var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        var refresh = new NewsRefreshStore(contexts, time, changes);
         Assert.Equal(1, await subscriptions.InsertAsync(alice,
             [(new("https://feeds.example.test/fixture.xml", new("Fixture", null)), null)], default));
         var subscription = Assert.Single(await subscriptions.ListAsync(alice)).Id;
@@ -117,7 +118,7 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         Assert.True(await sessions.SaveAsync(alice, publisher, origin, cookies, default));
         var second = Assert.IsType<NewsPublisherFetchSession>(await sessions.ReadForFetchAsync(alice, publisher, origin, default)).Revision;
         var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
-            new ProtectedCache(new EphemeralDataProtectionProvider()));
+            new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
         await queue.EnqueueAsync(alice, new TabWorkRequest("refresh", "news", "Refresh", Kind: JobKind.RefreshNews), replaySafe: true, default);
         var claimed = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
         var lease = new JobLease(alice, claimed.Id, claimed.LeaseToken);

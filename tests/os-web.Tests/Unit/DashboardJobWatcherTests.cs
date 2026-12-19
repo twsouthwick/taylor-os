@@ -31,7 +31,7 @@ public sealed class DashboardJobWatcherTests
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())),
             Task.FromResult(recovered),
             Task.FromException<IReadOnlyList<WorkItemProgress>>(unexpected));
-        await using var watcher = new DashboardJobWatcher(orchestrator, new(), new FakeTimeProvider(), NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, CreateChanges(), NullLogger.Instance);
         watcher.SetOwner(owner);
         await watcher.RefreshAsync();
 
@@ -65,7 +65,7 @@ public sealed class DashboardJobWatcherTests
         var snapshot = Snapshot("initial");
         orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(initial.Task,
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())));
-        await using var watcher = new DashboardJobWatcher(orchestrator, new(), new FakeTimeProvider(), NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, CreateChanges(), NullLogger.Instance);
         watcher.SetOwner(owner);
         var load = watcher.LoadInitialAsync();
         watcher.StartWatching(() =>
@@ -88,7 +88,7 @@ public sealed class DashboardJobWatcherTests
         var previous = Guid.NewGuid();
         var current = Guid.NewGuid();
         var late = new TaskCompletionSource<IReadOnlyList<WorkItemProgress>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var signals = new JobSignals();
+        var changes = CreateChanges();
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         var previousSnapshot = Snapshot("previous");
         var currentSnapshot = Snapshot("current");
@@ -101,7 +101,7 @@ public sealed class DashboardJobWatcherTests
                 return late.Task;
             });
         orchestrator.GetAllAsync(current, Arg.Any<CancellationToken>()).Returns(currentSnapshot);
-        await using var watcher = new DashboardJobWatcher(orchestrator, signals, new FakeTimeProvider(), NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, changes, NullLogger.Instance);
         watcher.SetOwner(previous);
         var oldUpdates = 0;
         watcher.StartWatching(() =>
@@ -130,8 +130,8 @@ public sealed class DashboardJobWatcherTests
         await oldRefresh;
         Assert.Same(currentSnapshot, watcher.WorkItems);
 
-        signals.Publish(previous);
-        signals.Publish(current);
+        changes.Publish(previous, ChangeTopic.Jobs);
+        changes.Publish(current, ChangeTopic.Inbox("personal"));
         await signal.Task.WaitAsync(Watchdog);
         await watcher.DisposeAsync().AsTask().WaitAsync(Watchdog);
         Assert.Equal(1, oldUpdates);
@@ -151,7 +151,7 @@ public sealed class DashboardJobWatcherTests
             token = call.Arg<CancellationToken>();
             return pending.Task.WaitAsync(token);
         });
-        var watcher = new DashboardJobWatcher(orchestrator, new(), new FakeTimeProvider(), NullLogger.Instance);
+        var watcher = new DashboardJobWatcher(orchestrator, CreateChanges(), NullLogger.Instance);
         watcher.SetOwner(owner);
         watcher.StartWatching(() => throw new InvalidOperationException("A canceled watch must not publish."), UnexpectedError);
 
@@ -160,6 +160,8 @@ public sealed class DashboardJobWatcherTests
         await watcher.RefreshAsync();
         await orchestrator.Received(1).GetAllAsync(owner, Arg.Any<CancellationToken>());
     }
+
+    private static OwnerChanges CreateChanges() => new(new FakeTimeProvider(), NullLogger<OwnerChanges>.Instance);
 
     private static Task UnexpectedError(Exception error) => Task.FromException(error);
 
