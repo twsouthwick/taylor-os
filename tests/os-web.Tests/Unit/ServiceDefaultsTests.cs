@@ -1,0 +1,114 @@
+using System.Diagnostics;
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using OpenTelemetry;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Trace;
+using TayOs.ServiceDefaults;
+using TayOs.Services.News;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class ServiceDefaultsTests
+{
+    [Fact]
+    public async Task ReadinessReturnsOnlyAggregateStatusWhileLivenessIgnoresDependencies()
+    {
+        var builder = CreateBuilder();
+        builder.AddServiceDefaults();
+        builder.Services.AddHealthChecks().AddCheck("dependency", () => HealthCheckResult.Unhealthy("synthetic private detail"));
+        await using var app = builder.Build();
+        app.UseStatusCodePagesWithReExecute("/not-found");
+        app.MapDefaultEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        using var live = await client.GetAsync("/alive");
+        using var ready = await client.GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal("Healthy", await live.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
+        Assert.Equal("Unhealthy", await ready.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ServerSpansKeepRouteTemplatesButNotRequestDetails()
+    {
+        var builder = CreateBuilder();
+        builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://127.0.0.1:4318";
+        var span = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        builder.AddServiceDefaults();
+        builder.Services.Configure<OtlpExporterOptions>(options =>
+        {
+            options.Protocol = OtlpExportProtocol.HttpProtobuf;
+            options.HttpClientFactory = () => new HttpClient(new StubTransport(_ => new(HttpStatusCode.OK)));
+        });
+        builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddProcessor(new CaptureSpan(span)));
+        await using var app = builder.Build();
+        app.MapGet("/sample/{id}", () => "Synthetic response");
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.BaseAddress = new Uri("http://private.example.test");
+        client.DefaultRequestHeaders.Add("User-Agent", "synthetic-private-agent");
+        using var response = await client.GetAsync("/sample/synthetic-private-id?code=synthetic-secret");
+        var activity = await span.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("GET /sample/{id}", activity.DisplayName);
+        Assert.Equal(["http.request.method", "http.response.status_code", "http.route"],
+            activity.TagObjects.Select(tag => tag.Key).Order());
+        Assert.Empty(activity.Events);
+        Assert.Null(activity.StatusDescription);
+    }
+
+    [Fact]
+    public async Task NewsBrowserResolvesTheAspireReferenceWithoutReplayingTheWrite()
+    {
+        var builder = CreateBuilder();
+        builder.Configuration["NewsBrowser:Url"] = "http://news-browser";
+        builder.Configuration["NewsBrowser:Key"] = "synthetic";
+        builder.Configuration["services:news-browser:http:0"] = "http://127.0.0.1:12456";
+        builder.AddServiceDefaults();
+        NewsPublisherCatalog.AddNewsPublishers(builder.Services);
+        NewsBrowserClient.AddNewsBrowser(builder.Services);
+        var requests = 0;
+        builder.Services.AddHttpClient(NewsBrowserClient.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new StubTransport(request =>
+            {
+                requests++;
+                Assert.Equal(HttpMethod.Post, request.Method);
+                Assert.Equal("http://127.0.0.1:12456/sign-in", request.RequestUri!.AbsoluteUri);
+                return new(HttpStatusCode.ServiceUnavailable);
+            }));
+        await using var app = builder.Build();
+        var worker = app.Services.GetRequiredService<INewsBrowserWorker>();
+
+        await Assert.ThrowsAsync<FeedInputException>(() => worker.StartAsync(
+            new("https://publisher.example.test/sign-in", ["https://publisher.example.test"], "publisher.example.test"), default));
+        Assert.Equal(1, requests);
+    }
+
+    private static WebApplicationBuilder CreateBuilder()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = null;
+        return builder;
+    }
+
+    private sealed class CaptureSpan(TaskCompletionSource<Activity> span) : BaseProcessor<Activity>
+    {
+        public override void OnEnd(Activity activity) => span.TrySetResult(activity);
+    }
+
+    private sealed class StubTransport(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(response(request));
+    }
+}

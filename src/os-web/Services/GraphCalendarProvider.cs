@@ -24,7 +24,8 @@ internal sealed class OutlookCalendarPayloadException(string stage, string jsonP
     public string JsonPath { get; } = jsonPath;
 }
 
-internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountSettings settings,
+internal sealed class GraphCalendarProvider(HttpClient client,
+    [FromKeyedServices(SyncCalendarJobHandler.GrantRefreshClientName)] HttpClient refreshClient, ConnectedAccountSettings settings,
     IDelegatedTokenRefresher tokenRefresher, TimeProvider clock)
     : IOutlookCalendarProvider
 {
@@ -41,7 +42,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
             throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
 
-        return tokenRefresher.RefreshAsync(client, registration, grant, clock.GetUtcNow(), ct);
+        return tokenRefresher.RefreshAsync(refreshClient, registration, grant, clock.GetUtcNow(), ct);
     }
 
     public async Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,

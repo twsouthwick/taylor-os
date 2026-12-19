@@ -1,4 +1,6 @@
+using System.Net;
 using System.Text.Json;
+using Polly;
 using TayOs.Models;
 
 namespace TayOs.Services;
@@ -8,6 +10,8 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     ILogger<SyncCalendarJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
+    internal const string GrantRefreshClientName = "TaylorOS.CalendarGrantRefresh";
+
     /// <summary>Calendar sync reads calendars. It is optional at connect: a grant without it still connects mail.</summary>
     public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
         .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
@@ -21,14 +25,38 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         services.AddSingleton<CalendarStore>();
         services.AddSingleton<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.AddSingleton<CalendarAgendaCache>();
-        services.AddHttpClient<IOutlookCalendarProvider, GraphCalendarProvider>(client => client.Timeout = TimeSpan.FromSeconds(30))
+        AddReadResilience(services.AddHttpClient<IOutlookCalendarProvider, GraphCalendarProvider>());
+        AddReadResilience(services.AddHttpClient<IGoogleCalendarProvider, GoogleCalendarProvider>());
+        services.AddHttpClient(GrantRefreshClientName, client => client.Timeout = TimeSpan.FromSeconds(30))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
-            .RemoveAllLoggers();
-        services.AddHttpClient<IGoogleCalendarProvider, GoogleCalendarProvider>(client => client.Timeout = TimeSpan.FromSeconds(30))
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
-            .RemoveAllLoggers();
+            .RemoveAllLoggers()
+            .AddAsKeyed();
         services.AddScoped<SyncCalendarJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncCalendarJobHandler>(JobKind.SyncCalendar, replaySafe: true));
+    }
+
+    private static void AddReadResilience(IHttpClientBuilder client)
+    {
+        // Token exchanges use a different transport. Let the job handle provider throttling, as before.
+        client.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers()
+            .AddStandardResilienceHandler(options =>
+            {
+                var retryTransient = options.Retry.ShouldHandle;
+                options.Retry.ShouldHandle = args =>
+                    args.Context.GetRequestMessage()?.Method is { } method && (method == HttpMethod.Get || method == HttpMethod.Head)
+                        && args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests
+                        ? retryTransient(args)
+                        : ValueTask.FromResult(false);
+                options.Retry.MaxRetryAttempts = 1;
+
+                var breakOnTransient = options.CircuitBreaker.ShouldHandle;
+                options.CircuitBreaker.ShouldHandle = args => args.Outcome.Result?.StatusCode == HttpStatusCode.TooManyRequests
+                    ? ValueTask.FromResult(false)
+                    : breakOnTransient(args);
+            });
+        // The standard handler disables HttpClient's timeout, but its own budget stops at response headers.
+        client.ConfigureHttpClient(http => http.Timeout = TimeSpan.FromSeconds(30));
     }
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -131,7 +159,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             execution.Log.LogWarning("Microsoft returned unreadable data during {Stage} at {JsonPath}.", ex.Stage, ex.JsonPath);
             throw new JobFailedException("calendar_unreadable", "Outlook returned unreadable data. The cached agenda was kept.");
         }
-        catch (Exception ex) when (ex is EmailProviderException or HttpRequestException or JsonException
+        catch (Exception ex) when (ex is EmailProviderException or HttpRequestException or JsonException or ExecutionRejectedException
             || ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning("Calendar refresh failed ({FailureType}).", ex.GetType().Name);

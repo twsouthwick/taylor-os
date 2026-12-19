@@ -174,7 +174,7 @@ public sealed class GoogleCalendarProviderTests
     public async Task AGrantForAnotherClientRequiresReconnectBeforeAnyRequest()
     {
         using var client = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
-        var provider = new GoogleCalendarProvider(client, Settings(), Substitute.For<IDelegatedTokenRefresher>(), new FakeTimeProvider(Start));
+        var provider = new GoogleCalendarProvider(client, client, Settings(), Substitute.For<IDelegatedTokenRefresher>(), new FakeTimeProvider(Start));
 
         var error = await Assert.ThrowsAsync<EmailProviderException>(() => provider.ReadCalendarsAsync(new(Guid.NewGuid(), "account"),
             new("synthetic-access", "synthetic-refresh", Start.AddDays(1), "other.apps.googleusercontent.com"), Start, Start.AddDays(7), default));
@@ -184,7 +184,7 @@ public sealed class GoogleCalendarProviderTests
 
     private static Task<OutlookCalendar[]> ReadAsync(HttpClient client)
     {
-        var provider = new GoogleCalendarProvider(client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
+        var provider = new GoogleCalendarProvider(client, client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
             new FakeTimeProvider(Start));
         return provider.ReadCalendarsAsync(new(Guid.NewGuid(), "synthetic-account"),
             new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), default);

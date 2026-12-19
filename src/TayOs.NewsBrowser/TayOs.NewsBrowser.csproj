@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.ServiceDefaults\TayOs.ServiceDefaults.csproj" />
     <InternalsVisibleTo Include="TayOs.NewsBrowser.Tests" />
   </ItemGroup>
 
@@ -22,10 +23,11 @@
   <Target Name="CheckNewsBrowserReferences" BeforeTargets="PrepareForBuild">
     <ItemGroup>
       <_AllowedBrowserProject Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))" />
+      <_AllowedBrowserProject Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.ServiceDefaults', 'TayOs.ServiceDefaults.csproj'))" />
       <_DisallowedBrowserProject Include="@(ProjectReference->'%(FullPath)')" Exclude="@(_AllowedBrowserProject)" />
     </ItemGroup>
     <Error Condition="'@(_DisallowedBrowserProject)' != ''"
-           Text="TayOs.NewsBrowser may only reference the TayOs.Core project: @(_DisallowedBrowserProject)" />
+           Text="TayOs.NewsBrowser may only reference TayOs.Core and TayOs.ServiceDefaults: @(_DisallowedBrowserProject)" />
   </Target>
 
 </Project>

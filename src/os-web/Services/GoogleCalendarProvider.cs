@@ -12,7 +12,8 @@ internal interface IGoogleCalendarProvider : ICalendarReader;
 /// Reads Google Calendar with the official Calendar v3 client and the read-only <c>calendar.readonly</c> grant, to the same
 /// contract as the Outlook reader: GET requests only, every calendar in the user's calendar list, expanded instances within the window, in UTC.
 /// </summary>
-internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccountSettings settings,
+internal sealed class GoogleCalendarProvider(HttpClient client,
+    [FromKeyedServices(SyncCalendarJobHandler.GrantRefreshClientName)] HttpClient refreshClient, ConnectedAccountSettings settings,
     IDelegatedTokenRefresher tokenRefresher, TimeProvider clock)
     : IGoogleCalendarProvider
 {
@@ -27,7 +28,7 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
             throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
 
-        return tokenRefresher.RefreshAsync(client, registration, grant, clock.GetUtcNow(), ct);
+        return tokenRefresher.RefreshAsync(refreshClient, registration, grant, clock.GetUtcNow(), ct);
     }
 
     public async Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,

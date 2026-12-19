@@ -226,7 +226,7 @@ public sealed class GraphCalendarProviderTests
             cancellation.Token.ThrowIfCancellationRequested();
             return "{}";
         }));
-        var provider = new GraphCalendarProvider(client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
+        var provider = new GraphCalendarProvider(client, client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
             new FakeTimeProvider(Start));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.ReadCalendarsAsync(
@@ -240,7 +240,8 @@ public sealed class GraphCalendarProviderTests
         using var client = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
         using var cancellation = new CancellationTokenSource();
         var refresher = Substitute.For<IDelegatedTokenRefresher>();
-        var provider = new GraphCalendarProvider(client, Settings(), refresher, new FakeTimeProvider(Start));
+        using var readClient = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
+        var provider = new GraphCalendarProvider(readClient, client, Settings(), refresher, new FakeTimeProvider(Start));
         var grant = new DelegatedTokens("synthetic-access", "synthetic-refresh", Start, ClientId);
         var error = new EmailProviderException(EmailProviderFailure.Transient);
         refresher.RefreshAsync(client, Arg.Is<ConnectedAccountRegistration>(registration => registration.ClientId == ClientId),
@@ -254,7 +255,7 @@ public sealed class GraphCalendarProviderTests
 
     private static Task<OutlookCalendar[]> ReadAsync(HttpClient client)
     {
-        var provider = new GraphCalendarProvider(client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
+        var provider = new GraphCalendarProvider(client, client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
             new FakeTimeProvider(Start));
         return provider.ReadCalendarsAsync(new(Guid.NewGuid(), "synthetic-account"),
             new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), default);
