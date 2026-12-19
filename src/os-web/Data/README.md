@@ -725,6 +725,14 @@ session types. Agents created outside a job aren't recorded.
   session reads as not found. It lists the 100 most recent sessions (active first), reads events in pages
   of 100 and polls an active session every 2 seconds until it ends. Event content is rendered only as
   encoded plain text, never as HTML or Markdown.
+- **JSONL download.** The pane's **Download JSONL** action links to `GET /copilot-sessions/{id}/export`
+  ([#265](https://github.com/twsouthwick/taylor-os/issues/265)), which requires the signed-in owner policy.
+  Another owner's or an unknown session is not found. The response is `application/x-ndjson` with
+  `Content-Disposition: attachment` and the file name `copilot-session-{id}-{start, yyyyMMddTHHmmssZ}.jsonl`,
+  so no content appears in it. The first line is the session metadata (`"type":"session"`), then one
+  `"type":"event"` line per event in sequence order with the same redacted payload the journal stored
+  (`null` when it can no longer be decrypted). Events are read and written 500 at a time, so a long
+  session isn't held in memory; an active session exports the events recorded so far.
 
 ### Workstreams job logs
 
