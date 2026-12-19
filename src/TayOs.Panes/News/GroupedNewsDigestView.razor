@@ -16,25 +16,25 @@
     {
         <p role="status">@job.StatusLabel: @job.Message</p>
     }
-    @if (_loading)
+    @if (_state.Loading)
     {
         <PaneState Kind="PaneStateKind.Loading" State="loading-digest">Loading digest…</PaneState>
     }
-    else if (_failed)
+    else if (_state.LoadFailed)
     {
-        <PaneState State="digest-unavailable" ActionText="Retry loading digest" OnAction="LoadAsync">
+        <PaneState State="digest-unavailable" ActionText="Retry loading digest" OnAction="_state.ReloadAsync">
             Couldn't load the saved News digest or your News preferences.
         </PaneState>
     }
-    else if (_digest is null)
+    else if (_state.Digest is null)
     {
         <PaneState State="no-digest">Refresh the digest to group recent stories from your saved feeds.</PaneState>
     }
-    @if (_preferenceError is not null)
+    @if (PreferenceErrorMessage is { } error)
     {
-        <p role="alert">@_preferenceError</p>
+        <p role="alert">@error</p>
     }
-    @if (_digest is { } digest && _ranking is { } ranking)
+    @if (_state.Digest is { } digest && _state.Ranking is { } ranking)
     {
         <p>Window ending @FormatUtc(digest.WindowEndUtc).</p>
         @if (digest.InputLimitReached)
@@ -87,12 +87,12 @@
                             {
                                 @if (!HasPreference(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Boost))
                                 {
-                                    <button type="button" disabled="@_saving"
+                                    <button type="button" disabled="@_state.Saving"
                                             @onclick="() => ChangeAsync(new(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Boost))">
                                         Boost @publisher
                                     </button>
                                 }
-                                <button type="button" disabled="@_saving"
+                                <button type="button" disabled="@_state.Saving"
                                         @onclick="() => ChangeAsync(new(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Mute))">
                                     Mute @publisher
                                 </button>
@@ -103,9 +103,9 @@
             </ol>
         }
     }
-    @if (_preferences is { } preferences)
+    @if (_state.Preferences is { } preferences)
     {
-        <NewsPreferencePanel @key="_formKey" Preferences="preferences" Busy="_saving" OnChange="ChangeAsync" OnReset="ResetAsync" />
+        <NewsPreferencePanel @key="(Owner, _formKey)" Preferences="preferences" Busy="_state.Saving" OnChange="ChangeAsync" OnReset="_state.ResetAsync" />
     }
 </section>
 
@@ -115,142 +115,28 @@
     [Parameter] public bool Busy { get; set; }
     [Parameter] public EventCallback OnRefresh { get; set; }
 
-    private readonly CancellationTokenSource _lifetime = new();
-    private NewsGroupedDigest? _digest;
-    private IReadOnlyList<NewsPreference>? _preferences;
-    private NewsRanking? _ranking;
-    private string? _preferenceError;
-    private bool _saving;
+    private GroupedNewsDigestState _state = default!;
     private int _formKey;
-    // Bumped by each save so a load that read preferences before the save can't replace the newer list.
-    private int _preferenceVersion;
-    private (Guid Owner, string? Completion)? _loaded;
-    private bool _loading;
-    private bool _failed;
 
-    protected override Task OnParametersSetAsync() =>
-        _loaded is null || _loaded.Value.Owner != Owner
-            || (LatestJob is { Status: WorkItemStatus.Completed } job && _loaded.Value.Completion != job.Id)
-        ? LoadAsync()
-        : Task.CompletedTask;
+    protected override void OnInitialized() => _state = new(Reader, PreferenceSettings, Failures, Logger);
 
-    private async Task LoadAsync()
+    protected override Task OnParametersSetAsync() => _state.UpdateAsync(Owner, LatestJob);
+
+    private Task ChangeAsync(NewsPreferenceChange change) => _state.ChangeAsync(change, () => _formKey++);
+
+    private string? PreferenceErrorMessage => _state.PreferenceError switch
     {
-        var key = (Owner, LatestJob is { Status: WorkItemStatus.Completed } job ? job.Id : null);
-        if (_loaded?.Owner != key.Owner)
-        {
-            _digest = null;
-            _preferences = null;
-            _ranking = null;
-        }
-        _loaded = key;
-        _loading = true;
-        _failed = false;
-        var ct = _lifetime.Token;
-        try
-        {
-            var digest = await Reader.ReadLatestAsync(key.Owner, ct);
-            var version = _preferenceVersion;
-            var preferences = await PreferenceSettings.ListAsync(key.Owner, ct);
-            if (_loaded == key && !ct.IsCancellationRequested)
-            {
-                _digest = digest;
-                if (version == _preferenceVersion || _preferences is null)
-                {
-                    _preferences = preferences;
-                }
-                Rerank();
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (Failures.IsSavedDataUnavailable(ex))
-        {
-            Logger.LogWarning(ex, "Unable to read the grouped News digest.");
-            if (_loaded == key)
-            {
-                _failed = true;
-            }
-        }
-        finally
-        {
-            if (_loaded == key)
-            {
-                _loading = false;
-            }
-        }
-    }
-
-    private async Task ChangeAsync(NewsPreferenceChange change)
-    {
-        if (NewsPreferences.Normalize(change.Kind, change.Value) is null)
-        {
-            _preferenceError = change.Kind == NewsPreferenceKind.Topic
-                ? $"Enter a topic of up to {NewsPreferences.MaxTopicLength} characters with at least one letter or digit."
-                : "Enter a publisher host such as example.com.";
-            return;
-        }
-
-        var added = change.Weight is not null;
-        await SaveAsync(async (owner, ct) =>
-        {
-            if (!await PreferenceSettings.SetAsync(owner, change.Kind, change.Value, change.Weight, ct))
-            {
-                _preferenceError = $"You can save up to {NewsPreferences.MaxPreferences} News preferences. Remove one first.";
-                return false;
-            }
-            return added;
-        });
-    }
-
-    private Task ResetAsync() => SaveAsync(async (owner, ct) =>
-    {
-        await PreferenceSettings.ResetAsync(owner, ct);
-        return false;
-    });
-
-    /// <summary>Saves a change, then reloads the preferences so What matters reflects what was stored.</summary>
-    private async Task SaveAsync(Func<Guid, CancellationToken, Task<bool>> save)
-    {
-        var owner = Owner;
-        var ct = _lifetime.Token;
-        _saving = true;
-        var version = ++_preferenceVersion;
-        _preferenceError = null;
-        try
-        {
-            if (await save(owner, ct))
-            {
-                _formKey++;
-            }
-            var preferences = await PreferenceSettings.ListAsync(owner, ct);
-            if (_loaded?.Owner == owner && version == _preferenceVersion && !ct.IsCancellationRequested)
-            {
-                _preferences = preferences;
-                Rerank();
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (Failures.IsSavedDataUnavailable(ex))
-        {
-            Logger.LogWarning(ex, "Unable to save News preferences.");
-            _preferenceError = "Couldn't save your News preferences. Try again.";
-        }
-        finally
-        {
-            _saving = false;
-        }
-    }
-
-    private void Rerank() => _ranking = _digest is { } digest && _preferences is { } preferences
-        ? NewsPreferences.Rank(digest, preferences.ToArray())
-        : null;
+        GroupedNewsDigestState.PreferenceFailure.InvalidTopic =>
+            $"Enter a topic of up to {NewsPreferences.MaxTopicLength} characters with at least one letter or digit.",
+        GroupedNewsDigestState.PreferenceFailure.InvalidSource => "Enter a publisher host such as example.com.",
+        GroupedNewsDigestState.PreferenceFailure.LimitReached =>
+            $"You can save up to {NewsPreferences.MaxPreferences} News preferences. Remove one first.",
+        GroupedNewsDigestState.PreferenceFailure.Unavailable => "Couldn't save your News preferences. Try again.",
+        _ => null,
+    };
 
     private bool HasPreference(NewsPreferenceKind kind, string value, NewsPreferenceWeight weight) =>
-        _preferences?.Any(preference => preference.Kind == kind && preference.Weight == weight
+        _state.Preferences?.Any(preference => preference.Kind == kind && preference.Weight == weight
             && (kind == NewsPreferenceKind.Source ? NewsPreferences.SourceMatches(preference.Value, value) : preference.Value == value)) == true;
 
     private static string RankReason(RankedNewsDevelopment ranked) => string.Join(" · ", ranked.Boosts.Select(NewsLabels.Preference)
@@ -259,9 +145,5 @@
 
     private static string FormatUtc(DateTimeOffset time) => $"{time.UtcDateTime:MMM d, HH:mm} UTC";
 
-    public void Dispose()
-    {
-        _lifetime.Cancel();
-        _lifetime.Dispose();
-    }
+    public void Dispose() => _state?.Dispose();
 }
