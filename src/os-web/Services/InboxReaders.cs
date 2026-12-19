@@ -13,10 +13,10 @@ internal static class InboxReaderHttp
     /// <summary>Maps a buffered provider response to its status and JSON body, shared by every Inbox reader.</summary>
     public static async Task<(HttpStatusCode Status, JsonDocument? Body)> ReadAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        OAuthEmailProvider.ThrowIfUnavailable(response);
+        ProviderResponses.ThrowIfUnavailable(response);
         if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.MovedPermanently or HttpStatusCode.TemporaryRedirect)
         {
-            throw new EmailProviderException(EmailProviderFailure.Transient);
+            throw new AccountProviderException(AccountProviderFailure.Transient);
         }
 
         await using var body = await response.Content.ReadAsStreamAsync(ct);
@@ -31,7 +31,7 @@ internal static class InboxReaderHttp
         if (response.IsSuccessStatusCode && json?.RootElement.ValueKind != JsonValueKind.Object)
         {
             json?.Dispose();
-            throw new EmailProviderException(EmailProviderFailure.Transient);
+            throw new AccountProviderException(AccountProviderFailure.Transient);
         }
         return (response.StatusCode, json);
     }
@@ -72,7 +72,7 @@ internal static class GraphInboxReader
             null => (null, true),
             { } c when c.StartsWith(FullPrefix, StringComparison.Ordinal) => (c[FullPrefix.Length..], true),
             { } c when c.StartsWith(DeltaPrefix, StringComparison.Ordinal) => (c[DeltaPrefix.Length..], false),
-            _ => throw new EmailProviderException(EmailProviderFailure.CursorExpired)
+            _ => throw new AccountProviderException(AccountProviderFailure.CursorExpired)
         };
         RequestInformation page;
         if (url is null)
@@ -86,7 +86,7 @@ internal static class GraphInboxReader
         }
         else
         {
-            throw new EmailProviderException(EmailProviderFailure.CursorExpired);
+            throw new AccountProviderException(AccountProviderFailure.CursorExpired);
         }
         page.Headers.Add("Prefer", "odata.maxpagesize=50");
         page.Headers.Add("Prefer", "IdType=\"ImmutableId\"");
@@ -101,16 +101,16 @@ internal static class GraphInboxReader
         {
             if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+                throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             }
             if (status is HttpStatusCode.Gone || (status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
                 && InboxReaderHttp.ErrorText(body).Contains("sync", StringComparison.OrdinalIgnoreCase)))
             {
-                throw new EmailProviderException(EmailProviderFailure.CursorExpired);
+                throw new AccountProviderException(AccountProviderFailure.CursorExpired);
             }
             if ((int)status is < 200 or > 299 || body is null)
             {
-                throw new EmailProviderException(EmailProviderFailure.Transient);
+                throw new AccountProviderException(AccountProviderFailure.Transient);
             }
 
             var root = body.RootElement;
@@ -120,9 +120,9 @@ internal static class GraphInboxReader
             {
                 foreach (var item in values.EnumerateArray())
                 {
-                    if (OAuthEmailProvider.ReadString(item, "id") is not { Length: > 0 and <= 512 } id)
+                    if (ProviderResponses.ReadString(item, "id") is not { Length: > 0 and <= 512 } id)
                     {
-                        if (request.EntireInbox) throw new EmailProviderException(EmailProviderFailure.Incomplete);
+                        if (request.EntireInbox) throw new AccountProviderException(AccountProviderFailure.Incomplete);
                         continue;
                     }
                     if (item.TryGetProperty("@removed", out _))
@@ -131,28 +131,28 @@ internal static class GraphInboxReader
                         continue;
                     }
                     upserts.Add(new InboxMessage(id, Sender(item),
-                        InboxText.Clean(OAuthEmailProvider.ReadString(item, "subject"), 512),
-                        DateTimeOffset.TryParse(OAuthEmailProvider.ReadString(item, "receivedDateTime"), CultureInfo.InvariantCulture,
+                        InboxText.Clean(ProviderResponses.ReadString(item, "subject"), 512),
+                        DateTimeOffset.TryParse(ProviderResponses.ReadString(item, "receivedDateTime"), CultureInfo.InvariantCulture,
                             DateTimeStyles.AssumeUniversal, out var received) ? received : DateTimeOffset.UnixEpoch,
                         item.TryGetProperty("isRead", out var read) && read.ValueKind == JsonValueKind.True,
-                        InboxText.Clean(OAuthEmailProvider.ReadString(item, "bodyPreview"), 1024),
-                        ThreadId(OAuthEmailProvider.ReadString(item, "conversationId"))));
+                        InboxText.Clean(ProviderResponses.ReadString(item, "bodyPreview"), 1024),
+                        ThreadId(ProviderResponses.ReadString(item, "conversationId"))));
                 }
             }
             else if (request.EntireInbox)
             {
-                throw new EmailProviderException(EmailProviderFailure.Incomplete);
+                throw new AccountProviderException(AccountProviderFailure.Incomplete);
             }
 
-            if (OAuthEmailProvider.ReadString(root, "@odata.nextLink") is { } next)
+            if (ProviderResponses.ReadString(root, "@odata.nextLink") is { } next)
             {
                 return new InboxChanges(upserts, removed, (full ? FullPrefix : DeltaPrefix) + next, true, full);
             }
-            if (OAuthEmailProvider.ReadString(root, "@odata.deltaLink") is { } delta)
+            if (ProviderResponses.ReadString(root, "@odata.deltaLink") is { } delta)
             {
                 return new InboxChanges(upserts, removed, DeltaPrefix + delta, false, full);
             }
-            throw new EmailProviderException(EmailProviderFailure.Transient);
+            throw new AccountProviderException(AccountProviderFailure.Transient);
         }
     }
 
@@ -166,11 +166,11 @@ internal static class GraphInboxReader
         {
             return string.Empty;
         }
-        var email = InboxText.Clean(OAuthEmailProvider.ReadString(address, "address"), 254);
+        var email = InboxText.Clean(ProviderResponses.ReadString(address, "address"), 254);
         // The stored sender is at most 256 characters, so the name gets whatever "name <email>" leaves.
-        var name = InboxText.Clean(OAuthEmailProvider.ReadString(address, "name"), Math.Max(0, 256 - email.Length - 3));
+        var name = InboxText.Clean(ProviderResponses.ReadString(address, "name"), Math.Max(0, 256 - email.Length - 3));
         return name.Length == 0 || name == email ? email : email.Length == 0
-            ? InboxText.Clean(OAuthEmailProvider.ReadString(address, "name"), 256) : $"{name} <{email}>";
+            ? InboxText.Clean(ProviderResponses.ReadString(address, "name"), 256) : $"{name} <{email}>";
     }
 }
 
@@ -191,7 +191,7 @@ internal static class GmailInboxReader
         if (cursor is null)
         {
             var profile = await GetAsync(client, request, GoogleSdkSession.Gmail.Users.GetProfile(Me), ct)
-                ?? throw new EmailProviderException(EmailProviderFailure.Transient);
+                ?? throw new AccountProviderException(AccountProviderFailure.Transient);
             return await ReadSnapshotAsync(client, request, HistoryId(profile.HistoryId), 0, null, ct);
         }
 
@@ -209,7 +209,7 @@ internal static class GmailInboxReader
         {
             return await ReadHistoryAsync(client, request, cursor, null, ct);
         }
-        throw new EmailProviderException(EmailProviderFailure.CursorExpired);
+        throw new AccountProviderException(AccountProviderFailure.CursorExpired);
     }
 
     private static async Task<InboxChanges> ReadSnapshotAsync(HttpClient client, InboxReadRequest request,
@@ -219,13 +219,13 @@ internal static class GmailInboxReader
         list.LabelIds = "INBOX";
         list.MaxResults = request.EntireInbox ? 100 : Math.Min(100, SnapshotLimit - count);
         list.PageToken = pageToken;
-        var page = await GetAsync(client, request, list, ct) ?? throw new EmailProviderException(EmailProviderFailure.Transient);
+        var page = await GetAsync(client, request, list, ct) ?? throw new AccountProviderException(AccountProviderFailure.Transient);
         List<InboxMessage> upserts = [];
         foreach (var entry in page.Messages ?? [])
         {
             if (entry?.Id is not { } id || !IsToken(id))
             {
-                if (request.EntireInbox) throw new EmailProviderException(EmailProviderFailure.Incomplete);
+                if (request.EntireInbox) throw new AccountProviderException(AccountProviderFailure.Incomplete);
                 continue;
             }
             if (await GetMessageAsync(client, request, id, ct) is { } message)
@@ -237,7 +237,7 @@ internal static class GmailInboxReader
         count += upserts.Count;
         if (page.NextPageToken is { } next && (request.EntireInbox || count < SnapshotLimit))
         {
-            if (!IsToken(next)) throw new EmailProviderException(EmailProviderFailure.Incomplete);
+            if (!IsToken(next)) throw new AccountProviderException(AccountProviderFailure.Incomplete);
             return new InboxChanges(upserts, [], $"{FullPrefix}{historyId}:{count}:{next}", true, true);
         }
         return new InboxChanges(upserts, [], historyId, false, true);
@@ -248,14 +248,14 @@ internal static class GmailInboxReader
     {
         if (!ulong.TryParse(startHistoryId, NumberStyles.None, CultureInfo.InvariantCulture, out var start))
         {
-            throw new EmailProviderException(EmailProviderFailure.CursorExpired);
+            throw new AccountProviderException(AccountProviderFailure.CursorExpired);
         }
         var list = GoogleSdkSession.Gmail.Users.History.List(Me);
         list.StartHistoryId = start;
         list.MaxResults = 100;
         list.PageToken = pageToken;
-        var page = await GetAsync(client, request, list, ct, notFound: EmailProviderFailure.CursorExpired)
-            ?? throw new EmailProviderException(EmailProviderFailure.CursorExpired);
+        var page = await GetAsync(client, request, list, ct, notFound: AccountProviderFailure.CursorExpired)
+            ?? throw new AccountProviderException(AccountProviderFailure.CursorExpired);
         HashSet<string> deleted = new(StringComparer.Ordinal);
         HashSet<string> changed = new(StringComparer.Ordinal);
         foreach (var entry in page.History ?? [])
@@ -287,7 +287,7 @@ internal static class GmailInboxReader
         if (page.NextPageToken is { } next)
         {
             if (IsToken(next)) return new InboxChanges(upserts, removed, $"{HistoryPrefix}{startHistoryId}:{next}", true, false);
-            if (request.EntireInbox) throw new EmailProviderException(EmailProviderFailure.Incomplete);
+            if (request.EntireInbox) throw new AccountProviderException(AccountProviderFailure.Incomplete);
         }
         return new InboxChanges(upserts, removed, HistoryId(page.HistoryId), false, false);
     }
@@ -331,7 +331,7 @@ internal static class GmailInboxReader
     }
 
     private static async Task<T?> GetAsync<T>(HttpClient client, InboxReadRequest request,
-        Google.Apis.Requests.IClientServiceRequest<T> api, CancellationToken ct, EmailProviderFailure? notFound = null) where T : class
+        Google.Apis.Requests.IClientServiceRequest<T> api, CancellationToken ct, AccountProviderFailure? notFound = null) where T : class
     {
         HttpStatusCode status;
         T? body;
@@ -342,7 +342,7 @@ internal static class GmailInboxReader
         }
         catch (GooglePayloadException)
         {
-            throw new EmailProviderException(EmailProviderFailure.Transient);
+            throw new AccountProviderException(AccountProviderFailure.Transient);
         }
         if (body is not null)
         {
@@ -350,24 +350,24 @@ internal static class GmailInboxReader
         }
         if (status == HttpStatusCode.NotFound)
         {
-            return notFound is { } failure ? throw new EmailProviderException(failure) : null;
+            return notFound is { } failure ? throw new AccountProviderException(failure) : null;
         }
         if (status == HttpStatusCode.Forbidden && error.Contains("rateLimitExceeded", StringComparison.OrdinalIgnoreCase))
         {
-            throw new EmailProviderException(EmailProviderFailure.Throttled);
+            throw new AccountProviderException(AccountProviderFailure.Throttled);
         }
         if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
-        throw new EmailProviderException(EmailProviderFailure.Transient);
+        throw new AccountProviderException(AccountProviderFailure.Transient);
     }
 
     private static IEnumerable<string> Ids(IEnumerable<string?>? ids) =>
         ids?.OfType<string>().Where(IsToken) ?? [];
 
     private static string HistoryId(ulong? id) =>
-        id?.ToString(CultureInfo.InvariantCulture) ?? throw new EmailProviderException(EmailProviderFailure.Transient);
+        id?.ToString(CultureInfo.InvariantCulture) ?? throw new AccountProviderException(AccountProviderFailure.Transient);
 
     private static bool IsHistoryId(string value) =>
         value.Length is > 0 and <= 20 && value.All(char.IsAsciiDigit);

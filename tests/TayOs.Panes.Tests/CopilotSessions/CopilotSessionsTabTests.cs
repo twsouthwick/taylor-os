@@ -230,10 +230,10 @@ public sealed class CopilotSessionsTabTests
         Assert.Equal(2, source.Lists);
         Assert.Single(tab.FindAll(".copilot-session-row"));
 
-        // A running job may start its session after its last update, so an unchanged running job still refreshes.
+        // An unchanged running job doesn't refresh on render; its job watch does.
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext(
             [new WorkItemProgress("job-new", "test", "Job new", WorkItemStatus.Running, 0, "", Now, [], [])], null, default, default)));
-        Assert.Equal(3, source.Lists);
+        Assert.Equal(2, source.Lists);
     }
 
     [Fact]
@@ -294,6 +294,29 @@ public sealed class CopilotSessionsTabTests
 
     private static CopilotSessionEntry Entry(long sequence, CopilotSessionEntryKind kind, string text, string? tool = null) =>
         new(sequence, kind, Now, tool, text);
+
+    [Fact]
+    public async Task JobChangesReloadSessionsOnlyWhileAJobIsRunning()
+    {
+        var source = new FakeSessions();
+        var changes = new FakeOwnerChanges();
+        await using var ui = CreateContext(source, out _);
+        ui.Services.AddSingleton<IOwnerChanges>(changes);
+        var running = new WorkItemProgress("job", "mail", "Classify", WorkItemStatus.Running, 10, "Running", Now, [], []);
+        var tab = ui.Render<CopilotSessionsTab>(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([running], null, default, default, OwnerId: Alice)));
+        tab.WaitForAssertion(() => Assert.Equal(1, source.Lists));
+
+        // A running job's session can start without a progress update, so a job change or poll reloads.
+        await tab.InvokeAsync(() => changes.Publish(Alice, ChangeTopic.Jobs));
+        tab.WaitForAssertion(() => Assert.Equal(2, source.Lists));
+
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext(
+            [running with { Status = WorkItemStatus.Completed }], null, default, default, OwnerId: Alice)));
+        tab.WaitForAssertion(() => Assert.Equal(3, source.Lists));
+        await tab.InvokeAsync(() => changes.Publish(Alice, ChangeTopic.Jobs));
+        Assert.Equal(3, source.Lists);
+    }
 
     private static BunitContext CreateContext(FakeSessions source, out FakeTimeProvider clock)
     {

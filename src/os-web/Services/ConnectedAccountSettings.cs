@@ -72,9 +72,9 @@ internal sealed class ConnectedAccountSettings
             }
 
             var endpoint = $"{EntraHost}/{tenantId}/oauth2/v2.0";
-            enabled.Add(new(Graph, "Outlook", origin!, graphClientId.ToString("D"), secret!,
+            enabled.Add(new(Graph, GraphAccountProvider.ProviderKind.Label, origin!, graphClientId.ToString("D"), secret!,
                 endpoint + "/authorize", endpoint + "/token", "https://graph.microsoft.com/oidc/userinfo",
-                ["openid", "profile", "email", "offline_access"]));
+                [.. GraphAccountProvider.Scopes]));
         }
 
         void AddGoogle()
@@ -99,22 +99,18 @@ internal sealed class ConnectedAccountSettings
                 return;
             }
 
-            enabled.Add(new(Google, "Gmail", origin!, clientId!, secret!,
+            enabled.Add(new(Google, GoogleAccountProvider.ProviderKind.Label, origin!, clientId!, secret!,
                 "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
                 "https://openidconnect.googleapis.com/v1/userinfo",
-                ["openid", "profile", "email"]));
+                [.. GoogleAccountProvider.Scopes]));
         }
     }
 
     public ConnectedAccountRegistration? Find(string? provider) =>
         Enabled.SingleOrDefault(registration => registration.Provider == provider);
 
-    public static string Label(string provider) => provider switch
-    {
-        Graph => "Outlook",
-        Google => "Gmail",
-        _ => throw new ArgumentOutOfRangeException(nameof(provider))
-    };
+    public static string Label(string provider) =>
+        AccountProviderKinds.Find(provider)?.Label ?? throw new ArgumentOutOfRangeException(nameof(provider));
 
     private static bool IsCredential(string? value) =>
         !string.IsNullOrEmpty(value) && value.All(c => c is > ' ' and <= '~');

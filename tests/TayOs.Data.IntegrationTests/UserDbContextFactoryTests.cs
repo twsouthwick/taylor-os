@@ -1,0 +1,144 @@
+using System.Security.Claims;
+using System.Xml.Linq;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Data.IntegrationTests;
+
+[Collection(AppHostCollection.Name)]
+public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
+{
+    [PostgresFact]
+    public async Task OperationsInOneScopeOpenFreshContextsAndStampTheUsersRows()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        await using var services = CreateServices(database);
+        var (alice, bob) = await CreateOwnersAsync(services);
+        await using var aliceScope = services.CreateAsyncScope();
+        await using var bobScope = services.CreateAsyncScope();
+        var aliceFactory = aliceScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => aliceFactory.CreateDbContextAsync());
+        Assert.Null(aliceScope.ServiceProvider.GetService<TayOsDbContext>());
+        Bind(aliceScope.ServiceProvider, alice);
+        Bind(bobScope.ServiceProvider, bob);
+
+        var id = Guid.NewGuid();
+        await using var first = await aliceFactory.CreateDbContextAsync();
+        var rule = new CleanupInstruction { Id = id, Name = "Alice's rule", Text = "Keep receipts." };
+        first.CleanupInstructions.Add(rule);
+        await first.SaveChangesAsync();
+        Assert.Equal(alice, rule.OwnerId);
+
+        await using var other = await bobScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync();
+        Assert.Empty(await other.CleanupInstructions.ToListAsync());
+        other.CleanupInstructions.Add(new CleanupInstruction { Id = id, Name = "Bob's rule", Text = "Keep statements." });
+        other.SaveChanges();
+        Assert.Equal(bob, (await other.CleanupInstructions.SingleAsync()).OwnerId);
+
+        await using var second = await aliceFactory.CreateDbContextAsync();
+        Assert.NotSame(first, second);
+        Assert.Equal("Alice's rule", (await second.CleanupInstructions.SingleAsync()).Name);
+        Assert.Equal(alice, (await second.AppUsers.SingleAsync()).OwnerId);
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DetachedUpdatesAndDeletesCannotAffectAnotherUsersJob(bool delete)
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        await using var services = CreateServices(database);
+        var (alice, bob) = await CreateOwnersAsync(services);
+        await using var aliceScope = services.CreateAsyncScope();
+        await using var bobScope = services.CreateAsyncScope();
+        Bind(aliceScope.ServiceProvider, alice);
+        Bind(bobScope.ServiceProvider, bob);
+        var bobFactory = bobScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>();
+
+        var job = new Job
+        {
+            Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), Kind = JobKind.AnalyzeDashboard, Status = WorkItemStatus.Queued,
+            Lane = "dashboard", IdempotencyKey = "synthetic", Payload = "{}", Message = "Original.",
+            CreatedAt = DateTimeOffset.UnixEpoch, UpdatedAt = DateTimeOffset.UnixEpoch, AvailableAt = DateTimeOffset.UnixEpoch
+        };
+        await using (var bobDb = await bobFactory.CreateDbContextAsync())
+        {
+            bobDb.Jobs.Add(job);
+            await bobDb.SaveChangesAsync();
+        }
+
+        await using var aliceDb = await aliceScope.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync();
+        var detached = new Job { Id = job.Id, OwnerId = alice };
+        if (delete)
+        {
+            aliceDb.Jobs.Remove(detached);
+        }
+        else
+        {
+            aliceDb.Jobs.Attach(detached);
+            aliceDb.Entry(detached).Property(row => row.Message).CurrentValue = "Changed.";
+        }
+
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => aliceDb.SaveChangesAsync());
+        await using var verify = await bobFactory.CreateDbContextAsync();
+        Assert.Equal("Original.", (await verify.Jobs.SingleAsync()).Message);
+    }
+
+    [PostgresFact]
+    public async Task SystemScopeCannotOpenUserContextsButCanResolveSignInAndStoreSharedKeys()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        await using var services = CreateServices(database);
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        await using var system = await scopes.CreateSystemScopeAsync();
+        var users = system.ServiceProvider.GetRequiredService<AppUserStore>();
+        var owner = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+
+        Assert.Equal(owner, await users.ResolveAsync("https://login.example.test", "alice", null, default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => system.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync());
+
+        var keys = new PostgresXmlRepository(scopes);
+        var element = new XElement("key", new XAttribute("id", "synthetic"));
+        keys.StoreElement(element, "test-key");
+        Assert.True(XNode.DeepEquals(element, Assert.Single(keys.GetAllElements())));
+
+        await using var user = services.CreateAsyncScope();
+        Bind(user.ServiceProvider, owner);
+        await using var db = await user.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync();
+        Assert.Empty(await db.DataProtectionKeys.ToListAsync());
+        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IJobClaimStore>());
+        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>());
+        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<INewsRefreshScheduleStore>());
+    }
+
+    private static ServiceProvider CreateServices(PostgresTestDatabase database)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<AppUserStore>();
+        services.AddTaylorOsExecutionScopes();
+        services.AddTaylorOsPostgres(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["ConnectionStrings:taylordb"] = database.ConnectionString }).Build(), isDevelopment: true);
+        return services.BuildServiceProvider(validateScopes: true);
+    }
+
+    private static async Task<(Guid Alice, Guid Bob)> CreateOwnersAsync(IServiceProvider services)
+    {
+        await using var system = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+        var users = system.ServiceProvider.GetRequiredService<AppUserStore>();
+        return (await users.ResolveAsync("https://login.example.test", "alice", null, default),
+            await users.ResolveAsync("https://login.example.test", "bob", null, default));
+    }
+
+    private static void Bind(IServiceProvider services, Guid owner)
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(TayOsUser.OwnerClaimType, owner.ToString())], "test"));
+        services.GetRequiredService<CurrentUserScope>().Bind(TayOsUser.FromAuthenticatedPrincipal(principal)!);
+    }
+}

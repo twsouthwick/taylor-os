@@ -12,34 +12,30 @@ namespace TayOs.Services;
 
 internal sealed record ConversationMessage(string Id, DateTimeOffset Sent, string From, string Subject, string Body);
 
-internal interface IInboxConversationReader
-{
-    Task<IReadOnlyList<ConversationMessage>> ReadAsync(HttpClient client, string provider, TriageThread thread,
-        Func<CancellationToken, Task<string>> authorize, CancellationToken ct);
-}
+/// <summary>
+/// Reads whole conversations for Inbox triage with read-only requests. Each provider's <see cref="IConversationFeature"/>
+/// binds its read; <paramref name="token"/> is called before each request and returns the access token to send.
+/// </summary>
+internal delegate Task<List<ConversationMessage>> ConversationRead(HttpClient client, string? conversationId, string anchor,
+    Func<CancellationToken, Task<string>> token, CancellationToken ct);
 
-internal sealed class InboxConversationReader : IInboxConversationReader
+internal static class InboxConversationReader
 {
     internal const int MaxConversationChars = 512_000;
     private const int MaxGraphPages = 200;
     private static readonly string[] GraphFields = ["id", "conversationId", "sentDateTime", "receivedDateTime", "from", "subject", "body"];
 
-    public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(HttpClient client, string provider, TriageThread thread,
-        Func<CancellationToken, Task<string>> authorize, CancellationToken ct)
+    /// <summary>Reads <paramref name="thread"/> with <paramref name="read"/> and checks that every target came back once.</summary>
+    public static async Task<IReadOnlyList<ConversationMessage>> ReadAsync(ConversationRead read, HttpClient client,
+        TriageThread thread, Func<CancellationToken, Task<string>> token, CancellationToken ct)
     {
-        var anchor = thread.Targets.First().Id;
-        var messages = provider switch
-        {
-            ConnectedAccountSettings.Graph => await GraphAsync(client, thread.ConversationId, anchor, authorize, ct),
-            ConnectedAccountSettings.Google => await GmailAsync(client, thread.ConversationId, anchor, authorize, ct),
-            _ => throw new JobReconnectException("This mailbox does not support automatic triage.")
-        };
+        var messages = await read(client, thread.ConversationId, thread.Targets.First().Id, token, ct);
         var ids = messages.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
         if (ids.Count != messages.Count || !thread.Targets.All(t => ids.Contains(t.Id))) throw Incomplete();
         return messages.OrderBy(m => m.Sent).ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
     }
 
-    private static async Task<List<ConversationMessage>> GraphAsync(HttpClient client, string? conversationId, string anchor,
+    public static async Task<List<ConversationMessage>> GraphAsync(HttpClient client, string? conversationId, string anchor,
         Func<CancellationToken, Task<string>> authorize, CancellationToken ct)
     {
         if (conversationId is null)
@@ -100,7 +96,7 @@ internal sealed class InboxConversationReader : IInboxConversationReader
         return new(id, sent, message.From?.EmailAddress?.Address ?? "", message.Subject ?? "", body);
     }
 
-    private static async Task<List<ConversationMessage>> GmailAsync(HttpClient client, string? conversationId, string anchor,
+    public static async Task<List<ConversationMessage>> GmailAsync(HttpClient client, string? conversationId, string anchor,
         Func<CancellationToken, Task<string>> authorize, CancellationToken ct)
     {
         if (conversationId is null)
@@ -136,10 +132,10 @@ internal sealed class InboxConversationReader : IInboxConversationReader
         throw status switch
         {
             HttpStatusCode.Forbidden when error.Contains("rateLimitExceeded", StringComparison.OrdinalIgnoreCase)
-                => new EmailProviderException(EmailProviderFailure.Throttled),
-            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new EmailProviderException(EmailProviderFailure.ReconnectRequired),
+                => new AccountProviderException(AccountProviderFailure.Throttled),
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new AccountProviderException(AccountProviderFailure.ReconnectRequired),
             HttpStatusCode.NotFound => Incomplete(),
-            _ => new EmailProviderException(EmailProviderFailure.Transient)
+            _ => new AccountProviderException(AccountProviderFailure.Transient)
         };
     }
 

@@ -16,12 +16,12 @@ internal interface IInboxBriefingSource
     Task<BriefingSnapshot?> ReadInputsAsync(Guid owner, string alias, int limit, CancellationToken ct);
 }
 
-internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache, TimeProvider clock) : IInboxBriefingSource
+internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache cache, TimeProvider clock) : IInboxBriefingSource
 {
     public async Task<IReadOnlyList<InboxMailboxView>> MailboxesAsync(Guid owner, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        return await InboxStore.ReadMailboxesAsync(db, ct, requireMail: true);
+        return await InboxQueries.ReadMailboxesAsync(db, ct, requireMail: true);
     }
 
     public async Task<BriefingSnapshot?> ReadInputsAsync(Guid owner, string alias, int limit, CancellationToken ct)
@@ -59,8 +59,8 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
             }
         }
 
-        var eligible = CleanupPlanStore.Eligible(db, alias, null);
-        var rows = await InboxStore.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
+        var eligible = CleanupEligibility.Eligible(db, alias, null);
+        var rows = await InboxQueries.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
                 .Where(m => m.MailboxAlias == alias && m.HandledAtUtc == null))
             .OrderByDescending(row => row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe)
             .ThenByDescending(row => row.Message.ReceivedAtUtc).ThenBy(row => row.Message.ProviderMessageId).Take(limit)
@@ -149,7 +149,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
         await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        await db.LockUserAsync(ct);
         if (await AutomaticStateAsync(db, alias, ct) is { } automatic)
         {
             var briefing = await ReadAutomaticAsync(db, cache, automatic, ct);
@@ -265,7 +265,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         CancellationToken ct, int offset = 0, int? count = null)
     {
         var alias = state.MailboxAlias;
-        var eligible = CleanupPlanStore.Eligible(db, alias, null);
+        var eligible = CleanupEligibility.Eligible(db, alias, null);
         IQueryable<InboxMessageRecord> messagesToRead = AutomaticMessages(db).Where(m => m.MailboxAlias == alias)
             .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId);
         if (count is { } limit) messagesToRead = messagesToRead.Skip(offset).Take(limit);
@@ -328,7 +328,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        await db.LockUserAsync(ct);
         await ReconcileLegacyCorrectionsLockedAsync(db, owner, cache, clock, alias, ct);
         await transaction.CommitAsync(ct);
     }

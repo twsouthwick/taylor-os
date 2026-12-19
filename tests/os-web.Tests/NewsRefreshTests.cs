@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes.News;
@@ -61,7 +62,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var logger = new RecordingWorkerLogger();
         await using var services = JobServices(factory, fetcher).AddSingleton<ILogger<JobWorker>>(logger).BuildServiceProvider();
         var settings = services.GetRequiredService<NewsCredentialStore>();
-        var subscriptions = new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System);
+        var subscriptions = new NewsSubscriptionStore(new OwnerDatabase(factory), TimeProvider.System);
         Assert.True(await settings.SaveAsync(owner, null, new Uri(feedOrigin + "/feed"), NewsCredentialUse.Feed,
             feedOrigin, new(NewsCredentialScheme.Bearer, null, feedToken), default));
         var subscription = Assert.Single(await subscriptions.ListAsync(owner)).Id;
@@ -128,7 +129,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
         var subscription = await SeedAsync(factory, owner, "reader");
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var now = DateTimeOffset.UtcNow;
         const string articleText = "The coastal survey tracked changes in nesting grounds for a third year. Volunteers collected observations from every site in the program.";
         const string articleLink = "https://article.example/story";
@@ -217,7 +218,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var work = await orchestrator.QueueAsync(owner, Request("initial"));
         Assert.Equal(work.Id, (await orchestrator.QueueAsync(owner, Request("initial"))).Id);
 
-        var firstAttempt = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        await using var claimScope = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+        var firstAttempt = Assert.IsType<JobSnapshot>(await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
         await using (var scope = services.CreateAsyncScope())
         {
             var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
@@ -225,7 +227,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
                 new JobExecution(firstAttempt, queue), default);
         }
 
-        await using var db = new OwnerScopedDbContextFactory(factory).CreateDbContext(owner);
+        await using var db = new OwnerDatabase(factory).CreateDbContext(owner);
         var original = await db.NewsEntries.AsNoTracking().ToListAsync();
         Assert.Equal(2, original.Count);
         Assert.Single(original.Select(entry => entry.Key).Distinct());
@@ -270,12 +272,16 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
     {
         services.AddLogging();
         services.AddSingleton(factory);
-        services.AddSingleton<OwnerScopedDbContextFactory>();
+        services.AddSingleton<OwnerDatabase>();
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton(new ProtectedCache(new EphemeralDataProtectionProvider()));
         services.AddSingleton<JobSignals>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddOwnerChanges();
+        services.AddTaylorOsExecutionScopes();
         services.AddSingleton<PostgresJobQueue>();
         services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
+        PostgresJobSystemStore.Register(services);
         services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
         services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
         services.AddOptions<JobRunnerOptions>();
@@ -307,7 +313,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
     internal static async Task<Guid> SeedAsync(IDbContextFactory<TayOsDbContext> factory, Guid owner, string name, bool paused = false)
     {
-        await using var db = new OwnerScopedDbContextFactory(factory).CreateDbContext(owner);
+        await using var db = new OwnerDatabase(factory).CreateDbContext(owner);
         var feed = new NewsSubscription { OwnerId = owner, Title = name, FeedUrl = $"https://{name}.example/feed?synthetic=only", IsPaused = paused };
         db.NewsSubscriptions.Add(feed);
         await db.SaveChangesAsync();

@@ -104,7 +104,7 @@ public sealed class SyncInboxJobHandlerTests
         // The first page of the refresh succeeds and the second fails; nothing from the refresh is applied.
         test.Provider.InboxPageSize = 1;
         test.Provider.Deliver(test.Mailbox, Message("b", "Second"), Message("c", "Third"));
-        test.Provider.FailInboxReadAfter(test.Mailbox, 1, EmailProviderFailure.Transient);
+        test.Provider.FailInboxReadAfter(test.Mailbox, 1, AccountProviderFailure.Transient);
         await Assert.ThrowsAsync<TransientJobException>(test.RunAsync);
 
         Assert.Single(test.Applied);
@@ -114,12 +114,12 @@ public sealed class SyncInboxJobHandlerTests
     }
 
     [Theory]
-    [InlineData(nameof(EmailProviderFailure.Throttled), "slow down")]
-    [InlineData(nameof(EmailProviderFailure.Transient), "temporarily unavailable")]
+    [InlineData(nameof(AccountProviderFailure.Throttled), "slow down")]
+    [InlineData(nameof(AccountProviderFailure.Transient), "temporarily unavailable")]
     public async Task ProviderFailuresAreRecordedAndRetried(string failure, string message)
     {
         var test = new Harness();
-        test.Provider.SetFailure(test.Mailbox, Enum.Parse<EmailProviderFailure>(failure));
+        test.Provider.SetFailure(test.Mailbox, Enum.Parse<AccountProviderFailure>(failure));
 
         await Assert.ThrowsAsync<TransientJobException>(test.RunAsync);
 
@@ -145,7 +145,7 @@ public sealed class SyncInboxJobHandlerTests
     public async Task ARejectedGrantRequiresReconnectAndMakesCachedContentUnreachable()
     {
         var test = new Harness();
-        test.Provider.SetFailure(test.Mailbox, EmailProviderFailure.ReconnectRequired);
+        test.Provider.SetFailure(test.Mailbox, AccountProviderFailure.ReconnectRequired);
 
         await Assert.ThrowsAsync<JobReconnectException>(test.RunAsync);
 
@@ -160,7 +160,7 @@ public sealed class SyncInboxJobHandlerTests
     public async Task AMissingConnectionOrProviderRequiresReconnectWithoutReadingMail()
     {
         var removed = new Harness();
-        removed.Accounts.GetGrantAsync(removed.Owner, Alias, Arg.Any<CancellationToken>()).Returns((MailboxGrant?)null);
+        removed.Accounts.GetGrantAsync(removed.Owner, Alias, Arg.Any<CancellationToken>()).Returns((AccountGrant?)null);
         await Assert.ThrowsAsync<JobReconnectException>(removed.RunAsync);
         // Before the grant is read, a failure is bound only to the lease.
         Assert.Null(Assert.Single(removed.Fences).GrantRevision);
@@ -168,6 +168,21 @@ public sealed class SyncInboxJobHandlerTests
         var unknown = new Harness(provider: "unknown");
         await Assert.ThrowsAsync<JobReconnectException>(unknown.RunAsync);
         Assert.Empty(unknown.Provider.InboxReads);
+    }
+
+    [Fact]
+    public async Task AnAccountWithoutTheInboxFeatureRequiresReconnectWithoutReadingMail()
+    {
+        // A calendar-only grant binds no Inbox feature.
+        var test = new Harness(capabilities: ConnectedAccountCapabilities.Calendar);
+        test.Provider.Deliver(test.Mailbox, Message("a", "First"));
+
+        await Assert.ThrowsAsync<JobReconnectException>(test.RunAsync);
+
+        Assert.Empty(test.Provider.InboxReads);
+        Assert.Empty(test.Applied);
+        test.AssertFailureRecorded(InboxSyncStatus.Reconnect, "Reconnect");
+        Assert.Equal(test.Grant.Revision, Assert.Single(test.Fences).GrantRevision);
     }
 
     [Fact]
@@ -224,7 +239,7 @@ public sealed class SyncInboxJobHandlerTests
     {
         var refresher = Substitute.For<IDelegatedTokenRefresher>();
         refresher.RefreshAsync(default!, default!, default!, default, default).ThrowsAsyncForAnyArgs(
-            new EmailProviderException(EmailProviderFailure.ReconnectRequired));
+            new AccountProviderException(AccountProviderFailure.ReconnectRequired));
         var test = new Harness(tokenRefresher: refresher);
         test.Provider.RejectedAccessTokens.Add("synthetic-access");
 
@@ -240,7 +255,7 @@ public sealed class SyncInboxJobHandlerTests
         var test = new Harness();
         test.Provider.InboxPageSize = 1;
         test.Provider.Deliver(test.Mailbox, Message("a", "First"), Message("b", "Second"));
-        test.Accounts.SaveRefreshedTokensAsync(default, default!, default!, default).ReturnsForAnyArgs((MailboxGrant?)null);
+        test.Accounts.SaveRefreshedTokensAsync(default, default!, default!, default).ReturnsForAnyArgs((AccountGrant?)null);
         test.Provider.RejectedAccessTokens.Add("synthetic-access");
 
         await test.RunAsync();
@@ -265,7 +280,7 @@ public sealed class SyncInboxJobHandlerTests
     public async Task AReconnectFailureFromASupersededGrantStillMakesCachedContentUnreachable()
     {
         var test = new Harness();
-        test.Provider.SetFailure(test.Mailbox, EmailProviderFailure.ReconnectRequired);
+        test.Provider.SetFailure(test.Mailbox, AccountProviderFailure.ReconnectRequired);
         test.Inbox.RecordFailureAsync(default, default!, default, default!, default!, default).ReturnsForAnyArgs(false);
 
         await Assert.ThrowsAsync<JobReconnectException>(test.RunAsync);
@@ -304,7 +319,7 @@ public sealed class SyncInboxJobHandlerTests
     public async Task AFailureThatCannotBeRecordedStillRetriesTheJob()
     {
         var test = new Harness();
-        test.Provider.SetFailure(test.Mailbox, EmailProviderFailure.Transient);
+        test.Provider.SetFailure(test.Mailbox, AccountProviderFailure.Transient);
         test.Inbox.RecordFailureAsync(default, default!, default, default!, default!, default)
             .ThrowsAsyncForAnyArgs(new NpgsqlException("Simulated transient failure.", new TimeoutException()));
 
@@ -389,14 +404,16 @@ public sealed class SyncInboxJobHandlerTests
 
     private sealed class Harness
     {
-        public Harness(string provider = "google", bool embeddings = false, IDelegatedTokenRefresher? tokenRefresher = null)
+        public Harness(string provider = "google", bool embeddings = false, IDelegatedTokenRefresher? tokenRefresher = null,
+            ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail)
         {
             Mailbox = Provider.Seed(Owner, "alice-subject", "alice@example.test");
-            Grant = new MailboxGrant(Alias, provider, "alice-subject", Guid.NewGuid(),
-                new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddHours(1), GoogleClientId), []);
+            Grant = new AccountGrant(Alias, provider, "alice-subject", Guid.NewGuid(),
+                new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddHours(1), GoogleClientId), [],
+                Capabilities: capabilities);
             Accounts.GetGrantAsync(Owner, Alias, Arg.Any<CancellationToken>()).Returns(_ => Grant);
-            Accounts.SaveRefreshedTokensAsync(Owner, Arg.Any<MailboxGrant>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>())
-                .Returns(call => Grant = call.Arg<MailboxGrant>() with { Tokens = call.Arg<DelegatedTokens>() });
+            Accounts.SaveRefreshedTokensAsync(Owner, Arg.Any<AccountGrant>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>())
+                .Returns(call => Grant = call.Arg<AccountGrant>() with { Tokens = call.Arg<DelegatedTokens>() });
             Inbox.GetCursorAsync(Owner, Alias, Arg.Any<CancellationToken>()).Returns(_ => Cursor);
             Inbox.ApplyAsync(Owner, Alias, Arg.Any<InboxSyncBatch>(), Arg.Any<InboxWriteFence>(), Arg.Any<CancellationToken>())
                 .Returns(call =>
@@ -417,8 +434,10 @@ public sealed class SyncInboxJobHandlerTests
                 return true;
             });
 
-            var services = new ServiceCollection()
-                .AddKeyedSingleton<IEmailProvider>("google", Provider)
+            // The real resolver binds the fake's Inbox through the real feature and token source.
+            var services = new ServiceCollection().AddOptions()
+                .AddSingleton<ConnectedAccountScopes>()
+                .AddKeyedSingleton<IAccountProvider>("google", new FakeAccountProvider(Provider))
                 .BuildServiceProvider();
             var http = Substitute.For<IHttpClientFactory>();
             http.CreateClient(SyncInboxJobHandler.HttpClientName).Returns(_ => new HttpClient(TokenEndpoint, disposeHandler: false));
@@ -432,9 +451,10 @@ public sealed class SyncInboxJobHandlerTests
             List<JobHandlerRegistration> handlers = embeddings
                 ? [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.EmbedMessages, replaySafe: true)]
                 : [];
-            Handler = new SyncInboxJobHandler(Accounts, settings, Inbox, Orchestrator, handlers, services, http,
-                tokenRefresher ?? new DelegatedTokenRefresher(), Time,
-                NullLogger<SyncInboxJobHandler>.Instance);
+            var binder = new ConnectedAccountResolver(Accounts, settings, services.GetRequiredService<ConnectedAccountScopes>(),
+                tokenRefresher ?? new DelegatedTokenRefresher(), http, services, Time, Substitute.For<IOwnerChanges>(),
+                NullLogger<ConnectedAccountResolver>.Instance);
+            Handler = new SyncInboxJobHandler(Accounts, binder, Inbox, Orchestrator, handlers, NullLogger<SyncInboxJobHandler>.Instance);
             Execution = new JobExecution(new JobSnapshot
             {
                 Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.SyncInbox, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
@@ -443,10 +463,10 @@ public sealed class SyncInboxJobHandlerTests
 
         public Guid Owner { get; } = Guid.NewGuid();
         public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
-        public FakeEmailProvider Provider { get; } = new();
+        public FakeMailProvider Provider { get; } = new();
         public FakeTokenEndpoint TokenEndpoint { get; } = new();
-        public EmailMailbox Mailbox { get; }
-        public MailboxGrant Grant { get; set; }
+        public ProviderAccountKey Mailbox { get; }
+        public AccountGrant Grant { get; set; }
         public string? Cursor { get; private set; }
         public InboxWriteResult ApplyResult { get; set; } = InboxWriteResult.Saved;
         public IConnectedAccountStore Accounts { get; } = Substitute.For<IConnectedAccountStore>();

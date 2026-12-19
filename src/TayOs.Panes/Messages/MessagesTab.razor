@@ -1,7 +1,7 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
+@using TayOs.Models
 @inherits PaneComponent
-@implements IDisposable
 @inject IMessagesPaneSource Source
 @inject IMessagesPaneDigest DigestSource
 @inject IAgentOrchestratorService Orchestrator
@@ -84,6 +84,8 @@
     protected override async Task OnInitializedAsync()
     {
         State = new MessagesPaneState(Source, DigestSource, Orchestrator, Failures, Logger, AuthenticationStateTask);
+        Watch(ChangeTopic.Inbox(), State.ReloadAsync);
+        Watch(ChangeTopic.Jobs, State.RetryFailedDigestAsync);
         await State.InitializeAsync(Context.WorkItems);
     }
 
@@ -133,5 +135,5 @@
         ActionItems="@(thread is null ? [] : State.ActionItemsFor(thread.Key))"
         IsSaving="State.IsSaving" OnStateChanged="SetActionStateAsync" />;
 
-    public void Dispose() => State?.Dispose();
+    protected override void Dispose(bool disposing) => State?.Dispose();
 }

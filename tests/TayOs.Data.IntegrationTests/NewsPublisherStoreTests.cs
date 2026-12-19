@@ -23,7 +23,7 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, new FakeTimeProvider());
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
         var store = new NewsPublisherStore(contexts, time);
         var sessions = new NewsPublisherSessionStore(contexts, new EphemeralDataProtectionProvider(), time);
@@ -88,7 +88,7 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var alice = await new AppUserStore(factory, new FakeTimeProvider()).ResolveAsync("https://login.example.test", "alice", null, default);
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
         var store = new NewsPublisherStore(contexts, time);
         var sessions = new NewsPublisherSessionStore(contexts, new EphemeralDataProtectionProvider(), time);

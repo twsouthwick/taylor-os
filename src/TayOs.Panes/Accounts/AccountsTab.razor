@@ -1,5 +1,6 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
+@using TayOs.Models
 @inherits PaneComponent
 @inject IAccountsPaneSource Connections
 @inject IPaneFailures Failures
@@ -39,18 +40,36 @@
 
     private PaneAccount[] _accounts = [];
     private bool _unavailable;
+    private int _loadVersion;
 
     protected override async Task OnInitializedAsync()
     {
+        // Connecting, reconnecting, removing or changing an account publishes this, including from another tab.
+        Watch(ChangeTopic.Account(), LoadAsync);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        // The initial load and watched reloads can overlap; only the newest read updates the pane.
+        var version = ++_loadVersion;
         var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
         try
         {
-            _accounts = await Connections.ListAsync(ownerId, CancellationToken.None);
+            var accounts = await Connections.ListAsync(ownerId, CancellationToken.None);
+            if (version == _loadVersion)
+            {
+                _accounts = accounts;
+                _unavailable = false;
+            }
         }
         catch (Exception exception) when (Failures.IsTransient(exception))
         {
             Logger.LogWarning("Could not load connected accounts.");
-            _unavailable = true;
+            if (version == _loadVersion)
+            {
+                _unavailable = true;
+            }
         }
     }
 }

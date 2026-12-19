@@ -97,6 +97,9 @@ public sealed class NewsPaneState(
 
     public Task RetryLoadAsync() => RunAsync(ReloadAsync);
 
+    /// <summary>Reloads after saved News changes, keeping the current notice. Skipped while a command runs.</summary>
+    public Task ReloadChangedAsync() => RunAsync(ReloadAsync, preserveNotice: true);
+
     public NewsCredentialView? FindCredential(Guid subscription, NewsCredentialUse use) =>
         Credentials.FirstOrDefault(access => access.SubscriptionId == subscription && access.Use == use);
 

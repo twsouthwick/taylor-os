@@ -11,6 +11,7 @@ internal sealed class JobConfiguration(TayOsDbContext context) : IEntityTypeConf
         entity.ToTable("jobs");
         entity.HasKey(j => j.Id);
         entity.HasQueryFilter(j => context.CurrentOwnerId == j.OwnerId);
+        entity.Property(j => j.OwnerId).IsConcurrencyToken();
         entity.Property(j => j.Sequence).UseIdentityAlwaysColumn();
         entity.Property(j => j.Kind).HasConversion<string>().HasMaxLength(32);
         entity.Property(j => j.Status).HasConversion<string>().HasMaxLength(32);

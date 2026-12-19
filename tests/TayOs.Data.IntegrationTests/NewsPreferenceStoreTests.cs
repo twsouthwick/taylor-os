@@ -18,7 +18,7 @@ public sealed class NewsPreferenceStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, new FakeTimeProvider());
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var store = new NewsPreferenceStore(new OwnerScopedDbContextFactory(factory), new FakeTimeProvider());
+        var store = new NewsPreferenceStore(new OwnerDatabase(factory), new FakeTimeProvider());
 
         Assert.True(await store.SetAsync(alice, NewsPreferenceKind.Topic, " Climate  Policy ", NewsPreferenceWeight.Boost, default));
         Assert.True(await store.SetAsync(alice, NewsPreferenceKind.Source, "https://www.Example.test/world", NewsPreferenceWeight.Boost, default));

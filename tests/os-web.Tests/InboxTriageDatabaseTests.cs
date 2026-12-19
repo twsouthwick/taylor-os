@@ -40,7 +40,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"),
             InboxDatabaseTest.Message("b", "Second") with { ConversationId = "t" },
             InboxDatabaseTest.Message("c", "Third") with { ConversationId = "t" });
-        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.Store.ListPendingAsync(default)));
+        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.ListPendingTriageAsync()));
 
         var queued = await run.QueueAsync();
         Assert.Equal(queued.Id, (await run.QueueAsync()).Id);
@@ -52,7 +52,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         {
             reads.Add(thread.Key);
             if (thread.ConversationId is null) return [Message("a", "Review report")];
-            if (incomplete) throw new EmailProviderException(EmailProviderFailure.Transient);
+            if (incomplete) throw new AccountProviderException(AccountProviderFailure.Transient);
             return [Message("sent", archivedText, 0), Message("b", "Acknowledged", 1), Message("c", "Promotion", 2)];
         });
         var agent = new FakeAIAgent(NeedsReply, ThreadReply, ThreadReply);
@@ -72,7 +72,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
             Messages = [b.Messages[0] with { Actions = [new("Review report", true)] }]
         }, default));
 
-        await using (var db = await test.Services.GetRequiredService<OwnerScopedDbContextFactory>().CreateDbContextAsync(test.OwnerId))
+        await using (var db = await test.Services.GetRequiredService<OwnerDatabase>().CreateDbContextAsync(test.OwnerId))
         {
             await db.Jobs.Where(j => j.Id == first.Id)
                 .ExecuteUpdateAsync(u => u.SetProperty(j => j.LeaseUntil, DateTimeOffset.UnixEpoch));
@@ -87,7 +87,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.Equal(["m:a", "t:t", "t:t"], reads);
         Assert.Equal(2, agent.Runs.Count);
         Assert.NotNull((await run.StatusAsync()).LastCompleteAtUtc);
-        Assert.Empty(await run.Store.ListPendingAsync(default));
+        Assert.Empty(await run.ListPendingTriageAsync());
         var saved = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
         Assert.True(saved.Messages.Single(m => m.Id == "a").Actions[0].Done);
         Assert.Equal(BriefingSection.Fyi, saved.Messages.Single(m => m.Id == "b").Section);
@@ -194,7 +194,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.True(await run.Queue.FinishAsync(failed, WorkItemStatus.Reconnect, "Reconnect the mailbox.",
             "reconnect", null, TimeSpan.Zero, default));
         Assert.Equal("Reconnect the mailbox.", (await run.StatusAsync()).Error);
-        Assert.Empty(await run.Store.ListPendingAsync(default));
+        Assert.Empty(await run.ListPendingTriageAsync());
 
         var retry = Assert.IsType<JobSnapshot>(await run.Queue.RetryAsync(test.OwnerId, failed.Id, default));
         var claimed = await run.ClaimAsync();
@@ -204,14 +204,14 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.CompleteAsync(claimed, reader, agent);
         Assert.InRange(agent.Runs.Count, 1, 8);
         Assert.Null((await run.StatusAsync()).Error);
-        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.Store.ListPendingAsync(default)));
+        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.ListPendingTriageAsync()));
 
         await run.SyncAsync(false, InboxDatabaseTest.Message("m0", "Changed after the first batch"));
         await run.QueueAsync();
         await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
         Assert.Equal(9, agent.Runs.Count);
         Assert.Null((await run.StatusAsync()).LastCompleteAtUtc);
-        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.Store.ListPendingAsync(default)));
+        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.ListPendingTriageAsync()));
 
         await run.QueueAsync();
         await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
@@ -224,15 +224,23 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     private static ConversationMessage Message(string id, string body, int minute = 0) =>
         new(id, DateTimeOffset.UnixEpoch.AddMinutes(minute), "", "Report", body);
 
+    // Binds as each account's conversation feature and reads with the account's own token source.
     private sealed class Reader(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize = null)
-        : IInboxConversationReader
     {
-        public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(HttpClient client, string provider, TriageThread thread,
-            Func<CancellationToken, Task<string>> authorize, CancellationToken ct)
+        public IConversationFeature Bind(AccountBinding binding) => new Feature(messages, afterAuthorize, binding);
+
+        private sealed class Feature(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize,
+            AccountBinding binding) : IConversationFeature
         {
-            Assert.StartsWith("synthetic-access-", await authorize(ct));
-            if (afterAuthorize is not null) await afterAuthorize();
-            return messages(thread);
+            public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, Func<CancellationToken, Task> authorize,
+                CancellationToken ct)
+            {
+                await authorize(ct);
+                Assert.StartsWith("synthetic-access-", await binding.Tokens.GetAsync(ct));
+                await authorize(ct);
+                if (afterAuthorize is not null) await afterAuthorize();
+                return messages(thread);
+            }
         }
     }
 
@@ -259,15 +267,23 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
 
         public Task<JobSnapshot> QueueAsync() => Queue.EnqueueAsync(Owner,
             new(Guid.NewGuid().ToString("N"), "mail", "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), true, default);
-        public async Task<JobSnapshot> ClaimAsync() => Assert.IsType<JobSnapshot>(await Queue.ClaimAsync(default));
+        public async Task<JobSnapshot> ClaimAsync()
+        {
+            await using var scope = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+            return Assert.IsType<JobSnapshot>(await scope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
+        }
+
+        public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListPendingTriageAsync()
+        {
+            await using var scope = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+            return await scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>().ListPendingTriageAsync(default);
+        }
 
         public Task<JobOutcome> RunAsync(JobSnapshot job, Reader reader, FakeAIAgent agent)
         {
-            var http = Substitute.For<IHttpClientFactory>();
-            http.CreateClient(SyncInboxJobHandler.HttpClientName).Returns(_ => new HttpClient());
             var inference = new InboxTriageInference(new FakeAgentFactory(agent), Options.Create(new CopilotOptions()), TimeProvider.System);
-            var handler = new InboxTriageJob(Store, reader, inference, Accounts, new ConnectedAccountSettings(_ => null), http,
-                Substitute.For<IDelegatedTokenRefresher>(), TimeProvider.System, NullLogger<InboxTriageJob>.Instance);
+            var binder = TestAccountResolver.Create(Accounts, (binding, features) => features.Set(reader.Bind(binding)));
+            var handler = new InboxTriageJob(Store, inference, Accounts, binder, TimeProvider.System);
             return handler.RunAsync(JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)!, new(job, Queue), default);
         }
 

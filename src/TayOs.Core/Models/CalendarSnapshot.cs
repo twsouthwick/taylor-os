@@ -11,8 +11,8 @@ public sealed record CalendarEvent(string Id, string? MeetingId, string Title,
         && !string.Equals(Response, "declined", StringComparison.OrdinalIgnoreCase);
 }
 
-public sealed record OutlookCalendar(string Id, string Name, CalendarEvent[] Events);
-public sealed record CalendarSnapshot(DateTimeOffset From, DateTimeOffset Until, OutlookCalendar[] Calendars);
+public sealed record ProviderCalendar(string Id, string Name, CalendarEvent[] Events);
+public sealed record CalendarSnapshot(DateTimeOffset From, DateTimeOffset Until, ProviderCalendar[] Calendars);
 
 public sealed record CalendarAccount(string Id, string Name, CalendarSnapshot? Snapshot,
     HashSet<string> Excluded, DateTimeOffset? SyncedAt)

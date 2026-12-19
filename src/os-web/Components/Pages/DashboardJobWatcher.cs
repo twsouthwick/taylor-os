@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Primitives;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -5,9 +6,8 @@ using TayOs.Services;
 namespace TayOs.Components.Pages;
 
 internal sealed class DashboardJobWatcher(
-    IAgentOrchestratorService orchestrator, JobSignals signals, TimeProvider clock, ILogger logger) : IAsyncDisposable
+    IAgentOrchestratorService orchestrator, IOwnerChanges changes, ILogger logger) : IAsyncDisposable
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private readonly List<Task> _watches = [];
     private Task<bool> _initialRead = Task.FromResult(true);
     private long _refreshVersion;
@@ -67,7 +67,6 @@ internal sealed class DashboardJobWatcher(
 
     private async Task WatchAsync(OwnerScope owner, Task<bool> initialRead, Func<Task> changed, Func<Exception, Task> dispatchError)
     {
-        using var subscription = signals.Subscribe(owner.Id);
         var ct = owner.Token;
         try
         {
@@ -76,17 +75,27 @@ internal sealed class DashboardJobWatcher(
                 return;
             }
 
+            (IReadOnlyList<WorkItemProgress> Items, string? Error)? rendered = null;
             while (!ct.IsCancellationRequested)
             {
+                var token = changes.Watch(owner.Id, ChangeTopic.Jobs);
+                var wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var registration = token.RegisterChangeCallback(static state => ((TaskCompletionSource)state!).TrySetResult(), wake);
+
                 await RefreshAsync(owner);
                 if (ct.IsCancellationRequested)
                 {
                     break;
                 }
 
-                // Other panes use these renders to refresh their own data even if the jobs haven't changed.
-                await changed();
-                await subscription.Signal.WaitAsync(PollInterval, clock, ct);
+                // Panes watch their own topics, so render only when the jobs or their status message changed. The
+                // poll fallback re-reads the jobs too, which catches changes made outside this process.
+                if (rendered is not { } last || last.Error != Error || !SameJobs(last.Items, WorkItems))
+                {
+                    rendered = (WorkItems, Error);
+                    await changed();
+                }
+                await wake.Task.WaitAsync(ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -97,6 +106,13 @@ internal sealed class DashboardJobWatcher(
             await dispatchError(exception);
         }
     }
+
+    private static bool SameJobs(IReadOnlyList<WorkItemProgress> left, IReadOnlyList<WorkItemProgress> right) =>
+        ReferenceEquals(left, right) || left.Count == right.Count && left.Zip(right).All(pair =>
+            // Summaries and recommendations are lists, so compare them by content.
+            pair.First with { Summaries = pair.Second.Summaries, Recommendations = pair.Second.Recommendations } == pair.Second
+            && pair.First.Summaries.SequenceEqual(pair.Second.Summaries)
+            && pair.First.Recommendations.SequenceEqual(pair.Second.Recommendations));
 
     private async Task RefreshAsync(OwnerScope owner)
     {

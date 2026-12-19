@@ -27,7 +27,7 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, new FakeTimeProvider());
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
         var sessions = new NewsPublisherSessionStore(contexts, new EphemeralDataProtectionProvider(), time);
         var subscriptions = new NewsSubscriptionStore(contexts, time);
@@ -92,11 +92,12 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var alice = await new AppUserStore(factory, new FakeTimeProvider()).ResolveAsync("https://login.example.test", "alice", null, default);
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
         var sessions = new NewsPublisherSessionStore(contexts, new EphemeralDataProtectionProvider(), time);
         var subscriptions = new NewsSubscriptionStore(contexts, time);
-        var refresh = new NewsRefreshStore(contexts, time);
+        var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        var refresh = new NewsRefreshStore(contexts, time, changes);
         Assert.Equal(1, await subscriptions.InsertAsync(alice,
             [(new("https://feeds.example.test/fixture.xml", new("Fixture", null)), null)], default));
         var subscription = Assert.Single(await subscriptions.ListAsync(alice)).Id;
@@ -116,10 +117,12 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var first = Assert.IsType<NewsPublisherFetchSession>(await sessions.ReadForFetchAsync(alice, publisher, origin, default)).Revision;
         Assert.True(await sessions.SaveAsync(alice, publisher, origin, cookies, default));
         var second = Assert.IsType<NewsPublisherFetchSession>(await sessions.ReadForFetchAsync(alice, publisher, origin, default)).Revision;
-        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
-            new ProtectedCache(new EphemeralDataProtectionProvider()));
+        var options = Options.Create(new JobRunnerOptions());
+        var queue = new PostgresJobQueue(contexts, options, new JobSignals(),
+            new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
+        var systemJobs = new PostgresJobSystemStore(factory, options, changes);
         await queue.EnqueueAsync(alice, new TabWorkRequest("refresh", "news", "Refresh", Kind: JobKind.RefreshNews), replaySafe: true, default);
-        var claimed = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        var claimed = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         var lease = new JobLease(alice, claimed.Id, claimed.LeaseToken);
 
         // Read before the owner signed in again, or before they signed in at all: dropped, not saved over the new session.

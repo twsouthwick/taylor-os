@@ -19,7 +19,7 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero));
         var now = time.GetUtcNow();
         var users = new AppUserStore(factory, time);
@@ -48,13 +48,16 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         await readerDb.SaveChangesAsync();
         await otherDb.SaveChangesAsync();
 
-        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()),
-            new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()), time);
+        var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        var options = Options.Create(new JobRunnerOptions());
+        var queue = new PostgresJobQueue(contexts, options,
+            new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()), changes, time);
+        var systemJobs = new PostgresJobSystemStore(factory, options, changes);
         var enqueued = await queue.EnqueueAsync(reader,
             new("refresh", "news", "Refresh news feeds", Kind: JobKind.RefreshNews), replaySafe: true, default);
-        var job = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(enqueued.Id, job.Id);
-        var store = new NewsRefreshStore(contexts, time);
+        var store = new NewsRefreshStore(contexts, time, changes);
         var article = new SourceArticle(ArticleAvailability.FullArticle, "Fixture article",
             new("Publisher title", "New article text", null, null));
         await store.SaveAsync(new(reader, job.Id, job.LeaseToken), job.ExecutionId, readerFeed,

@@ -23,7 +23,6 @@ internal interface IJobQueue
     Task<JobSnapshot?> GetAsync(Guid ownerId, Guid id, CancellationToken ct);
     Task<JobSnapshot?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct);
     Task<bool> CancelAsync(Guid ownerId, Guid id, CancellationToken ct);
-    Task<JobSnapshot?> ClaimAsync(CancellationToken ct);
     Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct);
     Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
     Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
@@ -34,33 +33,21 @@ internal interface IJobQueue
     bool TryReadResult(JobSnapshot job, out JobResult? result);
 }
 
-internal interface IInboxSyncScheduleStore
-{
-    Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct);
-
-    /// <summary>
-    /// Connections with calendar access that have never refreshed their calendars and have no calendar refresh
-    /// job yet, so connecting an account starts its first calendar sync without a separate step.
-    /// </summary>
-    Task<IReadOnlyList<(Guid OwnerId, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct);
-}
-
-internal interface INewsRefreshScheduleStore
-{
-    Task<List<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct);
-}
-
-internal sealed class PostgresJobQueue(
-    IDbContextFactory<TayOsDbContext> contexts,
-    OwnerScopedDbContextFactory ownerContexts,
+/// <summary>
+/// The durable, owner-scoped job queue. This file admits work: under the owner lock, enqueue and retry check the request
+/// (<see cref="JobAdmission"/> for rules that need no data), coalesce it with active work, and record an idempotency key
+/// or request alias so a replayed request returns the same job. Lease operations are in PostgresJobQueue.Leases.cs;
+/// <see cref="PostgresJobSystemStore"/> owns cross-owner claims and scheduling reads.
+/// </summary>
+internal sealed partial class PostgresJobQueue(
+    OwnerDatabase ownerContexts,
     IOptions<JobRunnerOptions> options,
     JobSignals signals,
     ProtectedCache cache,
-    TimeProvider? time = null) : IJobQueue, IInboxSyncScheduleStore, INewsRefreshScheduleStore
+    IOwnerChangePublisher changes,
+    TimeProvider? time = null) : IJobQueue
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
-    // Matches the inbox_messages.ProviderMessageId column.
-    private const int MaxMessageIdLength = 512;
     private readonly JobRunnerOptions _options = options.Value;
 
     public JobResult? ReadResult(JobSnapshot job) => cache.ReadJobResult(job);
@@ -85,56 +72,6 @@ internal sealed class PostgresJobQueue(
         return (await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id, ct))?.ToSnapshot();
     }
 
-    public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        // This cross-owner read only identifies scheduling candidates; each job runs owner-scoped.
-        var due = await db.ConnectedAccounts.IgnoreQueryFilters().AsNoTracking()
-            .Where(a => (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
-            .Where(a => !db.InboxSyncStates.IgnoreQueryFilters().Any(s => s.OwnerId == a.OwnerId && s.MailboxAlias == a.ConnectionId
-                && (s.Status == InboxSyncStatus.Reconnect || s.LastAttemptAtUtc > dueBefore)))
-            .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
-                && j.Kind == JobKind.SyncInbox && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)))
-            .Select(a => new { a.OwnerId, a.ConnectionId }).ToListAsync(ct);
-        return due.Select(a => (a.OwnerId, a.ConnectionId)).ToList();
-    }
-
-    public async Task<IReadOnlyList<(Guid OwnerId, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        // Like ListDueAsync, this cross-owner read only identifies candidates; the queue rechecks ownership, access and
-        // eligibility under the owner's lock.
-        var candidates = await db.ConnectedAccounts.IgnoreQueryFilters().AsNoTracking()
-            .Where(a => (a.Capabilities & ConnectedAccountCapabilities.Calendar) != 0 && a.CalendarSyncedAt == null)
-            .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
-                && j.Kind == JobKind.SyncCalendar && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)))
-            .Select(a => new { a.OwnerId, a.ConnectionId, a.Revision }).ToListAsync(ct);
-        if (candidates.Count == 0)
-        {
-            return [];
-        }
-
-        // Each grant revision gets one attempt, so an attempt that ended in Reconnect doesn't block the renewed grant.
-        var keys = candidates.Select(a => "request:" + FirstCalendarSyncRequestId(a.ConnectionId, a.Revision)).ToList();
-        var attempted = (await db.Jobs.IgnoreQueryFilters().Where(j => keys.Contains(j.IdempotencyKey)).Select(j => j.IdempotencyKey)
-            .Concat(db.JobRequestAliases.IgnoreQueryFilters().Where(a => keys.Contains(a.IdempotencyKey)).Select(a => a.IdempotencyKey))
-            .ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
-        return candidates.Where(a => !attempted.Contains("request:" + FirstCalendarSyncRequestId(a.ConnectionId, a.Revision)))
-            .Select(a => (a.OwnerId, a.ConnectionId, a.Revision)).ToList();
-    }
-
-    internal static string FirstCalendarSyncRequestId(string alias, Guid revision) => $"calendar-first-sync:{alias}:{revision:N}";
-
-    public async Task<List<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        // Only owner IDs cross scopes; the queue rechecks eligibility under the owner's lock.
-        var coalescing = CoalescingNewsJobs(db.Jobs.IgnoreQueryFilters(), dueBefore);
-        return await db.NewsSubscriptions.IgnoreQueryFilters().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
-            .Select(feed => feed.OwnerId).Union(db.NewsOpmlLists.IgnoreQueryFilters().Select(list => list.OwnerId)).Distinct()
-            .Where(owner => !coalescing.Any(job => job.OwnerId == owner)).ToListAsync(ct);
-    }
-
     public async Task<JobSnapshot> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct) =>
         (await (request.Kind is JobKind.RefreshNews or JobKind.DigestNews
             ? PersistenceAccessException.TranslateAsync(() => EnqueueCoreAsync(ownerId, request, replaySafe, ct))
@@ -145,15 +82,15 @@ internal sealed class PostgresJobQueue(
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // Assign queue sequence numbers in commit order for each owner.
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
 
         var alias = request.ConnectionAlias;
-        var key = $"request:{request.Id}";
+        var key = JobAdmission.RequestKey(request.Id);
         CalendarChangePlan? calendarPlan = null;
         if (request.Kind == JobKind.PreviewCalendarChanges)
         {
             var change = request.CalendarChange ?? throw new CalendarChangeRejectedException("Select calendars and a UTC date range.");
-            ValidateCalendarChange(change);
+            JobAdmission.ValidateCalendarChange(change);
             if (alias != change.Destination.Connection || await CalendarChangeSafety.ReadAsync(db, alias, ct) is null
                 || change.Source is { } source && await CalendarChangeSafety.ReadAsync(db, source.Connection, ct) is null)
             {
@@ -175,7 +112,7 @@ internal sealed class PostgresJobQueue(
             }
             calendarPlan = plan;
             alias = plan.Destination.Alias;
-            key = $"calendar-confirm:{preview.Id:N}";
+            key = JobAdmission.CalendarConfirmKey(preview.Id);
             replaySafe = false;
         }
         if (request.Kind == JobKind.ApplyCleanupPlan)
@@ -190,7 +127,7 @@ internal sealed class PostgresJobQueue(
             {
                 throw new InvalidOperationException("The Inbox briefing changed. Prepare a new review.");
             }
-            key = $"confirm:{preview.Id:N}";
+            key = JobAdmission.CleanupConfirmKey(preview.Id);
         }
 
         if ((request.Kind == JobKind.PrepareBriefingCleanup) != (request.BriefingCleanup is not null)
@@ -200,32 +137,7 @@ internal sealed class PostgresJobQueue(
             throw new InvalidOperationException("Select cleanup from the current Inbox briefing.");
         }
 
-        if ((request.Kind == JobKind.AgenticCleanupTurn) != (request.CleanupChat is not null)
-            || request.CleanupChat is { IsValid: false })
-        {
-            throw new InvalidOperationException(
-                $"Ask for cleanup in at most {CleanupChatTurn.MaxMessageLength} characters, with at most {CleanupChatTurn.MaxHistory} earlier requests.");
-        }
-
-        if (request.Kind == JobKind.RefreshNews && alias is not null)
-        {
-            throw new InvalidOperationException("News refresh does not use a mailbox connection.");
-        }
-
-        if (request.Kind == JobKind.DigestMessages && alias is not null)
-        {
-            throw new InvalidOperationException("The Messages digest covers every connection; don't select one.");
-        }
-
-        if (request.Kind == JobKind.DigestNews && alias is not null)
-        {
-            throw new InvalidOperationException("The News digest does not use a mailbox connection.");
-        }
-
-        if (alias is null && request.Kind is not (JobKind.AnalyzeDashboard or JobKind.RefreshNews or JobKind.DigestMessages or JobKind.DigestNews))
-        {
-            throw new InvalidOperationException("Select a connection before queueing this job.");
-        }
+        JobAdmission.RequireConnectionRules(request, alias);
 
         if (alias is not null && !await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct))
         {
@@ -251,7 +163,7 @@ internal sealed class PostgresJobQueue(
         }
 
         if (request.MessageId is { } messageId && (request.Kind != JobKind.SummarizeMessages
-            || messageId.Length is 0 or > MaxMessageIdLength
+            || messageId.Length is 0 or > JobAdmission.MaxMessageIdLength
             || !await db.InboxMessages.AnyAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId, ct)))
         {
             throw new InvalidOperationException("Select a message from this owner's synced Inbox to summarize.");
@@ -294,27 +206,9 @@ internal sealed class PostgresJobQueue(
             return aliased;
         }
 
-        // One digest refresh at a time: a request while one is queued or running is acknowledged as that job.
-        if (request.Kind is JobKind.DigestMessages or JobKind.DigestNews
-            && await ActiveDigestAsync(db, request.Kind, ct) is { } activeDigest)
+        if (await ActiveJobAsync(db, request.Kind, alias, request.ScheduledNewsDueBeforeUtc, ct) is { } active)
         {
-            return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeDigest, ct);
-        }
-
-        // Likewise one calendar refresh per connection, so a manual refresh and the scheduler's first one don't both run.
-        if (request.Kind == JobKind.SyncCalendar && await db.Jobs.Where(j => j.ConnectionAlias == alias && j.Kind == JobKind.SyncCalendar
-                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
-            .OrderBy(j => j.Sequence).FirstOrDefaultAsync(ct) is { } activeCalendar)
-        {
-            return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeCalendar, ct);
-        }
-
-        if (request.Kind is JobKind.SyncInbox or JobKind.TriageInbox
-            && await db.Jobs.Where(j => j.ConnectionAlias == alias && j.Kind == request.Kind
-                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
-            .OrderBy(j => j.Sequence).FirstOrDefaultAsync(ct) is { } activeInboxJob)
-        {
-            return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeInboxJob, ct);
+            return await AcknowledgeAsAsync(db, transaction, ownerId, key, active, ct);
         }
 
         Guid? triageConsent = request.Kind != JobKind.TriageInbox ? null
@@ -324,12 +218,6 @@ internal sealed class PostgresJobQueue(
         string payload;
         if (request.Kind == JobKind.RefreshNews)
         {
-            var refresh = await ExistingNewsRefresh(db, request.ScheduledNewsDueBeforeUtc, ct);
-            if (refresh is not null)
-            {
-                return await AcknowledgeAsAsync(db, transaction, ownerId, key, refresh, ct);
-            }
-
             var ids = await db.NewsSubscriptions.Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
                 .OrderBy(feed => feed.Id).Select(feed => feed.Id).ToArrayAsync(ct);
             var lists = await db.NewsOpmlLists.OrderBy(list => list.Id).Select(list => list.Id).ToArrayAsync(ct);
@@ -361,14 +249,24 @@ internal sealed class PostgresJobQueue(
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        signals.Publish(ownerId, wakeWorker: true);
+        signals.Worker.Pulse();
+        changes.Publish(ownerId, ChangeTopic.Jobs);
         return job;
     }
 
-    private static Task<Job?> ActiveDigestAsync(TayOsDbContext db, JobKind kind, CancellationToken ct) =>
-        db.Jobs.Where(j => j.Kind == kind
-                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
-            .OrderByDescending(j => j.Sequence).FirstOrDefaultAsync(ct)!;
+    // The job a request is acknowledged as instead of queueing another, by the kind's JobAdmission.Coalescing scope.
+    private static Task<Job?> ActiveJobAsync(TayOsDbContext db, JobKind kind, string? alias, DateTimeOffset? newsDueBeforeUtc,
+        CancellationToken ct)
+    {
+        var active = db.Jobs.Where(j => j.Kind == kind && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running));
+        return JobAdmission.Coalescing(kind) switch
+        {
+            JobCoalescing.SameKind => active.OrderByDescending(j => j.Sequence).FirstOrDefaultAsync(ct),
+            JobCoalescing.SameKindAndConnection => active.Where(j => j.ConnectionAlias == alias).OrderBy(j => j.Sequence).FirstOrDefaultAsync(ct),
+            JobCoalescing.NewsRefresh => ExistingNewsRefresh(db, newsDueBeforeUtc, ct),
+            _ => Task.FromResult<Job?>(null)
+        };
+    }
 
     // A repeated confirmation returns the original apply job only for the exact preview it confirmed.
     private static async Task RequireConfirmedDigestAsync(TayOsDbContext db, TabWorkRequest request, Job job, CancellationToken ct)
@@ -380,25 +278,11 @@ internal sealed class PostgresJobQueue(
         }
     }
 
-    private static void ValidateCalendarChange(CalendarChangeRequest change)
-    {
-        _ = change.GetWindow();
-        if (!Valid(change.Destination) || change.Source is { } source && !Valid(source)
-            || change.Source == change.Destination || change.Source is null && change.RemoveMissing)
-        {
-            throw new CalendarChangeRejectedException("Select a destination and, for import, a different source calendar.");
-        }
-
-        static bool Valid(CalendarSelection? selection) =>
-            selection is not null && !string.IsNullOrWhiteSpace(selection.Connection) && selection.Connection.Length <= 120
-            && !string.IsNullOrWhiteSpace(selection.CalendarId) && selection.CalendarId.Length <= 1024;
-    }
-
     public async Task<JobSnapshot?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct)
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
 
         var original = await db.Jobs.SingleOrDefaultAsync(j => j.Id == id && j.ReplaySafe
             && (j.Status == WorkItemStatus.Failed || j.Status == WorkItemStatus.Reconnect), ct);
@@ -407,7 +291,7 @@ internal sealed class PostgresJobQueue(
             return null;
         }
 
-        var key = $"retry:{id:N}";
+        var key = JobAdmission.RetryKey(id);
         var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct)
             ?? await FindAliasedJobAsync(db, key, ct);
         if (existing is not null)
@@ -415,16 +299,11 @@ internal sealed class PostgresJobQueue(
             return existing.ToSnapshot();
         }
 
-        if (original.Kind == JobKind.RefreshNews && await ExistingNewsRefresh(db, null, ct) is { } refresh)
+        // As in EnqueueAsync, retrying a News refresh or a digest while one is active is acknowledged as that job.
+        if (JobAdmission.Coalescing(original.Kind) is JobCoalescing.NewsRefresh or JobCoalescing.SameKind
+            && await ActiveJobAsync(db, original.Kind, original.ConnectionAlias, null, ct) is { } active)
         {
-            return (await AcknowledgeAsAsync(db, transaction, ownerId, key, refresh, ct)).ToSnapshot();
-        }
-
-        // As in EnqueueAsync, retrying a digest while one is queued or running is acknowledged as that job.
-        if (original.Kind is JobKind.DigestMessages or JobKind.DigestNews
-            && await ActiveDigestAsync(db, original.Kind, ct) is { } activeDigest)
-        {
-            return (await AcknowledgeAsAsync(db, transaction, ownerId, key, activeDigest, ct)).ToSnapshot();
+            return (await AcknowledgeAsAsync(db, transaction, ownerId, key, active, ct)).ToSnapshot();
         }
 
         var job = NewJob(ownerId, original.Kind, original.ConnectionAlias, key, original.ReplaySafe,
@@ -436,168 +315,9 @@ internal sealed class PostgresJobQueue(
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        signals.Publish(ownerId, wakeWorker: true);
+        signals.Worker.Pulse();
+        changes.Publish(ownerId, ChangeTopic.Jobs);
         return job.ToSnapshot();
-    }
-
-    public async Task<bool> CancelAsync(Guid ownerId, Guid id, CancellationToken ct)
-    {
-        await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
-        var updated = await db.Database.ExecuteSqlAsync($"""
-            UPDATE jobs
-            SET "CancelRequested" = true, "UpdatedAt" = clock_timestamp(),
-                "Status" = CASE WHEN "Status" = 'Queued' THEN 'Cancelled' ELSE "Status" END,
-                "CompletedAt" = CASE WHEN "Status" = 'Queued' THEN clock_timestamp() ELSE NULL END,
-                "Error" = CASE WHEN "Status" = 'Queued' THEN NULL ELSE "Error" END,
-                "Message" = CASE WHEN "Status" = 'Queued' THEN 'Cancelled.' ELSE 'Cancellation requested.' END
-            WHERE "OwnerId" = {ownerId} AND "Id" = {id} AND "Status" IN ('Queued', 'Running') AND NOT "CancelRequested"
-            """, ct);
-        if (updated != 0)
-        {
-            signals.Publish(ownerId, wakeWorker: true);
-        }
-
-        return updated != 0;
-    }
-
-    public async Task<JobSnapshot?> ClaimAsync(CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await LockCapacityAsync(db, ct);
-        var now = await DatabaseTimeAsync(db, ct);
-        if (await db.Jobs.IgnoreQueryFilters().CountAsync(j => j.Status == WorkItemStatus.Running && j.LeaseUntil > now, ct)
-            >= _options.MaxConcurrency)
-        {
-            return null;
-        }
-
-        // A delayed or locked lane head still blocks later work in that lane.
-        var candidates = await db.Jobs.FromSql($"""
-            SELECT j.* FROM jobs AS j
-            WHERE ((j."Status" = 'Queued' AND j."AvailableAt" <= {now})
-                   OR (j."Status" = 'Running' AND j."LeaseUntil" <= {now}))
-              AND NOT EXISTS (
-                  SELECT 1 FROM jobs AS earlier
-                  WHERE earlier."OwnerId" = j."OwnerId" AND earlier."Lane" = j."Lane"
-                    AND earlier."Sequence" < j."Sequence" AND earlier."Status" IN ('Queued', 'Running'))
-            ORDER BY j."Sequence"
-            LIMIT 1 FOR UPDATE OF j SKIP LOCKED
-            """).IgnoreQueryFilters().ToListAsync(ct);
-        if (candidates.SingleOrDefault() is not Job job)
-        {
-            return null;
-        }
-
-        db.SetOwner(job.OwnerId);
-        job.UpdatedAt = now;
-        if (job.CancelRequested || (job.Status == WorkItemStatus.Running && (!job.ReplaySafe || job.Attempts >= _options.MaxAttempts)))
-        {
-            job.Status = job.CancelRequested ? WorkItemStatus.Cancelled : WorkItemStatus.Failed;
-            job.Message = job.CancelRequested ? "Cancelled."
-                : job.ReplaySafe ? "The job lost its lease and exhausted its attempts."
-                : "The outcome is unknown. Reconcile it or create a new preview before trying again.";
-            job.Error = job.CancelRequested ? null : "lease_expired";
-            job.CompletedAt = now;
-            job.LeaseToken = null;
-            job.LeaseUntil = null;
-        }
-        else
-        {
-            job.Status = WorkItemStatus.Running;
-            job.Attempts++;
-            job.StartedAt ??= now;
-            job.LeaseUntil = now + _options.LeaseDuration;
-            job.LeaseToken = Guid.NewGuid();
-            job.Message = job.Attempts == 1 ? "Running." : $"Running attempt {job.Attempts}.";
-        }
-
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
-        signals.Publish(job.OwnerId);
-        return job.ToSnapshot();
-    }
-
-    public async Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct)
-    {
-        await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await LockCapacityAsync(db, ct);
-        var updated = await db.Database.ExecuteSqlAsync($"""
-            UPDATE jobs SET "LeaseUntil" = clock_timestamp() + {_options.LeaseDuration}
-            WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
-              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
-              AND (NOT "CancelRequested" OR {job.Kind == JobKind.ApplyCalendarChanges})
-            """, ct);
-        await transaction.CommitAsync(ct);
-        return updated != 0;
-    }
-
-    public Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
-        CheckpointCoreAsync(job, checkpoint, progress, message, result, allowAfterCancellation: false, ct);
-
-    public Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
-        CheckpointCoreAsync(job, checkpoint, progress, message, result,
-            allowAfterCancellation: job.Kind == JobKind.ApplyCalendarChanges, ct);
-
-    private async Task<bool> CheckpointCoreAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result,
-        bool allowAfterCancellation, CancellationToken ct)
-    {
-        await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
-        var updated = await db.Database.ExecuteSqlAsync($"""
-            UPDATE jobs SET "Checkpoint" = {checkpoint}, "Progress" = {progress}, "Message" = {message},
-                            "Result" = CAST({cache.SealJobResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result))} AS jsonb),
-                            "UpdatedAt" = clock_timestamp()
-            WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
-              AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
-              AND (NOT "CancelRequested" OR {allowAfterCancellation})
-            """, ct);
-        if (updated != 0)
-        {
-            signals.Publish(job.OwnerId);
-        }
-
-        return updated != 0;
-    }
-
-    public async Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error,
-        JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false)
-    {
-        await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
-        // The attempt's running Copilot sessions end in the same statement, from the job's final status.
-        var updated = (await db.Database.SqlQuery<int>($"""
-            WITH finished AS (
-                UPDATE jobs
-                SET "Status" = CASE WHEN "CancelRequested" THEN 'Cancelled' ELSE {status.ToString()} END,
-                    "Message" = CASE WHEN "CancelRequested" THEN 'Cancelled.' ELSE {message} END,
-                    "Error" = CASE WHEN "CancelRequested" THEN NULL ELSE {error} END,
-                    "Result" = CASE WHEN "CancelRequested" THEN "Result"
-                               ELSE COALESCE(CAST({(result is null ? null : cache.SealJobResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result)))} AS jsonb), "Result") END,
-                    "Progress" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Completed} THEN 100 ELSE "Progress" END,
-                    "UpdatedAt" = clock_timestamp(), "AvailableAt" = clock_timestamp() + {delay},
-                    "CompletedAt" = CASE WHEN NOT "CancelRequested" AND {status == WorkItemStatus.Queued} THEN NULL ELSE clock_timestamp() END,
-                    "LeaseToken" = NULL, "LeaseUntil" = NULL
-                WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
-                  AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
-                  AND (NOT {requireCancellation} OR "CancelRequested")
-                RETURNING "OwnerId", "Id", "Attempts", "Status"),
-            ended AS (
-                UPDATE copilot_sessions AS s
-                SET "Status" = CASE f."Status" WHEN 'Completed' THEN 'Completed' WHEN 'Cancelled' THEN 'Cancelled' ELSE 'Failed' END,
-                    "EndedAtUtc" = clock_timestamp()
-                FROM finished AS f
-                WHERE s."OwnerId" = f."OwnerId" AND s."JobId" = f."Id" AND s."Attempt" = f."Attempts" AND s."Status" = 'Running'
-                RETURNING 1)
-            SELECT count(*)::int AS "Value" FROM finished
-            """).ToListAsync(ct)).Single();
-        if (updated != 0)
-        {
-            signals.Publish(job.OwnerId, wakeWorker: true);
-            if (status == WorkItemStatus.Completed && job.Kind is JobKind.SyncInbox or JobKind.TriageInbox)
-                signals.InboxSchedule.Pulse();
-        }
-
-        return updated != 0;
     }
 
     private static Job NewJob(Guid ownerId, JobKind kind, string? alias, string key, bool replaySafe, string payload, DateTimeOffset now)
@@ -606,12 +326,7 @@ internal sealed class PostgresJobQueue(
         return new Job
         {
             Id = id, ExecutionId = id, OwnerId = ownerId, Kind = kind, ConnectionAlias = alias,
-            Lane = kind switch
-            {
-                JobKind.RefreshNews or JobKind.DigestNews => ":news",
-                JobKind.DigestMessages => ":messages",
-                _ => alias ?? ""
-            },
+            Lane = JobAdmission.Lane(kind, alias),
             IdempotencyKey = key, ReplaySafe = replaySafe, Payload = payload,
             CreatedAt = now, UpdatedAt = now, AvailableAt = now
         };
@@ -639,11 +354,4 @@ internal sealed class PostgresJobQueue(
         await transaction.CommitAsync(ct);
         return job;
     }
-
-    private static Task LockCapacityAsync(TayOsDbContext db, CancellationToken ct) =>
-        // Serialize capacity checks with renewals so an uncommitted renewal cannot hide an occupied slot.
-        db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended('taylor-os:web-job-capacity', 0))", ct);
-
-    private static async Task<DateTimeOffset> DatabaseTimeAsync(TayOsDbContext db, CancellationToken ct) =>
-        (await db.Database.SqlQuery<DateTimeOffset>($"""SELECT clock_timestamp() AS "Value" """).ToListAsync(ct)).Single();
 }

@@ -1,7 +1,6 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
 @inherits PaneComponent
-@implements IDisposable
 @inject IAgentOrchestratorService Orchestrator
 @inject IMailboxSelection SelectionStore
 @inject IMailPaneInbox Inbox
@@ -101,13 +100,13 @@
             OwnerIdentity.GetOwnerId(authenticationState.User), () => OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask))
         {
             WorkItems = Context.WorkItems,
-            ReloadAsync = ReloadAsync
+            ReloadAsync = ReloadAsync,
+            RenderAsync = () => InvokeAsync(StateHasChanged)
         };
         _cleanup = new MailCleanupState(_session);
         _inbox = new MailInboxState(_session, _cleanup.LoadAsync);
         _actions = new MailMessageActions(_session, _inbox);
         _selection = new MailProviderSelection(_session, SelectionStore);
-        _session.Changed += OnStateChanged;
 
         _selection.Load();
         if (_session.OwnerId is null)
@@ -115,24 +114,30 @@
             _inbox.Loaded = true;
             return;
         }
+        // Syncs, triage and reconnects publish these; the poll fallback also retries a failed load.
+        Watch([ChangeTopic.Inbox(), ChangeTopic.Account()], ReloadAsync);
         await _inbox.LoadAsync();
     }
 
     protected override async Task OnParametersSetAsync()
     {
         _session.WorkItems = Context.WorkItems;
-        // Reload saved Inbox data when an Inbox or cleanup job for this owner changes state.
+        // Classification and cleanup jobs save results that don't publish an Inbox change, so reload when they change state.
         var fingerprint = string.Join("|", Context.WorkItems
-            .Where(item => item.Kind is JobKind.SyncInbox or JobKind.ClassifyMessages or JobKind.BuildCleanupPreview or JobKind.ApplyCleanupPlan
+            .Where(item => item.Kind is JobKind.ClassifyMessages or JobKind.BuildCleanupPreview or JobKind.ApplyCleanupPlan
                 or JobKind.AgenticCleanupTurn)
             .Select(item => $"{item.Id}:{item.Status}:{item.UpdatedAt.UtcTicks}"));
-        // A failed load is retried on every later poll, even when the job list hasn't changed.
-        if (_session.OwnerId is not null && _jobFingerprint is not null && (fingerprint != _jobFingerprint || _inbox.LoadFailed))
+        if (_session.OwnerId is not null && _jobFingerprint is not null && fingerprint != _jobFingerprint)
         {
             await ReloadAsync();
         }
         _jobFingerprint = fingerprint;
+        ApplyDestination();
+    }
 
+    // A Needs you destination waits for a successful load, so a reload after a failure can still open its message.
+    private void ApplyDestination()
+    {
         var destination = Navigation?.Current;
         if (destination != _destination && (destination?.Section != "needs-you" || _inbox.Loaded && !_inbox.LoadFailed))
         {
@@ -164,7 +169,9 @@
         {
             await _list.RefreshAsync();
         }
-        _session.NotifyChanged();
+        ApplyDestination();
+        // Actions in child components reload through the session, so render the whole pane, not just the child.
+        await _session.RenderAsync();
     }
 
     private async Task ApplyFiltersAsync()
@@ -187,14 +194,4 @@
     }
 
     private void ShowView(MailView view) => _view = view;
-
-    private void OnStateChanged() => _ = InvokeAsync(StateHasChanged);
-
-    public void Dispose()
-    {
-        if (_session is not null)
-        {
-            _session.Changed -= OnStateChanged;
-        }
-    }
 }

@@ -51,7 +51,7 @@ internal interface ICopilotSessionStore
         CancellationToken ct);
 }
 
-internal sealed class CopilotSessionStore(OwnerScopedDbContextFactory contexts, ProtectedCache protection, TimeProvider time)
+internal sealed class CopilotSessionStore(OwnerDatabase contexts, ProtectedCache protection, TimeProvider time)
     : ICopilotSessionStore
 {
     internal const int MaxNameLength = 128;
@@ -159,23 +159,4 @@ internal sealed class CopilotSessionStore(OwnerScopedDbContextFactory contexts, 
     /// </summary>
     internal static Task<int> DeleteCrossConnectionAsync(TayOsDbContext db, CancellationToken ct) =>
         db.CopilotSessions.Where(s => db.Jobs.Any(j => j.Id == s.JobId && j.ConnectionAlias == null)).ExecuteDeleteAsync(ct);
-
-    /// <summary>
-    /// System-wide retention: ends sessions whose job attempt is no longer running (for example after a restart), then
-    /// deletes sessions that ended before the retention cutoff. Their events cascade. Nothing is materialized.
-    /// </summary>
-    internal static async Task PruneAsync(TayOsDbContext db, DateTimeOffset now, TimeSpan retention, CancellationToken ct)
-    {
-        var stale = db.CopilotSessions.IgnoreQueryFilters().Where(s => s.Status == CopilotSessionStatus.Running
-            && !db.Jobs.IgnoreQueryFilters().Any(j => j.Id == s.JobId && j.Status == WorkItemStatus.Running && j.Attempts == s.Attempt));
-        await stale.Where(s => db.Jobs.IgnoreQueryFilters().Any(j => j.Id == s.JobId && j.Status == WorkItemStatus.Cancelled))
-            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Status, CopilotSessionStatus.Cancelled)
-                .SetProperty(s => s.EndedAtUtc, now), ct);
-        await stale.ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Status, CopilotSessionStatus.Failed)
-            .SetProperty(s => s.EndedAtUtc, now), ct);
-
-        var cutoff = now - retention;
-        await db.CopilotSessions.IgnoreQueryFilters()
-            .Where(s => s.Status != CopilotSessionStatus.Running && s.EndedAtUtc <= cutoff).ExecuteDeleteAsync(ct);
-    }
 }

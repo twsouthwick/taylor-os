@@ -70,7 +70,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             var queue = data.Queue;
             var queued = await queue.EnqueueAsync(data.OwnerId, new(Guid.NewGuid().ToString("N"), "mail", "Refresh",
                 Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias), true, default);
-            var running = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+            var running = Assert.IsType<JobSnapshot>(await data.SystemJobs.ClaimAsync(default));
             Assert.Equal(queued.Id, running.Id);
             var snapshot = Assert.IsType<BriefingSnapshot>(await data.Briefings.ReadInputsAsync(data.OwnerId, alias, limit, default));
             var briefing = new InboxBriefing(running.Id, Guid.NewGuid(), snapshot.GrantRevision, test.Clock.GetUtcNow(),
@@ -116,7 +116,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         };
         var queued = await queue.EnqueueAsync(owner, new("legacy", "mail", "Refresh",
             Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias), true, default);
-        var job = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        var job = Assert.IsType<JobSnapshot>(await data.SystemJobs.ClaimAsync(default));
         Assert.Equal(queued.Id, job.Id);
         var legacy = new InboxBriefing(job.Id, Guid.NewGuid(), input.GrantRevision, test.Clock.GetUtcNow(),
             input.Messages.Where(m => m.Id != "promoted").Select(m => new BriefingMessage(m.Id, m.ContentVersion, m.Sender,
@@ -134,7 +134,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         {
             var preview = await queue.EnqueueAsync(owner, new("preview", "mail", "Review",
                 Kind: JobKind.BuildCleanupPreview, ConnectionAlias: alias), true, default);
-            var running = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+            var running = Assert.IsType<JobSnapshot>(await data.SystemJobs.ClaimAsync(default));
             Assert.Equal(preview.Id, running.Id);
             var (result, plan) = await data.BriefingCleanup.BuildAsync(owner, alias, running.Id, input.GrantRevision,
                 new(owner, running.Id, running.LeaseToken), default);
@@ -222,7 +222,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         async Task<JobSnapshot> QueueAndClaimAsync(TabWorkRequest request)
         {
             var queued = await queue.EnqueueAsync(data.OwnerId, request, request.Kind != JobKind.ApplyCleanupPlan, default);
-            var running = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+            var running = Assert.IsType<JobSnapshot>(await data.SystemJobs.ClaimAsync(default));
             Assert.Equal(queued.Id, running.Id);
             return running;
         }
@@ -291,7 +291,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         var replay = await test.ConfirmAsync(plan.Id, changed.Digest);
         Assert.Equal((jobs[0].Id, WorkItemStatus.Completed), (replay.Id, replay.Status));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.ConfirmAsync(plan.Id, plan.Digest));
-        Assert.Null(await test.Data.Queue.ClaimAsync(default));
+        Assert.Null(await test.Data.SystemJobs.ClaimAsync(default));
 
         // That job ended without applying, so the plan is finalized rather than shown as still running.
         var orphaned = Assert.IsType<CleanupPlanView>(await test.Store.GetLatestAsync(test.Data.OwnerId, alias, default));
@@ -327,7 +327,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         await test.Data.ReconnectAsync(test.Data.OwnerId, alias, "google", "alice-google");
 
         Assert.Equal(CleanupPlanStatus.Expired, (await test.Store.GetLatestAsync(test.Data.OwnerId, alias, default))!.Status);
-        Assert.Null(await test.Data.Queue.ClaimAsync(default));
+        Assert.Null(await test.Data.SystemJobs.ClaimAsync(default));
         await using var db = await test.Data.Scoped.CreateDbContextAsync(test.Data.OwnerId);
         Assert.False(await db.Jobs.AnyAsync(j => j.Id == apply.Id));
         Assert.False((await test.Data.Accounts.GetGrantAsync(test.Data.OwnerId, alias, default))!.CleanupEnabled);
@@ -717,8 +717,9 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
         public CleanupPlanStore Store => new(Data.Scoped, Clock);
 
-        private PostgresJobQueue Queue => new(Data.Factory, Data.Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }),
-            new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()), Clock);
+        private PostgresJobQueue Queue => new(Data.Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }),
+            new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()),
+            new OwnerChanges(Clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance), Clock);
 
         public static async Task<CleanupTest> CreateAsync(PostgresFixture postgres) => new(await InboxDataTest.CreateAsync(postgres));
 
@@ -827,7 +828,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
         public async Task<(JobSnapshot Job, JobLease Lease)> ClaimAsync(JobKind kind)
         {
-            var claimed = Assert.IsType<JobSnapshot>(await Queue.ClaimAsync(default));
+            var claimed = Assert.IsType<JobSnapshot>(await Data.SystemJobs.ClaimAsync(default));
             Assert.Equal(kind, claimed.Kind);
             return (claimed, new JobLease(Data.OwnerId, claimed.Id, claimed.LeaseToken));
         }
@@ -836,7 +837,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         {
             if (job.LeaseToken is null)
             {
-                job = Assert.IsType<JobSnapshot>(await Queue.ClaimAsync(default));
+                job = Assert.IsType<JobSnapshot>(await Data.SystemJobs.ClaimAsync(default));
             }
             Assert.True(await Queue.FinishAsync(job, status, "Done.", null, null, TimeSpan.Zero, default));
         }

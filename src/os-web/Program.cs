@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components;
@@ -17,6 +18,9 @@ builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddTaylorOsExecutionScopes();
+builder.Services.AddCascadingValue(sp => sp.GetRequiredService<ICurrentUser>());
+builder.Services.AddScoped<CircuitHandler, CircuitCurrentUser>();
 OidcSignIn.AddTaylorOsSignIn(builder);
 builder.AddConnectedAccounts();
 builder.Services.AddSingleton(DashboardOrigins.FromEnvironment());
@@ -29,13 +33,14 @@ builder.Services.AddOptions<JobRunnerOptions>()
         "Jobs require positive concurrency, attempts and retry delay, a poll interval of at least 10 ms and a lease at least three times that interval.")
     .ValidateOnStart();
 builder.Services.AddSingleton<JobSignals>();
+builder.Services.AddOwnerChanges();
 builder.Services.TryAddSingleton<PostgresJobQueue>();
 builder.Services.TryAddSingleton<IJobQueue>(services => services.GetRequiredService<PostgresJobQueue>());
-builder.Services.TryAddSingleton<IInboxSyncScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
-builder.Services.TryAddSingleton<INewsRefreshScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.TryAddSingleton<INewsRefreshStore, NewsRefreshStore>();
 builder.Services.TryAddSingleton<IArticleReader, ArticleReader>();
 builder.Services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
+// Binds an owner's connected account and its features for one job or request (#290).
+ConnectedAccountResolver.Register(builder.Services);
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
@@ -43,7 +48,6 @@ SyncInboxJobHandler.AddConnectedAccountScopes(builder.Services);
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
 builder.Services.AddSingleton<InboxTriageStore>();
-builder.Services.AddSingleton<IInboxConversationReader, InboxConversationReader>();
 builder.Services.AddScoped<InboxTriageInference>();
 builder.Services.AddScoped<InboxTriageJob>();
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, InboxTriageJob>(JobKind.TriageInbox, replaySafe: true));
@@ -52,7 +56,7 @@ builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(Jo
 // Cleanup (#61): a preview reads only the synced Inbox copy, so it can be retried. Apply moves only the messages the
 // owner confirmed, after revalidating each one, and never replays: a lost attempt reports its outcome as unknown.
 builder.Services.TryAddSingleton<CleanupPlanStore>();
-builder.Services.TryAddSingleton<IMailboxCleanupWriter, MailboxCleanupWriter>();
+MailboxCleanupWriter.AddMailboxCleanupWriters(builder.Services);
 MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
 builder.Services.AddScoped<BuildCleanupPreviewJobHandler>();
 builder.Services.AddScoped<ApplyCleanupPlanJobHandler>();
@@ -136,6 +140,7 @@ app.UseWhen(context => HttpMethods.IsGet(context.Request.Method)
     branch => branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true));
 app.Use(app.Services.GetRequiredService<DashboardOrigins>().RejectUntrustedAsync);
 app.UseAuthentication();
+app.Use(HttpCurrentUser.BindAsync);
 app.UseAuthorization();
 app.UseAntiforgery();
 app.Use(OwnerCircuitFilter.AuthorizeDisconnectAsync);

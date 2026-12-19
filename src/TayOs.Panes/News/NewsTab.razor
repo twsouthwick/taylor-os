@@ -2,7 +2,6 @@
 @using Microsoft.Extensions.Logging
 @using TayOs.Services
 @inherits PaneComponent
-@implements IDisposable
 @inject INewsSubscriptionStore Subscriptions
 @inject INewsCredentialSettings Credentials
 @inject INewsPublisherSignIn PublisherSignIn
@@ -83,6 +82,8 @@
     protected override async Task OnInitializedAsync()
     {
         State = new NewsPaneState(Subscriptions, Credentials, PublisherSignIn, Orchestrator, Failures, Logger);
+        // Feed refreshes publish this when they save stories or expire a publisher sign-in.
+        Watch(ChangeTopic.News, State.ReloadChangedAsync);
         await State.InitializeAsync((await AuthenticationStateTask).User, Context.WorkItems);
     }
 
@@ -166,5 +167,5 @@
         Target="@State.CredentialTarget" TargetLocked="State.CredentialTargetLocked" Scheme="State.CredentialScheme"
         Busy="State.Busy" OnSave="State.SaveCredentialAsync" OnCancel="State.CloseCredential" />;
 
-    public void Dispose() => State?.Dispose();
+    protected override void Dispose(bool disposing) => State?.Dispose();
 }

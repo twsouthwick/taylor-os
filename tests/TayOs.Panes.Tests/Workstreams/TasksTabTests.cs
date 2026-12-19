@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Models;
+using TayOs.Services;
 using Xunit;
 
 namespace TayOs.Panes.Tests.Workstreams;
@@ -125,6 +126,28 @@ public sealed class TasksTabTests
         Assert.Equal(other.Id, reads[^1]);
         Assert.Empty(rendered.FindAll("[role=log]"));
         Assert.Contains("No recent log entries.", rendered.Find(".job-log").TextContent);
+    }
+
+    [Fact]
+    public async Task SelectedJobRereadsItsLogWhenTheOwnersJobsChange()
+    {
+        var owner = Guid.NewGuid();
+        var changes = new FakeOwnerChanges();
+        await using var ui = new BunitContext();
+        ui.Services.AddSingleton<IOwnerChanges>(changes);
+        var running = Job("running", WorkItemStatus.Running);
+        var entries = new List<JobLogEntry> { new(running.UpdatedAt, 1, "Information", "Started.") };
+        var context = new PaneViewContext([running], null, default, default,
+            ReadJobLog: (_, _) => Task.FromResult<IReadOnlyList<JobLogEntry>?>(entries.ToArray()), OwnerId: owner);
+        var rendered = ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Context, context));
+        await rendered.FindAll(".job-row")[0].ClickAsync(new());
+
+        // A new log entry doesn't change the job's progress, so the dashboard doesn't re-render; the jobs topic still fires.
+        entries.Add(new(running.UpdatedAt, 1, "Warning", "Microsoft returned HTTP 503."));
+        await rendered.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Jobs));
+        Assert.DoesNotContain("HTTP 503", rendered.Find("[role=log]").TextContent);
+        await rendered.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Jobs));
+        Assert.Contains("Microsoft returned HTTP 503.", rendered.Find("[role=log]").TextContent);
     }
 
     [Fact]

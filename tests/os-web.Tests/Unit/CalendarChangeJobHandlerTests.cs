@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Data;
@@ -28,6 +30,7 @@ public sealed class CalendarChangeJobHandlerTests
         Assert.Equal(test.Clock.GetUtcNow().AddMinutes(15), plan.Expires);
         Assert.Contains(result.Result.Summaries, row => row.Description?.Contains("2027-12-19 UTC (end excluded)") == true);
         Assert.Equal(1, test.Outlook.Reads);
+        Assert.Same(test.SourceCalendar, test.Outlook.LastSource);
         Assert.Equal(0, test.Outlook.Writes);
     }
 
@@ -99,6 +102,32 @@ public sealed class CalendarChangeJobHandlerTests
         Assert.Equal(["Applied", state, "Untouched"], test.LastReceipt);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADestinationWithoutCalendarWritesIsNeverReadOrWritten(bool providerSupportsWrites)
+    {
+        var test = new Harness();
+        // An Outlook grant that doesn't allow writes needs a reconnect; Google accounts can't be changed at all.
+        test.Bind(test.Destination, providerSupportsWrites ? GraphAccountProvider.ProviderKind : GoogleAccountProvider.ProviderKind,
+            providerSupportsWrites ? [typeof(ICalendarWriteFeature)] : [], feature: null);
+
+        var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(
+            new("Calendar", "Preview", null) { CalendarChange = test.Request }, new(test.Preview, test.Queue), default));
+
+        if (providerSupportsWrites)
+        {
+            Assert.Equal("calendar_reconnect", Assert.IsType<JobReconnectException>(error).ErrorCode);
+        }
+        else
+        {
+            Assert.Equal("calendar_changes_not_supported", Assert.IsType<JobFailedException>(error).ErrorCode);
+            Assert.Equal("Google calendars can't be changed here. No calendar changes were made.", error.UserMessage);
+        }
+        Assert.Equal(0, test.Outlook.Reads);
+        Assert.Equal(0, test.Outlook.Writes);
+    }
+
     [Fact]
     public void WindowIsUtcAndNeverExceeds366Days()
     {
@@ -124,29 +153,27 @@ public sealed class CalendarChangeJobHandlerTests
         public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
         public ICalendarChangeSafety Safety { get; } = Substitute.For<ICalendarChangeSafety>();
         public SyntheticOutlook Outlook { get; } = new();
+        public ICalendarWriteFeature SourceCalendar { get; } = Substitute.For<ICalendarWriteFeature>();
+        public IConnectedAccountBinder Binder { get; } = Substitute.For<IConnectedAccountBinder>();
+        private readonly Dictionary<string, AccountGrant> _grants = [];
         public CalendarChangeJobHandler Handler { get; }
         public string[] LastReceipt { get; private set; } = [];
 
         public Harness()
         {
-            var settings = new ConnectedAccountSettings(key => key switch
-            {
-                "GRAPH_CLIENT_ID" => "11223344-5566-4788-9000-112233445566",
-                "GRAPH_CLIENT_SECRET" => "synthetic-secret",
-                "GRAPH_TENANT_ID" => "consumers",
-                "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://example.test",
-                _ => null
-            });
             var accounts = Substitute.For<IConnectedAccountStore>();
-            var registration = settings.Find(ConnectedAccountSettings.Graph)!;
             foreach (var connection in new[] { Source, Destination })
             {
-                accounts.GetGrantAsync(Preview.OwnerId, connection.Alias, Arg.Any<CancellationToken>()).Returns(
-                    new MailboxGrant(connection.Alias, "graph", $"test-{connection.Alias}", connection.Revision,
-                        new("test-access", "test-refresh", Clock.GetUtcNow().AddHours(1), registration.ClientId), [],
-                        Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar));
+                var grant = new AccountGrant(connection.Alias, "graph", $"test-{connection.Alias}", connection.Revision,
+                    new("test-access", "test-refresh", Clock.GetUtcNow().AddHours(1), "test-client"), [],
+                    Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar);
+                _grants[connection.Alias] = grant;
+                accounts.GetGrantAsync(Preview.OwnerId, connection.Alias, Arg.Any<CancellationToken>()).Returns(grant);
                 Safety.ReadAsync(Preview.OwnerId, connection.Alias, Arg.Any<CancellationToken>()).Returns(connection);
             }
+            Binder.Bind(default, default!).ReturnsForAnyArgs((IConnectedAccount?)null);
+            Bind(Destination, GraphAccountProvider.ProviderKind, [typeof(ICalendarWriteFeature)], Outlook);
+            Bind(Source, GraphAccountProvider.ProviderKind, [typeof(ICalendarWriteFeature)], SourceCalendar);
             accounts.ListAsync(Preview.OwnerId, Arg.Any<CancellationToken>()).Returns(
                 [new("source", "graph", "Source account"), new("destination", "graph", "Destination account")]);
             Plan = new(Preview.OwnerId, Preview.Id, Clock.GetUtcNow().AddMinutes(15), Request, Destination, Source, Outlook.Changes);
@@ -161,8 +188,20 @@ public sealed class CalendarChangeJobHandlerTests
                     return true;
                 });
             Safety.GuardWriteAsync(Arg.Any<JobLease>(), Plan, Arg.Any<CancellationToken>()).Returns(Outlook.Guard);
-            Handler = new(Queue, Safety, accounts, Substitute.For<IOutlookCalendarProvider>(), Outlook, settings,
-                Clock, NullLogger<CalendarChangeJobHandler>.Instance);
+            Handler = new(Queue, Safety, accounts, Binder, Clock, NullLogger<CalendarChangeJobHandler>.Instance);
+        }
+
+        /// <summary>Binds <paramref name="connection"/>'s account with <paramref name="feature"/> as its calendar writes, if any.</summary>
+        public void Bind(CalendarConnection connection, AccountProviderKind kind, Type[] supported, ICalendarWriteFeature? feature)
+        {
+            var features = new FeatureCollection();
+            features.Set(new AccountFeatureSupport(supported));
+            if (feature is not null)
+            {
+                features.Set(feature);
+            }
+            Binder.Bind(Preview.OwnerId, _grants[connection.Alias]).Returns(new TayOs.Services.ConnectedAccount(Preview.OwnerId, connection.Alias,
+                kind, $"{connection.Alias} account", new ReadOnlyFeatureCollection(features), new CancellationChangeToken(CancellationToken.None)));
         }
 
         public Task<JobOutcome> ApplyAsync(CancellationToken ct = default) => Handler.RunAsync(
@@ -170,7 +209,7 @@ public sealed class CalendarChangeJobHandlerTests
             new(Preview with { Kind = JobKind.ApplyCalendarChanges, Id = Guid.NewGuid(), Status = WorkItemStatus.Running }, Queue), ct);
     }
 
-    private sealed class SyntheticOutlook : IOutlookCalendarChanges
+    private sealed class SyntheticOutlook : ICalendarWriteFeature
     {
         public CalendarChangeSet Changes { get; set; } = new("Destination", "Source",
             [new("1", "Add", "First", "date"), new("2", "Add", "Second", "date"), new("3", "Add", "Third", "date")], []);
@@ -179,14 +218,16 @@ public sealed class CalendarChangeJobHandlerTests
         public IAsyncDisposable Guard { get; } = Substitute.For<IAsyncDisposable>();
         public Func<Exception?>? AfterWrite { get; set; }
 
-        public Task<CalendarChangeSet> PreviewAsync(CalendarChangeRequest request, MailboxGrant destination,
-            MailboxGrant? source, CancellationToken ct)
+        public ICalendarWriteFeature? LastSource { get; private set; }
+
+        public Task<CalendarChangeSet> PreviewAsync(CalendarChangeRequest request, ICalendarWriteFeature? source, CancellationToken ct)
         {
+            LastSource = source;
             Reads++;
             return Task.FromResult(Changes);
         }
 
-        public async Task<string?> ApplyAsync(CalendarSelection destination, MailboxGrant grant, CalendarChange change,
+        public async Task<string?> ApplyAsync(CalendarSelection destination, CalendarChange change,
             IReadOnlyDictionary<string, string> created, Func<CancellationToken, Task<IAsyncDisposable>> beforeWrite, CancellationToken ct)
         {
             await using var guard = await beforeWrite(ct);

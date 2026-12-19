@@ -30,7 +30,7 @@ internal interface INewsOpmlSyncStore
     Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult result, CancellationToken ct);
 }
 
-internal sealed class NewsOpmlListStore(OwnerScopedDbContextFactory contexts, TimeProvider time) : INewsOpmlSyncStore
+internal sealed class NewsOpmlListStore(OwnerDatabase contexts, TimeProvider time) : INewsOpmlSyncStore
 {
     public Task<List<NewsOpmlListView>> ListAsync(Guid owner, CancellationToken ct = default) =>
         WithDatabaseAsync(owner, ct, db => db.NewsOpmlLists.AsNoTracking().OrderBy(list => list.Title).ThenBy(list => list.Id)
@@ -43,7 +43,7 @@ internal sealed class NewsOpmlListStore(OwnerScopedDbContextFactory contexts, Ti
     public Task<bool> InsertAsync(Guid owner, string url, string title, CancellationToken ct) => WithDatabaseAsync(owner, ct, async db =>
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        await db.LockUserAsync(ct);
         if (await db.NewsOpmlLists.AnyAsync(list => list.Url == url, ct))
         {
             return false;
@@ -86,7 +86,7 @@ internal sealed class NewsOpmlListStore(OwnerScopedDbContextFactory contexts, Ti
         WithJobDatabaseAsync(lease.OwnerId, ct, async db =>
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, lease.OwnerId, ct);
+        await db.LockUserAsync(ct);
         var list = await db.NewsOpmlLists.SingleOrDefaultAsync(item => item.Id == id, ct);
         if (list is null)
         {

@@ -134,7 +134,7 @@ internal static class MailPaneInputs
     }
 
     private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
-        CleanupPlanStore plans, InboxTriageStore triage) : IInboxBriefingInputs
+        CleanupPlanStore plans, InboxTriageStore triage, IServiceScopeFactory scopes) : IInboxBriefingInputs
     {
         public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
             (await briefings.MailboxesAsync(owner, ct)).Select(ToPaneMailbox).ToArray();
@@ -161,10 +161,10 @@ internal static class MailPaneInputs
             {
                 return null;
             }
-            var mailbox = (await MailboxesAsync(owner, ct)).SingleOrDefault(m => m.Alias == alias);
-            var outlookUrl = mailbox?.ProviderLabel == "Outlook"
-                ? $"https://outlook.office.com/mail/inbox/id/{Uri.EscapeDataString(message.Id)}" : null;
-            return new(cached.Body, outlookUrl);
+            // The account resolver is per request, so bind the owner's account in its own scope.
+            await using var scope = scopes.CreateAsyncScope();
+            var account = await scope.ServiceProvider.GetRequiredService<IConnectedAccountResolver>().GetAsync(owner, alias, ct);
+            return new(cached.Body, account?.Get<IMessageLinkFeature>()?.WebLink(message.Id));
         }
 
         public Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct) =>

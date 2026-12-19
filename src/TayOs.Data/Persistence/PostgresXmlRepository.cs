@@ -6,16 +6,18 @@ namespace TayOs.Data;
 
 public sealed class PostgresXmlRepository : IXmlRepository
 {
-    private readonly IDbContextFactory<TayOsDbContext> _dbContextFactory;
+    private readonly IDbContextFactory<TayOsDbContext>? _dbContextFactory;
+    private readonly IServiceScopeFactory? _scopes;
 
     public PostgresXmlRepository(IDbContextFactory<TayOsDbContext> dbContextFactory)
     {
         _dbContextFactory = dbContextFactory;
     }
 
-    public IReadOnlyCollection<XElement> GetAllElements()
+    internal PostgresXmlRepository(IServiceScopeFactory scopes) => _scopes = scopes;
+
+    public IReadOnlyCollection<XElement> GetAllElements() => WithDatabase(db =>
     {
-        using var db = _dbContextFactory.CreateDbContext();
         return db.DataProtectionKeys
             .AsNoTracking()
             .OrderBy(key => key.FriendlyName)
@@ -23,13 +25,22 @@ public sealed class PostgresXmlRepository : IXmlRepository
             .AsEnumerable()
             .Select(XElement.Parse)
             .ToArray();
-    }
+    });
 
     public void StoreElement(XElement element, string friendlyName)
     {
-        using var db = _dbContextFactory.CreateDbContext();
         var xml = element.ToString(SaveOptions.DisableFormatting);
-        db.Database.ExecuteSql(
-            $"INSERT INTO data_protection_keys (\"FriendlyName\", \"Xml\") VALUES ({friendlyName}, {xml}) ON CONFLICT (\"FriendlyName\") DO NOTHING");
+        WithDatabase(db => db.Database.ExecuteSql(
+            $"INSERT INTO data_protection_keys (\"FriendlyName\", \"Xml\") VALUES ({friendlyName}, {xml}) ON CONFLICT (\"FriendlyName\") DO NOTHING"));
+    }
+
+    private T WithDatabase<T>(Func<TayOsDbContext, T> work)
+    {
+        // The server shares one key ring across users and needs it even before authentication.
+        using var scope = _scopes?.CreateSystemScope();
+        var factory = _dbContextFactory
+            ?? scope!.ServiceProvider.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
+        using var db = factory.CreateDbContext();
+        return work(db);
     }
 }

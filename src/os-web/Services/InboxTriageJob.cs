@@ -4,9 +4,8 @@ using TayOs.Data;
 
 namespace TayOs.Services;
 
-internal sealed class InboxTriageJob(InboxTriageStore store, IInboxConversationReader reader, InboxTriageInference inference,
-    IConnectedAccountStore accounts, ConnectedAccountSettings settings, IHttpClientFactory http,
-    IDelegatedTokenRefresher refresher, TimeProvider clock, ILogger<InboxTriageJob> logger) : IJobHandler<DashboardJobPayload>
+internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInference inference, IConnectedAccountStore accounts,
+    IConnectedAccountBinder binder, TimeProvider clock) : IJobHandler<DashboardJobPayload>
 {
     private const int BatchSize = 8;
     private static readonly TimeSpan ThreadDeadline = TimeSpan.FromMinutes(3);
@@ -26,8 +25,8 @@ internal sealed class InboxTriageJob(InboxTriageStore store, IInboxConversationR
             if (grant.Revision != attempt.Grant || (grant.Capabilities & ConnectedAccountCapabilities.Mail) == 0)
                 throw new InboxTriageSupersededException();
 
-            using var client = http.CreateClient(SyncInboxJobHandler.HttpClientName);
-            var tokens = new DelegatedAccessTokens(accounts, settings, refresher, clock, logger, owner, grant, client);
+            var conversations = binder.Bind(owner, grant)?.Get<IConversationFeature>()
+                ?? throw new JobReconnectException("This mailbox does not support automatic triage.");
             var checkedCount = 0;
             for (; checkedCount < BatchSize; checkedCount++)
             {
@@ -43,17 +42,8 @@ internal sealed class InboxTriageJob(InboxTriageStore store, IInboxConversationR
                 using var run = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
                 try
                 {
-                    IReadOnlyList<ConversationMessage> messages;
-                    try
-                    {
-                        messages = await reader.ReadAsync(client, grant.Provider, thread, AuthorizeReadAsync, run.Token);
-                    }
-                    catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired && tokens.CanRetryRejected)
-                    {
-                        await AuthorizeAsync(run.Token);
-                        await tokens.RefreshAsync(run.Token);
-                        messages = await reader.ReadAsync(client, grant.Provider, thread, AuthorizeReadAsync, run.Token);
-                    }
+                    // The attempt is rechecked around every token the feature obtains, and before a rejected token is renewed.
+                    var messages = await conversations.ReadAsync(thread, AuthorizeAsync, run.Token);
                     var hash = inference.Fingerprint(messages, thread.Targets);
                     if (!thread.Targets.All(t => t.Fingerprint == hash))
                         results = await inference.SummarizeAsync(owner, grant.Revision, hash, messages, thread.Targets, AuthorizeAsync, run.Token);
@@ -76,13 +66,6 @@ internal sealed class InboxTriageJob(InboxTriageStore store, IInboxConversationR
             return new(new JobResult([], [], checkedCount, 0), "An Inbox triage batch finished; remaining conversations will continue in the background.");
 
             Task AuthorizeAsync(CancellationToken token) => store.CheckAsync(lease, alias, attempt, token);
-            async Task<string> AuthorizeReadAsync(CancellationToken token)
-            {
-                await AuthorizeAsync(token);
-                var access = await tokens.GetAsync(token);
-                await AuthorizeAsync(token);
-                return access;
-            }
         }
         catch (InboxTriageSupersededException ex)
         {
@@ -96,11 +79,11 @@ internal sealed class InboxTriageJob(InboxTriageStore store, IInboxConversationR
         {
             throw new JobReconnectException(ex.Message);
         }
-        catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
         {
             throw new JobReconnectException("Reconnect the mailbox in Accounts before triaging it.");
         }
-        catch (Exception ex) when (ex is EmailProviderException or HttpRequestException or JsonException or GraphPayloadException
+        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or JsonException or GraphPayloadException
             || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
             throw new TransientJobException("The provider could not return the complete conversation.", "triage_provider_unavailable");

@@ -19,7 +19,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Messages` | The Messages pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Messages` namespace. It lists the owner's recent conversations (source, subject, participant and message counts, latest activity and Needs you) with each connection's last Inbox sync through `IMessagesPaneSource`, which carries no message text. The host adapter reads Core's `IMessageThreadSource` and the Inbox sync state; the pane generates no content. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Today` | The Today pane (components, descriptor and scoped styles) in the shared Razor Class Library, with its `today.js` time-zone module in the library's `wwwroot`. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. Outlook and Inbox sync, persistence and job execution stay in the host and `TayOs.Data`. |
-| `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues Outlook import and clear jobs through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
+| `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues import and clear jobs, for accounts whose provider supports calendar changes (Outlook today), through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
 | `src/TayOs.NewsBrowser` | The separate publisher sign-in worker. It opens isolated Playwright browser windows, routes every request through `BrowserRequestPolicy` and its own hardened HTTP client, and returns the publisher's cookies to the web host, which encrypts and stores them. A build check allows only Core and ServiceDefaults project references. See [its README](src/TayOs.NewsBrowser/README.md). |
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, plus the News sign-in worker for local runs, and passes resource references and connection settings to the host. |
 | `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web` and `news-browser`. |
@@ -35,8 +35,8 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `tests/TayOs.Panes.Tests/Mail` | bUnit tests for Inbox groups and filters, mark handled, mailbox selection and job queueing using fake pane inputs. No Aspire, database, credentials or mailbox account. |
 | `tests/TayOs.Panes.Tests/News` | bUnit tests for subscriptions and the digest, feed refresh, adding feeds, OPML preview and import, following OPML lists, edit conflicts and removal using fake pane inputs. No Aspire, database, network requests or credentials. |
 | `tests/TayOs.Panes.Tests/Messages` | bUnit tests for the thread list and its order, sync freshness, and the no-account, reconnect-needed, no-recent-conversations and load-failure states using fake pane inputs and `FakeTimeProvider`. No Aspire, database, credentials or mailbox account. |
-| `tests/TayOs.Panes.Tests/Today` | bUnit tests for the agenda, conflicts and free time, calendar inclusion, Needs you and mark handled, refresh queueing and active jobs using fake pane inputs. No Aspire, database, Outlook or mailbox account, or network requests. |
-| `tests/TayOs.Panes.Tests/Calendar` | A bUnit test using fake calendar inputs to verify that only calendars that support changes are offered. No Aspire, database or credentials. |
+| `tests/TayOs.Panes.Tests/Today` | bUnit tests for the agenda, conflicts and free time, calendar inclusion, Needs you and mark handled, refresh queueing, Refresh all with its stale highlighting and active jobs using fake pane inputs. No Aspire, database, Outlook or mailbox account, or network requests. |
+| `tests/TayOs.Panes.Tests/Calendar` | bUnit tests using fake calendar inputs to verify that only calendars that support changes are offered, and that Refresh calendars queues calendar syncs, shows the last sync and is disabled while one runs. No Aspire, database or credentials. |
 | `tests/TayOs.NewsBrowser.Tests` | Unit tests for the sign-in worker's request policy, upstream client, windows and keyed endpoints, plus one `Integration` test that drives headless Chromium against a synthetic publisher (needs `playwright.ps1 install chromium`). |
 | `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
@@ -93,7 +93,17 @@ Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace
 
 Keep components small and single-purpose. The pane component composes the layout and owns rendering and lifecycle. Presentational child components (rows, lists and details) take only parameters and `EventCallback`s. Put async workflow state in a plain class owned by the component (for example [`InboxBriefingState`](src/TayOs.Panes/Mail/InboxBriefingState.cs)); pass owner and selection explicitly and cancel obsolete work on input changes or disposal. Test those transitions with fake inputs and use bUnit for the rendered behavior. Use CSS isolation per component and `Virtualize` for long lists.
 
-`JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot, reacts to owner-specific signals, and polls as a fallback. The watcher still notifies the renderer on unchanged snapshots so panes can reload their own background data. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
+`JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot. It watches only the Jobs topic and re-renders the dashboard only when the snapshot changes. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
+
+Panes reload their own saved data by watching the topics it comes from. Call `PaneComponent.Watch(topic, reload)`, or pass several topics to reload once for any of them, when the pane initializes, usually with a method on its state class. The watch uses the context's `OwnerId`, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Workstreams and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. A pane that overrides disposal overrides `Dispose(bool)` rather than implementing `IDisposable` itself.
+
+Stores publish through `IOwnerChangePublisher` after the write commits. Consumers use `IOwnerChanges.Watch` before reading, then get a fresh token after each invalidation. An alias-specific publish also wakes the owner's broad topic, but not another alias. Signals are local to the process; tokens also expire after five seconds so reads catch changes from other replicas. A bound `IConnectedAccount` carries its account topic's `ChangeToken`, so anything that keeps a bound account drops it when the account is reconnected, disconnected or its settings change. The job worker and Inbox scheduler keep separate wake-up signals.
+
+### Current user
+
+Inject scoped `ICurrentUser` and read `User` for the `TayOsUser` bound to the current request, Blazor circuit, or job. `User` throws `UnauthorizedAccessException` when there is no valid owner. In an HTTP handler you can also use `HttpContext.GetTayOsUser()` to read the authenticated claims directly. Panes can use `PaneComponent.User`; a circuit stays bound to its original owner and rejects activity if that owner changes. Job handlers can use `JobExecution.User`, the same user bound in their job scope. Keep using `.Id` when calling an existing API that takes an owner ID.
+
+Cross-owner work starts a separate, explicit system scope (for example with `IServiceScopeFactory.CreateSystemScopeAsync()` in a background service) and resolves its dependencies there. A system scope does not have a `TayOsUser`. Do not substitute an empty GUID or pass a user scope into maintenance work.
 
 `TayOs.Panes` ships the scoped CSS of the layout and pane components as static
 web assets, which the host's `TayOs.styles.css` bundle imports from `_content/`. The host still serves
@@ -184,9 +194,9 @@ still go to the normal process output. See [Monitoring](deploy/OPERATIONS.md#mon
 Standard HTTP resilience is opt-in, not a factory default. Only the dedicated Graph and Google
 calendar read clients use it: one retry for transient GET/HEAD failures, leaving HTTP 429 to
 the existing job policy. Keep their handlers separate so a circuit opened for one provider doesn't
-affect the other. Calendar grant refresh already shares one client across both providers; it and
-the Outlook preview/apply client each have their own deadlines and no retry pipeline because token
-exchanges and confirmed writes must not be replayed. Mailbox writes, OAuth backchannels, and
+affect the other. Calendar token refresh goes through the account binding's token source, which
+shares the Inbox sync client; it and the Outlook preview/apply client each have their own deadlines
+and no retry pipeline because token exchanges and confirmed writes must not be replayed. Mailbox writes, OAuth backchannels, and
 embedding POSTs also stay outside standard resilience.
 
 Public News uses a dedicated named `IHttpClientFactory` client with no automatic redirects,
@@ -233,6 +243,71 @@ metadata only.
 
 Outside Development, the app also requires `DataProtection__CertificatePath` (and usually
 `DataProtection__CertificatePassword`) to encrypt the Data Protection key ring stored in PostgreSQL.
+
+## Connected accounts and features
+
+A connected account is an `IConnectedAccount` (`src/TayOs.Core/Services/ConnectedAccounts.cs`): its
+owner-scoped `Alias`, its `Provider` (an `AccountProviderKind` with the stored ID and display label),
+its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
+`Microsoft.Extensions.Features` package for the collection (its types are in the
+`Microsoft.AspNetCore.Http.Features` namespace) and doesn't reference the ASP.NET Core framework.
+
+`IConnectedAccountResolver.GetAsync(ownerId, alias, ct)` binds an account for one job or request
+from the owner's stored grant, capabilities and settings, with a token source that refreshes itself.
+It never caches or shares accounts, so each call reads only that owner's grant. A job that has
+already read the grant, and fences its own writes on that grant's revision, binds it with the
+internal `IConnectedAccountBinder.Bind(ownerId, grant)` instead of reading it again. Read a feature with
+`account.Get<T>()` or `account.Has<T>()`. `account.Require<T>()` throws
+`AccountFeatureUnavailableException` when it's missing: `NotAllowed` when the provider supports the
+feature but the grant or settings don't allow it, or `NotSupported` when the provider can't. The job
+worker maps these to the Reconnect status and a permanent `feature_not_supported` failure
+(`AccountFeatureFailures.ToJobFailure`). A feature's presence is a snapshot, not an authorization
+check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision and `CleanupEnabled`.
+
+Each provider is an internal `IAccountProvider` in `src/os-web/Services/AccountProviders.cs`
+(`GraphAccountProvider`, `GoogleAccountProvider`). It owns its kind and label, its sign-in scopes, the
+OAuth code exchange and user info, and `BindFeatures`, which adds the features one account has.
+Messages take their names from the account's `AccountProviderKind`: `Label` for the account,
+`CalendarLabel` for its calendar and `Service` for the company behind its APIs. Don't branch on the
+provider ID.
+
+Calendar code uses two features from `src/os-web/Services/AccountFeatures.cs`.
+`ICalendarReadFeature` reads the account's calendars (`ProviderCalendar`) for a window; both providers
+bind it when the grant includes calendar access. It renews an expiring token, refreshes a rejected one
+once and reads again, and reports an unreadable token response as `CalendarPayloadException`.
+`ICalendarWriteFeature` previews and applies reviewed calendar changes. Only Outlook binds it
+(`GraphCalendarWriteFeature`), when the account has the Calendar capability and calendar changes
+registered `Calendars.ReadWrite` as part of it; the Calendar
+pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
+`AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
+
+Mail code uses four features from the same file. Both providers bind `IInboxChangesFeature` (Graph
+delta or Gmail history from a cursor, read by `SyncInboxJobHandler`) and `IConversationFeature`
+(whole conversations for Inbox triage) when the grant includes mail. `IMailMoveFeature` moves one
+confirmed message for cleanup. It's bound only when the owner enabled cleanup, a component
+registered the cleanup scopes and the provider's `IMailboxCleanupWriter` is registered under its
+provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`
+callback, so the plan, lease and grant are rechecked before every send. Only Outlook binds
+`IMessageLinkFeature`, which the Mail pane uses to link to the original message.
+
+To add a provider:
+
+1. Add an `IAccountProvider` (usually deriving from `OAuthAccountProvider`) with its
+   `AccountProviderKind`, sign-in scopes, `SupportedFeatures` and `BindFeatures`.
+2. Register it in `ConnectedAccountOAuth.AddConnectedAccounts` with
+   `TryAddKeyedSingleton<IAccountProvider, ...>(kind.Id)` and add its kind to `AccountProviderKinds`.
+3. Add its configuration to `ConnectedAccountSettings`, and have each component that supports it
+   register its delegated scopes with `AddConnectedAccountScopes`.
+
+To add a feature:
+
+1. Define its interface in os-web (Core if panes or other projects need it). Its methods take no
+   `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
+2. In each provider that supports it, set it in `BindFeatures` only when the binding allows it, for
+   example `binding.Allows(ConnectedAccountCapabilities.Mail)` for granted scopes,
+   `binding.Allows(capability, scope)` when the feature needs one scope of that capability, or
+   `binding.AllowsCleanup` for cleanup moves, and add it to `SupportedFeatures`.
+3. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`.
 
 ## Outlook requests
 

@@ -2,7 +2,6 @@
 @using Microsoft.Extensions.Logging
 @using Microsoft.JSInterop
 @inherits PaneComponent
-@implements IAsyncDisposable
 @inject ICalendarPaneSource CalendarStore
 @inject ITodayPaneInbox Inbox
 @inject IPaneFailures Failures
@@ -28,13 +27,13 @@
                 @zoneNotice <button type="button" @onclick="State.DismissZoneNotice">Dismiss</button>
             </PaneState>
         }
+        @if (State.Notice is { } notice)
+        {
+            <p class="today-notice" role="status">@notice</p>
+        }
         @if (_showSources)
         {
             <section id="today-sources" aria-label="Sources" class="today-source-panel">
-                @if (State.Notice is { } notice)
-                {
-                    <p role="status">@notice</p>
-                }
                 <TodaySources Accounts="State.Accounts" Inbox="State.Inbox" Jobs="Context.WorkItems" Busy="State.Working" Time="State.Time"
                               CalendarError="@State.CalendarError" InboxError="@State.InboxError"
                               OnRefreshCalendar="RefreshCalendarAsync" OnRefreshInbox="RefreshInboxAsync" OnIncludeChanged="SetIncludedAsync" />
@@ -57,14 +56,27 @@
     private TodayPaneState State { get; set; } = default!;
     private bool _showSources;
     private IReadOnlyList<TodayItem> _items = [];
+    private PaneViewContext? _loadedContext;
 
     protected override void OnInitialized()
     {
         _items = Panes.TodayItems();
         State = new TodayPaneState(CalendarStore, Inbox, Orchestrator, Failures, Clock, Logger, AuthenticationStateTask);
+        Watch([ChangeTopic.Calendar(), ChangeTopic.Account()], () => State.LoadCalendarsAsync(Context.WorkItems, JobsChangedAsync));
+        Watch([ChangeTopic.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
     }
 
-    protected override Task OnParametersSetAsync() => State.LoadAsync(Context.WorkItems, JobsChangedAsync);
+    // The dashboard supplies a new context when the jobs change, which can change which calendar refreshes are due, so
+    // reload with it. Saved data changes arrive through the watches.
+    protected override Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_loadedContext, Context))
+        {
+            return Task.CompletedTask;
+        }
+        _loadedContext = Context;
+        return State.LoadAsync(Context.WorkItems, JobsChangedAsync);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -112,7 +124,22 @@
                 aria-label="@($"Sources: {freshness.Label}{(freshness.Warning ? " (refresh needed)" : "")}")"
                 aria-expanded="@(_showSources ? "true" : "false")" aria-controls="today-sources"
                 @onclick="() => _showSources = !_showSources">@freshness.Label</button>
+        @{
+            var sources = State.RefreshSources;
+            var active = SourceRefresh.ActiveCount(Context.WorkItems, sources);
+        }
+        @if (active > 0)
+        {
+            <span class="today-refresh-progress" role="status">Refreshing @active of @SourceRefresh.Count(sources.Count, "source", "sources")…</span>
+        }
+        <button type="button" class="today-refresh" data-warning="@freshness.Warning.ToString().ToLowerInvariant()"
+                aria-label="@(active > 0 ? "Refreshing calendars and Inbox" : "Refresh calendars and Inbox")"
+                disabled="@(!State.CanRefreshAll(Context.WorkItems))" @onclick="RefreshAllAsync">
+            <span aria-hidden="true">↻</span> @(active > 0 ? "Refreshing…" : "Refresh")
+        </button>
     </text>;
+
+    private Task RefreshAllAsync() => State.RefreshAllAsync(Context.WorkItems, JobsChangedAsync);
 
     private Task OpenWorkstreamsAsync() => Navigation?.Navigate.InvokeAsync(new("workstreams")) ?? Task.CompletedTask;
 
@@ -132,5 +159,6 @@
             </ErrorContent>
         </ErrorBoundary>;
 
-    public ValueTask DisposeAsync() => State?.DisposeAsync() ?? ValueTask.CompletedTask;
+    // Cancels the pane's outstanding reads and actions; nothing waits for them to observe it.
+    protected override void Dispose(bool disposing) => _ = State?.DisposeAsync().AsTask();
 }

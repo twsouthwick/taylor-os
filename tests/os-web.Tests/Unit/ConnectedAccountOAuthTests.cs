@@ -253,10 +253,10 @@ public sealed class ConnectedAccountOAuthTests
     }
 
     [Theory]
-    [InlineData(nameof(EmailProviderFailure.ReconnectRequired))]
-    [InlineData(nameof(EmailProviderFailure.Throttled))]
-    [InlineData(nameof(EmailProviderFailure.Transient))]
-    [InlineData(nameof(EmailProviderFailure.CursorExpired))]
+    [InlineData(nameof(AccountProviderFailure.ReconnectRequired))]
+    [InlineData(nameof(AccountProviderFailure.Throttled))]
+    [InlineData(nameof(AccountProviderFailure.Transient))]
+    [InlineData(nameof(AccountProviderFailure.CursorExpired))]
     public async Task ProviderFailureDoesNotReplaceGrant(string failure)
     {
         var store = Substitute.For<IConnectedAccountStore>();
@@ -264,7 +264,7 @@ public sealed class ConnectedAccountOAuthTests
         var ownerId = Guid.NewGuid();
         using var owner = await test.SignInAsync(ownerId);
         var mailbox = test.Provider.Seed(ownerId, "synthetic-subject", "synthetic mailbox");
-        test.Provider.SetFailure(mailbox, Enum.Parse<EmailProviderFailure>(failure));
+        test.Provider.SetFailure(mailbox, Enum.Parse<AccountProviderFailure>(failure));
         var target = new ReconnectTarget(Guid.NewGuid().ToString("N"), Guid.NewGuid());
         store.GetReconnectTargetAsync(ownerId, "google", target.Id, Arg.Any<CancellationToken>()).Returns(target);
         var start = await test.BeginAsync(owner, $"/auth/accounts/google/reconnect/{target.Id}");

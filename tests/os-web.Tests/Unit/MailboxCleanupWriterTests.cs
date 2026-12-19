@@ -22,8 +22,7 @@ public sealed class MailboxCleanupWriterTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
 
-        Assert.Equal(CleanupWriteResult.Moved, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport), provider,
-            "synthetic-token", "id/1", destination, default));
+        Assert.Equal(CleanupWriteResult.Moved, await Writer(provider).MoveAsync(new HttpClient(transport), "synthetic-token", "id/1", destination, default));
 
         var (method, uri, auth, content) = transport.Requests[^1];
         Assert.Equal((HttpMethod.Post, url, "Bearer synthetic-token", body), (method, uri, auth, content));
@@ -38,8 +37,8 @@ public sealed class MailboxCleanupWriterTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"labelIds\":[\"CATEGORY_UPDATES\"]}") });
 
-        Assert.Equal(CleanupWriteResult.NotInInbox, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
-            ConnectedAccountProviders.Google, "synthetic-token", "id", CleanupGrouping.GmailTrash, default));
+        Assert.Equal(CleanupWriteResult.NotInInbox, await Writer(ConnectedAccountProviders.Google).MoveAsync(new HttpClient(transport),
+            "synthetic-token", "id", CleanupGrouping.GmailTrash, default));
         Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
     }
 
@@ -50,13 +49,12 @@ public sealed class MailboxCleanupWriterTests
     [InlineData(ConnectedAccountProviders.Google, CleanupGrouping.OutlookDeletedItems)]
     [InlineData(ConnectedAccountProviders.Graph, "recoverableitemspurges")]
     [InlineData(ConnectedAccountProviders.Google, "SPAM")]
-    [InlineData("synthetic", CleanupGrouping.GmailTrash)]
     public async Task AnyOtherDestinationIsRefusedBeforeAnyRequest(string provider, string destination)
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK));
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
-            provider, "synthetic-token", "id", destination, default));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Writer(provider).MoveAsync(new HttpClient(transport),
+            "synthetic-token", "id", destination, default));
         Assert.Empty(transport.Requests);
     }
 
@@ -74,8 +72,7 @@ public sealed class MailboxCleanupWriterTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
 
-        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport), ConnectedAccountProviders.Google,
-            "synthetic-token", "id", CleanupGrouping.GmailArchive, default));
+        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await Writer(ConnectedAccountProviders.Google).MoveAsync(new HttpClient(transport), "synthetic-token", "id", CleanupGrouping.GmailArchive, default));
     }
 
     [Theory]
@@ -95,8 +92,8 @@ public sealed class MailboxCleanupWriterTests
             return response;
         });
 
-        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
-            ConnectedAccountProviders.Graph, "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
+        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await Writer(ConnectedAccountProviders.Graph).MoveAsync(new HttpClient(transport),
+            "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
         Assert.Single(transport.Requests);
     }
 
@@ -111,8 +108,8 @@ public sealed class MailboxCleanupWriterTests
             return response;
         });
 
-        Assert.Equal(CleanupWriteResult.ReconnectRequired, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
-            ConnectedAccountProviders.Graph, "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
+        Assert.Equal(CleanupWriteResult.ReconnectRequired, await Writer(ConnectedAccountProviders.Graph).MoveAsync(new HttpClient(transport),
+            "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
         Assert.Single(transport.Requests);
     }
 
@@ -141,8 +138,8 @@ public sealed class MailboxCleanupWriterTests
             };
         });
 
-        Assert.Equal(CleanupWriteResult.Unknown, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
-            ConnectedAccountProviders.Google, "synthetic-token", "id", destination, default));
+        Assert.Equal(CleanupWriteResult.Unknown, await Writer(ConnectedAccountProviders.Google).MoveAsync(new HttpClient(transport),
+            "synthetic-token", "id", destination, default));
         Assert.Single(transport.Requests, r => r.Method == HttpMethod.Post);
     }
 
@@ -153,8 +150,8 @@ public sealed class MailboxCleanupWriterTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
 
-        Assert.Equal(CleanupWriteResult.Failed, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
-            ConnectedAccountProviders.Google, "synthetic-token", "id", CleanupGrouping.GmailTrash, default));
+        Assert.Equal(CleanupWriteResult.Failed, await Writer(ConnectedAccountProviders.Google).MoveAsync(new HttpClient(transport),
+            "synthetic-token", "id", CleanupGrouping.GmailTrash, default));
         Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
     }
 
@@ -163,8 +160,8 @@ public sealed class MailboxCleanupWriterTests
     {
         var transport = new Transport(_ => throw new HttpRequestException("connection reset"));
 
-        Assert.Equal(CleanupWriteResult.Unknown, await new MailboxCleanupWriter().MoveAsync(new HttpClient(transport),
-            ConnectedAccountProviders.Graph, "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
+        Assert.Equal(CleanupWriteResult.Unknown, await Writer(ConnectedAccountProviders.Graph).MoveAsync(new HttpClient(transport),
+            "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
     }
 
     private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
@@ -178,4 +175,7 @@ public sealed class MailboxCleanupWriterTests
             return respond(request);
         }
     }
+
+    private static IMailboxCleanupWriter Writer(string provider) => provider == ConnectedAccountProviders.Graph
+        ? new GraphMailboxCleanupWriter() : new GmailMailboxCleanupWriter();
 }

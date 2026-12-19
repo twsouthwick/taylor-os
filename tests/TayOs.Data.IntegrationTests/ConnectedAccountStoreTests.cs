@@ -29,8 +29,9 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, clock);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var contexts = new OwnerScopedDbContextFactory(factory);
-        var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock, new JobSignals());
+        var contexts = new OwnerDatabase(factory);
+        var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock, changes);
         var operations = new MailboxOperationService(contexts, clock);
         var firstProfile = new ProviderAccount("first-subject", "same-label@example.test");
         var secondProfile = firstProfile with { Id = "second-subject" };
@@ -47,7 +48,9 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         Assert.NotEqual(first.ConnectionId, second.ConnectionId);
         Assert.NotEqual(first.ConnectionId, bobs.Id);
         Assert.DoesNotContain(initial.AccessToken, Encoding.UTF8.GetString(first.ProtectedTokens), StringComparison.Ordinal);
-        Assert.Equal(initial, Assert.IsType<MailboxGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
+        var grant = Assert.IsType<AccountGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default));
+        Assert.Equal(initial, grant.Tokens);
+        Assert.Equal(firstProfile.DisplayName, grant.DisplayName);
         Assert.Throws<CryptographicException>(() => store.TokenProtector(bob, provider, firstProfile.Id).Unprotect(first.ProtectedTokens));
         Assert.Throws<CryptographicException>(() => store.TokenProtector(alice, provider, secondProfile.Id).Unprotect(first.ProtectedTokens));
         var otherProvider = provider == "google" ? "graph" : "google";
@@ -61,17 +64,17 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var bobsPreview = await SeedPreviewAsync(bob, bobs.Id);
         var target = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(alice, provider, first.ConnectionId, default));
         Assert.Equal("account-mismatch", await store.SaveAsync(alice, provider, target, secondProfile, updated, default));
-        Assert.Equal(initial, Assert.IsType<MailboxGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
+        Assert.Equal(initial, Assert.IsType<AccountGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
         await AssertPreviewAsync(alice, preview, exists: true);
 
         Assert.Equal("reconnected", await store.SaveAsync(alice, provider, target, firstProfile, updated, default));
         Assert.Equal("connection-changed", await store.SaveAsync(alice, provider, target, firstProfile, initial, default));
-        Assert.Equal(updated, Assert.IsType<MailboxGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
+        Assert.Equal(updated, Assert.IsType<AccountGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
         await AssertPreviewAsync(alice, preview, exists: false);
         await AssertPreviewAsync(alice, secondPreview, exists: true);
         await AssertPreviewAsync(bob, bobsPreview, exists: true);
-        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
-            new ProtectedCache(new EphemeralDataProtectionProvider()));
+        var queue = new PostgresJobQueue(contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
+            new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
         await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(alice,
             new TabWorkRequest("stale-preview", "mail", "confirm", Kind: JobKind.ApplyCleanupPlan, PreviewJobId: preview.Job),
             replaySafe: true, default));
@@ -139,7 +142,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var target = await test.Store.GetReconnectTargetAsync(test.Owner, "google", test.ConnectionId, ct);
         Assert.NotNull(target);
         var paused = new PauseInsertInterceptor();
-        var racing = new MailboxOperationService(new OwnerScopedDbContextFactory(test.Database.CreateContextFactory(paused)), test.Clock);
+        var racing = new MailboxOperationService(new OwnerDatabase(test.Database.CreateContextFactory(paused)), test.Clock);
         var prepare = Task.Run(() => PreparedId(racing.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1)));
         Task<string>? reconnect = null;
         try
@@ -178,11 +181,11 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         return json.RootElement.GetProperty("operationId").GetString()!;
     }
 
-    private sealed class PreviewRace(PostgresTestDatabase database, OwnerScopedDbContextFactory contexts, ConnectedAccountStore store,
+    private sealed class PreviewRace(PostgresTestDatabase database, OwnerDatabase contexts, ConnectedAccountStore store,
         Guid owner, string connectionId, TimeProvider clock, ProviderAccount profile, DelegatedTokens tokens) : IAsyncDisposable
     {
         public PostgresTestDatabase Database => database;
-        public OwnerScopedDbContextFactory Contexts => contexts;
+        public OwnerDatabase Contexts => contexts;
         public ConnectedAccountStore Store => store;
         public Guid Owner => owner;
         public string ConnectionId => connectionId;
@@ -198,8 +201,9 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
                 var time = new FakeTimeProvider();
                 var factory = database.CreateContextFactory();
                 var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
-                var contexts = new OwnerScopedDbContextFactory(factory);
-                var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), time, new JobSignals());
+                var contexts = new OwnerDatabase(factory);
+                var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), time,
+                    new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
                 var profile = new ProviderAccount("synthetic-subject", "synthetic@example.test");
                 var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", time.GetUtcNow().AddHours(1), "client");
                 Assert.Equal("connected", await store.SaveAsync(owner, "google", null, profile, tokens, default));

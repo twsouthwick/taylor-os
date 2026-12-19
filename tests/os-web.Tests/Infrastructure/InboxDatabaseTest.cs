@@ -20,7 +20,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public ServiceProvider Services { get; private set; } = null!;
     public Guid OwnerId { get; private set; }
     public Guid OtherOwnerId { get; private set; }
-    public FakeEmailProvider Provider { get; } = new();
+    public FakeMailProvider Provider { get; } = new();
     public FaultInterceptor Faults { get; } = new();
     private IDbContextFactory<TayOsDbContext>? _factory;
     public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
@@ -54,8 +54,11 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddLogging();
         services.Configure<JobRunnerOptions>(_ => { });
         services.AddSingleton(Factory);
-        services.AddSingleton<OwnerScopedDbContextFactory>();
+        services.AddSingleton<OwnerDatabase>();
+        services.AddTaylorOsExecutionScopes();
+        PostgresJobSystemStore.Register(services);
         services.AddSingleton<JobSignals>();
+        services.AddOwnerChanges();
         services.AddSingleton<PostgresJobQueue>();
         services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
         services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
@@ -71,7 +74,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         return services.BuildServiceProvider(validateScopes: true);
     }
 
-    public async Task<(string Alias, EmailMailbox Mailbox)> ConnectAsync(Guid ownerId, string provider, string subject,
+    public async Task<(string Alias, ProviderAccountKey Mailbox)> ConnectAsync(Guid ownerId, string provider, string subject,
         bool cleanup = false)
     {
         var store = Services.GetRequiredService<ConnectedAccountStore>();

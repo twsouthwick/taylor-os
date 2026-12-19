@@ -5,7 +5,7 @@ using TayOs.Models;
 namespace TayOs.Services.News;
 
 /// <summary>Owner-scoped News topic and source preferences. They change how What matters ranks, not what refreshes.</summary>
-internal sealed class NewsPreferenceStore(OwnerScopedDbContextFactory contexts, TimeProvider time)
+internal sealed class NewsPreferenceStore(OwnerDatabase contexts, TimeProvider time)
 {
     public Task<List<NewsPreference>> ListAsync(Guid owner, CancellationToken ct) => WithDatabaseAsync(owner, ct, db =>
         db.NewsPreferences.AsNoTracking().OrderBy(preference => preference.Kind).ThenBy(preference => preference.Value)
@@ -30,7 +30,7 @@ internal sealed class NewsPreferenceStore(OwnerScopedDbContextFactory contexts, 
             }
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+            await db.LockUserAsync(ct);
             var existing = await db.NewsPreferences.SingleOrDefaultAsync(
                 preference => preference.Kind == kind && preference.Value == normalized, ct);
             if (existing is null)

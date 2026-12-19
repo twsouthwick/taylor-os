@@ -14,13 +14,31 @@
 <section class="tab-section">
     <h2>Outlook Calendar</h2>
     <p>Import appointments or clear appointments from one calendar. Previewing never changes Outlook. Meetings will not be cancelled and no invitations will be sent.</p>
+    @{
+        var sources = RefreshSources;
+        var active = SourceRefresh.ActiveCount(Context.WorkItems, sources);
+    }
+    <div class="calendar-refresh">
+        @if (SyncedLabel is { } synced)
+        {
+            <p class="calendar-refresh__synced">@synced</p>
+        }
+        @if (active > 0)
+        {
+            <p role="status">Refreshing @SourceRefresh.Count(active, "calendar account", "calendar accounts")…</p>
+        }
+        <button type="button" aria-label="@(active > 0 ? "Refreshing calendars" : "Refresh calendars")"
+                disabled="@(_busy || sources.Count == 0 || active > 0)" @onclick="RefreshAsync">
+            <span aria-hidden="true">↻</span> @(active > 0 ? "Refreshing calendars…" : "Refresh calendars")
+        </button>
+    </div>
     @if (_error is not null)
     {
         <p role="alert">@_error</p>
     }
     @if (_choices is { Count: 0 })
     {
-        <p>Connect Outlook in Accounts and refresh its calendars in Today to get started.</p>
+        <p>No Outlook calendars are available yet. Connect Outlook in Accounts, then use Refresh calendars to load them.</p>
     }
     else if (_choices is not null)
     {
@@ -108,6 +126,7 @@
 @code {
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
+    private CalendarAccount[]? _accounts;
     private IReadOnlyList<Choice>? _choices;
     private string _operation = "import";
     private string? _source;
@@ -117,16 +136,31 @@
     private bool _removeMissing;
     private bool _busy;
     private string? _error;
+    private int _loadVersion;
 
-    protected override void OnInitialized() => _from = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
-
-    protected override async Task OnParametersSetAsync()
+    protected override async Task OnInitializedAsync()
     {
+        _from = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
+        // Calendar syncs and account changes publish these; job progress still arrives with the context.
+        Watch([ChangeTopic.Calendar(), ChangeTopic.Account()], LoadAsync);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        // The initial load and watched reloads can overlap; only the newest read updates the pane.
+        var version = ++_loadVersion;
         var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
         try
         {
             // Only Outlook calendars can be changed; other connected calendars are read-only and appear in Today.
-            _choices = (await Calendars.ReadAsync(owner, CancellationToken.None)).Where(account => account.SupportsChanges)
+            var accounts = await Calendars.ReadAsync(owner, CancellationToken.None);
+            if (version != _loadVersion)
+            {
+                return;
+            }
+            _accounts = accounts;
+            _choices = accounts.Where(account => account.SupportsChanges)
                 .SelectMany(account => (account.Snapshot?.Calendars ?? []).Select(calendar =>
                     new Choice($"{account.Id}:{calendar.Id}", $"{account.Name} / {calendar.Name}", new(account.Id, calendar.Id))))
                 .ToArray();
@@ -134,7 +168,10 @@
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
             Logger.LogWarning("Cannot load saved Outlook calendars ({FailureType}).", ex.GetType().Name);
-            _error = "Saved Outlook calendars are temporarily unavailable.";
+            if (version == _loadVersion)
+            {
+                _error = "Saved Outlook calendars are temporarily unavailable.";
+            }
         }
     }
 
@@ -158,7 +195,32 @@
         new(Guid.NewGuid().ToString("N"), "Calendar", "Apply reviewed Outlook calendar changes",
             Kind: JobKind.ApplyCalendarChanges, PreviewJobId: id)));
 
-    private async Task QueueAsync(Func<Guid, Task<WorkItemProgress>> queue)
+    private IReadOnlyList<RefreshSource> RefreshSources => [.. (_accounts ?? []).Select(RefreshSource.Calendar)];
+
+    private string? SyncedLabel => _accounts switch
+    {
+        null or [] => null,
+        var accounts when accounts.Min(account => account.SyncedAt) is { } oldest =>
+            $"Calendars last synced {SourceRefresh.Age(Clock.GetUtcNow() - oldest)}"
+                + (accounts.Any(account => account.SyncedAt is null) ? "; some aren't synced yet." : "."),
+        _ => "Calendars aren't synced yet.",
+    };
+
+    // Refreshes every connected calendar, including read-only ones shown in Today, with the same jobs Today queues.
+    private Task RefreshAsync() => QueueAsync(async owner =>
+    {
+        var result = await SourceRefresh.QueueAsync(Orchestrator, Failures, owner, "Calendar", RefreshSources, Context.WorkItems, CancellationToken.None);
+        foreach (var (_, error) in result.Failed)
+        {
+            Logger.LogWarning("Cannot queue a calendar refresh ({FailureType}).", error.GetType().Name);
+        }
+        if (result.Failed.Count > 0)
+        {
+            _error = $"{string.Join(", ", result.Failed.Select(failure => failure.Source.Name))} couldn't be refreshed. Check Accounts, then try again.";
+        }
+    });
+
+    private async Task QueueAsync(Func<Guid, Task> queue)
     {
         _busy = true;
         _error = null;

@@ -40,12 +40,12 @@ internal interface IConnectedAccountStore
     Task<string?> RemoveAsync(Guid ownerId, string id, CancellationToken ct);
     Task BumpCacheGenerationAsync(Guid ownerId, string connectionId, CancellationToken ct);
     Task<CacheScope?> GetCacheScopeAsync(Guid ownerId, string connectionId, CancellationToken ct);
-    Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct);
-    Task<MailboxGrant?> SaveRefreshedTokensAsync(Guid ownerId, MailboxGrant grant, DelegatedTokens tokens, CancellationToken ct);
+    Task<AccountGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct);
+    Task<AccountGrant?> SaveRefreshedTokensAsync(Guid ownerId, AccountGrant grant, DelegatedTokens tokens, CancellationToken ct);
 }
 
 internal sealed class ConnectedAccountStore(
-    OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection, TimeProvider time, JobSignals signals) : IConnectedAccountStore
+    OwnerDatabase contexts, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes) : IConnectedAccountStore
 {
     public async Task<ConnectedAccountInfo[]> ListAsync(Guid ownerId, CancellationToken ct)
     {
@@ -74,7 +74,7 @@ internal sealed class ConnectedAccountStore(
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
 
         var accounts = db.ConnectedAccounts.Include(a => a.Mailbox);
         var account = target is null
@@ -95,9 +95,9 @@ internal sealed class ConnectedAccountStore(
         }
 
         var ciphertext = TokenProtector(ownerId, provider, profile.Id).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
+        var connectionId = account?.ConnectionId ?? Guid.NewGuid().ToString("N");
         if (account is null)
         {
-            var connectionId = Guid.NewGuid().ToString("N");
             db.ConnectedAccounts.Add(new ConnectedAccount
             {
                 OwnerId = ownerId, Provider = provider, ProviderAccountId = profile.Id, ConnectionId = connectionId,
@@ -142,10 +142,7 @@ internal sealed class ConnectedAccountStore(
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        if (target is not null)
-        {
-            signals.Publish(ownerId, wakeWorker: false);
-        }
+        changes.Publish(ownerId, ChangeTopic.Account(connectionId));
         return target is null ? "connected" : "reconnected";
     }
 
@@ -153,7 +150,7 @@ internal sealed class ConnectedAccountStore(
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         var account = await db.ConnectedAccounts.Include(a => a.Mailbox).SingleOrDefaultAsync(a => a.ConnectionId == id, ct);
         if (account is null)
         {
@@ -167,7 +164,7 @@ internal sealed class ConnectedAccountStore(
         db.MailboxAccounts.Remove(account.Mailbox);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        signals.Publish(ownerId, wakeWorker: false);
+        changes.Publish(ownerId, ChangeTopic.Account(account.ConnectionId));
         return account.Provider;
     }
 
@@ -198,7 +195,7 @@ internal sealed class ConnectedAccountStore(
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         await BumpCacheGenerationAsync(db, ownerId, connectionId, ct);
         await transaction.CommitAsync(ct);
     }
@@ -213,10 +210,11 @@ internal sealed class ConnectedAccountStore(
             """, ct);
 
     /// <summary>Reads the delegated grant for one owner's connection, or null when it is missing or unreadable.</summary>
-    public async Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct)
+    public async Task<AccountGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var account = await db.ConnectedAccounts.AsNoTracking().SingleOrDefaultAsync(a => a.ConnectionId == connectionId, ct);
+        var account = await db.ConnectedAccounts.AsNoTracking().Include(a => a.Mailbox)
+            .SingleOrDefaultAsync(a => a.ConnectionId == connectionId, ct);
         if (account is null)
         {
             return null;
@@ -227,8 +225,8 @@ internal sealed class ConnectedAccountStore(
             var tokens = JsonSerializer.Deserialize<DelegatedTokens>(
                 TokenProtector(ownerId, account.Provider, account.ProviderAccountId).Unprotect(account.ProtectedTokens));
             return tokens is null ? null
-                : new MailboxGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens,
-                    account.ProtectedTokens, account.CleanupEnabled, account.Capabilities);
+                : new AccountGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens,
+                    account.ProtectedTokens, account.CleanupEnabled, account.Capabilities, account.Mailbox.DisplayName);
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {
@@ -241,11 +239,11 @@ internal sealed class ConnectedAccountStore(
     /// is kept so an in-progress reconnect is not invalidated by a background refresh. Returns the grant
     /// to use for the next refresh, or null when the connection changed and the newer grant was kept.
     /// </summary>
-    public async Task<MailboxGrant?> SaveRefreshedTokensAsync(Guid ownerId, MailboxGrant grant, DelegatedTokens tokens, CancellationToken ct)
+    public async Task<AccountGrant?> SaveRefreshedTokensAsync(Guid ownerId, AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         var ciphertext = TokenProtector(ownerId, grant.Provider, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
         var previous = grant.ProtectedTokens;
         var saved = await db.ConnectedAccounts
@@ -256,9 +254,11 @@ internal sealed class ConnectedAccountStore(
     }
 }
 
-internal sealed record MailboxGrant(
+/// <summary>A connected account's stored grant: its provider identity, tokens, granted capabilities and settings.</summary>
+internal sealed record AccountGrant(
     string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens,
-    bool CleanupEnabled = false, ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail)
+    bool CleanupEnabled = false, ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail,
+    string? DisplayName = null)
 {
-    public override string ToString() => $"{nameof(MailboxGrant)} {{ {Provider} }}";
+    public override string ToString() => $"{nameof(AccountGrant)} {{ {Provider} }}";
 }

@@ -228,13 +228,13 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
         {
             return await read(cancellationToken).WaitAsync(cancellationToken);
         }
-        catch (EmailProviderException exception)
+        catch (AccountProviderException exception)
         {
             throw exception.Failure switch
             {
-                EmailProviderFailure.ReconnectRequired => new JobReconnectException(
+                AccountProviderFailure.ReconnectRequired => new JobReconnectException(
                     "Reconnect your mailbox in Accounts, then run this again.", "mailbox_reconnect"),
-                EmailProviderFailure.Throttled => new TransientJobException(
+                AccountProviderFailure.Throttled => new TransientJobException(
                     "The mail provider is throttling requests. Taylor OS will retry automatically.", "mailbox_throttled"),
                 _ => new TransientJobException(
                     "The mail provider is temporarily unavailable. Taylor OS will retry automatically.", "mailbox_unavailable")

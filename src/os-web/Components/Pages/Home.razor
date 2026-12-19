@@ -7,9 +7,8 @@
 @using TayOs.Services
 @implements IAsyncDisposable
 @inject IAgentOrchestratorService Orchestrator
-@inject JobSignals JobSignals
+@inject IOwnerChanges OwnerChanges
 @inject JobLogStore JobLogs
-@inject TimeProvider Time
 @inject ILogger<Home> Logger
 @inject PaneViewManager PaneViews
 
@@ -53,11 +52,12 @@
                 EventCallback.Factory.Create<WorkItemProgress>(this, item => CancelAsync(owner, item)),
                 EventCallback.Factory.Create<WorkItemProgress>(this, item => RetryAsync(owner, item)),
                 EventCallback.Factory.Create(this, _jobs.RefreshAsync),
-                _readJobLog));
+                _readJobLog,
+                owner?.Id));
         }
     }
 
-    protected override void OnInitialized() => _jobs = new(Orchestrator, JobSignals, Time, Logger);
+    protected override void OnInitialized() => _jobs = new(Orchestrator, OwnerChanges, Logger);
 
     protected override async Task OnParametersSetAsync()
     {

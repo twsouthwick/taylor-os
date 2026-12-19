@@ -30,7 +30,7 @@ internal interface IMessageDigestStore
 }
 
 /// <summary>Owner-scoped storage for the Messages digest. Generated text is protected at rest.</summary>
-internal sealed class MessageDigestStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache) : IMessageDigestStore
+internal sealed class MessageDigestStore(OwnerDatabase contexts, ProtectedCache cache) : IMessageDigestStore
 {
     public async Task<MessageDigest?> ReadAsync(Guid ownerId, CancellationToken ct)
     {
@@ -89,7 +89,7 @@ internal sealed class MessageDigestStore(OwnerScopedDbContextFactory contexts, P
         var ownerId = lease.OwnerId;
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
         {
             throw new OperationCanceledException("The digest job lost its lease or was cancelled.");
@@ -221,7 +221,7 @@ internal sealed class MessageDigestStore(OwnerScopedDbContextFactory contexts, P
 
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
         // Only an item in the owner's current digest can be marked; another owner's key reads as not found.
         if (!await db.MessageActionItems.AnyAsync(item => item.ItemKey == itemKey, ct))
         {

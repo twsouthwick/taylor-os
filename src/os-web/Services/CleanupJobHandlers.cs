@@ -51,12 +51,8 @@ internal sealed class BuildCleanupPreviewJobHandler(IConnectedAccountStore accou
 /// </summary>
 internal sealed class ApplyCleanupPlanJobHandler(
     IConnectedAccountStore accounts,
-    ConnectedAccountSettings settings,
+    IConnectedAccountBinder binder,
     CleanupPlanStore plans,
-    IMailboxCleanupWriter writer,
-    IHttpClientFactory http,
-    IDelegatedTokenRefresher tokenRefresher,
-    TimeProvider time,
     ILogger<ApplyCleanupPlanJobHandler> logger) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -81,18 +77,21 @@ internal sealed class ApplyCleanupPlanJobHandler(
         try
         {
             var grant = await accounts.GetGrantAsync(ownerId, alias, ct);
+            IMailMoveFeature? mover = null;
             if (grant is null || grant.Revision != start.GrantRevision || !grant.CleanupEnabled)
             {
                 stop = "The account changed after you confirmed. Prepare a new preview.";
             }
-            var client = http.CreateClient(SyncInboxJobHandler.HttpClientName);
-            var tokens = grant is null ? null
-                : new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
+            // The feature is a snapshot of the grant; each move still rechecks the plan, lease and grant before it is sent.
+            else if ((mover = binder.Bind(ownerId, grant)?.Get<IMailMoveFeature>()) is null)
+            {
+                stop = ReconnectHalt;
+            }
 
             for (var index = 0; index < items.Count && stop is null; index++)
             {
                 var item = items[index];
-                var (outcome, reason, halt) = await MoveAsync(tokens!, client, start, item, execution.Lease, ct);
+                var (outcome, reason, halt) = await MoveAsync(mover!, start, item, execution.Lease, ct);
                 if (outcome is null)
                 {
                     stop = halt;
@@ -148,40 +147,24 @@ internal sealed class ApplyCleanupPlanJobHandler(
     // Returns the item's outcome (null when it was no longer attemptable), and a reason to stop the run when the rest can't
     // safely continue. Attempting means unknown. Each POST is authorized right before it is sent: after any token renewal,
     // the grant, lease and message are rechecked, so a reconnect or owner change during renewal stops the write.
-    private async Task<(CleanupItemOutcome? Outcome, string? Reason, string? Halt)> MoveAsync(DelegatedAccessTokens tokens,
-        HttpClient client, CleanupApplyStart start, CleanupApplyItem item, JobLease lease, CancellationToken ct)
+    private async Task<(CleanupItemOutcome? Outcome, string? Reason, string? Halt)> MoveAsync(IMailMoveFeature mover,
+        CleanupApplyStart start, CleanupApplyItem item, JobLease lease, CancellationToken ct)
     {
-        string token;
+        (CleanupItemOutcome?, string?, string?)? denied = null;
+        CleanupWriteResult? moved;
         try
         {
-            token = await tokens.GetAsync(ct);
+            moved = await mover.MoveAsync(item.MessageId, item.DestinationId, async (retry, token) =>
+                (denied = await AuthorizeAsync(start, item, lease, retry, token)) is null, ct);
         }
-        catch (Exception ex) when (ex is EmailProviderException or HttpRequestException)
+        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException)
         {
+            // Only obtaining or renewing the token throws these; the move itself reports its result.
             return RenewalFailed(ex);
         }
-        if (await AuthorizeAsync(start, item, lease, retry: false, ct) is { } denied)
+        if (moved is not { } result)
         {
-            return denied;
-        }
-
-        var result = await writer.MoveAsync(client, start.Provider, token, item.MessageId, item.DestinationId, ct);
-        if (result == CleanupWriteResult.ReconnectRequired && tokens.CanRetryRejected)
-        {
-            // A rejected token made no change, so one retry with a refreshed token is safe.
-            try
-            {
-                token = await tokens.RefreshAsync(ct);
-            }
-            catch (Exception ex) when (ex is EmailProviderException or HttpRequestException)
-            {
-                return RenewalFailed(ex);
-            }
-            if (await AuthorizeAsync(start, item, lease, retry: true, ct) is { } deniedRetry)
-            {
-                return deniedRetry;
-            }
-            result = await writer.MoveAsync(client, start.Provider, token, item.MessageId, item.DestinationId, ct);
+            return denied!.Value;
         }
         return result switch
         {
@@ -222,7 +205,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
     private (CleanupItemOutcome, string?, string?) RenewalFailed(Exception ex)
     {
         logger.LogWarning("Cleanup could not renew its access token: {ExceptionType}.", ex.GetType().Name);
-        return ex is EmailProviderException { Failure: EmailProviderFailure.ReconnectRequired }
+        return ex is AccountProviderException { Failure: AccountProviderFailure.ReconnectRequired }
             ? (CleanupItemOutcome.Failed, "The provider rejected the grant.", ReconnectHalt)
             : (CleanupItemOutcome.Failed, "Taylor OS couldn't renew access.", "The provider was unavailable. Prepare a new preview later.");
     }

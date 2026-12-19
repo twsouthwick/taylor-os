@@ -29,7 +29,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
     public ConnectedAccountScopes Scopes => app.Services.GetRequiredService<ConnectedAccountScopes>();
     public string[] RequestedScopes => Scopes.Requested(Registration);
     public OwnerSessions Sessions => app.Services.GetRequiredService<OwnerSessions>();
-    public FakeEmailProvider Provider => (FakeEmailProvider)app.Services.GetRequiredKeyedService<IEmailProvider>(Registration.Provider);
+    public FakeMailProvider Provider => app.Services.GetRequiredService<FakeMailProvider>();
 
     public static async Task<ConnectedAccountTestHost> StartAsync(IConnectedAccountStore store, TimeProvider time,
         string provider = "google", bool inMemory = true)
@@ -67,7 +67,9 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddSingleton<OwnerSessions>();
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
-        builder.Services.AddKeyedSingleton<IEmailProvider, FakeEmailProvider>(registration.Provider);
+        builder.Services.AddSingleton<FakeMailProvider>();
+        builder.Services.AddKeyedSingleton<IAccountProvider>(registration.Provider, (services, _) =>
+            new FakeAccountProvider(services.GetRequiredService<FakeMailProvider>()));
         builder.Services.AddAuthentication(OidcSignIn.CookieScheme).AddCookie();
         builder.Services.AddOptions<CookieAuthenticationOptions>(OidcSignIn.CookieScheme)
             .Configure<OwnerSessions>((options, sessions) =>
@@ -172,7 +174,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         return new Challenge(Registration.CallbackPath, query["state"].ToString(), query["code_challenge"].ToString());
     }
 
-    public string Authorize(Challenge challenge, EmailMailbox mailbox, string code, string? scope = null)
+    public string Authorize(Challenge challenge, ProviderAccountKey mailbox, string code, string? scope = null)
     {
         Provider.Authorize(code, mailbox, challenge.PkceChallenge, scope);
         return challenge.CallbackUrl(code);

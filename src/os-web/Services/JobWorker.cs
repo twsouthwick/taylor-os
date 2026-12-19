@@ -59,7 +59,8 @@ internal sealed class JobWorker(
         JobSnapshot? job;
         try
         {
-            job = await queue.ClaimAsync(stoppingToken);
+            await using var claimScope = await scopes.CreateSystemScopeAsync();
+            job = await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(stoppingToken);
             _claimFailures = 0;
         }
         catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
@@ -120,8 +121,16 @@ internal sealed class JobWorker(
                 {
                     var handler = _handlers[job.Kind];
                     var jobExecution = new JobExecution(job, queue, log);
+                    scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(jobExecution.User);
                     jobExecution.Log.LogInformation("Started.");
-                    outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, jobExecution, execution.Token);
+                    try
+                    {
+                        outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, jobExecution, execution.Token);
+                    }
+                    catch (AccountFeatureUnavailableException exception)
+                    {
+                        throw exception.ToJobFailure();
+                    }
                 }
                 result = outcome.Result;
                 status = result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed;

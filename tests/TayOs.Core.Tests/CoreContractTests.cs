@@ -151,3 +151,54 @@ public sealed class WorkItemProgressTests
         new("id", "dashboard", "Synthetic", status, 0, "", DateTimeOffset.UnixEpoch, [], [],
             CancelRequested: cancelRequested, ReplaySafe: replaySafe);
 }
+
+[Trait("Category", "Unit")]
+public sealed class ConnectedAccountFeatureTests
+{
+    private static readonly AccountProviderKind Kind = new("synthetic", "Synthetic");
+
+    [Fact]
+    public void BoundFeaturesAreACopyThatRejectsChanges()
+    {
+        var source = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+        source.Set<IFeatureA>(new FeatureA());
+        var features = new ReadOnlyFeatureCollection(source);
+        source.Set<IFeatureB>(new FeatureB());
+
+        Assert.True(features.IsReadOnly);
+        Assert.NotNull(features.Get<IFeatureA>());
+        Assert.Null(features.Get<IFeatureB>());
+        Assert.Throws<InvalidOperationException>(() => features.Set<IFeatureB>(new FeatureB()));
+    }
+
+    [Fact]
+    public void RequireTellsAnUnsupportedFeatureFromOneTheAccountDoesntAllow()
+    {
+        var source = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+        source.Set<IFeatureA>(new FeatureA());
+        source.Set(new AccountFeatureSupport([typeof(IFeatureA), typeof(IFeatureB)]));
+        var account = new Account(new ReadOnlyFeatureCollection(source));
+
+        Assert.IsType<FeatureA>(account.Require<IFeatureA>());
+        Assert.Equal(AccountFeatureUnavailableReason.NotAllowed,
+            Assert.Throws<AccountFeatureUnavailableException>(() => account.Require<IFeatureB>()).Reason);
+        var unsupported = Assert.Throws<AccountFeatureUnavailableException>(() => account.Require<IFeatureC>());
+        Assert.Equal(AccountFeatureUnavailableReason.NotSupported, unsupported.Reason);
+        Assert.Equal("Synthetic accounts don't support IFeatureC.", unsupported.Message);
+        Assert.Null(account.Get<IFeatureC>());
+    }
+
+    public interface IFeatureA;
+    public interface IFeatureB;
+    public interface IFeatureC;
+    private sealed class FeatureA : IFeatureA;
+    private sealed class FeatureB : IFeatureB;
+
+    private sealed record Account(Microsoft.AspNetCore.Http.Features.IFeatureCollection Features) : IConnectedAccount
+    {
+        public string Alias => "alias";
+        public AccountProviderKind Provider => Kind;
+        public string DisplayName => "Synthetic";
+        public Microsoft.Extensions.Primitives.IChangeToken ChangeToken => new Microsoft.Extensions.Primitives.CancellationChangeToken(CancellationToken.None);
+    }
+}
