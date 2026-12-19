@@ -27,6 +27,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
     public async Task<BriefingSnapshot?> ReadInputsAsync(Guid owner, string alias, int limit, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var grant = await ReadGrantAsync(db, alias, ct);
         if (grant is null)
@@ -78,6 +79,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
     public async Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var job = await Latest(db, alias).AsNoTracking().FirstOrDefaultAsync(ct);
         if (job is null)
@@ -107,6 +109,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         Func<InboxBriefing, InboxBriefing?> update, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
         if (await db.Jobs.AnyAsync(j => j.Kind == JobKind.DigestInboxBriefing && j.ConnectionAlias == alias
@@ -176,7 +179,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
             JsonSerializer.Serialize(result with { InboxBriefing = current with
             {
                 Messages = current.Messages.Select(m => messages[m.Id]).ToArray(),
-                Revision = Guid.NewGuid(), Corrections = corrections
+                Revision = Guid.NewGuid(), Corrections = corrections, UsesSavedDispositions = true
             } }));
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -191,16 +194,93 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
 
     private static BriefingMessage WithSavedAttention(BriefingMessage message, MailCategory? attention) =>
         attention == MailCategory.NotForMe
-            ? message with { Section = BriefingSection.Fyi, Keep = true, CanCleanUp = false, Why = "You marked this as not for you." }
+            ? message with { Section = BriefingSection.Fyi, Keep = true, KeepLocked = true, CanCleanUp = false, Why = "You marked this as not for you." }
             : InboxMessageView.NeedsAttention(attention)
                 ? message with
                 {
                     Section = BriefingSection.NeedsYou,
-                    Why = message.Section == BriefingSection.NeedsYou ? message.Why : "Marked as needing you in the saved Inbox."
+                    Why = attention == MailCategory.NeedsMe ? "You marked this as needing you."
+                        : message.Section == BriefingSection.NeedsYou ? message.Why : "Marked as needing you in the saved Inbox."
                 }
                 : message.Section is BriefingSection.NeedsYou or BriefingSection.Handled
-                    ? message with { Section = BriefingSection.Fyi, Keep = true, CanCleanUp = false, Why = "" }
+                    ? message with { Section = BriefingSection.Fyi, Keep = true, KeepLocked = true, CanCleanUp = false, Why = "" }
                     : message;
+
+    // Older briefings stored dispositions only in the protected job result. Copy the current corrections once, before
+    // Inbox reads and cleanup rely on the shared row. Sync and interactive writes serialize on the same owner lock.
+    internal static async Task ReconcileLegacyCorrectionsAsync(TayOsDbContext db, Guid owner, ProtectedCache cache,
+        TimeProvider clock, string? alias, CancellationToken ct)
+    {
+        var jobs = await LatestForConnectedMailboxes(db, alias).AsNoTracking().ToArrayAsync(ct);
+        if (!jobs.Any(job => PendingCorrections(cache, job) is not null))
+        {
+            return;
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        await ReconcileLegacyCorrectionsLockedAsync(db, owner, cache, clock, alias, ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    internal static async Task ReconcileLegacyCorrectionsLockedAsync(TayOsDbContext db, Guid owner, ProtectedCache cache,
+        TimeProvider clock, string? alias, CancellationToken ct)
+    {
+        var updated = false;
+        var jobs = await LatestForConnectedMailboxes(db, alias).ToArrayAsync(ct);
+        foreach (var job in jobs)
+        {
+            if (job.ConnectionAlias is not { } mailbox
+                || PendingCorrections(cache, job) is not { InboxBriefing: { } briefing } result)
+            {
+                continue;
+            }
+
+            if (briefing.GrantRevision == await ReadGrantAsync(db, mailbox, ct))
+            {
+                var ids = briefing.Corrections.Keys.ToArray();
+                var rows = await db.InboxMessages.Where(m => m.MailboxAlias == mailbox && ids.Contains(m.ProviderMessageId)
+                    && m.HandledAtUtc == null && m.Attention != MailCategory.NotForMe && m.Attention != MailCategory.NeedsMe).ToArrayAsync(ct);
+                var at = clock.GetUtcNow();
+                foreach (var row in rows)
+                {
+                    var correction = briefing.Corrections[row.ProviderMessageId];
+                    var disposition = correction.Section switch
+                    {
+                        BriefingSection.Handled => InboxDisposition.Handled,
+                        BriefingSection.Fyi => InboxDisposition.NotForMe,
+                        BriefingSection.NeedsYou => InboxDisposition.NeedsMe,
+                        _ => (InboxDisposition?)null
+                    };
+                    if (disposition is { } value && correction.ContentVersion == row.ContentVersion)
+                    {
+                        InboxStore.SetDisposition(row, value, at);
+                    }
+                }
+            }
+            job.Result = cache.SealJobResult(owner, job.ExecutionId,
+                JsonSerializer.Serialize(result with { InboxBriefing = briefing with { UsesSavedDispositions = true } }));
+            updated = true;
+        }
+        if (updated)
+        {
+            await db.SaveChangesAsync(ct);
+        }
+    }
+
+    private static JobResult? PendingCorrections(ProtectedCache cache, Job job) =>
+        cache.TryReadJobResult(job.ToSnapshot(), out var result)
+        && result?.InboxBriefing is { UsesSavedDispositions: false } briefing
+        && briefing.Corrections.Values.Any(c => c.Section is BriefingSection.Handled or BriefingSection.Fyi or BriefingSection.NeedsYou)
+            ? result : null;
+
+    private static IQueryable<Job> LatestForConnectedMailboxes(TayOsDbContext db, string? alias)
+    {
+        var jobs = CompletedBriefings(db).Where(j => alias == null || j.ConnectionAlias == alias);
+        var sequences = jobs.GroupBy(j => j.ConnectionAlias).Select(group => group.Max(j => j.Sequence));
+        return jobs.Where(j => sequences.Contains(j.Sequence) && db.ConnectedAccounts.Any(a => a.ConnectionId == j.ConnectionAlias
+            && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0));
+    }
 
     internal static async Task<InboxBriefing?> ReadCurrentAsync(TayOsDbContext db, ProtectedCache cache, string alias,
         BriefingCleanupRequest request, CancellationToken ct)
@@ -227,8 +307,10 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
     }
 
     private static IOrderedQueryable<Job> Latest(TayOsDbContext db, string alias) =>
-        db.Jobs.Where(j => j.Kind == JobKind.DigestInboxBriefing && j.ConnectionAlias == alias
-            && j.Status == WorkItemStatus.Completed).OrderByDescending(j => j.Sequence);
+        CompletedBriefings(db).Where(j => j.ConnectionAlias == alias).OrderByDescending(j => j.Sequence);
+
+    private static IQueryable<Job> CompletedBriefings(TayOsDbContext db) =>
+        db.Jobs.Where(j => j.Kind == JobKind.DigestInboxBriefing && j.Status == WorkItemStatus.Completed);
 
     private static Task<Guid?> ReadGrantAsync(TayOsDbContext db, string alias, CancellationToken ct) =>
         db.ConnectedAccounts.Where(a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)

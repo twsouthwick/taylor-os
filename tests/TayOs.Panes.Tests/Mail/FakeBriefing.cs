@@ -10,8 +10,9 @@ internal sealed class FakeBriefing : IInboxBriefingInputs
     private static readonly DateTimeOffset Now = new(2026, 3, 9, 8, 0, 0, TimeSpan.Zero);
     public List<(Guid, string, string)> Originals { get; } = [];
     public List<(Guid, string)> Reads { get; } = [];
+    public List<BriefingEdit> Edits { get; } = [];
 
-    public InboxBriefing Briefing { get; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Now,
+    public InboxBriefing Briefing { get; set; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Now,
         [
             new("needs", 1, "Finance", "Budget", BriefingSection.NeedsYou, BriefingSection.NeedsYou, "Sign budget.",
                 "You were asked to sign.", [new("Review budget")], false),
@@ -43,8 +44,11 @@ internal sealed class FakeBriefing : IInboxBriefingInputs
         return Task.FromResult<BriefingOriginal?>(new("Synthetic <preview>", "https://outlook.office.com/mail/inbox/id/test"));
     }
 
-    public Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct) =>
-        throw new NotSupportedException();
+    public Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct)
+    {
+        Edits.Add(edit);
+        return Task.FromResult(true);
+    }
 
     public Task<PaneCleanupPlan?> ReadPlanAsync(Guid owner, string alias, Guid planId, CancellationToken ct) =>
         Task.FromResult<PaneCleanupPlan?>(alias == Plan.MailboxAlias && planId == Plan.Id ? Plan : null);

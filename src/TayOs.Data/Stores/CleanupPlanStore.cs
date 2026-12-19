@@ -66,6 +66,10 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         {
             return (stop.Value, existing);
         }
+        if (cache is not null)
+        {
+            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, ownerId, cache, time, alias, ct);
+        }
 
         var candidates = Candidates(db, alias, semantic);
         var total = await candidates.CountAsync(ct);
@@ -131,6 +135,10 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         if (stop is not null)
         {
             return (stop.Value, existing, 0);
+        }
+        if (cache is not null)
+        {
+            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, ownerId, cache, time, alias, ct);
         }
 
         Dictionary<string, int>? versions = null;
@@ -598,6 +606,10 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
             return new(CleanupStartResult.ConnectionChanged, plan.Id);
+        }
+        if (cache is not null)
+        {
+            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, ownerId, cache, time, plan.MailboxAlias, ct);
         }
 
         var briefingCurrent = plan.Source != CleanupPlanSource.Briefing

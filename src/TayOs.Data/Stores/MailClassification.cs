@@ -8,7 +8,8 @@ public enum MailCategory
     Read,
     None,
     // Saved user feedback, not a classification outcome.
-    NotForMe
+    NotForMe,
+    NeedsMe
 }
 
 /// <summary>The only cleanup suggestions a classification may return. Suggestions are never applied automatically.</summary>

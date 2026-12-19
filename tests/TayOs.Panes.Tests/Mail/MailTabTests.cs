@@ -98,6 +98,27 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task IncludeAgainOnlyTargetsMessagesWithEditableKeep()
+    {
+        var inputs = new FakeBriefing();
+        var fyi = inputs.Briefing.Messages.Single(m => m.Id == "fyi") with { Keep = true };
+        inputs.Briefing = inputs.Briefing with
+        {
+            Messages = [fyi, fyi with { Id = "mixed", KeepLocked = true }, fyi with { Id = "locked", KeepLocked = true }],
+            Groups = [new("Mixed", "", ["fyi", "mixed"]), new("Locked", "", ["locked"])]
+        };
+        await using var context = CreateContext(new FakeInbox(Overview()));
+        context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
+        var tab = Render(context);
+        ShowView(tab, "Briefing");
+
+        await Button(tab, "Include again").ClickAsync(new());
+        var edit = Assert.Single(inputs.Edits);
+        Assert.Equal(BriefingEditKind.Include, edit.Kind);
+        Assert.Equal(["fyi"], edit.Ids);
+    }
+
+    [Fact]
     public async Task NeedsYouDestinationSelectsTheMessageInTheRequestedMailbox()
     {
         var message = Message("same", "Personal version", "Reply");
@@ -110,6 +131,26 @@ public sealed class MailTabTests
 
         Assert.Equal("page", RailItem(tab, "Needs you").GetAttribute("aria-current"));
         Assert.Equal("Personal version", tab.Find(".pane-detail__header h3").TextContent);
+    }
+
+    [Fact]
+    public async Task NeedsYouDestinationSelectsTheMessageAfterInboxRecovery()
+    {
+        var message = Message("retry", "Recovered request", "Reply");
+        var overview = Overview((PaneInboxGroup.NeedsYou, [message]));
+        var unavailable = true;
+        var inbox = new FakeInbox(overview) { Respond = _ => unavailable ? throw new TimeoutException() : overview };
+        await using var context = CreateContext(inbox);
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
+            new(PaneDestination.MailNeedsYou(message.MailboxAlias, message.MessageId), default)));
+        var tab = Render(context);
+        Assert.Contains("could not be refreshed", tab.Markup);
+        Assert.DoesNotContain("no longer on the Needs you list", tab.Markup);
+
+        unavailable = false;
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext()));
+
+        Assert.Equal("Recovered request", tab.Find(".pane-detail__header h3").TextContent);
     }
 
     [Fact]

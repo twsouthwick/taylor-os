@@ -133,9 +133,10 @@
         }
         _jobFingerprint = fingerprint;
 
-        if (Navigation?.Current != _destination)
+        var destination = Navigation?.Current;
+        if (destination != _destination && (destination?.Section != "needs-you" || _inbox.Loaded && !_inbox.LoadFailed))
         {
-            _destination = Navigation?.Current;
+            _destination = destination;
             switch (_destination?.Section)
             {
                 case "briefing":

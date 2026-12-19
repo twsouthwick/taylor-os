@@ -27,9 +27,10 @@ When jobs are active, the **Running** pill opens Workstreams.
 Use **Refresh briefing** in Today's Inbox digest to summarize the selected account's synced Inbox, or
 choose **Review cleanup** to open **Mail → Briefing**. The briefing uses Mail's saved classifications,
 so classify the Inbox first to see cleanup suggestions. Open a line for details and **Show email** for
-its synced preview. Action checkboxes and corrections never change your mailbox. **Apply all** prepares
-one review of the selected account's archive and delete changes, with Needs you protected. Nothing
-moves until you confirm that review. Unsubscribe isn't available from the briefing or Mail cleanup yet.
+its synced preview. Action checkboxes and corrections never change your mailbox. Use **Needs me** to
+put an item in Needs you; classifying unchanged mail won't override that choice. **Apply all** prepares
+one review of the selected account's archive and delete changes, with Needs you protected. Nothing moves
+until you confirm that review. Unsubscribe isn't available from the briefing or Mail cleanup yet.
 
 Open **Calendar** after refreshing Outlook in Today to preview an import or clear. The date
 range is UTC, includes From, excludes Until, and defaults to 366 days when Until is blank.

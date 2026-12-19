@@ -34,6 +34,7 @@ internal sealed record InboxMessageView(
                 MailCategory.Reply => "Reply",
                 MailCategory.TakeAction => "Take action",
                 MailCategory.Verify => "Verify",
+                MailCategory.NeedsMe => "Needs me",
                 _ => "Read"
             },
             InboxGroup.SuggestedCleanup => Suggestion == MailSuggestion.Delete ? "Suggested: delete" : "Suggested: archive",
@@ -153,6 +154,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     public async Task<InboxOverview> GetOverviewAsync(Guid ownerId, InboxQuery query, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, ownerId, cache, time, null, ct);
         var mailboxes = await ReadMailboxesAsync(db, ct);
         var filtered = db.InboxMessages.AsNoTracking();
         if (!string.IsNullOrEmpty(query.Mailbox))
@@ -181,6 +183,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     public async Task<InboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, ownerId, cache, time, null, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var mailboxes = await ReadMailboxesAsync(db, ct, requireMail: true);
         var aliases = mailboxes.Select(mailbox => mailbox.Alias).ToArray();
@@ -225,7 +228,9 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                     : keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey) ? SenderKeep.Learned
                     : SenderKeep.None) { ContentVersion = m.ContentVersion })
             .ToListAsync(ct);
-        var page = storedPage.Select(m => m.Rationale is null ? m : m with
+        var page = storedPage.Select(m => m.Attention == MailCategory.NeedsMe
+            ? m with { Rationale = "You marked this as needing you." }
+            : m.Rationale is null ? m : m with
         {
             // An unreadable explanation affects only this message; its suggestion is still shown.
             Rationale = ProtectedCache.TryUnprotect(cache.ForMailbox(ownerId, m.MailboxAlias, "rationale", m.MessageId),
@@ -410,6 +415,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     public async Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, ownerId, cache, time, alias, ct);
         DateTimeOffset? value = handled ? time.GetUtcNow() : null;
         return await db.InboxMessages.Where(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId)
             .ExecuteUpdateAsync(s => s.SetProperty(m => m.HandledAtUtc, value), ct) == 1;
@@ -476,7 +482,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                 message.ClassifiedAtUtc = at;
                 break;
             case InboxDisposition.NeedsMe:
-                message.Attention = MailCategory.Read;
+                message.Attention = MailCategory.NeedsMe;
                 message.ClassifiedAtUtc = at;
                 break;
             default:
@@ -650,7 +656,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             var rationale = cache.ForMailbox(ownerId, alias, "rationale", id).Protect(CleanRationale(classification.Reason));
             await db.InboxMessages
                 .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == id && m.ContentVersion == version
-                    && m.Attention != MailCategory.NotForMe)
+                    && m.Attention != MailCategory.NotForMe && m.Attention != MailCategory.NeedsMe)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(m => m.Attention, classification.Category)
                     .SetProperty(m => m.Suggestion, classification.Suggestion)
