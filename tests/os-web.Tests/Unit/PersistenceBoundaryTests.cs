@@ -46,6 +46,19 @@ public sealed class PersistenceBoundaryTests
     }
 
     [Fact]
+    public void CoreDataAndPanesDoNotReferenceProviderSdks()
+    {
+        Assembly[] assemblies = [typeof(TabWorkRequest).Assembly, typeof(TayOsDbContext).Assembly, typeof(MailTab).Assembly];
+        foreach (var assembly in assemblies)
+        {
+            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => reference.Name is { } name
+                && (name.StartsWith("Microsoft.Graph", StringComparison.Ordinal)
+                    || name.StartsWith("Microsoft.Kiota", StringComparison.Ordinal)
+                    || name.StartsWith("Google.Apis", StringComparison.Ordinal)));
+        }
+    }
+
+    [Fact]
     public void PersistenceConsumersDoNotRequestConcreteStoresOrContexts()
     {
         Type[] consumers =

@@ -20,12 +20,15 @@ public sealed class SyncCalendarJobHandlerTests
     [InlineData(nameof(IGoogleCalendarProvider), "GET", HttpStatusCode.ServiceUnavailable, 2)]
     [InlineData(nameof(IOutlookCalendarProvider), "GET", HttpStatusCode.TooManyRequests, 1)]
     [InlineData(nameof(IOutlookCalendarProvider), "POST", HttpStatusCode.ServiceUnavailable, 1)]
+    [InlineData(nameof(IOutlookCalendarChanges), "GET", HttpStatusCode.ServiceUnavailable, 1)]
+    [InlineData(nameof(IOutlookCalendarChanges), "PATCH", HttpStatusCode.ServiceUnavailable, 1)]
     [InlineData(SyncCalendarJobHandler.GrantRefreshClientName, "POST", HttpStatusCode.ServiceUnavailable, 1)]
     public async Task OnlySafeCalendarReadsRetryTransientFailures(string name, string method, HttpStatusCode status, int attempts)
     {
         var calls = 0;
         var services = new ServiceCollection();
         SyncCalendarJobHandler.Register(services);
+        CalendarChangeJobHandler.Register(services);
         services.AddSingleton(new ConnectedAccountSettings(_ => null));
         services.AddSingleton(Substitute.For<IDelegatedTokenRefresher>());
         services.AddSingleton(TimeProvider.System);
@@ -40,6 +43,7 @@ public sealed class SyncCalendarJobHandlerTests
         using var scope = provider.CreateScope();
         _ = scope.ServiceProvider.GetRequiredService<IOutlookCalendarProvider>();
         _ = scope.ServiceProvider.GetRequiredService<IGoogleCalendarProvider>();
+        _ = scope.ServiceProvider.GetRequiredService<IOutlookCalendarChanges>();
         using var client = name == SyncCalendarJobHandler.GrantRefreshClientName
             ? scope.ServiceProvider.GetRequiredKeyedService<HttpClient>(name)
             : provider.GetRequiredService<IHttpClientFactory>().CreateClient(name);
