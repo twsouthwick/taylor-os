@@ -8,10 +8,7 @@ public sealed record TodayTime(TimeZoneInfo? Zone)
     public string Format(DateTimeOffset instant, string format) =>
         Zone is null ? $"{instant.UtcDateTime.ToString(format)} UTC" : TimeZoneInfo.ConvertTime(instant, Zone).ToString(format);
 
-    public static string Age(TimeSpan age) => age.TotalMinutes < 1 ? "just now"
-        : age.TotalDays >= 1 ? $"{(int)age.TotalDays} d ago"
-        : age.TotalHours >= 1 ? $"{(int)age.TotalHours} h ago"
-        : $"{(int)age.TotalMinutes} min ago";
+    public static string Age(TimeSpan age) => SourceRefresh.Age(age);
 
     public static string Duration(TimeSpan duration) => duration.TotalDays >= 1 ? $"{(int)duration.TotalDays} d"
         : duration.TotalHours >= 1 ? $"{(int)duration.TotalHours} h{(duration.Minutes > 0 ? $" {duration.Minutes} min" : "")}"
