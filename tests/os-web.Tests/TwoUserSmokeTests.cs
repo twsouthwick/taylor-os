@@ -53,7 +53,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             // Typed Copilot output is validated and saved for the job's owner only.
             var classify = await RunAsync(jobs, alice, new TabWorkRequest("classify", "mail", "Classify",
                 Kind: JobKind.ClassifyMessages, ConnectionAlias: aliceMail));
-            Assert.Equal(WorkItemStatus.Completed, classify.Status);
+            AssertCompleted(classify);
             Assert.Equal(alice, Assert.Single(agents.Requests).OwnerId);
             var prompt = string.Join("\n", Assert.Single(agent.Runs).Select(message => message.Text));
             Assert.Contains("Please review the contract", prompt);
@@ -73,7 +73,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             // A preview reads only local state and never writes to the provider.
             var preview = await RunAsync(jobs, alice, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
                 Kind: JobKind.BuildCleanupPreview, ConnectionAlias: aliceMail));
-            Assert.Equal(WorkItemStatus.Completed, preview.Status);
+            AssertCompleted(preview);
             var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(alice, aliceMail, default));
             Assert.Equal(CleanupPlanStatus.Prepared, plan.Status);
             Assert.Equal(3, plan.Included);
@@ -86,7 +86,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             Assert.Empty(writer.Moves);
 
             var apply = await RunAsync(jobs, alice, Apply(aliceMail, plan, plan.Digest));
-            Assert.Equal(WorkItemStatus.Completed, apply.Status);
+            AssertCompleted(apply);
             Assert.Equal(
                 [("n1", CleanupGrouping.GmailArchive), ("n2", CleanupGrouping.GmailArchive), ("p1", CleanupGrouping.GmailTrash)],
                 writer.Moves.Select(move => (move.MessageId, move.DestinationId)).Order());
@@ -106,6 +106,9 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             await worker.StopAsync(default);
         }
     }
+
+    private static void AssertCompleted(WorkItemProgress job) =>
+        Assert.True(job.Status == WorkItemStatus.Completed, $"{job.Title}: {job.Status}: {job.Message}");
 
     private static TabWorkRequest Apply(string alias, CleanupPlanView plan, string digest) =>
         new($"apply:{plan.Id:N}", "mail", "Apply cleanup", Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: alias,
