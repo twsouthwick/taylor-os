@@ -8,4 +8,3 @@ node_modules/
 .vs/
 deploy/
 *.user
-.tayos-test-db
