@@ -59,7 +59,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
             }
         }
 
-        var eligible = CleanupPlanStore.Eligible(db, alias, null);
+        var eligible = CleanupEligibility.Eligible(db, alias, null);
         var rows = await InboxQueries.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
                 .Where(m => m.MailboxAlias == alias && m.HandledAtUtc == null))
             .OrderByDescending(row => row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe)
@@ -265,7 +265,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         CancellationToken ct, int offset = 0, int? count = null)
     {
         var alias = state.MailboxAlias;
-        var eligible = CleanupPlanStore.Eligible(db, alias, null);
+        var eligible = CleanupEligibility.Eligible(db, alias, null);
         IQueryable<InboxMessageRecord> messagesToRead = AutomaticMessages(db).Where(m => m.MailboxAlias == alias)
             .OrderByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId);
         if (count is { } limit) messagesToRead = messagesToRead.Skip(offset).Take(limit);
