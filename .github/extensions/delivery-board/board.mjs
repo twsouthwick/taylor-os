@@ -122,7 +122,7 @@ export function upsertWorkstream(ledger, update, note, now = new Date()) {
     const existing = ledger.workstreams.find((item) => item.id === update.id);
     if (!existing && !update.title) throw new Error(`Workstream "${update.id}" doesn't exist yet; include a title to create it.`);
     if (!existing && !update.issues?.length) {
-        throw new Error(`Workstream "${update.id}" needs a tracking issue. Find an existing issue (align it with the request) or create one, then pass its number in issues.`);
+        throw new Error(`Workstream "${update.id}" needs a tracking issue that's ready to build. Do any issue design in a separate session, then pass its number in issues.`);
     }
     if (update.sessionId !== undefined && update.sessionId !== "" && !SESSION_ID.test(update.sessionId)) {
         throw new Error(`"${update.sessionId}" isn't a valid session ID.`);
@@ -157,7 +157,7 @@ export function setOrchestrator(ledger, { action, sessionId, name, force = false
     if (other && !force) {
         throw new Error(action === "release"
             ? `Session ${current.sessionId} is the orchestrator; only it can release the role unless force is set.`
-            : `Session ${current.sessionId}${current.name ? ` (${current.name})` : ""} is already the orchestrator. Route new work to it, or set force after confirming it is archived.`);
+            : `Session ${current.sessionId}${current.name ? ` (${current.name})` : ""} is already the orchestrator. Route ready tracking issues to it, or set force after confirming it is archived.`);
     }
     if (action === "release") {
         ledger.orchestrator = undefined;
@@ -197,14 +197,14 @@ export function assessPullRequest(pr) {
     const reviewed = pr.copilotReviews > 0;
     const fixed = reviewed && pr.unresolvedThreads === 0;
     const green = fixed && pr.checks === "green";
-    const mergeable = ["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(pr.mergeState);
+    const mergeable = !pr.draft && ["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(pr.mergeState);
     const stage = green && mergeable ? 4 : green ? 3 : fixed ? 2 : reviewed ? 1 : 0;
     let next;
-    if (pr.draft) next = "Draft";
-    else if (pr.checks === "failing") next = `Fix failing checks${pr.failingChecks.length ? `: ${pr.failingChecks.join(", ")}` : ""}`;
+    if (pr.checks === "failing") next = `Fix failing checks${pr.failingChecks.length ? `: ${pr.failingChecks.join(", ")}` : ""}`;
+    else if (pr.mergeState === "DIRTY") next = "Resolve merge conflicts with main";
+    else if (pr.draft) next = "Draft";
     else if (!reviewed) next = "Waiting for the Copilot review";
     else if (pr.unresolvedThreads > 0) next = `Fix and resolve ${pr.unresolvedThreads} review thread${pr.unresolvedThreads === 1 ? "" : "s"}`;
-    else if (pr.mergeState === "DIRTY") next = "Resolve merge conflicts with main";
     else if (pr.mergeState === "BEHIND") next = "Merge main into the branch";
     else if (pr.checks === "pending") next = "Waiting for checks";
     else if (mergeable) next = "Ready to squash-merge";
@@ -232,6 +232,11 @@ export function toGate(node) {
         unresolvedThreads: (node.reviewThreads?.nodes ?? []).filter((/** @type {any} */ thread) => !thread.isResolved).length,
     };
     return { ...facts, ...assessPullRequest(facts), closes: (node.closingIssuesReferences?.nodes ?? []).map((/** @type {any} */ issue) => Number(issue.number)) };
+}
+
+/** @param {PullRequestGate} pr */
+function hasBrokenGate(pr) {
+    return pr.checks === "failing" || pr.mergeState === "DIRTY";
 }
 
 export const BOARD_QUERY = `query($owner: String!, $name: String!) {
@@ -344,9 +349,10 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
         for (const number of item.prs ?? []) prOwner.set(number, item);
         for (const number of item.issues ?? []) if (item.status !== "done" || !issueOwner.has(number)) issueOwner.set(number, item);
     }
-    /** @param {number} number */
-    const owningWorkstream = (number) => prOwner.get(number)
-        ?? pullRequests.find((pr) => pr.number === number)?.closes.map((issue) => issueOwner.get(issue)).find(Boolean);
+    const openPrs = pullRequests.map((pr) => {
+        const owner = prOwner.get(pr.number) ?? pr.closes.map((issue) => issueOwner.get(issue)).find(Boolean);
+        return { ...pr, workstream: owner?.id, sessionUrl: sessionUrl(owner?.sessionId) };
+    });
     const workstreams = ledger.workstreams.map((item) => ({
         ...item,
         sessionUrl: sessionUrl(item.sessionId),
@@ -355,7 +361,7 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
             const found = open ?? lookedUp.find((issue) => issue.number === number);
             return { number, title: found?.title ?? "", url: found?.url ?? `${base}/issues/${number}`, state: open ? "open" : found?.state === "CLOSED" ? "closed" : "unknown" };
         }),
-        pullRequests: (item.prs ?? []).map((number) => {
+        pullRequests: [...new Set([...(item.prs ?? []), ...openPrs.filter((pr) => pr.workstream === item.id).map((pr) => pr.number)])].map((number) => {
             const open = pullRequests.find((pr) => pr.number === number);
             if (open) return { number, title: open.title, url: open.url, state: "open", stage: open.stage, next: open.next };
             const done = merged.find((pr) => pr.number === number);
@@ -365,10 +371,6 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
         }),
     }));
     const active = workstreams.filter((item) => item.status !== "done");
-    const openPrs = pullRequests.map((pr) => {
-        const owner = owningWorkstream(pr.number);
-        return { ...pr, workstream: owner?.id, sessionUrl: sessionUrl(owner?.sessionId) };
-    });
     const trackedIssues = issues.map((issue) => {
         const owner = issueOwner.get(issue.number);
         const prs = openPrs.filter((pr) => pr.closes.includes(issue.number) || (owner?.prs ?? []).includes(pr.number));
@@ -380,9 +382,8 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
     });
     const inFlight = trackedIssues.filter((issue) => issue.workstream || issue.pullRequests.length);
     const untracked = (/** @type {typeof openPrs[number]} */ pr) => !pr.workstream && !pr.closes.length && !pr.draft;
-    const broken = (/** @type {typeof openPrs[number]} */ pr) => pr.checks === "failing" || pr.mergeState === "DIRTY";
     const attention = [
-        ...openPrs.filter(broken).map((pr) => ({
+        ...openPrs.filter(hasBrokenGate).map((pr) => ({
             kind: "pr", title: `#${pr.number} ${pr.title}`, url: pr.url, reason: untracked(pr) ? `${pr.next} · no tracking issue` : pr.next, sessionUrl: pr.sessionUrl,
         })),
         ...active.filter((item) => item.status === "blocked").map((item) => ({
@@ -391,7 +392,7 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
         ...active.filter((item) => !item.trackingIssues.length).map((item) => ({
             kind: "untracked", title: item.title, url: undefined, reason: "No tracking issue; find or create one and record it", sessionUrl: item.sessionUrl,
         })),
-        ...openPrs.filter((pr) => untracked(pr) && !broken(pr)).map((pr) => ({
+        ...openPrs.filter((pr) => untracked(pr) && !hasBrokenGate(pr)).map((pr) => ({
             kind: "unowned", title: `#${pr.number} ${pr.title}`, url: pr.url, reason: `No tracking issue or workstream (${pr.author})`, sessionUrl: undefined,
         })),
     ];
@@ -419,4 +420,34 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
         events: ledger.events.slice(-40).reverse(),
         githubError: githubError ?? null,
     };
+}
+
+/**
+ * @typedef {ReturnType<typeof buildSnapshot>} Snapshot
+ * @typedef {{ kind: "workstream", item: Snapshot["workstreams"][number] } | { kind: "issue", item: Snapshot["backlog"][number] }} KanbanCard
+ */
+
+/** @param {Snapshot} snapshot */
+export function buildKanban(snapshot) {
+    /** @type {Record<"backlog" | "ready" | "inProgress" | "inReview" | "readyToMerge" | "blocked" | "done", KanbanCard[]>} */
+    const columns = { backlog: [], ready: [], inProgress: [], inReview: [], readyToMerge: [], blocked: [], done: [] };
+    const openPrs = new Map(snapshot.pullRequests.map((pr) => [pr.number, pr]));
+
+    /** @param {{ number: number }[]} links @param {WorkstreamStatus} [status] */
+    function stage(links, status) {
+        if (status === "blocked" || status === "waiting") return "blocked";
+        const prs = links.map((link) => openPrs.get(link.number)).filter((pr) => pr !== undefined);
+        if (prs.some(hasBrokenGate)) return "blocked";
+        if (!prs.length) return status === "queued" ? "ready" : "inProgress";
+        if (prs.some((pr) => pr.draft)) return "inProgress";
+        return prs.every((pr) => pr.stage === 4) ? "readyToMerge" : "inReview";
+    }
+
+    for (const item of snapshot.backlog) columns.backlog.push({ kind: "issue", item });
+    for (const item of snapshot.issuesInFlight) {
+        if (!item.workstream) columns[stage(item.pullRequests)].push({ kind: "issue", item });
+    }
+    for (const item of snapshot.workstreams) columns[stage(item.pullRequests, item.status)].push({ kind: "workstream", item });
+    for (const item of snapshot.completed) columns.done.push({ kind: "workstream", item });
+    return columns;
 }

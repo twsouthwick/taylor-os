@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { createCanvas, joinSession } from "@microsoft/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
 import {
-    buildSnapshot, fetchGitHub, ledgerPath, readLedger, resolveRepository, setOrchestrator, upsertWorkstream, addEvent, updateLedgerFile,
+    buildKanban, buildSnapshot, fetchGitHub, ledgerPath, readLedger, resolveRepository, setOrchestrator, upsertWorkstream, addEvent, updateLedgerFile,
 } from "./board.mjs";
 import { PAGE } from "./page.mjs";
 
@@ -67,9 +67,16 @@ async function snapshot(force = false) {
     return buildSnapshot(repo, readLedger(ledgerPath(repo)), githubCache?.data, githubCache?.error);
 }
 
+/** @param {boolean} [force] */
+async function canvasSnapshot(force = false) {
+    const state = await snapshot(force);
+    const { workstreams, completed, issuesInFlight, backlog, ...details } = state;
+    return { ...details, columns: buildKanban(state) };
+}
+
 async function broadcast() {
     if (![...servers.values()].some((entry) => entry.clients.size)) return;
-    const data = `event: state\ndata: ${JSON.stringify(await snapshot())}\n\n`;
+    const data = `event: state\ndata: ${JSON.stringify(await canvasSnapshot())}\n\n`;
     for (const entry of servers.values()) for (const client of entry.clients) client.write(data);
 }
 
@@ -92,7 +99,7 @@ async function startServer() {
             return;
         }
         if (path === "/api/state" || (path === "/api/refresh" && req.method === "POST")) {
-            snapshot(path === "/api/refresh").then((body) => {
+            canvasSnapshot(path === "/api/refresh").then((body) => {
                 sendJson(res, 200, body);
                 if (path === "/api/refresh") void broadcast();
             }, (error) => sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) }));
@@ -152,8 +159,8 @@ const toolHandlers = {
         const target = sessionId || invocation.sessionId;
         const orchestrator = await updateLedger((ledger) => setOrchestrator(ledger, { action, sessionId: target, name, force }));
         return action === "claim"
-            ? { orchestrator, message: `${name ?? target} is the main orchestrator. Route new delivery work to it.` }
-            : { orchestrator: null, message: "The orchestrator role is free; the next session that asks for delivery work should claim it." };
+            ? { orchestrator, message: `${name ?? target} is the main orchestrator. Route ready issues here for delivery, not issue design.` }
+            : { orchestrator: null, message: "The orchestrator role is free; claim it when there's a ready issue to deliver." };
     },
     delivery_board_record: async ({ note, ...update }) => {
         const workstream = await updateLedger((ledger) => {

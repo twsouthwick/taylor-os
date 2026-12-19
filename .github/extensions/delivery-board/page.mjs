@@ -18,7 +18,6 @@ export const PAGE = String.raw`<!doctype html>
   --yellow: var(--true-color-yellow, #9a6700);
   --yellow-soft: var(--true-color-yellow-muted, rgba(154,103,0,.12));
   --blue: var(--true-color-blue, #0969da);
-  --blue-soft: var(--true-color-blue-muted, rgba(9,105,218,.12));
   --purple: var(--true-color-purple, #8250df);
   --purple-soft: var(--true-color-purple-muted, rgba(130,80,223,.12));
   --gray-soft: rgba(127,127,127,.12);
@@ -37,9 +36,9 @@ h2 .count { font-size: 12px; color: var(--muted); font-weight: 400; background: 
 .small { font-size: 12px; }
 button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--border); border-radius: 6px; padding: 4px 12px; cursor: pointer; }
 button:hover { background: var(--gray-soft); }
-.session-link { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; font-size: 12px; color: var(--fg); white-space: nowrap; }
+.session-link { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; font-size: 12px; color: var(--fg); overflow-wrap: anywhere; }
 .session-link:hover { background: var(--gray-soft); text-decoration: none; }
-.session-link::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+.session-link::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); flex: none; }
 .orchestrator { margin-top: 16px; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; align-items: center; gap: 14px; background: linear-gradient(90deg, var(--purple-soft), transparent 70%); }
 .orchestrator.none { background: linear-gradient(90deg, var(--yellow-soft), transparent 70%); }
 .orchestrator .icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--purple); color: #fff; font-weight: 700; flex: none; }
@@ -57,31 +56,30 @@ button:hover { background: var(--gray-soft); }
 .attention .row:first-child { border-top: 0; }
 .attention .row .what { flex: 1; min-width: 0; }
 .attention .reason { color: var(--muted); font-size: 12px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
-.card { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; border-left-width: 4px; }
-.card.active { border-left-color: var(--blue); }
-.card.waiting, .card.queued { border-left-color: var(--yellow); }
-.card.blocked { border-left-color: var(--red); }
-.card.done { border-left-color: var(--green); }
-.card .top { display: flex; align-items: flex-start; gap: 10px; }
-.card .title { font-weight: var(--font-weight-semibold, 600); flex: 1; }
+.kanban { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 1fr); gap: 12px; overflow-x: auto; padding: 2px 2px 10px; }
+.kanban:focus-visible { outline: 2px solid var(--color-focus-outline, var(--blue)); }
+.column { display: flex; flex-direction: column; min-width: 0; max-height: max(360px, 68vh); padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--gray-soft); }
+.column h3 { display: flex; align-items: center; gap: 8px; font-size: var(--text-body-medium, 14px); margin: 0 0 8px; }
+.column .count { font-size: 12px; color: var(--muted); font-weight: 400; border: 1px solid var(--border); border-radius: 10px; padding: 0 6px; }
+.column-cards { display: grid; gap: 8px; overflow-y: auto; padding: 2px; }
+.card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.card .top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
+.card .title { font-weight: var(--font-weight-semibold, 600); min-width: 0; }
 .card .next { font-size: 13px; }
 .card .next b { font-weight: 600; }
-.pill { font-size: 11px; font-weight: 600; border-radius: 10px; padding: 1px 8px; text-transform: capitalize; white-space: nowrap; }
-.pill.active { color: var(--blue); background: var(--blue-soft); }
-.pill.waiting, .pill.queued { color: var(--yellow); background: var(--yellow-soft); }
+.pill { display: inline-block; align-self: flex-start; font-size: 11px; font-weight: 600; border-radius: 10px; padding: 1px 8px; text-transform: capitalize; }
+.pill.waiting { color: var(--yellow); background: var(--yellow-soft); }
 .pill.blocked, .pill.failing { color: var(--red); background: var(--red-soft); }
-.pill.done, .pill.green, .pill.merged { color: var(--green); background: var(--green-soft); }
+.pill.green, .pill.merged { color: var(--green); background: var(--green-soft); }
 .pill.pending { color: var(--yellow); background: var(--yellow-soft); }
 .pr-line { display: flex; flex-direction: column; gap: 4px; border-top: 1px dashed var(--border); padding-top: 8px; }
-.pr-line .head { display: flex; gap: 8px; font-size: 13px; }
-.pr-line .head .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-line .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 13px; }
 .stepper { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; }
 .stepper span { height: 6px; border-radius: 3px; background: var(--gray-soft); }
 .stepper span.on { background: var(--green); }
 .stepper span.now { background: var(--blue); }
 .stepper.blocked span.now { background: var(--red); }
-.step-labels { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; font-size: 10px; color: var(--muted); }
+.table-scroll { overflow-x: auto; margin-top: 10px; }
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
 td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
@@ -90,7 +88,8 @@ td.num { width: 60px; white-space: nowrap; }
 @media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } }
 .feed { list-style: none; padding: 0; margin: 0; }
 .feed li { display: grid; grid-template-columns: 80px 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
-.label-chip { font-size: 11px; border: 1px solid var(--border); border-radius: 10px; padding: 0 6px; margin-left: 4px; color: var(--muted); }
+.labels { display: flex; flex-wrap: wrap; gap: 4px; }
+.label-chip { font-size: 11px; border: 1px solid var(--border); border-radius: 10px; padding: 0 6px; color: var(--muted); }
 .error { border: 1px solid var(--red); background: var(--red-soft); border-radius: 8px; padding: 8px 12px; margin-top: 12px; }
 .empty { color: var(--muted); padding: 14px; border: 1px dashed var(--border); border-radius: 10px; text-align: center; }
 details summary { cursor: pointer; color: var(--muted); margin-top: 20px; }
@@ -107,22 +106,24 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 20px; }
   <section id="orchestrator"></section>
   <section class="tiles" id="tiles" aria-label="Summary"></section>
   <section id="attention-section"></section>
-  <h2>Issues in flight <span class="count" id="flight-count"></span></h2>
-  <section id="flight"></section>
-  <h2>Workstreams <span class="count" id="ws-count"></span></h2>
-  <section class="cards" id="workstreams"></section>
-  <h2>Open pull requests <span class="count" id="pr-count"></span></h2>
-  <section id="prs"></section>
+  <h2 id="kanban-heading">Delivery stages</h2>
+  <p id="backlog-note" class="muted small" hidden></p>
+  <div class="kanban" id="kanban" role="region" aria-labelledby="kanban-heading" tabindex="0"></div>
+  <details>
+    <summary>Open pull requests (<span id="pr-count"></span>)</summary>
+    <div class="table-scroll" id="prs"></div>
+  </details>
   <div class="grid2">
     <section><h2>Recently merged</h2><div id="merged"></div></section>
     <section><h2>Activity</h2><ul class="feed" id="events"></ul></section>
   </div>
-  <h2>Backlog <span class="count" id="issue-count"></span></h2>
-  <section id="issues"></section>
-  <details id="completed-wrap"><summary>Completed workstreams</summary><section class="cards" id="completed" style="margin-top:12px"></section></details>
 </main>
 <script>
 const STEPS = ["Open", "Reviewed", "Fixed", "Green", "Ready", "Merged"];
+const COLUMNS = [
+  ["backlog", "Backlog"], ["ready", "Ready"], ["inProgress", "In progress"], ["inReview", "In review"],
+  ["readyToMerge", "Ready to merge"], ["blocked", "Blocked / waiting"], ["done", "Done"],
+];
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -149,22 +150,49 @@ function ago(iso) {
 function stepper(stage, blocked) {
   const bar = el("div", { class: "stepper" + (blocked ? " blocked" : ""), role: "img", "aria-label": "Stage: " + STEPS[Math.min(stage, 5)] });
   STEPS.forEach((_, i) => bar.append(el("span", { class: i < stage ? "on" : i === stage ? (stage === 5 ? "on" : "now") : "" })));
-  return [bar, el("div", { class: "step-labels", "aria-hidden": "true" }, STEPS.map((s) => el("span", {}, s)))];
+  return bar;
+}
+function pullRequestLine(pr) {
+  return el("div", { class: "pr-line" },
+    el("div", { class: "head" }, link(pr.url, "PR #" + pr.number), pr.title || null,
+      pr.state === "merged" ? el("span", { class: "pill merged" }, "merged") : null),
+    pr.state === "unknown" ? null : stepper(pr.stage, /fail|conflict/i.test(pr.next)),
+    pr.next ? el("div", { class: "small muted" }, pr.next) : null);
 }
 function workstreamCard(ws) {
-  return el("article", { class: "card " + ws.status },
+  return el("article", { class: "card" },
     el("div", { class: "top" },
       el("div", { class: "title" }, ws.title),
-      el("span", { class: "pill " + ws.status }, ws.status)),
+      ws.status === "blocked" || ws.status === "waiting" ? el("span", { class: "pill " + ws.status }, ws.status) : null),
     ws.trackingIssues.length ? el("div", { class: "small" }, "Tracks ", ws.trackingIssues.map((i, n) => [n ? ", " : "", link(i.url, "#" + i.number), i.state === "closed" ? " (closed)" : ""])) : el("div", { class: "small", style: "color:var(--red)" }, "No tracking issue"),
     ws.next ? el("div", { class: "next" }, el("b", {}, "Next: "), ws.next) : null,
-    ws.pullRequests.map((pr) => el("div", { class: "pr-line" },
-      el("div", { class: "head" }, link(pr.url, "#" + pr.number), el("span", { class: "t" }, pr.title), pr.state === "merged" ? el("span", { class: "pill merged" }, "merged") : null),
-      stepper(pr.stage, /fail|conflict/i.test(pr.next)),
-      pr.next && pr.state !== "merged" ? el("div", { class: "small muted" }, pr.next) : null)),
+    ws.pullRequests.map(pullRequestLine),
     el("div", { class: "top small muted" },
-      el("span", { style: "flex:1" }, "Updated " + ago(ws.updatedAt)),
-      sessionButton(ws.sessionUrl, ws.sessionName || "Open session")));
+      el("span", {}, "Updated " + ago(ws.updatedAt)),
+      sessionButton(ws.sessionUrl, ws.sessionName)));
+}
+function issueCard(issue) {
+  return el("article", { class: "card" },
+    link(issue.url, "#" + issue.number + " " + issue.title, "title"),
+    issue.labels.length ? el("div", { class: "labels" }, issue.labels.map((label) => el("span", { class: "label-chip" }, label))) : null,
+    issue.pullRequests.length ? issue.pullRequests.map(pullRequestLine) : el("div", { class: "small muted" }, "Not queued for delivery"),
+    el("div", { class: "small muted" }, "Updated " + ago(issue.updatedAt)));
+}
+function renderKanban(columns) {
+  const kanban = document.getElementById("kanban");
+  const scrollPositions = Array.from(kanban.querySelectorAll(".column-cards"), (list) => list.scrollTop);
+  kanban.replaceChildren(...COLUMNS.map(([key, label]) => {
+    const cards = columns[key];
+    const heading = "column-" + key;
+    return el("section", { class: "column", "aria-labelledby": heading },
+      el("h3", { id: heading }, label, el("span", { class: "count" }, cards.length)),
+      el("div", { class: "column-cards" }, cards.length
+        ? cards.map((card) => card.kind === "workstream" ? workstreamCard(card.item) : issueCard(card.item))
+        : el("p", { class: "small muted" }, "No items")));
+  }));
+  kanban.querySelectorAll(".column-cards").forEach((list, index) => {
+    if (scrollPositions[index]) list.scrollTop = scrollPositions[index];
+  });
 }
 function render(s) {
   document.getElementById("repo").textContent = "Delivery board · " + s.repository;
@@ -176,11 +204,11 @@ function render(s) {
   document.getElementById("orchestrator").replaceChildren(o
     ? el("div", { class: "orchestrator" }, el("div", { class: "icon", "aria-hidden": "true" }, "★"),
         el("div", { class: "body" }, el("div", { class: "name" }, "Main orchestrator: " + (o.name || o.sessionId)),
-          el("div", { class: "small muted" }, "Since " + ago(o.claimedAt) + ". New delivery work is routed here.")),
+          el("div", { class: "small muted" }, "Since " + ago(o.claimedAt) + ". Ready issues are routed here for delivery.")),
         sessionButton(o.sessionUrl, "Open orchestrator"))
     : el("div", { class: "orchestrator none" }, el("div", { class: "icon", "aria-hidden": "true" }, "?"),
         el("div", { class: "body" }, el("div", { class: "name" }, "No main orchestrator"),
-          el("div", { class: "small muted" }, "The next chat that asks for delivery work becomes the orchestrator."))));
+          el("div", { class: "small muted" }, "Claim the role when there is a ready issue to deliver."))));
 
   const c = s.counts;
   document.getElementById("tiles").replaceChildren(
@@ -195,9 +223,10 @@ function render(s) {
           sessionButton(a.sessionUrl)))))
     : "");
 
-  document.getElementById("ws-count").textContent = s.workstreams.length;
-  document.getElementById("workstreams").replaceChildren(...(s.workstreams.length ? s.workstreams.map(workstreamCard)
-    : [el("div", { class: "empty" }, "No active workstreams. The orchestrator records each one against its tracking issue.")]));
+  const backlogNote = document.getElementById("backlog-note");
+  backlogNote.hidden = !s.issuesTruncated;
+  backlogNote.textContent = "Only the most recently updated open issues and tracked issues are shown. GitHub has " + c.openIssues + " open issues.";
+  renderKanban(s.columns);
 
   document.getElementById("pr-count").textContent = s.pullRequests.length;
   document.getElementById("prs").replaceChildren(s.pullRequests.length
@@ -219,28 +248,6 @@ function render(s) {
   document.getElementById("events").replaceChildren(...(s.events.length
     ? s.events.map((e) => el("li", {}, el("span", { class: "muted small" }, ago(e.at)), el("span", {}, e.workstream ? el("b", {}, e.workstream + ": ") : "", e.note)))
     : [el("li", { class: "muted" }, "No activity recorded yet.")]));
-
-  document.getElementById("flight-count").textContent = s.issuesInFlight.length;
-  document.getElementById("flight").replaceChildren(s.issuesInFlight.length
-    ? el("table", {}, el("thead", {}, el("tr", {}, ["#", "Issue", "Workstream", "Pull requests", ""].map((h) => el("th", {}, h)))),
-        el("tbody", {}, s.issuesInFlight.map((i) => el("tr", {},
-          el("td", { class: "num" }, link(i.url, "#" + i.number)),
-          el("td", {}, i.title, i.labels.map((l) => el("span", { class: "label-chip" }, l))),
-          el("td", { class: "small" }, i.workstream ? [el("span", { class: "pill " + i.workstream.status }, i.workstream.status), " ", i.workstream.next || i.workstream.title] : el("span", { class: "muted" }, "Not recorded")),
-          el("td", { class: "small" }, i.pullRequests.length ? i.pullRequests.map((pr) => el("div", {}, link(pr.url, "#" + pr.number), " ", stepper(pr.stage, /fail|conflict/i.test(pr.next))[0])) : el("span", { class: "muted" }, "None yet")),
-          el("td", {}, sessionButton(i.workstream && i.workstream.sessionUrl, (i.workstream && i.workstream.sessionName) || "Session"))))))
-    : el("div", { class: "empty" }, "No issues are in flight."));
-
-  document.getElementById("issue-count").textContent = s.backlog.length + (s.issuesTruncated ? " · only the 100 most recent of " + s.counts.openIssues + " open issues are listed" : "");
-  document.getElementById("issues").replaceChildren(s.backlog.length
-    ? el("table", {}, el("tbody", {}, s.backlog.map((i) => el("tr", {},
-        el("td", { class: "num" }, link(i.url, "#" + i.number)),
-        el("td", {}, i.title, i.labels.map((l) => el("span", { class: "label-chip" }, l))),
-        el("td", { class: "small muted" }, ago(i.updatedAt))))))
-    : el("div", { class: "empty" }, "The backlog is empty."));
-
-  document.getElementById("completed-wrap").hidden = !s.completed.length;
-  document.getElementById("completed").replaceChildren(...s.completed.map(workstreamCard));
 }
 async function load(refresh) {
   const response = await fetch(refresh ? "./api/refresh" : "./api/state", { method: refresh ? "POST" : "GET" });
