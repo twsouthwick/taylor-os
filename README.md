@@ -253,7 +253,10 @@ certificate.
 - **Taylor OS exits at startup about `DataProtection:CertificatePath`.** The certificate isn't
   mounted or the password in `.env` doesn't match. Re-run `./init-secrets.sh`.
 
-## Copilot CLI extension
+## Retired Copilot extension
 
-This repository also contains a Copilot CLI extension with mail, calendar and cleanup tools. It runs
-separately from the dashboard. See [.github/extensions/taylor-os/README.md](.github/extensions/taylor-os/README.md).
+Use the Blazor dashboard for Taylor OS mail and calendar. The legacy Copilot canvas, chat mailbox
+commands, and workflows were removed without a replacement chat API. This removal does not migrate
+or erase any existing local SQLite files, account records, or other mailbox data, and does not change
+the dashboard database. The separate [Copilot Delivery board](.github/extensions/delivery-board)
+remains available for repository development.

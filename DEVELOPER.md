@@ -20,7 +20,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues Outlook import and clear jobs through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
 | `src/TayOs.NewsBrowser` | The separate publisher sign-in worker. It opens isolated Playwright browser windows, routes every request through `BrowserRequestPolicy` and its own hardened HTTP client, and returns the publisher's cookies to the web host, which encrypts and stores them. A build check allows only the Core project reference. See [its README](src/TayOs.NewsBrowser/README.md). |
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, plus the News sign-in worker for local runs, and passes resource references and connection settings to the host. |
-| `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
+| `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
@@ -37,8 +37,8 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`, plus the operator guide `OPERATIONS.md`. |
-| `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
-| `.github/workflows` | CI for .NET, the extension and the container image. |
+| `.github/extensions/delivery-board` | Copilot Delivery board canvas, orchestration tools and colocated tests. Separate from the dashboard. |
+| `.github/workflows` | CI for .NET, the Delivery board extension and the container image. |
 
 ## Dashboard panes
 
@@ -83,7 +83,7 @@ form controls and check text, controls, and focus contrast on every surface.
 - [Aspire CLI 17.0.2](https://aspire.dev/get-started/install-cli/) for building and running the AppHost
   and running the .NET tests. The CLI bundle supplies the Aspire dashboard and orchestrator.
 - A container runtime for Aspire's PostgreSQL and Redis and the Authelia sign-in test.
-- Node.js, for the extension tests.
+- Node.js 24, for the Delivery board extension tests (`npm test`) and typecheck (`npm run typecheck`).
 
 ## Run locally
 
