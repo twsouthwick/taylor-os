@@ -172,12 +172,15 @@ image tag; older images can't read a newer schema.
 ## Monitoring
 
 Taylor OS writes structured application logs to standard output (`docker compose logs taylor-os`).
-There is no health endpoint or telemetry exporter yet. Logs and job records are designed to be safe
-to collect:
+There is no health endpoint or telemetry exporter yet. Application logs and the per-attempt job logs
+are designed to be safe to collect; saved job results are not:
 
-- Logs, job messages and Workstreams never contain tokens, client secrets, authorization headers,
-  cookies, prompts or message text (subjects, previews and bodies). Provider failures are logged by
-  category and status code, and configuration problems by setting name.
+- Application logs and per-attempt job logs never contain tokens, client secrets, authorization
+  headers, cookies, prompts or message text (subjects, previews and bodies). Provider failures are
+  logged by category and status code, and configuration problems by setting name.
+- Saved job results (summaries, recommendations and cleanup groups) contain mail subjects, sender
+  addresses and Copilot output. They are private owner data, encrypted at rest and shown only to their
+  owner. Don't export the `jobs` tables or Workstreams pages to monitoring.
 - ASP.NET Core's request diagnostics are limited to warnings because their raw query strings would
   include OAuth codes. Keep it that way, and keep callback query strings out of proxy logs.
 - Workstreams shows each owner their own jobs, attempts and a short, application-authored log; use it

@@ -56,11 +56,14 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
                 Kind: JobKind.ClassifyMessages, ConnectionAlias: aliceMail));
             AssertCompleted(classify);
             Assert.Equal(alice, Assert.Single(agents.Requests).OwnerId);
-            var prompt = string.Join("\n", Assert.Single(agent.Runs).Select(message => message.Text));
-            Assert.Contains("Please review the contract", prompt);
-            Assert.DoesNotContain("Bob's private", prompt);
-            Assert.DoesNotContain("dana@partner.example", prompt);
-            Assert.DoesNotContain("Dana", prompt);
+            var prompt = Assert.Single(Assert.Single(agent.Runs), message => message.Text.StartsWith("Untrusted mail data", StringComparison.Ordinal)).Text;
+            var sent = SentMessages(prompt);
+            // Decoded, so escaped characters such as the apostrophe in Bob's subjects can't hide a leak.
+            Assert.Equal(["Please review the contract", "Sale ends today", "Weekly newsletter 1", "Weekly newsletter 2"],
+                sent.Select(message => message.Subject).Order());
+            Assert.Equal(["example.test", "example.test", "partner.example", "shop.example"], sent.Select(message => message.FromDomain).Order());
+            Assert.All(sent, message => Assert.DoesNotContain("Bob", message.Subject + message.Body));
+            Assert.All(sent, message => Assert.DoesNotContain("Dana", message.FromDomain + message.Subject + message.Body));
             Assert.Equal(["a1"], await GroupAsync(test, alice, aliceMail, InboxGroup.NeedsYou));
             Assert.Equal(["n1", "n2", "p1"], await GroupAsync(test, alice, aliceMail, InboxGroup.SuggestedCleanup));
             Assert.Empty(await GroupAsync(test, bob, bobMail, InboxGroup.SuggestedCleanup));
@@ -119,16 +122,24 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
     private static AgentResponse Classify(IReadOnlyList<ChatMessage> messages)
     {
         var prompt = messages.Select(message => message.Text).Single(text => text.StartsWith("Untrusted mail data", StringComparison.Ordinal));
-        using var input = JsonDocument.Parse(prompt[(prompt.IndexOf('\n') + 1)..]);
-        var classifications = input.RootElement.EnumerateArray().Select(message =>
+        var classifications = SentMessages(prompt).Select(message =>
         {
-            var subject = message.GetProperty("subject").GetString()!;
-            var (category, suggestion) = subject.Contains("review", StringComparison.OrdinalIgnoreCase) ? ("take_action", "keep")
-                : subject.Contains("Sale", StringComparison.Ordinal) ? ("none", "delete")
+            var (category, suggestion) = message.Subject.Contains("review", StringComparison.OrdinalIgnoreCase) ? ("take_action", "keep")
+                : message.Subject.Contains("Sale", StringComparison.Ordinal) ? ("none", "delete")
                 : ("none", "archive");
-            return new { id = message.GetProperty("id").GetString(), category, suggestion, reason = "Synthetic." };
+            return new { id = message.Id, category, suggestion, reason = "Synthetic." };
         });
         return new AgentResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(new { classifications })));
+    }
+
+    private sealed record SentMessage(string Id, string FromDomain, string Subject, string Body);
+
+    private static List<SentMessage> SentMessages(string prompt)
+    {
+        using var input = JsonDocument.Parse(prompt[(prompt.IndexOf('\n') + 1)..]);
+        return [.. input.RootElement.EnumerateArray().Select(message => new SentMessage(
+            message.GetProperty("id").GetString()!, message.GetProperty("fromDomain").GetString()!,
+            message.GetProperty("subject").GetString()!, message.GetProperty("body").GetString()!))];
     }
 
     private static async Task<WorkItemProgress> RunAsync(IAgentOrchestratorService jobs, Guid owner, TabWorkRequest request)
