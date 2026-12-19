@@ -3,14 +3,18 @@
 Taylor OS is a personal dashboard for mail, news subscriptions, and the work you hand off to
 agents. Each person signs in with their own account and sees only their own data.
 
-This guide covers self-hosting the web dashboard with Docker, using
-[Authelia](https://www.authelia.com/) for sign-in and [Caddy](https://caddyserver.com/) for HTTPS.
-To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
+Choose where to run Taylor OS:
+
+| Environment | Start here |
+|---|---|
+| Local development | [Developer quick start](DEVELOPER.md#developer-quick-start). The Aspire AppHost starts the dashboard, a development sign-in provider and its dependencies. You can open the dashboard without connecting a mailbox or enabling Copilot. |
+| Hosted on your own server | [Docker Compose setup](#set-up). The checked-in stack runs the web image with [Authelia](https://www.authelia.com/) for sign-in and [Caddy](https://caddyserver.com/) for HTTPS. |
+| Hosted on an existing container platform | [Web image and runtime requirements](DEVELOPER.md#hosted-container-platforms). Bring your own HTTPS ingress, OIDC provider and database; the local Aspire stack is not a production deployment recipe. |
 
 > [!NOTE]
 > Taylor OS is early. Every provider beyond sign-in is optional and off until you configure it.
-> Inbox and calendar sync are read-only. Copilot features need a server token, and cleanup changes a
-> mailbox only after its owner enables it for that account and confirms a preview. See
+> Inbox and calendar sync are read-only. Copilot features need a server token. Mailbox cleanup and
+> Outlook calendar changes require a separate reviewed confirmation. See
 > [OPERATIONS.md](deploy/OPERATIONS.md) for what to enable and how to run a shared server.
 
 Open **Today** for your current or next meeting, next free block, and the Inbox messages that need
