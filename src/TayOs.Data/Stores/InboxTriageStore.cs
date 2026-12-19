@@ -35,8 +35,9 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
         if (error is null && pending && sync?.LastSuccessAtUtc is { } syncedAt)
         {
             error = await db.Jobs.Where(j => j.Kind == JobKind.TriageInbox && j.ConnectionAlias == alias
-                    && j.CompletedAt > syncedAt && (j.Status == WorkItemStatus.Failed || j.Status == WorkItemStatus.Reconnect))
-                .OrderByDescending(j => j.CompletedAt).Select(j => j.Message).FirstOrDefaultAsync(ct);
+                    && j.CompletedAt > syncedAt)
+                .OrderByDescending(j => j.CompletedAt).ThenByDescending(j => j.Sequence)
+                .Select(j => j.Status == WorkItemStatus.Completed ? null : j.Message).FirstOrDefaultAsync(ct);
         }
         return new(grant.Value, true, waitingForSync, pending, state.LastCompleteAtUtc, error ?? state.SweepError ?? state.LastError);
     }
@@ -119,9 +120,11 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
             && syncs.Any(sync => sync.OwnerId == s.OwnerId && sync.MailboxAlias == s.MailboxAlias
                 && sync.Status == InboxSyncStatus.Succeeded
                 && !jobs.Any(j => j.OwnerId == s.OwnerId && j.ConnectionAlias == s.MailboxAlias && j.Kind == JobKind.TriageInbox
-                    && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running
-                        || ((j.Status == WorkItemStatus.Failed || j.Status == WorkItemStatus.Reconnect || j.Status == WorkItemStatus.Cancelled)
-                            && j.CompletedAt > sync.LastSuccessAtUtc)))));
+                    && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
+                && !jobs.Where(j => j.OwnerId == s.OwnerId && j.ConnectionAlias == s.MailboxAlias
+                        && j.Kind == JobKind.TriageInbox && j.CompletedAt > sync.LastSuccessAtUtc)
+                    .OrderByDescending(j => j.CompletedAt).ThenByDescending(j => j.Sequence)
+                    .Take(1).Any(j => j.Status != WorkItemStatus.Completed)));
 
         IQueryable<T> Scope<T>(DbSet<T> set) where T : class => allOwners ? set.IgnoreQueryFilters() : set;
     }

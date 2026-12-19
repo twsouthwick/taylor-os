@@ -168,8 +168,8 @@
     {
         _briefing = _alias is { } alias ? await Inputs.ReadAsync(owner, alias, default) : null;
         _triage = _alias is { } mailbox ? await Inputs.TriageStatusAsync(owner, mailbox, default) : null;
-        _notice = _triage?.Error ?? (LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Reconnect } job
-            && (_triage?.Enabled != true || !_triage.WaitingForSync) ? job.Message : null);
+        _notice = _triage?.Error ?? (_triage?.Enabled != true
+            && LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Reconnect } job ? job.Message : null);
     }
 
     private Task SetConsentAsync(bool enabled) => RunAsync(async owner =>

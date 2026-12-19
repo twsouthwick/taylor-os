@@ -163,6 +163,37 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.Null(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
     }
 
+    [PostgresFact]
+    public async Task ASuccessfulRetryUnblocksTheRemainingBatchesWithoutAnotherSync()
+    {
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
+        var run = new Harness(test, alias);
+        Assert.True(await run.EnableAsync());
+        await run.SyncAsync(true, Enumerable.Range(0, 9).Select(i => InboxDatabaseTest.Message($"m{i}", "Review report")).ToArray());
+        await run.QueueAsync();
+        var failed = await run.ClaimAsync();
+        Assert.True(await run.Queue.FinishAsync(failed, WorkItemStatus.Reconnect, "Reconnect the mailbox.",
+            "reconnect", null, TimeSpan.Zero, default));
+        Assert.Equal("Reconnect the mailbox.", (await run.StatusAsync()).Error);
+        Assert.Empty(await run.Store.ListPendingAsync(default));
+
+        var retry = Assert.IsType<JobSnapshot>(await run.Queue.RetryAsync(test.OwnerId, failed.Id, default));
+        var claimed = await run.ClaimAsync();
+        Assert.Equal(retry.Id, claimed.Id);
+        var agent = new FakeAIAgent(Enumerable.Repeat<object>(NeedsReply, 9).ToArray());
+        var reader = new Reader(thread => [Message(Assert.Single(thread.Targets).Id, "Review report")]);
+        await run.CompleteAsync(claimed, reader, agent);
+        Assert.InRange(agent.Runs.Count, 1, 8);
+        Assert.Null((await run.StatusAsync()).Error);
+        Assert.Equal((test.OwnerId, alias), Assert.Single(await run.Store.ListPendingAsync(default)));
+
+        await run.QueueAsync();
+        await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
+        Assert.Equal(9, agent.Runs.Count);
+        Assert.NotNull((await run.StatusAsync()).LastCompleteAtUtc);
+    }
+
     private static ConversationMessage Message(string id, string body, int minute = 0) =>
         new(id, DateTimeOffset.UnixEpoch.AddMinutes(minute), "", "Report", body);
 
