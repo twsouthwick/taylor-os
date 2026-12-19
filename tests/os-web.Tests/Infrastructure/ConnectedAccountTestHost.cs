@@ -68,6 +68,8 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.Services.AddKeyedSingleton<IEmailProvider, FakeEmailProvider>(registration.Provider);
+        builder.Services.AddKeyedSingleton<IAccountProvider>(registration.Provider, (services, key) =>
+            new FakeAccountProvider((FakeEmailProvider)services.GetRequiredKeyedService<IEmailProvider>(key)));
         builder.Services.AddAuthentication(OidcSignIn.CookieScheme).AddCookie();
         builder.Services.AddOptions<CookieAuthenticationOptions>(OidcSignIn.CookieScheme)
             .Configure<OwnerSessions>((options, sessions) =>

@@ -47,7 +47,9 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         Assert.NotEqual(first.ConnectionId, second.ConnectionId);
         Assert.NotEqual(first.ConnectionId, bobs.Id);
         Assert.DoesNotContain(initial.AccessToken, Encoding.UTF8.GetString(first.ProtectedTokens), StringComparison.Ordinal);
-        Assert.Equal(initial, Assert.IsType<MailboxGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
+        var grant = Assert.IsType<MailboxGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default));
+        Assert.Equal(initial, grant.Tokens);
+        Assert.Equal(firstProfile.DisplayName, grant.DisplayName);
         Assert.Throws<CryptographicException>(() => store.TokenProtector(bob, provider, firstProfile.Id).Unprotect(first.ProtectedTokens));
         Assert.Throws<CryptographicException>(() => store.TokenProtector(alice, provider, secondProfile.Id).Unprotect(first.ProtectedTokens));
         var otherProvider = provider == "google" ? "graph" : "google";

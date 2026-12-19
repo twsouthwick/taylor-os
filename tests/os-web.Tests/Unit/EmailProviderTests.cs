@@ -13,7 +13,7 @@ public sealed class EmailProviderTests
     [Fact]
     public async Task ProviderAdapterPostsPkceAndAuthenticatesOnlyTheUserInfoRequest()
     {
-        var adapter = new OAuthEmailProvider(TimeProvider.System);
+        var adapter = new GraphAccountProvider(TimeProvider.System);
         const string tokenUrl = "https://provider.invalid/token";
         const string userInfoUrl = "https://provider.invalid/userinfo";
         const string callback = "https://accounts.example.test/auth/accounts/graph/callback";
@@ -46,13 +46,13 @@ public sealed class EmailProviderTests
         var owner = Guid.NewGuid();
         var properties = new AuthenticationProperties();
         properties.Items[OAuthConstants.CodeVerifierKey] = "synthetic-verifier";
-        using var tokens = await adapter.ExchangeAsync(owner, client,
+        using var tokens = await adapter.ExchangeCodeAsync(owner, client,
             new OAuthOptions { ClientId = "synthetic-client", ClientSecret = "synthetic-secret", TokenEndpoint = tokenUrl },
             new OAuthCodeExchangeContext(properties, "synthetic-code", callback), default);
         Assert.Null(tokens.Error);
         Assert.Equal("synthetic-refresh", tokens.RefreshToken);
         Assert.Equal("3600", tokens.ExpiresIn);
-        var account = await adapter.GetAccountAsync(owner, client, userInfoUrl, tokens.AccessToken!, default);
+        var account = await adapter.GetUserInfoAsync(owner, client, userInfoUrl, tokens.AccessToken!, default);
         Assert.Equal(new ProviderAccount("stable-subject", "display@example.test"), account);
     }
 

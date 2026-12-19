@@ -5,6 +5,7 @@ namespace TayOs.Services;
 /// </summary>
 internal sealed class DelegatedAccessTokens(IConnectedAccountStore accounts, ConnectedAccountSettings settings,
     IDelegatedTokenRefresher tokenRefresher, TimeProvider time, ILogger logger, Guid ownerId, MailboxGrant grant, HttpClient client)
+    : IAccessTokenSource
 {
     private static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(2);
     private bool _retried;

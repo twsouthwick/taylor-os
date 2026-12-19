@@ -121,7 +121,14 @@ internal sealed class JobWorker(
                     var handler = _handlers[job.Kind];
                     var jobExecution = new JobExecution(job, queue, log);
                     jobExecution.Log.LogInformation("Started.");
-                    outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, jobExecution, execution.Token);
+                    try
+                    {
+                        outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, jobExecution, execution.Token);
+                    }
+                    catch (AccountFeatureUnavailableException exception)
+                    {
+                        throw exception.ToJobFailure();
+                    }
                 }
                 result = outcome.Result;
                 status = result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed;
