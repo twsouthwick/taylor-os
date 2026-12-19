@@ -107,6 +107,10 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         catch (CalendarPayloadException ex)
         {
             execution.Log.LogWarning("{Service} returned unreadable data during {Stage} at {JsonPath}.", service, ex.Stage, ex.JsonPath);
+            if (ex.Detail is not null)
+            {
+                execution.Log.LogWarning("Rejected continuation: {Detail}", ex.Detail);
+            }
             throw new JobFailedException("calendar_unreadable", $"{label} returned unreadable data. The cached agenda was kept.");
         }
         catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or JsonException or ExecutionRejectedException

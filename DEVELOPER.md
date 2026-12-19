@@ -322,7 +322,10 @@ status mapping and JSON validation. SDK types stay in these adapters, out of Cor
 Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
 
 Calendar paging follows the full Graph continuation URL unchanged after validating its host and
-collection path. Only calendar ID padding (`=` versus `%3D`) is normalized for path and loop checks.
+collection path. Path and loop checks compare each path segment in a canonical escaping, so `=` and
+`%3D` in an ID match but an escaped `/` can't add a segment. A rejected link is logged with the failed
+check and the full link and request URLs, including IDs and query values, with only URL credentials
+removed. Tokens are never logged.
 
 ## Gmail and Google Calendar requests
 

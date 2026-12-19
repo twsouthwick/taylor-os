@@ -69,18 +69,31 @@ internal sealed class GraphSdkSession
     public static bool IsGraphEndpoint(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps
         && uri.IdnHost == Host && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
-    // Outlook can return literal Base64 padding where Kiota escapes it as %3D. Normalize only the
-    // calendar ID segment for comparison, never the URL sent to Graph.
-    public static string CalendarPagingPath(string path)
+    // Outlook can escape an ID differently from Kiota (for example literal '=' versus %3D). Compare paths one segment
+    // at a time in a canonical escaping, so an escaped '/' can't change the segment structure. Comparison only; the
+    // URL sent to Graph is never rewritten.
+    public static string CalendarPagingPath(string path) =>
+        string.Join('/', path.Split('/').Select(segment => Uri.EscapeDataString(Uri.UnescapeDataString(segment))));
+
+    /// <summary>
+    /// Explains why a continuation link was rejected, including the full link and request URLs (IDs and query values
+    /// included) so the actual Graph shape can be compared. Only URL credentials are removed.
+    /// </summary>
+    public static string DescribeContinuation(string link, Uri request, bool repeated)
     {
-        const string prefix = "/v1.0/me/calendars/";
-        var suffix = path.StartsWith(prefix, StringComparison.Ordinal) ? path.IndexOf('/', prefix.Length) : -1;
-        if (suffix <= prefix.Length)
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri))
         {
-            return path;
+            return $"the link is not an absolute URL: {Uri.EscapeDataString(link)}";
         }
-        return prefix + path[prefix.Length..suffix].Replace("%3D", "=", StringComparison.OrdinalIgnoreCase) + path[suffix..];
+        var reason = !IsGraphEndpoint(uri) ? $"the link is not HTTPS on {Host}"
+            : uri.Fragment.Length != 0 ? "the link has a fragment"
+            : repeated ? "the link repeats a page already read"
+            : "the link doesn't match the request path";
+        return $"{reason}. Link: {WithoutCredentials(uri)} Request: {WithoutCredentials(request)}";
     }
+
+    private static string WithoutCredentials(Uri uri) =>
+        uri.UserInfo.Length == 0 ? uri.AbsoluteUri : new UriBuilder(uri) { UserName = "", Password = "" }.Uri.AbsoluteUri;
 
     /// <summary>
     /// Sends one SDK request. Unsuccessful statuses map to <see cref="AccountProviderException"/> (reconnect or throttling)

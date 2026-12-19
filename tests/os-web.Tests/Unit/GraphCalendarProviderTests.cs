@@ -140,6 +140,9 @@ public sealed class GraphCalendarProviderTests
             var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
             Assert.Equal("events", error.Stage);
             Assert.Equal("$['@odata.nextLink']", error.JsonPath);
+            Assert.StartsWith(finalPath.StartsWith("AAMkSynthetic%3d", StringComparison.Ordinal)
+                ? "the link repeats a page already read." : "the link doesn't match the request path.", error.Detail);
+            Assert.Contains($"Link: {root}{finalPath}{query} Request: {root}AAMkSynthetic%3D/calendarView?", error.Detail);
         }
         else
         {
@@ -150,10 +153,18 @@ public sealed class GraphCalendarProviderTests
     }
 
     [Theory]
+    [InlineData("/v1.0/me/calendars/A+b=/calendarView", "/v1.0/me/calendars/A%2Bb%3d/calendarView", true)]
+    [InlineData("/v1.0/me/calendars/a%2Fb/calendarView", "/v1.0/me/calendars/a/b/calendarView", false)]
+    [InlineData("/v1.0/me/calendars/a/calendarView", "/v1.0/me/calendars/a/events", false)]
+    public void CalendarPagingPathsIgnoreOnlyEscapingWithinASegment(string link, string request, bool same) =>
+        Assert.Equal(same, GraphSdkSession.CalendarPagingPath(link) == GraphSdkSession.CalendarPagingPath(request));
+
+    [Theory]
     [InlineData("\"https://outside.example/v1.0/me/calendars\"")]
     [InlineData("\"http://graph.microsoft.com/v1.0/me/calendars\"")]
     [InlineData("\"https://user:secret@graph.microsoft.com/v1.0/me/calendars\"")]
     [InlineData("\"https://graph.microsoft.com/v1.0/me/messages\"")]
+    [InlineData("\"not a link\\nforged log line\"")]
     [InlineData("{}")]
     public async Task RejectsInvalidContinuationsRatherThanReturningAPartialCalendarList(string nextLink)
     {
@@ -166,6 +177,8 @@ public sealed class GraphCalendarProviderTests
         var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
         Assert.Equal("calendar list", error.Stage);
         Assert.Equal("$['@odata.nextLink']", error.JsonPath);
+        Assert.DoesNotContain('\n', error.Detail ?? "");
+        Assert.DoesNotContain("secret", error.Detail ?? "");
         Assert.Equal(1, requests);
     }
 

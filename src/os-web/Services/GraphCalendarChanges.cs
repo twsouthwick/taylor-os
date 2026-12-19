@@ -273,20 +273,23 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
     {
         var path = GraphSdkSession.CalendarPagingPath(expectedPath ?? first.URI.AbsolutePath);
         var alternate = alternatePath is null ? null : GraphSdkSession.CalendarPagingPath(alternatePath);
+        // A continuation passed as first (recurrence exceptions) isn't the expected resource; describe the expected path.
+        var expected = expectedPath is null ? first.URI : new UriBuilder(first.URI) { Path = expectedPath, Query = "" }.Uri;
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var rows = new List<JsonElement>();
         for (var request = first; request is not null;)
         {
             var uri = request.URI;
-            if (!GraphSdkSession.IsGraphEndpoint(uri) || uri.Fragment.Length != 0)
+            var valid = GraphSdkSession.IsGraphEndpoint(uri) && uri.Fragment.Length == 0;
+            var pagePath = valid ? GraphSdkSession.CalendarPagingPath(uri.AbsolutePath) : null;
+            var samePath = pagePath is not null && (pagePath == path || pagePath == alternate);
+            if (samePath && visited.Count >= ScanLimit)
             {
-                throw Paging();
+                throw Paging("the calendar has too many pages");
             }
-            var pagePath = GraphSdkSession.CalendarPagingPath(uri.AbsolutePath);
-            if ((pagePath != path && pagePath != alternate)
-                || visited.Count >= ScanLimit || !visited.Add(pagePath + uri.Query))
+            if (!samePath || !visited.Add(pagePath + uri.Query))
             {
-                throw Paging();
+                throw Paging(GraphSdkSession.DescribeContinuation(uri.OriginalString, expected, repeated: samePath));
             }
             var page = await Get(calendar.Graph, request, zone, ct);
             if (Value(page, "value").ValueKind != JsonValueKind.Array)
@@ -312,9 +315,10 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
         return [.. rows];
     }
 
+    // Pages validates the host and path before sending the request.
     private static RequestInformation Continuation(string link) =>
-        Uri.TryCreate(link, UriKind.Absolute, out var uri) && GraphSdkSession.IsGraphEndpoint(uri)
-            ? GraphSdkSession.Get(uri) : throw Paging();
+        Uri.TryCreate(link, UriKind.Absolute, out var uri)
+            ? GraphSdkSession.Get(uri) : throw Paging("the link is not an absolute URL");
 
     private static RequestInformation Prepare(RequestInformation request, string zone)
     {
@@ -389,8 +393,8 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
         "The Outlook calendar or an appointment changed after review. Create a fresh preview.");
     private static JobFailedException Unsupported() => new("calendar_unsupported",
         "Microsoft did not return supported event or recurrence data. These changes cannot be made safely.");
-    private static JobFailedException Paging() =>
-        new("calendar_paging", "Microsoft returned an invalid calendar continuation.");
+    private static JobFailedException Paging(string detail) =>
+        new("calendar_paging", $"Microsoft returned an invalid calendar continuation: {detail}.");
     private static JobFailedException Limit() => new("calendar_limit", "Too many Outlook events matched. Choose a smaller date range.");
 
     private sealed record Calendar(GraphSdkSession Graph, string Id, string Name, GraphCalendarAccess Grant);
