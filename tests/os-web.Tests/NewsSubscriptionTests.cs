@@ -2,10 +2,7 @@ using System.Net;
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components.Forms;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using NSubstitute;
-using NSubstitute.ExceptionExtensions;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.News;
@@ -30,7 +27,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         """;
 
     [PostgresFact]
-    public async Task SubscriptionWritesAndDuplicateChecksAreOwnerScoped()
+    public async Task SubscriptionValidationAndOpmlConfirmationUseCanonicalUrlsAndOwnerScope()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = CreateFetcher();
@@ -50,12 +47,9 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         Assert.Null(aliceFeed.LastSuccessfulRefreshAtUtc);
 
         Assert.Empty(await subscriptions.ListAsync(bob));
-        Assert.Equal(NewsEditResult.Missing, await subscriptions.EditAsync(bob, aliceFeed.Id, aliceFeed.Version, "wrong owner", null, true));
-        Assert.False(await subscriptions.RemoveAsync(bob, aliceFeed.Id));
         using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Opml));
         var preview = await subscriptions.PreviewAsync(bob, file);
         Assert.Equal(ImportDisposition.New, preview.Rows[0].Disposition);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => subscriptions.ConfirmAsync(alice, preview));
         Assert.Empty(await subscriptions.ListAsync(bob));
         Assert.Equal(1, await subscriptions.ConfirmAsync(bob, preview));
         Assert.Equal(0, await subscriptions.ConfirmAsync(bob, preview));
@@ -67,9 +61,6 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         Assert.Equal("Renamed", updated.Title);
         Assert.Equal("Weekend", updated.Group);
         Assert.True(updated.IsPaused);
-        Assert.True(await subscriptions.RemoveAsync(alice, aliceFeed.Id));
-        Assert.Empty(await subscriptions.ListAsync(alice));
-        Assert.Single(await subscriptions.ListAsync(bob));
     }
 
     [PostgresFact]
@@ -115,32 +106,6 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task StaleEditFromAnotherTabIsRejectedWithoutOverwritingTheNewerChange()
-    {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        using var fetcher = CreateFetcher();
-        var factory = database.CreateContextFactory();
-        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System), fetcher,
-            new NewsOpmlListStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System));
-        var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
-        Assert.True(await subscriptions.AddAsync(owner, Feed));
-
-        // Two tabs open the same edit form, starting from the same version.
-        var opened = Assert.Single(await subscriptions.ListAsync(owner));
-        Assert.Equal(NewsEditResult.Updated,
-            await subscriptions.EditAsync(owner, opened.Id, opened.Version, "Renamed in tab A", null, false));
-        Assert.Equal(NewsEditResult.Conflict,
-            await subscriptions.EditAsync(owner, opened.Id, opened.Version, opened.Title, null, true));
-
-        var current = Assert.Single(await subscriptions.ListAsync(owner));
-        Assert.Equal(("Renamed in tab A", false), (current.Title, current.IsPaused));
-        Assert.NotEqual(opened.Version, current.Version);
-        Assert.Equal(NewsEditResult.Updated,
-            await subscriptions.EditAsync(owner, current.Id, current.Version, current.Title, null, true));
-        Assert.True(Assert.Single(await subscriptions.ListAsync(owner)).IsPaused);
-    }
-
-    [PostgresFact]
     public async Task AddingAUrlThatPermanentlyRedirectsToAFollowedFeedIsADuplicate()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
@@ -164,26 +129,6 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         Assert.Equal(Feed, Assert.Single(await subscriptions.ListAsync(bob)).FeedUrl);
     }
 
-    [Fact]
-    [Trait("Category", "Unit")]
-    public async Task WrappedTransientDatabaseFailureShowsARetryableError()
-    {
-        await using var context = new BunitContext();
-        var factory = Substitute.For<IDbContextFactory<TayOsDbContext>>();
-        // EF surfaces this shape when a transient provider failure has no retry strategy.
-        factory.CreateDbContextAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException(
-            "An exception has been raised that is likely due to a transient failure.", new SyntheticDbException()));
-        NewsRefreshTests.AddQueueServices(context.Services, factory);
-        context.Services.AddSingleton(CreateFetcher());
-        context.Services.AddPaneViews();
-        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
-
-        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
-
-        tab.WaitForAssertion(() => Assert.Contains("Unable to access subscriptions. Try again.", tab.Find("[role=alert]").TextContent));
-        Assert.Single(tab.FindAll("button"), button => button.TextContent == "Retry loading subscriptions");
-    }
-
     private const string RssFixture = """
         <rss version="2.0"><channel><title>Synthetic feed</title><link>https://publisher.example/</link><description>Fixture</description></channel></rss>
         """;
@@ -192,6 +137,4 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
     {
         Content = new StringContent(RssFixture)
     });
-
-    private sealed class SyntheticDbException() : System.Data.Common.DbException("Synthetic transient failure.");
 }

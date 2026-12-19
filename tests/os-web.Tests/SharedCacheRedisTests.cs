@@ -1,3 +1,4 @@
+using System.Text;
 using Aspire.Hosting;
 using Aspire.Hosting.Testing;
 using Microsoft.Extensions.Configuration;
@@ -44,16 +45,20 @@ public sealed class SharedCacheRedisTests
         var owner = Guid.NewGuid();
         var scope = CacheScope.Connection(owner, "conn1", 0);
         var cache = host.Services.GetRequiredService<ISharedCache>();
-        Assert.Equal("synthetic body", await cache.GetOrCreateAsync(CacheFeature.MailBody, scope, "message-1",
-            _ => ValueTask.FromResult("synthetic body"), ct: cancellation));
+        const string body = "synthetic body";
+        // GetOrCreateAsync can return before HybridCache's L2 write; SetAsync awaits that write.
+        await cache.SetAsync(CacheFeature.MailBody, scope, "message-1", body, ct: cancellation);
+        Assert.Equal(body, await cache.TryGetAsync<string>(CacheFeature.MailBody, scope, "message-1", cancellation));
 
-        var redis = host.Services.GetRequiredService<IConnectionMultiplexer>();
-        var server = redis.GetServers().Single();
-        var keys = server.Keys(pattern: "*").Select(k => k.ToString()).ToArray();
-        var key = Assert.Single(keys, k => k.Contains(owner.ToString("N")));
-        Assert.StartsWith("tayos:testing:v1:mail-body:connection:", key);
+        var redis = host.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        var key = "tayos:testing:" + SharedCacheKeys.Build(CacheFeature.MailBody, scope, "message-1");
         Assert.DoesNotContain("message-1", key);
-        var ttl = await redis.GetDatabase().KeyTimeToLiveAsync(key);
-        Assert.InRange(ttl!.Value, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(15));
+        var data = (byte[]?)await redis.HashGetAsync(key, "data");
+        Assert.NotNull(data);
+        Assert.NotEmpty(data);
+        Assert.DoesNotContain(body, Encoding.UTF8.GetString(data));
+        var ttl = await redis.KeyTimeToLiveAsync(key);
+        Assert.NotNull(ttl);
+        Assert.InRange(ttl.Value, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(15));
     }
 }

@@ -44,10 +44,9 @@ must not need PostgreSQL or Aspire:
   Aspire.Hosting.Testing: `AutheliaSignInTests`, `AutheliaDevelopmentTests`,
   `SharedCacheRedisTests` and `PostgresFixtureTests`.
 
-Unit tests in a class that also has PostgreSQL tests (for example
-`NewsSubscriptionTests.WrappedTransientDatabaseFailureShowsARetryableError`) carry the `Unit` trait
-on the method. `PostgresFixture` starts the AppHost lazily, so sharing its collection doesn't start
-containers.
+Unit tests in a class that also has PostgreSQL tests carry the `Unit` trait on the method.
+Prefer a separate unit class when the tests don't need the fixture, as in
+[`NewsSubscriptionUnitTests`](Unit/NewsSubscriptionUnitTests.cs).
 
 `os-web.Tests` and `TayOs.Data.IntegrationTests` reference the AppHost, so install the matching
 [Aspire CLI](../../DEVELOPER.md#prerequisites) before building the solution or running tests.
@@ -78,14 +77,34 @@ runtime use the shared PostgreSQL fixture:
 - **Connected-account OAuth:** [`ConnectedAccountFlowTests`](ConnectedAccountFlowTests.cs) runs one
   connect, reconnect and removal flow over loopback HTTP against Aspire PostgreSQL.
 - **A job end to end:** [`NewsRefreshTests`](NewsRefreshTests.cs) queues News refresh jobs and runs
-  them through `JobWorker` with a migrated Aspire PostgreSQL database.
+  them through `JobWorker` with a migrated Aspire PostgreSQL database. Followed-list refresh,
+  scheduling, and pane integration live in [`NewsOpmlRefreshTests`](NewsOpmlRefreshTests.cs),
+  [`NewsRefreshSchedulingTests`](NewsRefreshSchedulingTests.cs), and [`NewsRefreshPaneTests`](NewsRefreshPaneTests.cs).
 - **Two-user rollout smoke path:** [`TwoUserSmokeTests`](TwoUserSmokeTests.cs) gives two owners
   synthetic Gmail connections with colliding message ids, then runs Copilot classification (a
   scripted `FakeAIAgent`), a cleanup preview and a confirmed apply through `JobWorker`, with a
   recording cleanup writer in place of the provider. It checks owner isolation, typed output and
   the preview/apply safeguards. See the [rollout gates](../../deploy/OPERATIONS.md#rollout-gates).
 - **Shared cache:** [`SharedCacheRedisTests`](SharedCacheRedisTests.cs) checks the AppHost's Redis
-  wiring against the real container.
+  wiring against the real container. It awaits `SetAsync` before inspecting the Redis key;
+  HybridCache can return a `GetOrCreateAsync` result before its distributed write finishes.
+
+For job wake-up and owner subscription behavior, run `dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj --filter FullyQualifiedName~JobSignalsTests`.
+Worker execution and retry behavior remain in `os-web.Tests` (`JobWorkerTests`).
+
+### Focused Calendar and News tests
+
+Calendar provider selection, job execution and Today rendering stay in `CalendarSyncTests`.
+News feed validation, OPML confirmation, pane behavior, and refresh orchestration stay in
+`os-web.Tests`. SQL-only coverage for first-sync eligibility, subscription owner isolation and stale
+edits, and per-owner article retention lives in `TayOs.Data.IntegrationTests`. Both projects use
+the same `PostgresFixture` from `TayOs.Testing.AppHost`.
+
+```powershell
+dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~NewsSubscriptionUnitTests'
+dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Database=Postgres&(FullyQualifiedName~CalendarSyncTests|FullyQualifiedName~NewsSubscriptionTests|FullyQualifiedName~NewsRefresh|FullyQualifiedName~NewsOpmlRefreshTests)'
+dotnet test tests/TayOs.Data.IntegrationTests/TayOs.Data.IntegrationTests.csproj --filter 'Database=Postgres&(FullyQualifiedName~CalendarSyncEligibilityTests|FullyQualifiedName~NewsSubscriptionStoreTests|FullyQualifiedName~NewsArticleRetentionTests)'
+```
 
 ## Running the full suite
 

@@ -68,20 +68,12 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         fake.SeedCalendars(otherMailbox, new OutlookCalendar("same-calendar-id", "Other personal", [first with { Title = "Other owner" }]));
         fake.SeedCalendars(googleMailbox, new OutlookCalendar("primary", "Google primary", [first with { Title = "Google event" }]));
 
-        // Every new connection with calendar access, and only those, is listed for its first calendar refresh.
-        var firstSyncs = await queue.ListFirstCalendarSyncsAsync(default);
-        Assert.Contains(firstSyncs, due => due.OwnerId == owner && due.Alias == graphAlias);
-        Assert.Contains(firstSyncs, due => due.OwnerId == owner && due.Alias == secondAlias);
-        Assert.Contains(firstSyncs, due => due.OwnerId == other && due.Alias == otherAlias);
-        Assert.Contains(firstSyncs, due => due.OwnerId == googleOwner && due.Alias == googleAlias);
-        Assert.DoesNotContain(firstSyncs, due => due.Alias == gmailAlias);
-
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
         // A first refresh for an outdated grant revision is rejected, and refreshes of one connection share a job.
         await Assert.ThrowsAsync<InvalidOperationException>(() => orchestrator.QueueAsync(owner, new("stale-first-sync", "Today",
             "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = Guid.NewGuid() }));
-        var due = Assert.Single(firstSyncs, due => due.Alias == graphAlias);
+        var due = Assert.Single(await queue.ListFirstCalendarSyncsAsync(default), due => due.OwnerId == owner && due.Alias == graphAlias);
         var firstRefresh = await orchestrator.QueueAsync(owner, new(PostgresJobQueue.FirstCalendarSyncRequestId(due.Alias, due.Revision),
             "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = due.Revision });
         Assert.Equal(firstRefresh.Id, (await QueueAsync(owner, graphAlias)).Id);
