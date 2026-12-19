@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
+using TayOs.Services;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -59,6 +60,26 @@ public sealed class PostgresDataProtectionTests : IDisposable
         Assert.IsType<CertificateXmlEncryptor>(options.XmlEncryptor);
         Assert.NotNull(provider.GetRequiredService<ProtectedCache>());
         Assert.Equal(0, database.Attempts);
+    }
+
+    [Fact]
+    public void KeyRingResolvesItsDatabaseOutsideTheCallerScope()
+    {
+        using var rsa = RSA.Create(2048);
+        WriteCertificate(new CertificateRequest("CN=Taylor OS test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        var database = new UnusedDbContextFactory();
+        var services = new ServiceCollection().AddLogging().AddScoped<IDbContextFactory<TayOsDbContext>>(sp =>
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
+            return database;
+        });
+        services.AddPostgresDataProtection(Configuration(), isDevelopment: false);
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        var keyRing = provider.GetRequiredService<IXmlRepository>();
+        var failure = Assert.Throws<InvalidOperationException>(() => keyRing.GetAllElements());
+        Assert.Equal("Unit tests never open a database.", failure.Message);
+        Assert.Equal(1, database.Attempts);
     }
 
     [Fact]

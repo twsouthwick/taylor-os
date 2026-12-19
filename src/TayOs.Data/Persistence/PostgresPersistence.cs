@@ -16,7 +16,7 @@ internal static class PostgresPersistence
 
     internal static async Task MigrateTaylorOsPostgresAsync(this IServiceProvider services)
     {
-        using var scope = services.CreateScope();
+        await using var scope = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var scoped = scope.ServiceProvider;
         var contexts = scoped.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
         await using var db = await contexts.CreateDbContextAsync();

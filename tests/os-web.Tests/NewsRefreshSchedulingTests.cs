@@ -40,7 +40,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         await using var services = JobServices(factory, fetcher, TimeSpan.FromMinutes(1)).BuildServiceProvider();
         var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var scheduler = new NewsRefreshScheduler(services.GetRequiredService<PostgresJobQueue>(), orchestrator, Options.Create(new NewsRefreshOptions()), clock,
+        using var scheduler = new NewsRefreshScheduler(services.GetRequiredService<IServiceScopeFactory>(), Options.Create(new NewsRefreshOptions()), clock,
             NullLogger<NewsRefreshScheduler>.Instance);
         await Task.WhenAll(scheduler.EnqueueDueAsync(default), scheduler.EnqueueDueAsync(default));
         var work = Assert.Single(await orchestrator.GetAllAsync(owner));

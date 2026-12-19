@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components;
@@ -17,6 +18,9 @@ builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddTaylorOsExecutionScopes();
+builder.Services.AddCascadingValue(sp => sp.GetRequiredService<ICurrentUser>());
+builder.Services.AddScoped<CircuitHandler, CircuitCurrentUser>();
 OidcSignIn.AddTaylorOsSignIn(builder);
 builder.AddConnectedAccounts();
 builder.Services.AddSingleton(DashboardOrigins.FromEnvironment());
@@ -138,6 +142,7 @@ app.UseWhen(context => HttpMethods.IsGet(context.Request.Method)
     branch => branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true));
 app.Use(app.Services.GetRequiredService<DashboardOrigins>().RejectUntrustedAsync);
 app.UseAuthentication();
+app.Use(HttpCurrentUser.BindAsync);
 app.UseAuthorization();
 app.UseAntiforgery();
 app.Use(OwnerCircuitFilter.AuthorizeDisconnectAsync);

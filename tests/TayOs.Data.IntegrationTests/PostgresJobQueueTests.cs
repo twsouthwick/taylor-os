@@ -46,11 +46,13 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         var first = await test.EnqueueAsync("first", "personal");
         var second = await test.EnqueueAsync("second", "personal");
         var otherLane = await test.EnqueueAsync("calendar", "workiq");
+        Assert.Null(first.ExecutionUser);
 
         var claims = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => test.Queue.ClaimAsync(default)));
         var claim = Assert.Single(claims.OfType<JobSnapshot>());
         Assert.Equal(first.Id, claim.Id);
         Assert.Equal(1, claim.Attempts);
+        Assert.Equal(test.OwnerId, claim.ExecutionUser?.Id);
 
         var queue = test.CreateQueue(2);
 

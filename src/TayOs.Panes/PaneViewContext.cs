@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using TayOs.Models;
+using TayOs.Services;
 
 namespace TayOs.Components.Panes;
 
@@ -18,4 +19,10 @@ public abstract class PaneComponent : ComponentBase
 
     [CascadingParameter]
     public PaneNavigation? Navigation { get; set; }
+
+    [CascadingParameter]
+    protected ICurrentUser? CurrentUser { get; set; }
+
+    protected TayOsUser User => CurrentUser?.User
+        ?? throw new UnauthorizedAccessException("A signed-in Taylor OS owner is required.");
 }

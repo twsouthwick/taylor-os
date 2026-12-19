@@ -97,7 +97,10 @@ internal sealed partial class PostgresJobQueue
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         changes.Publish(job.OwnerId, ChangeTopic.Jobs);
-        return job.ToSnapshot();
+        var snapshot = job.ToSnapshot();
+        return snapshot.Status == WorkItemStatus.Running
+            ? snapshot with { ExecutionUser = TayOsUser.FromClaimedJob(snapshot.OwnerId) }
+            : snapshot;
     }
 
     public async Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct)

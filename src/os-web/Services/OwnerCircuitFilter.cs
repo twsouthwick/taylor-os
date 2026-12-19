@@ -5,18 +5,20 @@ namespace TayOs.Services;
 internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
 {
     private static readonly object ConnectionSession = new();
+    private static readonly object ConnectionOwner = new();
     private static readonly object ConnectionCircuit = new();
 
     public async Task OnConnectedAsync(HubLifetimeContext context, Func<HubLifetimeContext, Task> next)
     {
         var connection = context.Context;
-        if (connection.User is not { } principal || OwnerIdentity.GetOwnerId(principal) is null
+        if (connection.User is not { } principal || OwnerIdentity.GetOwnerId(principal) is not Guid ownerId
             || OwnerSessions.GetSessionId(principal) is not { } sessionId || !sessions.Connect(sessionId, connection))
         {
             throw new HubException("A signed-in Taylor OS owner is required.");
         }
 
         connection.Items[ConnectionSession] = sessionId;
+        connection.Items[ConnectionOwner] = ownerId;
         await next(context);
     }
 
@@ -45,6 +47,7 @@ internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
         if (connection.User is not { } principal || OwnerIdentity.GetOwnerId(principal) is not Guid ownerId
             || OwnerSessions.GetSessionId(principal) is not { } sessionId
             || !connection.Items.TryGetValue(ConnectionSession, out var boundSession) || !Equals(boundSession, sessionId)
+            || !connection.Items.TryGetValue(ConnectionOwner, out var boundOwner) || !Equals(boundOwner, ownerId)
             || !sessions.IsActive(sessionId))
         {
             // Signed out, expired, or a different session than the one that opened this connection.

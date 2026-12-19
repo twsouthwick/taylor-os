@@ -41,7 +41,8 @@ public static class PostgresDataProtection
         }
 
         dataProtection.ProtectKeysWithCertificate(certificate);
-        services.AddSingleton<IXmlRepository, PostgresXmlRepository>();
+        services.AddTaylorOsExecutionScopes();
+        services.AddSingleton<IXmlRepository>(sp => new PostgresXmlRepository(sp.GetRequiredService<IServiceScopeFactory>()));
         services.AddOptions<KeyManagementOptions>()
             .Configure<IXmlRepository>((options, repository) => options.XmlRepository = repository);
     }
