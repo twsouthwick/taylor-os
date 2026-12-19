@@ -83,7 +83,7 @@ internal sealed class GraphSdkSession
     {
         if (!Uri.TryCreate(link, UriKind.Absolute, out var uri))
         {
-            return $"the link is not an absolute URL: {link}";
+            return $"the link is not an absolute URL: {Uri.EscapeDataString(link)}";
         }
         var reason = !IsGraphEndpoint(uri) ? $"the link is not HTTPS on {Host}"
             : uri.Fragment.Length != 0 ? "the link has a fragment"

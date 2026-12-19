@@ -164,6 +164,7 @@ public sealed class GraphCalendarProviderTests
     [InlineData("\"http://graph.microsoft.com/v1.0/me/calendars\"")]
     [InlineData("\"https://user:secret@graph.microsoft.com/v1.0/me/calendars\"")]
     [InlineData("\"https://graph.microsoft.com/v1.0/me/messages\"")]
+    [InlineData("\"not a link\\nforged log line\"")]
     [InlineData("{}")]
     public async Task RejectsInvalidContinuationsRatherThanReturningAPartialCalendarList(string nextLink)
     {
@@ -176,6 +177,8 @@ public sealed class GraphCalendarProviderTests
         var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
         Assert.Equal("calendar list", error.Stage);
         Assert.Equal("$['@odata.nextLink']", error.JsonPath);
+        Assert.DoesNotContain('\n', error.Detail ?? "");
+        Assert.DoesNotContain("secret", error.Detail ?? "");
         Assert.Equal(1, requests);
     }
 

@@ -273,6 +273,8 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
     {
         var path = GraphSdkSession.CalendarPagingPath(expectedPath ?? first.URI.AbsolutePath);
         var alternate = alternatePath is null ? null : GraphSdkSession.CalendarPagingPath(alternatePath);
+        // A continuation passed as first (recurrence exceptions) isn't the expected resource; describe the expected path.
+        var expected = expectedPath is null ? first.URI : new UriBuilder(first.URI) { Path = expectedPath, Query = "" }.Uri;
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var rows = new List<JsonElement>();
         for (var request = first; request is not null;)
@@ -287,7 +289,7 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
             }
             if (!samePath || !visited.Add(pagePath + uri.Query))
             {
-                throw Paging(GraphSdkSession.DescribeContinuation(uri.OriginalString, first.URI, repeated: samePath));
+                throw Paging(GraphSdkSession.DescribeContinuation(uri.OriginalString, expected, repeated: samePath));
             }
             var page = await Get(calendar.Graph, request, zone, ct);
             if (Value(page, "value").ValueKind != JsonValueKind.Array)
