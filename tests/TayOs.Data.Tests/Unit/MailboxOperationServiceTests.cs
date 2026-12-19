@@ -11,28 +11,30 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class MailboxOperationServiceTests
 {
-    private static readonly Guid Owner = Guid.NewGuid();
     private readonly UnusedDbContextFactory _database = new();
     private readonly MailboxOperationService _operations;
 
-    public MailboxOperationServiceTests() =>
-        _operations = new MailboxOperationService(new OwnerDatabase(_database), TimeProvider.System);
+    public MailboxOperationServiceTests()
+    {
+        var user = new DataTestCurrentUser(Guid.NewGuid());
+        _operations = new MailboxOperationService(new UserDbContextFactory(user, _database), user, TimeProvider.System);
+    }
 
     [Fact]
     public async Task IncompleteRequestsAreRejectedBeforeTheDatabaseIsOpened()
     {
-        Assert.Equal("At least one messageId is required.", Message(_operations.PrepareBatchMove(Owner, "personal", "Inbox", [], "archive")));
-        Assert.Equal("destinationFolderId is required.", Message(_operations.PrepareBatchMove(Owner, "personal", "Inbox", ["m1"], " ")));
-        Assert.Equal("At least one messageId is required.", Message(_operations.PrepareBatchDelete(Owner, "personal", "Inbox", [])));
-        Assert.Equal("folderId is required.", Message(_operations.PrepareFolderDelete(Owner, "personal", "", "Old")));
-        Assert.Equal("operationId is required.", Message(await _operations.ConfirmReviewAsync(Owner, " ", "personal", dryRun: true)));
+        Assert.Equal("At least one messageId is required.", Message(await _operations.PrepareBatchMoveAsync("personal", "Inbox", [], "archive")));
+        Assert.Equal("destinationFolderId is required.", Message(await _operations.PrepareBatchMoveAsync("personal", "Inbox", ["m1"], " ")));
+        Assert.Equal("At least one messageId is required.", Message(await _operations.PrepareBatchDeleteAsync("personal", "Inbox", [])));
+        Assert.Equal("folderId is required.", Message(await _operations.PrepareFolderDeleteAsync("personal", "", "Old")));
+        Assert.Equal("operationId is required.", Message(await _operations.ConfirmReviewAsync(" ", "personal", dryRun: true)));
         Assert.Equal(0, _database.Attempts);
     }
 
     [Fact]
-    public void ACompleteRequestIsPersisted()
+    public async Task ACompleteRequestIsPersisted()
     {
-        Assert.Throws<InvalidOperationException>(() => _operations.PrepareBatchDelete(Owner, "personal", "Inbox", ["m1"]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _operations.PrepareBatchDeleteAsync("personal", "Inbox", ["m1"]));
         Assert.Equal(1, _database.Attempts);
     }
 

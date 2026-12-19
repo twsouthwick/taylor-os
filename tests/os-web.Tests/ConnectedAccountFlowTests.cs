@@ -29,7 +29,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         ConnectedAccountStore storeFor(Guid owner) =>
-            new(new OwnerDatabase(factory).For(owner), TestUsers.User(owner), protection, clock, changes);
+            new(new OwnerContexts(factory).For(owner), TestUsers.User(owner), protection, clock, changes);
         var store = storeFor(ownerId);
         await using var host = await ConnectedAccountTestHost.StartAsync(storeFor, clock, inMemory: false);
         using var browser = await host.SignInAsync(ownerId);

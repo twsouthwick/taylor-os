@@ -15,17 +15,16 @@ internal static class MailPaneInputs
         services.TryAddScoped<CleanupInstructionStore>();
         services.TryAddScoped<IMailPaneCleanup, MailPaneCleanup>();
         services.TryAddScoped<IMailboxSelection, MailboxSelectionInput>();
-        services.TryAddSingleton<IMailboxOperationStore, MailboxOperationService>();
+        services.TryAddScoped<IMailboxOperationStore, MailboxOperationService>();
         services.TryAddScoped<IMailboxSelectionStore, MailboxSelectionStore>();
-        services.TryAddSingleton<MailboxToolsFactory>();
+        services.TryAddScoped<MailboxToolsFactory>();
         services.TryAddScoped<InboxBriefingStore>();
         services.TryAddScoped<IInboxBriefingSource>(services => services.GetRequiredService<InboxBriefingStore>());
         services.TryAddScoped<IInboxBriefingInputs, InboxBriefingPaneInputs>();
         return services;
     }
 
-    private sealed class MailboxSelectionInput(IMailboxSelectionStore selections, MailboxToolsFactory factory,
-        ICurrentUser currentUser) : IMailboxSelection
+    private sealed class MailboxSelectionInput(IMailboxSelectionStore selections, MailboxToolsFactory factory) : IMailboxSelection
     {
         public async Task<MailboxSelection?> LoadAsync(CancellationToken ct) =>
             (await selections.LoadAsync(ct)).SelectedAlias is { Length: > 0 } alias
@@ -37,7 +36,7 @@ internal static class MailPaneInputs
             return Describe(alias);
         }
 
-        private MailboxSelection Describe(string alias) => new(alias, factory.Create(currentUser.User.Id, alias).MailboxStatus());
+        private MailboxSelection Describe(string alias) => new(alias, factory.Create(alias).MailboxStatus());
     }
 
     private sealed class MailPaneInbox(IInboxStore store, IMessageEmbeddingStore? embeddings = null, EmbeddingSettings? settings = null)

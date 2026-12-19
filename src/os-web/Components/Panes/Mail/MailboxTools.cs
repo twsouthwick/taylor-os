@@ -4,7 +4,7 @@ using TayOs.Data;
 namespace TayOs.Components.Panes.Mail;
 
 /// <summary>
-/// App-local mailbox capability surface for one owner and one specific mailbox. These are ordinary
+/// App-local mailbox capability surface for one of the current user's mailboxes. These are ordinary
 /// in-process methods (not MCP tool endpoints) that Razor components / agents call directly; no
 /// separate mailbox server exists. Instances are created per-mailbox via <see cref="MailboxToolsFactory"/>
 /// rather than resolved as a single ambient DI singleton, so which mailbox an agent operates on
@@ -13,9 +13,8 @@ namespace TayOs.Components.Panes.Mail;
 public sealed class MailboxTools
 {
     private readonly IMailboxOperationStore _operationService;
-    private readonly Guid _ownerId;
 
-    public MailboxTools(IMailboxOperationStore operationService, Guid ownerId, string mailboxAlias)
+    public MailboxTools(IMailboxOperationStore operationService, string mailboxAlias)
     {
         if (string.IsNullOrWhiteSpace(mailboxAlias))
         {
@@ -23,7 +22,6 @@ public sealed class MailboxTools
         }
 
         _operationService = operationService;
-        _ownerId = ownerId;
         MailboxAlias = mailboxAlias;
     }
 
@@ -60,34 +58,37 @@ public sealed class MailboxTools
         return Task.FromResult(MailboxOperationResponses.LiveMailboxUnavailable(MailboxAlias));
     }
 
-    public string PrepareReview(string folder = "Inbox", int messageCount = 10, string action = "review")
+    public Task<string> PrepareReviewAsync(string folder = "Inbox", int messageCount = 10, string action = "review",
+        CancellationToken cancellationToken = default)
     {
-        return _operationService.PrepareReview(_ownerId, MailboxAlias, folder, messageCount, action);
+        return _operationService.PrepareReviewAsync(MailboxAlias, folder, messageCount, action, cancellationToken);
     }
 
-    public string PrepareBatchMove(IReadOnlyList<string> messageIds, string destinationFolderId, string folder = "Inbox")
+    public Task<string> PrepareBatchMoveAsync(IReadOnlyList<string> messageIds, string destinationFolderId, string folder = "Inbox",
+        CancellationToken cancellationToken = default)
     {
-        return _operationService.PrepareBatchMove(_ownerId, MailboxAlias, folder, messageIds, destinationFolderId);
+        return _operationService.PrepareBatchMoveAsync(MailboxAlias, folder, messageIds, destinationFolderId, cancellationToken);
     }
 
-    public string PrepareBatchDelete(IReadOnlyList<string> messageIds, string folder = "Inbox")
+    public Task<string> PrepareBatchDeleteAsync(IReadOnlyList<string> messageIds, string folder = "Inbox",
+        CancellationToken cancellationToken = default)
     {
-        return _operationService.PrepareBatchDelete(_ownerId, MailboxAlias, folder, messageIds);
+        return _operationService.PrepareBatchDeleteAsync(MailboxAlias, folder, messageIds, cancellationToken);
     }
 
-    public string PrepareFolderDelete(string folderId, string folderDisplayName)
+    public Task<string> PrepareFolderDeleteAsync(string folderId, string folderDisplayName, CancellationToken cancellationToken = default)
     {
-        return _operationService.PrepareFolderDelete(_ownerId, MailboxAlias, folderId, folderDisplayName);
+        return _operationService.PrepareFolderDeleteAsync(MailboxAlias, folderId, folderDisplayName, cancellationToken);
     }
 
     public Task<string> ConfirmReviewAsync(string operationId, bool dryRun = true, CancellationToken cancellationToken = default)
     {
-        return _operationService.ConfirmReviewAsync(_ownerId, operationId, MailboxAlias, dryRun, cancellationToken);
+        return _operationService.ConfirmReviewAsync(operationId, MailboxAlias, dryRun, cancellationToken);
     }
 
-    public string CancelOperation(string operationId)
+    public Task<string> CancelOperationAsync(string operationId, CancellationToken cancellationToken = default)
     {
-        return _operationService.CancelOperation(_ownerId, operationId);
+        return _operationService.CancelOperationAsync(operationId, cancellationToken);
     }
 }
 

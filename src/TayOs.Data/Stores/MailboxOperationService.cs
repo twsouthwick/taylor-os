@@ -1,10 +1,10 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using TayOs.Services;
 namespace TayOs.Data;
 
 public sealed record PreparedMailboxOperation(
-    Guid OwnerId,
     string OperationId,
     MailboxOperationType Type,
     string MailboxAlias,
@@ -23,31 +23,37 @@ public sealed record PreparedMailboxOperation(
 /// </summary>
 public interface IMailboxOperationStore
 {
-    string PrepareReview(Guid ownerId, string mailboxAlias, string folder, int messageCount, string action = "review");
-    string PrepareBatchMove(Guid ownerId, string mailboxAlias, string folder, IReadOnlyList<string> messageIds, string destinationFolderId);
-    string PrepareBatchDelete(Guid ownerId, string mailboxAlias, string folder, IReadOnlyList<string> messageIds);
-    string PrepareFolderDelete(Guid ownerId, string mailboxAlias, string folderId, string folderDisplayName);
-    Task<string> ConfirmReviewAsync(Guid ownerId, string operationId, string? mailboxAlias, bool dryRun, CancellationToken cancellationToken = default);
-    string CancelOperation(Guid ownerId, string operationId);
+    Task<string> PrepareReviewAsync(string mailboxAlias, string folder, int messageCount, string action = "review",
+        CancellationToken cancellationToken = default);
+    Task<string> PrepareBatchMoveAsync(string mailboxAlias, string folder, IReadOnlyList<string> messageIds, string destinationFolderId,
+        CancellationToken cancellationToken = default);
+    Task<string> PrepareBatchDeleteAsync(string mailboxAlias, string folder, IReadOnlyList<string> messageIds,
+        CancellationToken cancellationToken = default);
+    Task<string> PrepareFolderDeleteAsync(string mailboxAlias, string folderId, string folderDisplayName,
+        CancellationToken cancellationToken = default);
+    Task<string> ConfirmReviewAsync(string operationId, string? mailboxAlias, bool dryRun, CancellationToken cancellationToken = default);
+    Task<string> CancelOperationAsync(string operationId, CancellationToken cancellationToken = default);
 }
 
 internal sealed class MailboxOperationService : IMailboxOperationStore
 {
     private static readonly TimeSpan OperationLifetime = TimeSpan.FromMinutes(5);
 
-    private readonly OwnerDatabase _dbContextFactory;
+    private readonly IUserDbContextFactory _contexts;
+    private readonly ICurrentUser _currentUser;
     private readonly TimeProvider _time;
 
-    public MailboxOperationService(OwnerDatabase dbContextFactory, TimeProvider time)
+    public MailboxOperationService(IUserDbContextFactory contexts, ICurrentUser currentUser, TimeProvider time)
     {
-        _dbContextFactory = dbContextFactory;
+        _contexts = contexts;
+        _currentUser = currentUser;
         _time = time;
     }
 
-    public string PrepareReview(Guid ownerId, string mailboxAlias, string folder, int messageCount, string action = "review")
+    public Task<string> PrepareReviewAsync(string mailboxAlias, string folder, int messageCount, string action = "review",
+        CancellationToken cancellationToken = default)
     {
-        return StoreAndPreview(new PreparedMailboxOperation(
-            ownerId,
+        return StoreAndPreviewAsync(new PreparedMailboxOperation(
             NewOperationId(),
             MailboxOperationType.Review,
             NormalizeAlias(mailboxAlias),
@@ -56,23 +62,23 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
             DestinationFolderId: null,
             TargetFolderId: null,
             _time.GetUtcNow().Add(OperationLifetime),
-            $"Prepared a {action} for {Math.Max(0, messageCount)} message(s) in {folder}."));
+            $"Prepared a {action} for {Math.Max(0, messageCount)} message(s) in {folder}."), cancellationToken);
     }
 
-    public string PrepareBatchMove(Guid ownerId, string mailboxAlias, string folder, IReadOnlyList<string> messageIds, string destinationFolderId)
+    public Task<string> PrepareBatchMoveAsync(string mailboxAlias, string folder, IReadOnlyList<string> messageIds,
+        string destinationFolderId, CancellationToken cancellationToken = default)
     {
         if (messageIds.Count == 0)
         {
-            return JsonSerializer.Serialize(new { message = "At least one messageId is required." });
+            return Rejected("At least one messageId is required.");
         }
 
         if (string.IsNullOrWhiteSpace(destinationFolderId))
         {
-            return JsonSerializer.Serialize(new { message = "destinationFolderId is required." });
+            return Rejected("destinationFolderId is required.");
         }
 
-        return StoreAndPreview(new PreparedMailboxOperation(
-            ownerId,
+        return StoreAndPreviewAsync(new PreparedMailboxOperation(
             NewOperationId(),
             MailboxOperationType.BatchMove,
             NormalizeAlias(mailboxAlias),
@@ -81,18 +87,18 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
             destinationFolderId,
             TargetFolderId: null,
             _time.GetUtcNow().Add(OperationLifetime),
-            $"Prepared a move of {messageIds.Count} message(s) from {folder} to folder {destinationFolderId}."));
+            $"Prepared a move of {messageIds.Count} message(s) from {folder} to folder {destinationFolderId}."), cancellationToken);
     }
 
-    public string PrepareBatchDelete(Guid ownerId, string mailboxAlias, string folder, IReadOnlyList<string> messageIds)
+    public Task<string> PrepareBatchDeleteAsync(string mailboxAlias, string folder, IReadOnlyList<string> messageIds,
+        CancellationToken cancellationToken = default)
     {
         if (messageIds.Count == 0)
         {
-            return JsonSerializer.Serialize(new { message = "At least one messageId is required." });
+            return Rejected("At least one messageId is required.");
         }
 
-        return StoreAndPreview(new PreparedMailboxOperation(
-            ownerId,
+        return StoreAndPreviewAsync(new PreparedMailboxOperation(
             NewOperationId(),
             MailboxOperationType.BatchDelete,
             NormalizeAlias(mailboxAlias),
@@ -101,18 +107,18 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
             DestinationFolderId: null,
             TargetFolderId: null,
             _time.GetUtcNow().Add(OperationLifetime),
-            $"Prepared a delete of {messageIds.Count} message(s) from {folder}."));
+            $"Prepared a delete of {messageIds.Count} message(s) from {folder}."), cancellationToken);
     }
 
-    public string PrepareFolderDelete(Guid ownerId, string mailboxAlias, string folderId, string folderDisplayName)
+    public Task<string> PrepareFolderDeleteAsync(string mailboxAlias, string folderId, string folderDisplayName,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(folderId))
         {
-            return JsonSerializer.Serialize(new { message = "folderId is required." });
+            return Rejected("folderId is required.");
         }
 
-        return StoreAndPreview(new PreparedMailboxOperation(
-            ownerId,
+        return StoreAndPreviewAsync(new PreparedMailboxOperation(
             NewOperationId(),
             MailboxOperationType.FolderDelete,
             NormalizeAlias(mailboxAlias),
@@ -121,17 +127,18 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
             DestinationFolderId: null,
             TargetFolderId: folderId,
             _time.GetUtcNow().Add(OperationLifetime),
-            $"Prepared deletion of folder '{folderDisplayName}' ({folderId})."));
+            $"Prepared deletion of folder '{folderDisplayName}' ({folderId})."), cancellationToken);
     }
 
-    public async Task<string> ConfirmReviewAsync(Guid ownerId, string operationId, string? mailboxAlias, bool dryRun, CancellationToken cancellationToken = default)
+    public async Task<string> ConfirmReviewAsync(string operationId, string? mailboxAlias, bool dryRun, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(operationId))
         {
             return JsonSerializer.Serialize(new { message = "operationId is required." });
         }
 
-        await using var db = await _dbContextFactory.CreateDbContextAsync(ownerId, cancellationToken);
+        var ownerId = _currentUser.User.Id;
+        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.LockUserAsync(cancellationToken);
         // Retention takes row locks when deleting expired approvals. Hold this row until the decision commits.
@@ -197,23 +204,22 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
         return JsonSerializer.Serialize(new { operationId, status = "confirmed", message = "Review acknowledged; no provider data was changed." });
     }
 
-    public string CancelOperation(Guid ownerId, string operationId)
+    public async Task<string> CancelOperationAsync(string operationId, CancellationToken cancellationToken = default)
     {
-        using var db = _dbContextFactory.CreateDbContext(ownerId);
-        var cancelled = db.PreparedMailboxOperations
+        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        var cancelled = await db.PreparedMailboxOperations
             .Where(o => o.OperationId == operationId && o.Status == PreparedOperationStatus.Prepared)
-            .ExecuteUpdate(update => update.SetProperty(o => o.Status, PreparedOperationStatus.Canceled));
+            .ExecuteUpdateAsync(update => update.SetProperty(o => o.Status, PreparedOperationStatus.Canceled), cancellationToken);
         return JsonSerializer.Serialize(new { operationId, status = cancelled == 1 ? "canceled" : "not-found" });
     }
 
-    private string StoreAndPreview(PreparedMailboxOperation operation)
+    private async Task<string> StoreAndPreviewAsync(PreparedMailboxOperation operation, CancellationToken cancellationToken)
     {
-        using var db = _dbContextFactory.CreateDbContext(operation.OwnerId);
-        using var transaction = db.Database.BeginTransaction();
-        db.LockUser();
+        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.LockUserAsync(cancellationToken);
         db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord
         {
-            OwnerId = operation.OwnerId,
             OperationId = operation.OperationId,
             Type = operation.Type,
             MailboxAlias = operation.MailboxAlias,
@@ -225,11 +231,11 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
             Summary = operation.Summary,
             Status = PreparedOperationStatus.Prepared,
             CreatedAtUtc = _time.GetUtcNow(),
-            ConnectionRevision = CurrentRevision(db, operation.MailboxAlias).SingleOrDefault()
+            ConnectionRevision = await CurrentRevision(db, operation.MailboxAlias).SingleOrDefaultAsync(cancellationToken)
         });
         try
         {
-            db.SaveChanges();
+            await db.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
         {
@@ -245,9 +251,11 @@ internal sealed class MailboxOperationService : IMailboxOperationStore
             });
         }
 
-        transaction.Commit();
+        await transaction.CommitAsync(cancellationToken);
         return Preview(operation);
     }
+
+    private static Task<string> Rejected(string message) => Task.FromResult(JsonSerializer.Serialize(new { message }));
 
     private static IQueryable<Guid?> CurrentRevision(TayOsDbContext db, string alias) =>
         db.ConnectedAccounts.Where(account => account.ConnectionId == alias).Select(account => (Guid?)account.Revision);

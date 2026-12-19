@@ -12,9 +12,6 @@ internal static class TestUsers
 {
     public static ICurrentUser User(Guid owner) => CurrentUserScope.ForTest(owner);
 
-    public static IUserDbContextFactory For(this OwnerDatabase database, Guid owner) =>
-        new UserDbContextFactory(User(owner), database);
-
     /// <summary>Creates a scope bound to <paramref name="owner"/>; the caller disposes it.</summary>
     public static AsyncServiceScope CreateUserScope(this IServiceProvider services, Guid owner)
     {

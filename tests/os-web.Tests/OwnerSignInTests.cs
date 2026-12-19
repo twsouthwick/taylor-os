@@ -28,14 +28,14 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         }
 
         var legacyOwner = Guid.NewGuid();
-        var scopedFactory = new OwnerDatabase(dbFactory);
+        var scopedFactory = new OwnerContexts(dbFactory);
         await using (var db = scopedFactory.CreateDbContext(legacyOwner))
         {
             db.Owners.Add(new OwnerRecord { Id = legacyOwner, CreatedAtUtc = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
         }
 
-        MailboxSelectionStore Selections(Guid owner) => new(new UserDbContextFactory(new TestCurrentUser(owner), scopedFactory));
+        MailboxSelectionStore Selections(Guid owner) => new(new UserDbContextFactory(new TestCurrentUser(owner), scopedFactory.Factory));
         await Selections(legacyOwner).SaveAsync(new MailboxSelectionState { SelectedAlias = "legacy", UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
         await using (var db = dbFactory.CreateDbContext())
         {
@@ -73,22 +73,22 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         const string email = "shared@example.test";
         var ownerA = await users.ResolveAsync(issuer, "alice", email, CancellationToken.None);
         var ownerB = await users.ResolveAsync(issuer, "bob", email, CancellationToken.None);
-        var scopedFactory = new OwnerDatabase(dbFactory);
-        MailboxSelectionStore Selections(Guid owner) => new(new UserDbContextFactory(new TestCurrentUser(owner), scopedFactory));
+        var scopedFactory = new OwnerContexts(dbFactory);
+        MailboxSelectionStore Selections(Guid owner) => new(new UserDbContextFactory(new TestCurrentUser(owner), scopedFactory.Factory));
         const string alias = "workiq";
         await Selections(ownerA).SaveAsync(new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
         Assert.Null((await Selections(ownerB).LoadAsync(default)).SelectedAlias);
         await Selections(ownerB).SaveAsync(new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
-        var operations = new MailboxOperationService(scopedFactory, TimeProvider.System);
-        using var prepared = JsonDocument.Parse(operations.PrepareReview(ownerA, alias, "Inbox", 0));
+        MailboxOperationService operations(Guid owner) => new(scopedFactory.For(owner), CurrentUserScope.ForTest(owner), TimeProvider.System);
+        using var prepared = JsonDocument.Parse(await operations(ownerA).PrepareReviewAsync(alias, "Inbox", 0));
         var operationId = prepared.RootElement.GetProperty("operationId").GetString()!;
         var unrelatedId = $"mail-{Guid.NewGuid():N}";
         Assert.Equal(
-            WithRedactedOperationId(operations.CancelOperation(ownerB, unrelatedId), unrelatedId),
-            WithRedactedOperationId(operations.CancelOperation(ownerB, operationId), operationId));
+            WithRedactedOperationId(await operations(ownerB).CancelOperationAsync(unrelatedId), unrelatedId),
+            WithRedactedOperationId(await operations(ownerB).CancelOperationAsync(operationId), operationId));
         Assert.Equal(
-            WithRedactedOperationId(await operations.ConfirmReviewAsync(ownerB, unrelatedId, alias, true), unrelatedId),
-            WithRedactedOperationId(await operations.ConfirmReviewAsync(ownerB, operationId, alias, true), operationId));
+            WithRedactedOperationId(await operations(ownerB).ConfirmReviewAsync(unrelatedId, alias, true), unrelatedId),
+            WithRedactedOperationId(await operations(ownerB).ConfirmReviewAsync(operationId, alias, true), operationId));
         await using (var db = scopedFactory.CreateDbContext(ownerA))
         {
             Assert.Equal(PreparedOperationStatus.Prepared, (await db.PreparedMailboxOperations.SingleAsync()).Status);
@@ -105,7 +105,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         PostgresAgentOrchestrator JobsFor(Guid owner)
         {
             var user = new TestCurrentUser(owner);
-            return new(new PostgresJobQueue(new UserDbContextFactory(user, scopedFactory), user, signals, cache, changes),
+            return new(new PostgresJobQueue(new UserDbContextFactory(user, scopedFactory.Factory), user, signals, cache, changes),
                 [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
         }
         var alicesJob = await jobs.QueueAsync(new TabWorkRequest("same-request", "test", "Alice's job"));

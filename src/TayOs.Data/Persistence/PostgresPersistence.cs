@@ -14,7 +14,6 @@ internal static class PostgresPersistence
         services.AddDbContextFactory<TayOsDbContext>(options =>
             options.UseNpgsql(configuration.GetConnectionString("taylordb"), npgsql => npgsql.UseVector()));
         services.RemoveAll<TayOsDbContext>(); // AddDbContextFactory also registers the context itself as scoped.
-        services.AddSingleton<OwnerDatabase>();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresDataProtection(configuration, isDevelopment);
         PostgresJobSystemStore.Register(services);
@@ -30,37 +29,6 @@ internal static class PostgresPersistence
         var logger = scoped.GetRequiredService<ILoggerFactory>().CreateLogger("TayOs.Database");
         await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, logger,
             managedProtection: scoped.GetRequiredService<IDataProtectionProvider>());
-    }
-}
-
-// Bridge for MailboxOperationService, which still takes an explicit owner ID. New user operations use IUserDbContextFactory.
-internal sealed class OwnerDatabase(IDbContextFactory<TayOsDbContext> factory)
-{
-    internal TayOsDbContext CreateDbContext(Guid ownerId)
-    {
-        RequireOwner(ownerId);
-        var db = factory.CreateDbContext();
-        db.SetOwner(ownerId);
-        return db;
-    }
-
-    internal async Task<TayOsDbContext> CreateDbContextAsync(Guid ownerId, CancellationToken cancellationToken = default)
-    {
-        RequireOwner(ownerId);
-        var db = await factory.CreateDbContextAsync(cancellationToken);
-        db.SetOwner(ownerId);
-        return db;
-    }
-
-    internal Task<OwnerLockedDbContext> CreateOwnerLockedAsync(Guid ownerId, CancellationToken ct) =>
-        OwnerLockedDbContext.OpenAsync(CreateDbContextAsync(ownerId, ct), ct);
-
-    private static void RequireOwner(Guid ownerId)
-    {
-        if (ownerId == Guid.Empty)
-        {
-            throw new ArgumentException("An owner ID is required.", nameof(ownerId));
-        }
     }
 }
 

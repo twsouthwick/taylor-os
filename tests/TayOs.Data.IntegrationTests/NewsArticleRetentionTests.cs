@@ -19,7 +19,7 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerDatabase(factory);
+        var contexts = new OwnerContexts(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero));
         var now = time.GetUtcNow();
         var users = new AppUserStore(factory, time);
@@ -53,7 +53,7 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         var currentUser = new TestCurrentUser(reader);
         var jobSignals = new JobSignals();
         var jobCache = new ProtectedCache(new EphemeralDataProtectionProvider());
-        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts), currentUser, jobSignals, jobCache, changes);
+        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes);
         var systemJobs = new PostgresJobSystemStore(factory, options, changes, jobSignals, jobCache);
         var enqueued = await queue.EnqueueAsync(
             new("refresh", "news", "Refresh news feeds", Kind: JobKind.RefreshNews), replaySafe: true, default);

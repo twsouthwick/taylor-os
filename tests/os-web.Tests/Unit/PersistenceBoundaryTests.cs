@@ -74,6 +74,7 @@ public sealed class PersistenceBoundaryTests
         string[] rawFactoryExemptions =
         [
             "TayOs.Data/Persistence/PostgresPersistence.cs", // Startup migrations and factory wiring.
+            "TayOs.Data/Persistence/IUserDbContextFactory.cs", // Scopes each raw context to the current user.
             "TayOs.Data/Persistence/PostgresXmlRepository.cs", // The app-wide key ring has no owner.
             "TayOs.Data/Stores/AppUserStore.cs", // Sign-in resolves the owner before an owner scope exists.
             "TayOs.Data/Stores/DatabaseRetentionStore.cs", // Expiry and stale attempts span all owners.
@@ -132,7 +133,7 @@ public sealed class PersistenceBoundaryTests
         [
             typeof(InboxStore), typeof(ConnectedAccountStore), typeof(PostgresJobQueue), typeof(NewsSubscriptions),
             typeof(MailboxSelectionStore), typeof(MailboxOperationService), typeof(MessageEmbeddingStore),
-            typeof(OwnerDatabase), typeof(IDbContextFactory<TayOsDbContext>), typeof(TayOsDbContext)
+            typeof(IDbContextFactory<TayOsDbContext>), typeof(TayOsDbContext)
         ];
         const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         foreach (var consumer in consumers)

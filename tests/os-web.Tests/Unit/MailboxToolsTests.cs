@@ -10,7 +10,6 @@ namespace TayOs.Tests;
 public sealed class MailboxToolsTests
 {
     private const string Alias = "personal";
-    private readonly Guid _owner = Guid.NewGuid();
     private readonly IMailboxOperationStore _store = Substitute.For<IMailboxOperationStore>();
 
     [Theory]
@@ -18,35 +17,35 @@ public sealed class MailboxToolsTests
     [InlineData("  ")]
     [InlineData(null)]
     public void AMailboxAliasIsRequired(string? alias) =>
-        Assert.Throws<ArgumentException>(() => new MailboxTools(_store, _owner, alias!));
+        Assert.Throws<ArgumentException>(() => new MailboxTools(_store, alias!));
 
     [Fact]
-    public async Task PreparedOperationsAreBoundToTheOwnerAndMailbox()
+    public async Task PreparedOperationsAreBoundToTheMailbox()
     {
-        var tools = new MailboxTools(_store, _owner, Alias);
+        var tools = new MailboxTools(_store, Alias);
         string[] ids = ["m1", "m2"];
 
-        tools.PrepareReview();
-        tools.PrepareBatchMove(ids, "archive");
-        tools.PrepareBatchDelete(ids, "Junk");
-        tools.PrepareFolderDelete("folder-1", "Old");
+        await tools.PrepareReviewAsync();
+        await tools.PrepareBatchMoveAsync(ids, "archive");
+        await tools.PrepareBatchDeleteAsync(ids, "Junk");
+        await tools.PrepareFolderDeleteAsync("folder-1", "Old");
         await tools.ConfirmReviewAsync("op-1");
         await tools.ConfirmReviewAsync("op-2", dryRun: false);
-        tools.CancelOperation("op-3");
+        await tools.CancelOperationAsync("op-3");
 
-        _store.Received(1).PrepareReview(_owner, Alias, "Inbox", 10, "review");
-        _store.Received(1).PrepareBatchMove(_owner, Alias, "Inbox", ids, "archive");
-        _store.Received(1).PrepareBatchDelete(_owner, Alias, "Junk", ids);
-        _store.Received(1).PrepareFolderDelete(_owner, Alias, "folder-1", "Old");
-        await _store.Received(1).ConfirmReviewAsync(_owner, "op-1", Alias, true, Arg.Any<CancellationToken>());
-        await _store.Received(1).ConfirmReviewAsync(_owner, "op-2", Alias, false, Arg.Any<CancellationToken>());
-        _store.Received(1).CancelOperation(_owner, "op-3");
+        await _store.Received(1).PrepareReviewAsync(Alias, "Inbox", 10, "review", Arg.Any<CancellationToken>());
+        await _store.Received(1).PrepareBatchMoveAsync(Alias, "Inbox", ids, "archive", Arg.Any<CancellationToken>());
+        await _store.Received(1).PrepareBatchDeleteAsync(Alias, "Junk", ids, Arg.Any<CancellationToken>());
+        await _store.Received(1).PrepareFolderDeleteAsync(Alias, "folder-1", "Old", Arg.Any<CancellationToken>());
+        await _store.Received(1).ConfirmReviewAsync("op-1", Alias, true, Arg.Any<CancellationToken>());
+        await _store.Received(1).ConfirmReviewAsync("op-2", Alias, false, Arg.Any<CancellationToken>());
+        await _store.Received(1).CancelOperationAsync("op-3", Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task LiveMailboxReadsAndWritesAreUnavailableWithoutReachingTheStore()
     {
-        var tools = new MailboxTools(_store, _owner, Alias);
+        var tools = new MailboxTools(_store, Alias);
 
         string[] responses =
         [
@@ -68,7 +67,7 @@ public sealed class MailboxToolsTests
     [Fact]
     public async Task SummarizingRequiresAMessageId()
     {
-        var tools = new MailboxTools(_store, _owner, Alias);
+        var tools = new MailboxTools(_store, Alias);
 
         Assert.Contains("messageId is required", await tools.SummarizeMessageAsync(" "));
         Assert.Contains(Alias, tools.MailboxStatus());

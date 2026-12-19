@@ -25,8 +25,8 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public Guid OtherOwnerId { get; private set; }
     public FaultInterceptor Faults { get; } = new();
     public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
-    public OwnerDatabase Scoped => new(Factory);
-    public IUserDbContextFactory ContextsFor(Guid ownerId) => new UserDbContextFactory(new TestCurrentUser(ownerId), Scoped);
+    public OwnerContexts Scoped => new(Factory);
+    public IUserDbContextFactory ContextsFor(Guid ownerId) => new UserDbContextFactory(new TestCurrentUser(ownerId), Scoped.Factory);
     public InboxStore Inbox => InboxFor(OwnerId);
     public InboxStore InboxFor(Guid ownerId) => new(ContextsFor(ownerId), TimeProvider.System, _cache, _changes, new TestCurrentUser(ownerId));
     public MessageEmbeddingStore Embeddings => EmbeddingsFor(OwnerId);
@@ -42,7 +42,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public PostgresJobQueue QueueFor(Guid ownerId)
     {
         var user = new TestCurrentUser(ownerId);
-        return new(new UserDbContextFactory(user, Scoped), user, _signals, _cache, _changes);
+        return new(new UserDbContextFactory(user, Scoped.Factory), user, _signals, _cache, _changes);
     }
     public PostgresJobSystemStore SystemJobs => new(Factory, QueueOptions, _changes, _signals, _cache);
 

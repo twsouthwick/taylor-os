@@ -72,7 +72,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
             Messages = [b.Messages[0] with { Actions = [new("Review report", true)] }]
         }, default));
 
-        await using (var db = await test.Services.GetRequiredService<OwnerDatabase>().CreateDbContextAsync(test.OwnerId))
+        await using (var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId))
         {
             await db.Jobs.Where(j => j.Id == first.Id)
                 .ExecuteUpdateAsync(u => u.SetProperty(j => j.LeaseUntil, DateTimeOffset.UnixEpoch));

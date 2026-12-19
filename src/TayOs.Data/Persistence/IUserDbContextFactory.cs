@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using TayOs.Services;
 
 namespace TayOs.Data;
@@ -8,10 +9,15 @@ public interface IUserDbContextFactory
     Task<TayOsDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default);
 }
 
-internal sealed class UserDbContextFactory(ICurrentUser currentUser, OwnerDatabase database) : IUserDbContextFactory
+internal sealed class UserDbContextFactory(ICurrentUser currentUser, IDbContextFactory<TayOsDbContext> factory) : IUserDbContextFactory
 {
-    public Task<TayOsDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
-        database.CreateDbContextAsync(currentUser.User.Id, cancellationToken);
+    public async Task<TayOsDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default)
+    {
+        var ownerId = currentUser.User.Id;
+        var db = await factory.CreateDbContextAsync(cancellationToken);
+        db.SetOwner(ownerId);
+        return db;
+    }
 }
 
 internal static class UserDbContextFactoryExtensions
