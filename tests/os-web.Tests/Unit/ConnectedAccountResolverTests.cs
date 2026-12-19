@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
@@ -17,6 +18,9 @@ public sealed class ConnectedAccountResolverTests
     private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-19T12:00:00Z"));
     private readonly IConnectedAccountStore _accounts = Substitute.For<IConnectedAccountStore>();
     private readonly IMailboxCleanupWriter _writer = Substitute.For<IMailboxCleanupWriter>();
+    private readonly OwnerChanges _changes;
+
+    public ConnectedAccountResolverTests() => _changes = new(_time, NullLogger<OwnerChanges>.Instance);
 
     public static TheoryData<string, int, bool, bool, bool, bool, bool> Bindings()
     {
@@ -55,6 +59,35 @@ public sealed class ConnectedAccountResolverTests
         Assert.Equal(move, account.Has<IMailMoveFeature>());
         Assert.Equal(inbox, account.Has<IConversationFeature>());
         Assert.Equal(inbox && provider == ConnectedAccountProviders.Graph, account.Has<IMessageLinkFeature>());
+    }
+
+    [Fact]
+    public async Task TheAccountsChangeTokenFiresOnlyForItsOwnConnection()
+    {
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail, cleanupEnabled: false);
+        var account = (await CreateResolver().GetAsync(Owner, "alias-1", default))!;
+
+        _changes.Publish(Owner, ChangeTopic.Account("alias-2"));
+        _changes.Publish(Guid.NewGuid(), ChangeTopic.Account("alias-1"));
+        _changes.Publish(Owner, ChangeTopic.Inbox("alias-1"));
+        Assert.False(account.ChangeToken.HasChanged);
+
+        // Reconnecting, disconnecting or changing the account's settings publishes its account topic.
+        _changes.Publish(Owner, ChangeTopic.Account("alias-1"));
+        Assert.True(account.ChangeToken.HasChanged);
+        Assert.False((await CreateResolver().GetAsync(Owner, "alias-1", default))!.ChangeToken.HasChanged);
+    }
+
+    [Fact]
+    public async Task AChangeWhileTheGrantIsReadFiresTheBoundAccountsToken()
+    {
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail, cleanupEnabled: false);
+        _accounts.When(accounts => accounts.GetGrantAsync(Owner, "alias-1", Arg.Any<CancellationToken>()))
+            .Do(_ => _changes.Publish(Owner, ChangeTopic.Account("alias-1")));
+
+        var account = (await CreateResolver().GetAsync(Owner, "alias-1", default))!;
+
+        Assert.True(account.ChangeToken.HasChanged);
     }
 
     [Fact]
@@ -348,7 +381,7 @@ public sealed class ConnectedAccountResolverTests
         http.CreateClient(Arg.Any<string>()).Returns(_ => mail is null ? new HttpClient() : new HttpClient(mail, disposeHandler: false));
         return new ConnectedAccountResolver(_accounts, settings,
             provider.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, provider, _time,
-            NullLogger<ConnectedAccountResolver>.Instance);
+            _changes, NullLogger<ConnectedAccountResolver>.Instance);
     }
 
     internal interface IUnsupportedFeature;

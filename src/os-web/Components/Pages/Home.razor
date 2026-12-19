@@ -52,7 +52,8 @@
                 EventCallback.Factory.Create<WorkItemProgress>(this, item => CancelAsync(owner, item)),
                 EventCallback.Factory.Create<WorkItemProgress>(this, item => RetryAsync(owner, item)),
                 EventCallback.Factory.Create(this, _jobs.RefreshAsync),
-                _readJobLog));
+                _readJobLog,
+                owner?.Id));
         }
     }
 

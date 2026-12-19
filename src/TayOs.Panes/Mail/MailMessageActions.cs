@@ -59,7 +59,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
         finally
         {
             _summarizing.Remove(key);
-            session.NotifyChanged();
+            await session.RenderAsync();
         }
     }
 
@@ -118,7 +118,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
         }
         finally
         {
-            session.NotifyChanged();
+            await session.RenderAsync();
         }
     }
 }

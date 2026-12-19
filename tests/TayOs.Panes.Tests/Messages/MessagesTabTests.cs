@@ -589,6 +589,30 @@ public sealed class MessagesTabTests
     private static WorkItemProgress Job(string id, JobKind kind, WorkItemStatus status) =>
         new(id, "Mail", id, status, 0, "", Now, [], [], kind, "work");
 
+    [Fact]
+    public async Task InboxChangesReloadConversationsAndJobChangesRetryAFailedDigest()
+    {
+        var source = new FakeSource(OneThread);
+        var digest = new FakeDigest(null) { Failure = new TimeoutException() };
+        var changes = new FakeOwnerChanges();
+        await using var context = CreateContext(source, digest);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        var (lists, digests) = (source.RequestedOwners.Count, digest.RequestedOwners.Count);
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox("work")));
+        Assert.Equal((lists + 1, digests), (source.RequestedOwners.Count, digest.RequestedOwners.Count));
+
+        digest.Failure = null;
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
+        Assert.Equal((lists + 1, digests + 1), (source.RequestedOwners.Count, digest.RequestedOwners.Count));
+
+        // Once the digest loaded, job changes alone don't re-read it.
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
+        Assert.Equal(digests + 1, digest.RequestedOwners.Count);
+    }
+
     private static BunitContext CreateContext(FakeSource source, FakeDigest? digest = null, FakeOrchestrator? orchestrator = null)
     {
         var context = new BunitContext();

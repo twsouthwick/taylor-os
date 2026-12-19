@@ -122,6 +122,58 @@ public sealed class CalendarTabTests
         Assert.False(RefreshButton(tab).HasAttribute("disabled"));
     }
 
+    [Fact]
+    public async Task ReloadsSavedCalendarsWhenTheOwnersCalendarsOrAccountsChange()
+    {
+        var owner = Guid.NewGuid();
+        var source = Substitute.For<ICalendarPaneSource>();
+        source.ReadAsync(owner, Arg.Any<CancellationToken>()).Returns(
+            [new CalendarAccount("outlook", "Work", null, [], null) { SupportsChanges = true }]);
+        var changes = new FakeOwnerChanges();
+        await using var ui = CreateContext(owner, source, Substitute.For<IAgentOrchestratorService>(), TimeProvider.System);
+        ui.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
+            new PaneViewContext([], null, default, default, OwnerId: owner)));
+
+        // Job progress, other topics and other owners don't re-read the calendars.
+        tab.Render(parameters => parameters.Add(c => c.Context, new PaneViewContext(
+            [new("sync", "Calendar", "Refresh", WorkItemStatus.Running, 0, "Running", DateTimeOffset.UnixEpoch, [], [])],
+            null, default, default, OwnerId: owner)));
+        await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Inbox("outlook")));
+        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Calendar("outlook")));
+        await source.Received(1).ReadAsync(owner, Arg.Any<CancellationToken>());
+
+        await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Calendar("outlook")));
+        await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Account("outlook")));
+        await source.Received(3).ReadAsync(owner, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AnOlderReadFinishingLastDoesNotReplaceANewerOne()
+    {
+        var owner = Guid.NewGuid();
+        var snapshot = new CalendarSnapshot(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(7), []);
+        var initial = new TaskCompletionSource<CalendarAccount[]>();
+        var source = Substitute.For<ICalendarPaneSource>();
+        source.ReadAsync(owner, Arg.Any<CancellationToken>()).Returns(initial.Task, Task.FromResult<CalendarAccount[]>(
+            [new("outlook", "Work", snapshot with { Calendars = [new("new", "Reconnected", [])] }, [], null) { SupportsChanges = true }]));
+        var changes = new FakeOwnerChanges();
+        await using var ui = CreateContext(owner, source, Substitute.For<IAgentOrchestratorService>(), TimeProvider.System);
+        ui.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
+            new PaneViewContext([], null, default, default, OwnerId: owner)));
+
+        await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Account("outlook")));
+        await tab.InvokeAsync(() => initial.SetResult(
+            [new("outlook", "Work", snapshot with { Calendars = [new("old", "Removed", [])] }, [], null) { SupportsChanges = true }]));
+
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Contains("Work / Reconnected", tab.Markup);
+            Assert.DoesNotContain("Work / Removed", tab.Markup);
+        });
+    }
+
     private static BunitContext CreateContext(Guid owner, ICalendarPaneSource source, IAgentOrchestratorService orchestrator, TimeProvider clock)
     {
         var ui = new BunitContext();

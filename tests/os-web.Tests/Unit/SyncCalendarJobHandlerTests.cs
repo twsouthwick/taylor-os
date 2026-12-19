@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -383,7 +384,7 @@ public sealed class SyncCalendarJobHandlerTests
                 var http = Substitute.For<IHttpClientFactory>();
                 http.CreateClient(Arg.Any<string>()).Returns(graphClient);
                 Binder = new ConnectedAccountResolver(Accounts, settings, built.GetRequiredService<ConnectedAccountScopes>(),
-                    new DelegatedTokenRefresher(), http, built, Time, NullLogger<ConnectedAccountResolver>.Instance);
+                    new DelegatedTokenRefresher(), http, built, Time, Substitute.For<IOwnerChanges>(), NullLogger<ConnectedAccountResolver>.Instance);
             }
             _handler = new(Store, Accounts, Binder, new CalendarAgendaCache(Cache), Time,
                 NullLogger<SyncCalendarJobHandler>.Instance, Changes);
@@ -396,7 +397,8 @@ public sealed class SyncCalendarJobHandlerTests
             {
                 features.Set(Calendar);
             }
-            return new TayOs.Services.ConnectedAccount(Job.OwnerId, Grant.ConnectionId, _kind, "Synthetic account", new ReadOnlyFeatureCollection(features));
+            return new TayOs.Services.ConnectedAccount(Job.OwnerId, Grant.ConnectionId, _kind, "Synthetic account", new ReadOnlyFeatureCollection(features),
+                new CancellationChangeToken(CancellationToken.None));
         }
 
         public Task<JobOutcome> RunAsync(JobExecution? execution = null) =>

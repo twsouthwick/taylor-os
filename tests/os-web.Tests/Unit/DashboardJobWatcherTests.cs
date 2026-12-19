@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
@@ -100,7 +101,8 @@ public sealed class DashboardJobWatcherTests
                 previousToken = call.Arg<CancellationToken>();
                 return late.Task;
             });
-        orchestrator.GetAllAsync(current, Arg.Any<CancellationToken>()).Returns(currentSnapshot);
+        var updatedSnapshot = Snapshot("updated");
+        orchestrator.GetAllAsync(current, Arg.Any<CancellationToken>()).Returns(currentSnapshot, updatedSnapshot);
         await using var watcher = new DashboardJobWatcher(orchestrator, changes, NullLogger.Instance);
         watcher.SetOwner(previous);
         var oldUpdates = 0;
@@ -131,8 +133,9 @@ public sealed class DashboardJobWatcherTests
         Assert.Same(currentSnapshot, watcher.WorkItems);
 
         changes.Publish(previous, ChangeTopic.Jobs);
-        changes.Publish(current, ChangeTopic.Inbox("personal"));
+        changes.Publish(current, ChangeTopic.Jobs);
         await signal.Task.WaitAsync(Watchdog);
+        Assert.Same(updatedSnapshot, watcher.WorkItems);
         await watcher.DisposeAsync().AsTask().WaitAsync(Watchdog);
         Assert.Equal(1, oldUpdates);
         await orchestrator.Received(2).GetAllAsync(previous, Arg.Any<CancellationToken>());
@@ -159,6 +162,47 @@ public sealed class DashboardJobWatcherTests
         Assert.True(token.IsCancellationRequested);
         await watcher.RefreshAsync();
         await orchestrator.Received(1).GetAllAsync(owner, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task OnlyJobChangesWakeTheWatchAndOnlyChangedJobsRender()
+    {
+        var owner = Guid.NewGuid();
+        var changes = CreateChanges();
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        var job = Snapshot("job")[0];
+        IReadOnlyList<WorkItemProgress>[] snapshots = [[job], [job with { }], [job with { Status = WorkItemStatus.Running }]];
+        var reads = 0;
+        var secondRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var read = Interlocked.Increment(ref reads);
+            if (read == 2)
+            {
+                secondRead.SetResult();
+            }
+            return Task.FromResult(snapshots[Math.Min(read, snapshots.Length) - 1]);
+        });
+        await using var watcher = new DashboardJobWatcher(orchestrator, changes, NullLogger.Instance);
+        watcher.SetOwner(owner);
+        var renders = Channel.CreateUnbounded<IReadOnlyList<WorkItemProgress>>();
+        watcher.StartWatching(() => renders.Writer.WriteAsync(watcher.WorkItems).AsTask(), UnexpectedError);
+        await renders.Reader.ReadAsync().AsTask().WaitAsync(Watchdog);
+
+        // Panes watch their own topics; the dashboard doesn't re-read jobs for them.
+        changes.Publish(owner, ChangeTopic.Inbox());
+        changes.Publish(owner, ChangeTopic.Account("personal"));
+        changes.Publish(Guid.NewGuid(), ChangeTopic.Jobs);
+        Assert.Equal(1, reads);
+
+        // An unchanged snapshot is read but not rendered; a changed one is.
+        changes.Publish(owner, ChangeTopic.Jobs);
+        await secondRead.Task.WaitAsync(Watchdog);
+        changes.Publish(owner, ChangeTopic.Jobs);
+        var rendered = await renders.Reader.ReadAsync().AsTask().WaitAsync(Watchdog);
+        Assert.Equal(WorkItemStatus.Running, Assert.Single(rendered).Status);
+        Assert.Equal(3, reads);
+        Assert.False(renders.Reader.TryRead(out _));
     }
 
     private static OwnerChanges CreateChanges() => new(new FakeTimeProvider(), NullLogger<OwnerChanges>.Instance);

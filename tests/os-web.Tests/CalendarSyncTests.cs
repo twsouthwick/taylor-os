@@ -39,6 +39,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IOwnerChangePublisher>(changes);
+        services.AddSingleton<IOwnerChanges>(changes);
         services.AddSingleton(contexts);
         services.AddSingleton<IConnectedAccountStore>(connections);
         services.AddSingleton<IDataProtectionProvider>(protection);

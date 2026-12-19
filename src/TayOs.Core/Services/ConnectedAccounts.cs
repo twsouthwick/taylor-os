@@ -1,6 +1,7 @@
 using System.Collections;
 // From the Microsoft.Extensions.Features package, not the ASP.NET Core framework.
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Primitives;
 
 namespace TayOs.Services;
 
@@ -36,6 +37,13 @@ public interface IConnectedAccount
 
     /// <summary>The account's features. Read-only once the account is bound.</summary>
     IFeatureCollection Features { get; }
+
+    /// <summary>
+    /// A one-shot token that fires when the account is reconnected or disconnected or its settings change, such as cleanup
+    /// being turned on. It can also fire on the owner change poll. Anything that keeps this bound account drops it when
+    /// the token fires and resolves the account again.
+    /// </summary>
+    IChangeToken ChangeToken { get; }
 }
 
 /// <summary>Builds an owner's connected account from its stored grant. Each call binds a new account for that owner.</summary>

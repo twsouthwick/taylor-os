@@ -377,6 +377,31 @@ public sealed class TodayTabTests
         Assert.Contains("Time zone: UTC", tab.Markup);
     }
 
+    [Fact]
+    public async Task ReloadsEachSourceOnlyWhenItsSavedDataChanges()
+    {
+        var calendars = new FakeCalendars(Account(("work", "Work", [])));
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
+        var changes = new FakeOwnerChanges();
+        await using var context = CreateContext(calendars, inbox);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        var paneContext = new PaneViewContext([], null, default, default, OwnerId: OwnerId);
+        var tab = Render(context, paneContext);
+
+        // Rendering the same context again, other topics and other owners don't reload.
+        tab.Render(parameters => parameters.Add(p => p.Context, paneContext));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
+        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Inbox()));
+        Assert.Equal((1, 1), (calendars.Reads.Count, inbox.Reads.Count));
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Calendar("outlook-1")));
+        Assert.Equal((2, 1), (calendars.Reads.Count, inbox.Reads.Count));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox("gmail-1")));
+        Assert.Equal((2, 2), (calendars.Reads.Count, inbox.Reads.Count));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("gmail-1")));
+        Assert.Equal((3, 3), (calendars.Reads.Count, inbox.Reads.Count));
+    }
+
     private static BunitContext CreateContext(FakeCalendars? calendars = null, FakeInbox? inbox = null,
         FakeOrchestrator? orchestrator = null, string zone = "UTC")
     {
