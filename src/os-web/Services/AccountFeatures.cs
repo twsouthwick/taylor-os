@@ -21,27 +21,70 @@ internal interface ICalendarReadFeature
 /// </summary>
 internal interface IMailMoveFeature
 {
-    Task<CleanupWriteResult> MoveAsync(string messageId, string destinationId, CancellationToken ct);
+    /// <summary>
+    /// Sends the move. <paramref name="authorize"/> runs after the access token is obtained or renewed and just before each
+    /// send, with <c>true</c> for the retry, so the caller can recheck the grant, lease and message; a token renewal can
+    /// outlast a reconnect or a change to cleanup. A rejected token is refreshed and the move sent once more; other results,
+    /// including <see cref="CleanupWriteResult.Unknown"/>, are never retried.
+    /// </summary>
+    /// <returns>The provider's result, or null when <paramref name="authorize"/> declined and nothing was sent.</returns>
+    Task<CleanupWriteResult?> MoveAsync(string messageId, string destinationId, Func<bool, CancellationToken, Task<bool>> authorize,
+        CancellationToken ct);
 }
 
 internal sealed class InboxChangesFeature(AccountBinding binding,
     Func<HttpClient, InboxReadRequest, CancellationToken, Task<InboxChanges>> read) : IInboxChangesFeature
 {
-    public async Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>
-        await read(binding.MailClient, new InboxReadRequest(binding.Mailbox, binding.Grant.Provider,
-            await binding.Tokens.GetAsync(ct), cursor, entireInbox), ct);
+    public Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>
+        binding.ReadWithRetryAsync(token => read(binding.MailClient,
+            new InboxReadRequest(binding.Mailbox, binding.Grant.Provider, token, cursor, entireInbox), ct), ct);
 }
 
 internal sealed class CalendarReadFeature(AccountBinding binding, ICalendarReader reader) : ICalendarReadFeature
 {
-    public async Task<OutlookCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>
-        await reader.ReadCalendarsAsync(binding.Mailbox,
-            binding.Grant.Tokens with { AccessToken = await binding.Tokens.GetAsync(ct) }, from, until, ct);
+    public Task<OutlookCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>
+        binding.ReadWithRetryAsync(token => reader.ReadCalendarsAsync(binding.Mailbox,
+            binding.Grant.Tokens with { AccessToken = token }, from, until, ct), ct);
 }
 
 internal sealed class MailMoveFeature(AccountBinding binding, IMailboxCleanupWriter writer) : IMailMoveFeature
 {
-    public async Task<CleanupWriteResult> MoveAsync(string messageId, string destinationId, CancellationToken ct) =>
-        await writer.MoveAsync(binding.MailClient, binding.Grant.Provider, await binding.Tokens.GetAsync(ct),
-            messageId, destinationId, ct);
+    public async Task<CleanupWriteResult?> MoveAsync(string messageId, string destinationId,
+        Func<bool, CancellationToken, Task<bool>> authorize, CancellationToken ct)
+    {
+        var token = await binding.Tokens.GetAsync(ct);
+        if (!await authorize(false, ct))
+        {
+            return null;
+        }
+        var result = await writer.MoveAsync(binding.MailClient, binding.Grant.Provider, token, messageId, destinationId, ct);
+        if (result == CleanupWriteResult.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        {
+            // A rejected token made no change, so one retry with a refreshed token is safe once the caller rechecks.
+            token = await binding.Tokens.RefreshAsync(ct);
+            if (!await authorize(true, ct))
+            {
+                return null;
+            }
+            result = await writer.MoveAsync(binding.MailClient, binding.Grant.Provider, token, messageId, destinationId, ct);
+        }
+        return result;
+    }
+}
+
+internal static class AccountBindingReads
+{
+    /// <summary>Runs a provider read, refreshing a rejected token once and retrying, as Inbox sync does.</summary>
+    public static async Task<T> ReadWithRetryAsync<T>(this AccountBinding binding, Func<string, Task<T>> read, CancellationToken ct)
+    {
+        var token = await binding.Tokens.GetAsync(ct);
+        try
+        {
+            return await read(token);
+        }
+        catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        {
+            return await read(await binding.Tokens.RefreshAsync(ct));
+        }
+    }
 }
