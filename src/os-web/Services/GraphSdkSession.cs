@@ -69,6 +69,19 @@ internal sealed class GraphSdkSession
     public static bool IsGraphEndpoint(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps
         && uri.IdnHost == Host && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
+    // Outlook can return literal Base64 padding where Kiota escapes it as %3D. Normalize only the
+    // calendar ID segment for comparison, never the URL sent to Graph.
+    public static string CalendarPagingPath(string path)
+    {
+        const string prefix = "/v1.0/me/calendars/";
+        var suffix = path.StartsWith(prefix, StringComparison.Ordinal) ? path.IndexOf('/', prefix.Length) : -1;
+        if (suffix <= prefix.Length)
+        {
+            return path;
+        }
+        return prefix + path[prefix.Length..suffix].Replace("%3D", "=", StringComparison.OrdinalIgnoreCase) + path[suffix..];
+    }
+
     /// <summary>
     /// Sends one SDK request. Unsuccessful statuses map to <see cref="AccountProviderException"/> (reconnect or throttling)
     /// or <see cref="HttpRequestException"/> with only the status code; unreadable bodies throw
