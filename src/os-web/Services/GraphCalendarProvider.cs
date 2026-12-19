@@ -1,7 +1,8 @@
 using System.Globalization;
-using System.Net;
-using System.Net.Http.Headers;
+using System.Reflection;
+using System.Runtime.Serialization;
 using System.Text.Json;
+using Microsoft.Graph.Models;
 
 namespace TayOs.Services;
 
@@ -27,10 +28,10 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
     IDelegatedTokenRefresher tokenRefresher, TimeProvider clock)
     : IOutlookCalendarProvider
 {
-    private const string GraphRoot = "https://graph.microsoft.com/v1.0/";
     private const string CalendarList = "calendar list";
     private const string Events = "events";
     private const string ItemPath = "$.value[*]";
+    private const string NextLinkPath = "$['@odata.nextLink']";
 
     public Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct)
     {
@@ -50,96 +51,104 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
         {
             throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
-        var range = $"startDateTime={Uri.EscapeDataString(from.ToString("O", CultureInfo.InvariantCulture))}"
-            + $"&endDateTime={Uri.EscapeDataString(until.ToString("O", CultureInfo.InvariantCulture))}";
-        var calendars = new List<OutlookCalendar>();
-        await foreach (var calendar in ReadPagesAsync(GraphRoot + "me/calendars?$select=id,name", CalendarList, grant, ct))
+        var graph = new GraphSdkSession(client, grant.AccessToken);
+        var calendarList = graph.Client.Me.Calendars;
+        var calendars = await ReadPagesAsync(graph, CalendarList,
+            calendarList.ToGetRequestInformation(config => config.QueryParameters.Select = ["id", "name"]).URI,
+            next => next is null
+                ? calendarList.GetAsync(config =>
+                {
+                    config.QueryParameters.Select = ["id", "name"];
+                    PreferUtc(config.Headers);
+                }, ct)
+                : calendarList.WithUrl(next).GetAsync(config => PreferUtc(config.Headers), ct),
+            page => page.Value);
+
+        var startDateTime = from.ToString("O", CultureInfo.InvariantCulture);
+        var endDateTime = until.ToString("O", CultureInfo.InvariantCulture);
+        var result = new List<OutlookCalendar>();
+        foreach (var calendar in calendars)
         {
-            var id = RequiredString(calendar, "id", CalendarList, ItemPath);
-            var name = RequiredString(calendar, "name", CalendarList, ItemPath);
-            var events = new List<CalendarEvent>();
-            var endpoint = GraphRoot + $"me/calendars/{Uri.EscapeDataString(id)}/calendarView?{range}"
-                + "&$select=id,iCalUId,subject,start,end,originalStartTimeZone,isAllDay,isCancelled,showAs,responseStatus";
-            await foreach (var item in ReadPagesAsync(endpoint, Events, grant, ct))
+            var id = RequiredString(calendar.Id, "id", CalendarList);
+            var name = RequiredString(calendar.Name, "name", CalendarList);
+            var view = graph.Client.Me.Calendars[id].CalendarView;
+            void Bounded(Microsoft.Kiota.Abstractions.RequestConfiguration<
+                Microsoft.Graph.Me.Calendars.Item.CalendarView.CalendarViewRequestBuilder.CalendarViewRequestBuilderGetQueryParameters> config)
             {
-                events.Add(ParseEvent(item));
+                config.QueryParameters.StartDateTime = startDateTime;
+                config.QueryParameters.EndDateTime = endDateTime;
+                config.QueryParameters.Select = EventFields;
+                PreferUtc(config.Headers);
             }
-            calendars.Add(new(id, name, events.ToArray()));
+            var events = await ReadPagesAsync(graph, Events, view.ToGetRequestInformation(Bounded).URI,
+                next => next is null ? view.GetAsync(Bounded, ct)
+                    : view.WithUrl(next).GetAsync(config => PreferUtc(config.Headers), ct),
+                page => page.Value);
+            result.Add(new(id, name, events.Select(ParseEvent).ToArray()));
         }
-        return calendars.ToArray();
+        return result.ToArray();
     }
 
-    private async IAsyncEnumerable<JsonElement> ReadPagesAsync(string first, string stage, DelegatedTokens grant,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    private static readonly string[] EventFields =
+        ["id", "iCalUId", "subject", "start", "end", "originalStartTimeZone", "isAllDay", "isCancelled", "showAs", "responseStatus"];
+
+    private static void PreferUtc(Microsoft.Kiota.Abstractions.RequestHeaders headers) =>
+        headers.Add("Prefer", "outlook.timezone=\"UTC\"");
+
+    // Follows @odata.nextLink only to the first request's Graph endpoint, once per link. Any unreadable page fails the
+    // whole read so a partial list is never returned.
+    private static async Task<List<TItem>> ReadPagesAsync<TPage, TItem>(GraphSdkSession graph, string stage, Uri first,
+        Func<string?, Task<TPage?>> getPage, Func<TPage, List<TItem>?> items)
+        where TPage : BaseCollectionPaginationCountResponse
     {
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        var expectedPath = new Uri(first).AbsolutePath;
-        for (string? next = first; next is not null;)
+        var results = new List<TItem>();
+        var visited = new HashSet<string>(StringComparer.Ordinal) { first.AbsoluteUri };
+        string? next = null;
+        do
         {
-            if (!Uri.TryCreate(next, UriKind.Absolute, out var uri) || uri.Scheme != "https"
-                || uri.IdnHost != "graph.microsoft.com" || !uri.IsDefaultPort || uri.UserInfo.Length != 0
-                || uri.AbsolutePath != expectedPath || !visited.Add(uri.AbsoluteUri))
+            TPage page;
+            JsonElement root;
+            try
             {
-                throw new OutlookCalendarPayloadException(stage, "$['@odata.nextLink']");
+                (page, root) = await graph.SendAsync(_ => getPage(next));
             }
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", grant.AccessToken);
-            request.Headers.Add("Prefer", "outlook.timezone=\"UTC\"");
-            using var document = await SendAsync(request, stage, ct);
-            var root = document.RootElement;
-            foreach (var item in RequiredProperty(root, "value", JsonValueKind.Array, stage, "$").EnumerateArray())
+            catch (GraphPayloadException ex)
             {
-                yield return item;
+                throw new OutlookCalendarPayloadException(stage, ex.JsonPath);
             }
-            next = root.TryGetProperty("@odata.nextLink", out var link) ? link.ValueKind switch
+            if (!root.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array)
             {
-                JsonValueKind.String => link.GetString(),
-                JsonValueKind.Null => null,
-                _ => throw new OutlookCalendarPayloadException(stage, "$['@odata.nextLink']")
-            } : null;
-        }
+                throw new OutlookCalendarPayloadException(stage, "$.value");
+            }
+            if (root.TryGetProperty("@odata.nextLink", out var link) && link.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+            {
+                throw new OutlookCalendarPayloadException(stage, NextLinkPath);
+            }
+            results.AddRange(items(page) ?? []);
+            next = page.OdataNextLink;
+            if (next is not null && (!Uri.TryCreate(next, UriKind.Absolute, out var uri) || !GraphSdkSession.IsGraphEndpoint(uri)
+                || uri.AbsolutePath != first.AbsolutePath || !visited.Add(uri.AbsoluteUri)))
+            {
+                throw new OutlookCalendarPayloadException(stage, NextLinkPath);
+            }
+        } while (next is not null);
+        return results;
     }
 
-    private async Task<JsonDocument> SendAsync(HttpRequestMessage request, string stage, CancellationToken ct)
+    internal static CalendarEvent ParseEvent(Event item)
     {
-        using var response = await client.SendAsync(request, ct);
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-        {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
-        }
-        if (response.StatusCode == HttpStatusCode.TooManyRequests)
-        {
-            throw new EmailProviderException(EmailProviderFailure.Throttled);
-        }
-        response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        try
-        {
-            return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-        }
-        catch (JsonException)
-        {
-            throw new OutlookCalendarPayloadException(stage, "$");
-        }
-    }
-
-    internal static CalendarEvent ParseEvent(JsonElement item)
-    {
-        var start = GetInstant(item, "start");
-        var end = GetInstant(item, "end");
-        var allDay = RequiredBoolean(item, "isAllDay");
-        var zone = allDay && OAuthEmailProvider.ReadString(item, "originalStartTimeZone") is { } zoneId
-            ? CalendarAgenda.FindZone(zoneId) : null;
+        var start = GetInstant(item.Start, "start");
+        var end = GetInstant(item.End, "end");
+        var allDay = item.IsAllDay ?? throw new OutlookCalendarPayloadException(Events, $"{ItemPath}.isAllDay");
+        var zone = allDay && item.OriginalStartTimeZone is { } zoneId ? CalendarAgenda.FindZone(zoneId) : null;
         var hasAllDayDates = allDay && (zone is not null
             || start.TimeOfDay == TimeSpan.Zero && end.TimeOfDay == TimeSpan.Zero);
-        var response = item.TryGetProperty("responseStatus", out var status) ? OAuthEmailProvider.ReadString(status, "response") : null;
         // For a shifted all-day event with no usable original zone, keep the instants instead of inventing dates.
-        return new(RequiredString(item, "id", Events, ItemPath), OAuthEmailProvider.ReadString(item, "iCalUId"),
-            OAuthEmailProvider.ReadString(item, "subject") ?? "(No title)", start, end,
+        return new(RequiredString(item.Id, "id", Events), item.ICalUId, item.Subject ?? "(No title)", start, end,
             hasAllDayDates ? EventDate(start, zone) : null,
             hasAllDayDates ? EventDate(end, zone) : null,
-            OAuthEmailProvider.ReadString(item, "showAs") ?? "unknown", response ?? "none",
-            RequiredBoolean(item, "isCancelled"))
+            WireValue(item.ShowAs) ?? "unknown", WireValue(item.ResponseStatus?.Response) ?? "none",
+            item.IsCancelled ?? throw new OutlookCalendarPayloadException(Events, $"{ItemPath}.isCancelled"))
         {
             HasUnknownAllDayDates = allDay && !hasAllDayDates
         };
@@ -150,29 +159,28 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
         DateOnly.FromDateTime(instant.TimeOfDay == TimeSpan.Zero || zone is null
             ? instant.UtcDateTime : TimeZoneInfo.ConvertTime(instant, zone).DateTime);
 
-    private static DateTimeOffset GetInstant(JsonElement item, string field)
+    private static DateTimeOffset GetInstant(DateTimeTimeZone? value, string field)
     {
-        var value = RequiredProperty(item, field, JsonValueKind.Object, Events, ItemPath);
         var path = $"{ItemPath}.{field}";
-        if (!string.Equals(RequiredString(value, "timeZone", Events, path), "UTC", StringComparison.OrdinalIgnoreCase))
+        if (value is null)
+        {
+            throw new OutlookCalendarPayloadException(Events, path);
+        }
+        if (!string.Equals(RequiredString(value.TimeZone, "timeZone", Events, path), "UTC", StringComparison.OrdinalIgnoreCase))
         {
             throw new OutlookCalendarPayloadException(Events, $"{path}.timeZone");
         }
-        return DateTimeOffset.TryParse(RequiredString(value, "dateTime", Events, path), CultureInfo.InvariantCulture,
+        return DateTimeOffset.TryParse(RequiredString(value.DateTime, "dateTime", Events, path), CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant)
             ? instant : throw new OutlookCalendarPayloadException(Events, $"{path}.dateTime");
     }
 
-    private static string RequiredString(JsonElement item, string field, string stage, string path) =>
-        OAuthEmailProvider.ReadString(item, field) is { Length: > 0 } text
-            ? text : throw new OutlookCalendarPayloadException(stage, $"{path}.{field}");
+    // The cached agenda keeps Graph's wire values ("busy", "tentativelyAccepted"), not SDK enum names.
+    private static string? WireValue<T>(T? value) where T : struct, Enum =>
+        value is { } known
+            ? typeof(T).GetField(known.ToString())?.GetCustomAttribute<EnumMemberAttribute>()?.Value ?? known.ToString()
+            : null;
 
-    private static JsonElement RequiredProperty(JsonElement item, string field, JsonValueKind kind, string stage, string path) =>
-        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(field, out var value) && value.ValueKind == kind
-            ? value : throw new OutlookCalendarPayloadException(stage, $"{path}.{field}");
-
-    private static bool RequiredBoolean(JsonElement item, string field) =>
-        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(field, out var value)
-            && value.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? value.GetBoolean() : throw new OutlookCalendarPayloadException(Events, $"{ItemPath}.{field}");
+    private static string RequiredString(string? value, string field, string stage, string path = ItemPath) =>
+        value is { Length: > 0 } ? value : throw new OutlookCalendarPayloadException(stage, $"{path}.{field}");
 }
