@@ -72,6 +72,7 @@ public sealed class TayOsDbContext : DbContext
     internal DbSet<NewsEntry> NewsEntries => Set<NewsEntry>();
     internal DbSet<NewsCredential> NewsCredentials => Set<NewsCredential>();
     internal DbSet<NewsPublisherSession> NewsPublisherSessions => Set<NewsPublisherSession>();
+    internal DbSet<NewsPreferenceRecord> NewsPreferences => Set<NewsPreferenceRecord>();
 
     public void SetOwner(Guid ownerId)
     {
@@ -124,6 +125,7 @@ public sealed class TayOsDbContext : DbContext
         modelBuilder.ApplyConfiguration(new NewsEntryConfiguration(this));
         modelBuilder.ApplyConfiguration(new NewsCredentialConfiguration(this));
         modelBuilder.ApplyConfiguration(new NewsPublisherSessionConfiguration(this));
+        modelBuilder.ApplyConfiguration(new NewsPreferenceConfiguration(this));
 
         modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration());
     }

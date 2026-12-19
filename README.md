@@ -130,7 +130,12 @@ reports source errors separately, without clearing saved entries when a source f
 digest**, select **Refresh digest** to ask Copilot to group up to 24 recent saved articles from the
 previous 24 hours. **What matters** ranks developments by distinct publisher and then latest
 coverage. Each statement links to its sources; conflicting reports and excerpt-only sources are
-labeled. A failed digest does not replace the last saved one.
+labeled. A failed digest does not replace the last saved one. Under **Your preferences**, boost or
+mute a topic (a word or phrase) or a source (a publisher host such as `example.com`), or use the
+**Boost**/**Mute** buttons on a development. Boosted items rank first and each reason names the
+preference that moved it. Muted sources still refresh and stay in **All stories**, but their coverage
+is left out of What matters; a development mentioning a muted topic is hidden. Remove a preference
+to undo it, or **Reset all preferences**.
 
 Choose **Add private feed** for a feed that needs HTTPS Basic or Bearer credentials. For subscriber
 articles, choose **Add article credentials** on the subscription and enter the publisher's exact

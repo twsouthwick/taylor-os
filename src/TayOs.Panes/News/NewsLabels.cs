@@ -8,6 +8,10 @@ namespace TayOs.Components.Panes.News;
 /// <summary>User-facing text for News states, shared by the pane's components.</summary>
 public static class NewsLabels
 {
+    public static string Preference(NewsPreference preference) =>
+        $"{(preference.Weight == NewsPreferenceWeight.Boost ? "Boosted" : "Muted")} "
+        + (preference.Kind == NewsPreferenceKind.Topic ? $"topic “{preference.Value}”" : $"source {preference.Value}");
+
     public static string FeedStatus(NewsSubscriptionView feed) =>
         feed.FeedSignInRequired ? "Sign-in required" : feed.IsPaused ? "Paused" : "Active";
 

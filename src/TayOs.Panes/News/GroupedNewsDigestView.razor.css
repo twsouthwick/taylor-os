@@ -11,3 +11,10 @@
 .excerpt-label {
     font-size: .875em;
 }
+
+.source-preferences {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    font-size: .875em;
+}

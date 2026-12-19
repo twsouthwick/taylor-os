@@ -2,12 +2,14 @@
 @using TayOs.Models
 @implements IDisposable
 @inject INewsGroupedDigestReader Reader
+@inject INewsPreferenceSettings PreferenceSettings
 @inject IPaneFailures Failures
 @inject ILogger<GroupedNewsDigestView> Logger
 
 <section aria-label="Grouped News digest">
     <h2>What matters</h2>
-    <p>Related coverage from the previous 24 hours, ranked by publisher count, then by recency.</p>
+    <p>Related coverage from the previous 24 hours, ranked by your boosted topics and sources, then by publisher count,
+        then by recency.</p>
     <button type="button" class="button-primary" disabled="@(Busy || LatestJob is { IsTerminal: false })"
             @onclick="OnRefresh">Refresh digest</button>
     @if (LatestJob is { } job)
@@ -21,33 +23,46 @@
     else if (_failed)
     {
         <PaneState State="digest-unavailable" ActionText="Retry loading digest" OnAction="LoadAsync">
-            Couldn't load the saved News digest.
+            Couldn't load the saved News digest or your News preferences.
         </PaneState>
+    }
+    @if (_preferenceError is not null)
+    {
+        <p role="alert">@_preferenceError</p>
     }
     else if (_digest is null)
     {
         <PaneState State="no-digest">Refresh the digest to group recent stories from your saved feeds.</PaneState>
     }
-    @if (_digest is { } digest)
+    @if (_digest is { } digest && _ranking is { } ranking)
     {
         <p>Window ending @FormatUtc(digest.WindowEndUtc).</p>
         @if (digest.InputLimitReached)
         {
             <p>Only the most recent articles were considered for this digest.</p>
         }
+        @if (ranking.Hidden > 0)
+        {
+            <p class="hidden-count">@ranking.Hidden @(ranking.Hidden == 1 ? "development is" : "developments are") hidden by
+                your muted topics or sources.</p>
+        }
         @if (digest.Developments.Count == 0)
         {
             <PaneState State="empty-digest">No eligible stories in this window.</PaneState>
         }
-        else
+        else if (ranking.Developments.Count > 0)
         {
             <ol class="developments">
-                @foreach (var development in digest.Developments)
+                @foreach (var ranked in ranking.Developments)
                 {
+                    var development = ranked.Development;
                     var sources = development.Sources.ToDictionary(source => source.Id, StringComparer.Ordinal);
                     <li>
-                        <p class="rank-reason">@development.SourceCount @(development.SourceCount == 1 ? "publisher" : "publishers")
-                            · Latest coverage @FormatUtc(development.LatestCoverageUtc)</p>
+                        <p class="rank-reason">@RankReason(ranked)</p>
+                        @foreach (var muted in ranked.MutedSources)
+                        {
+                            <p class="rank-reason">@NewsLabels.Preference(muted): its coverage is left out.</p>
+                        }
                         @if (development.ConflictingReports)
                         {
                             <p><strong>Conflicting reports</strong></p>
@@ -67,10 +82,30 @@
                                 }
                             </p>
                         }
+                        <p class="source-preferences">
+                            @foreach (var publisher in development.Sources.Select(source => source.Publisher).Distinct(StringComparer.Ordinal))
+                            {
+                                @if (!HasPreference(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Boost))
+                                {
+                                    <button type="button" disabled="@_saving"
+                                            @onclick="() => ChangeAsync(new(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Boost))">
+                                        Boost @publisher
+                                    </button>
+                                }
+                                <button type="button" disabled="@_saving"
+                                        @onclick="() => ChangeAsync(new(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Mute))">
+                                    Mute @publisher
+                                </button>
+                            }
+                        </p>
                     </li>
                 }
             </ol>
         }
+    }
+    @if (_preferences is { } preferences)
+    {
+        <NewsPreferencePanel @key="_formKey" Preferences="preferences" Busy="_saving" OnChange="ChangeAsync" OnReset="ResetAsync" />
     }
 </section>
 
@@ -82,6 +117,11 @@
 
     private readonly CancellationTokenSource _lifetime = new();
     private NewsGroupedDigest? _digest;
+    private IReadOnlyList<NewsPreference>? _preferences;
+    private NewsRanking? _ranking;
+    private string? _preferenceError;
+    private bool _saving;
+    private int _formKey;
     private (Guid Owner, string? Completion)? _loaded;
     private bool _loading;
     private bool _failed;
@@ -98,6 +138,8 @@
         if (_loaded?.Owner != key.Owner)
         {
             _digest = null;
+            _preferences = null;
+            _ranking = null;
         }
         _loaded = key;
         _loading = true;
@@ -106,9 +148,12 @@
         try
         {
             var digest = await Reader.ReadLatestAsync(key.Owner, ct);
+            var preferences = await PreferenceSettings.ListAsync(key.Owner, ct);
             if (_loaded == key && !ct.IsCancellationRequested)
             {
                 _digest = digest;
+                _preferences = preferences;
+                Rerank();
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -130,6 +175,80 @@
             }
         }
     }
+
+    private async Task ChangeAsync(NewsPreferenceChange change)
+    {
+        if (NewsPreferences.Normalize(change.Kind, change.Value) is null)
+        {
+            _preferenceError = change.Kind == NewsPreferenceKind.Topic
+                ? $"Enter a topic of up to {NewsPreferences.MaxTopicLength} characters with at least one letter or digit."
+                : "Enter a publisher host such as example.com.";
+            return;
+        }
+
+        var added = change.Weight is not null;
+        await SaveAsync(async (owner, ct) =>
+        {
+            if (!await PreferenceSettings.SetAsync(owner, change.Kind, change.Value, change.Weight, ct))
+            {
+                _preferenceError = $"You can save up to {NewsPreferences.MaxPreferences} News preferences. Remove one first.";
+                return false;
+            }
+            return added;
+        });
+    }
+
+    private Task ResetAsync() => SaveAsync(async (owner, ct) =>
+    {
+        await PreferenceSettings.ResetAsync(owner, ct);
+        return false;
+    });
+
+    /// <summary>Saves a change, then reloads the preferences so What matters reflects what was stored.</summary>
+    private async Task SaveAsync(Func<Guid, CancellationToken, Task<bool>> save)
+    {
+        var owner = Owner;
+        var ct = _lifetime.Token;
+        _saving = true;
+        _preferenceError = null;
+        try
+        {
+            if (await save(owner, ct))
+            {
+                _formKey++;
+            }
+            var preferences = await PreferenceSettings.ListAsync(owner, ct);
+            if (_loaded?.Owner == owner && !ct.IsCancellationRequested)
+            {
+                _preferences = preferences;
+                Rerank();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning(ex, "Unable to save News preferences.");
+            _preferenceError = "Couldn't save your News preferences. Try again.";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void Rerank() => _ranking = _digest is { } digest && _preferences is { } preferences
+        ? NewsPreferences.Rank(digest, preferences.ToArray())
+        : null;
+
+    private bool HasPreference(NewsPreferenceKind kind, string value, NewsPreferenceWeight weight) =>
+        _preferences?.Any(preference => preference.Kind == kind && preference.Weight == weight
+            && (kind == NewsPreferenceKind.Source ? NewsPreferences.SourceMatches(preference.Value, value) : preference.Value == value)) == true;
+
+    private static string RankReason(RankedNewsDevelopment ranked) => string.Join(" · ", ranked.Boosts.Select(NewsLabels.Preference)
+        .Append($"{ranked.Development.SourceCount} {(ranked.Development.SourceCount == 1 ? "publisher" : "publishers")}")
+        .Append($"Latest coverage {FormatUtc(ranked.Development.LatestCoverageUtc)}"));
 
     private static string FormatUtc(DateTimeOffset time) => $"{time.UtcDateTime:MMM d, HH:mm} UTC";
 

@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218203942_AddNewsOpmlLists";
+    public override string LastMigrationId => "20261219040531_AddNewsPreferences";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1043,6 +1043,30 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("news_opml_lists");
             });
 
+        modelBuilder.Entity("TayOs.Data.NewsPreferenceRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("Kind")
+                    .HasColumnType("integer");
+
+                b.Property<string>("Value")
+                    .HasMaxLength(253)
+                    .HasColumnType("character varying(253)")
+                    .UseCollation("C");
+
+                b.Property<DateTimeOffset>("UpdatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("Weight")
+                    .HasColumnType("integer");
+
+                b.HasKey("OwnerId", "Kind", "Value");
+
+                b.ToTable("news_preferences");
+            });
+
         modelBuilder.Entity("TayOs.Data.NewsPublisherSession", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -1461,6 +1485,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Data.NewsOpmlList", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.NewsPreferenceRecord", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
