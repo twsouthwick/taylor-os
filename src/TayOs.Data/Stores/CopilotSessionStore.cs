@@ -41,6 +41,7 @@ internal interface ICopilotSessionStore
     Task<bool> AppendAsync(Guid ownerId, Guid sessionId, long sequence, CopilotSessionEventType type, JsonObject payload,
         CancellationToken ct);
 
+    /// <summary>The owner's running sessions, then the most recently started, up to <paramref name="limit"/>.</summary>
     Task<IReadOnlyList<CopilotSessionView>> ListAsync(Guid ownerId, int limit, CancellationToken ct);
 
     Task<CopilotSessionView?> GetAsync(Guid ownerId, Guid sessionId, CancellationToken ct);
@@ -106,7 +107,9 @@ internal sealed class CopilotSessionStore(OwnerScopedDbContextFactory contexts, 
     public async Task<IReadOnlyList<CopilotSessionView>> ListAsync(Guid ownerId, int limit, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        return await Views(db.CopilotSessions.AsNoTracking().OrderByDescending(s => s.StartedAtUtc).ThenBy(s => s.Id))
+        // Running sessions come first so the limit never hides one behind newer finished sessions.
+        return await Views(db.CopilotSessions.AsNoTracking().OrderByDescending(s => s.Status == CopilotSessionStatus.Running)
+                .ThenByDescending(s => s.StartedAtUtc).ThenBy(s => s.Id))
             .Take(Math.Clamp(limit, 0, MaxPage)).ToListAsync(ct);
     }
 

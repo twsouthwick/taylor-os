@@ -70,6 +70,17 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var view = await store.GetAsync(alice, session, default);
         Assert.Equal((CopilotSessionStatus.Running, "synthetic-model", aliceJob), (view!.Status, view.Model, view.JobId));
         Assert.Equal(CopilotSessionStatus.Running, (await store.GetAsync(bob, bobSession, default))!.Status);
+
+        // A running session is listed before newer finished ones, even when the limit would otherwise drop it.
+        var finished = await store.StartAsync(alice, await AddJobAsync(contexts, alice, WorkItemStatus.Completed, attempts: 1),
+            1, "synthetic-agent", null, default);
+        await using (var db = contexts.CreateDbContext(alice))
+        {
+            await db.CopilotSessions.Where(s => s.Id == finished).ExecuteUpdateAsync(setters => setters
+                .SetProperty(s => s.Status, CopilotSessionStatus.Completed).SetProperty(s => s.EndedAtUtc, Now.AddSeconds(2)));
+        }
+        Assert.Equal([session], (await store.ListAsync(alice, 1, default)).Select(s => s.Id));
+        Assert.Equal([session, finished], (await store.ListAsync(alice, 10, default)).Select(s => s.Id));
     }
 
     [PostgresFact]

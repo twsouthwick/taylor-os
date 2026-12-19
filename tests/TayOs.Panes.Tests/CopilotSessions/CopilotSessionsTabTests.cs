@@ -209,7 +209,63 @@ public sealed class CopilotSessionsTabTests
 
         Assert.Equal(2, source.Lists);
         Assert.Single(tab.FindAll(".copilot-session-row"));
+
+        // A running job may start its session after its last update, so an unchanged running job still refreshes.
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext(
+            [new WorkItemProgress("job-new", "test", "Job new", WorkItemStatus.Running, 0, "", Now, [], [])], null, default, default)));
+        Assert.Equal(3, source.Lists);
     }
+
+    [Fact]
+    public async Task AnOlderListResponseDoesNotReplaceANewerOne()
+    {
+        var source = new FakeSessions();
+        var session = Session("live", CopilotSessionState.Running, Now.AddMinutes(-1));
+        source.Add(Alice, session);
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        var older = source.Gate(2);
+        tab.Render(parameters => parameters.Add(t => t.Context, Jobs(WorkItemStatus.Running)));
+        source.Finish(Alice, session.Id, CopilotSessionState.Completed, Now);
+        tab.Render(parameters => parameters.Add(t => t.Context, Jobs(WorkItemStatus.Completed)));
+        Assert.Equal("Completed", tab.Find(".copilot-session-row .status-chip").TextContent);
+
+        older.SetResult();
+
+        tab.WaitForAssertion(() => Assert.Equal(3, source.Lists));
+        Assert.Equal("Completed", tab.Find(".copilot-session-row .status-chip").TextContent);
+    }
+
+    [Fact]
+    public async Task ANewDestinationSelectsItsSessionWithoutOverridingLaterSelections()
+    {
+        var source = new FakeSessions();
+        var first = Session("first", CopilotSessionState.Completed, Now.AddMinutes(-9), Now.AddMinutes(-8));
+        var second = Session("second", CopilotSessionState.Completed, Now.AddMinutes(-5), Now.AddMinutes(-4));
+        source.Add(Alice, first, Entry(1, CopilotSessionEntryKind.UserMessage, "First prompt"));
+        source.Add(Alice, second, Entry(1, CopilotSessionEntryKind.UserMessage, "Second prompt"));
+        await using var ui = CreateContext(source, out _);
+        var host = ui.Render<CascadingValue<PaneNavigation>>(parameters => Host(parameters, Destination(first), new([], null, default, default)));
+        Assert.Equal("First prompt", host.Find(".copilot-session-event pre").TextContent);
+
+        host.Render(parameters => Host(parameters, Destination(second), new([], null, default, default)));
+        Assert.Equal("Second prompt", host.Find(".copilot-session-event pre").TextContent);
+
+        host.FindAll(".copilot-session-row").Single(row => row.TextContent.Contains("Job first")).Click();
+        host.Render(parameters => Host(parameters, Destination(second), Jobs(WorkItemStatus.Completed)));
+        Assert.Equal("First prompt", host.Find(".copilot-session-event pre").TextContent);
+    }
+
+    private static void Host(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, PaneNavigation navigation,
+        PaneViewContext context) =>
+        parameters.Add(c => c.Value, navigation).AddChildContent<CopilotSessionsTab>(tab => tab.Add(t => t.Context, context));
+
+    private static PaneNavigation Destination(CopilotSessionSummary session) =>
+        new(new PaneDestination(CopilotSessionsPaneView.PaneId, ItemId: session.Id.ToString()), default);
+
+    private static PaneViewContext Jobs(WorkItemStatus status) =>
+        new([new WorkItemProgress("job-live", "test", "Job live", status, 0, "", Now, [], [])], null, default, default);
 
     private static string Normalize(string text) => string.Join(' ', text.Split((char[])[' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries));
 
@@ -245,7 +301,12 @@ public sealed class CopilotSessionsTabTests
     {
         private readonly Dictionary<Guid, (Guid Owner, CopilotSessionSummary Session, List<CopilotSessionEntry> Entries)> _sessions = [];
 
+        private readonly Dictionary<int, TaskCompletionSource> _gates = [];
+
         public TaskCompletionSource? Pending { get; init; }
+
+        /// <summary>Holds the response of list call <paramref name="call"/> until the returned source completes.</summary>
+        public TaskCompletionSource Gate(int call) => _gates[call] = new TaskCompletionSource();
         public Exception? Failure { get; init; }
         public Exception? ReadFailure { get; set; }
         public List<Guid> ListedOwners { get; } = [];
@@ -263,14 +324,20 @@ public sealed class CopilotSessionsTabTests
 
         public async Task<IReadOnlyList<CopilotSessionSummary>> ListAsync(Guid ownerId, CancellationToken ct)
         {
-            Lists++;
+            var call = ++Lists;
             ListedOwners.Add(ownerId);
+            CopilotSessionSummary[] snapshot = [.. _sessions.Values.Where(s => s.Owner == ownerId).Select(s => s.Session)];
             if (Pending is not null)
             {
                 await Pending.Task;
             }
 
-            return Failure is not null ? throw Failure : [.. _sessions.Values.Where(s => s.Owner == ownerId).Select(s => s.Session)];
+            if (_gates.TryGetValue(call, out var gate))
+            {
+                await gate.Task;
+            }
+
+            return Failure is not null ? throw Failure : snapshot;
         }
 
         public Task<CopilotSessionEventPage?> ReadAsync(Guid ownerId, Guid sessionId, long afterSequence, int limit, CancellationToken ct)

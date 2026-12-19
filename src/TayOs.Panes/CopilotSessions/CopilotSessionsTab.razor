@@ -78,6 +78,8 @@
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<CopilotSessionSummary> _sessions = [];
     private int? _loadedFor;
+    private int _loadVersion;
+    private PaneDestination? _destination;
     private CopilotSessionFilter _filter = CopilotSessionFilter.All;
     private Guid? _ownerId;
     private Guid? _selectedId;
@@ -86,20 +88,25 @@
 
     private IReadOnlyList<CopilotSessionSummary> Visible => [.. _sessions.Where(s => _filter.Matches(s))];
 
-    protected override async Task OnInitializedAsync()
-    {
+    protected override async Task OnInitializedAsync() =>
         _ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
-        if (Navigation?.Current is { PaneId: CopilotSessionsPaneView.PaneId, ItemId: { } itemId } && Guid.TryParse(itemId, out var requested))
-        {
-            _selectedId = requested;
-        }
-    }
 
-    // Sessions start and end with their job's attempt, so a change to the dashboard's jobs is the cue to refresh them.
     protected override async Task OnParametersSetAsync()
     {
+        // Only a new destination selects its session, so dashboard refreshes don't undo the owner's own selection.
+        if (Navigation?.Current is { } destination && destination != _destination)
+        {
+            _destination = destination;
+            if (destination is { PaneId: CopilotSessionsPaneView.PaneId, ItemId: { } itemId } && Guid.TryParse(itemId, out var requested))
+            {
+                _selectedId = requested;
+            }
+        }
+
+        // Sessions start and end with their job's attempt, so a change to the dashboard's jobs is the cue to refresh them.
+        // A running job may start its session after its last update, so every dashboard refresh reloads while one runs.
         var jobs = JobsVersion(Context.WorkItems);
-        if (_loadedFor != jobs)
+        if (_loadedFor != jobs || Context.WorkItems.Any(job => !job.IsTerminal))
         {
             _loadedFor = jobs;
             await LoadAsync();
@@ -131,10 +138,17 @@
             return;
         }
 
+        // A newer load may finish first; an older response must not replace it.
+        var version = ++_loadVersion;
         try
         {
-            _sessions = CopilotSessionLabels.Ordered(await Sessions.ListAsync(ownerId, _lifetime.Token));
-            _unavailable = false;
+            var sessions = await Sessions.ListAsync(ownerId, _lifetime.Token);
+            if (version == _loadVersion)
+            {
+                _sessions = CopilotSessionLabels.Ordered(sessions);
+                _unavailable = false;
+                _loading = false;
+            }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -142,11 +156,11 @@
         catch (Exception exception) when (Failures.IsTransient(exception))
         {
             Logger.LogWarning("Could not load Copilot sessions ({ExceptionType}).", exception.GetType().Name);
-            _unavailable = true;
-        }
-        finally
-        {
-            _loading = false;
+            if (version == _loadVersion)
+            {
+                _unavailable = true;
+                _loading = false;
+            }
         }
     }
 
