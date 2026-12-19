@@ -1,0 +1,39 @@
+.copilot-session-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    width: 100%;
+    min-height: 72px;
+    padding: 0.55rem 0.75rem;
+    border: none;
+    border-block-end: 1px solid var(--line);
+    border-radius: 0;
+    background: transparent;
+    font-weight: 400;
+    text-align: start;
+}
+
+.copilot-session-row[aria-current="true"] {
+    box-shadow: inset 3px 0 0 var(--accent);
+    background: var(--accent-soft);
+}
+
+.copilot-session-row__heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.copilot-session-row__title,
+.copilot-session-row__job {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.copilot-session-row__job,
+.copilot-session-row__facts {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}

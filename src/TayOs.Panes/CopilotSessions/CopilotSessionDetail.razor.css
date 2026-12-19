@@ -1,0 +1,65 @@
+.copilot-session-meta {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.25rem 0.75rem;
+    margin: 0 0 1rem;
+    font-size: 0.875rem;
+}
+
+.copilot-session-meta dt {
+    color: var(--text-muted);
+}
+
+.copilot-session-meta dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.copilot-session-events {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.copilot-session-event {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+}
+
+.copilot-session-event--toolfailed,
+.copilot-session-event--runfailed {
+    border-color: var(--danger, var(--line));
+}
+
+.copilot-session-event__heading {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+}
+
+.copilot-session-event__heading time {
+    color: var(--text-muted);
+}
+
+.copilot-session-event__text {
+    max-block-size: 20rem;
+    margin: 0.4rem 0 0;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.8125rem;
+}
+
+.copilot-session-event__unreadable {
+    margin: 0.4rem 0 0;
+    color: var(--text-muted);
+}
+
+.copilot-session-more {
+    margin-block-start: 0.75rem;
+}

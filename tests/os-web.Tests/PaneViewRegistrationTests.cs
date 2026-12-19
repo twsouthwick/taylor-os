@@ -4,6 +4,7 @@ using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Calendar;
+using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
@@ -33,7 +34,7 @@ public sealed class PaneViewRegistrationTests
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
             [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(OverviewPaneView), typeof(MailPaneView), typeof(NewsPaneView),
-                typeof(MessagesPaneView), typeof(TasksPaneView), typeof(AccountsPaneView)],
+                typeof(MessagesPaneView), typeof(TasksPaneView), typeof(CopilotSessionsPaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
@@ -41,6 +42,7 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(typeof(MailboxOperationService), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailboxOperationStore)).ImplementationType);
         Assert.Equal(typeof(MailboxSelectionStore), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailboxSelectionStore)).ImplementationType);
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxToolsFactory));
+        Assert.Equal(typeof(CopilotSessionsPaneSource), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ICopilotSessionsPaneSource)).ImplementationType);
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(PublicHttpFetcher));
         var subscriptions = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsSubscriptionStore));
         Assert.Equal(typeof(NewsSubscriptions), subscriptions.ImplementationType);
@@ -74,7 +76,7 @@ public sealed class PaneViewRegistrationTests
 
         Assert.Equal(
             [("today", "Today"), ("calendar", "Calendar"), ("overview", "Overview"), ("mail", "Mail"), ("news", "News"), ("messages", "Messages"),
-                ("workstreams", "Workstreams"), ("accounts", "Accounts")],
+                ("workstreams", "Workstreams"), ("copilot-sessions", "Copilot sessions"), ("accounts", "Accounts")],
             tabs.Select(tab => (tab.Id, tab.Title)).ToArray());
 
         Assert.Equal([("today-now-next", TodayItemPlacement.Top), ("today-needs-you", TodayItemPlacement.Primary),

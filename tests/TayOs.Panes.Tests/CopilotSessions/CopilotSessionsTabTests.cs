@@ -1,0 +1,294 @@
+using System.Security.Claims;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.CopilotSessions;
+using TayOs.Models;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Panes.Tests.CopilotSessions;
+
+[Trait("Category", "Unit")]
+public sealed class CopilotSessionsTabTests
+{
+    private static readonly Guid Alice = Guid.NewGuid();
+    private static readonly Guid Bob = Guid.NewGuid();
+    private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task ListsActiveSessionsFirstWithStatusWorkflowJobStartAndDuration()
+    {
+        var source = new FakeSessions();
+        source.Add(Alice, Session("done", CopilotSessionState.Completed, Now.AddMinutes(-5), Now.AddMinutes(-3).AddSeconds(-4)));
+        source.Add(Alice, Session("old", CopilotSessionState.Failed, Now.AddHours(-3), Now.AddHours(-1).AddMinutes(-58)));
+        source.Add(Alice, Session("live", CopilotSessionState.Running, Now.AddMinutes(-30)));
+        await using var ui = CreateContext(source, out _);
+
+        var tab = Render(ui);
+
+        Assert.Equal([Alice], source.ListedOwners.Distinct());
+        Assert.Equal("1 active", tab.Find(".pane-command-bar__badge").TextContent);
+        Assert.Equal(
+            [("Summarize messages", "Active", "Job live", "Dec 18, 11:30 UTC · 30m 00s"),
+             ("Summarize messages", "Completed", "Job done", "Dec 18, 11:55 UTC · 1m 56s"),
+             ("Summarize messages", "Failed", "Job old", "Dec 18, 09:00 UTC · 1h 02m")],
+            tab.FindAll(".copilot-session-row").Select(row => (
+                row.QuerySelector(".copilot-session-row__title")!.TextContent,
+                row.QuerySelector(".status-chip")!.TextContent,
+                row.QuerySelector(".copilot-session-row__job")!.TextContent,
+                Normalize(row.QuerySelector(".copilot-session-row__facts")!.TextContent))).ToArray());
+    }
+
+    [Fact]
+    public async Task FiltersByStatus()
+    {
+        var source = new FakeSessions();
+        source.Add(Alice, Session("live", CopilotSessionState.Running, Now.AddMinutes(-1)));
+        source.Add(Alice, Session("failed", CopilotSessionState.Failed, Now.AddMinutes(-9), Now.AddMinutes(-8)));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        Assert.Equal(["All sessions2", "Active1", "Completed0", "Failed1", "Cancelled0"],
+            tab.FindAll("nav.pane-rail button").Select(button => Normalize(button.TextContent)));
+
+        tab.FindAll("nav.pane-rail button").Single(button => button.TextContent.Contains("Failed")).Click();
+        Assert.Equal(["Job failed"], tab.FindAll(".copilot-session-row__job").Select(job => job.TextContent));
+
+        tab.FindAll("nav.pane-rail button").Single(button => button.TextContent.Contains("Completed")).Click();
+        Assert.Equal("No completed sessions.", tab.Find("[data-state=no-sessions]").TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task SelectingASessionShowsItsEventsInOrderAsPlainText()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.UserMessage, "<script>alert('x')</script> **bold**"),
+            Entry(2, CopilotSessionEntryKind.ToolCall, "{\n  \"query\": \"<img src=https://example.test/x.png>\"\n}", "search"),
+            Entry(3, CopilotSessionEntryKind.ToolResult, "[]", "search"),
+            Entry(4, CopilotSessionEntryKind.ToolFailed, "tool_timeout", "search"),
+            Entry(5, CopilotSessionEntryKind.AssistantMessage, "[link](javascript:alert(1)) done"),
+            Entry(6, CopilotSessionEntryKind.RunFailed, "agent_error"),
+            new CopilotSessionEntry(7, CopilotSessionEntryKind.AssistantMessage, Now, Readable: false));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        var events = tab.FindAll(".copilot-session-event");
+        Assert.Equal(["Prompt", "Tool call · search", "Tool result · search", "Tool failed · search", "Reply", "Run failed", "Reply"],
+            events.Select(e => e.QuerySelector(".copilot-session-event__heading strong")!.TextContent));
+        Assert.Equal("<script>alert('x')</script> **bold**", events[0].QuerySelector("pre")!.TextContent);
+        Assert.Equal("This event can no longer be read.", events[6].QuerySelector(".copilot-session-event__unreadable")!.TextContent);
+        var detail = tab.Find(".pane-layout__detail");
+        Assert.Empty(detail.QuerySelectorAll("script, img, a, strong:not(.copilot-session-event__heading strong)"));
+        Assert.Contains("&lt;script&gt;", detail.InnerHtml);
+        Assert.Contains("Job done (attempt 1)", detail.TextContent);
+        Assert.Equal("Completed", detail.QuerySelector(".pane-detail__meta .status-chip")!.TextContent);
+    }
+
+    [Fact]
+    public async Task ActiveSessionsUpdateLiveUntilTheyEnd()
+    {
+        var source = new FakeSessions();
+        var session = Session("live", CopilotSessionState.Running, Now.AddMinutes(-1));
+        source.Add(Alice, session, Entry(1, CopilotSessionEntryKind.UserMessage, "Summarize"));
+        await using var ui = CreateContext(source, out var clock);
+        var tab = Render(ui);
+        tab.Find(".copilot-session-row").Click();
+        Assert.Single(tab.FindAll(".copilot-session-event"));
+
+        source.Append(Alice, session.Id, Entry(2, CopilotSessionEntryKind.ToolCall, "{}", "list_messages"));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        tab.WaitForAssertion(() => Assert.Equal(2, tab.FindAll(".copilot-session-event").Count));
+
+        source.Append(Alice, session.Id, Entry(3, CopilotSessionEntryKind.AssistantMessage, "All done"));
+        source.Finish(Alice, session.Id, CopilotSessionState.Completed, Now);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        tab.WaitForAssertion(() => Assert.Equal("Completed", tab.Find(".pane-detail__meta .status-chip").TextContent));
+        Assert.Equal(3, tab.FindAll(".copilot-session-event").Count);
+
+        var reads = source.Reads;
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(reads, source.Reads);
+    }
+
+    [Fact]
+    public async Task LongOutputIsPaged()
+    {
+        var source = new FakeSessions();
+        var session = Session("long", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        source.Add(Alice, session,
+            [.. Enumerable.Range(1, CopilotSessionDetail.PageSize + 5).Select(i => Entry(i, CopilotSessionEntryKind.AssistantMessage, $"line {i}"))]);
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+        tab.Find(".copilot-session-row").Click();
+
+        Assert.Equal(CopilotSessionDetail.PageSize, tab.FindAll(".copilot-session-event").Count);
+
+        tab.Find("button.copilot-session-more").Click();
+
+        Assert.Equal(CopilotSessionDetail.PageSize + 5, tab.FindAll(".copilot-session-event").Count);
+        Assert.Equal($"line {CopilotSessionDetail.PageSize + 5}", tab.FindAll(".copilot-session-event pre")[^1].TextContent);
+        Assert.Empty(tab.FindAll("button.copilot-session-more"));
+    }
+
+    [Fact]
+    public async Task AnotherOwnersSessionIsNotFound()
+    {
+        var source = new FakeSessions();
+        var bobs = Session("bob", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        source.Add(Bob, bobs, Entry(1, CopilotSessionEntryKind.UserMessage, "Bob's secret prompt"));
+        await using var ui = CreateContext(source, out _);
+
+        var tab = ui.Render<CopilotSessionsTab>(parameters => parameters
+            .Add(t => t.Context, new PaneViewContext([], null, default, default))
+            .AddCascadingValue(new PaneNavigation(
+                new PaneDestination(CopilotSessionsPaneView.PaneId, ItemId: bobs.Id.ToString()), default)));
+
+        Assert.Equal("Session not found.", tab.Find(".pane-layout__detail [data-state=not-found]").TextContent.Trim());
+        Assert.DoesNotContain("secret", tab.Markup);
+        Assert.Empty(tab.FindAll(".copilot-session-row"));
+        Assert.Equal([Alice], source.ReadOwners.Distinct());
+    }
+
+    [Fact]
+    public async Task ShowsLoadingEmptyAndErrorStates()
+    {
+        var source = new FakeSessions { Pending = new TaskCompletionSource() };
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        Assert.Equal("Loading Copilot sessions…", tab.Find("[data-state=loading][role=status]").TextContent.Trim());
+
+        source.Pending.SetResult();
+        tab.WaitForAssertion(() => Assert.StartsWith("No Copilot sessions yet.", tab.Find("[data-state=no-sessions]").TextContent.Trim()));
+        Assert.NotNull(tab.Find(".pane-layout__detail [data-state=no-selection]"));
+
+        await using var failing = CreateContext(new FakeSessions { Failure = new TimeoutException() }, out _);
+        var failed = Render(failing);
+        Assert.Equal("Copilot sessions are temporarily unavailable.", failed.Find("[data-state=load-failed][role=alert] p").TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task ASessionThatFailsToLoadCanBeRetried()
+    {
+        var source = new FakeSessions();
+        source.Add(Alice, Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now),
+            Entry(1, CopilotSessionEntryKind.UserMessage, "Hello"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+        source.ReadFailure = new TimeoutException();
+
+        tab.Find(".copilot-session-row").Click();
+        Assert.Equal("This session can't be loaded right now.", tab.Find(".pane-layout__detail [data-state=load-failed] p").TextContent.Trim());
+
+        source.ReadFailure = null;
+        tab.Find(".pane-layout__detail [data-state=load-failed] button").Click();
+        Assert.Single(tab.FindAll(".copilot-session-event"));
+    }
+
+    [Fact]
+    public async Task RefreshesTheListWhenTheDashboardJobsChange()
+    {
+        var source = new FakeSessions();
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+        Assert.Equal(1, source.Lists);
+
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+        Assert.Equal(1, source.Lists);
+
+        source.Add(Alice, Session("new", CopilotSessionState.Running, Now));
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext(
+            [new WorkItemProgress("job-new", "test", "Job new", WorkItemStatus.Running, 0, "", Now, [], [])], null, default, default)));
+
+        Assert.Equal(2, source.Lists);
+        Assert.Single(tab.FindAll(".copilot-session-row"));
+    }
+
+    private static string Normalize(string text) => string.Join(' ', text.Split((char[])[' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries));
+
+    private static CopilotSessionSummary Session(string job, CopilotSessionState status, DateTimeOffset started, DateTimeOffset? ended = null) =>
+        new(Guid.NewGuid(), $"job-{job}", $"Job {job}", JobKind.SummarizeMessages, 1, "summarizer", "test-model", status, started, ended);
+
+    private static CopilotSessionEntry Entry(long sequence, CopilotSessionEntryKind kind, string text, string? tool = null) =>
+        new(sequence, kind, Now, tool, text);
+
+    private static BunitContext CreateContext(FakeSessions source, out FakeTimeProvider clock)
+    {
+        clock = new FakeTimeProvider(Now);
+        var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        ui.Services.AddSingleton<ICopilotSessionsPaneSource>(source);
+        ui.Services.AddSingleton<IPaneFailures, FakeFailures>();
+        ui.Services.AddSingleton<TimeProvider>(clock);
+        ui.Services.AddLogging();
+        ui.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, Alice.ToString()));
+        return ui;
+    }
+
+    private static IRenderedComponent<CopilotSessionsTab> Render(BunitContext ui) =>
+        ui.Render<CopilotSessionsTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+
+    private sealed class FakeFailures : IPaneFailures
+    {
+        public bool IsTransient(Exception exception) => exception is TimeoutException;
+        public bool IsSavedDataUnavailable(Exception exception) => false;
+    }
+
+    private sealed class FakeSessions : ICopilotSessionsPaneSource
+    {
+        private readonly Dictionary<Guid, (Guid Owner, CopilotSessionSummary Session, List<CopilotSessionEntry> Entries)> _sessions = [];
+
+        public TaskCompletionSource? Pending { get; init; }
+        public Exception? Failure { get; init; }
+        public Exception? ReadFailure { get; set; }
+        public List<Guid> ListedOwners { get; } = [];
+        public List<Guid> ReadOwners { get; } = [];
+        public int Lists { get; private set; }
+        public int Reads { get; private set; }
+
+        public void Add(Guid owner, CopilotSessionSummary session, params CopilotSessionEntry[] entries) =>
+            _sessions[session.Id] = (owner, session, [.. entries]);
+
+        public void Append(Guid owner, Guid id, CopilotSessionEntry entry) => _sessions[id].Entries.Add(entry);
+
+        public void Finish(Guid owner, Guid id, CopilotSessionState status, DateTimeOffset ended) =>
+            _sessions[id] = _sessions[id] with { Session = _sessions[id].Session with { Status = status, EndedAt = ended } };
+
+        public async Task<IReadOnlyList<CopilotSessionSummary>> ListAsync(Guid ownerId, CancellationToken ct)
+        {
+            Lists++;
+            ListedOwners.Add(ownerId);
+            if (Pending is not null)
+            {
+                await Pending.Task;
+            }
+
+            return Failure is not null ? throw Failure : [.. _sessions.Values.Where(s => s.Owner == ownerId).Select(s => s.Session)];
+        }
+
+        public Task<CopilotSessionEventPage?> ReadAsync(Guid ownerId, Guid sessionId, long afterSequence, int limit, CancellationToken ct)
+        {
+            Reads++;
+            ReadOwners.Add(ownerId);
+            if (ReadFailure is not null)
+            {
+                return Task.FromException<CopilotSessionEventPage?>(ReadFailure);
+            }
+
+            if (!_sessions.TryGetValue(sessionId, out var found) || found.Owner != ownerId)
+            {
+                return Task.FromResult<CopilotSessionEventPage?>(null);
+            }
+
+            var after = found.Entries.Where(e => e.Sequence > afterSequence).ToArray();
+            return Task.FromResult<CopilotSessionEventPage?>(new(found.Session, [.. after.Take(limit)], after.Length > limit));
+        }
+    }
+}

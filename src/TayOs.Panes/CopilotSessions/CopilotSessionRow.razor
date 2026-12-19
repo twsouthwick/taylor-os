@@ -1,0 +1,21 @@
+<button type="button" class="copilot-session-row" aria-current="@(Selected ? "true" : null)" @onclick="OnSelected">
+    <span class="copilot-session-row__heading">
+        <strong class="copilot-session-row__title">@Session.WorkflowLabel()</strong>
+        <StatusChip Tone="@Session.Status.Tone()">@Session.Status.Label()</StatusChip>
+    </span>
+    <span class="copilot-session-row__job">@Session.JobLabel()</span>
+    <span class="copilot-session-row__facts">
+        <time datetime="@Session.StartedAt.ToString("O")">@Session.StartedAt.ToString("MMM d, HH:mm") UTC</time>
+        · @Session.Duration(Now)
+    </span>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public CopilotSessionSummary Session { get; set; } = default!;
+
+    [Parameter] public DateTimeOffset Now { get; set; }
+
+    [Parameter] public bool Selected { get; set; }
+
+    [Parameter] public EventCallback OnSelected { get; set; }
+}

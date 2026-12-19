@@ -1,0 +1,222 @@
+@using Microsoft.Extensions.Logging
+@implements IDisposable
+@inject ICopilotSessionsPaneSource Sessions
+@inject IPaneFailures Failures
+@inject TimeProvider Clock
+@inject ILogger<CopilotSessionDetail> Logger
+
+@if (_session is not { } session)
+{
+    <article class="pane-detail" aria-label="Copilot session">
+        @if (_notFound)
+        {
+            <PaneState State="not-found">Session not found.</PaneState>
+        }
+        else if (_failed)
+        {
+            <PaneState Kind="PaneStateKind.Error" State="load-failed" ActionText="Try again" OnAction="RetryAsync">
+                This session can't be loaded right now.
+            </PaneState>
+        }
+        else
+        {
+            <PaneState Kind="PaneStateKind.Loading" State="loading">Loading session…</PaneState>
+        }
+    </article>
+}
+else
+{
+    <PaneDetail Title="@session.WorkflowLabel()" Meta="@Meta">
+        <dl class="copilot-session-meta">
+            <dt>Job</dt>
+            <dd>@session.JobLabel() (attempt @session.Attempt)</dd>
+            <dt>Agent</dt>
+            <dd>@session.Agent@(session.Model is { } model ? $" · {model}" : "")</dd>
+            <dt>Started</dt>
+            <dd><time datetime="@session.StartedAt.ToString("O")">@session.StartedAt.ToString("MMM d, HH:mm:ss") UTC</time></dd>
+            <dt>Duration</dt>
+            <dd>@session.Duration(Clock.GetUtcNow())</dd>
+        </dl>
+        @if (_notFound)
+        {
+            <PaneState Kind="PaneStateKind.Notice" State="not-found">This session is no longer available.</PaneState>
+        }
+        else if (_liveFailed)
+        {
+            <PaneState Kind="PaneStateKind.Notice" State="live-paused">Live updates are paused. Retrying…</PaneState>
+        }
+        @if (_entries.Count == 0)
+        {
+            <PaneState State="no-events">@(session.IsActive ? "Waiting for output…" : "This session has no saved output.")</PaneState>
+        }
+        else
+        {
+            <ol class="copilot-session-events" role="log" aria-label="Session output" aria-live="@(session.IsActive ? "polite" : "off")">
+                @foreach (var entry in _entries)
+                {
+                    <li @key="entry.Sequence" class="copilot-session-event copilot-session-event--@entry.Kind.ToString().ToLowerInvariant()">
+                        <div class="copilot-session-event__heading">
+                            <strong>@entry.Label()</strong>
+                            <time datetime="@entry.Timestamp.ToString("O")">@entry.Timestamp.ToString("HH:mm:ss") UTC</time>
+                        </div>
+                        @if (!entry.Readable)
+                        {
+                            <p class="copilot-session-event__unreadable">This event can no longer be read.</p>
+                        }
+                        else if (entry.Text is { } text)
+                        {
+                            @* Session content is untrusted: it is only ever rendered as encoded text. *@
+                            <pre class="copilot-session-event__text">@text</pre>
+                        }
+                    </li>
+                }
+            </ol>
+        }
+        @if (_hasMore)
+        {
+            <button type="button" class="copilot-session-more" disabled="@_loadingMore" @onclick="LoadMoreAsync">Load more output</button>
+        }
+    </PaneDetail>
+}
+
+@code {
+    public const int PageSize = 100;
+    public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
+
+    [Parameter, EditorRequired] public Guid OwnerId { get; set; }
+
+    [Parameter, EditorRequired] public Guid SessionId { get; set; }
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly List<CopilotSessionEntry> _entries = [];
+    private CopilotSessionSummary? _session;
+    private long _lastSequence;
+    private bool _hasMore;
+    private bool _notFound;
+    private bool _failed;
+    private bool _liveFailed;
+    private bool _loadingMore;
+    private Task? _poll;
+
+    private RenderFragment Meta => __builder =>
+    {
+        <StatusChip Tone="@_session!.Status.Tone()">@_session.Status.Label()</StatusChip>
+    };
+
+    protected override Task OnInitializedAsync() => LoadFirstAsync();
+
+    private async Task RetryAsync()
+    {
+        _failed = false;
+        await LoadFirstAsync();
+    }
+
+    private async Task LoadFirstAsync()
+    {
+        var ct = _lifetime.Token;
+        try
+        {
+            if (!await ReadAsync(PageSize, ct))
+            {
+                return;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception))
+        {
+            Logger.LogWarning("Could not load a Copilot session ({ExceptionType}).", exception.GetType().Name);
+            _failed = true;
+            return;
+        }
+
+        if (_session is { IsActive: true })
+        {
+            _poll ??= PollAsync(ct);
+        }
+    }
+
+    private async Task LoadMoreAsync()
+    {
+        _loadingMore = true;
+        try
+        {
+            await ReadAsync(PageSize, _lifetime.Token);
+            _liveFailed = false;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (Failures.IsTransient(exception))
+        {
+            Logger.LogWarning("Could not load more Copilot session output ({ExceptionType}).", exception.GetType().Name);
+            _liveFailed = true;
+        }
+        finally
+        {
+            _loadingMore = false;
+        }
+    }
+
+    // Live sessions are polled until they end. While older output is still unread, only the status is refreshed so
+    // new output never skips ahead of the page the owner is reading.
+    private async Task PollAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (_session is { IsActive: true } && !_notFound)
+            {
+                await Task.Delay(PollInterval, Clock, ct);
+                try
+                {
+                    await ReadAsync(_hasMore ? 0 : PageSize, ct);
+                    _liveFailed = false;
+                }
+                catch (Exception exception) when (Failures.IsTransient(exception))
+                {
+                    Logger.LogWarning("Could not refresh a Copilot session ({ExceptionType}).", exception.GetType().Name);
+                    _liveFailed = true;
+                }
+
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            await DispatchExceptionAsync(exception);
+        }
+    }
+
+    /// <summary>Reads the session and its next events. Returns false when the session isn't the owner's.</summary>
+    private async Task<bool> ReadAsync(int limit, CancellationToken ct)
+    {
+        var page = await Sessions.ReadAsync(OwnerId, SessionId, _lastSequence, limit, ct);
+        if (page is null)
+        {
+            _notFound = true;
+            return false;
+        }
+
+        _session = page.Session;
+        // A page read while another was in flight may overlap it; sequences keep the output in order without repeats.
+        foreach (var entry in page.Entries.Where(e => e.Sequence > _lastSequence).OrderBy(e => e.Sequence))
+        {
+            _entries.Add(entry);
+            _lastSequence = entry.Sequence;
+        }
+
+        _hasMore = page.HasMore;
+        return true;
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}
