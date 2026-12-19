@@ -27,7 +27,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var signals = new JobSignals();
         var fake = new FakeMailProvider();
         var clock = new TestClock();

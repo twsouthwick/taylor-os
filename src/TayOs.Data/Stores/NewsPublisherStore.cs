@@ -23,7 +23,7 @@ internal interface INewsPublisherEntries
 /// before saving them. Removing a publisher, or moving it to another origin, deletes the owner's saved session for it
 /// and returns its articles to the feed excerpt.
 /// </summary>
-internal sealed class NewsPublisherStore(OwnerScopedDbContextFactory contexts, TimeProvider time) : INewsPublisherEntries
+internal sealed class NewsPublisherStore(OwnerDatabase contexts, TimeProvider time) : INewsPublisherEntries
 {
     internal const int MaxPublishers = 25;
     internal const string RemovedReason = "The publisher was removed from your supported list. Showing the feed excerpt.";
@@ -127,7 +127,7 @@ internal sealed class NewsPublisherStore(OwnerScopedDbContextFactory contexts, T
         {
             await using var db = await contexts.CreateDbContextAsync(owner, ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+            await db.LockUserAsync(ct);
             var result = await change(db);
             if (result != NewsPublisherChange.Saved)
             {

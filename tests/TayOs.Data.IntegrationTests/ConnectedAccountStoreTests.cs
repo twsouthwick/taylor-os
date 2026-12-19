@@ -29,7 +29,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, clock);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock, changes);
         var operations = new MailboxOperationService(contexts, clock);
@@ -142,7 +142,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var target = await test.Store.GetReconnectTargetAsync(test.Owner, "google", test.ConnectionId, ct);
         Assert.NotNull(target);
         var paused = new PauseInsertInterceptor();
-        var racing = new MailboxOperationService(new OwnerScopedDbContextFactory(test.Database.CreateContextFactory(paused)), test.Clock);
+        var racing = new MailboxOperationService(new OwnerDatabase(test.Database.CreateContextFactory(paused)), test.Clock);
         var prepare = Task.Run(() => PreparedId(racing.PrepareReview(test.Owner, test.ConnectionId, "Inbox", 1)));
         Task<string>? reconnect = null;
         try
@@ -181,11 +181,11 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         return json.RootElement.GetProperty("operationId").GetString()!;
     }
 
-    private sealed class PreviewRace(PostgresTestDatabase database, OwnerScopedDbContextFactory contexts, ConnectedAccountStore store,
+    private sealed class PreviewRace(PostgresTestDatabase database, OwnerDatabase contexts, ConnectedAccountStore store,
         Guid owner, string connectionId, TimeProvider clock, ProviderAccount profile, DelegatedTokens tokens) : IAsyncDisposable
     {
         public PostgresTestDatabase Database => database;
-        public OwnerScopedDbContextFactory Contexts => contexts;
+        public OwnerDatabase Contexts => contexts;
         public ConnectedAccountStore Store => store;
         public Guid Owner => owner;
         public string ConnectionId => connectionId;
@@ -201,7 +201,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
                 var time = new FakeTimeProvider();
                 var factory = database.CreateContextFactory();
                 var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
-                var contexts = new OwnerScopedDbContextFactory(factory);
+                var contexts = new OwnerDatabase(factory);
                 var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), time,
                     new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
                 var profile = new ProviderAccount("synthetic-subject", "synthetic@example.test");

@@ -16,8 +16,8 @@ internal sealed class InboxTriageSupersededException() : InvalidOperationExcepti
 internal sealed class InboxTriageChangedException() : InvalidOperationException("The Inbox changed during triage.");
 internal sealed class InboxTriageReconnectException() : InvalidOperationException("Reconnect the mailbox in Accounts before triaging it.");
 
-internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbContextFactory<TayOsDbContext> contexts,
-    ProtectedCache cache, TimeProvider clock, JobSignals signals, IOwnerChangePublisher changes)
+internal sealed class InboxTriageStore(OwnerDatabase owners, ProtectedCache cache, TimeProvider clock,
+    JobSignals signals, IOwnerChangePublisher changes)
 {
     public async Task<InboxTriageStatus?> StatusAsync(Guid owner, string alias, CancellationToken ct)
     {
@@ -46,7 +46,7 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
     {
         await using var db = await owners.CreateDbContextAsync(owner, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        await db.LockUserAsync(ct);
         if (await MailGrantAsync(db, alias, ct) != disclosedGrant) return false;
         var state = await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias, ct);
         if (state is null)
@@ -101,20 +101,12 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
         return state is null ? (null, false) : (state.ConsentId, state.SyncId is null);
     }
 
-    public async Task<IReadOnlyList<(Guid Owner, string Alias)>> ListPendingAsync(CancellationToken ct)
-    {
-        // Only schedule identifiers cross owner boundaries. Enqueue rechecks the current consent under the owner lock.
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        var candidates = await Due(db, allOwners: true).Select(s => new { s.OwnerId, s.MailboxAlias }).ToArrayAsync(ct);
-        return candidates.Select(s => (s.OwnerId, s.MailboxAlias)).ToArray();
-    }
+    internal static IQueryable<InboxTriageState> Due(TayOsDbContext db) =>
+        Due(db.InboxTriageStates, db.InboxSyncStates, db.ConnectedAccounts, db.Jobs);
 
-    internal static IQueryable<InboxTriageState> Due(TayOsDbContext db, bool allOwners = false)
-    {
-        var syncs = Scope(db.InboxSyncStates);
-        var accounts = Scope(db.ConnectedAccounts);
-        var jobs = Scope(db.Jobs);
-        return Scope(db.InboxTriageStates).Where(s => s.ConsentId != null && s.SyncId != null && s.CompletedSyncId != s.SyncId
+    internal static IQueryable<InboxTriageState> Due(IQueryable<InboxTriageState> states, IQueryable<InboxSyncState> syncs,
+        IQueryable<ConnectedAccount> accounts, IQueryable<Job> jobs) =>
+        states.Where(s => s.ConsentId != null && s.SyncId != null && s.CompletedSyncId != s.SyncId
             && accounts.Any(a => a.OwnerId == s.OwnerId && a.ConnectionId == s.MailboxAlias && a.Revision == s.GrantRevision
                 && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
             && syncs.Any(sync => sync.OwnerId == s.OwnerId && sync.MailboxAlias == s.MailboxAlias
@@ -126,14 +118,11 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
                     .OrderByDescending(j => j.CompletedAt).ThenByDescending(j => j.Sequence)
                     .Take(1).Any(j => j.Status != WorkItemStatus.Completed)));
 
-        IQueryable<T> Scope<T>(DbSet<T> set) where T : class => allOwners ? set.IgnoreQueryFilters() : set;
-    }
-
     public async Task<TriageAttempt?> BeginAsync(JobLease lease, string alias, Guid consent, CancellationToken ct)
     {
         await using var db = await owners.CreateDbContextAsync(lease.OwnerId, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, lease.OwnerId, ct);
+        await db.LockUserAsync(ct);
         var state = await CheckAsync(db, lease, alias, consent, ct);
         if (state.SyncId is not { } sync || state.CompletedSyncId == sync) return null;
         state.SweepId ??= sync;
@@ -146,7 +135,7 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
     {
         await using var db = await owners.CreateDbContextAsync(lease.OwnerId, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, lease.OwnerId, ct);
+        await db.LockUserAsync(ct);
         await CheckAsync(db, lease, alias, attempt.Consent, ct, attempt);
         await tx.CommitAsync(ct);
     }
@@ -175,7 +164,7 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
         var owner = lease.OwnerId;
         await using var db = await owners.CreateDbContextAsync(owner, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        await db.LockUserAsync(ct);
         var state = await CheckAsync(db, lease, alias, attempt.Consent, ct, attempt);
         var now = clock.GetUtcNow();
         if (thread is null)

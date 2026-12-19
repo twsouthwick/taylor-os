@@ -6,6 +6,19 @@ requests, and activates the job worker and schedulers. Provider implementations 
 Redis/HybridCache, RSS and Graph) stay in the host; `TayOs.AppHost` supplies resources and connection
 references. Neither `TayOs.Panes` nor Core should reference Data.
 
+Open user data through the scoped `IUserDbContextFactory`. It reads the owner from `ICurrentUser`
+each time it opens a context; dispose that context at the end of the operation, not the Blazor
+circuit. EF filters reads by owner and stamps unset owner IDs on inserts. It rejects owner changes
+and checks the owner in tracked updates and deletes, even for tables whose primary key omits it.
+Call `db.LockUserAsync(ct)` inside a transaction to serialize with other changes under the current
+owner's row lock. It throws `OwnerMissingException` if that row is gone.
+
+The raw EF factory is reserved for startup migrations, sign-in before a local owner is known, the
+shared data protection key ring, cross-owner job claims and scheduling, and system retention.
+The internal `OwnerDatabase` bridge keeps existing explicit-owner store calls working until
+[#302](https://github.com/twsouthwick/taylor-os/issues/302) and
+[#303](https://github.com/twsouthwick/taylor-os/issues/303) move those stores to the current-user scope.
+
 The web app applies EF Core migrations from `src/TayOs.Data/Persistence/Migrations` at
 startup under a PostgreSQL advisory lock that also
 covers baseline inspection and reset, serializing concurrent startups. Runtime database

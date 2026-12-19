@@ -27,7 +27,7 @@ internal interface INewsGroupedDigestStore
     Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct);
 }
 
-internal sealed class NewsGroupedDigestStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache) : INewsGroupedDigestStore
+internal sealed class NewsGroupedDigestStore(OwnerDatabase contexts, ProtectedCache cache) : INewsGroupedDigestStore
 {
     public Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(Guid owner, DateTimeOffset start, DateTimeOffset end,
         string[] excludedFeeds, int limit, CancellationToken ct) =>

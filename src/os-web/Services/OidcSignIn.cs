@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using TayOs.Data;
 
 namespace TayOs.Services;
 
@@ -162,7 +163,9 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             }
 
             var email = context.Principal!.FindFirst("email")?.Value;
-            var users = context.HttpContext.RequestServices.GetRequiredService<AppUserStore>();
+            var scopes = context.HttpContext.RequestServices.GetRequiredService<IServiceScopeFactory>();
+            await using var scope = await scopes.CreateSystemScopeAsync();
+            var users = scope.ServiceProvider.GetRequiredService<AppUserStore>();
             var ownerId = await users.ResolveAsync(Issuer!, subject, email, context.HttpContext.RequestAborted);
             var identity = new ClaimsIdentity(CookieScheme);
             identity.AddClaim(new Claim(OwnerIdentity.ClaimType, ownerId.ToString(), ClaimValueTypes.String, Issuer!));

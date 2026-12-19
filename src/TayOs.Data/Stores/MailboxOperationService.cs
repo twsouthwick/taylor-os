@@ -31,14 +31,14 @@ public interface IMailboxOperationStore
     string CancelOperation(Guid ownerId, string operationId);
 }
 
-public sealed class MailboxOperationService : IMailboxOperationStore
+internal sealed class MailboxOperationService : IMailboxOperationStore
 {
     private static readonly TimeSpan OperationLifetime = TimeSpan.FromMinutes(5);
 
-    private readonly OwnerScopedDbContextFactory _dbContextFactory;
+    private readonly OwnerDatabase _dbContextFactory;
     private readonly TimeProvider _time;
 
-    public MailboxOperationService(OwnerScopedDbContextFactory dbContextFactory, TimeProvider time)
+    public MailboxOperationService(OwnerDatabase dbContextFactory, TimeProvider time)
     {
         _dbContextFactory = dbContextFactory;
         _time = time;
@@ -133,7 +133,7 @@ public sealed class MailboxOperationService : IMailboxOperationStore
 
         await using var db = await _dbContextFactory.CreateDbContextAsync(ownerId, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, cancellationToken);
+        await db.LockUserAsync(cancellationToken);
         // Retention takes row locks when deleting expired approvals. Hold this row until the decision commits.
         var record = await db.PreparedMailboxOperations.FromSql($"""
             SELECT operation.*, operation.xmin FROM prepared_mailbox_operations AS operation
@@ -210,7 +210,7 @@ public sealed class MailboxOperationService : IMailboxOperationStore
     {
         using var db = _dbContextFactory.CreateDbContext(operation.OwnerId);
         using var transaction = db.Database.BeginTransaction();
-        OwnerScopedDbContextFactory.LockOwner(db, operation.OwnerId);
+        db.LockUser();
         db.PreparedMailboxOperations.Add(new PreparedMailboxOperationRecord
         {
             OwnerId = operation.OwnerId,

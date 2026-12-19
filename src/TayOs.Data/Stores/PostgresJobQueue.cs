@@ -38,6 +38,8 @@ internal interface IInboxSyncScheduleStore
 {
     Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct);
 
+    Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListPendingTriageAsync(CancellationToken ct);
+
     /// <summary>
     /// Connections with calendar access that have never refreshed their calendars and have no calendar refresh
     /// job yet, so connecting an account starts its first calendar sync without a separate step.
@@ -57,8 +59,9 @@ internal interface INewsRefreshScheduleStore
 /// cross-owner scheduling reads in PostgresJobQueue.Schedules.cs.
 /// </summary>
 internal sealed partial class PostgresJobQueue(
+    // The system worker and schedulers need cross-owner candidates. All owner operations use ownerContexts.
     IDbContextFactory<TayOsDbContext> contexts,
-    OwnerScopedDbContextFactory ownerContexts,
+    OwnerDatabase ownerContexts,
     IOptions<JobRunnerOptions> options,
     JobSignals signals,
     ProtectedCache cache,
@@ -100,7 +103,7 @@ internal sealed partial class PostgresJobQueue(
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // Assign queue sequence numbers in commit order for each owner.
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
 
         var alias = request.ConnectionAlias;
         var key = JobAdmission.RequestKey(request.Id);
@@ -300,7 +303,7 @@ internal sealed partial class PostgresJobQueue(
     {
         await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await db.LockUserAsync(ct);
 
         var original = await db.Jobs.SingleOrDefaultAsync(j => j.Id == id && j.ReplaySafe
             && (j.Status == WorkItemStatus.Failed || j.Status == WorkItemStatus.Reconnect), ct);

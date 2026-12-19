@@ -19,7 +19,7 @@ internal interface ICalendarSyncStore
     Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, AccountGrant original, CancellationToken ct);
 }
 
-internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, TimeProvider clock)
+internal sealed class CalendarStore(OwnerDatabase contexts, TimeProvider clock)
     : ICalendarSyncStore
 {
     private const int MaxCalendarIdLength = 1024;

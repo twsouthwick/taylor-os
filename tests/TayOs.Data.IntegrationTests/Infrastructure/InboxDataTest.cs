@@ -25,7 +25,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public Guid OtherOwnerId { get; private set; }
     public FaultInterceptor Faults { get; } = new();
     public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
-    public OwnerScopedDbContextFactory Scoped => new(Factory);
+    public OwnerDatabase Scoped => new(Factory);
     public InboxStore Inbox => new(Scoped, TimeProvider.System, _cache, _changes);
     public MessageEmbeddingStore Embeddings => new(Scoped, _cache);
     public MessageDigestStore Digests => new(Scoped, _cache);

@@ -19,7 +19,7 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero));
         var now = time.GetUtcNow();
         var users = new AppUserStore(factory, time);

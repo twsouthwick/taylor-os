@@ -13,7 +13,7 @@ internal interface INewsFetchCredentials
     Task<bool> IsCurrentAsync(Guid owner, Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct);
 }
 
-internal sealed class NewsCredentialStore(OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection) : INewsFetchCredentials
+internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectionProvider protection) : INewsFetchCredentials
 {
     internal const string SignInReason = "Sign-in required. Reconnect this source to resume fetching.";
     internal const string RevokedReason = "Access revoked. Reconnect this source to resume fetching.";
@@ -200,7 +200,7 @@ internal sealed class NewsCredentialStore(OwnerScopedDbContextFactory contexts, 
         {
             await using var db = await contexts.CreateDbContextAsync(owner, ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+            await db.LockUserAsync(ct);
             if (!await change(db))
             {
                 return false;

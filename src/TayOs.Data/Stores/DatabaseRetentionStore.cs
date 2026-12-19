@@ -15,14 +15,30 @@ internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> c
         var now = time.GetUtcNow();
         var jobCutoff = now - JobHistoryLifetime;
         await using var db = await contexts.CreateDbContextAsync(ct);
-        // System-wide retention deletes only by expiry; it never exposes or materializes anyone's data.
+        // System-wide retention expires rows and reconciles ended attempts without materializing any owner's data.
         await db.PreparedMailboxOperations.IgnoreQueryFilters()
             .Where(o => o.ExpiresAtUtc <= now).ExecuteDeleteAsync(ct);
         await db.CleanupPlans.IgnoreQueryFilters()
             .Where(p => p.CreatedAtUtc <= jobCutoff).ExecuteDeleteAsync(ct);
-        await CopilotSessionStore.PruneAsync(db, now, copilotSessions?.Value.Retention ?? new CopilotSessionOptions().Retention, ct);
+        await PruneSessionsAsync(db, now, copilotSessions?.Value.Retention ?? new CopilotSessionOptions().Retention, ct);
         await db.Jobs.IgnoreQueryFilters()
             .Where(j => j.CompletedAt <= jobCutoff && j.Status != WorkItemStatus.Queued && j.Status != WorkItemStatus.Running)
             .ExecuteDeleteAsync(ct);
+    }
+
+    // End sessions whose job attempt stopped running, then delete expired sessions and their events.
+    private static async Task PruneSessionsAsync(TayOsDbContext db, DateTimeOffset now, TimeSpan retention, CancellationToken ct)
+    {
+        var stale = db.CopilotSessions.IgnoreQueryFilters().Where(s => s.Status == CopilotSessionStatus.Running
+            && !db.Jobs.IgnoreQueryFilters().Any(j => j.Id == s.JobId && j.Status == WorkItemStatus.Running && j.Attempts == s.Attempt));
+        await stale.Where(s => db.Jobs.IgnoreQueryFilters().Any(j => j.Id == s.JobId && j.Status == WorkItemStatus.Cancelled))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Status, CopilotSessionStatus.Cancelled)
+                .SetProperty(s => s.EndedAtUtc, now), ct);
+        await stale.ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Status, CopilotSessionStatus.Failed)
+            .SetProperty(s => s.EndedAtUtc, now), ct);
+
+        var cutoff = now - retention;
+        await db.CopilotSessions.IgnoreQueryFilters()
+            .Where(s => s.Status != CopilotSessionStatus.Running && s.EndedAtUtc <= cutoff).ExecuteDeleteAsync(ct);
     }
 }

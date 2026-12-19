@@ -26,7 +26,7 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, new FakeTimeProvider());
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var credentials = new NewsCredentialStore(contexts, new EphemeralDataProtectionProvider());
         var subscriptions = new NewsSubscriptionStore(contexts, TimeProvider.System);
 

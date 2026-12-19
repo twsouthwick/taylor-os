@@ -44,6 +44,7 @@ internal sealed partial class PostgresJobQueue
 
     public async Task<JobSnapshot?> ClaimAsync(CancellationToken ct)
     {
+        // The dispatcher must consider all owners before it can bind the selected job's execution user.
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await LockCapacityAsync(db, ct);

@@ -40,7 +40,7 @@ internal interface ICleanupAgentMail
         string messageId, int limit, CancellationToken ct);
 }
 
-internal sealed class CleanupAgentStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache)
+internal sealed class CleanupAgentStore(OwnerDatabase contexts, ProtectedCache cache)
     : ICleanupAgentMail
 {
     internal const int PreviewLength = 200;

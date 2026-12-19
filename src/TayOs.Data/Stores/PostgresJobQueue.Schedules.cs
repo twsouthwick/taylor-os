@@ -26,6 +26,16 @@ internal sealed partial class PostgresJobQueue
         return due.Select(a => (a.OwnerId, a.ConnectionId)).ToList();
     }
 
+    public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListPendingTriageAsync(CancellationToken ct)
+    {
+        // Only schedule identifiers cross scopes; admission rechecks consent under the owner lock.
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var candidates = await InboxTriageStore.Due(db.InboxTriageStates.IgnoreQueryFilters(), db.InboxSyncStates.IgnoreQueryFilters(),
+                db.ConnectedAccounts.IgnoreQueryFilters(), db.Jobs.IgnoreQueryFilters())
+            .Select(s => new { s.OwnerId, s.MailboxAlias }).ToArrayAsync(ct);
+        return candidates.Select(s => (s.OwnerId, s.MailboxAlias)).ToArray();
+    }
+
     public async Task<IReadOnlyList<(Guid OwnerId, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);

@@ -28,7 +28,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         }
 
         var legacyOwner = Guid.NewGuid();
-        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        var scopedFactory = new OwnerDatabase(dbFactory);
         await using (var db = scopedFactory.CreateDbContext(legacyOwner))
         {
             db.Owners.Add(new OwnerRecord { Id = legacyOwner, CreatedAtUtc = DateTimeOffset.UtcNow });
@@ -73,7 +73,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         const string email = "shared@example.test";
         var ownerA = await users.ResolveAsync(issuer, "alice", email, CancellationToken.None);
         var ownerB = await users.ResolveAsync(issuer, "bob", email, CancellationToken.None);
-        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        var scopedFactory = new OwnerDatabase(dbFactory);
         var selections = new MailboxSelectionStore(scopedFactory);
         const string alias = "workiq";
         selections.Save(ownerA, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });

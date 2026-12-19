@@ -29,7 +29,7 @@ internal interface INewsPublisherSessionSettings
     Task<bool> SetConsentAsync(Guid owner, string publisherId, bool allow, CancellationToken ct);
 }
 
-internal sealed class NewsPublisherSessionStore(OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection,
+internal sealed class NewsPublisherSessionStore(OwnerDatabase contexts, IDataProtectionProvider protection,
     TimeProvider time) : INewsPublisherSessions, INewsPublisherSessionSettings
 {
     internal const string SignInReason = "Publisher sign-in required. Sign in to the publisher again to read full articles.";
@@ -205,7 +205,7 @@ internal sealed class NewsPublisherSessionStore(OwnerScopedDbContextFactory cont
         {
             await using var db = await contexts.CreateDbContextAsync(owner, ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+            await db.LockUserAsync(ct);
             if (!await change(db))
             {
                 return false;

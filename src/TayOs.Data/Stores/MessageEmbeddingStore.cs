@@ -21,7 +21,7 @@ internal interface IMessageEmbeddingStore
     Task<IReadOnlyList<SimilarMessage>> FindSimilarMessagesAsync(Guid ownerId, string alias, string messageId, int limit, CancellationToken ct);
 }
 
-internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts, ProtectedCache cache) : IMessageEmbeddingStore
+internal sealed class MessageEmbeddingStore(OwnerDatabase contexts, ProtectedCache cache) : IMessageEmbeddingStore
 {
     public async Task<EmbeddingPage?> ReadPageAsync(Guid ownerId, string alias, string? after, string model, int? dimensions, CancellationToken ct)
     {
@@ -80,7 +80,7 @@ internal sealed class MessageEmbeddingStore(OwnerScopedDbContextFactory contexts
         var count = 0;
         await using var db = await contexts.CreateDbContextAsync(lease.OwnerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, lease.OwnerId, ct);
+        await db.LockUserAsync(ct);
         if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
         {
             throw new OperationCanceledException("Embedding job lost its lease or was cancelled.");

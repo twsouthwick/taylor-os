@@ -240,21 +240,18 @@ internal sealed class InboxSyncScheduler(
                 {
                     await EnqueueDueAsync(stoppingToken);
                     await using var scope = await scopes.CreateSystemScopeAsync();
-                    var triage = scope.ServiceProvider.GetService<InboxTriageStore>();
-                    if (triage is not null)
+                    var schedule = scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>();
+                    var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+                    foreach (var (owner, alias) in await schedule.ListPendingTriageAsync(stoppingToken))
                     {
-                        var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-                        foreach (var (owner, alias) in await triage.ListPendingAsync(stoppingToken))
+                        try
                         {
-                            try
-                            {
-                                await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                                    "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), stoppingToken);
-                            }
-                            catch (InboxTriageNotDueException)
-                            {
-                                // The pending sweep completed or changed after the scheduler listed it.
-                            }
+                            await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+                                "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), stoppingToken);
+                        }
+                        catch (InboxTriageNotDueException)
+                        {
+                            // The pending sweep completed or changed after the scheduler listed it.
                         }
                     }
                     await EnqueueFirstCalendarSyncsAsync(stoppingToken);

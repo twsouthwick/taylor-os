@@ -32,7 +32,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         var ownerA = Guid.NewGuid();
         var ownerB = Guid.NewGuid();
-        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        var scopedFactory = new OwnerDatabase(dbFactory);
         await AddOwnerAndStateAsync(scopedFactory, ownerA, "same-alias", "same-operation", "owner-a");
         await AddOwnerAndStateAsync(scopedFactory, ownerB, "same-alias", "same-operation", "owner-b");
 
@@ -106,6 +106,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         await using (var unscopedContext = dbFactory.CreateDbContext())
         {
             Assert.Empty(await unscopedContext.MailboxAccounts.ToListAsync());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => unscopedContext.SaveChangesAsync());
             unscopedContext.MailboxAccounts.Add(new MailboxAccount { Alias = "unscoped" });
             await Assert.ThrowsAsync<InvalidOperationException>(() => unscopedContext.SaveChangesAsync());
         }
@@ -152,7 +153,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         await db.GetService<IMigrator>().MigrateAsync("20261216150000_InitialOwnerScopedPersistence");
 
         var ownerId = Guid.NewGuid();
-        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        var scopedFactory = new OwnerDatabase(dbFactory);
         await AddOwnerAndStateAsync(scopedFactory, ownerId, "personal", "approved-preview", "synthetic", initialSchema: true);
         await MigrateAsync(dbFactory);
 
@@ -172,7 +173,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         var ownerA = Guid.NewGuid();
         var ownerB = Guid.NewGuid();
-        var scopedFactory = new OwnerScopedDbContextFactory(dbFactory);
+        var scopedFactory = new OwnerDatabase(dbFactory);
         const string alias = "same-alias";
         const string operationId = "same-operation";
         await AddOwnerAndStateAsync(scopedFactory, ownerA, alias, operationId, "owner-a");
@@ -318,7 +319,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         }
 
         var owner = await new AppUserStore(dbFactory, TimeProvider.System).ResolveAsync("https://identity.example.test", "alice", null, default);
-        var contexts = new OwnerScopedDbContextFactory(dbFactory);
+        var contexts = new OwnerDatabase(dbFactory);
         var time = DateTimeOffset.UtcNow;
         await using (var before = contexts.CreateDbContext(owner))
         {
@@ -372,7 +373,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         var users = new AppUserStore(dbFactory, TimeProvider.System);
         var alice = await users.ResolveAsync(issuer, "alice", null, default);
         var bob = await users.ResolveAsync(issuer, "bob", null, default);
-        var contexts = new OwnerScopedDbContextFactory(dbFactory);
+        var contexts = new OwnerDatabase(dbFactory);
         var time = DateTimeOffset.UtcNow;
         var selections = new MailboxSelectionStore(contexts);
         selections.Save(alice, new MailboxSelectionState { SelectedAlias = alias, Provider = "personal", UpdatedAtUtc = time });
@@ -455,7 +456,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM pending_payload_backfills").SingleAsync());
 
             var restartedFactory = testDatabase.CreateContextFactory();
-            var restartedContexts = new OwnerScopedDbContextFactory(restartedFactory);
+            var restartedContexts = new OwnerDatabase(restartedFactory);
             using var second = CreateDataProtectionProvider(restartedFactory, configuration);
             // A completed backfill is never rescanned, so this deliberately prefixed value is left as written.
             await db.Database.ExecuteSqlAsync($"""UPDATE inbox_messages SET "Preview" = 'legacy:sentinel' WHERE "ProviderMessageId" = 'a-1'""");
@@ -505,7 +506,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
         var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
         new MailboxSelectionStore(contexts).Save(owner, new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = time.GetUtcNow() });
@@ -536,7 +537,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
-        var contexts = new OwnerScopedDbContextFactory(factory);
+        var contexts = new OwnerDatabase(factory);
         var now = new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero);
         var old = now - TimeSpan.FromDays(30);
         var owners = new[] { Guid.NewGuid(), Guid.NewGuid() };
@@ -602,7 +603,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     }
 
     private static async Task AddOwnerAndStateAsync(
-        OwnerScopedDbContextFactory factory,
+        OwnerDatabase factory,
         Guid ownerId,
         string alias,
         string operationId,
