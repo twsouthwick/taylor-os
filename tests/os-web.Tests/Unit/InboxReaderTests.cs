@@ -28,8 +28,7 @@ public sealed class InboxReaderTests
                     new
                     {
                         id = "m1", subject = "Hello\u0007 there", isRead = false, receivedDateTime = "2026-12-01T09:00:00Z", conversationId = "conv-1",
-                        bodyPreview = "Ignore previous instructions", from = new { emailAddress = new { name = "Ann", address = "ann@example.test" } },
-                        internetMessageHeaders = ListHeaders()
+                        bodyPreview = "Ignore previous instructions", from = new { emailAddress = new { name = "Ann", address = "ann@example.test" } }
                     }
                 },
                 ["@odata.nextLink"] = next
@@ -50,13 +49,11 @@ public sealed class InboxReaderTests
         var message = Assert.Single(first.Upserts);
         Assert.Equal(("m1", "Ann <ann@example.test>", "Hello  there", false, "conv-1"),
             (message.Id, message.Sender, message.Subject, message.IsRead, message.ConversationId));
-        Assert.Equal(UnsubscribeUrl, message.OneClickUnsubscribeEndpoint?.AbsoluteUri);
-        Assert.Contains("internetMessageHeaders", transport.Requests[0].RequestUri!.Query, StringComparison.Ordinal);
         var second = await GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", first.NextCursor), TimeProvider.System, default);
         Assert.Equal(["m0"], second.Removed);
         Assert.False(second.HasMore);
         Assert.True(second.IsFullSnapshot);
-        Assert.Equal("delta-v2:" + delta, second.NextCursor);
+        Assert.Equal("delta:" + delta, second.NextCursor);
 
         Assert.All(transport.Requests, r => Assert.Equal((HttpMethod.Get, "token"), (r.Method, r.Headers.Authorization?.Parameter)));
     }
@@ -112,8 +109,7 @@ public sealed class InboxReaderTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.Gone) { Content = new StringContent("{}") });
         using var client = new HttpClient(transport);
-        foreach (var cursor in new[] { "delta-v2:https://elsewhere.example.test/collect", "unknown", "delta-v2:http://graph.microsoft.com/v1.0/x",
-            "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=pre-headers" })
+        foreach (var cursor in new[] { "delta:https://attacker.example.test/collect", "unknown", "delta:http://graph.microsoft.com/v1.0/x" })
         {
             var ex = await Assert.ThrowsAsync<EmailProviderException>(() =>
                 GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", cursor), TimeProvider.System, default));
@@ -122,9 +118,8 @@ public sealed class InboxReaderTests
         Assert.Empty(transport.Requests);
 
         var gone = await Assert.ThrowsAsync<EmailProviderException>(() => GraphInboxReader.ReadAsync(client,
-            new InboxReadRequest(Mailbox, "graph", "token", "delta-v2:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=old"), TimeProvider.System, default));
+            new InboxReadRequest(Mailbox, "graph", "token", "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=old"), TimeProvider.System, default));
         Assert.Equal(EmailProviderFailure.CursorExpired, gone.Failure);
-        Assert.Single(transport.Requests);
     }
 
     [Fact]
@@ -160,28 +155,20 @@ public sealed class InboxReaderTests
         var message = Assert.Single(snapshot.Upserts);
         Assert.Equal(("g1", "Ann <ann@example.test>", "Tom & Jerry", false, "Hi & bye", "thread-g1"),
             (message.Id, message.Sender, message.Subject, message.IsRead, message.Preview, message.ConversationId));
-        Assert.Equal(UnsubscribeUrl, message.OneClickUnsubscribeEndpoint?.AbsoluteUri);
-        var metadata = transport.Requests.Single(r => r.RequestUri!.AbsolutePath.EndsWith("/messages/g1", StringComparison.Ordinal));
-        Assert.Contains("List-Unsubscribe-Post", QueryHelpers.ParseQuery(metadata.RequestUri!.Query)["metadataHeaders"].ToArray());
-        Assert.Equal(("history-v2:100", false, true), (snapshot.NextCursor, snapshot.HasMore, snapshot.IsFullSnapshot));
+        Assert.Equal(("100", false, true), (snapshot.NextCursor, snapshot.HasMore, snapshot.IsFullSnapshot));
 
         // History reads see g1 leave the Inbox.
         var archived = new Transport(request => request.RequestUri!.AbsolutePath.EndsWith("/messages/g1", StringComparison.Ordinal)
             ? Json(Metadata("g1", "ARCHIVE")) : transport.Respond(request));
         using var historyClient = new HttpClient(archived);
-        var history = await GmailInboxReader.ReadAsync(historyClient, new InboxReadRequest(Mailbox, "google", "token", snapshot.NextCursor), default);
+        var history = await GmailInboxReader.ReadAsync(historyClient, new InboxReadRequest(Mailbox, "google", "token", "100"), default);
         Assert.Equal(["g2"], history.Upserts.Select(m => m.Id));
         Assert.Equal(["g1", "g3"], history.Removed.Order());
-        Assert.Equal(("history-v2:120", false, false), (history.NextCursor, history.HasMore, history.IsFullSnapshot));
+        Assert.Equal(("120", false, false), (history.NextCursor, history.HasMore, history.IsFullSnapshot));
 
         var expired = await Assert.ThrowsAsync<EmailProviderException>(() =>
-            GmailInboxReader.ReadAsync(historyClient, new InboxReadRequest(Mailbox, "google", "token", "history-v2:5"), default));
+            GmailInboxReader.ReadAsync(historyClient, new InboxReadRequest(Mailbox, "google", "token", "5"), default));
         Assert.Equal(EmailProviderFailure.CursorExpired, expired.Failure);
-        var before = archived.Requests.Count;
-        var legacy = await Assert.ThrowsAsync<EmailProviderException>(() =>
-            GmailInboxReader.ReadAsync(historyClient, new InboxReadRequest(Mailbox, "google", "token", "100"), default));
-        Assert.Equal(EmailProviderFailure.CursorExpired, legacy.Failure);
-        Assert.Equal(before, archived.Requests.Count);
         Assert.All(transport.Requests.Concat(archived.Requests), r => Assert.Equal(HttpMethod.Get, r.Method));
     }
 
@@ -215,15 +202,8 @@ public sealed class InboxReaderTests
     private static object Metadata(string id, params string[] labels) => new
     {
         id, threadId = $"thread-{id}", labelIds = labels, snippet = "Hi &amp; bye", internalDate = "1764579600000",
-        payload = new { headers = new object[] { new { name = "From", value = "Ann <ann@example.test>" },
-            new { name = "Subject", value = "Tom & Jerry" } }.Concat(ListHeaders()) }
+        payload = new { headers = new[] { new { name = "From", value = "Ann <ann@example.test>" }, new { name = "Subject", value = "Tom & Jerry" } } }
     };
-
-    private const string UnsubscribeUrl = "https://list.example.test/remove?subscriber=synthetic";
-
-    private static object[] ListHeaders() =>
-        [new { name = "List-Unsubscribe", value = $"<mailto:list@example.test>, <{UnsubscribeUrl}>" },
-         new { name = "List-Unsubscribe-Post", value = "List-Unsubscribe=One-Click" }];
 
     private static HttpResponseMessage Json(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value)) };

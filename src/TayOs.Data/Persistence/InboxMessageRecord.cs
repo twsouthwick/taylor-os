@@ -17,9 +17,6 @@ internal sealed class InboxMessageRecord
     public string SenderKey { get; set; } = "";
     public string Subject { get; set; } = "";
     public string? Preview { get; set; }
-
-    /// <summary>Protected one-click endpoint; never projected to a pane, agent or job result.</summary>
-    public string? UnsubscribeEndpoint { get; set; }
     public DateTimeOffset ReceivedAtUtc { get; set; }
     public bool IsRead { get; set; }
     public DateTimeOffset FirstSeenAtUtc { get; set; }

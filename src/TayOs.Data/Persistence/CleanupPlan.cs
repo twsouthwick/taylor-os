@@ -6,9 +6,6 @@ internal enum CleanupPlanStatus { Prepared, Confirmed, Applying, Applied, Expire
 
 internal enum CleanupItemOutcome { Attempting, Moved, Skipped, Failed }
 
-// Attempting is unknown if no definitive result is recorded. A sent POST is never replayed.
-internal enum CleanupUnsubscribeOutcome { Attempting, Succeeded, Skipped, Blocked, Failed }
-
 /// <summary>Where a plan's items came from. Both go through the same review, confirmation and Apply.</summary>
 internal enum CleanupPlanSource
 {
@@ -93,9 +90,6 @@ internal sealed class CleanupPlanItem
     public bool Declined { get; set; }
     public CleanupItemOutcome? Outcome { get; set; }
     public string? OutcomeReason { get; set; }
-    public string? UnsubscribeFingerprint { get; set; }
-    public bool UnsubscribeSelected { get; set; }
-    public CleanupUnsubscribeOutcome? UnsubscribeOutcome { get; set; }
 }
 
 /// <summary>

@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.AspNetCore.DataProtection;
@@ -23,12 +22,9 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class TwoUserSmokeTests(PostgresFixture postgres)
 {
-    [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TwoOwnersStayIsolatedThroughTypedCopilotOutputAndConfirmedCleanup(bool approveUnsubscribe)
+    [PostgresFact]
+    public async Task TwoOwnersStayIsolatedThroughTypedCopilotOutputAndConfirmedCleanup()
     {
-        var endpoint = new Uri("https://lists.example.test/u/alice-synthetic?code=private");
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var alice = test.OwnerId;
         var bob = test.OtherOwnerId;
@@ -39,24 +35,16 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             InboxDatabaseTest.Message("a1", "Please review the contract") with { Sender = "Dana <dana@partner.example>" },
             InboxDatabaseTest.Message("n1", "Weekly newsletter 1") with { Sender = "News <news@example.test>" },
             InboxDatabaseTest.Message("n2", "Weekly newsletter 2") with { Sender = "News <news@example.test>" },
-            InboxDatabaseTest.Message("p1", "Sale ends today") with
-            {
-                Sender = "Shop <deals@shop.example>", OneClickUnsubscribeEndpoint = endpoint
-            },
-            InboxDatabaseTest.Message("p2", "Sale ends today") with { Sender = "Shop <deals@shop.example>" });
+            InboxDatabaseTest.Message("p1", "Sale ends today") with { Sender = "Shop <deals@shop.example>" });
         await test.SeedAsync(bob, bobMail,
             InboxDatabaseTest.Message("n1", "Bob's private newsletter") with { Sender = "News <news@example.test>" },
-            InboxDatabaseTest.Message("p1", "Bob's private sale") with
-            {
-                Sender = "Shop <deals@shop.example>", OneClickUnsubscribeEndpoint = new("https://lists.example.test/u/bob-synthetic")
-            });
+            InboxDatabaseTest.Message("p1", "Bob's private sale") with { Sender = "Shop <deals@shop.example>" });
 
         FakeAIAgent agent = null!;
         agent = new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(_ => Task.FromResult(Classify(agent.Runs[^1]))));
         var agents = new FakeAgentFactory(agent);
         var writer = new RecordingCleanupWriter();
-        var transport = new RecordingUnsubscribeTransport();
-        await using var services = WorkerServices(test, agents, writer, transport);
+        await using var services = WorkerServices(test, agents, writer);
         var jobs = services.GetRequiredService<IAgentOrchestratorService>();
         var plans = services.GetRequiredService<CleanupPlanStore>();
         var worker = services.GetRequiredService<JobWorker>();
@@ -71,13 +59,13 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             var prompt = Assert.Single(Assert.Single(agent.Runs), message => message.Text.StartsWith("Untrusted mail data", StringComparison.Ordinal)).Text;
             var sent = SentMessages(prompt);
             // Decoded, so escaped characters such as the apostrophe in Bob's subjects can't hide a leak.
-            Assert.Equal(["Please review the contract", "Sale ends today", "Sale ends today", "Weekly newsletter 1", "Weekly newsletter 2"],
+            Assert.Equal(["Please review the contract", "Sale ends today", "Weekly newsletter 1", "Weekly newsletter 2"],
                 sent.Select(message => message.Subject).Order());
-            Assert.Equal(["example.test", "example.test", "partner.example", "shop.example", "shop.example"], sent.Select(message => message.FromDomain).Order());
+            Assert.Equal(["example.test", "example.test", "partner.example", "shop.example"], sent.Select(message => message.FromDomain).Order());
             Assert.All(sent, message => Assert.DoesNotContain("Bob", message.Subject + message.Body));
             Assert.All(sent, message => Assert.DoesNotContain("Dana", message.FromDomain + message.Subject + message.Body));
             Assert.Equal(["a1"], await GroupAsync(test, alice, aliceMail, InboxGroup.NeedsYou));
-            Assert.Equal(["n1", "n2", "p1", "p2"], await GroupAsync(test, alice, aliceMail, InboxGroup.SuggestedCleanup));
+            Assert.Equal(["n1", "n2", "p1"], await GroupAsync(test, alice, aliceMail, InboxGroup.SuggestedCleanup));
             Assert.Empty(await GroupAsync(test, bob, bobMail, InboxGroup.SuggestedCleanup));
             Assert.Equal(["n1", "p1"], await GroupAsync(test, bob, bobMail, InboxGroup.LeftAlone));
 
@@ -92,57 +80,29 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             AssertCompleted(preview);
             var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(alice, aliceMail, default));
             Assert.Equal(CleanupPlanStatus.Prepared, plan.Status);
-            Assert.Equal(4, plan.Included);
+            Assert.Equal(3, plan.Included);
             Assert.Null(await plans.GetLatestAsync(bob, aliceMail, default));
             Assert.Empty(writer.Moves);
-            Assert.Empty(transport.Targets);
-            var group = Assert.Single(plan.Groups, g => g.DestinationId == CleanupGrouping.GmailTrash);
-            Assert.Equal((2, 1, 0), (group.Count, group.Unsubscribe!.Available, group.Unsubscribe.Selected));
 
             // Only the owner can confirm, and only the exact preview they saw.
-            Assert.Null(await plans.SetUnsubscribeSelectedAsync(bob, aliceMail, plan.Id, group.Key, true, default));
-            Assert.Null(await plans.SetUnsubscribeSelectedAsync(alice, bobMail, plan.Id, group.Key, true, default));
             await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.QueueAsync(bob, Apply(aliceMail, plan, plan.Digest)));
             await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.QueueAsync(alice, Apply(aliceMail, plan, "not-the-digest")));
             Assert.Empty(writer.Moves);
 
-            if (approveUnsubscribe)
-            {
-                var selected = Assert.IsType<CleanupPlanView>(
-                    await plans.SetUnsubscribeSelectedAsync(alice, aliceMail, plan.Id, group.Key, true, default));
-                Assert.NotEqual(plan.Digest, selected.Digest);
-                await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.QueueAsync(alice, Apply(aliceMail, selected, plan.Digest)));
-                plan = selected;
-            }
-            Assert.Empty(transport.Targets);
-
             var apply = await RunAsync(jobs, alice, Apply(aliceMail, plan, plan.Digest));
             AssertCompleted(apply);
             Assert.Equal(
-                [("n1", CleanupGrouping.GmailArchive), ("n2", CleanupGrouping.GmailArchive), ("p1", CleanupGrouping.GmailTrash),
-                    ("p2", CleanupGrouping.GmailTrash)],
+                [("n1", CleanupGrouping.GmailArchive), ("n2", CleanupGrouping.GmailArchive), ("p1", CleanupGrouping.GmailTrash)],
                 writer.Moves.Select(move => (move.MessageId, move.DestinationId)).Order());
             Assert.All(writer.Moves, move => Assert.Equal((ConnectedAccountSettings.Google, "synthetic-access-alice-gmail"),
                 (move.Provider, move.AccessToken)));
             Assert.Equal(["a1"], await GroupAsync(test, alice, aliceMail, InboxGroup.NeedsYou));
             Assert.Equal(["n1", "p1"], await GroupAsync(test, bob, bobMail, InboxGroup.LeftAlone));
-            Assert.Equal(approveUnsubscribe ? [endpoint] : Array.Empty<Uri>(), transport.Targets);
-            if (approveUnsubscribe)
-            {
-                var activity = Assert.Single(apply.Summaries, s => s.Title == "One-click unsubscribe");
-                var json = JsonSerializer.Serialize(activity);
-                Assert.Contains("1 succeeded", json);
-                Assert.DoesNotContain("Sale ends today", json);
-                Assert.DoesNotContain("alice-synthetic", json);
-                Assert.DoesNotContain("code=private", json);
-                Assert.DoesNotContain("https://", json);
-            }
 
             // Confirming again returns the finished job; nothing moves twice.
             var replay = await jobs.QueueAsync(alice, Apply(aliceMail, plan, plan.Digest));
             Assert.Equal(apply.Id, replay.Id);
-            Assert.Equal(4, writer.Moves.Count);
-            Assert.Equal(approveUnsubscribe ? 1 : 0, transport.Targets.Count);
+            Assert.Equal(3, writer.Moves.Count);
             Assert.Empty(await jobs.GetAllAsync(bob));
         }
         finally
@@ -201,8 +161,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         [.. (await test.Inbox.GetOverviewAsync(owner, new InboxQuery(Mailbox: alias), default)).Group(group).Messages
             .Select(message => message.MessageId).Order()];
 
-    private static ServiceProvider WorkerServices(InboxDatabaseTest test, IAgentFactory agents, IMailboxCleanupWriter writer,
-        HttpMessageHandler unsubscribeTransport)
+    private static ServiceProvider WorkerServices(InboxDatabaseTest test, IAgentFactory agents, IMailboxCleanupWriter writer)
     {
         var services = new ServiceCollection();
         NewsRefreshTests.AddQueueServices(services, test.Factory);
@@ -232,7 +191,6 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         services.AddTayOsCopilotJobs();
         services.AddSingleton<CleanupPlanStore>();
         services.AddSingleton(writer);
-        services.AddSingleton<IUnsubscribeSender>(_ => new UnsubscribeSender(new HttpClient(unsubscribeTransport)));
         services.AddScoped<BuildCleanupPreviewJobHandler>();
         services.AddScoped<ApplyCleanupPlanJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, BuildCleanupPreviewJobHandler>(
@@ -241,17 +199,6 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             JobKind.ApplyCleanupPlan, replaySafe: false));
         services.AddSingleton<JobWorker>();
         return services.BuildServiceProvider(validateScopes: true);
-    }
-
-    private sealed class RecordingUnsubscribeTransport : HttpMessageHandler
-    {
-        public System.Collections.Concurrent.ConcurrentQueue<Uri> Targets { get; } = new();
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Targets.Enqueue(request.RequestUri!);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
-        }
     }
 
     private sealed class RecordingCleanupWriter : IMailboxCleanupWriter

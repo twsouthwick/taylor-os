@@ -7,12 +7,7 @@ using TayOs.Data;
 namespace TayOs.Services;
 
 internal sealed record CleanupGroupView(string Key, string Sender, string Subject, string DestinationId, int Count, bool Excluded,
-    int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "")
-{
-    public CleanupUnsubscribeView? Unsubscribe { get; init; }
-}
-
-internal sealed record CleanupUnsubscribeView(int Available, int Selected, int Succeeded, int Skipped, int Blocked, int Failed, int Unknown);
+    int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "");
 
 /// <summary>
 /// Turns on meaning-based grouping and neighbour protection for a preview. <paramref name="Threshold"/> is the cosine
@@ -39,8 +34,8 @@ internal enum CleanupBuildResult { Saved, ConnectionChanged, CleanupNotEnabled, 
 
 internal enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, CancelRequested, LeaseLost, Skipped }
 
-/// <summary>One message an ApplyCleanupPlan job may act on after revalidation.</summary>
-internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey, bool UnsubscribeSelected);
+/// <summary>One message an ApplyCleanupPlan job may move after revalidation.</summary>
+internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey);
 
 internal sealed record CleanupApplyStart(CleanupStartResult Result, Guid PlanId = default, string Provider = "",
     Guid GrantRevision = default, IReadOnlyList<CleanupApplyItem>? Items = null, int Skipped = 0);
@@ -75,7 +70,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         var candidates = Candidates(db, alias, semantic);
         var total = await candidates.CountAsync(ct);
         var messages = await candidates.OrderBy(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Take(MaxItems)
-            .Select(m => new { m.ProviderMessageId, m.ContentVersion, m.Suggestion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc, m.UnsubscribeEndpoint })
+            .Select(m => new { m.ProviderMessageId, m.ContentVersion, m.Suggestion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc })
             .ToListAsync(ct);
         var plan = NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic, CleanupPlanSource.Suggestions);
         plan.Omitted = total - messages.Count;
@@ -91,9 +86,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
                 OwnerId = ownerId, PlanId = planId, ProviderMessageId = message.ProviderMessageId,
                 ContentVersion = message.ContentVersion, Action = message.Suggestion.Value, DestinationId = destination,
                 GroupKey = CleanupGrouping.GroupKey(message.SenderKey, CleanupGrouping.NormalizeSubject(message.Subject), destination),
-                SenderKey = message.SenderKey, Sender = message.Sender, Subject = message.Subject, ReceivedAtUtc = message.ReceivedAtUtc,
-                UnsubscribeFingerprint = message.Suggestion == MailSuggestion.Delete
-                    ? UnsubscribeFingerprint(ownerId, alias, message.ProviderMessageId, message.UnsubscribeEndpoint) : null
+                SenderKey = message.SenderKey, Sender = message.Sender, Subject = message.Subject, ReceivedAtUtc = message.ReceivedAtUtc
             });
         }
         if (semantic is not null && plan.Items.Count > 1)
@@ -140,7 +133,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             return (stop.Value, existing, 0);
         }
 
-        Dictionary<string, BriefingMessage>? briefingMessages = null;
+        Dictionary<string, int>? versions = null;
         if (briefingRequest is not null)
         {
             var briefing = cache is null ? null : await InboxBriefingStore.ReadCurrentAsync(db, cache, alias, briefingRequest, ct);
@@ -149,7 +142,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
                 return (CleanupBuildResult.BriefingChanged, null, 0);
             }
             var selected = InboxBriefingStore.Selected(briefing, briefingRequest.Scope).ToArray();
-            briefingMessages = selected.ToDictionary(m => m.Id, StringComparer.Ordinal);
+            versions = selected.ToDictionary(m => m.Id, m => m.ContentVersion, StringComparer.Ordinal);
             groups = selected.Select(m => new CleanupProposalGroup(
                 m.Section == BriefingSection.Junk || briefingRequest.DeleteFyi ? MailSuggestion.Delete : MailSuggestion.Archive,
                 "", [m.Id])).ToArray();
@@ -157,7 +150,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
 
         var requested = groups.SelectMany(g => g.MessageIds).Distinct(StringComparer.Ordinal).ToList();
         var eligible = await Eligible(db, alias, semantic).Where(m => requested.Contains(m.ProviderMessageId))
-            .Select(m => new { m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc, m.UnsubscribeEndpoint })
+            .Select(m => new { m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc })
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         var plan = NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic,
             briefingRequest is null ? CleanupPlanSource.Agent : CleanupPlanSource.Briefing);
@@ -171,7 +164,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             {
                 named++;
                 if (destination is null || plan.Items.Count >= MaxItems || !eligible.Remove(id, out var message)
-                    || briefingMessages is not null && briefingMessages[id].ContentVersion != message.ContentVersion)
+                    || versions is not null && versions[id] != message.ContentVersion)
                 {
                     continue;
                 }
@@ -181,9 +174,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
                     ContentVersion = message.ContentVersion, Action = group.Action, DestinationId = destination,
                     GroupKey = CleanupGrouping.GroupKey($"agent:{planId:N}", index.ToString(System.Globalization.CultureInfo.InvariantCulture), destination),
                     SenderKey = message.SenderKey, Sender = message.Sender, Subject = message.Subject,
-                    ReceivedAtUtc = message.ReceivedAtUtc, Reason = reason.Length == 0 ? null : reason,
-                    UnsubscribeFingerprint = briefingMessages?[id].Section == BriefingSection.Junk
-                        ? UnsubscribeFingerprint(ownerId, alias, id, message.UnsubscribeEndpoint) : null
+                    ReceivedAtUtc = message.ReceivedAtUtc, Reason = reason.Length == 0 ? null : reason
                 });
             }
         }
@@ -308,47 +299,26 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         return plan is null ? null : View(plan, time.GetUtcNow());
     }
 
-    public Task<CleanupPlanView?> SetBriefingGroupSelectedAsync(Guid owner, string alias, Guid planId,
-        string groupKey, bool selected, CancellationToken ct) =>
-        SetGroupSelectionAsync(owner, alias, planId, groupKey, selected, unsubscribe: false, ct);
-
-    public Task<CleanupPlanView?> SetUnsubscribeSelectedAsync(Guid owner, string alias, Guid planId, string groupKey,
-        bool selected, CancellationToken ct) =>
-        SetGroupSelectionAsync(owner, alias, planId, groupKey, selected, unsubscribe: true, ct);
-
-    private async Task<CleanupPlanView?> SetGroupSelectionAsync(Guid owner, string alias, Guid planId,
-        string groupKey, bool selected, bool unsubscribe, CancellationToken ct)
+    public async Task<CleanupPlanView?> SetBriefingGroupSelectedAsync(Guid owner, string alias, Guid planId,
+        string groupKey, bool selected, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
         var now = time.GetUtcNow();
         var plan = await db.CleanupPlans.Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId
-            && p.MailboxAlias == alias, ct);
+            && p.MailboxAlias == alias && p.Source == CleanupPlanSource.Briefing, ct);
         if (plan is null || plan.Status != CleanupPlanStatus.Prepared || plan.ExpiresAtUtc <= now
-            || (plan.Source == CleanupPlanSource.Briefing && !await InboxBriefingStore.IsCurrentPlanAsync(db, cache, planId, ct))
-            || (unsubscribe ? plan.Source == CleanupPlanSource.Agent : plan.Source != CleanupPlanSource.Briefing))
+            || !await InboxBriefingStore.IsCurrentPlanAsync(db, cache, planId, ct))
         {
             return null;
         }
-        var items = plan.Items.Where(i => i.GroupKey == groupKey && !i.Declined
-            && (!unsubscribe || !i.Excluded && i.UnsubscribeFingerprint != null)).ToList();
-        if (items.Count == 0)
+        var item = plan.Items.SingleOrDefault(i => i.GroupKey == groupKey && !i.Declined);
+        if (item is null)
         {
             return null;
         }
-        foreach (var item in items)
-        {
-            if (unsubscribe)
-            {
-                item.UnsubscribeSelected = selected;
-            }
-            else
-            {
-                item.Excluded = !selected;
-                if (!selected) item.UnsubscribeSelected = false;
-            }
-        }
+        item.Excluded = !selected;
         plan.Digest = CleanupGrouping.Digest(plan.Id, plan.GrantRevision, plan.Items);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -380,7 +350,6 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
                 item.Outcome = CleanupItemOutcome.Skipped;
                 item.OutcomeReason = "Cleanup stopped before this message.";
             }
-            SkipUnattemptedUnsubscribes(plan);
             await db.SaveChangesAsync(ct);
         }
         await transaction.CommitAsync(ct);
@@ -658,13 +627,12 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
                     nearKept.Contains(item.ProviderMessageId)));
             if (reason is null)
             {
-                eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey, item.UnsubscribeSelected));
+                eligible.Add(new(item.ProviderMessageId, item.DestinationId, item.GroupKey));
             }
             else
             {
                 item.Outcome = CleanupItemOutcome.Skipped;
                 item.OutcomeReason = reason;
-                if (item.UnsubscribeSelected) item.UnsubscribeOutcome = CleanupUnsubscribeOutcome.Skipped;
                 skipped++;
             }
         }
@@ -678,15 +646,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
     /// the plan was confirmed for is current. An attempt left in this state after a failure reads as unknown.
     /// </summary>
     public async Task<CleanupStartResult> MarkAttemptingAsync(Guid ownerId, Guid planId, string messageId, JobLease lease, CancellationToken ct,
-        bool retry = false) =>
-        (await AuthorizeAttemptAsync(ownerId, planId, messageId, lease, retry, unsubscribe: false, ct)).Result;
-
-    public Task<(CleanupStartResult Result, Uri? Endpoint)> BeginUnsubscribeAsync(Guid ownerId, Guid planId, string messageId,
-        JobLease lease, CancellationToken ct) =>
-        AuthorizeAttemptAsync(ownerId, planId, messageId, lease, retry: false, unsubscribe: true, ct);
-
-    private async Task<(CleanupStartResult Result, Uri? Endpoint)> AuthorizeAttemptAsync(Guid ownerId, Guid planId, string messageId,
-        JobLease lease, bool retry, bool unsubscribe, CancellationToken ct)
+        bool retry = false)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -694,26 +654,25 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         var plan = await db.CleanupPlans.AsNoTracking().SingleOrDefaultAsync(p => p.Id == planId && p.ApplyJobId == lease.JobId, ct);
         if (plan is null || plan.Status != CleanupPlanStatus.Applying)
         {
-            return (CleanupStartResult.NotConfirmed, null);
+            return CleanupStartResult.NotConfirmed;
         }
         if (!await IsGrantCurrentAsync(db, plan, ct))
         {
-            return (CleanupStartResult.ConnectionChanged, null);
+            return CleanupStartResult.ConnectionChanged;
         }
         switch (await lease.LockAsync(db, ct))
         {
-            case JobLeaseState.Lost: return (CleanupStartResult.LeaseLost, null);
-            case JobLeaseState.CancelRequested: return (CleanupStartResult.CancelRequested, null);
+            case JobLeaseState.Lost: return CleanupStartResult.LeaseLost;
+            case JobLeaseState.CancelRequested: return CleanupStartResult.CancelRequested;
         }
 
         // A retry reauthorizes the same attempt after a rejected token; otherwise the item must be untouched.
         var expected = retry ? CleanupItemOutcome.Attempting : (CleanupItemOutcome?)null;
         var item = await db.CleanupPlanItems
-            .SingleOrDefaultAsync(i => i.PlanId == planId && i.ProviderMessageId == messageId && !i.Excluded && i.Outcome == expected
-                && (!unsubscribe || i.UnsubscribeSelected && i.UnsubscribeOutcome == null), ct);
+            .SingleOrDefaultAsync(i => i.PlanId == planId && i.ProviderMessageId == messageId && !i.Excluded && i.Outcome == expected, ct);
         if (item is null)
         {
-            return (CleanupStartResult.NotConfirmed, null);
+            return CleanupStartResult.NotConfirmed;
         }
 
         // Recheck the message now, not only when the run started: the owner may have changed it during earlier moves.
@@ -721,8 +680,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         var current = await db.InboxMessages.AsNoTracking()
             .Where(m => m.MailboxAlias == plan.MailboxAlias && m.ProviderMessageId == messageId)
             .Select(m => new MessageState(m.ContentVersion, m.HandledAtUtc, m.Attention, m.Suggestion,
-                keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey), false,
-                unsubscribe ? m.UnsubscribeEndpoint : null))
+                keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey), false))
             .SingleOrDefaultAsync(ct);
         if (current is not null && (await NearKeptAsync(db, plan, [messageId], ct)).Count > 0)
         {
@@ -730,21 +688,6 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         }
         var reason = (plan.Source != CleanupPlanSource.Briefing || await InboxBriefingStore.IsCurrentPlanAsync(db, cache, plan.Id, ct))
             ? IneligibleReason(plan, item, current) : "The Inbox briefing changed after confirmation.";
-        Uri? endpoint = null;
-        if (unsubscribe)
-        {
-            var stored = current?.UnsubscribeEndpoint;
-            if (reason is null && plan.ExpiresAtUtc > time.GetUtcNow()
-                && item.Action == MailSuggestion.Delete && plan.Source != CleanupPlanSource.Agent
-                && stored is not null && item.UnsubscribeFingerprint == CleanupGrouping.Hash(stored))
-            {
-                endpoint = ReadUnsubscribeEndpoint(ownerId, plan.MailboxAlias, messageId, stored);
-            }
-            item.UnsubscribeOutcome = endpoint is null ? CleanupUnsubscribeOutcome.Skipped : CleanupUnsubscribeOutcome.Attempting;
-            await db.SaveChangesAsync(ct);
-            await transaction.CommitAsync(ct);
-            return (endpoint is null ? CleanupStartResult.Skipped : CleanupStartResult.Started, endpoint);
-        }
         if (reason is not null)
         {
             // A retry already sent a rejected request; that attempt made no change, so it's skipped as well.
@@ -752,35 +695,17 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             item.OutcomeReason = reason;
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
-            return (CleanupStartResult.Skipped, null);
+            return CleanupStartResult.Skipped;
         }
 
         item.Outcome = CleanupItemOutcome.Attempting;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return (CleanupStartResult.Started, null);
+        return CleanupStartResult.Started;
     }
 
     private sealed record MessageState(int ContentVersion, DateTimeOffset? HandledAtUtc, MailCategory? Attention,
-        MailSuggestion? Suggestion, bool Kept, bool NearKept, string? UnsubscribeEndpoint = null);
-
-    private string? UnsubscribeFingerprint(Guid owner, string alias, string id, string? stored) =>
-        stored is not null && ReadUnsubscribeEndpoint(owner, alias, id, stored) is not null ? CleanupGrouping.Hash(stored) : null;
-
-    private Uri? ReadUnsubscribeEndpoint(Guid owner, string alias, string id, string stored) =>
-        cache is not null && ProtectedCache.TryUnprotect(cache.ForMailbox(owner, alias, InboxStore.UnsubscribeField, id), stored, out var value)
-            && Uri.TryCreate(value, UriKind.Absolute, out var endpoint)
-            && InboxUnsubscribe.TryNormalize(endpoint, out var normalized)
-            ? normalized : null;
-
-    public async Task RecordUnsubscribeOutcomeAsync(Guid owner, Guid planId, string messageId, CleanupUnsubscribeOutcome outcome,
-        CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        await db.CleanupPlanItems.Where(i => i.PlanId == planId && i.ProviderMessageId == messageId
-                && i.UnsubscribeOutcome == CleanupUnsubscribeOutcome.Attempting)
-            .ExecuteUpdateAsync(s => s.SetProperty(i => i.UnsubscribeOutcome, outcome), ct);
-    }
+        MailSuggestion? Suggestion, bool Kept, bool NearKept);
 
     // Messages a semantic plan must now leave alone because they're close to a kept sender's learned vectors.
     private static async Task<HashSet<string>> NearKeptAsync(TayOsDbContext db, CleanupPlan plan, List<string> ids, CancellationToken ct)
@@ -858,7 +783,6 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
                 item.Outcome = CleanupItemOutcome.Skipped;
                 item.OutcomeReason = notAttemptedReason;
             }
-            SkipUnattemptedUnsubscribes(plan);
             foreach (var sender in plan.Items.Where(i => i.Outcome == CleanupItemOutcome.Moved && i.SenderKey.Length > 0)
                          .Select(i => i.SenderKey).Distinct(StringComparer.Ordinal))
             {
@@ -872,14 +796,6 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
 
     private static Task<bool> IsGrantCurrentAsync(TayOsDbContext db, CleanupPlan plan, CancellationToken ct) =>
         db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == plan.MailboxAlias && a.Revision == plan.GrantRevision && a.CleanupEnabled, ct);
-
-    private static void SkipUnattemptedUnsubscribes(CleanupPlan plan)
-    {
-        foreach (var item in plan.Items.Where(i => !i.Excluded && i.UnsubscribeSelected && i.UnsubscribeOutcome is null))
-        {
-            item.UnsubscribeOutcome = CleanupUnsubscribeOutcome.Skipped;
-        }
-    }
 
     private static async Task<InboxSenderPreference> PreferenceAsync(TayOsDbContext db, Guid ownerId, string alias, string sender,
         DateTimeOffset now, CancellationToken ct)
@@ -908,18 +824,10 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
                 var reason = plan.Source == CleanupPlanSource.Agent
                     ? CleanupGrouping.AgentReason(shown.Select(i => i.Reason).FirstOrDefault(r => r is not null))
                     : CleanupGrouping.MatchReason(shown.Count - similar.Count, similar.Count, similar.Count == 0 ? null : similar.Min(i => i.Similarity));
-                var unsubscribe = plan.Source != CleanupPlanSource.Agent && anchor.Action == MailSuggestion.Delete
-                    ? new CleanupUnsubscribeView(shown.Count(i => i.UnsubscribeFingerprint is not null),
-                        shown.Count(i => i.UnsubscribeSelected), shown.Count(i => i.UnsubscribeOutcome == CleanupUnsubscribeOutcome.Succeeded),
-                        shown.Count(i => i.UnsubscribeOutcome == CleanupUnsubscribeOutcome.Skipped),
-                        shown.Count(i => i.UnsubscribeOutcome == CleanupUnsubscribeOutcome.Blocked),
-                        shown.Count(i => i.UnsubscribeOutcome == CleanupUnsubscribeOutcome.Failed),
-                        shown.Count(i => i.UnsubscribeOutcome == CleanupUnsubscribeOutcome.Attempting))
-                    : null;
                 return new CleanupGroupView(g.Key, anchor.Sender, anchor.Subject, anchor.DestinationId, shown.Count, g.All(i => i.Excluded),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Moved), g.Count(i => i.Outcome == CleanupItemOutcome.Skipped),
                     g.Count(i => i.Outcome == CleanupItemOutcome.Failed), g.Count(i => i.Outcome == CleanupItemOutcome.Attempting),
-                    reason) { Unsubscribe = unsubscribe };
+                    reason);
             })
             .OrderBy(g => g.Excluded).ThenByDescending(g => g.Count).ThenBy(g => g.Sender, StringComparer.OrdinalIgnoreCase)
             .ThenBy(g => g.Key, StringComparer.Ordinal)

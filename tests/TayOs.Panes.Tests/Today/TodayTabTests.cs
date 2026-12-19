@@ -60,10 +60,8 @@ public sealed class TodayTabTests
             tab.FindAll(".today-dashboard__side h3").Select(heading => heading.Id));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task MailContributionDrillsIntoSyncedMailAndQueuesOnlyReviewedCleanup(bool approveUnsubscribe)
+    [Fact]
+    public async Task MailContributionDrillsIntoSyncedMailAndQueuesOnlyReviewedCleanup()
     {
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(orchestrator: orchestrator);
@@ -97,26 +95,14 @@ public sealed class TodayTabTests
         Assert.Contains("Move to Archive", review.TextContent);
         Assert.Contains("Move to Deleted Items", review.TextContent);
         Assert.DoesNotContain("Budget", review.TextContent);
-        Assert.Contains("Unsubscribe is not available", review.TextContent);
-        var unsubscribe = review.QuerySelectorAll("label").Single(l => l.TextContent.Contains("Also send", StringComparison.Ordinal))
-            .QuerySelector("input")!;
-        Assert.False(unsubscribe.HasAttribute("checked"));
-        if (approveUnsubscribe)
-        {
-            await tab.InvokeAsync(() => unsubscribe.Change(true));
-            Assert.Contains("Apply also sends 1 approved one-click unsubscribe request", tab.Find(".briefing-review").TextContent);
-        }
-        else
-        {
-            await tab.InvokeAsync(() => review.QuerySelectorAll("input")[1].Change(false));
-        }
+        await tab.InvokeAsync(() => review.QuerySelectorAll("input")[1].Change(false));
 
         await tab.InvokeAsync(() => Button(tab, "Apply").Click());
         var apply = orchestrator.Requests[1].Request;
         Assert.Equal(JobKind.ApplyCleanupPlan, apply.Kind);
         Assert.Equal("outlook-1", apply.ConnectionAlias);
         Assert.Equal(inputs.Plan.Id, apply.PreviewJobId);
-        Assert.Equal(approveUnsubscribe ? "unsubscribe-digest" : "updated-digest", apply.ConfirmationDigest);
+        Assert.Equal("updated-digest", apply.ConfirmationDigest);
     }
 
     [Fact]
@@ -393,17 +379,13 @@ public sealed class TodayTabTests
                     new("needs", 1, "Finance", "Budget", BriefingSection.NeedsYou, BriefingSection.NeedsYou, "Sign budget.",
                         "You were asked to sign.", [new("Review budget")], false),
                     new("fyi", 1, "Store", "Order", BriefingSection.Fyi, BriefingSection.Fyi, "Shipped.", "", [], true),
-                    new("junk", 1, "Deals", "Promo", BriefingSection.Junk, BriefingSection.Junk, "Sale.", "", [], true),
-                    new("flyer", 1, "Store", "Flyer", BriefingSection.Junk, BriefingSection.Junk, "Flyer.", "", [], true)
+                    new("junk", 1, "Deals", "Promo", BriefingSection.Junk, BriefingSection.Junk, "Sale.", "", [], true)
                 ], [new("Shipping", "The order is on its way.", ["fyi"])], 0);
 
             public PaneCleanupPlan Plan { get; private set; } = new(Guid.NewGuid(), "outlook-1", PaneCleanupStatus.Prepared, Now.AddMinutes(10),
                 "digest", 0, [
                     new("f", "Store", "Order", "Move to Archive", 1, false, 0, 0, 0, 0),
-                    new PaneCleanupGroup("j", "Deals", "Promo", "Move to Deleted Items", 1, false, 0, 0, 0, 0)
-                        { Unsubscribe = new(1, 0, 0, 0, 0, 0, 0) },
-                    new PaneCleanupGroup("u", "Store", "Flyer", "Move to Deleted Items", 1, false, 0, 0, 0, 0)
-                        { Unsubscribe = new(0, 0, 0, 0, 0, 0, 0) }
+                    new("j", "Deals", "Promo", "Move to Deleted Items", 1, false, 0, 0, 0, 0)
                 ]);
 
             public Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
@@ -426,16 +408,7 @@ public sealed class TodayTabTests
             public Task<PaneCleanupPlan?> SelectAsync(Guid owner, string alias, Guid planId, string key, bool selected, CancellationToken ct)
             {
                 Assert.Equal((OwnerId, "outlook-1", Plan.Id, "j", false), (owner, alias, planId, key, selected));
-                Plan = Plan with { Digest = "updated-digest", Groups = [Plan.Groups[0], Plan.Groups[1] with { Excluded = true }, Plan.Groups[2]] };
-                return Task.FromResult<PaneCleanupPlan?>(Plan);
-            }
-
-            public Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(Guid owner, string alias, Guid planId,
-                string key, bool selected, CancellationToken ct)
-            {
-                Assert.Equal((OwnerId, "outlook-1", Plan.Id, "j", true), (owner, alias, planId, key, selected));
-                var junk = Plan.Groups[1] with { Unsubscribe = Plan.Groups[1].Unsubscribe! with { Selected = 1 } };
-                Plan = Plan with { Digest = "unsubscribe-digest", Groups = [Plan.Groups[0], junk, Plan.Groups[2]] };
+                Plan = Plan with { Digest = "updated-digest", Groups = [Plan.Groups[0], Plan.Groups[1] with { Excluded = true }] };
                 return Task.FromResult<PaneCleanupPlan?>(Plan);
             }
         }

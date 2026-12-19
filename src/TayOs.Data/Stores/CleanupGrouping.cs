@@ -79,15 +79,11 @@ internal static partial class CleanupGrouping
         {
             builder.Append('\n').Append(item.ProviderMessageId).Append('\t')
                 .Append(item.ContentVersion.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(item.DestinationId);
-            if (item.UnsubscribeSelected)
-            {
-                builder.Append('\t').Append(item.UnsubscribeFingerprint);
-            }
         }
         return Hash(builder.ToString());
     }
 
-    internal static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     /// <summary>Cosine similarity of two same-sized vectors, or null when they can't be compared.</summary>
     internal static double? CosineSimilarity(ReadOnlySpan<float> a, ReadOnlySpan<float> b)

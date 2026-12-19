@@ -76,14 +76,11 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         var data = test.Data;
         var alias = await test.ConnectAsync("google", cleanup: true);
         var otherAlias = await test.ConnectAsync("graph", cleanup: true);
-        await test.SeedStandardInboxAsync(alias, (Message("p2", "Weekly deals") with
-        {
-            OneClickUnsubscribeEndpoint = new("https://lists.example.test/u/briefing-synthetic")
-        }, MailSuggestion.Delete));
+        await test.SeedStandardInboxAsync(alias);
         await data.SeedAsync(data.OwnerId, otherAlias, Message("elsewhere", "Different connection"));
         var queue = data.Queue;
         var store = data.Briefings;
-        var plans = test.Store;
+        var plans = data.BriefingCleanup;
         var snapshot = Assert.IsType<BriefingSnapshot>(await store.ReadInputsAsync(data.OwnerId, alias, 40, default));
         Assert.Equal(BriefingSection.NeedsYou, snapshot.Messages[0].Section);
         Assert.DoesNotContain(snapshot.Messages, m => m.Id is "elsewhere" or "h1");
@@ -109,17 +106,11 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             Lease(previewJob), prepare.BriefingCleanup!, default);
         Assert.Equal(CleanupBuildResult.Saved, status);
         Assert.Equal(0, dropped);
-        Assert.Equal(["n1", "n2", "p1", "p2"], await test.IncludedAsync(plan!));
+        Assert.Equal(["n1", "n2", "p1"], await test.IncludedAsync(plan!));
         Assert.True(await queue.FinishAsync(previewJob, WorkItemStatus.Completed, "Ready.", null, null, TimeSpan.Zero, default));
 
-        var junk = Assert.Single(plan!.Groups, g => g.Subject == "Weekly deals");
-        Assert.Equal((1, 0), (junk.Unsubscribe!.Available, junk.Unsubscribe.Selected));
-        var selected = Assert.IsType<CleanupPlanView>(await plans.SetUnsubscribeSelectedAsync(data.OwnerId, alias,
-            previewJob.Id, junk.Key, true, default));
-        Assert.NotEqual(plan.Digest, selected.Digest);
         var excluded = Assert.IsType<CleanupPlanView>(await plans.SetBriefingGroupSelectedAsync(data.OwnerId, alias,
-            previewJob.Id, junk.Key, false, default));
-        Assert.Equal(0, Assert.Single(excluded.Groups, g => g.Key == junk.Key).Unsubscribe!.Selected);
+            previewJob.Id, plan!.Groups.Single(g => g.DestinationId == CleanupGrouping.GmailTrash).Key, false, default));
         var confirm = new TabWorkRequest("apply", "mail", "Apply", Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: alias,
             PreviewJobId: previewJob.Id, ConfirmationDigest: excluded.Digest);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -130,7 +121,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             current with { Messages = current.Messages.Select(m => m.Id == "n1" ? m with { Section = BriefingSection.NeedsYou } : m).ToArray() }, default));
         var started = await plans.BeginApplyAsync(data.OwnerId, applyJob.Id, Lease(applyJob), default);
         Assert.Equal(CleanupStartResult.Started, started.Result);
-        Assert.Equal(3, started.Skipped);
+        Assert.Equal(2, started.Skipped);
         Assert.Empty(started.Items!);
 
         async Task<JobSnapshot> QueueAndClaimAsync(TabWorkRequest request)
@@ -227,40 +218,6 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         test.Clock.Advance(CleanupPlanStore.PreviewLifetime);
         Assert.Equal(CleanupPlanStatus.Expired, (await test.Store.GetLatestAsync(test.Data.OwnerId, alias, default))!.Status);
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.ConfirmAsync(second.Id, second.Digest));
-    }
-
-    [PostgresTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task UnsubscribeRequiresThePreviewToStillBeUnexpiredAndBindTheSameEndpoint(bool expire)
-    {
-        await using var test = await CleanupTest.CreateAsync(postgres);
-        var owner = test.Data.OwnerId;
-        var alias = await test.ConnectAsync("google", cleanup: true);
-        var message = Message("m1", "Sale") with { OneClickUnsubscribeEndpoint = new("https://lists.example.test/u/original") };
-        await test.Data.SeedAsync(owner, alias, message);
-        await test.Data.ClassifyAsync(owner, alias, ("m1", MailCategory.None, MailSuggestion.Delete));
-        var preview = await test.BuildAsync(alias);
-        var group = Assert.Single(preview.Groups);
-        Assert.Equal(1, group.Unsubscribe!.Available);
-        var selected = Assert.IsType<CleanupPlanView>(await test.Store.SetUnsubscribeSelectedAsync(owner, alias, preview.Id, group.Key, true, default));
-        if (!expire)
-        {
-            await test.Data.SeedAsync(owner, alias, message with { OneClickUnsubscribeEndpoint = new("https://lists.example.test/u/rotated") });
-        }
-        await test.ConfirmAsync(preview.Id, selected.Digest);
-        if (expire)
-        {
-            test.Clock.Advance(CleanupPlanStore.PreviewLifetime);
-        }
-
-        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
-        var apply = await test.Store.BeginApplyAsync(owner, job.Id, lease, default);
-        Assert.True(Assert.Single(apply.Items!).UnsubscribeSelected);
-        Assert.Equal((CleanupStartResult.Skipped, null), await test.Store.BeginUnsubscribeAsync(owner, preview.Id, "m1", lease, default));
-        Assert.Equal(CleanupStartResult.Started, await test.Store.MarkAttemptingAsync(owner, preview.Id, "m1", lease, default));
-        var finished = Assert.IsType<CleanupPlanView>(await test.Store.FinishApplyAsync(owner, preview.Id, "Not moved.", default));
-        Assert.Equal(1, Assert.Single(finished.Groups).Unsubscribe!.Skipped);
     }
 
     [PostgresFact]
@@ -629,7 +586,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
     {
         public InboxDataTest Data { get; } = data;
         public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
-        public CleanupPlanStore Store => Data.Cleanup(Clock);
+        public CleanupPlanStore Store => new(Data.Scoped, Clock);
 
         private PostgresJobQueue Queue => new(Data.Factory, Data.Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }),
             new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()), Clock);

@@ -12,10 +12,6 @@ internal static class MailPaneInputs
     {
         services.TryAddSingleton<IMailPaneInbox, MailPaneInbox>();
         services.TryAddSingleton<CleanupPlanStore>();
-        services.TryAddSingleton<IUnsubscribeSender>(_ => new UnsubscribeSender(new HttpClient(UnsubscribeSender.CreateHandler())
-        {
-            Timeout = TimeSpan.FromSeconds(10)
-        }));
         services.TryAddSingleton<CleanupInstructionStore>();
         services.TryAddSingleton<IMailPaneCleanup, MailPaneCleanup>();
         services.TryAddSingleton<IMailboxSelection, MailboxSelectionInput>();
@@ -111,10 +107,6 @@ internal static class MailPaneInputs
         public async Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid ownerId, Guid planId, string groupKey, bool keepSender, CancellationToken ct) =>
             ToPanePlan(await store.ExcludeGroupAsync(ownerId, planId, groupKey, keepSender, ct));
 
-        public async Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(Guid ownerId, string alias, Guid planId, string groupKey,
-            bool selected, CancellationToken ct) =>
-            ToPanePlan(await store.SetUnsubscribeSelectedAsync(ownerId, alias, planId, groupKey, selected, ct));
-
         public Task<bool> KeepSenderAsync(Guid ownerId, string alias, string messageId, CancellationToken ct) =>
             store.KeepSenderAsync(ownerId, alias, messageId, ct);
 
@@ -138,11 +130,7 @@ internal static class MailPaneInputs
                 _ => PaneCleanupStatus.Expired
             }, plan.ExpiresAtUtc, plan.Digest, plan.Omitted, plan.Groups.Select(group => new PaneCleanupGroup(group.Key, group.Sender,
                 group.Subject, CleanupGrouping.DestinationLabel(group.DestinationId), group.Count, group.Excluded, group.Moved,
-                group.Skipped, group.Failed, group.Unknown, group.MatchReason)
-            {
-                Unsubscribe = group.Unsubscribe is { } action
-                    ? new(action.Available, action.Selected, action.Succeeded, action.Skipped, action.Blocked, action.Failed, action.Unknown) : null
-            }).ToArray(), plan.Source == CleanupPlanSource.Agent);
+                group.Skipped, group.Failed, group.Unknown, group.MatchReason)).ToArray(), plan.Source == CleanupPlanSource.Agent);
     }
 
     private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
@@ -210,9 +198,5 @@ internal static class MailPaneInputs
 
         public async Task<PaneCleanupPlan?> SelectAsync(Guid owner, string alias, Guid planId, string key, bool selected, CancellationToken ct) =>
             MailPaneCleanup.ToPanePlan(await plans.SetBriefingGroupSelectedAsync(owner, alias, planId, key, selected, ct));
-
-        public async Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(Guid owner, string alias, Guid planId, string key, bool selected,
-            CancellationToken ct) =>
-            MailPaneCleanup.ToPanePlan(await plans.SetUnsubscribeSelectedAsync(owner, alias, planId, key, selected, ct));
     }
 }

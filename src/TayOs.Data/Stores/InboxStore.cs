@@ -289,12 +289,9 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         foreach (var message in batch.Upserts)
         {
             var snippet = cache.ForMailbox(ownerId, alias, "preview", message.Id);
-            var unsubscribe = cache.ForMailbox(ownerId, alias, UnsubscribeField, message.Id);
             if (existing.TryGetValue(message.Id, out var record))
             {
-                var contentUpdated = Merge(record, message, snippet, now);
-                var endpointUpdated = SaveUnsubscribeEndpoint(record, message, unsubscribe);
-                if (contentUpdated || endpointUpdated)
+                if (Merge(record, message, snippet, now))
                 {
                     updated++;
                 }
@@ -302,7 +299,6 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             else
             {
                 var created = Create(ownerId, alias, message, snippet, now);
-                SaveUnsubscribeEndpoint(created, message, unsubscribe);
                 db.InboxMessages.Add(created);
                 existing.Add(message.Id, created);
                 added++;
@@ -618,20 +614,6 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         };
         Copy(message, created, now);
         return created;
-    }
-
-    internal const string UnsubscribeField = "one-click-unsubscribe";
-
-    private static bool SaveUnsubscribeEndpoint(InboxMessageRecord record, InboxMessage message, IDataProtector protector)
-    {
-        var endpoint = message.OneClickUnsubscribeEndpoint?.AbsoluteUri;
-        var stored = record.UnsubscribeEndpoint;
-        if (stored is null ? endpoint is null : ProtectedCache.TryUnprotect(protector, stored, out var previous) && previous == endpoint)
-        {
-            return false;
-        }
-        record.UnsubscribeEndpoint = endpoint is null ? null : protector.Protect(endpoint);
-        return true;
     }
 
     private static void Copy(InboxMessage message, InboxMessageRecord record, DateTimeOffset now)

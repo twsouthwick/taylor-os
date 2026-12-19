@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219052525_AddApprovedInboxUnsubscribe";
+    public override string LastMigrationId => "20261219040531_AddNewsPreferences";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -235,17 +235,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(512)
                     .HasColumnType("character varying(512)");
 
-                b.Property<string>("UnsubscribeFingerprint")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<string>("UnsubscribeOutcome")
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)");
-
-                b.Property<bool>("UnsubscribeSelected")
-                    .HasColumnType("boolean");
-
                 b.HasKey("OwnerId", "PlanId", "ProviderMessageId");
 
                 b.ToTable("cleanup_plan_items");
@@ -434,9 +423,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Suggestion")
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)");
-
-                b.Property<string>("UnsubscribeEndpoint")
-                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset>("UpdatedAtUtc")
                     .HasColumnType("timestamp with time zone");

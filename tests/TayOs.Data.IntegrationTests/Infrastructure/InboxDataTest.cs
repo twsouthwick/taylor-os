@@ -29,7 +29,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public MessageEmbeddingStore Embeddings => new(Scoped, _cache);
     public MessageDigestStore Digests => new(Scoped, _cache);
     public InboxBriefingStore Briefings => new(Scoped, _cache);
-    public CleanupPlanStore Cleanup(TimeProvider time) => new(Scoped, time, _cache);
+    public CleanupPlanStore BriefingCleanup => new(Scoped, TimeProvider.System, _cache);
     public ConnectedAccountStore Accounts => new(Scoped, _tokens, TimeProvider.System, _signals);
     public PostgresJobQueue Queue => new(Factory, Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }), _signals, _cache);
 

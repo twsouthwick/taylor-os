@@ -44,8 +44,6 @@ internal sealed class CleanupPlanItemConfiguration(TayOsDbContext context) : IEn
         entity.Property(i => i.Outcome).HasConversion<string>().HasMaxLength(32);
         entity.Property(i => i.OutcomeReason).HasMaxLength(256);
         entity.Property(i => i.Reason).HasMaxLength(200);
-        entity.Property(i => i.UnsubscribeFingerprint).HasMaxLength(64);
-        entity.Property(i => i.UnsubscribeOutcome).HasConversion<string>().HasMaxLength(32);
     }
 }
 
