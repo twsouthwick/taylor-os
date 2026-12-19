@@ -8,11 +8,13 @@ This guide covers self-hosting the web dashboard with Docker, using
 To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
 
 > [!NOTE]
-> Taylor OS is early. The dashboard keeps a read-only copy of connected Inboxes; Copilot
-> classification and cleanup are not live yet, and nothing changes your mailbox.
+> Taylor OS is early. Every provider beyond sign-in is optional and off until you configure it.
+> Inbox and calendar sync are read-only. Copilot features need a server token, and cleanup changes a
+> mailbox only after its owner enables it for that account and confirms a preview. See
+> [OPERATIONS.md](deploy/OPERATIONS.md) for what to enable and how to run a shared server.
 
 Open **Today** for the next seven days in your device's time zone, mail that needs your attention,
-and active jobs. Refresh Outlook calendars or Outlook and Gmail Inboxes through Jobs. Each account
+and active jobs. Refresh Outlook and Google calendars or Outlook and Gmail Inboxes through Jobs. Each account
 shows its last successful refresh. While Today is open it refreshes calendars in the background every
 15 minutes; the agenda is held only in the cache for an hour, so a failed refresh keeps the last good
 agenda, and after that Today shows "Refreshing…" until a refresh succeeds. Calendar checkboxes
@@ -156,6 +158,7 @@ Back up these together:
 is signed out and previously protected data can't be read.
 
 Redis needs no backup. It holds only cached copies that Taylor OS fetches again when they're gone.
+To restore, see [Backup and recovery](deploy/OPERATIONS.md#backup-and-recovery).
 
 ### Cache (Redis)
 
@@ -198,6 +201,11 @@ The compose file sets these for you. Change them only if you run Taylor OS diffe
 | `DataProtection__CertificatePath`, `DataProtection__CertificatePassword` | Certificate (PFX with an RSA key) that encrypts stored keys. Required. |
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | Trusts the `X-Forwarded-Proto` header from the reverse proxy. Only enable it when Taylor OS can't be reached except through the proxy. |
 | `AllowedHosts` | Host names Taylor OS answers to. |
+
+Outlook, Gmail, Copilot and the semantic index are optional. Add their settings to `.env` to turn
+them on; the compose file passes them through. [OPERATIONS.md](deploy/OPERATIONS.md) has the full
+provider matrix, OAuth redirect URIs and consent, secret rotation, onboarding, retention, recovery,
+upgrades, monitoring and network access.
 
 Opening a protected page while signed out starts sign-in with your configured provider
 automatically. If no provider is configured, Taylor OS shows a sign-in unavailable message.
