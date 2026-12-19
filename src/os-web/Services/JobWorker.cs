@@ -12,7 +12,8 @@ internal sealed class JobWorker(
     IOptions<JobRunnerOptions> options,
     TimeProvider time,
     ILogger<JobWorker> logger,
-    JobLogStore? jobLogs = null) : BackgroundService
+    JobLogStore? jobLogs = null,
+    CopilotSessionJournal? copilotSessions = null) : BackgroundService
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly IReadOnlyDictionary<JobKind, JobHandlerRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
@@ -109,6 +110,9 @@ internal sealed class JobWorker(
             var backoff = TimeSpan.Zero;
             var requireCancellation = false;
             await using var log = jobLogs?.StartAttempt(job, stoppingToken);
+            // Copilot sessions the handler runs are journaled under the job's owner, not a request identity. They end
+            // with the job in IJobQueue.FinishAsync.
+            using var sessions = copilotSessions?.Begin(job);
 
             try
             {

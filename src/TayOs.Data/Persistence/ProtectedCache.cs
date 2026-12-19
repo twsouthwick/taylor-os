@@ -70,4 +70,8 @@ internal sealed class ProtectedCache(IDataProtectionProvider protection)
         var protector = protection.CreateProtector("TaylorOS.MessageDigest.v1", ownerId.ToString("N"), field);
         return threadKey is null ? protector : protector.CreateProtector(threadKey);
     }
+
+    /// <summary>Protects the redacted event payloads of one Copilot session for its owner.</summary>
+    public IDataProtector ForCopilotSession(Guid ownerId, Guid sessionId) =>
+        protection.CreateProtector("TaylorOS.CopilotSession.v1", ownerId.ToString("N"), sessionId.ToString("N"));
 }

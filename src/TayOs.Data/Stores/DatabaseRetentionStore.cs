@@ -1,10 +1,12 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> contexts, TimeProvider time)
+internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> contexts, TimeProvider time,
+    IOptions<CopilotSessionOptions>? copilotSessions = null)
 {
     private static readonly TimeSpan JobHistoryLifetime = TimeSpan.FromDays(30);
 
@@ -18,6 +20,7 @@ internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> c
             .Where(o => o.ExpiresAtUtc <= now).ExecuteDeleteAsync(ct);
         await db.CleanupPlans.IgnoreQueryFilters()
             .Where(p => p.CreatedAtUtc <= jobCutoff).ExecuteDeleteAsync(ct);
+        await CopilotSessionStore.PruneAsync(db, now, copilotSessions?.Value.Retention ?? new CopilotSessionOptions().Retention, ct);
         await db.Jobs.IgnoreQueryFilters()
             .Where(j => j.CompletedAt <= jobCutoff && j.Status != WorkItemStatus.Queued && j.Status != WorkItemStatus.Running)
             .ExecuteDeleteAsync(ct);
