@@ -268,7 +268,8 @@ Calendar code uses two features from `src/os-web/Services/AccountFeatures.cs`.
 bind it when the grant includes calendar access. It renews an expiring token, refreshes a rejected one
 once and reads again, and reports an unreadable token response as `CalendarPayloadException`.
 `ICalendarWriteFeature` previews and applies reviewed calendar changes. Only Outlook binds it
-(`GraphCalendarWriteFeature`), when the calendar grant includes `Calendars.ReadWrite`; the Calendar
+(`GraphCalendarWriteFeature`), when the account has the Calendar capability and calendar changes
+registered `Calendars.ReadWrite` as part of it; the Calendar
 pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 

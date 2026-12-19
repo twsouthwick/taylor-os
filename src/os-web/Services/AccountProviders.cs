@@ -60,8 +60,10 @@ internal sealed class AccountBinding(Guid ownerId, MailboxGrant grant, IAccessTo
         grant.Capabilities.HasFlag(capability) && scopes.Supports(grant.Provider, capability);
 
     /// <summary>
-    /// True when the grant includes <paramref name="capability"/>, a registered component uses it, and one of those
-    /// components asked for <paramref name="scope"/>, which the capability's grant therefore includes.
+    /// True when the grant includes <paramref name="capability"/> and a registered component asks for
+    /// <paramref name="scope"/> as part of it. Stored grants don't keep their scope list, so this relies on the capability
+    /// having been recorded when all of its registered scopes were granted; a grant from before a component was registered
+    /// fails at the provider and needs a reconnect.
     /// </summary>
     public bool Allows(ConnectedAccountCapabilities capability, string scope) =>
         Allows(capability) && scopes.Includes(grant.Provider, capability, scope);
