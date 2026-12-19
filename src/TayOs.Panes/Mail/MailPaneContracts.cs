@@ -34,13 +34,19 @@ public enum PaneCleanupStatus { Prepared, Confirmed, Applying, Applied, Expired 
 /// are untrusted provider text; <paramref name="MatchReason"/> is Taylor OS text explaining why the items matched.
 /// </summary>
 public sealed record PaneCleanupGroup(string Key, string Sender, string Subject, string Destination, int Count, bool Excluded,
-    int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "");
+    int Moved, int Skipped, int Failed, int Unknown, string MatchReason = "")
+{
+    public PaneCleanupUnsubscribe? Unsubscribe { get; init; }
+}
+
+public sealed record PaneCleanupUnsubscribe(int Available, int Selected, int Succeeded, int Skipped, int Blocked, int Failed, int Unknown);
 
 public sealed record PaneCleanupPlan(Guid Id, string MailboxAlias, PaneCleanupStatus Status, DateTimeOffset ExpiresAtUtc, string Digest,
     int Omitted, IReadOnlyList<PaneCleanupGroup> Groups, bool FromCopilot = false)
 {
     public IEnumerable<PaneCleanupGroup> IncludedGroups => Groups.Where(group => !group.Excluded);
     public int Included => IncludedGroups.Sum(group => group.Count);
+    public int UnsubscribeSelected => IncludedGroups.Sum(group => group.Unsubscribe?.Selected ?? 0);
 }
 
 public sealed record PaneSenderPreference(string Sender, bool KeepAlways, bool Learned, int Approved, int Declined);
@@ -58,6 +64,7 @@ public interface IMailPaneCleanup
 {
     Task<PaneCleanupPlan?> GetLatestPlanAsync(Guid ownerId, string alias, CancellationToken ct);
     Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid ownerId, Guid planId, string groupKey, bool keepSender, CancellationToken ct);
+    Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(Guid ownerId, string alias, Guid planId, string groupKey, bool selected, CancellationToken ct);
     Task<bool> KeepSenderAsync(Guid ownerId, string alias, string messageId, CancellationToken ct);
     Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(Guid ownerId, string alias, CancellationToken ct);
     Task<bool> ForgetSenderAsync(Guid ownerId, string alias, string sender, CancellationToken ct);

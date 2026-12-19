@@ -457,7 +457,7 @@ public sealed class MailTabTests
         Assert.Contains("Move 5 messages in Alice Gmail?", confirm);
         Assert.Contains("Archive (remove Inbox label): 3", confirm);
         Assert.Contains("Move to Trash: 2", confirm);
-        Assert.Contains("Nothing is sent or permanently deleted", confirm);
+        Assert.Contains("No email is sent or permanently deleted", confirm);
 
         await tab.InvokeAsync(() => tab.Find("button.confirm-cleanup").Click());
 
@@ -715,6 +715,9 @@ public sealed class MailTabTests
             Calls.Add($"exclude {groupKey} {keepSender}");
             return Task.FromResult(Plan);
         }
+
+        public Task<PaneCleanupPlan?> SetUnsubscribeSelectedAsync(Guid ownerId, string alias, Guid planId, string groupKey,
+            bool selected, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<bool> KeepSenderAsync(Guid ownerId, string alias, string messageId, CancellationToken ct)
         {

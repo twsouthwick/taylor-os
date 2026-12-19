@@ -20,6 +20,8 @@
                             {
                                 <span class="match-reason">Why grouped: @group.MatchReason</span>
                             }
+                            <CleanupUnsubscribeChoice Group="group" Disabled="@(!Mailbox.CleanupEnabled || State.Applying || State.RequestPending(Plan.MailboxAlias))"
+                                SelectedChanged="selected => State.SetUnsubscribeSelectedAsync(Plan, group, selected)" />
                         </div>
                         @if (group.Excluded)
                         {
@@ -46,8 +48,12 @@
                         {
                             <li>@destination.Key: @destination.Sum(g => g.Count)</li>
                         }
+                        @if (Plan.UnsubscribeSelected > 0)
+                        {
+                            <li>Send @Plan.UnsubscribeSelected one-click unsubscribe @(Plan.UnsubscribeSelected == 1 ? "request" : "requests") to mailing list services.</li>
+                        }
                     </ul>
-                    <span>This changes your mailbox. Each message is checked again first; anything that changed or now needs you is skipped. Nothing is sent or permanently deleted.</span>
+                    <span>This changes your mailbox. Each message is checked again first; anything that changed or now needs you is skipped. No email is sent or permanently deleted.</span>
                     <div class="mailbox-actions">
                         <button class="confirm-cleanup" @onclick="() => State.ApplyAsync(Mailbox, Plan)" disabled="@State.Applying">Confirm and apply</button>
                         <button @onclick="() => State.Confirming = null">Back</button>
@@ -56,7 +62,7 @@
             }
             else
             {
-                <button class="review-cleanup" @onclick="() => State.Confirming = Plan.Id" disabled="@(Plan.Included == 0)">Review and apply</button>
+                <button class="review-cleanup" @onclick="() => State.Confirming = Plan.Id" disabled="@(Plan.Included == 0 || State.RequestPending(Plan.MailboxAlias))">Review and apply</button>
             }
             break;
         case PaneCleanupStatus.Expired:
@@ -73,6 +79,10 @@
                     <li @key="group.Key">
                         <span>@MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject) · @group.Destination</span>
                         <span>@group.Moved moved, @group.Skipped skipped, @group.Failed failed@(group.Unknown > 0 ? $", {group.Unknown} unknown" : "")</span>
+                        @if (group.Unsubscribe is { Selected: > 0 } action)
+                        {
+                            <span>Unsubscribe: @action.Succeeded succeeded, @action.Skipped skipped, @action.Blocked blocked, @action.Failed failed, @action.Unknown unknown</span>
+                        }
                     </li>
                 }
             </ul>

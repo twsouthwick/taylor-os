@@ -47,13 +47,14 @@ internal sealed class BuildCleanupPreviewJobHandler(IConnectedAccountStore accou
 
 /// <summary>
 /// Applies the one plan its job confirmed. Each message is revalidated, attempted at most once and recorded, so a
-/// partial run shows exactly what moved. It only archives or moves mail to Deleted Items or Trash.
+/// partial run shows what moved and which explicitly approved one-click requests succeeded.
 /// </summary>
 internal sealed class ApplyCleanupPlanJobHandler(
     IConnectedAccountStore accounts,
     ConnectedAccountSettings settings,
     CleanupPlanStore plans,
     IMailboxCleanupWriter writer,
+    IUnsubscribeSender unsubscribe,
     IHttpClientFactory http,
     IDelegatedTokenRefresher tokenRefresher,
     TimeProvider time,
@@ -92,6 +93,13 @@ internal sealed class ApplyCleanupPlanJobHandler(
             for (var index = 0; index < items.Count && stop is null; index++)
             {
                 var item = items[index];
+                if (item.UnsubscribeSelected)
+                {
+                    stop = await UnsubscribeAsync(start, item, execution.Lease, ct);
+                    // Save the result before a later mailbox move can fail or be cancelled.
+                    await ReportAsync(index);
+                    if (stop is not null) break;
+                }
                 var (outcome, reason, halt) = await MoveAsync(tokens!, client, start, item, execution.Lease, ct);
                 if (outcome is null)
                 {
@@ -110,10 +118,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
                     await plans.RecordOutcomeAsync(ownerId, start.PlanId, item.MessageId, outcome.Value, reason, CancellationToken.None);
                 }
                 stop = halt;
-                // Each checkpoint carries per-group results, so Workstreams shows what moved even if the run is interrupted.
-                var progress = await plans.GetAsync(ownerId, start.PlanId, ct);
-                await execution.ReportAsync(execution.Checkpoint + 1, Math.Min(95, (index + 1) * 95 / items.Count),
-                    $"Moved {moved} of {items.Count}.", new JobResult(Summaries(execution, payload, progress), [], moved, failed + unknown), ct);
+                await ReportAsync(index + 1);
             }
             finished = true;
         }
@@ -130,20 +135,65 @@ internal sealed class ApplyCleanupPlanJobHandler(
         skipped = included.Sum(g => g.Skipped);
         failed = included.Sum(g => g.Failed);
         unknown = included.Sum(g => g.Unknown);
-        var counts = $"Moved {moved}, skipped {skipped}, failed {failed}" + (unknown > 0 ? $", {unknown} unknown" : "") + ".";
+        var counts = $"Moved {moved}, skipped {skipped}, failed {failed}" + (unknown > 0 ? $", {unknown} unknown" : "") + "."
+            + (included.Any(g => g.Unsubscribe is { Selected: > 0 })
+                ? $" Unsubscribe: {included.Sum(g => g.Unsubscribe?.Succeeded ?? 0)} succeeded of {included.Sum(g => g.Unsubscribe?.Selected ?? 0)} approved."
+                : "");
         var message = stop is null
-            ? $"{counts} Nothing was sent or permanently deleted."
-            : $"Cleanup stopped early: {stop} {counts} Nothing was sent or permanently deleted.";
+            ? $"{counts} No email was sent or permanently deleted."
+            : $"Cleanup stopped early: {stop} {counts} No email was sent or permanently deleted.";
         // An early stop is an interruption, so the job never reads as a complete apply.
-        var failedSteps = failed + unknown + (stop is null ? 0 : 1);
-        return new JobOutcome(new JobResult(Summaries(execution, payload, view), [], moved, failedSteps), message);
+        var failedSteps = failed + unknown + UnsubscribeFailures(included) + (stop is null ? 0 : 1);
+        return new JobOutcome(new JobResult(Summaries(execution, payload, view), [],
+            moved + included.Sum(g => g.Unsubscribe?.Succeeded ?? 0), failedSteps), message);
+
+        async Task ReportAsync(int complete)
+        {
+            var progress = await plans.GetAsync(ownerId, start.PlanId, ct);
+            var groups = progress?.Groups ?? [];
+            await execution.ReportAsync(execution.Checkpoint + 1, complete * 95 / items.Count, $"Moved {moved} of {items.Count}.",
+                new JobResult(Summaries(execution, payload, progress), [], moved + groups.Sum(g => g.Unsubscribe?.Succeeded ?? 0),
+                    failed + unknown + UnsubscribeFailures(groups)), ct);
+        }
     }
 
+    private static int UnsubscribeFailures(IEnumerable<CleanupGroupView> groups) =>
+        groups.Sum(g => g.Unsubscribe is { } action ? action.Blocked + action.Failed + action.Unknown : 0);
+
     private static List<TabSummary> Summaries(JobExecution execution, DashboardJobPayload payload, CleanupPlanView? plan) =>
-        plan?.Groups.Where(g => !g.Excluded).Select(g => new TabSummary($"{execution.Id}-{g.Key}", g.Sender,
-            $"{(string.IsNullOrEmpty(g.Sender) ? "(unknown sender)" : g.Sender)} · {(string.IsNullOrEmpty(g.Subject) ? "(no subject)" : g.Subject)}"
-            + $" → {CleanupGrouping.DestinationLabel(g.DestinationId)}: {g.Moved} moved, {g.Skipped} skipped, {g.Failed} failed"
-            + (g.Unknown > 0 ? $", {g.Unknown} unknown" : ""), null, payload.Source)).ToList() ?? [];
+        plan?.Groups.Where(g => !g.Excluded).Select(g =>
+        {
+            var move = $"{CleanupGrouping.DestinationLabel(g.DestinationId)}: {g.Moved} moved, {g.Skipped} skipped, {g.Failed} failed"
+                + (g.Unknown > 0 ? $", {g.Unknown} unknown" : "");
+            var id = $"{execution.Id}-{g.Key}";
+            return g.Unsubscribe is { Selected: > 0 } action
+                ? new TabSummary(id, "One-click unsubscribe",
+                    $"Unsubscribe: {action.Succeeded} succeeded, {action.Skipped} skipped, {action.Blocked} blocked, "
+                    + $"{action.Failed} failed, {action.Unknown} unknown. {move}.", null, payload.Source)
+                : new TabSummary(id, g.Sender,
+                    $"{(string.IsNullOrEmpty(g.Sender) ? "(unknown sender)" : g.Sender)} · {(string.IsNullOrEmpty(g.Subject) ? "(no subject)" : g.Subject)} → {move}",
+                    null, payload.Source);
+        }).ToList() ?? [];
+
+    private async Task<string?> UnsubscribeAsync(CleanupApplyStart start, CleanupApplyItem item, JobLease lease, CancellationToken ct)
+    {
+        var (result, endpoint) = await plans.BeginUnsubscribeAsync(lease.OwnerId, start.PlanId, item.MessageId, lease, ct);
+        switch (result)
+        {
+            case CleanupStartResult.Started when endpoint is not null:
+                var outcome = await unsubscribe.SendAsync(endpoint, ct);
+                await plans.RecordUnsubscribeOutcomeAsync(lease.OwnerId, start.PlanId, item.MessageId, outcome, CancellationToken.None);
+                return null;
+            case CleanupStartResult.Skipped:
+                return null;
+            case CleanupStartResult.CancelRequested or CleanupStartResult.LeaseLost:
+                throw new OperationCanceledException("The cleanup was cancelled or lost its lease.");
+            case CleanupStartResult.ConnectionChanged:
+                return "The account changed during cleanup. Prepare a new preview.";
+            default:
+                return "Unsubscribe was no longer authorized by this preview. Prepare a new preview.";
+        }
+    }
 
     // Returns the item's outcome (null when it was no longer attemptable), and a reason to stop the run when the rest can't
     // safely continue. Attempting means unknown. Each POST is authorized right before it is sent: after any token renewal,

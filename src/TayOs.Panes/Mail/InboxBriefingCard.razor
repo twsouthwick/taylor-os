@@ -134,8 +134,7 @@
                     </div>
                 </details>
             }
-            <p>Unsubscribe is not available yet.</p>
-            <button type="button" disabled="@(!CanReview || !junk.Any(m => m.CanMove))" @onclick="() => ReviewAsync(BriefingCleanupScope.Junk)">Review junk deletion</button>
+            <button type="button" disabled="@(!CanReview || !junk.Any(m => m.CanMove))" @onclick="() => ReviewAsync(BriefingCleanupScope.Junk)">Review junk cleanup</button>
         }
         <footer class="briefing-apply">
             <span>@(Mailbox?.CleanupEnabled == true ? "Nothing changes in your mailbox until you apply a review."
@@ -152,15 +151,23 @@
                 {
                     @foreach (var group in plan.Groups)
                     {
-                        <label class="briefing-action" @key="group.Key">
-                            <input type="checkbox" checked="@(!group.Excluded)" disabled="@_busy"
-                                @onchange="e => SelectAsync(group.Key, e.Value is true)" />
-                            @group.Destination · @MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject)
-                        </label>
+                        <div @key="group.Key">
+                            <label class="briefing-action">
+                                <input type="checkbox" checked="@(!group.Excluded)" disabled="@_busy"
+                                    @onchange="e => SelectAsync(group.Key, e.Value is true)" />
+                                @group.Destination · @MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject)
+                            </label>
+                            <CleanupUnsubscribeChoice Group="group" Disabled="@_busy" LabelClass="briefing-action"
+                                SelectedChanged="selected => SelectAsync(group.Key, selected, unsubscribe: true)" />
+                        </div>
                     }
                     @if (plan.Groups.Count == 0)
                     {
                         <p>None of these messages are still eligible for cleanup.</p>
+                    }
+                    @if (plan.UnsubscribeSelected > 0)
+                    {
+                        <p>Apply also sends @plan.UnsubscribeSelected approved one-click unsubscribe @(plan.UnsubscribeSelected == 1 ? "request" : "requests") to mailing list services.</p>
                     }
                     <button type="button" disabled="@(_busy || plan.Included == 0)" @onclick="ApplyAsync">Apply</button>
                 }
@@ -268,10 +275,12 @@
         await Context.JobsChanged.InvokeAsync();
     });
 
-    private Task SelectAsync(string key, bool selected) => RunAsync(async owner =>
+    private Task SelectAsync(string key, bool selected, bool unsubscribe = false) => RunAsync(async owner =>
     {
         if (_alias is null || _plan is not { } plan) return;
-        _plan = await Inputs.SelectAsync(owner, _alias, plan.Id, key, selected, default);
+        _plan = unsubscribe
+            ? await Inputs.SetUnsubscribeSelectedAsync(owner, _alias, plan.Id, key, selected, default)
+            : await Inputs.SelectAsync(owner, _alias, plan.Id, key, selected, default);
         if (_plan is null) _reviewStatus = "The preview changed or expired. Open a new review.";
     });
 

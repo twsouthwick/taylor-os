@@ -53,15 +53,16 @@ internal static class GraphInboxReader
 {
     internal const string Origin = "https://graph.microsoft.com/";
     internal const string DeltaUrl =
-        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$select=subject,from,receivedDateTime,isRead,bodyPreview,conversationId";
+        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$select=subject,from,receivedDateTime,isRead,bodyPreview,conversationId,internetMessageHeaders";
 
     /// <summary>A snapshot covers this window so a large Inbox still finishes; the delta link then tracks later changes.</summary>
     internal static readonly TimeSpan SnapshotWindow = TimeSpan.FromDays(30);
 
     internal static string InitialUrl(DateTimeOffset now) =>
         DeltaUrl + "&$filter=receivedDateTime+ge+" + (now - SnapshotWindow).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
-    private const string FullPrefix = "full:";
-    private const string DeltaPrefix = "delta:";
+    // Graph encodes the original $select into its cursor. Reset older cursors once to bring in the new metadata.
+    private const string FullPrefix = "full-v2:";
+    private const string DeltaPrefix = "delta-v2:";
 
     public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, TimeProvider time, CancellationToken ct)
     {
@@ -119,7 +120,10 @@ internal static class GraphInboxReader
                             DateTimeStyles.AssumeUniversal, out var received) ? received : DateTimeOffset.UnixEpoch,
                         item.TryGetProperty("isRead", out var read) && read.ValueKind == JsonValueKind.True,
                         InboxText.Clean(OAuthEmailProvider.ReadString(item, "bodyPreview"), 1024),
-                        ThreadId(OAuthEmailProvider.ReadString(item, "conversationId"))));
+                        ThreadId(OAuthEmailProvider.ReadString(item, "conversationId")))
+                    {
+                        OneClickUnsubscribeEndpoint = OneClickUnsubscribe.ReadEndpoint(item, "internetMessageHeaders")
+                    });
                 }
             }
 
@@ -157,8 +161,8 @@ internal static class GmailInboxReader
 {
     internal const string Api = "https://gmail.googleapis.com/gmail/v1/users/me/";
     internal const int SnapshotLimit = 500;
-    private const string FullPrefix = "full:";
-    private const string HistoryPrefix = "history:";
+    private const string FullPrefix = "full-v2:";
+    private const string HistoryPrefix = "history-v2:";
 
     public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, CancellationToken ct)
     {
@@ -175,13 +179,10 @@ internal static class GmailInboxReader
         {
             return await ReadSnapshotAsync(client, request, parts[1], count, parts[3], ct);
         }
-        if (cursor.StartsWith(HistoryPrefix, StringComparison.Ordinal) && parts.Length == 3 && IsHistoryId(parts[1]) && IsToken(parts[2]))
+        if (cursor.StartsWith(HistoryPrefix, StringComparison.Ordinal) && parts.Length is 2 or 3 && IsHistoryId(parts[1])
+            && (parts.Length == 2 || IsToken(parts[2])))
         {
-            return await ReadHistoryAsync(client, request, parts[1], parts[2], ct);
-        }
-        if (IsHistoryId(cursor))
-        {
-            return await ReadHistoryAsync(client, request, cursor, null, ct);
+            return await ReadHistoryAsync(client, request, parts[1], parts.Length == 3 ? parts[2] : null, ct);
         }
         throw new EmailProviderException(EmailProviderFailure.CursorExpired);
     }
@@ -206,7 +207,7 @@ internal static class GmailInboxReader
         {
             return new InboxChanges(upserts, [], $"{FullPrefix}{historyId}:{count}:{next}", true, true);
         }
-        return new InboxChanges(upserts, [], historyId, false, true);
+        return new InboxChanges(upserts, [], HistoryPrefix + historyId, false, true);
     }
 
     private static async Task<InboxChanges> ReadHistoryAsync(HttpClient client, InboxReadRequest request,
@@ -254,14 +255,15 @@ internal static class GmailInboxReader
         {
             return new InboxChanges(upserts, removed, $"{HistoryPrefix}{startHistoryId}:{next}", true, false);
         }
-        return new InboxChanges(upserts, removed, HistoryId(root), false, false);
+        return new InboxChanges(upserts, removed, HistoryPrefix + HistoryId(root), false, false);
     }
 
     // Returns null when the message no longer exists or has left the Inbox.
     private static async Task<InboxMessage?> GetMessageAsync(HttpClient client, InboxReadRequest request, string id, CancellationToken ct)
     {
         using var json = await GetAsync(client, request,
-            $"messages/{Uri.EscapeDataString(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject", ct);
+            $"messages/{Uri.EscapeDataString(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject"
+            + "&metadataHeaders=List-Unsubscribe&metadataHeaders=List-Unsubscribe-Post", ct);
         if (json is null)
         {
             return null;
@@ -299,7 +301,10 @@ internal static class GmailInboxReader
         return new InboxMessage(id, InboxText.Clean(from, 256), InboxText.Clean(subject, 512), received,
             !labels.Contains("UNREAD"),
             InboxText.Clean(WebUtility.HtmlDecode(OAuthEmailProvider.ReadString(root, "snippet")), 1024),
-            OAuthEmailProvider.ReadString(root, "threadId") is { } threadId && IsToken(threadId) ? threadId : null);
+            OAuthEmailProvider.ReadString(root, "threadId") is { } threadId && IsToken(threadId) ? threadId : null)
+        {
+            OneClickUnsubscribeEndpoint = payload.ValueKind == JsonValueKind.Object ? OneClickUnsubscribe.ReadEndpoint(payload, "headers") : null
+        };
     }
 
     private static async Task<JsonDocument?> GetAsync(HttpClient client, InboxReadRequest request, string path, CancellationToken ct,
