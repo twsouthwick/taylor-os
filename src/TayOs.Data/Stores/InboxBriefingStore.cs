@@ -21,7 +21,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
     public async Task<IReadOnlyList<InboxMailboxView>> MailboxesAsync(Guid owner, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        return await InboxStore.ReadMailboxesAsync(db, ct, requireMail: true);
+        return await InboxQueries.ReadMailboxesAsync(db, ct, requireMail: true);
     }
 
     public async Task<BriefingSnapshot?> ReadInputsAsync(Guid owner, string alias, int limit, CancellationToken ct)
@@ -60,7 +60,7 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         }
 
         var eligible = CleanupPlanStore.Eligible(db, alias, null);
-        var rows = await InboxStore.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
+        var rows = await InboxQueries.WithEffectiveAttention(db, db.InboxMessages.AsNoTracking()
                 .Where(m => m.MailboxAlias == alias && m.HandledAtUtc == null))
             .OrderByDescending(row => row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe)
             .ThenByDescending(row => row.Message.ReceivedAtUtc).ThenBy(row => row.Message.ProviderMessageId).Take(limit)
