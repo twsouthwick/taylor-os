@@ -166,7 +166,7 @@ public sealed class TayOsDbContext : DbContext
         modelBuilder.ApplyConfiguration(new NewsPublisherConfiguration(this));
         modelBuilder.ApplyConfiguration(new NewsPreferenceConfiguration(this));
 
-        modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration());
+        modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)

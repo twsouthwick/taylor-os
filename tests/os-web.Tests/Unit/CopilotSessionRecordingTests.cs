@@ -130,7 +130,8 @@ public sealed class CopilotSessionRecordingTests
         var job = test.Job();
         job = job with { ExecutionUser = TayOsUser.ForTest(job.OwnerId) };
         var queue = Substitute.For<IJobQueue>();
-        queue.ClaimAsync(default).Returns(job);
+        var claims = Substitute.For<IJobClaimStore>();
+        claims.ClaimAsync(default).Returns(job);
         var handler = Substitute.For<IJobHandler<DashboardJobPayload>>();
         handler.RunAsync(Arg.Any<DashboardJobPayload>(), Arg.Any<JobExecution>(), Arg.Any<CancellationToken>())
             .Returns(async call =>
@@ -140,7 +141,7 @@ public sealed class CopilotSessionRecordingTests
                 await agent.RunAsync("Synthetic prompt.");
                 return new JobOutcome(Done, "Done.");
             });
-        var registrations = new ServiceCollection().AddScoped(_ => handler).AddSingleton(queue);
+        var registrations = new ServiceCollection().AddScoped(_ => handler).AddSingleton(queue).AddSingleton(claims);
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
         using var worker = new JobWorker(queue, new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),

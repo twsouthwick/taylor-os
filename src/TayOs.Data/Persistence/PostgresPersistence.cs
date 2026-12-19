@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Services;
 
 namespace TayOs.Data;
 
@@ -16,6 +17,7 @@ internal static class PostgresPersistence
         services.AddSingleton<OwnerDatabase>();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresDataProtection(configuration, isDevelopment);
+        PostgresJobSystemStore.Register(services);
     }
 
     internal static async Task MigrateTaylorOsPostgresAsync(this IServiceProvider services)

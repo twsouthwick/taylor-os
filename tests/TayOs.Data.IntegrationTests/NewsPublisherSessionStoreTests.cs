@@ -117,10 +117,12 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var first = Assert.IsType<NewsPublisherFetchSession>(await sessions.ReadForFetchAsync(alice, publisher, origin, default)).Revision;
         Assert.True(await sessions.SaveAsync(alice, publisher, origin, cookies, default));
         var second = Assert.IsType<NewsPublisherFetchSession>(await sessions.ReadForFetchAsync(alice, publisher, origin, default)).Revision;
-        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
+        var options = Options.Create(new JobRunnerOptions());
+        var queue = new PostgresJobQueue(contexts, options, new JobSignals(),
             new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
+        var systemJobs = new PostgresJobSystemStore(factory, options, changes);
         await queue.EnqueueAsync(alice, new TabWorkRequest("refresh", "news", "Refresh", Kind: JobKind.RefreshNews), replaySafe: true, default);
-        var claimed = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        var claimed = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         var lease = new JobLease(alice, claimed.Id, claimed.LeaseToken);
 
         // Read before the owner signed in again, or before they signed in at all: dropped, not saved over the new session.

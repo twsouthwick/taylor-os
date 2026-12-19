@@ -218,7 +218,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var work = await orchestrator.QueueAsync(owner, Request("initial"));
         Assert.Equal(work.Id, (await orchestrator.QueueAsync(owner, Request("initial"))).Id);
 
-        var firstAttempt = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        await using var claimScope = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+        var firstAttempt = Assert.IsType<JobSnapshot>(await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
         await using (var scope = services.CreateAsyncScope())
         {
             var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
@@ -280,7 +281,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddTaylorOsExecutionScopes();
         services.AddSingleton<PostgresJobQueue>();
         services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
-        services.AddSingleton<INewsRefreshScheduleStore>(provider => provider.GetRequiredService<PostgresJobQueue>());
+        PostgresJobSystemStore.Register(services);
         services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
         services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
         services.AddOptions<JobRunnerOptions>();

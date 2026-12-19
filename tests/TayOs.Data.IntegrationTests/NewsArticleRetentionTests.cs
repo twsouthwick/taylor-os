@@ -49,11 +49,13 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         await otherDb.SaveChangesAsync();
 
         var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()),
+        var options = Options.Create(new JobRunnerOptions());
+        var queue = new PostgresJobQueue(contexts, options,
             new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()), changes, time);
+        var systemJobs = new PostgresJobSystemStore(factory, options, changes);
         var enqueued = await queue.EnqueueAsync(reader,
             new("refresh", "news", "Refresh news feeds", Kind: JobKind.RefreshNews), replaySafe: true, default);
-        var job = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(enqueued.Id, job.Id);
         var store = new NewsRefreshStore(contexts, time, changes);
         var article = new SourceArticle(ArticleAvailability.FullArticle, "Fixture article",

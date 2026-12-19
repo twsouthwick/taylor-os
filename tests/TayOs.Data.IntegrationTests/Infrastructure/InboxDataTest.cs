@@ -32,7 +32,9 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public InboxBriefingStore Briefings => new(Scoped, _cache, TimeProvider.System);
     public CleanupPlanStore BriefingCleanup => new(Scoped, TimeProvider.System, _cache);
     public ConnectedAccountStore Accounts => new(Scoped, _tokens, TimeProvider.System, _changes);
-    public PostgresJobQueue Queue => new(Factory, Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }), _signals, _cache, _changes);
+    private static IOptions<JobRunnerOptions> QueueOptions => Options.Create(new JobRunnerOptions { MaxConcurrency = 8 });
+    public PostgresJobQueue Queue => new(Scoped, QueueOptions, _signals, _cache, _changes);
+    public PostgresJobSystemStore SystemJobs => new(Factory, QueueOptions, _changes);
 
     public static InboxMessage Message(string id, string subject, bool isRead = false) =>
         new(id, $"Sender {id} <{id}@example.test>", subject, Received.AddMinutes(id[0]), isRead, $"Preview of {subject}");
@@ -76,7 +78,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     {
         var queued = await Queue.EnqueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Sync",
             Kind: JobKind.SyncInbox, ConnectionAlias: alias), replaySafe: true, default);
-        var claimed = Assert.IsType<JobSnapshot>(await Queue.ClaimAsync(default));
+        var claimed = Assert.IsType<JobSnapshot>(await SystemJobs.ClaimAsync(default));
         Assert.Equal(queued.Id, claimed.Id);
         return (claimed, new JobLease(ownerId, claimed.Id, claimed.LeaseToken));
     }

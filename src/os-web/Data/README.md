@@ -15,6 +15,7 @@ owner's row lock. It throws `OwnerMissingException` if that row is gone.
 
 The raw EF factory is reserved for startup migrations, sign-in before a local owner is known, the
 shared data protection key ring, cross-owner job claims and scheduling, and system retention.
+User contexts cannot read the shared key ring or resolve the cross-owner job store.
 The internal `OwnerDatabase` bridge keeps existing explicit-owner store calls working until
 [#302](https://github.com/twsouthwick/taylor-os/issues/302) and
 [#303](https://github.com/twsouthwick/taylor-os/issues/303) move those stores to the current-user scope.

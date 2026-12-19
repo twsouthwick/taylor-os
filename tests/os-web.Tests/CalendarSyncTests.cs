@@ -35,7 +35,9 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var cache = new ProtectedCache(protection);
         var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
         var connections = new ConnectedAccountStore(contexts, protection, clock, changes);
-        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) }), signals, cache, changes);
+        var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
+        var queue = new PostgresJobQueue(contexts, options, signals, cache, changes);
+        var systemJobs = new PostgresJobSystemStore(factory, options, changes);
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IOwnerChangePublisher>(changes);
@@ -96,7 +98,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         // A first refresh for an outdated grant revision is rejected, and refreshes of one connection share a job.
         await Assert.ThrowsAsync<InvalidOperationException>(() => orchestrator.QueueAsync(owner, new("stale-first-sync", "Today",
             "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = Guid.NewGuid() }));
-        var due = Assert.Single(await queue.ListFirstCalendarSyncsAsync(default), due => due.OwnerId == owner && due.Alias == graphAlias);
+        var due = Assert.Single(await systemJobs.ListFirstCalendarSyncsAsync(default), due => due.OwnerId == owner && due.Alias == graphAlias);
         var firstRefresh = await orchestrator.QueueAsync(owner, new(JobAdmission.FirstCalendarSyncRequestId(due.Alias, due.Revision),
             "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = due.Revision });
         Assert.Equal(firstRefresh.Id, (await QueueAsync(owner, graphAlias)).Id);
@@ -112,7 +114,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("Google event", Assert.Single(Assert.Single(google.Included!.Calendars).Events).Title);
         Assert.False(google.SupportsChanges);
         Assert.True((await ReadCalendarAccountAsync(graphAlias)).SupportsChanges);
-        Assert.DoesNotContain(await queue.ListFirstCalendarSyncsAsync(default),
+        Assert.DoesNotContain(await systemJobs.ListFirstCalendarSyncsAsync(default),
             due => due.OwnerId == owner || due.OwnerId == other || due.OwnerId == googleOwner);
 
         var saved = await ReadCalendarAccountAsync(graphAlias);
@@ -228,7 +230,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
 
         async Task RunNextAsync()
         {
-            var job = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+            var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
             await using var scope = provider.CreateAsyncScope();
             var handler = Assert.Single(scope.ServiceProvider.GetServices<JobHandlerRegistration>());
             JobOutcome outcome;

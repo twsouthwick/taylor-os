@@ -73,7 +73,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         await AssertPreviewAsync(alice, preview, exists: false);
         await AssertPreviewAsync(alice, secondPreview, exists: true);
         await AssertPreviewAsync(bob, bobsPreview, exists: true);
-        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
+        var queue = new PostgresJobQueue(contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
             new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
         await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(alice,
             new TabWorkRequest("stale-preview", "mail", "confirm", Kind: JobKind.ApplyCleanupPlan, PreviewJobId: preview.Job),

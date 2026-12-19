@@ -24,8 +24,10 @@ public sealed class CalendarSyncEligibilityTests(PostgresFixture postgres)
         var signals = new JobSignals();
         var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var accounts = new ConnectedAccountStore(contexts, protection, time, changes);
-        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()), signals,
+        var options = Options.Create(new JobRunnerOptions());
+        var queue = new PostgresJobQueue(contexts, options, signals,
             new ProtectedCache(protection), changes, time);
+        var systemJobs = new PostgresJobSystemStore(factory, options, changes);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         const ConnectedAccountCapabilities calendar = ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar;
@@ -35,7 +37,7 @@ public sealed class CalendarSyncEligibilityTests(PostgresFixture postgres)
         var google = await ConnectAsync(bob, ConnectedAccountProviders.Google, "google-calendar", calendar);
         await ConnectAsync(bob, ConnectedAccountProviders.Google, "gmail", ConnectedAccountCapabilities.Mail);
 
-        var due = await queue.ListFirstCalendarSyncsAsync(default);
+        var due = await systemJobs.ListFirstCalendarSyncsAsync(default);
         Assert.Equal(new[] { (alice, outlook), (alice, second), (bob, google) }.Order(),
             due.Select(account => (account.OwnerId, account.Alias)).Order());
 

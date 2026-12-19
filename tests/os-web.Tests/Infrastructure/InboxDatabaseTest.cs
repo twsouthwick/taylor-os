@@ -55,6 +55,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.Configure<JobRunnerOptions>(_ => { });
         services.AddSingleton(Factory);
         services.AddSingleton<OwnerDatabase>();
+        services.AddTaylorOsExecutionScopes();
+        PostgresJobSystemStore.Register(services);
         services.AddSingleton<JobSignals>();
         services.AddOwnerChanges();
         services.AddSingleton<PostgresJobQueue>();

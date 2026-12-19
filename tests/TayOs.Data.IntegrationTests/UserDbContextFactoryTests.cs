@@ -107,6 +107,14 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         var element = new XElement("key", new XAttribute("id", "synthetic"));
         keys.StoreElement(element, "test-key");
         Assert.True(XNode.DeepEquals(element, Assert.Single(keys.GetAllElements())));
+
+        await using var user = services.CreateAsyncScope();
+        Bind(user.ServiceProvider, owner);
+        await using var db = await user.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreateDbContextAsync();
+        Assert.Empty(await db.DataProtectionKeys.ToListAsync());
+        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IJobClaimStore>());
+        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>());
+        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<INewsRefreshScheduleStore>());
     }
 
     private static ServiceProvider CreateServices(PostgresTestDatabase database)

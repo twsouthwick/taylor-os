@@ -72,14 +72,13 @@ public sealed class PersistenceBoundaryTests
             "TayOs.Data/Persistence/PostgresXmlRepository.cs", // The app-wide key ring has no owner.
             "TayOs.Data/Stores/AppUserStore.cs", // Sign-in resolves the owner before an owner scope exists.
             "TayOs.Data/Stores/DatabaseRetentionStore.cs", // Expiry and stale attempts span all owners.
-            "TayOs.Data/Stores/PostgresJobQueue.cs" // The worker and schedulers consider all owners.
+            "TayOs.Data/Stores/PostgresJobSystemStore.cs" // The worker and schedulers consider all owners.
         ];
         string[] queryFilterExemptions =
         [
             "TayOs.Data/Stores/AppUserStore.cs",
             "TayOs.Data/Stores/DatabaseRetentionStore.cs",
-            "TayOs.Data/Stores/PostgresJobQueue.Leases.cs",
-            "TayOs.Data/Stores/PostgresJobQueue.Schedules.cs"
+            "TayOs.Data/Stores/PostgresJobSystemStore.cs"
         ];
 
         var root = new DirectoryInfo(AppContext.BaseDirectory);
