@@ -32,9 +32,9 @@ else
         </nav>
 
         <main class="tab-panel">
-            @if (CurrentTab is not null)
+            @if (ShowActivePane && CurrentTab is not null)
             {
-                <CascadingValue Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
+                <CascadingValue @key="ActivePaneKey" Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
                     @CurrentTab.Content
                 </CascadingValue>
             }
@@ -52,6 +52,13 @@ else
     [Parameter]
     public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = Array.Empty<WorkItemProgress>();
 
+    [Parameter]
+    public object? ActivePaneKey { get; set; }
+
+    [Parameter]
+    public bool ShowActivePane { get; set; } = true;
+
+    private object? _activePaneKey;
     private PaneDestination _destination = new(string.Empty);
     private string SelectedTabId => _destination.PaneId;
 
@@ -63,6 +70,12 @@ else
 
     protected override void OnParametersSet()
     {
+        if (_activePaneKey != ActivePaneKey)
+        {
+            _activePaneKey = ActivePaneKey;
+            _destination = new(SelectedTabId);
+        }
+
         if (string.IsNullOrWhiteSpace(SelectedTabId) && !string.IsNullOrWhiteSpace(DefaultTabId))
         {
             _destination = new(DefaultTabId);

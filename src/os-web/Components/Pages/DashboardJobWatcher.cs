@@ -9,6 +9,7 @@ internal sealed class DashboardJobWatcher(
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private readonly List<Task> _watches = [];
+    private Task<bool> _initialRead = Task.FromResult(true);
     private long _refreshVersion;
     private bool _watching;
     private bool _disposed;
@@ -28,12 +29,29 @@ internal sealed class DashboardJobWatcher(
         Owner = ownerId is Guid id ? new(id) : null;
         WorkItems = [];
         Error = null;
+        _initialRead = Task.FromResult(true);
         _watching = false;
         previous?.Dispose();
         return true;
     }
 
     public Task RefreshAsync() => Owner is { } owner ? RefreshAsync(owner) : Task.CompletedTask;
+
+    public async Task LoadInitialAsync()
+    {
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _initialRead = completion.Task;
+        var finished = false;
+        try
+        {
+            await RefreshAsync();
+            finished = true;
+        }
+        finally
+        {
+            completion.SetResult(finished);
+        }
+    }
 
     public void StartWatching(Func<Task> changed, Func<Exception, Task> dispatchError)
     {
@@ -44,15 +62,20 @@ internal sealed class DashboardJobWatcher(
 
         _watching = true;
         _watches.RemoveAll(task => task.IsCompletedSuccessfully);
-        _watches.Add(WatchAsync(owner, changed, dispatchError));
+        _watches.Add(WatchAsync(owner, _initialRead, changed, dispatchError));
     }
 
-    private async Task WatchAsync(OwnerScope owner, Func<Task> changed, Func<Exception, Task> dispatchError)
+    private async Task WatchAsync(OwnerScope owner, Task<bool> initialRead, Func<Task> changed, Func<Exception, Task> dispatchError)
     {
         using var subscription = signals.Subscribe(owner.Id);
         var ct = owner.Token;
         try
         {
+            if (!await initialRead.WaitAsync(ct))
+            {
+                return;
+            }
+
             while (!ct.IsCancellationRequested)
             {
                 await RefreshAsync(owner);
@@ -91,13 +114,14 @@ internal sealed class DashboardJobWatcher(
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
+        catch (Exception exception) when (ct.IsCancellationRequested || version != _refreshVersion)
+        {
+            logger.LogDebug(exception, "Discarding a failed read for an obsolete dashboard snapshot.");
+        }
         catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception))
         {
             logger.LogWarning(exception, "Could not load dashboard jobs.");
-            if (!ct.IsCancellationRequested && version == _refreshVersion)
-            {
-                Error = "Job status is temporarily unavailable.";
-            }
+            Error = "Job status is temporarily unavailable.";
         }
     }
 

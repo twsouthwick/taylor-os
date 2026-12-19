@@ -14,19 +14,23 @@ public sealed class DashboardJobWatcherTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
 
-    [Fact]
-    public async Task RefreshKeepsLastGoodSnapshotOnFailureAndIgnoresAStaleResult()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshKeepsLastGoodSnapshotOnFailureAndDiscardsStaleReads(bool fail)
     {
         var owner = Guid.NewGuid();
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         var delayed = new TaskCompletionSource<IReadOnlyList<WorkItemProgress>>();
         var before = Snapshot("before");
         var recovered = Snapshot("recovered");
+        var unexpected = new InvalidOperationException("Current refresh failed.");
         orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(
             Task.FromResult(before),
             delayed.Task,
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())),
-            Task.FromResult(recovered));
+            Task.FromResult(recovered),
+            Task.FromException<IReadOnlyList<WorkItemProgress>>(unexpected));
         await using var watcher = new DashboardJobWatcher(orchestrator, new(), new FakeTimeProvider(), NullLogger.Instance);
         watcher.SetOwner(owner);
         await watcher.RefreshAsync();
@@ -37,10 +41,45 @@ public sealed class DashboardJobWatcherTests
         Assert.Equal("Job status is temporarily unavailable.", watcher.Error);
 
         await watcher.RefreshAsync();
-        delayed.SetResult(Snapshot("stale"));
+        if (fail)
+        {
+            delayed.SetException(new InvalidOperationException("Obsolete refresh failed."));
+        }
+        else
+        {
+            delayed.SetResult(Snapshot("stale"));
+        }
         await stale;
         Assert.Same(recovered, watcher.WorkItems);
         Assert.Null(watcher.Error);
+        Assert.Same(unexpected, await Assert.ThrowsAsync<InvalidOperationException>(watcher.RefreshAsync));
+    }
+
+    [Fact]
+    public async Task WatchCatchUpWaitsForTheInitialSnapshotAndRetainsItWhenCatchUpFails()
+    {
+        var owner = Guid.NewGuid();
+        var initial = new TaskCompletionSource<IReadOnlyList<WorkItemProgress>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        var snapshot = Snapshot("initial");
+        orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(initial.Task,
+            Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())));
+        await using var watcher = new DashboardJobWatcher(orchestrator, new(), new FakeTimeProvider(), NullLogger.Instance);
+        watcher.SetOwner(owner);
+        var load = watcher.LoadInitialAsync();
+        watcher.StartWatching(() =>
+        {
+            changed.SetResult();
+            return Task.CompletedTask;
+        }, UnexpectedError);
+
+        await orchestrator.Received(1).GetAllAsync(owner, Arg.Any<CancellationToken>());
+        initial.SetResult(snapshot);
+        await load;
+        await changed.Task.WaitAsync(Watchdog);
+        Assert.Same(snapshot, watcher.WorkItems);
+        Assert.Equal("Job status is temporarily unavailable.", watcher.Error);
     }
 
     [Fact]

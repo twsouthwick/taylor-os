@@ -27,7 +27,8 @@
 {
     <p role="status">@_actionMessage</p>
 }
-<DashboardShell Tabs="@Tabs" DefaultTabId="@(AccountsOutcome is null ? "today" : "accounts")" WorkItems="@_jobs.WorkItems" />
+<DashboardShell Tabs="@Tabs" DefaultTabId="@(AccountsOutcome is null ? "today" : "accounts")" WorkItems="@_jobs.WorkItems"
+                ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_jobs.Owner is not null)" />
 
 @code {
     [CascadingParameter]
@@ -72,10 +73,20 @@
             ChangeOwner(null);
         }
 
-        var ownerId = OwnerIdentity.GetOwnerId((await authentication).User);
+        Guid? ownerId;
+        try
+        {
+            ownerId = OwnerIdentity.GetOwnerId((await authentication).User);
+        }
+        catch (Exception exception) when (!ReferenceEquals(_authentication, authentication))
+        {
+            Logger.LogDebug(exception, "Discarding a failed authentication task that is no longer current.");
+            return;
+        }
+
         if (ReferenceEquals(_authentication, authentication) && ChangeOwner(ownerId))
         {
-            await _jobs.RefreshAsync();
+            await _jobs.LoadInitialAsync();
         }
     }
 
@@ -156,6 +167,6 @@
     public ValueTask DisposeAsync()
     {
         _authentication = null;
-        return _jobs.DisposeAsync();
+        return _jobs?.DisposeAsync() ?? ValueTask.CompletedTask;
     }
 }

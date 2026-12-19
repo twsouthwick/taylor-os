@@ -1,8 +1,9 @@
+using Microsoft.Extensions.Logging;
 using TayOs.Models;
 
 namespace TayOs.Components.Panes.Workstreams;
 
-public sealed class JobLogState : IDisposable
+public sealed class JobLogState(ILogger logger) : IDisposable
 {
     private string? _jobId;
     private Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? _reader;
@@ -53,6 +54,10 @@ public sealed class JobLogState : IDisposable
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
+        }
+        catch (Exception exception) when (request.IsCancellationRequested)
+        {
+            logger.LogDebug(exception, "Discarding a failed read for an obsolete job log.");
         }
         finally
         {

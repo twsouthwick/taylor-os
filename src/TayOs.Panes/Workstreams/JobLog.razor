@@ -1,4 +1,5 @@
 @implements IDisposable
+@inject Microsoft.Extensions.Logging.ILogger<JobLog> Logger
 
 <section aria-label="Job log" class="job-log">
     <h4>Job log</h4>
@@ -29,9 +30,11 @@
     [Parameter, EditorRequired] public WorkItemProgress Item { get; set; } = default!;
     [Parameter, EditorRequired] public Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>> Read { get; set; } = default!;
 
-    private readonly JobLogState _state = new();
+    private JobLogState _state = default!;
+
+    protected override void OnInitialized() => _state = new(Logger);
 
     protected override Task OnParametersSetAsync() => _state.LoadAsync(Item, Read);
 
-    public void Dispose() => _state.Dispose();
+    public void Dispose() => _state?.Dispose();
 }

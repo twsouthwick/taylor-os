@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Models;
 using Xunit;
@@ -10,7 +11,7 @@ public sealed class JobLogStateTests
     [Fact]
     public async Task RepeatedParametersDoNotRestartABusyReadButRunningLogsStillRefresh()
     {
-        using var state = new JobLogState();
+        using var state = new JobLogState(NullLogger.Instance);
         var item = TasksTabTests.Job("running", WorkItemStatus.Running);
         var pending = new TaskCompletionSource<IReadOnlyList<JobLogEntry>?>();
         var reads = 0;
@@ -34,7 +35,7 @@ public sealed class JobLogStateTests
     [Fact]
     public async Task TerminalFailureCanRecoverAndOnlyACurrentSuccessfulResultIsCached()
     {
-        using var state = new JobLogState();
+        using var state = new JobLogState(NullLogger.Instance);
         var item = TasksTabTests.Job("completed", WorkItemStatus.Completed);
         var reads = 0;
         Task<IReadOnlyList<JobLogEntry>?> Read(string id, CancellationToken ct) =>
@@ -57,11 +58,12 @@ public sealed class JobLogStateTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ChangingTheJobOrReaderCancelsTheReadAndRejectsItsLateResult(bool changeReader)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ChangingTheJobOrReaderDiscardsLateResultsAndFailures(bool changeReader, bool fail)
     {
-        using var state = new JobLogState();
+        using var state = new JobLogState(NullLogger.Instance);
         var item = TasksTabTests.Job("sample", WorkItemStatus.Completed);
         var old = new TaskCompletionSource<IReadOnlyList<JobLogEntry>?>();
         var current = new TaskCompletionSource<IReadOnlyList<JobLogEntry>?>();
@@ -86,15 +88,32 @@ public sealed class JobLogStateTests
 
         current.SetResult([Entry("Current scope")]);
         await load;
-        old.SetResult([Entry("Previous scope")]);
+        if (fail)
+        {
+            old.SetException(new InvalidOperationException("Obsolete reader failed."));
+        }
+        else
+        {
+            old.SetResult([Entry("Previous scope")]);
+        }
         await oldLoad;
         Assert.Equal("Current scope", Assert.Single(state.Entries!).Message);
     }
 
     [Fact]
+    public async Task UnexpectedFailureFromTheCurrentReaderStillSurfaces()
+    {
+        using var state = new JobLogState(NullLogger.Instance);
+        var item = TasksTabTests.Job("running", WorkItemStatus.Running);
+        var error = new InvalidOperationException("Current reader failed.");
+        Assert.Same(error, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            state.LoadAsync(item, (_, _) => Task.FromException<IReadOnlyList<JobLogEntry>?>(error))));
+    }
+
+    [Fact]
     public async Task DisposingCancelsTheReadAndPreventsNewReads()
     {
-        var state = new JobLogState();
+        var state = new JobLogState(NullLogger.Instance);
         var item = TasksTabTests.Job("running", WorkItemStatus.Running);
         var pending = new TaskCompletionSource<IReadOnlyList<JobLogEntry>?>();
         CancellationToken token = default;
