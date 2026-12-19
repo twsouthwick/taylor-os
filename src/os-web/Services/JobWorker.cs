@@ -110,9 +110,8 @@ internal sealed class JobWorker(
             var backoff = TimeSpan.Zero;
             var requireCancellation = false;
             await using var log = jobLogs?.StartAttempt(job, stoppingToken);
-            // Copilot sessions the handler runs are journaled under the job's owner, not a request identity. They end
-            // with the job in IJobQueue.FinishAsync.
-            using var sessions = copilotSessions?.Begin(job);
+            // Automatic triage sends full conversation text, which must not be kept in the session journal.
+            using var sessions = job.Kind == JobKind.TriageInbox ? null : copilotSessions?.Begin(job);
 
             try
             {

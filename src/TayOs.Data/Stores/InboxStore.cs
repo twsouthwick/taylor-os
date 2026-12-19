@@ -82,6 +82,13 @@ internal enum InboxDisposition { Handled, NotForMe, NeedsMe }
 internal sealed record InboxAttentionUndo(string Alias, string MessageId, int ContentVersion, Guid GrantRevision,
     InboxDisposition Disposition, DateTimeOffset ChangedAt, MailCategory? Attention, DateTimeOffset? ClassifiedAt);
 
+internal sealed class EffectiveInboxAttention
+{
+    public required InboxMessageRecord Message { get; init; }
+    public MailCategory? Category { get; init; }
+    public bool Automatic { get; init; }
+}
+
 internal sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, IReadOnlyList<InboxGroupPage> Groups, int NeedsYouTotal)
 {
     public static InboxOverview Empty { get; } = new([], [], 0);
@@ -101,7 +108,10 @@ internal sealed record InboxApplyResult(InboxWriteResult Result, int Added = 0, 
 
 /// <summary>Changes read from the provider in one sync, applied atomically.</summary>
 internal sealed record InboxSyncBatch(
-    IReadOnlyCollection<InboxMessage> Upserts, IReadOnlyCollection<string> Removed, bool IsFullSnapshot, string Cursor, bool CursorReset);
+    IReadOnlyCollection<InboxMessage> Upserts, IReadOnlyCollection<string> Removed, bool IsFullSnapshot, string Cursor, bool CursorReset)
+{
+    public Guid? TriageConsentId { get; init; }
+}
 
 internal interface IInboxStore
 {
@@ -219,14 +229,17 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
         var inGroup = InGroup(db, messages, group);
         var total = await inGroup.CountAsync(ct);
-        var storedPage = await Sort(inGroup, sort).Take(limit)
-            .Select(m => new InboxMessageView(m.MailboxAlias, m.ProviderMessageId, m.Sender, m.Subject, m.ReceivedAtUtc,
-                m.IsRead, m.HandledAtUtc, m.Attention, m.Suggestion, m.ClassificationRationale,
+        var storedPage = await WithEffectiveAttention(db, Sort(inGroup, sort).Take(limit))
+            .Select(row => new InboxMessageView(row.Message.MailboxAlias, row.Message.ProviderMessageId, row.Message.Sender,
+                row.Message.Subject, row.Message.ReceivedAtUtc, row.Message.IsRead, row.Message.HandledAtUtc, row.Category,
+                row.Automatic && row.Message.TriageStale ? null : row.Message.Suggestion,
+                row.Automatic ? null : row.Message.ClassificationRationale,
                 // Counts the synced messages in this message's thread, so the tab can offer a thread summary.
-                m.ConversationId == null ? 1 : all.Count(o => o.MailboxAlias == m.MailboxAlias && o.ConversationId == m.ConversationId),
-                keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey && p.KeepAlways) ? SenderKeep.Always
-                    : keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey) ? SenderKeep.Learned
-                    : SenderKeep.None) { ContentVersion = m.ContentVersion })
+                row.Message.ConversationId == null ? 1 : all.Count(o => o.MailboxAlias == row.Message.MailboxAlias
+                    && o.ConversationId == row.Message.ConversationId),
+                keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey && p.KeepAlways) ? SenderKeep.Always
+                    : keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey) ? SenderKeep.Learned
+                    : SenderKeep.None) { ContentVersion = row.Message.ContentVersion })
             .ToListAsync(ct);
         var page = storedPage.Select(m => m.Attention == MailCategory.NeedsMe
             ? m with { Rationale = "You marked this as needing you." }
@@ -244,19 +257,36 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     private static IQueryable<InboxMessageRecord> InGroup(TayOsDbContext db, IQueryable<InboxMessageRecord> messages, InboxGroup group)
     {
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
-        return group switch
+        var rows = WithEffectiveAttention(db, messages);
+        return (group switch
         {
-            InboxGroup.NeedsYou => messages.Where(m => m.HandledAtUtc == null && m.Attention != null
-                && m.Attention != MailCategory.None && m.Attention != MailCategory.NotForMe),
-            InboxGroup.SuggestedCleanup => messages.Where(m => m.HandledAtUtc == null
-                && (m.Attention == null || m.Attention == MailCategory.None)
-                && (m.Suggestion == MailSuggestion.Archive || m.Suggestion == MailSuggestion.Delete)
-                && !keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey)),
-            _ => messages.Where(m => m.HandledAtUtc != null || m.Attention == MailCategory.NotForMe
-                || ((m.Attention == null || m.Attention == MailCategory.None)
-                    && (m.Suggestion == null || (m.Suggestion != MailSuggestion.Archive && m.Suggestion != MailSuggestion.Delete)
-                        || keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey))))
-        };
+            InboxGroup.NeedsYou => rows.Where(row => row.Message.HandledAtUtc == null && row.Category != null
+                && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe),
+            InboxGroup.SuggestedCleanup => rows.Where(row => row.Message.HandledAtUtc == null
+                && (row.Category == null || row.Category == MailCategory.None)
+                && (!row.Automatic || !row.Message.TriageStale)
+                && (row.Message.Suggestion == MailSuggestion.Archive || row.Message.Suggestion == MailSuggestion.Delete)
+                && !keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey)),
+            _ => rows.Where(row => row.Message.HandledAtUtc != null || row.Category == MailCategory.NotForMe
+                || ((row.Category == null || row.Category == MailCategory.None)
+                    && ((row.Automatic && row.Message.TriageStale)
+                        || row.Message.Suggestion == null || (row.Message.Suggestion != MailSuggestion.Archive
+                        && row.Message.Suggestion != MailSuggestion.Delete)
+                        || keeping.Any(p => p.MailboxAlias == row.Message.MailboxAlias && p.SenderKey == row.Message.SenderKey))))
+        }).Select(row => row.Message);
+    }
+
+    internal static IQueryable<EffectiveInboxAttention> WithEffectiveAttention(TayOsDbContext db, IQueryable<InboxMessageRecord> messages)
+    {
+        var current = InboxTriageStore.CurrentReports(db).Select(s => s.MailboxAlias);
+        return messages.Select(m => new { Message = m, Automatic = m.Triage != null && current.Contains(m.MailboxAlias) })
+            .Select(row => new EffectiveInboxAttention
+            {
+                Message = row.Message,
+                Automatic = row.Automatic,
+                Category = !row.Automatic || row.Message.Attention == MailCategory.NeedsMe || row.Message.Attention == MailCategory.NotForMe
+                    ? row.Message.Attention : row.Message.TriageNeedsYouGrant != null ? MailCategory.Read : MailCategory.None
+            });
     }
 
     private static IQueryable<InboxMessageRecord> Sort(IQueryable<InboxMessageRecord> messages, InboxSort sort) => (sort switch
@@ -306,16 +336,26 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         var state = await GetOrAddStateAsync(db, ownerId, alias, ct);
         var existing = await db.InboxMessages.Where(m => m.MailboxAlias == alias)
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
+        var triage = await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias
+            && s.GrantRevision == fence.GrantRevision, ct);
 
+        var changedThreads = new HashSet<string>(StringComparer.Ordinal);
         int added = 0, updated = 0, removed = 0;
         foreach (var message in batch.Upserts)
         {
             var snippet = cache.ForMailbox(ownerId, alias, "preview", message.Id);
             if (existing.TryGetValue(message.Id, out var record))
             {
-                if (Merge(record, message, snippet, now))
+                var before = (record.ContentVersion, InboxTriageStore.ThreadKey(record));
+                if (Merge(record, message, snippet, now, preserveDisposition: triage?.ReportId is not null && record.Triage is not null))
                 {
                     updated++;
+                    var after = (record.ContentVersion, InboxTriageStore.ThreadKey(record));
+                    if (before != after)
+                    {
+                        changedThreads.Add(before.Item2);
+                        changedThreads.Add(after.Item2);
+                    }
                 }
             }
             else
@@ -323,6 +363,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                 var created = Create(ownerId, alias, message, snippet, now);
                 db.InboxMessages.Add(created);
                 existing.Add(message.Id, created);
+                changedThreads.Add(InboxTriageStore.ThreadKey(created));
                 added++;
             }
         }
@@ -333,6 +374,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             if (batch.Removed.Contains(id) || (keep is not null && !keep.Contains(id)))
             {
                 db.InboxMessages.Remove(record);
+                changedThreads.Add(InboxTriageStore.ThreadKey(record));
                 removed++;
             }
         }
@@ -345,6 +387,29 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         if (batch.CursorReset)
         {
             state.CursorResets++;
+        }
+
+        if (triage is not null)
+        {
+            if (batch.TriageConsentId is { } consent && triage.ConsentId == consent && (triage.SyncId is not null || batch.IsFullSnapshot))
+            {
+                // An empty Inbox delta can still hide a changed sent or archived message in one of its conversations.
+                triage.SyncId = Guid.NewGuid();
+            }
+            if (changedThreads.Count > 0)
+            {
+                foreach (var row in existing.Values.Where(r => r.Triage != null && changedThreads.Contains(InboxTriageStore.ThreadKey(r))))
+                {
+                    if (db.Entry(row).State != EntityState.Deleted) row.TriageStale = true;
+                }
+                if (triage.ReportId is not null) triage.Revision = Guid.NewGuid();
+            }
+            if (removed > 0 && InboxTriageStore.ReadCorrections(cache, triage) is { } corrections)
+            {
+                foreach (var entry in db.ChangeTracker.Entries<InboxMessageRecord>().Where(e => e.State == EntityState.Deleted))
+                    corrections.Remove(entry.Entity.ProviderMessageId);
+                InboxTriageStore.SaveCorrections(cache, triage, corrections);
+            }
         }
 
         await db.SaveChangesAsync(ct);
@@ -434,12 +499,14 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
         var grant = await db.ConnectedAccounts.Where(a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
             .Select(a => (Guid?)a.Revision).SingleOrDefaultAsync(ct);
-        var message = await db.InboxMessages.SingleOrDefaultAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId
-            && m.ContentVersion == contentVersion && m.HandledAtUtc == null, ct);
-        if (grant is null || message is null || !InboxMessageView.NeedsAttention(message.Attention))
+        var current = await WithEffectiveAttention(db, db.InboxMessages.Where(m => m.MailboxAlias == alias
+            && m.ProviderMessageId == messageId && m.ContentVersion == contentVersion && m.HandledAtUtc == null))
+            .SingleOrDefaultAsync(ct);
+        if (grant is null || current is null || !InboxMessageView.NeedsAttention(current.Category))
         {
             return null;
         }
+        var message = current.Message;
 
         // PostgreSQL timestamps have microsecond precision; undo compares the exact stored stamp.
         var now = time.GetUtcNow();
@@ -580,10 +647,10 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                 || (m.ConversationId != null && db.InboxMessages.Any(o => o.MailboxAlias == m.MailboxAlias
                     && o.ConversationId == m.ConversationId && o.ReceivedAtUtc >= since)));
         }
-        return await messages
-            .Select(m => new InboxThreadMessage(m.MailboxAlias, m.ConversationId, m.ProviderMessageId, m.Sender, m.Subject,
-                m.ReceivedAtUtc, m.HandledAtUtc == null && m.Attention != null
-                    && m.Attention != MailCategory.None && m.Attention != MailCategory.NotForMe))
+        return await WithEffectiveAttention(db, messages)
+            .Select(row => new InboxThreadMessage(row.Message.MailboxAlias, row.Message.ConversationId, row.Message.ProviderMessageId,
+                row.Message.Sender, row.Message.Subject, row.Message.ReceivedAtUtc, row.Message.HandledAtUtc == null
+                    && row.Category != null && row.Category != MailCategory.None && row.Category != MailCategory.NotForMe))
             .ToListAsync(ct);
     }
 
@@ -671,7 +738,8 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     /// preview bumps the content version and clears the classification, which described the old content. An unreadable
     /// saved preview can't prove the content is unchanged, so it is replaced and reclassified.
     /// </summary>
-    internal static bool Merge(InboxMessageRecord record, InboxMessage message, IDataProtector preview, DateTimeOffset now)
+    internal static bool Merge(InboxMessageRecord record, InboxMessage message, IDataProtector preview, DateTimeOffset now,
+        bool preserveDisposition = false)
     {
         string? previousPreview = null;
         var previewChanged = record.Preview is null
@@ -681,10 +749,13 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         if (record.Sender != message.Sender || record.Subject != message.Subject || previewChanged)
         {
             record.ContentVersion++;
-            record.Attention = null;
+            if (!preserveDisposition || record.Attention is not (MailCategory.NeedsMe or MailCategory.NotForMe))
+            {
+                record.Attention = null;
+                record.ClassifiedAtUtc = null;
+            }
             record.Suggestion = null;
             record.ClassificationRationale = null;
-            record.ClassifiedAtUtc = null;
         }
         else
         {

@@ -51,12 +51,15 @@ internal static class GraphInboxReader
     /// <summary>A snapshot covers this window so a large Inbox still finishes; the delta link then tracks later changes.</summary>
     internal static readonly TimeSpan SnapshotWindow = TimeSpan.FromDays(30);
 
-    internal static RequestInformation InitialRequest(GraphSdkSession graph, DateTimeOffset now) =>
+    internal static RequestInformation InitialRequest(GraphSdkSession graph, DateTimeOffset now, bool entireInbox = false) =>
         graph.Client.Me.MailFolders["inbox"].Messages.Delta.ToGetRequestInformation(config =>
         {
             config.QueryParameters.Select = Fields;
-            config.QueryParameters.Filter = "receivedDateTime ge "
-                + (now - SnapshotWindow).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            if (!entireInbox)
+            {
+                config.QueryParameters.Filter = "receivedDateTime ge "
+                    + (now - SnapshotWindow).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            }
         });
     private const string FullPrefix = "full:";
     private const string DeltaPrefix = "delta:";
@@ -74,7 +77,7 @@ internal static class GraphInboxReader
         RequestInformation page;
         if (url is null)
         {
-            page = InitialRequest(graph, time.GetUtcNow());
+            page = InitialRequest(graph, time.GetUtcNow(), request.EntireInbox);
         }
         // Cursors are provider links. Never send the delegated token anywhere except Graph.
         else if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && GraphSdkSession.IsGraphEndpoint(uri))
@@ -119,6 +122,7 @@ internal static class GraphInboxReader
                 {
                     if (OAuthEmailProvider.ReadString(item, "id") is not { Length: > 0 and <= 512 } id)
                     {
+                        if (request.EntireInbox) throw new EmailProviderException(EmailProviderFailure.Incomplete);
                         continue;
                     }
                     if (item.TryGetProperty("@removed", out _))
@@ -134,6 +138,10 @@ internal static class GraphInboxReader
                         InboxText.Clean(OAuthEmailProvider.ReadString(item, "bodyPreview"), 1024),
                         ThreadId(OAuthEmailProvider.ReadString(item, "conversationId"))));
                 }
+            }
+            else if (request.EntireInbox)
+            {
+                throw new EmailProviderException(EmailProviderFailure.Incomplete);
             }
 
             if (OAuthEmailProvider.ReadString(root, "@odata.nextLink") is { } next)
@@ -209,12 +217,17 @@ internal static class GmailInboxReader
     {
         var list = GoogleSdkSession.Gmail.Users.Messages.List(Me);
         list.LabelIds = "INBOX";
-        list.MaxResults = Math.Min(100, SnapshotLimit - count);
+        list.MaxResults = request.EntireInbox ? 100 : Math.Min(100, SnapshotLimit - count);
         list.PageToken = pageToken;
         var page = await GetAsync(client, request, list, ct) ?? throw new EmailProviderException(EmailProviderFailure.Transient);
         List<InboxMessage> upserts = [];
-        foreach (var id in Ids(page.Messages?.Select(m => m?.Id)))
+        foreach (var entry in page.Messages ?? [])
         {
+            if (entry?.Id is not { } id || !IsToken(id))
+            {
+                if (request.EntireInbox) throw new EmailProviderException(EmailProviderFailure.Incomplete);
+                continue;
+            }
             if (await GetMessageAsync(client, request, id, ct) is { } message)
             {
                 upserts.Add(message);
@@ -222,8 +235,9 @@ internal static class GmailInboxReader
         }
 
         count += upserts.Count;
-        if (page.NextPageToken is { } next && IsToken(next) && count < SnapshotLimit)
+        if (page.NextPageToken is { } next && (request.EntireInbox || count < SnapshotLimit))
         {
+            if (!IsToken(next)) throw new EmailProviderException(EmailProviderFailure.Incomplete);
             return new InboxChanges(upserts, [], $"{FullPrefix}{historyId}:{count}:{next}", true, true);
         }
         return new InboxChanges(upserts, [], historyId, false, true);
@@ -270,9 +284,10 @@ internal static class GmailInboxReader
             }
         }
 
-        if (page.NextPageToken is { } next && IsToken(next))
+        if (page.NextPageToken is { } next)
         {
-            return new InboxChanges(upserts, removed, $"{HistoryPrefix}{startHistoryId}:{next}", true, false);
+            if (IsToken(next)) return new InboxChanges(upserts, removed, $"{HistoryPrefix}{startHistoryId}:{next}", true, false);
+            if (request.EntireInbox) throw new EmailProviderException(EmailProviderFailure.Incomplete);
         }
         return new InboxChanges(upserts, removed, HistoryId(page.HistoryId), false, false);
     }

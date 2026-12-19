@@ -19,7 +19,8 @@ internal sealed class SyncInboxJobHandler(
     IHttpClientFactory http,
     IDelegatedTokenRefresher tokenRefresher,
     TimeProvider time,
-    ILogger<SyncInboxJobHandler> logger) : IJobHandler<DashboardJobPayload>
+    ILogger<SyncInboxJobHandler> logger,
+    InboxTriageStore? triage = null) : IJobHandler<DashboardJobPayload>
 {
     internal const string HttpClientName = "TaylorOS.InboxSync";
     internal const int MaxPages = 200;
@@ -43,29 +44,32 @@ internal sealed class SyncInboxJobHandler(
             var grant = await accounts.GetGrantAsync(ownerId, alias, ct)
                 ?? throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
             fence = fence with { GrantRevision = grant.Revision };
+            if ((grant.Capabilities & ConnectedAccountCapabilities.Mail) == 0)
+                throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
             var provider = services.GetKeyedService<IEmailProvider>(grant.Provider)
                 ?? throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
             var client = http.CreateClient(HttpClientName);
             var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
             var mailbox = new EmailMailbox(ownerId, grant.ProviderAccountId);
 
-            var cursor = await inbox.GetCursorAsync(ownerId, alias, ct);
+            var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(ownerId, alias, grant.Revision, ct);
+            var cursor = snapshot ? null : await inbox.GetCursorAsync(ownerId, alias, ct);
             InboxSyncBatch batch;
             try
             {
-                batch = await ReadAsync(provider, client, tokens, mailbox, grant.Provider, cursor, false, ct);
+                batch = await ReadAsync(provider, client, tokens, mailbox, grant.Provider, cursor, false, consent is not null, ct);
             }
             catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.CursorExpired && cursor is not null)
             {
                 // The provider no longer accepts the cursor. Take a fresh snapshot; it replaces the old one only if it completes.
                 logger.LogInformation("Inbox cursor for job {JobId} expired; taking a new snapshot.", execution.Id);
-                batch = await ReadAsync(provider, client, tokens, mailbox, grant.Provider, null, true, ct);
+                batch = await ReadAsync(provider, client, tokens, mailbox, grant.Provider, null, true, consent is not null, ct);
             }
 
             InboxApplyResult applied;
             try
             {
-                applied = await inbox.ApplyAsync(ownerId, alias, batch, fence, ct);
+                applied = await inbox.ApplyAsync(ownerId, alias, batch with { TriageConsentId = consent }, fence, ct);
             }
             catch (Exception ex) when (PersistenceAccessException.IsNonTransientWriteFailure(ex))
             {
@@ -105,6 +109,7 @@ internal sealed class SyncInboxJobHandler(
                 EmailProviderFailure.ReconnectRequired => (InboxSyncStatus.Reconnect, "Reconnect the account to resume Inbox sync."),
                 EmailProviderFailure.Throttled => (InboxSyncStatus.Failed, "The provider asked Taylor OS to slow down. Sync will retry."),
                 EmailProviderFailure.CursorExpired => (InboxSyncStatus.Failed, "The provider rejected a new snapshot. Sync will retry."),
+                EmailProviderFailure.Incomplete => (InboxSyncStatus.Failed, "The provider or sync limit prevented a complete Inbox snapshot. The previous briefing is unchanged."),
                 _ => (InboxSyncStatus.Failed, "The provider was temporarily unavailable. Sync will retry.")
             };
             await RecordFailureAsync(ownerId, alias, status, message, fence);
@@ -114,6 +119,8 @@ internal sealed class SyncInboxJobHandler(
                 await accounts.BumpCacheGenerationAsync(ownerId, alias, CancellationToken.None);
                 throw new JobReconnectException();
             }
+            if (ex.Failure == EmailProviderFailure.Incomplete)
+                throw new JobFailedException("incomplete_inbox", message);
             throw new TransientJobException();
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException
@@ -139,7 +146,7 @@ internal sealed class SyncInboxJobHandler(
     }
 
     private static async Task<InboxSyncBatch> ReadAsync(IEmailProvider provider, HttpClient client, DelegatedAccessTokens tokens,
-        EmailMailbox mailbox, string providerName, string? cursor, bool reset, CancellationToken ct)
+        EmailMailbox mailbox, string providerName, string? cursor, bool reset, bool entireInbox, CancellationToken ct)
     {
         Dictionary<string, InboxMessage> upserts = new(StringComparer.Ordinal);
         HashSet<string> removed = new(StringComparer.Ordinal);
@@ -150,13 +157,13 @@ internal sealed class SyncInboxJobHandler(
             var token = await tokens.GetAsync(ct);
             try
             {
-                changes = await provider.ReadInboxChangesAsync(client, new InboxReadRequest(mailbox, providerName, token, cursor), ct);
+                changes = await provider.ReadInboxChangesAsync(client, new InboxReadRequest(mailbox, providerName, token, cursor, entireInbox), ct);
             }
             catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired && tokens.CanRetryRejected)
             {
                 // The access token may have expired during a long read. Refresh once and retry this page.
                 token = await tokens.RefreshAsync(ct);
-                changes = await provider.ReadInboxChangesAsync(client, new InboxReadRequest(mailbox, providerName, token, cursor), ct);
+                changes = await provider.ReadInboxChangesAsync(client, new InboxReadRequest(mailbox, providerName, token, cursor, entireInbox), ct);
             }
 
             full |= changes.IsFullSnapshot;
@@ -179,7 +186,9 @@ internal sealed class SyncInboxJobHandler(
 
         // Too many changes to apply at once: a saved cursor is replaced by a bounded snapshot instead of
         // retrying the same backlog forever. A snapshot that is still too large can't be applied.
-        throw new EmailProviderException(full ? EmailProviderFailure.Transient : EmailProviderFailure.CursorExpired);
+        throw new EmailProviderException(full
+            ? entireInbox ? EmailProviderFailure.Incomplete : EmailProviderFailure.Transient
+            : EmailProviderFailure.CursorExpired);
     }
 
     private async Task RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string message, InboxWriteFence fence)
@@ -227,7 +236,9 @@ internal sealed class InboxSyncScheduler(
     IAgentOrchestratorService orchestrator,
     IOptions<InboxSyncOptions> options,
     TimeProvider time,
-    ILogger<InboxSyncScheduler> logger) : BackgroundService
+    ILogger<InboxSyncScheduler> logger,
+    InboxTriageStore? triage = null,
+    JobSignals? signals = null) : BackgroundService
 {
     private readonly InboxSyncOptions _options = options.Value;
 
@@ -238,22 +249,40 @@ internal sealed class InboxSyncScheduler(
             return;
         }
 
-        using var timer = new PeriodicTimer(_options.Interval < TimeSpan.FromMinutes(1) ? _options.Interval : TimeSpan.FromMinutes(1), time);
+        var wake = signals?.InboxSchedule ?? new JobSignal();
+        var poll = _options.Interval < TimeSpan.FromMinutes(1) ? _options.Interval : TimeSpan.FromMinutes(1);
         try
         {
             do
             {
+                var next = wake.WaitAsync(poll, time, stoppingToken);
                 try
                 {
                     await EnqueueDueAsync(stoppingToken);
+                    if (triage is not null)
+                    {
+                        foreach (var (owner, alias) in await triage.ListPendingAsync(stoppingToken))
+                        {
+                            try
+                            {
+                                await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+                                    "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), stoppingToken);
+                            }
+                            catch (InboxTriageNotDueException)
+                            {
+                                // The pending sweep completed or changed after the scheduler listed it.
+                            }
+                        }
+                    }
                     await EnqueueFirstCalendarSyncsAsync(stoppingToken);
                 }
                 catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
                 {
                     logger.LogWarning(ex, "Could not schedule Inbox sync; trying again later.");
                 }
+                await next;
             }
-            while (await timer.WaitForNextTickAsync(stoppingToken));
+            while (!stoppingToken.IsCancellationRequested);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -272,7 +301,9 @@ internal sealed class InboxSyncScheduler(
         {
             try
             {
-                await orchestrator.QueueAsync(ownerId, new TabWorkRequest($"inbox-sync:{alias}:{slot}", "mail", "Scheduled Inbox sync",
+                var backfill = triage is null ? null : await triage.PendingBackfillConsentAsync(ownerId, alias, ct);
+                var requestId = backfill is { } consent ? $"inbox-sync:{alias}:{slot}:{consent:N}" : $"inbox-sync:{alias}:{slot}";
+                await orchestrator.QueueAsync(ownerId, new TabWorkRequest(requestId, "mail", "Scheduled Inbox sync",
                     Kind: JobKind.SyncInbox, ConnectionAlias: alias), ct);
                 queued++;
             }

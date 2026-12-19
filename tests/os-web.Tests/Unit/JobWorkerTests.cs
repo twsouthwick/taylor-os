@@ -146,6 +146,21 @@ public sealed class JobWorkerTests
         await test.Queue.DidNotReceiveWithAnyArgs().FinishAsync(default!, default, default!, null, null, default, default);
     }
 
+    [Fact]
+    public async Task AutomaticTriageDoesNotJournalConversationPrompts()
+    {
+        var journal = new CopilotSessionJournal(Substitute.For<ICopilotSessionStore>(), Options.Create(new CopilotOptions()),
+            NullLogger<CopilotSessionJournal>.Instance);
+        await using var test = new Harness(job => job with { Kind = JobKind.TriageInbox }, run: (_, _, _) =>
+        {
+            Assert.Null(CopilotSessionJournal.Active);
+            return Task.FromResult(new JobOutcome(Partial, "Done."));
+        }, journal: journal);
+
+        Assert.True(await test.RunAsync());
+        await test.AssertFinishedAsync(WorkItemStatus.Completed, "Done.", null, Partial);
+    }
+
     [Theory]
     [InlineData(12, 8, 4, false)]
     [InlineData(30, 2, 2, true)]
@@ -200,7 +215,8 @@ public sealed class JobWorkerTests
         public JobSnapshot Job { get; }
 
         public Harness(Func<JobSnapshot, JobSnapshot>? configureJob = null, JobRunnerOptions? options = null,
-            Func<DashboardJobPayload, JobExecution, CancellationToken, Task<JobOutcome>>? run = null)
+            Func<DashboardJobPayload, JobExecution, CancellationToken, Task<JobOutcome>>? run = null,
+            CopilotSessionJournal? journal = null)
         {
             var job = new JobSnapshot
             {
@@ -217,7 +233,7 @@ public sealed class JobWorkerTests
             _services = new ServiceCollection().AddScoped(_ => Handler).BuildServiceProvider(validateScopes: true);
             Worker = new JobWorker(Queue, Signals, _services.GetRequiredService<IServiceScopeFactory>(),
                 [JobHandlerRegistration.For<DashboardJobPayload>(Job.Kind)], Options.Create(options ?? new()),
-                Time, NullLogger<JobWorker>.Instance);
+                Time, NullLogger<JobWorker>.Instance, copilotSessions: journal);
         }
 
         public Task<bool> RunAsync() => Worker.ClaimAndRunAsync(default);

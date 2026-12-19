@@ -64,6 +64,8 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddSingleton<ProtectedCache>();
         services.AddSingleton<ConnectedAccountStore>();
         services.AddSingleton<InboxStore>();
+        services.AddSingleton<InboxTriageStore>();
+        services.AddSingleton<InboxBriefingStore>();
         // Jobs can be queued for display; no worker runs them.
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
         return services.BuildServiceProvider(validateScopes: true);

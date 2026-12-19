@@ -38,4 +38,6 @@ internal sealed record DashboardJobPayload(string Source, string Title, string? 
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BriefingCleanupRequest? BriefingCleanup { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? InboxTriageConsentId { get; init; }
 }

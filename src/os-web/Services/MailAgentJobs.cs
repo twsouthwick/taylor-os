@@ -292,6 +292,10 @@ internal static class CopilotJobFailures
         {
             throw;
         }
+        catch (Exception exception) when (exception is InboxTriageSupersededException or InboxTriageReconnectException)
+        {
+            throw;
+        }
         catch (Exception exception)
         {
             throw Map(exception);
