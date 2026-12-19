@@ -69,17 +69,67 @@ internal sealed class GraphSdkSession
     public static bool IsGraphEndpoint(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps
         && uri.IdnHost == Host && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
-    // Outlook can return literal Base64 padding where Kiota escapes it as %3D. Normalize only the
-    // calendar ID segment for comparison, never the URL sent to Graph.
-    public static string CalendarPagingPath(string path)
+    // Outlook can escape an ID differently from Kiota (for example literal '=' versus %3D). Compare paths one segment
+    // at a time in a canonical escaping, so an escaped '/' can't change the segment structure. Comparison only; the
+    // URL sent to Graph is never rewritten.
+    public static string CalendarPagingPath(string path) =>
+        string.Join('/', path.Split('/').Select(segment => Uri.EscapeDataString(Uri.UnescapeDataString(segment))));
+
+    private static readonly HashSet<string> KnownSegments = new(StringComparer.OrdinalIgnoreCase)
     {
-        const string prefix = "/v1.0/me/calendars/";
-        var suffix = path.StartsWith(prefix, StringComparison.Ordinal) ? path.IndexOf('/', prefix.Length) : -1;
-        if (suffix <= prefix.Length)
+        "", "v1.0", "beta", "me", "users", "calendar", "calendars", "calendarGroups", "calendarView", "events",
+        "instances", "exceptionOccurrences", "delta",
+    };
+
+    /// <summary>
+    /// Explains why a continuation link was rejected using only its structure: Graph path keywords, query parameter
+    /// names and escape sequences. IDs, query values, other hosts and credentials are replaced or omitted.
+    /// </summary>
+    public static string DescribeContinuation(string link, Uri request, bool repeated)
+    {
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri))
         {
-            return path;
+            return "the link is not an absolute URL";
         }
-        return prefix + path[prefix.Length..suffix].Replace("%3D", "=", StringComparison.OrdinalIgnoreCase) + path[suffix..];
+        if (!IsGraphEndpoint(uri))
+        {
+            var problems = new List<string>();
+            if (uri.Scheme != Uri.UriSchemeHttps) problems.Add($"scheme {(uri.Scheme is "http" ? "http" : "other")}");
+            if (uri.IdnHost != Host) problems.Add("another host");
+            if (!uri.IsDefaultPort) problems.Add("a non-default port");
+            if (uri.UserInfo.Length != 0) problems.Add("credentials");
+            return $"the link is not HTTPS on {Host} ({string.Join(", ", problems)})";
+        }
+        if (uri.Fragment.Length != 0)
+        {
+            return "the link has a fragment";
+        }
+        if (repeated)
+        {
+            return $"the link repeats a page already read ({Shape(uri)})";
+        }
+        return $"the link {Shape(uri)} doesn't match the request {Shape(request)}";
+    }
+
+    private static string Shape(Uri uri)
+    {
+        var path = string.Join('/', uri.AbsolutePath.Split('/').Select(segment =>
+        {
+            if (KnownSegments.Contains(segment))
+            {
+                return segment;
+            }
+            var key = segment.IndexOf('(');
+            return key > 0 && segment.EndsWith(')') && KnownSegments.Contains(segment[..key]) ? segment[..key] + "({id})" : "{id}";
+        }));
+        var names = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries).Select(pair =>
+        {
+            var name = Uri.UnescapeDataString(pair.Split('=')[0]);
+            return System.Text.RegularExpressions.Regex.IsMatch(name, @"^\$?[A-Za-z][A-Za-z0-9]{0,31}$") ? name : "{param}";
+        });
+        var escapes = System.Text.RegularExpressions.Regex.Matches(uri.AbsolutePath, "%[0-9A-Fa-f]{2}")
+            .Select(m => m.Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        return $"{path}?{string.Join('&', names)} [path escapes: {(escapes.Length == 0 ? "none" : string.Join(' ', escapes))}]";
     }
 
     /// <summary>

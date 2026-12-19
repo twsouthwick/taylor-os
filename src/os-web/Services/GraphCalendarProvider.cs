@@ -100,11 +100,17 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
             }
             results.AddRange(items(page) ?? []);
             next = page.OdataNextLink;
-            if (next is not null && (!Uri.TryCreate(next, UriKind.Absolute, out var uri) || !GraphSdkSession.IsGraphEndpoint(uri)
-                || uri.Fragment.Length != 0 || GraphSdkSession.CalendarPagingPath(uri.AbsolutePath) != path
-                || !visited.Add(path + uri.Query)))
+            if (next is null)
             {
-                throw new CalendarPayloadException(stage, NextLinkPath);
+                continue;
+            }
+            var valid = Uri.TryCreate(next, UriKind.Absolute, out var uri) && GraphSdkSession.IsGraphEndpoint(uri)
+                && uri.Fragment.Length == 0;
+            var samePath = valid && GraphSdkSession.CalendarPagingPath(uri!.AbsolutePath) == path;
+            if (!samePath || !visited.Add(path + uri!.Query))
+            {
+                throw new CalendarPayloadException(stage, NextLinkPath,
+                    GraphSdkSession.DescribeContinuation(next, first, repeated: samePath));
             }
         } while (next is not null);
         return results;

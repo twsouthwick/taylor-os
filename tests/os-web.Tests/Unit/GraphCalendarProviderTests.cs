@@ -137,9 +137,22 @@ public sealed class GraphCalendarProviderTests
 
         if (finalPath is not null)
         {
-            var error = await Assert.ThrowsAsync<OutlookCalendarPayloadException>(() => ReadAsync(client));
+            var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
             Assert.Equal("events", error.Stage);
             Assert.Equal("$['@odata.nextLink']", error.JsonPath);
+            Assert.Equal(finalPath.EndsWith("/events", StringComparison.Ordinal)
+                    ? "the link /v1.0/me/calendars/{id}/events?startDateTime&endDateTime&$skip [path escapes: none]"
+                      + " doesn't match the request /v1.0/me/calendars/{id}/calendarView?endDateTime&startDateTime&$select"
+                      + " [path escapes: %3D]"
+                    : finalPath.StartsWith("AAMkOther", StringComparison.Ordinal)
+                        ? "the link /v1.0/me/calendars/{id}/calendarView?startDateTime&endDateTime&$skip [path escapes: none]"
+                          + " doesn't match the request /v1.0/me/calendars/{id}/calendarView?endDateTime&startDateTime&$select"
+                          + " [path escapes: %3D]"
+                        : "the link repeats a page already read"
+                          + " (/v1.0/me/calendars/{id}/calendarView?startDateTime&endDateTime&$skip [path escapes: %3d])",
+                error.Detail);
+            Assert.DoesNotContain("AAMk", error.Detail);
+            Assert.DoesNotContain("2026", error.Detail);
         }
         else
         {
@@ -148,6 +161,13 @@ public sealed class GraphCalendarProviderTests
         }
         Assert.Equal(3, requests);
     }
+
+    [Theory]
+    [InlineData("/v1.0/me/calendars/A+b=/calendarView", "/v1.0/me/calendars/A%2Bb%3d/calendarView", true)]
+    [InlineData("/v1.0/me/calendars/a%2Fb/calendarView", "/v1.0/me/calendars/a/b/calendarView", false)]
+    [InlineData("/v1.0/me/calendars/a/calendarView", "/v1.0/me/calendars/a/events", false)]
+    public void CalendarPagingPathsIgnoreOnlyEscapingWithinASegment(string link, string request, bool same) =>
+        Assert.Equal(same, GraphSdkSession.CalendarPagingPath(link) == GraphSdkSession.CalendarPagingPath(request));
 
     [Theory]
     [InlineData("\"https://outside.example/v1.0/me/calendars\"")]
