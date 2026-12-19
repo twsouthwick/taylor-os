@@ -148,6 +148,106 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task PreferencesBoostMuteAndResetReRankWhatMattersWithReasons()
+    {
+        var preferences = new FakePreferences();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        context.Services.AddSingleton<INewsGroupedDigestReader>(new FakeGroupedDigest
+        {
+            Digest = new(Now.AddDays(-1), Now, "fixture", "v1",
+            [
+                new([new("Markets rally.", ["a1", "a2"])],
+                    [new("a1", "https://one.example/a", "one.example", false, "hash", Now.AddHours(-1)),
+                        new("a2", "https://two.example/b", "two.example", false, "hash", Now.AddHours(-2))],
+                    false, 2, Now.AddHours(-1)),
+                new([new("Election results are in.", ["b1"])],
+                    [new("b1", "https://three.example/c", "three.example", false, "hash", Now.AddHours(-3))],
+                    false, 1, Now.AddHours(-3)),
+            ], false)
+        });
+        context.Services.AddSingleton<INewsPreferenceSettings>(preferences);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+        Assert.Equal(["Markets rally.", "Election results are in."], Statements(tab));
+
+        tab.Find("#news-preference-value").Change("  Election ");
+        await tab.InvokeAsync(() => tab.Find(".news-preferences-form").Submit());
+        Assert.Equal((OwnerId, NewsPreferenceKind.Topic, "election", NewsPreferenceWeight.Boost), Assert.Single(preferences.Changes));
+        Assert.Equal("", tab.Find("#news-preference-value").GetAttribute("value") ?? "");
+        Assert.Equal(["Election results are in.", "Markets rally."], Statements(tab));
+        Assert.StartsWith("Boosted topic “election” · 1 publisher", tab.Find(".developments li .rank-reason").TextContent);
+
+        await tab.InvokeAsync(() => Button(tab, "Mute two.example").Click());
+        var markets = tab.FindAll(".developments li")[1];
+        Assert.Contains("Muted source two.example: its coverage is left out.", markets.TextContent);
+        Assert.Contains("1 publisher", markets.TextContent);
+        Assert.Equal(["https://one.example/a"], markets.QuerySelectorAll("p > a").Select(link => link.GetAttribute("href")));
+
+        await tab.InvokeAsync(() => Button(tab, "Mute one.example").Click());
+        Assert.Equal(["Election results are in."], Statements(tab));
+        Assert.Contains("1 development is hidden by your muted topics or sources.", Text(tab));
+        Assert.Equal(["Boosted topic “election”", "Muted source one.example", "Muted source two.example"],
+            tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
+
+        await tab.InvokeAsync(() => Button(tab, "Reset all preferences").Click());
+        await tab.InvokeAsync(() => Button(tab, "Confirm reset").Click());
+        Assert.Equal([OwnerId], preferences.Resets);
+        Assert.Equal(["Markets rally.", "Election results are in."], Statements(tab));
+        Assert.Contains("No preferences yet.", Text(tab));
+    }
+
+    [Fact]
+    public async Task DigestReloadThatReadPreferencesBeforeASaveKeepsTheSavedPreferences()
+    {
+        var preferences = new FakePreferences();
+        var reader = new FakeGroupedDigest { Gate = new() };
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        context.Services.AddSingleton<INewsGroupedDigestReader>(reader);
+        context.Services.AddSingleton<INewsPreferenceSettings>(preferences);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+        Assert.Contains("Loading digest", Text(tab));
+        Assert.DoesNotContain("Refresh the digest", Text(tab));
+        await tab.InvokeAsync(() => reader.Gate.SetResult());
+        tab.WaitForAssertion(() => Assert.Contains("Refresh the digest", Text(tab)));
+
+        var staleRead = preferences.ListGate = new();
+        var completed = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Completed, 100,
+            "Done.", Now, [], [], JobKind.DigestNews);
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(completed)));
+        tab.Find("#news-preference-value").Change("transit");
+        await tab.InvokeAsync(() => tab.Find(".news-preferences-form").Submit());
+        Assert.Equal(["Boosted topic “transit”"], tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
+
+        await tab.InvokeAsync(() => staleRead.SetResult());
+        tab.WaitForAssertion(() => Assert.DoesNotContain("Loading digest", Text(tab)));
+        Assert.Equal(["Boosted topic “transit”"], tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
+    }
+
+    [Fact]
+    public async Task PreferenceValidationAndSaveFailuresShowAlerts()
+    {
+        var preferences = new FakePreferences();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        context.Services.AddSingleton<INewsGroupedDigestReader>(new FakeGroupedDigest());
+        context.Services.AddSingleton<INewsPreferenceSettings>(preferences);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+
+        tab.Find("#news-preference-kind").Change(NewsPreferenceKind.Source.ToString());
+        tab.Find("#news-preference-value").Change("example.com/path");
+        await tab.InvokeAsync(() => Button(tab, "Mute").Click());
+        Assert.Equal("Enter a publisher host such as example.com.", tab.Find("[role=alert]").TextContent);
+        Assert.Empty(preferences.Changes);
+
+        preferences.SaveError = new UnavailableException();
+        tab.Find("#news-preference-value").Change("example.com");
+        await tab.InvokeAsync(() => Button(tab, "Mute").Click());
+        Assert.Equal("Couldn't save your News preferences. Try again.", tab.Find("[role=alert]").TextContent);
+        Assert.Equal("example.com", tab.Find("#news-preference-value").GetAttribute("value"));
+    }
+
+    [Fact]
     public async Task GroupedDigestQueueFailureShowsRetryableError()
     {
         var orchestrator = new FakeOrchestrator { QueueError = new UnavailableException() };
@@ -473,11 +573,16 @@ public sealed class NewsTabTests
     {
         public NewsGroupedDigest? Digest { get; set; }
         public List<Guid> Owners { get; } = [];
+        public TaskCompletionSource? Gate { get; set; }
 
-        public Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct)
+        public async Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct)
         {
             Owners.Add(owner);
-            return Task.FromResult(Digest);
+            if (Gate is { } gate)
+            {
+                await gate.Task;
+            }
+            return Digest;
         }
     }
 
@@ -490,6 +595,7 @@ public sealed class NewsTabTests
         context.Services.AddSingleton<INewsPublisherSignIn>(publishers ?? new FakePublishers());
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
+        context.Services.AddSingleton<INewsPreferenceSettings>(new FakePreferences());
         context.Services.AddLogging();
         var auth = context.AddAuthorization().SetAuthorized("alice");
         if (owner)
@@ -714,6 +820,59 @@ public sealed class NewsTabTests
     }
 
     private sealed class UnavailableException() : Exception("Saved data is unavailable.");
+
+    private sealed class FakePreferences : INewsPreferenceSettings
+    {
+        private readonly Dictionary<(NewsPreferenceKind, string), NewsPreferenceWeight> _saved = [];
+        public List<(Guid Owner, NewsPreferenceKind Kind, string Value, NewsPreferenceWeight? Weight)> Changes { get; } = [];
+        public List<Guid> Resets { get; } = [];
+        public Exception? SaveError { get; set; }
+
+        /// <summary>Holds the next list read after taking its snapshot, to simulate a slow read.</summary>
+        public TaskCompletionSource? ListGate { get; set; }
+
+        public async Task<IReadOnlyList<NewsPreference>> ListAsync(Guid owner, CancellationToken ct)
+        {
+            var snapshot = _saved.OrderBy(item => item.Key)
+                .Select(item => new NewsPreference(item.Key.Item1, item.Key.Item2, item.Value)).ToArray();
+            if (ListGate is { } gate)
+            {
+                ListGate = null;
+                await gate.Task;
+            }
+            return snapshot;
+        }
+
+        public Task<bool> SetAsync(Guid owner, NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight, CancellationToken ct)
+        {
+            if (SaveError is not null)
+            {
+                return Task.FromException<bool>(SaveError);
+            }
+            var normalized = NewsPreferences.Normalize(kind, value)!;
+            Changes.Add((owner, kind, normalized, weight));
+            if (weight is { } saved)
+            {
+                _saved[(kind, normalized)] = saved;
+            }
+            else
+            {
+                _saved.Remove((kind, normalized));
+            }
+            return Task.FromResult(true);
+        }
+
+        public Task ResetAsync(Guid owner, CancellationToken ct)
+        {
+            Resets.Add(owner);
+            _saved.Clear();
+            return Task.CompletedTask;
+        }
+    }
+
+    private static string[] Statements(IRenderedComponent<NewsTab> tab) =>
+        tab.FindAll(".developments li > p:not(.rank-reason):not(.source-preferences)")
+            .Select(statement => statement.ChildNodes[0].TextContent.Trim()).ToArray();
 
     private sealed class FakeFailures : IPaneFailures
     {

@@ -13,6 +13,7 @@ internal static class NewsPaneInputs
         services.TryAddSingleton<NewsSubscriptionStore>();
         services.TryAddSingleton<INewsGroupedDigestStore, NewsGroupedDigestStore>();
         services.TryAddSingleton<NewsOpmlListStore>();
+        services.TryAddSingleton<NewsPreferenceStore>();
         services.TryAddSingleton<NewsCredentialStore>();
         services.TryAddSingleton<INewsFetchCredentials>(sp => sp.GetRequiredService<NewsCredentialStore>());
         services.TryAddSingleton<NewsFetchCancellation>();
@@ -34,6 +35,7 @@ internal static class NewsPaneInputs
             sp.GetRequiredService<TimeProvider>(), internalFeeds: sp.GetRequiredService<InternalFeeds>()));
         services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
         services.TryAddScoped<INewsGroupedDigestReader, NewsGroupedDigestReader>();
+        services.TryAddScoped<INewsPreferenceSettings, NewsPreferenceSettings>();
         services.TryAddScoped<INewsCredentialSettings, NewsCredentialSettings>();
         return services;
     }
@@ -42,4 +44,14 @@ internal static class NewsPaneInputs
 internal sealed class NewsGroupedDigestReader(INewsGroupedDigestStore store) : INewsGroupedDigestReader
 {
     public Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct) => store.ReadLatestAsync(owner, ct);
+}
+
+internal sealed class NewsPreferenceSettings(NewsPreferenceStore store) : INewsPreferenceSettings
+{
+    public async Task<IReadOnlyList<NewsPreference>> ListAsync(Guid owner, CancellationToken ct) => await store.ListAsync(owner, ct);
+
+    public Task<bool> SetAsync(Guid owner, NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight,
+        CancellationToken ct) => store.SetAsync(owner, kind, value, weight, ct);
+
+    public Task ResetAsync(Guid owner, CancellationToken ct) => store.ResetAsync(owner, ct);
 }

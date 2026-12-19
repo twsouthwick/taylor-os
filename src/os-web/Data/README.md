@@ -116,6 +116,12 @@ uses publisher hosts and coverage times, not model output. The encrypted job res
 validated digest, window, model, prompt version, and hashes of the bounded inputs under the
 normal job-history retention period. A failed generation leaves the last successful digest intact.
 
+`news_preferences` stores each owner's topic and source boosts and mutes (at most 100), keyed by
+kind and normalized value: topics are lower-case, single-spaced words or phrases, and sources are
+publisher hosts without `www.`. They are applied when What matters is read, so they change ranking
+and visibility immediately without rerunning the digest or affecting feed refresh. The saved digest
+is unchanged; reset deletes the owner's rows, and they cascade with the owner.
+
 The shared outbound fetcher checks robots.txt for `TaylorOS` at every destination origin,
 including redirects. It uses four global concurrent operations per process, at least one
 second between requests per origin (or a longer publisher delay), honors publisher backoff,

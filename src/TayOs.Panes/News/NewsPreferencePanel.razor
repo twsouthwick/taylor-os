@@ -1,0 +1,70 @@
+<section class="news-preferences" aria-label="News preferences">
+    <h3>Your preferences</h3>
+    <p class="news-preferences-hint">Boosted topics and sources rank higher. Muted ones are left out of What matters; muted
+        sources still refresh and stay in All stories.</p>
+    <form class="news-preferences-form" @onsubmit="() => SubmitAsync(NewsPreferenceWeight.Boost)" @onsubmit:preventDefault>
+        <label for="news-preference-kind">Preference for</label>
+        <select id="news-preference-kind" @bind="_kind" disabled="@Busy">
+            <option value="@NewsPreferenceKind.Topic">Topic</option>
+            <option value="@NewsPreferenceKind.Source">Source</option>
+        </select>
+        <label for="news-preference-value">@(_kind == NewsPreferenceKind.Topic ? "Topic word or phrase" : "Publisher host")</label>
+        <input id="news-preference-value" @bind="_value" required disabled="@Busy"
+               maxlength="@(_kind == NewsPreferenceKind.Topic ? NewsPreferences.MaxTopicLength : 2048)"
+               placeholder="@(_kind == NewsPreferenceKind.Topic ? "elections" : "example.com")" />
+        <button type="submit" disabled="@Busy">Boost</button>
+        <button type="button" disabled="@Busy" @onclick="() => SubmitAsync(NewsPreferenceWeight.Mute)">Mute</button>
+    </form>
+    @if (Preferences.Count == 0)
+    {
+        <p>No preferences yet. What matters uses publisher count and recency.</p>
+    }
+    else
+    {
+        <ul class="news-preference-list">
+            @foreach (var preference in Preferences)
+            {
+                <li @key="(preference.Kind, preference.Value)">
+                    <span>@NewsLabels.Preference(preference)</span>
+                    <button type="button" disabled="@Busy" aria-label="@($"Remove {NewsLabels.Preference(preference)}")"
+                            @onclick="() => OnChange.InvokeAsync(new(preference.Kind, preference.Value, null))">Remove</button>
+                </li>
+            }
+        </ul>
+        @if (_confirmReset)
+        {
+            <span role="group" aria-label="Confirm resetting News preferences">
+                <span>Remove all @Preferences.Count News preferences?</span>
+                <button type="button" disabled="@Busy" @onclick="ResetAsync">Confirm reset</button>
+                <button type="button" disabled="@Busy" @onclick="() => _confirmReset = false">Cancel reset</button>
+            </span>
+        }
+        else
+        {
+            <button type="button" disabled="@Busy" @onclick="() => _confirmReset = true">Reset all preferences</button>
+        }
+    }
+</section>
+
+@code {
+    private NewsPreferenceKind _kind = NewsPreferenceKind.Topic;
+    private string _value = "";
+    private bool _confirmReset;
+
+    [Parameter, EditorRequired] public IReadOnlyList<NewsPreference> Preferences { get; set; } = [];
+
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Receives a boost, mute or removal. Re-key this component after a successful add to clear the form.</summary>
+    [Parameter] public EventCallback<NewsPreferenceChange> OnChange { get; set; }
+
+    [Parameter] public EventCallback OnReset { get; set; }
+
+    private Task SubmitAsync(NewsPreferenceWeight weight) => OnChange.InvokeAsync(new(_kind, _value, weight));
+
+    private async Task ResetAsync()
+    {
+        _confirmReset = false;
+        await OnReset.InvokeAsync();
+    }
+}

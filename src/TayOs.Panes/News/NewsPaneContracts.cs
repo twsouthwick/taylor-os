@@ -48,6 +48,20 @@ public interface INewsGroupedDigestReader
     Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct);
 }
 
+/// <summary>The owner's saved topic and source boosts and mutes for What matters. They never change feed refresh.</summary>
+public interface INewsPreferenceSettings
+{
+    Task<IReadOnlyList<NewsPreference>> ListAsync(Guid owner, CancellationToken ct);
+
+    /// <summary>Boosts or mutes a topic or source, or clears it when <paramref name="weight"/> is null.</summary>
+    /// <returns>False when the owner already has the maximum number of preferences.</returns>
+    /// <exception cref="ArgumentException">The value isn't a usable topic or publisher host.</exception>
+    Task<bool> SetAsync(Guid owner, NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight, CancellationToken ct);
+
+    /// <summary>Removes every News preference the owner has saved.</summary>
+    Task ResetAsync(Guid owner, CancellationToken ct);
+}
+
 /// <summary>
 /// Signs the owner in to a supported publisher in a separate, isolated browser window. The owner completes every
 /// step, including MFA; Taylor OS only saves the resulting session, encrypted for this owner and publisher.

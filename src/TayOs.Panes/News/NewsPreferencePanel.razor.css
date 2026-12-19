@@ -1,0 +1,22 @@
+.news-preferences {
+    border-top: 1px solid var(--control-border);
+    margin-top: 1rem;
+    padding-top: .75rem;
+}
+
+.news-preferences-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+}
+
+.news-preferences-hint {
+    font-size: .875em;
+}
+
+.news-preference-list li {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}

@@ -99,3 +99,15 @@ internal sealed class NewsPublisherSessionConfiguration(TayOsDbContext context) 
         entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(session => session.OwnerId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class NewsPreferenceConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsPreferenceRecord>
+{
+    public void Configure(EntityTypeBuilder<NewsPreferenceRecord> entity)
+    {
+        entity.ToTable("news_preferences");
+        entity.HasKey(preference => new { preference.OwnerId, preference.Kind, preference.Value });
+        entity.HasQueryFilter(preference => context.CurrentOwnerId == preference.OwnerId);
+        entity.Property(preference => preference.Value).HasMaxLength(TayOs.Models.NewsPreferences.MaxSourceLength).UseCollation("C");
+        entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(preference => preference.OwnerId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
