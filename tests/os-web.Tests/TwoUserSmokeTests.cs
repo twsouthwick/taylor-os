@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Data;
@@ -174,6 +175,8 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         services.AddSingleton<IMailContentSource>(provider => provider.GetRequiredService<InboxStore>());
         services.AddSingleton<IMailClassificationStore>(provider => provider.GetRequiredService<InboxStore>());
         services.AddSingleton(agents);
+        // Copilot options bind from configuration; an empty one keeps the defaults and no token.
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddTayOsCopilotJobs();
         services.AddSingleton<CleanupPlanStore>();
         services.AddSingleton(writer);
