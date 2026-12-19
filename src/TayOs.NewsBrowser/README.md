@@ -38,6 +38,23 @@ example in its user secrets:
 Startup fails if an entry is invalid (for example a non-HTTPS or private origin, a duplicate origin,
 or a sign-in page outside the allowed origins).
 
+### Adding publishers in the News pane
+
+You can also add, edit and remove your own publishers under **News → Publishers → Add a publisher**,
+without editing configuration or restarting. Each entry has a name, origin, sign-in page and other
+sign-in origins, and is checked with the same rules as configured entries; an invalid entry is
+rejected with the reason. Entries are saved in PostgreSQL for your account only, so they work on any
+host, including Kubernetes, and other owners don't see them. You can have up to 25.
+
+- Configured `News:Publishers` entries are marked **Configured** and can't be changed or removed in
+  the pane. You can't add an entry for an origin that's already configured.
+- Changing an entry's origin deletes your saved session for it, so sign in again.
+- Removing an entry deletes your saved session for it, and its articles go back to feed excerpts.
+
+Adding a publisher doesn't change how sign-in works: you complete every step yourself in the isolated
+window, and Taylor OS never solves CAPTCHAs, evades bot checks or gets around paywalls or access
+controls.
+
 ## Running it
 
 `aspire start` registers the worker as the `news-browser` resource and passes the web app its URL

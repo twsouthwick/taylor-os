@@ -51,7 +51,13 @@
                     case NewsViewKind.Publishers:
                         <PublisherList Publishers="State.Publishers" Busy="State.Busy" OnStart="State.StartPublisherAsync"
                                        OnFinish="State.FinishPublisherAsync" OnCancel="State.CancelPublisherAsync"
-                                       OnSignOut="State.SignOutPublisherAsync" OnConsent="State.SetPublisherConsentAsync" />
+                                       OnSignOut="State.SignOutPublisherAsync" OnConsent="State.SetPublisherConsentAsync"
+                                       CanAdd="State.CanAddPublishers" FormKey="State.PublisherFormKey"
+                                       Editing="@State.EditingPublisher" Removing="@State.RemovingPublisher"
+                                       OnAdd="State.AddPublisherAsync" OnStartEdit="State.StartPublisherEdit"
+                                       OnCancelEdit="State.CancelPublisherEdit" OnSave="State.UpdatePublisherAsync"
+                                       OnStartRemove="State.StartPublisherRemoval" OnCancelRemove="State.CancelPublisherRemoval"
+                                       OnRemove="State.RemovePublisherAsync" />
                         break;
                 }
             }
@@ -105,7 +111,8 @@
     }
 
     private RenderFragment Rail => @<NewsRail Feeds="@(State.Feeds ?? [])" Digest="@(State.Digest ?? [])"
-                                              PublisherCount="State.Publishers.Count" View="_view" ViewChanged="SelectView" />;
+                                              PublisherCount="State.Publishers.Count"
+                                              ShowPublishers="@(State.Publishers.Count > 0 || State.CanAddPublishers)" View="_view" ViewChanged="SelectView" />;
 
     private RenderFragment CommandActions => @<button type="button" class="button-primary" disabled="@(!State.CanRefresh)"
                                                       @onclick="State.RefreshAsync">Refresh feeds</button>;

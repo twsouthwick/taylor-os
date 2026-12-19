@@ -38,6 +38,12 @@ public sealed class NewsPaneState(
     public Guid? Editing { get; private set; }
     public Guid? Removing { get; private set; }
 
+    /// <summary>The owner-added publisher being edited or confirmed for removal.</summary>
+    public string? EditingPublisher { get; private set; }
+    public string? RemovingPublisher { get; private set; }
+    public bool CanAddPublishers => publisherSignIn.CanAddPublishers;
+    public int PublisherFormKey { get; private set; }
+
     /// <summary>The followed OPML list awaiting unfollow confirmation.</summary>
     public Guid? Unfollowing { get; private set; }
 
@@ -343,6 +349,59 @@ public sealed class NewsPaneState(
     {
         var signedOut = await publisherSignIn.SignOutAsync(owner, publisher.Id, ct);
         Status = signedOut ? $"Signed out of {publisher.Name} and the saved session deleted." : "This sign-in has already changed.";
+        Digest = null;
+        await ReloadAsync(owner, ct);
+    });
+
+    public Task AddPublisherAsync(NewsPublisherInput input) => RunAsync(async (owner, ct) =>
+    {
+        await publisherSignIn.AddAsync(owner, input, ct);
+        PublisherFormKey++;
+        Status = $"Added {input.Name.Trim()} to your supported publishers. Sign in to it to read full articles.";
+        Publishers = await publisherSignIn.ListAsync(owner, ct);
+    });
+
+    public void StartPublisherEdit(NewsPublisherView publisher)
+    {
+        RemovingPublisher = null;
+        EditingPublisher = publisher.Id;
+    }
+
+    public void CancelPublisherEdit() => EditingPublisher = null;
+
+    public Task UpdatePublisherAsync((NewsPublisherView Publisher, NewsPublisherInput Input) edit) => RunAsync(async (owner, ct) =>
+    {
+        try
+        {
+            await publisherSignIn.UpdateAsync(owner, edit.Publisher.Id, edit.Input, ct);
+            EditingPublisher = null;
+            Status = edit.Input.Origin.Trim().TrimEnd('/') == edit.Publisher.Origin
+                ? $"Saved {edit.Input.Name.Trim()}."
+                : $"Saved {edit.Input.Name.Trim()}. Its origin changed, so its saved sign-in was deleted; sign in again.";
+            Digest = null;
+            await ReloadAsync(owner, ct);
+        }
+        finally
+        {
+            Publishers = await publisherSignIn.ListAsync(owner, ct);
+        }
+    });
+
+    public void StartPublisherRemoval(NewsPublisherView publisher)
+    {
+        EditingPublisher = null;
+        RemovingPublisher = publisher.Id;
+    }
+
+    public void CancelPublisherRemoval() => RemovingPublisher = null;
+
+    public Task RemovePublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
+    {
+        var removed = await publisherSignIn.RemoveAsync(owner, publisher.Id, ct);
+        RemovingPublisher = null;
+        Status = removed
+            ? $"Removed {publisher.Name}. Its saved sign-in was deleted and its articles show feed excerpts."
+            : "This publisher was already removed.";
         Digest = null;
         await ReloadAsync(owner, ct);
     });

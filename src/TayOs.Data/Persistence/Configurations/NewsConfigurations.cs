@@ -100,6 +100,22 @@ internal sealed class NewsPublisherSessionConfiguration(TayOsDbContext context) 
     }
 }
 
+internal sealed class NewsPublisherConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsPublisherRecord>
+{
+    public void Configure(EntityTypeBuilder<NewsPublisherRecord> entity)
+    {
+        entity.ToTable("news_publishers");
+        entity.HasKey(publisher => new { publisher.OwnerId, publisher.PublisherId });
+        entity.HasQueryFilter(publisher => context.CurrentOwnerId == publisher.OwnerId);
+        entity.Property(publisher => publisher.PublisherId).HasMaxLength(64).UseCollation("C");
+        entity.Property(publisher => publisher.Name).HasMaxLength(128);
+        entity.Property(publisher => publisher.Origin).HasMaxLength(2048).UseCollation("C");
+        entity.Property(publisher => publisher.SignInUrl).HasMaxLength(2048);
+        entity.HasIndex(publisher => new { publisher.OwnerId, publisher.Origin }).IsUnique();
+        entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(publisher => publisher.OwnerId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 internal sealed class NewsPreferenceConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<NewsPreferenceRecord>
 {
     public void Configure(EntityTypeBuilder<NewsPreferenceRecord> entity)

@@ -26,6 +26,8 @@ internal sealed class NewsRefreshJobHandler(
     internal static void AddServices(IServiceCollection services)
     {
         services.AddOptions<NewsPublishersOptions>();
+        services.TryAddSingleton<NewsPublisherStore>();
+        services.TryAddSingleton<INewsPublisherEntries>(sp => sp.GetRequiredService<NewsPublisherStore>());
         services.TryAddSingleton<NewsPublisherCatalog>();
         services.TryAddSingleton<NewsPublisherSessionStore>();
         services.TryAddSingleton<INewsPublisherSessions>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
@@ -186,9 +188,12 @@ internal sealed class NewsRefreshJobHandler(
             error = ex;
         }
 
-        var signedIn = new PublisherReads(publishers, publisherSessions, articleReader, execution.OwnerId);
+        // Resolve publishers per feed, inside its tracked scope: a sign-in or publisher change cancels the tracked
+        // fetch, and the next feed then sees the change instead of a set read once for the whole job.
+        var supported = await publishers.ForOwnerAsync(execution.OwnerId, ct);
+        var signedIn = new PublisherReads(supported, publisherSessions, articleReader, execution.OwnerId);
         var (articles, expiredOrigin) = error is null
-            ? await ReadArticlesAsync(execution.OwnerId, id, items, previous, signedIn, ct) : (null, null);
+            ? await ReadArticlesAsync(execution.OwnerId, id, items, previous, supported, signedIn, ct) : (null, null);
         var fromInternalFeed = response?.FromInternalFeed == true;
         var access = previous.CredentialRevision != Guid.Empty || feedSignInRequired || fromInternalFeed
             ? new NewsRefreshAccess(previous.CredentialRevision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
@@ -197,8 +202,8 @@ internal sealed class NewsRefreshJobHandler(
     }
 
     private async Task<(IReadOnlyDictionary<string, SourceArticle> Articles, string? ExpiredOrigin)> ReadArticlesAsync(Guid owner,
-        Guid subscription, IReadOnlyCollection<FeedItem>? items, NewsRefreshState state, PublisherReads signedIn,
-        CancellationToken ct)
+        Guid subscription, IReadOnlyCollection<FeedItem>? items, NewsRefreshState state, NewsPublisherSet supported,
+        PublisherReads signedIn, CancellationToken ct)
     {
         var candidates = await store.ReadCandidatesAsync(owner, subscription, items, ct);
         if (state.ArticleAccess is { } access)
@@ -238,11 +243,11 @@ internal sealed class NewsRefreshJobHandler(
 
         var articles = new ConcurrentDictionary<string, SourceArticle>();
         // Signed-in publisher reads run one at a time so a sign-in failure stops further use of that session.
-        foreach (var candidate in candidates.Where(candidate => publishers.FindForUrl(candidate.Url) is not null))
+        foreach (var candidate in candidates.Where(candidate => supported.FindForUrl(candidate.Url) is not null))
         {
             articles[candidate.Key] = await signedIn.ReadAsync(candidate, ct);
         }
-        await Parallel.ForEachAsync(candidates.Where(candidate => publishers.FindForUrl(candidate.Url) is null), new ParallelOptions
+        await Parallel.ForEachAsync(candidates.Where(candidate => supported.FindForUrl(candidate.Url) is null), new ParallelOptions
         {
             MaxDegreeOfParallelism = PublicHttpFetcher.MaxConcurrent,
             CancellationToken = ct
@@ -262,7 +267,7 @@ internal sealed class NewsRefreshJobHandler(
     /// hard stop: the session is not used again in this run and is expired when the run's results are saved. Every
     /// result carries the session it was read under, so it's discarded if the owner signs out or in again meanwhile.
     /// </summary>
-    private sealed class PublisherReads(NewsPublisherCatalog publishers, INewsPublisherSessions sessions,
+    private sealed class PublisherReads(NewsPublisherSet publishers, INewsPublisherSessions sessions,
         IArticleReader reader, Guid owner)
     {
         private readonly Dictionary<string, NewsPublisherFetchSession?> _sessions = new(StringComparer.Ordinal);

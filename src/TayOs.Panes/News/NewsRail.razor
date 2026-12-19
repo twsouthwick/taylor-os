@@ -18,7 +18,7 @@
     <PaneRailSection Title="Manage">
         <PaneRailItem Text="Subscriptions" Count="@Feeds.Count" Selected="@(View.Kind == NewsViewKind.Subscriptions)"
                       OnSelected="() => ViewChanged.InvokeAsync(new(NewsViewKind.Subscriptions))" />
-        @if (PublisherCount > 0)
+        @if (ShowPublishers || PublisherCount > 0)
         {
             <PaneRailItem Text="Publishers" Count="@PublisherCount" Selected="@(View.Kind == NewsViewKind.Publishers)"
                           OnSelected="() => ViewChanged.InvokeAsync(new(NewsViewKind.Publishers))" />
@@ -32,6 +32,9 @@
     [Parameter] public IReadOnlyList<NewsDigestEntry> Digest { get; set; } = [];
 
     [Parameter] public int PublisherCount { get; set; }
+
+    /// <summary>Shows Publishers even when the list is empty, so the owner can add one.</summary>
+    [Parameter] public bool ShowPublishers { get; set; }
 
     [Parameter] public NewsView View { get; set; }
 

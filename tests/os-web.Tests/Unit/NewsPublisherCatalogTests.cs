@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using TayOs.Services.News;
 using Xunit;
 
@@ -45,5 +46,50 @@ public sealed class NewsPublisherCatalogTests
         Assert.Null(catalog.FindForUrl("http://publisher.example.test/story"));
         Assert.Null(catalog.FindForUrl("https://publisher.example.test:8443/story"));
         Assert.Null(catalog.FindForUrl("https://news.publisher.example.test/story"));
+    }
+
+    [Fact]
+    public async Task OwnerAddedPublishersAreOwnerScopedAndNeverOverrideConfiguredOnes()
+    {
+        var owner = Guid.NewGuid();
+        var entries = Substitute.For<INewsPublisherEntries>();
+        entries.ListAsync(owner, Arg.Any<CancellationToken>()).Returns(
+        [
+            new NewsPublisherEntry("custom-one", "Custom", "https://custom.example.test", "https://custom.example.test/login", []),
+            new NewsPublisherEntry("custom-two", "Shadow", "https://publisher.example.test", "https://publisher.example.test/login", []),
+            new NewsPublisherEntry("configured", "Shadow id", "https://shadow.example.test", "https://shadow.example.test/login", []),
+            new NewsPublisherEntry("custom-bad", "Invalid", "http://plain.example.test", "http://plain.example.test/login", [])
+        ]);
+        entries.ListAsync(Arg.Is<Guid>(id => id != owner), Arg.Any<CancellationToken>()).Returns([]);
+        var catalog = new NewsPublisherCatalog(Options.Create(new NewsPublishersOptions
+        {
+            Publishers = [new() { Id = "configured", Name = "Configured", Origin = "https://publisher.example.test",
+                SignInUrl = "https://publisher.example.test/sign-in" }]
+        }), entries);
+
+        var set = await catalog.ForOwnerAsync(owner, default);
+
+        Assert.Equal(["configured", "custom-one"], set.All.Select(publisher => publisher.Id));
+        Assert.Equal(("Configured", false), (set.FindForUrl("https://publisher.example.test/story")?.Name, set.Find("configured")!.IsCustom));
+        Assert.True(set.FindForUrl("https://custom.example.test/story")?.IsCustom);
+        Assert.Null((await catalog.ForOwnerAsync(Guid.NewGuid(), default)).FindForUrl("https://custom.example.test/story"));
+        Assert.Null(catalog.FindForUrl("https://custom.example.test/story"));
+        // Hidden entries are retired, which deletes their session and consent and returns their articles to excerpts.
+        await entries.Received(1).RemoveAsync(owner, "custom-two", Arg.Any<CancellationToken>());
+        await entries.Received(1).RemoveAsync(owner, "configured", Arg.Any<CancellationToken>());
+        await entries.Received(1).RemoveAsync(owner, "custom-bad", Arg.Any<CancellationToken>());
+        await entries.DidNotReceive().RemoveAsync(Arg.Any<Guid>(), "custom-one", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void OwnerAddedPublishersFitTheWorkersSignInOriginLimit()
+    {
+        string[] Others(int count) => [.. Enumerable.Range(1, count).Select(index => $"https://id{index}.example.test")];
+        NewsPublisherInput Input(string[] others) =>
+            new("Custom", "https://custom.example.test", "https://custom.example.test/login", [.. others, "https://custom.example.test", others[0]]);
+
+        Assert.Equal(7, NewsPublisherCatalog.ValidateEntry("custom-one", Input(Others(7))).NavigationOrigins.Count);
+        var error = Assert.Throws<FormatException>(() => NewsPublisherCatalog.ValidateEntry("custom-one", Input(Others(8))));
+        Assert.Contains("up to 7 other sign-in origins", error.Message);
     }
 }

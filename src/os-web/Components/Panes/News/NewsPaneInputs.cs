@@ -21,6 +21,8 @@ internal static class NewsPaneInputs
         services.TryAddSingleton<INewsPublisherSessions>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
         services.TryAddSingleton<INewsPublisherSessionSettings>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
         services.AddOptions<NewsPublishersOptions>();
+        services.TryAddSingleton<NewsPublisherStore>();
+        services.TryAddSingleton<INewsPublisherEntries>(sp => sp.GetRequiredService<NewsPublisherStore>());
         services.TryAddSingleton<NewsPublisherCatalog>();
         if (!services.Any(service => service.ServiceType == typeof(INewsBrowserWorker)))
         {

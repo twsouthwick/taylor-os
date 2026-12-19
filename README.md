@@ -154,7 +154,7 @@ articles are unavailable. Authenticated article text is excluded from remote AI 
 default. The grouped digest never sends text retrieved with credentials; it uses public feed
 excerpts instead. Content from private and configured internal feeds stays local.
 
-For a configured, supported publisher, **Publisher sign-in** opens an isolated browser window where
+For a supported publisher, configured or added in the pane, **Publisher sign-in** opens an isolated browser window where
 you sign in yourself; Taylor OS then reads that publisher's subscriber articles with your encrypted
 session until it expires or you sign out. No publisher is configured or validated by default, and it
 is available only when running locally with Aspire. See [News publisher sign-in](src/TayOs.NewsBrowser/README.md).
@@ -255,7 +255,10 @@ certificate.
 - **Taylor OS exits at startup about `DataProtection:CertificatePath`.** The certificate isn't
   mounted or the password in `.env` doesn't match. Re-run `./init-secrets.sh`.
 
-## Copilot CLI extension
+## Retired Copilot extension
 
-This repository also contains a Copilot CLI extension with mail, calendar and cleanup tools. It runs
-separately from the dashboard. See [.github/extensions/taylor-os/README.md](.github/extensions/taylor-os/README.md).
+Use the Blazor dashboard for Taylor OS mail and calendar. The legacy Copilot canvas, chat mailbox
+commands, and workflows were removed without a replacement chat API. This removal does not migrate
+or erase any existing local SQLite files, account records, or other mailbox data, and does not change
+the dashboard database. The separate [Copilot Delivery board](.github/extensions/delivery-board)
+remains available for repository development.
