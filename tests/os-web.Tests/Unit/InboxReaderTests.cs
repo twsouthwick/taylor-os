@@ -222,7 +222,7 @@ public sealed class InboxReaderTests
         Assert.Equal("/gmail/v1/users/me/messages/g1", message.RequestUri!.AbsolutePath);
         var query = QueryHelpers.ParseQuery(message.RequestUri.Query);
         Assert.Equal("metadata", query["format"].ToString());
-        Assert.Equal(["From", "Subject"], query["metadataHeaders"].ToArray());
+        Assert.Equal("From,Subject", query["metadataHeaders"].ToString());
         Assert.All(transport.Requests, r => Assert.Equal(("Bearer token", HttpMethod.Get), (r.Headers.Authorization?.ToString(), r.Method)));
     }
 

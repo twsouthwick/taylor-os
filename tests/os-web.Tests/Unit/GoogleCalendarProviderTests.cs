@@ -155,6 +155,7 @@ public sealed class GoogleCalendarProviderTests
     [Theory]
     [InlineData("not json")]
     [InlineData("""{"items":{"id":"not-a-list"}}""")]
+    [InlineData("""{"items":null}""")]
     [InlineData("""{"items":[null]}""")]
     public async Task UnreadablePagesFailAsBadPayloads(string body)
     {

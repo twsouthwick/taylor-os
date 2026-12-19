@@ -113,10 +113,20 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
         }
     }
 
+    // The SDK reads "items": null as no items. A present items field must be a list, so a malformed page can't replace
+    // the last good agenda with an empty one.
+    private static void ValidateItems(JsonElement root)
+    {
+        if (root.TryGetProperty("items", out var items) && items.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("Google Calendar returned an invalid items field.");
+        }
+    }
+
     // GooglePayloadException is a JsonException, so an unreadable page fails the sync like any other bad payload.
     private async Task<T> GetAsync<T>(IClientServiceRequest<T> request, DelegatedTokens grant, CancellationToken ct) where T : class
     {
-        var (status, body, error) = await GoogleSdkSession.GetAsync(client, request, grant.AccessToken, ct);
+        var (status, body, error) = await GoogleSdkSession.GetAsync(client, request, grant.AccessToken, ct, ValidateItems);
         if (body is not null)
         {
             return body;

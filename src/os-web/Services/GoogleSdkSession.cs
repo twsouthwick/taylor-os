@@ -44,10 +44,12 @@ internal static class GoogleSdkSession
     /// <summary>
     /// Sends one SDK-built GET and maps it like every Inbox reader: an unavailable provider or a redirect is transient, and
     /// a successful response must be a JSON object the SDK model can read. Unsuccessful statuses return no body, only the
-    /// provider's error text for the adapter's own mapping.
+    /// provider's error text for the adapter's own mapping. <paramref name="validate"/> checks a successful JSON root before
+    /// decoding, for malformed fields the SDK model would read as missing, such as a null list.
     /// </summary>
     public static async Task<(HttpStatusCode Status, T? Body, string Error)> GetAsync<T>(HttpClient client,
-        IClientServiceRequest<T> request, string accessToken, CancellationToken ct) where T : class
+        IClientServiceRequest<T> request, string accessToken, CancellationToken ct, Action<JsonElement>? validate = null)
+        where T : class
     {
         HttpStatusCode status;
         JsonDocument? json;
@@ -57,6 +59,10 @@ internal static class GoogleSdkSession
         }
         using (json)
         {
+            if (status is >= HttpStatusCode.OK and <= (HttpStatusCode)299 && json is not null)
+            {
+                validate?.Invoke(json.RootElement);
+            }
             return status is >= HttpStatusCode.OK and <= (HttpStatusCode)299 && json is not null
                 ? (status, Decode<T>(request.Service, json.RootElement.GetRawText()), "")
                 : (status, null, InboxReaderHttp.ErrorText(json));
