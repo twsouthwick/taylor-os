@@ -9,6 +9,7 @@ on:
       - nuget.config
       - Directory.Build.*
       - src/os-web/**
+      - src/TayOs.Application/**
       - src/TayOs.Core/**
       - src/TayOs.Data/**
       - src/TayOs.Panes/**

@@ -13,6 +13,7 @@ PostgreSQL or the Aspire AppHost.
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the two projects that run integration tests. |
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
+| `TayOs.Application.Tests` | Messages digest workflow with fake thread reads, model replies and time; tests prompt minimization, validation, reuse and ranking independently of the job host. | Nothing. |
 | `TayOs.Panes.Tests` | Shared pane composition, identity and namespace boundaries, plus bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`, matching the pane folders in `src/TayOs.Panes/`. | Nothing. |
 | `TayOs.NewsBrowser.Tests` | The News sign-in worker: request policy, upstream client, sign-in windows and keyed endpoints. The `Integration` test drives headless Chromium against a synthetic publisher, with every response served by a fake upstream. | Unit tests: nothing. Integration test: Playwright Chromium (`playwright.ps1 install chromium`). |
 
@@ -56,6 +57,7 @@ Run the unit tests without a container runtime, credentials or a local database:
 ```powershell
 dotnet test taylor-os.slnx --filter 'Category!=Integration'
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~PaneViewRegistrationTests'
+dotnet test tests/TayOs.Application.Tests/TayOs.Application.Tests.csproj
 dotnet test tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj
 dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
 dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj

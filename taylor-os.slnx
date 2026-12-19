@@ -7,6 +7,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/os-web/os-web.csproj" />
+    <Project Path="src/TayOs.Application/TayOs.Application.csproj" />
     <Project Path="src/TayOs.AppHost/TayOs.AppHost.csproj" />
     <Project Path="src/TayOs.Core/TayOs.Core.csproj" />
     <Project Path="src/TayOs.Data/TayOs.Data.csproj" />
@@ -16,6 +17,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/os-web.Tests/os-web.Tests.csproj" />
+    <Project Path="tests/TayOs.Application.Tests/TayOs.Application.Tests.csproj" />
     <Project Path="tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj" />
     <Project Path="tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj" />
     <Project Path="tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj" />

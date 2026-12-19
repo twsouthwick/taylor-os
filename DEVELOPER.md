@@ -7,7 +7,8 @@ For installing and running Taylor OS, see [README.md](README.md).
 | Path | What it is |
 |---|---|
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. RSS, Graph, Redis/HybridCache, and Copilot/AIAgent providers and adapters live here. |
-| `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
+| `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core and the .NET base framework. |
+| `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core, not the dashboard or AppHost. |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
@@ -23,6 +24,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, plus the News sign-in worker for local runs, and passes resource references and connection settings to the host. |
 | `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web` and `news-browser`. |
 | `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
+| `tests/TayOs.Application.Tests` | Workflow unit tests with fake model replies, owner-scoped thread sources, and time. Does not reference the web host, Data, Panes or Aspire. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
@@ -42,6 +44,30 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`, plus the operator guide `OPERATIONS.md`. |
 | `.github/extensions/delivery-board` | Copilot Delivery board canvas, orchestration tools and colocated tests. Separate from the dashboard. |
 | `.github/workflows` | CI for .NET, the Delivery board extension and the container image. |
+
+## Application workflows
+
+`os-web` composes `TayOs.Application`, `TayOs.Data`, and `TayOs.Panes`. Each of those three
+projects points inward to `TayOs.Core`, not to the host or to each other. The Aspire AppHost
+owns runtime resources and supplies their configuration to `os-web`.
+
+Under `os-web/Services`, keep worker activation and job registration, owner/session and OAuth
+checks, provider SDK adapters, deadlines and job failure mapping in the host. Keep database stores,
+queue leases and encrypted persistence in Data. For example, the Messages job handler reads the
+last digest for the lease owner, invokes the application workflow with that owner and a tool-free
+Copilot callback, and saves the validated digest using the original lease. Only the conversation
+and digest contracts cross layers; the use-case and prompt policy stay out of Core. Routes,
+approval gates, scheduling, and deployment configuration did not move.
+
+Scoped follow-ups (not part of the Messages extraction):
+
+- **News digest:** Extract article selection and reply reference validation from `DigestNewsJobHandler`.
+  Keep feed fetching, the periodic scheduler, Copilot execution, and lease-checked publishing in their current layers.
+- **Calendar changes:** Extract the deterministic stale-preview and change-matching decisions from
+  `CalendarChangeJobHandler` behind fakeable inputs. Leave approval enforcement, OAuth and Graph
+  calls, cancellation receipts, and persistence in the host and Data.
+- **Inbox workflows:** Reassess orchestration seams only after [#247](https://github.com/twsouthwick/taylor-os/issues/247)
+  settles the Inbox/cleanup/queue persistence boundaries; do not move triage or unsubscribe code as part of this slice.
 
 ## Dashboard panes
 
