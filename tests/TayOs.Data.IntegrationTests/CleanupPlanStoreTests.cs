@@ -330,7 +330,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.Null(await test.Data.SystemJobs.ClaimAsync(default));
         await using var db = await test.Data.Scoped.CreateDbContextAsync(test.Data.OwnerId);
         Assert.False(await db.Jobs.AnyAsync(j => j.Id == apply.Id));
-        Assert.False((await test.Data.Accounts.GetGrantAsync(test.Data.OwnerId, alias, default))!.CleanupEnabled);
+        Assert.False((await test.Data.Accounts(test.Data.OwnerId).GetGrantAsync(alias, default))!.CleanupEnabled);
     }
 
     [PostgresFact]
@@ -407,7 +407,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         await test.ConfirmAsync(plan.Id, plan.Digest);
         var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
         var owner = test.Data.OwnerId;
-        var grant = (await test.Data.Accounts.GetGrantAsync(owner, alias, default))!.Revision;
+        var grant = (await test.Data.Accounts(owner).GetGrantAsync(alias, default))!.Revision;
         await using var db = await test.Data.Scoped.CreateDbContextAsync(owner);
         db.InboxTriageStates.Add(new()
         {
@@ -506,7 +506,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         var b1 = await db.CleanupPlanItems.SingleAsync(i => i.PlanId == semantic.Id && i.ProviderMessageId == "b1");
         Assert.InRange(b1.Similarity!.Value, Semantic.Threshold, 1);
         Assert.Equal(semantic.Digest, CleanupGrouping.Digest(semantic.Id,
-            (await test.Data.Accounts.GetGrantAsync(test.Data.OwnerId, alias, default))!.Revision,
+            (await test.Data.Accounts(test.Data.OwnerId).GetGrantAsync(alias, default))!.Revision,
             await db.CleanupPlanItems.Where(i => i.PlanId == semantic.Id).ToListAsync()));
     }
 
@@ -707,7 +707,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.Equal(CleanupInstructionSaveResult.LimitReached, (await store.SaveAsync(test.Data.OwnerId, alias, "One more", "One more.", default)).Result);
 
         // Disconnecting the mailbox removes its own instructions; those for every mailbox stay.
-        Assert.Equal("google", await test.Data.Accounts.RemoveAsync(test.Data.OwnerId, alias, default));
+        Assert.Equal("google", await test.Data.Accounts(test.Data.OwnerId).RemoveAsync(alias, default));
         Assert.Equal(["Keep my bank's mail."], (await store.ListAsync(test.Data.OwnerId, alias, default)).Select(i => i.Text));
     }
 
@@ -726,11 +726,11 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         public async Task<string> ConnectAsync(string provider, bool cleanup)
         {
             var subject = $"alice-{provider}";
-            Assert.Equal("connected", await Data.Accounts.SaveAsync(Data.OwnerId, provider, null,
+            Assert.Equal("connected", await Data.Accounts(Data.OwnerId).SaveAsync(provider, null,
                 new ProviderAccount(subject, $"{subject}@example.test"),
                 new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), "synthetic-client"),
                 default, cleanupEnabled: cleanup));
-            return (await Data.Accounts.ListAsync(Data.OwnerId, default)).Single(a => a.Provider == provider).Id;
+            return (await Data.Accounts(Data.OwnerId).ListAsync(default)).Single(a => a.Provider == provider).Id;
         }
 
         /// <summary>
@@ -790,7 +790,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
                 Kind: JobKind.BuildCleanupPreview, ConnectionAlias: alias), replaySafe: true, default);
             var (job, lease) = await ClaimAsync(JobKind.BuildCleanupPreview);
             Assert.Equal(queued.Id, job.Id);
-            var revision = (await Data.Accounts.GetGrantAsync(Data.OwnerId, alias, default))!.Revision;
+            var revision = (await Data.Accounts(Data.OwnerId).GetGrantAsync(alias, default))!.Revision;
             var result = await Store.BuildAsync(Data.OwnerId, alias, job.Id, revision, lease, default, semantic);
             await FinishAsync(job, result.Result == CleanupBuildResult.Saved ? WorkItemStatus.Completed : WorkItemStatus.Failed);
             return result;
@@ -813,7 +813,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
                 replaySafe: true, default);
             var (job, lease) = await ClaimAsync(JobKind.AgenticCleanupTurn);
             Assert.Equal(queued.Id, job.Id);
-            var revision = (await Data.Accounts.GetGrantAsync(Data.OwnerId, alias, default))!.Revision;
+            var revision = (await Data.Accounts(Data.OwnerId).GetGrantAsync(alias, default))!.Revision;
             var (result, plan, dropped) = await Store.SaveProposalAsync(Data.OwnerId, alias, job.Id, revision, lease, groups, default);
             Assert.Equal(CleanupBuildResult.Saved, result);
             await FinishAsync(job, WorkItemStatus.Completed);

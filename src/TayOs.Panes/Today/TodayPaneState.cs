@@ -216,7 +216,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
 
     public Task SetIncludedAsync(string account, string calendar, bool included) => RunAsync(async (owner, ct) =>
     {
-        var changed = await calendars.SetIncludedAsync(owner, account, calendar, included, ct);
+        var changed = await calendars.SetIncludedAsync(account, calendar, included, ct);
         if (changed && Accounts?.SingleOrDefault(value => value.Id == account) is { } current)
         {
             // Ignore earlier in-flight reads that may still contain the previous setting.
@@ -232,7 +232,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         var version = ++_calendarLoadVersion;
         try
         {
-            var accounts = await calendars.ReadAsync(owner, _lifetime.Token);
+            var accounts = await calendars.ReadAsync(_lifetime.Token);
             if (version == _calendarLoadVersion)
             {
                 Accounts = accounts;

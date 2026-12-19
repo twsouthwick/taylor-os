@@ -8,26 +8,26 @@ namespace TayOs.Services.News;
 
 internal interface INewsFetchCredentials
 {
-    Task<NewsCredentialInput?> ReadForFetchAsync(Guid owner, Guid subscription, Guid revision,
+    Task<NewsCredentialInput?> ReadForFetchAsync(Guid subscription, Guid revision,
         NewsCredentialUse use, string origin, CancellationToken ct);
-    Task<bool> IsCurrentAsync(Guid owner, Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct);
+    Task<bool> IsCurrentAsync(Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct);
 }
 
-internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectionProvider protection) : INewsFetchCredentials
+internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection) : INewsFetchCredentials
 {
     internal const string SignInReason = "Sign-in required. Reconnect this source to resume fetching.";
     internal const string RevokedReason = "Access revoked. Reconnect this source to resume fetching.";
 
-    public Task<List<NewsCredentialView>> ListAsync(Guid owner, CancellationToken ct) =>
+    public Task<List<NewsCredentialView>> ListAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(owner, ct);
+            await using var db = await contexts.CreateDbContextAsync(ct);
             return await db.NewsCredentials.Select(row => new NewsCredentialView(
                 row.SubscriptionId, row.Use, row.Origin, row.Status, row.AllowRemoteArticleText)).ToListAsync(ct);
         });
 
-    public Task<bool> SaveAsync(Guid owner, Guid? subscription, Uri? newFeed, NewsCredentialUse use, string origin,
-        NewsCredentialInput input, CancellationToken ct) => ChangeAsync(owner, async db =>
+    public Task<bool> SaveAsync(Guid? subscription, Uri? newFeed, NewsCredentialUse use, string origin,
+        NewsCredentialInput input, CancellationToken ct) => ChangeAsync(async db =>
     {
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var target) || target.Scheme != Uri.UriSchemeHttps
             || target.UserInfo.Length != 0 || target.GetLeftPart(UriPartial.Authority) != origin)
@@ -43,7 +43,7 @@ internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectio
             {
                 return false;
             }
-            feed = new NewsSubscription { OwnerId = owner, FeedUrl = newFeed.AbsoluteUri, Title = newFeed.IdnHost };
+            feed = new NewsSubscription { FeedUrl = newFeed.AbsoluteUri, Title = newFeed.IdnHost };
             db.NewsSubscriptions.Add(feed);
         }
         else
@@ -67,10 +67,10 @@ internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectio
         }
         if (credential is null)
         {
-            credential = new NewsCredential { OwnerId = owner, SubscriptionId = feed.Id, Use = use, Origin = origin };
+            credential = new NewsCredential { SubscriptionId = feed.Id, Use = use, Origin = origin };
             db.NewsCredentials.Add(credential);
         }
-        credential.ProtectedCredential = Protector(owner, feed.Id, use, origin)
+        credential.ProtectedCredential = Protector(feed.Id, use, origin)
             .Protect(JsonSerializer.SerializeToUtf8Bytes(input));
         credential.Status = NewsCredentialStatus.Connected;
         credential.AllowRemoteArticleText = false;
@@ -89,8 +89,8 @@ internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectio
         return true;
     }, ct);
 
-    public Task<bool> RevokeAsync(Guid owner, Guid subscription, NewsCredentialUse use, CancellationToken ct) =>
-        ChangeAsync(owner, async db =>
+    public Task<bool> RevokeAsync(Guid subscription, NewsCredentialUse use, CancellationToken ct) =>
+        ChangeAsync(async db =>
         {
             var feed = await db.NewsSubscriptions.SingleOrDefaultAsync(row => row.Id == subscription, ct);
             var credential = await Find(db, subscription, use).SingleOrDefaultAsync(ct);
@@ -113,8 +113,8 @@ internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectio
             return true;
         }, ct);
 
-    public Task<bool> SetConsentAsync(Guid owner, Guid subscription, string origin, bool allow, CancellationToken ct) =>
-        ChangeAsync(owner, async db =>
+    public Task<bool> SetConsentAsync(Guid subscription, string origin, bool allow, CancellationToken ct) =>
+        ChangeAsync(async db =>
         {
             var credential = await Find(db, subscription, NewsCredentialUse.Article)
                 .SingleOrDefaultAsync(row => row.Origin == origin && row.Status == NewsCredentialStatus.Connected, ct);
@@ -126,10 +126,10 @@ internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectio
             return true;
         }, ct);
 
-    public async Task<NewsCredentialInput?> ReadForFetchAsync(Guid owner, Guid subscription, Guid revision,
+    public async Task<NewsCredentialInput?> ReadForFetchAsync(Guid subscription, Guid revision,
         NewsCredentialUse use, string origin, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var ciphertext = await Active(db, subscription, revision, use, origin)
             .Select(row => row.ProtectedCredential).SingleOrDefaultAsync(ct);
         if (ciphertext is null)
@@ -138,7 +138,7 @@ internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectio
         }
         try
         {
-            return JsonSerializer.Deserialize<NewsCredentialInput>(Protector(owner, subscription, use, origin).Unprotect(ciphertext));
+            return JsonSerializer.Deserialize<NewsCredentialInput>(Protector(subscription, use, origin).Unprotect(ciphertext));
         }
         catch (Exception ex) when (ex is CryptographicException or JsonException)
         {
@@ -146,9 +146,9 @@ internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectio
         }
     }
 
-    public async Task<bool> IsCurrentAsync(Guid owner, Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct)
+    public async Task<bool> IsCurrentAsync(Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await Active(db, subscription, revision, use, origin).AnyAsync(ct);
     }
 
@@ -189,16 +189,16 @@ internal sealed class NewsCredentialStore(OwnerDatabase contexts, IDataProtectio
             .SetProperty(row => row.ArticleRetryAtUtc, (DateTimeOffset?)null), ct);
     }
 
-    private IDataProtector Protector(Guid owner, Guid subscription, NewsCredentialUse use, string origin) =>
-        protection.CreateProtector("TaylorOS.NewsCredential.v1", owner.ToString("N"), subscription.ToString("N"), use.ToString(), origin);
+    private IDataProtector Protector(Guid subscription, NewsCredentialUse use, string origin) =>
+        protection.CreateProtector("TaylorOS.NewsCredential.v1", currentUser.User.Id.ToString("N"), subscription.ToString("N"), use.ToString(), origin);
 
     private static IQueryable<NewsCredential> Find(TayOsDbContext db, Guid subscription, NewsCredentialUse use) =>
         db.NewsCredentials.Where(row => row.SubscriptionId == subscription && row.Use == use);
 
-    private Task<bool> ChangeAsync(Guid owner, Func<TayOsDbContext, Task<bool>> change, CancellationToken ct) =>
+    private Task<bool> ChangeAsync(Func<TayOsDbContext, Task<bool>> change, CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(owner, ct);
+            await using var db = await contexts.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await db.LockUserAsync(ct);
             if (!await change(db))

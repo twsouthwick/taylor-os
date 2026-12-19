@@ -25,13 +25,13 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, time);
         var reader = await users.ResolveAsync("https://login.example.test", "reader", null, default);
         var other = await users.ResolveAsync("https://login.example.test", "other", null, default);
-        var subscriptions = new NewsSubscriptionStore(contexts, time);
+        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner), time);
         const string feedUrl = "https://reader.example/feed";
         var feed = new ValidatedFeed(feedUrl, new("Fixture feed", null));
-        Assert.Equal(1, await subscriptions.InsertAsync(reader, [(feed, null)], default));
-        Assert.Equal(1, await subscriptions.InsertAsync(other, [(feed, null)], default));
-        var readerFeed = Assert.Single(await subscriptions.ListAsync(reader)).Id;
-        var otherFeed = Assert.Single(await subscriptions.ListAsync(other)).Id;
+        Assert.Equal(1, await subscriptions(reader).InsertAsync([(feed, null)], default));
+        Assert.Equal(1, await subscriptions(other).InsertAsync([(feed, null)], default));
+        var readerFeed = Assert.Single(await subscriptions(reader).ListAsync()).Id;
+        var otherFeed = Assert.Single(await subscriptions(other).ListAsync()).Id;
 
         var limit = NewsRefreshStore.RetainedArticlesPerOwner;
         await using var readerDb = contexts.CreateDbContext(reader);
@@ -57,10 +57,10 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
             new("refresh", "news", "Refresh news feeds", Kind: JobKind.RefreshNews), replaySafe: true, default);
         var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(enqueued.Id, job.Id);
-        var store = new NewsRefreshStore(contexts, time, changes);
+        NewsRefreshStore store(Guid owner) => new(contexts.For(owner), time, changes);
         var article = new SourceArticle(ArticleAvailability.FullArticle, "Fixture article",
             new("Publisher title", "New article text", null, null));
-        await store.SaveAsync(new(reader, job.Id, job.LeaseToken), job.ExecutionId, readerFeed,
+        await store(reader).SaveAsync(new(reader, job.Id, job.LeaseToken), job.ExecutionId, readerFeed,
             new(feedUrl, null, null), null, null, new Dictionary<string, SourceArticle> { ["pending"] = article },
             null, false, default);
 

@@ -25,7 +25,7 @@ public sealed class JobLogStoreTests
         second.GetRequiredService<IJobQueue>().GetAsync(job.OwnerId, job.Id, default).Returns(job);
         var store = first.GetRequiredService<JobLogStore>();
         var reader = second.GetRequiredService<JobLogStore>();
-        var changes = first.GetRequiredService<IOwnerChanges>();
+        var changes = first.GetRequiredService<OwnerChanges>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var attempt = store.StartAttempt(job, timeout.Token);
 

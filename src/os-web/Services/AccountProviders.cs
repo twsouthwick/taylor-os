@@ -21,11 +21,11 @@ internal interface IAccountProvider
     /// <summary>Every feature this provider can bind, whether or not a given account has it.</summary>
     IReadOnlyCollection<Type> SupportedFeatures { get; }
 
-    Task<OAuthTokenResponse> ExchangeCodeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
+    Task<OAuthTokenResponse> ExchangeCodeAsync(HttpClient client, OAuthOptions options,
         OAuthCodeExchangeContext exchange, CancellationToken ct);
 
     /// <summary>Reads the signed-in account. Null when the provider didn't return a usable stable subject.</summary>
-    Task<ProviderAccount?> GetUserInfoAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct);
+    Task<ProviderAccount?> GetUserInfoAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct);
 
     /// <summary>Adds the features <paramref name="binding"/> allows. Add only those this provider supports.</summary>
     void BindFeatures(AccountBinding binding, IFeatureCollection features);
@@ -40,13 +40,12 @@ internal interface IAccessTokenSource
 }
 
 /// <summary>
-/// What a provider binds one owner's account from: its stored grant, a token source and the services its features use.
+/// What a provider binds the current user's account from: its stored grant, a token source and the services its features use.
 /// Features own auth through <see cref="Tokens"/>, so their methods take no client or token.
 /// </summary>
-internal sealed class AccountBinding(Guid ownerId, AccountGrant grant, IAccessTokenSource tokens, HttpClient mailClient,
+internal sealed class AccountBinding(AccountGrant grant, IAccessTokenSource tokens, HttpClient mailClient,
     ConnectedAccountScopes scopes, IServiceProvider services, ConnectedAccountRegistration? registration = null)
 {
-    public Guid OwnerId => ownerId;
     public AccountGrant Grant => grant;
     public IAccessTokenSource Tokens => tokens;
 
@@ -86,7 +85,7 @@ internal abstract class OAuthAccountProvider : IAccountProvider
     public virtual IReadOnlyCollection<Type> SupportedFeatures => Features;
 
     public async Task<OAuthTokenResponse> ExchangeCodeAsync(
-        Guid ownerId, HttpClient client, OAuthOptions options, OAuthCodeExchangeContext exchange, CancellationToken ct)
+        HttpClient client, OAuthOptions options, OAuthCodeExchangeContext exchange, CancellationToken ct)
     {
         if (!exchange.Properties.Items.Remove(OAuthConstants.CodeVerifierKey, out var verifier) || string.IsNullOrEmpty(verifier))
         {
@@ -123,7 +122,7 @@ internal abstract class OAuthAccountProvider : IAccountProvider
         return OAuthTokenResponse.Success(json);
     }
 
-    public async Task<ProviderAccount?> GetUserInfoAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct)
+    public async Task<ProviderAccount?> GetUserInfoAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);

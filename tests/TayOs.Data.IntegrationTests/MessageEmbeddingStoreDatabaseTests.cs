@@ -50,7 +50,7 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
         await test.ApplyAsync(test.OwnerId, alias, new([], ["b"], false, "cursor-3", false));
         Assert.Equal(["a"], (await ReadAsync(test, test.OwnerId)).Select(e => e.ProviderMessageId));
 
-        await test.Accounts.RemoveAsync(test.OwnerId, alias, default);
+        await test.Accounts(test.OwnerId).RemoveAsync(alias, default);
         Assert.Empty(await ReadAsync(test, test.OwnerId));
         Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
         Assert.Single(await ReadAsync(test, test.OtherOwnerId));

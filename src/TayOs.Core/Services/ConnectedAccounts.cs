@@ -46,11 +46,11 @@ public interface IConnectedAccount
     IChangeToken ChangeToken { get; }
 }
 
-/// <summary>Builds an owner's connected account from its stored grant. Each call binds a new account for that owner.</summary>
+/// <summary>Builds the current user's connected account from its stored grant. Each call binds a new account.</summary>
 public interface IConnectedAccountResolver
 {
-    /// <summary>Returns the owner's account, or null when the owner has no readable connection with that alias.</summary>
-    Task<IConnectedAccount?> GetAsync(Guid ownerId, string alias, CancellationToken ct);
+    /// <summary>Returns the current user's account, or null when the user has no readable connection with that alias.</summary>
+    Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct);
 }
 
 /// <summary>

@@ -83,7 +83,6 @@ else
     public const int PageSize = 100;
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 
-    [Parameter, EditorRequired] public Guid OwnerId { get; set; }
 
     [Parameter, EditorRequired] public Guid SessionId { get; set; }
 
@@ -201,7 +200,7 @@ else
     /// <summary>Reads the session and its next events. Returns false when the session isn't the owner's.</summary>
     private async Task<bool> ReadAsync(int limit, CancellationToken ct)
     {
-        var page = await Sessions.ReadAsync(OwnerId, SessionId, _lastSequence, limit, ct);
+        var page = await Sessions.ReadAsync(SessionId, _lastSequence, limit, ct);
         if (page is null)
         {
             _notFound = true;

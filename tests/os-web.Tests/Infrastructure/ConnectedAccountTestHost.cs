@@ -1,3 +1,4 @@
+using NSubstitute;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
@@ -15,6 +16,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Net.Http.Headers;
+using TayOs.Data;
 using TayOs.Services;
 using Xunit;
 
@@ -31,7 +33,8 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
     public OwnerSessions Sessions => app.Services.GetRequiredService<OwnerSessions>();
     public FakeMailProvider Provider => app.Services.GetRequiredService<FakeMailProvider>();
 
-    public static async Task<ConnectedAccountTestHost> StartAsync(IConnectedAccountStore store, TimeProvider time,
+    /// <summary>Starts the host with each signed-in user's scope resolving that user's store from <paramref name="stores"/>.</summary>
+    public static async Task<ConnectedAccountTestHost> StartAsync(Func<Guid, IConnectedAccountStore> stores, TimeProvider time,
         string provider = "google", bool inMemory = true)
     {
         var variables = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -65,7 +68,8 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddOptions<CircuitOptions>();
         builder.Services.AddSingleton(time);
         builder.Services.AddSingleton<OwnerSessions>();
-        builder.Services.AddSingleton(store);
+        builder.Services.AddTaylorOsExecutionScopes();
+        builder.Services.AddScoped(sp => stores(sp.GetRequiredService<ICurrentUser>().User.Id));
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.Services.AddSingleton<FakeMailProvider>();
         builder.Services.AddKeyedSingleton<IAccountProvider>(registration.Provider, (services, _) =>
@@ -103,6 +107,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
             }
 
             app.UseAuthentication();
+            app.Use(HttpCurrentUser.BindAsync);
             app.UseAuthorization();
             app.UseAntiforgery();
             ConnectedAccountOAuth.MapConnectedAccounts(app);
@@ -251,4 +256,16 @@ internal sealed class Browser(HttpClient client) : IDisposable
 
     private static bool IsCorrelation(string name) => name.StartsWith("__Secure-TaylorOs-account-", StringComparison.Ordinal);
     public void Dispose() => client.Dispose();
+}
+
+/// <summary>A substitute connected-account store for each owner, as each user's scope would resolve it.</summary>
+internal sealed class OwnerStores
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, IConnectedAccountStore> _stores = new();
+
+    public IConnectedAccountStore this[Guid owner] => _stores.GetOrAdd(owner, _ => Substitute.For<IConnectedAccountStore>());
+
+    public IEnumerable<NSubstitute.Core.ICall> ReceivedCalls() => _stores.Values.SelectMany(store => store.ReceivedCalls());
+
+    public static implicit operator Func<Guid, IConnectedAccountStore>(OwnerStores stores) => owner => stores[owner];
 }

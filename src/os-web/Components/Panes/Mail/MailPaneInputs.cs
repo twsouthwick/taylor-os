@@ -20,7 +20,7 @@ internal static class MailPaneInputs
         services.TryAddSingleton<MailboxToolsFactory>();
         services.TryAddSingleton<InboxBriefingStore>();
         services.TryAddSingleton<IInboxBriefingSource>(services => services.GetRequiredService<InboxBriefingStore>());
-        services.TryAddSingleton<IInboxBriefingInputs, InboxBriefingPaneInputs>();
+        services.TryAddScoped<IInboxBriefingInputs, InboxBriefingPaneInputs>();
         return services;
     }
 
@@ -134,7 +134,7 @@ internal static class MailPaneInputs
     }
 
     private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
-        CleanupPlanStore plans, InboxTriageStore triage, IServiceScopeFactory scopes) : IInboxBriefingInputs
+        CleanupPlanStore plans, InboxTriageStore triage, IConnectedAccountResolver accounts) : IInboxBriefingInputs
     {
         public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
             (await briefings.MailboxesAsync(owner, ct)).Select(ToPaneMailbox).ToArray();
@@ -161,9 +161,7 @@ internal static class MailPaneInputs
             {
                 return null;
             }
-            // The account resolver is per request, so bind the owner's account in its own scope.
-            await using var scope = scopes.CreateAsyncScope();
-            var account = await scope.ServiceProvider.GetRequiredService<IConnectedAccountResolver>().GetAsync(owner, alias, ct);
+            var account = await accounts.GetAsync(alias, ct);
             return new(cached.Body, account?.Get<IMessageLinkFeature>()?.WebLink(message.Id));
         }
 

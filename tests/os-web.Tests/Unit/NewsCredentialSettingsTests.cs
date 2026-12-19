@@ -1,5 +1,6 @@
 using TayOs.Components.Panes.News;
 using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -14,9 +15,9 @@ public sealed class NewsCredentialSettingsTests
     [InlineData("fixture&grant", "https://feeds.example/feed-fixture%26grant.xml")]
     public async Task RejectsFeedUrlContainingDecodedPasswordBeforeSaving(string password, string url)
     {
-        var settings = new NewsCredentialSettings(null!, new NewsFetchCancellation());
+        var settings = new NewsCredentialSettings(null!, new NewsFetchCancellation(), TestUsers.User(Guid.NewGuid()));
 
-        var error = await Assert.ThrowsAsync<FeedInputException>(() => settings.SaveAsync(Guid.NewGuid(), null,
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => settings.SaveAsync(null,
             NewsCredentialUse.Feed, url, new(NewsCredentialScheme.Basic, "fixture", password), default));
 
         Assert.Equal("Enter the credential separately, not in the URL.", error.Message);

@@ -87,23 +87,23 @@ internal sealed partial class NewsPublisherCatalog
     internal NewsPublisher? FindForUrl(string? url) => Configured.FindForUrl(url);
 
     /// <summary>
-    /// The owner's supported publishers. Owner-added entries are revalidated on every read. Any that are no longer
+    /// The current user's supported publishers. Owner-added entries are revalidated on every read. Any that are no longer
     /// valid or that a configured publisher now covers are removed, which deletes their saved session and consent and
     /// returns their articles to the feed excerpt, so nothing outlives the controls that manage it.
     /// </summary>
-    internal async Task<NewsPublisherSet> ForOwnerAsync(Guid owner, CancellationToken ct)
+    internal async Task<NewsPublisherSet> ForCurrentUserAsync(CancellationToken ct)
     {
         if (_entries is null)
         {
             return Configured;
         }
         var added = new List<NewsPublisher>();
-        foreach (var entry in await _entries.ListAsync(owner, ct))
+        foreach (var entry in await _entries.ListAsync(ct))
         {
             if (Configured.Find(entry.Id) is not null || TryParse(entry) is not { } publisher
                 || Configured.ContainsOrigin(publisher.Origin) || added.Any(other => other.Origin == publisher.Origin))
             {
-                await _entries.RemoveAsync(owner, entry.Id, ct);
+                await _entries.RemoveAsync(entry.Id, ct);
                 continue;
             }
             added.Add(publisher);

@@ -37,7 +37,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
         var outlookMessage = Assert.Single(savedToday.NeedsYou.Messages, message => message.MailboxAlias == outlook);
         var queue = test.Services.GetRequiredService<PostgresJobQueue>();
-        var grant = await test.Services.GetRequiredService<ConnectedAccountStore>().GetGrantAsync(test.OwnerId, outlook, default);
+        var grant = await test.Services.For<ConnectedAccountStore>(test.OwnerId).GetGrantAsync(outlook, default);
         await queue.EnqueueAsync(test.OwnerId, new("briefing", "mail", "Refresh briefing", Kind: JobKind.DigestInboxBriefing,
             ConnectionAlias: outlook), replaySafe: true, default);
         await using var system = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
@@ -59,7 +59,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(test.Services.GetRequiredService<OwnerDatabase>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<InboxTriageStore>());
-        ui.Services.AddSingleton(new CalendarStore(new OwnerDatabase(test.Factory), TimeProvider.System));
+        ui.Services.AddSingleton(new CalendarStore(new OwnerDatabase(test.Factory).For(test.OwnerId), TimeProvider.System));
         ui.Services.AddHybridCache();
         ui.Services.AddLogging();
         ui.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
@@ -70,6 +70,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
         ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("UTC");
+        ui.BindCurrentUser(test.OwnerId);
 
         var refreshCount = 0;
         var paneContext = new PaneViewContext([], null, default, default,

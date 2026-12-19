@@ -14,7 +14,7 @@ public sealed record PaneAccount(string DisplayName, string ProviderLabel, strin
 public interface IAccountsPaneSource
 {
     IReadOnlyList<AccountProvider> EnabledProviders { get; }
-    Task<PaneAccount[]> ListAsync(Guid ownerId, CancellationToken ct);
+    Task<PaneAccount[]> ListAsync(CancellationToken ct);
 }
 
 /// <summary>What Copilot mail jobs send for inference, shown wherever the user can start them.</summary>

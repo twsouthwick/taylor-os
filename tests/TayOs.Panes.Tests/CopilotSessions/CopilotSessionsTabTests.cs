@@ -29,7 +29,6 @@ public sealed class CopilotSessionsTabTests
 
         var tab = Render(ui);
 
-        Assert.Equal([Alice], source.ListedOwners.Distinct());
         Assert.Equal("1 active", tab.Find(".pane-command-bar__badge").TextContent);
         Assert.Equal(
             [("Summarize messages", "Active", "Job live", "Dec 18, 11:30 UTC · 30m 00s"),
@@ -173,7 +172,6 @@ public sealed class CopilotSessionsTabTests
         Assert.Equal("Session not found.", tab.Find(".pane-layout__detail [data-state=not-found]").TextContent.Trim());
         Assert.DoesNotContain("secret", tab.Markup);
         Assert.Empty(tab.FindAll(".copilot-session-row"));
-        Assert.Equal([Alice], source.ReadOwners.Distinct());
     }
 
     [Fact]
@@ -299,7 +297,7 @@ public sealed class CopilotSessionsTabTests
     public async Task JobChangesReloadSessionsOnlyWhileAJobIsRunning()
     {
         var source = new FakeSessions();
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(Alice);
         await using var ui = CreateContext(source, out _);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
         var running = new WorkItemProgress("job", "mail", "Classify", WorkItemStatus.Running, 10, "Running", Now, [], []);
@@ -352,8 +350,8 @@ public sealed class CopilotSessionsTabTests
         public TaskCompletionSource Gate(int call) => _gates[call] = new TaskCompletionSource();
         public Exception? Failure { get; init; }
         public Exception? ReadFailure { get; set; }
-        public List<Guid> ListedOwners { get; } = [];
-        public List<Guid> ReadOwners { get; } = [];
+        /// <summary>The signed-in user the real source is scoped to.</summary>
+        public Guid CurrentUser { get; init; } = Alice;
         public int Lists { get; private set; }
         public int Reads { get; private set; }
 
@@ -367,11 +365,10 @@ public sealed class CopilotSessionsTabTests
         public void Finish(Guid owner, Guid id, CopilotSessionState status, DateTimeOffset ended) =>
             _sessions[id] = _sessions[id] with { Session = _sessions[id].Session with { Status = status, EndedAt = ended } };
 
-        public async Task<IReadOnlyList<CopilotSessionSummary>> ListAsync(Guid ownerId, CancellationToken ct)
+        public async Task<IReadOnlyList<CopilotSessionSummary>> ListAsync(CancellationToken ct)
         {
             var call = ++Lists;
-            ListedOwners.Add(ownerId);
-            CopilotSessionSummary[] snapshot = [.. _sessions.Values.Where(s => s.Owner == ownerId).Select(s => s.Session)];
+            CopilotSessionSummary[] snapshot = [.. _sessions.Values.Where(s => s.Owner == CurrentUser).Select(s => s.Session)];
             if (Pending is not null)
             {
                 await Pending.Task;
@@ -385,16 +382,15 @@ public sealed class CopilotSessionsTabTests
             return Failure is not null ? throw Failure : snapshot;
         }
 
-        public Task<CopilotSessionEventPage?> ReadAsync(Guid ownerId, Guid sessionId, long afterSequence, int limit, CancellationToken ct)
+        public Task<CopilotSessionEventPage?> ReadAsync(Guid sessionId, long afterSequence, int limit, CancellationToken ct)
         {
             Reads++;
-            ReadOwners.Add(ownerId);
             if (ReadFailure is not null)
             {
                 return Task.FromException<CopilotSessionEventPage?>(ReadFailure);
             }
 
-            if (!_sessions.TryGetValue(sessionId, out var found) || found.Owner != ownerId)
+            if (!_sessions.TryGetValue(sessionId, out var found) || found.Owner != CurrentUser)
             {
                 return Task.FromResult<CopilotSessionEventPage?>(null);
             }

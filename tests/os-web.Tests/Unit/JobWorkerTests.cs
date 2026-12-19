@@ -200,7 +200,7 @@ public sealed class JobWorkerTests
     [Fact]
     public async Task AutomaticTriageDoesNotJournalConversationPrompts()
     {
-        var journal = new CopilotSessionJournal(Substitute.For<ICopilotSessionStore>(), Options.Create(new CopilotOptions()),
+        var journal = new CopilotSessionJournal(Substitute.For<IServiceScopeFactory>(), Options.Create(new CopilotOptions()),
             NullLogger<CopilotSessionJournal>.Instance);
         await using var test = new Harness(job => job with { Kind = JobKind.TriageInbox }, run: (_, _, _) =>
         {

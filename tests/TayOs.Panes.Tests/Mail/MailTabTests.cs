@@ -182,7 +182,7 @@ public sealed class MailTabTests
         var overview = Overview((PaneInboxGroup.NeedsYou, [message]));
         var unavailable = true;
         var inbox = new FakeInbox(overview) { Respond = _ => unavailable ? throw new TimeoutException() : overview };
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(inbox, changes: changes);
         context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
             new(PaneDestination.MailNeedsYou(message.MailboxAlias, message.MessageId), default)));
@@ -472,7 +472,7 @@ public sealed class MailTabTests
     {
         var orchestrator = new FakeOrchestrator();
         var inbox = new FakeInbox(new PaneInboxOverview([Gmail], [], 0));
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(inbox, orchestrator: orchestrator, changes: changes);
         var tab = Render(context);
 
@@ -784,7 +784,7 @@ public sealed class MailTabTests
         FakeOrchestrator? orchestrator = null, bool owner = true, FakeCleanup? cleanup = null, FakeOwnerChanges? changes = null)
     {
         var context = new BunitContext();
-        context.Services.AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges());
+        context.Services.AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId));
         context.Services.AddSingleton<IMailPaneInbox>(inbox);
         context.Services.AddSingleton<IMailPaneCleanup>(cleanup ?? new FakeCleanup());
         context.Services.AddSingleton<IMailboxSelection>(selection ?? new FakeSelection(new("workiq", "Selected workiq.")));

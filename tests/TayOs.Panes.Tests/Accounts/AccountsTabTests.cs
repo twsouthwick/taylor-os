@@ -53,7 +53,7 @@ public sealed class AccountsTabTests
 
         var tab = Render(component);
 
-        Assert.Equal(OwnerId, Assert.Single(source.RequestedOwners));
+        Assert.Equal(1, source.Requests);
         Assert.Collection(tab.FindAll(".account-card"),
             card =>
             {
@@ -165,7 +165,7 @@ public sealed class AccountsTabTests
     public async Task ReloadsWhenTheOwnersAccountsChange()
     {
         var source = new FakeAccounts([], []);
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(OwnerId);
         await using var component = CreateContext(source);
         component.Services.AddSingleton<IOwnerChanges>(changes);
         var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context,
@@ -173,10 +173,10 @@ public sealed class AccountsTabTests
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox("personal")));
         await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Account("personal")));
-        Assert.Single(source.RequestedOwners);
+        Assert.Equal(1, source.Requests);
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("personal")));
-        Assert.Equal([OwnerId, OwnerId], source.RequestedOwners);
+        Assert.Equal(2, source.Requests);
     }
 
     [Fact]
@@ -184,7 +184,7 @@ public sealed class AccountsTabTests
     {
         var initial = new TaskCompletionSource<PaneAccount[]>();
         var source = new QueuedAccounts(initial.Task, Task.FromResult<PaneAccount[]>([new("Work", "Outlook", null, "/remove")]));
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(OwnerId);
         await using var component = new BunitContext();
         component.Services.AddSingleton<IAccountsPaneSource>(source);
         component.Services.AddSingleton<IPaneFailures, FakeFailures>();
@@ -229,11 +229,11 @@ public sealed class AccountsTabTests
         : IAccountsPaneSource
     {
         public IReadOnlyList<AccountProvider> EnabledProviders => providers;
-        public List<Guid> RequestedOwners { get; } = [];
+        public int Requests { get; private set; }
 
-        public Task<PaneAccount[]> ListAsync(Guid ownerId, CancellationToken ct)
+        public Task<PaneAccount[]> ListAsync(CancellationToken ct)
         {
-            RequestedOwners.Add(ownerId);
+            Requests++;
             return failure is not null ? Task.FromException<PaneAccount[]>(failure) : Task.FromResult(accounts);
         }
     }
@@ -242,7 +242,7 @@ public sealed class AccountsTabTests
     {
         private readonly Queue<Task<PaneAccount[]>> _reads = new(reads);
         public IReadOnlyList<AccountProvider> EnabledProviders => [];
-        public Task<PaneAccount[]> ListAsync(Guid ownerId, CancellationToken ct) => _reads.Dequeue();
+        public Task<PaneAccount[]> ListAsync(CancellationToken ct) => _reads.Dequeue();
     }
 
     internal sealed class FakeFailures : IPaneFailures

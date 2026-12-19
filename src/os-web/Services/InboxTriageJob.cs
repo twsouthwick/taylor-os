@@ -20,12 +20,12 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
         {
             if (await store.BeginAsync(lease, alias, consent, ct) is not { } attempt)
                 return new(new JobResult([], [], 0, 0), "The Inbox is already up to date.");
-            var grant = await accounts.GetGrantAsync(owner, alias, ct)
+            var grant = await accounts.GetGrantAsync(alias, ct)
                 ?? throw new JobReconnectException("Reconnect the mailbox in Accounts before triaging it.");
             if (grant.Revision != attempt.Grant || (grant.Capabilities & ConnectedAccountCapabilities.Mail) == 0)
                 throw new InboxTriageSupersededException();
 
-            var conversations = binder.Bind(owner, grant)?.Get<IConversationFeature>()
+            var conversations = binder.Bind(grant)?.Get<IConversationFeature>()
                 ?? throw new JobReconnectException("This mailbox does not support automatic triage.");
             var checkedCount = 0;
             for (; checkedCount < BatchSize; checkedCount++)

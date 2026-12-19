@@ -51,34 +51,36 @@ public sealed class NewsPublisherCatalogTests
     [Fact]
     public async Task OwnerAddedPublishersAreOwnerScopedAndNeverOverrideConfiguredOnes()
     {
-        var owner = Guid.NewGuid();
         var entries = Substitute.For<INewsPublisherEntries>();
-        entries.ListAsync(owner, Arg.Any<CancellationToken>()).Returns(
+        entries.ListAsync(Arg.Any<CancellationToken>()).Returns(
         [
             new NewsPublisherEntry("custom-one", "Custom", "https://custom.example.test", "https://custom.example.test/login", []),
             new NewsPublisherEntry("custom-two", "Shadow", "https://publisher.example.test", "https://publisher.example.test/login", []),
             new NewsPublisherEntry("configured", "Shadow id", "https://shadow.example.test", "https://shadow.example.test/login", []),
             new NewsPublisherEntry("custom-bad", "Invalid", "http://plain.example.test", "http://plain.example.test/login", [])
         ]);
-        entries.ListAsync(Arg.Is<Guid>(id => id != owner), Arg.Any<CancellationToken>()).Returns([]);
-        var catalog = new NewsPublisherCatalog(Options.Create(new NewsPublishersOptions
+        var options = Options.Create(new NewsPublishersOptions
         {
             Publishers = [new() { Id = "configured", Name = "Configured", Origin = "https://publisher.example.test",
                 SignInUrl = "https://publisher.example.test/sign-in" }]
-        }), entries);
+        });
+        var catalog = new NewsPublisherCatalog(options, entries);
+        // Another user's scope reads that user's own, empty, entries.
+        var otherEntries = Substitute.For<INewsPublisherEntries>();
+        otherEntries.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
 
-        var set = await catalog.ForOwnerAsync(owner, default);
+        var set = await catalog.ForCurrentUserAsync(default);
 
         Assert.Equal(["configured", "custom-one"], set.All.Select(publisher => publisher.Id));
         Assert.Equal(("Configured", false), (set.FindForUrl("https://publisher.example.test/story")?.Name, set.Find("configured")!.IsCustom));
         Assert.True(set.FindForUrl("https://custom.example.test/story")?.IsCustom);
-        Assert.Null((await catalog.ForOwnerAsync(Guid.NewGuid(), default)).FindForUrl("https://custom.example.test/story"));
+        Assert.Null((await new NewsPublisherCatalog(options, otherEntries).ForCurrentUserAsync(default)).FindForUrl("https://custom.example.test/story"));
         Assert.Null(catalog.FindForUrl("https://custom.example.test/story"));
         // Hidden entries are retired, which deletes their session and consent and returns their articles to excerpts.
-        await entries.Received(1).RemoveAsync(owner, "custom-two", Arg.Any<CancellationToken>());
-        await entries.Received(1).RemoveAsync(owner, "configured", Arg.Any<CancellationToken>());
-        await entries.Received(1).RemoveAsync(owner, "custom-bad", Arg.Any<CancellationToken>());
-        await entries.DidNotReceive().RemoveAsync(Arg.Any<Guid>(), "custom-one", Arg.Any<CancellationToken>());
+        await entries.Received(1).RemoveAsync("custom-two", Arg.Any<CancellationToken>());
+        await entries.Received(1).RemoveAsync("configured", Arg.Any<CancellationToken>());
+        await entries.Received(1).RemoveAsync("custom-bad", Arg.Any<CancellationToken>());
+        await entries.DidNotReceive().RemoveAsync("custom-one", Arg.Any<CancellationToken>());
     }
 
     [Fact]

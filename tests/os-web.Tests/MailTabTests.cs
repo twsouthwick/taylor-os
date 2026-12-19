@@ -149,7 +149,8 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         var poll = new FakeTimeProvider();
-        context.Services.AddSingleton<IOwnerChanges>(new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance));
+        context.Services.AddSingleton<IOwnerChanges>(
+            new CurrentUserChanges(new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance), TestUsers.User(test.OwnerId)));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         test.Faults.Arm(sql => sql.Contains("inbox_sync_states", StringComparison.Ordinal));
         var paneContext = EmptyPaneContext() with { OwnerId = test.OwnerId };

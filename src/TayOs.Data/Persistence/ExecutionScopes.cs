@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Models;
 using TayOs.Services;
 
 namespace TayOs.Data;
@@ -32,6 +33,37 @@ internal static class ExecutionScopes
         try
         {
             scope.ServiceProvider.GetRequiredService<CurrentUserScope>().MarkSystem();
+            return scope;
+        }
+        catch
+        {
+            await scope.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Creates a scope for one user, for work that starts outside a request, circuit or job scope.</summary>
+    internal static IServiceScope CreateUserScope(this IServiceScopeFactory scopes, TayOsUser user)
+    {
+        var scope = scopes.CreateScope();
+        try
+        {
+            scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(user);
+            return scope;
+        }
+        catch
+        {
+            scope.Dispose();
+            throw;
+        }
+    }
+
+    internal static async ValueTask<AsyncServiceScope> CreateUserScopeAsync(this IServiceScopeFactory scopes, TayOsUser user)
+    {
+        var scope = scopes.CreateAsyncScope();
+        try
+        {
+            scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(user);
             return scope;
         }
         catch

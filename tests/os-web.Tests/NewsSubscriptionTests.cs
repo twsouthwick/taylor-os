@@ -32,32 +32,32 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
-        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerDatabase(factory), TimeProvider.System), fetcher,
-            new NewsOpmlListStore(new OwnerDatabase(factory), TimeProvider.System));
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), fetcher,
+            new NewsOpmlListStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
         var owners = new AppUserStore(factory, TimeProvider.System);
         var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
 
-        var concurrent = await Task.WhenAll(subscriptions.AddAsync(alice, Feed),
-            subscriptions.AddAsync(alice, "HTTPS://feeds.example:443/feed.xml#fragment"));
+        var concurrent = await Task.WhenAll(subscriptions(alice).AddAsync(Feed),
+            subscriptions(alice).AddAsync("HTTPS://feeds.example:443/feed.xml#fragment"));
         Assert.Single(concurrent, result => result);
-        var aliceFeed = Assert.Single(await subscriptions.ListAsync(alice));
+        var aliceFeed = Assert.Single(await subscriptions(alice).ListAsync());
         Assert.Equal("Synthetic feed", aliceFeed.Title);
         Assert.Equal("https://publisher.example/", aliceFeed.SiteUrl);
         Assert.Null(aliceFeed.LastSuccessfulRefreshAtUtc);
 
-        Assert.Empty(await subscriptions.ListAsync(bob));
+        Assert.Empty(await subscriptions(bob).ListAsync());
         using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Opml));
-        var preview = await subscriptions.PreviewAsync(bob, file);
+        var preview = await subscriptions(bob).PreviewAsync(file);
         Assert.Equal(ImportDisposition.New, preview.Rows[0].Disposition);
-        Assert.Empty(await subscriptions.ListAsync(bob));
-        Assert.Equal(1, await subscriptions.ConfirmAsync(bob, preview));
-        Assert.Equal(0, await subscriptions.ConfirmAsync(bob, preview));
-        Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync(bob)).Group);
+        Assert.Empty(await subscriptions(bob).ListAsync());
+        Assert.Equal(1, await subscriptions(bob).ConfirmAsync(preview));
+        Assert.Equal(0, await subscriptions(bob).ConfirmAsync(preview));
+        Assert.Equal("Reading", Assert.Single(await subscriptions(bob).ListAsync()).Group);
 
         Assert.Equal(NewsEditResult.Updated,
-            await subscriptions.EditAsync(alice, aliceFeed.Id, aliceFeed.Version, " Renamed ", " Weekend ", true));
-        var updated = Assert.Single(await subscriptions.ListAsync(alice));
+            await subscriptions(alice).EditAsync(aliceFeed.Id, aliceFeed.Version, " Renamed ", " Weekend ", true));
+        var updated = Assert.Single(await subscriptions(alice).ListAsync());
         Assert.Equal("Renamed", updated.Title);
         Assert.Equal("Weekend", updated.Group);
         Assert.True(updated.IsPaused);
@@ -69,8 +69,8 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         await using var database = await postgres.CreateAppMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
-        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerDatabase(factory), TimeProvider.System), fetcher,
-            new NewsOpmlListStore(new OwnerDatabase(factory), TimeProvider.System));
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), fetcher,
+            new NewsOpmlListStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
 
         await using var context = new BunitContext();
@@ -78,6 +78,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         context.Services.AddSingleton(fetcher);
         context.Services.AddPaneViews();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        context.BindCurrentUser(owner);
         var panes = context.Services.GetRequiredService<PaneViewManager>();
         var tab = context.Render<DashboardShell>(parameters => parameters
             .Add(p => p.Tabs, panes.Compose(new PaneViewContext([], null, default, default)))
@@ -90,11 +91,11 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         tab.FindComponent<InputFile>().UploadFiles(file);
         tab.WaitForAssertion(() => Assert.Contains("Destination blocked", tab.Markup));
         Assert.Contains("1 new, 1 duplicate", tab.Markup);
-        Assert.Empty(await subscriptions.ListAsync(owner));
+        Assert.Empty(await subscriptions(owner).ListAsync());
 
         tab.FindAll("button").Single(button => button.TextContent == "Cancel import").Click();
         Assert.DoesNotContain("OPML preview", tab.Markup);
-        Assert.Empty(await subscriptions.ListAsync(owner));
+        Assert.Empty(await subscriptions(owner).ListAsync());
 
         tab.FindComponent<InputFile>().UploadFiles(file);
         tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
@@ -102,7 +103,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".feed-row")));
         tab.Find(".feed-row").Click();
         tab.WaitForAssertion(() => Assert.Contains("Last successful refresh: Never", tab.Markup));
-        Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync(owner)).Group);
+        Assert.Equal("Reading", Assert.Single(await subscriptions(owner).ListAsync()).Group);
     }
 
     [PostgresFact]
@@ -113,20 +114,20 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
             ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri(Feed) } }
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RssFixture) });
         var factory = database.CreateContextFactory();
-        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerDatabase(factory), TimeProvider.System), fetcher,
-            new NewsOpmlListStore(new OwnerDatabase(factory), TimeProvider.System));
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), fetcher,
+            new NewsOpmlListStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
         var owners = new AppUserStore(factory, TimeProvider.System);
         var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
 
-        Assert.True(await subscriptions.AddAsync(alice, Feed));
-        Assert.False(await subscriptions.AddAsync(alice, "https://old.example/feed"));
-        Assert.Equal(Feed, Assert.Single(await subscriptions.ListAsync(alice)).FeedUrl);
+        Assert.True(await subscriptions(alice).AddAsync(Feed));
+        Assert.False(await subscriptions(alice).AddAsync("https://old.example/feed"));
+        Assert.Equal(Feed, Assert.Single(await subscriptions(alice).ListAsync()).FeedUrl);
 
         // Subscribing by the old address saves the redirect target, so the new address is a duplicate.
-        Assert.True(await subscriptions.AddAsync(bob, "https://old.example/feed"));
-        Assert.False(await subscriptions.AddAsync(bob, Feed));
-        Assert.Equal(Feed, Assert.Single(await subscriptions.ListAsync(bob)).FeedUrl);
+        Assert.True(await subscriptions(bob).AddAsync("https://old.example/feed"));
+        Assert.False(await subscriptions(bob).AddAsync(Feed));
+        Assert.Equal(Feed, Assert.Single(await subscriptions(bob).ListAsync()).FeedUrl);
     }
 
     private const string RssFixture = """

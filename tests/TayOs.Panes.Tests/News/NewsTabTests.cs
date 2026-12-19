@@ -622,11 +622,14 @@ public sealed class NewsTabTests
 
     private sealed class FakeGroupedDigest : INewsGroupedDigestReader
     {
+        // The real source is scoped to the signed-in user.
+        private readonly Guid owner = OwnerId;
+
         public NewsGroupedDigest? Digest { get; set; }
         public List<Guid> Owners { get; } = [];
         public TaskCompletionSource? Gate { get; set; }
 
-        public async Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct)
+        public async Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct)
         {
             Owners.Add(owner);
             if (Gate is { } gate)
@@ -641,7 +644,7 @@ public sealed class NewsTabTests
     public async Task ReloadsWhenTheOwnersNewsChanges()
     {
         var store = new FakeSubscriptions([Daily], []);
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(store);
         context.Services.AddSingleton<IOwnerChanges>(changes);
         var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context,
@@ -699,6 +702,9 @@ public sealed class NewsTabTests
 
     private sealed class FakePublishers(NewsPublisherView? fixture = null, bool includeConfigured = true) : INewsPublisherSignIn
     {
+        // The real source is scoped to the signed-in user.
+        private readonly Guid owner = OwnerId;
+
         private NewsPublisherView _fixture = fixture ?? Fixture;
         private readonly NewsPublisherView _api = new("api-news", "API News", "https://api.example", "https://api.example/docs", null,
             false, false, false);
@@ -708,10 +714,10 @@ public sealed class NewsTabTests
 
         public bool CanAddPublishers => true;
 
-        public Task<List<NewsPublisherView>> ListAsync(Guid owner, CancellationToken ct) =>
+        public Task<List<NewsPublisherView>> ListAsync(CancellationToken ct) =>
             Task.FromResult<List<NewsPublisherView>>(includeConfigured ? [_fixture, _api, .. Added] : [.. Added]);
 
-        public Task AddAsync(Guid owner, NewsPublisherInput input, CancellationToken ct)
+        public Task AddAsync(NewsPublisherInput input, CancellationToken ct)
         {
             Inputs.Add(input);
             if (!input.Origin.StartsWith("https://", StringComparison.Ordinal))
@@ -726,7 +732,7 @@ public sealed class NewsTabTests
             return Task.CompletedTask;
         }
 
-        public Task UpdateAsync(Guid owner, string publisherId, NewsPublisherInput input, CancellationToken ct)
+        public Task UpdateAsync(string publisherId, NewsPublisherInput input, CancellationToken ct)
         {
             Inputs.Add(input);
             Calls.Add((owner, "update", publisherId));
@@ -735,28 +741,28 @@ public sealed class NewsTabTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> RemoveAsync(Guid owner, string publisherId, CancellationToken ct)
+        public Task<bool> RemoveAsync(string publisherId, CancellationToken ct)
         {
             Calls.Add((owner, "remove", publisherId));
             return Task.FromResult(Added.RemoveAll(view => view.Id == publisherId) == 1);
         }
 
-        public Task StartAsync(Guid owner, string publisherId, CancellationToken ct) => Record(owner, "start", publisherId,
+        public Task StartAsync(string publisherId, CancellationToken ct) => Record(owner, "start", publisherId,
             _fixture with { SignInPending = true });
 
-        public Task FinishAsync(Guid owner, string publisherId, CancellationToken ct) => Record(owner, "finish", publisherId,
+        public Task FinishAsync(string publisherId, CancellationToken ct) => Record(owner, "finish", publisherId,
             _fixture with { SignInPending = false, Status = NewsCredentialStatus.Connected });
 
-        public Task CancelAsync(Guid owner, string publisherId, CancellationToken ct) => Record(owner, "cancel", publisherId,
+        public Task CancelAsync(string publisherId, CancellationToken ct) => Record(owner, "cancel", publisherId,
             _fixture with { SignInPending = false });
 
-        public async Task<bool> SignOutAsync(Guid owner, string publisherId, CancellationToken ct)
+        public async Task<bool> SignOutAsync(string publisherId, CancellationToken ct)
         {
             await Record(owner, "sign-out", publisherId, _fixture with { Status = null, AllowRemoteArticleText = false });
             return true;
         }
 
-        public async Task<bool> SetConsentAsync(Guid owner, string publisherId, bool allow, CancellationToken ct)
+        public async Task<bool> SetConsentAsync(string publisherId, bool allow, CancellationToken ct)
         {
             await Record(owner, "consent", publisherId, _fixture with { AllowRemoteArticleText = allow });
             return true;
@@ -772,10 +778,13 @@ public sealed class NewsTabTests
 
     private sealed class FakeCredentials : INewsCredentialSettings
     {
-        public List<NewsCredentialView> Access { get; } = [];
-        public Task<List<NewsCredentialView>> ListAsync(Guid owner, CancellationToken ct) => Task.FromResult(Access.ToList());
+        // The real source is scoped to the signed-in user.
+        private readonly Guid owner = OwnerId;
 
-        public Task<bool> SaveAsync(Guid owner, Guid? subscription, NewsCredentialUse use, string target,
+        public List<NewsCredentialView> Access { get; } = [];
+        public Task<List<NewsCredentialView>> ListAsync(CancellationToken ct) => Task.FromResult(Access.ToList());
+
+        public Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
             NewsCredentialInput input, CancellationToken ct)
         {
             Assert.Equal(OwnerId, owner);
@@ -785,10 +794,10 @@ public sealed class NewsTabTests
             return Task.FromResult(true);
         }
 
-        public Task<bool> RevokeAsync(Guid owner, Guid subscription, NewsCredentialUse use, CancellationToken ct) =>
+        public Task<bool> RevokeAsync(Guid subscription, NewsCredentialUse use, CancellationToken ct) =>
             Task.FromResult(false);
 
-        public Task<bool> SetConsentAsync(Guid owner, Guid subscription, string origin, bool allow, CancellationToken ct)
+        public Task<bool> SetConsentAsync(Guid subscription, string origin, bool allow, CancellationToken ct)
         {
             var access = Assert.Single(Access);
             Assert.Equal((OwnerId, access.SubscriptionId, access.Origin), (owner, subscription, origin));
@@ -799,6 +808,9 @@ public sealed class NewsTabTests
 
     private sealed class FakeSubscriptions(List<NewsSubscriptionView> feeds, List<NewsDigestEntry> digest) : INewsSubscriptionStore
     {
+        // The real source is scoped to the signed-in user.
+        private readonly Guid owner = OwnerId;
+
         public List<NewsSubscriptionView> Feeds => feeds;
         public List<Guid> Owners { get; } = [];
         public List<Guid> Listed { get; } = [];
@@ -812,20 +824,20 @@ public sealed class NewsTabTests
         public NewsImportPreview? Preview { get; set; }
         public NewsEditResult EditResult { get; set; } = NewsEditResult.Updated;
 
-        public Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default)
+        public Task<List<NewsSubscriptionView>> ListAsync(CancellationToken ct = default)
         {
             Owners.Add(owner);
             Listed.Add(owner);
             return ListFailure is null ? Task.FromResult(feeds.ToList()) : Task.FromException<List<NewsSubscriptionView>>(ListFailure);
         }
 
-        public Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct)
+        public Task<List<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct)
         {
             Owners.Add(owner);
             return Task.FromResult(digest.ToList());
         }
 
-        public Task<bool> AddAsync(Guid owner, string url, CancellationToken ct = default)
+        public Task<bool> AddAsync(string url, CancellationToken ct = default)
         {
             if (AddFailure is not null)
             {
@@ -842,13 +854,13 @@ public sealed class NewsTabTests
             return Task.FromResult(true);
         }
 
-        public Task<NewsImportPreview> PreviewAsync(Guid owner, Stream opml, CancellationToken ct = default)
+        public Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default)
         {
             Previewed.Add(owner);
             return Task.FromResult(Preview!);
         }
 
-        public Task<int> ConfirmAsync(Guid owner, NewsImportPreview preview, CancellationToken ct = default)
+        public Task<int> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default)
         {
             Confirmed.Add((owner, preview));
             var rows = preview.Rows.Where(row => row.Feed is not null).ToArray();
@@ -857,14 +869,14 @@ public sealed class NewsTabTests
             return Task.FromResult(rows.Length);
         }
 
-        public Task<NewsEditResult> EditAsync(Guid owner, Guid id, uint version, string title, string? group, bool paused,
+        public Task<NewsEditResult> EditAsync(Guid id, uint version, string title, string? group, bool paused,
             CancellationToken ct = default)
         {
             Edits.Add((owner, id, version, title, group, paused));
             return Task.FromResult(EditResult);
         }
 
-        public Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default)
+        public Task<bool> RemoveAsync(Guid id, CancellationToken ct = default)
         {
             Removed.Add((owner, id));
             return Task.FromResult(feeds.RemoveAll(feed => feed.Id == id) == 1);
@@ -873,10 +885,10 @@ public sealed class NewsTabTests
         public List<NewsOpmlListView> Lists { get; } = [];
         public List<(Guid, string)> Followed { get; } = [];
 
-        public Task<List<NewsOpmlListView>> ListOpmlAsync(Guid owner, CancellationToken ct = default) =>
+        public Task<List<NewsOpmlListView>> ListOpmlAsync(CancellationToken ct = default) =>
             Task.FromResult(Lists.ToList());
 
-        public Task<bool> FollowOpmlAsync(Guid owner, string url, CancellationToken ct = default)
+        public Task<bool> FollowOpmlAsync(string url, CancellationToken ct = default)
         {
             Followed.Add((owner, url));
             if (Lists.Any(list => list.Url == url))
@@ -887,7 +899,7 @@ public sealed class NewsTabTests
             return Task.FromResult(true);
         }
 
-        public Task<bool> UnfollowOpmlAsync(Guid owner, Guid id, CancellationToken ct = default)
+        public Task<bool> UnfollowOpmlAsync(Guid id, CancellationToken ct = default)
         {
             feeds.RemoveAll(feed => feed.OpmlListId == id);
             return Task.FromResult(Lists.RemoveAll(list => list.Id == id) == 1);
@@ -927,6 +939,9 @@ public sealed class NewsTabTests
 
     private sealed class FakePreferences : INewsPreferenceSettings
     {
+        // The real source is scoped to the signed-in user.
+        private readonly Guid owner = OwnerId;
+
         private readonly Dictionary<(NewsPreferenceKind, string), NewsPreferenceWeight> _saved = [];
         public List<(Guid Owner, NewsPreferenceKind Kind, string Value, NewsPreferenceWeight? Weight)> Changes { get; } = [];
         public List<Guid> Resets { get; } = [];
@@ -935,7 +950,7 @@ public sealed class NewsTabTests
         /// <summary>Holds the next list read after taking its snapshot, to simulate a slow read.</summary>
         public TaskCompletionSource? ListGate { get; set; }
 
-        public async Task<IReadOnlyList<NewsPreference>> ListAsync(Guid owner, CancellationToken ct)
+        public async Task<IReadOnlyList<NewsPreference>> ListAsync(CancellationToken ct)
         {
             var snapshot = _saved.OrderBy(item => item.Key)
                 .Select(item => new NewsPreference(item.Key.Item1, item.Key.Item2, item.Value)).ToArray();
@@ -947,7 +962,7 @@ public sealed class NewsTabTests
             return snapshot;
         }
 
-        public Task<bool> SetAsync(Guid owner, NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight, CancellationToken ct)
+        public Task<bool> SetAsync(NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight, CancellationToken ct)
         {
             if (SaveError is not null)
             {
@@ -966,7 +981,7 @@ public sealed class NewsTabTests
             return Task.FromResult(true);
         }
 
-        public Task ResetAsync(Guid owner, CancellationToken ct)
+        public Task ResetAsync(CancellationToken ct)
         {
             Resets.Add(owner);
             _saved.Clear();

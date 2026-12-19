@@ -160,7 +160,7 @@ public sealed class NewsPaneState(
 
     public Task AddAsync(string url) => RunAsync(async (owner, ct) =>
     {
-        var added = await subscriptions.AddAsync(owner, url, ct);
+        var added = await subscriptions.AddAsync(url, ct);
         Status = added ? "Feed added." : "You already follow this feed.";
         AddFormKey++;
         await ReloadAsync(owner, ct);
@@ -168,7 +168,7 @@ public sealed class NewsPaneState(
 
     public Task FollowOpmlAsync(string url) => RunAsync(async (owner, ct) =>
     {
-        var followed = await subscriptions.FollowOpmlAsync(owner, url, ct);
+        var followed = await subscriptions.FollowOpmlAsync(url, ct);
         OpmlFormKey++;
         if (followed)
         {
@@ -191,7 +191,7 @@ public sealed class NewsPaneState(
 
     public Task UnfollowOpmlAsync(NewsOpmlListView list) => RunAsync(async (owner, ct) =>
     {
-        var removed = await subscriptions.UnfollowOpmlAsync(owner, list.Id, ct);
+        var removed = await subscriptions.UnfollowOpmlAsync(list.Id, ct);
         Unfollowing = null;
         Status = removed ? "List unfollowed, with the feeds it added. Saved stories are kept." : "You no longer follow this list.";
         await ReloadAsync(owner, ct);
@@ -207,7 +207,7 @@ public sealed class NewsPaneState(
                 throw new FeedInputException("The OPML file exceeds 1 MiB.");
             }
             await using var stream = args.File.OpenReadStream(INewsSubscriptionStore.MaxOpmlBytes, ct);
-            Preview = await subscriptions.PreviewAsync(owner, stream, ct);
+            Preview = await subscriptions.PreviewAsync(stream, ct);
         }
         finally
         {
@@ -218,7 +218,7 @@ public sealed class NewsPaneState(
 
     public Task ConfirmImportAsync() => Preview is { } preview ? RunAsync(async (owner, ct) =>
     {
-        var saved = await subscriptions.ConfirmAsync(owner, preview, ct);
+        var saved = await subscriptions.ConfirmAsync(preview, ct);
         Preview = null;
         var skipped = preview.Rows.Count(row => row.Disposition == ImportDisposition.New) - saved;
         Status = skipped == 0 ? $"Imported {saved} feeds." : $"Imported {saved} feeds; skipped {skipped} already followed.";
@@ -242,7 +242,7 @@ public sealed class NewsPaneState(
 
     public Task SaveEditAsync(Guid id, FeedEdit edit) => RunAsync(async (owner, ct) =>
     {
-        var result = await subscriptions.EditAsync(owner, id, edit.Version, edit.Title, edit.Group, edit.Paused, ct);
+        var result = await subscriptions.EditAsync(id, edit.Version, edit.Title, edit.Group, edit.Paused, ct);
         Editing = null;
         Status = result switch
         {
@@ -263,7 +263,7 @@ public sealed class NewsPaneState(
 
     public Task RemoveAsync(Guid id) => RunAsync(async (owner, ct) =>
     {
-        var removed = await subscriptions.RemoveAsync(owner, id, ct);
+        var removed = await subscriptions.RemoveAsync(id, ct);
         Removing = null;
         Status = removed ? "Feed removed." : "This feed is no longer in your subscriptions.";
         await ReloadAsync(owner, ct);
@@ -292,7 +292,7 @@ public sealed class NewsPaneState(
         CredentialTarget = submission.Target;
         CredentialScheme = submission.Input.Scheme;
         CredentialFormKey++;
-        if (!await credentials.SaveAsync(owner, CredentialSubscription, use, submission.Target, submission.Input, ct))
+        if (!await credentials.SaveAsync(CredentialSubscription, use, submission.Target, submission.Input, ct))
         {
             throw new FeedInputException("Credentials were not saved. For an existing feed, use its reconnect action.");
         }
@@ -304,7 +304,7 @@ public sealed class NewsPaneState(
 
     public Task RevokeAsync(NewsCredentialView access) => RunAsync(async (owner, ct) =>
     {
-        var revoked = await credentials.RevokeAsync(owner, access.SubscriptionId, access.Use, ct);
+        var revoked = await credentials.RevokeAsync(access.SubscriptionId, access.Use, ct);
         Status = revoked ? "Access revoked and the saved credentials deleted." : "This access has already changed.";
         Digest = null;
         await ReloadAsync(owner, ct);
@@ -313,7 +313,7 @@ public sealed class NewsPaneState(
     public Task SetConsentAsync(NewsCredentialView access) => RunAsync(async (owner, ct) =>
     {
         var allow = !access.AllowRemoteArticleText;
-        var saved = await credentials.SetConsentAsync(owner, access.SubscriptionId, access.Origin, allow, ct);
+        var saved = await credentials.SetConsentAsync(access.SubscriptionId, access.Origin, allow, ct);
         Status = !saved ? "This access has already changed." : allow
             ? "Full article text is allowed for AI summaries." : "AI summaries will use excerpts only.";
         await ReloadAsync(owner, ct);
@@ -321,36 +321,36 @@ public sealed class NewsPaneState(
 
     public Task StartPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
     {
-        await publisherSignIn.StartAsync(owner, publisher.Id, ct);
+        await publisherSignIn.StartAsync(publisher.Id, ct);
         Status = $"A sign-in window for {publisher.Name} opened. Complete every step there, then choose Finish sign-in.";
-        Publishers = await publisherSignIn.ListAsync(owner, ct);
+        Publishers = await publisherSignIn.ListAsync(ct);
     });
 
     public Task FinishPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
     {
         try
         {
-            await publisherSignIn.FinishAsync(owner, publisher.Id, ct);
+            await publisherSignIn.FinishAsync(publisher.Id, ct);
             Status = $"Signed in to {publisher.Name}. Refresh feeds to read full articles.";
             Digest = null;
             await ReloadAsync(owner, ct);
         }
         finally
         {
-            Publishers = await publisherSignIn.ListAsync(owner, ct);
+            Publishers = await publisherSignIn.ListAsync(ct);
         }
     });
 
     public Task CancelPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
     {
-        await publisherSignIn.CancelAsync(owner, publisher.Id, ct);
+        await publisherSignIn.CancelAsync(publisher.Id, ct);
         Status = "Sign-in canceled. Nothing was saved.";
-        Publishers = await publisherSignIn.ListAsync(owner, ct);
+        Publishers = await publisherSignIn.ListAsync(ct);
     });
 
     public Task SignOutPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
     {
-        var signedOut = await publisherSignIn.SignOutAsync(owner, publisher.Id, ct);
+        var signedOut = await publisherSignIn.SignOutAsync(publisher.Id, ct);
         Status = signedOut ? $"Signed out of {publisher.Name} and the saved session deleted." : "This sign-in has already changed.";
         Digest = null;
         await ReloadAsync(owner, ct);
@@ -358,10 +358,10 @@ public sealed class NewsPaneState(
 
     public Task AddPublisherAsync(NewsPublisherInput input) => RunAsync(async (owner, ct) =>
     {
-        await publisherSignIn.AddAsync(owner, input, ct);
+        await publisherSignIn.AddAsync(input, ct);
         PublisherFormKey++;
         Status = $"Added {input.Name.Trim()} to your supported publishers. Sign in to it to read full articles.";
-        Publishers = await publisherSignIn.ListAsync(owner, ct);
+        Publishers = await publisherSignIn.ListAsync(ct);
     });
 
     public void StartPublisherEdit(NewsPublisherView publisher)
@@ -376,7 +376,7 @@ public sealed class NewsPaneState(
     {
         try
         {
-            await publisherSignIn.UpdateAsync(owner, edit.Publisher.Id, edit.Input, ct);
+            await publisherSignIn.UpdateAsync(edit.Publisher.Id, edit.Input, ct);
             EditingPublisher = null;
             Status = edit.Input.Origin.Trim().TrimEnd('/') == edit.Publisher.Origin
                 ? $"Saved {edit.Input.Name.Trim()}."
@@ -386,7 +386,7 @@ public sealed class NewsPaneState(
         }
         finally
         {
-            Publishers = await publisherSignIn.ListAsync(owner, ct);
+            Publishers = await publisherSignIn.ListAsync(ct);
         }
     });
 
@@ -400,7 +400,7 @@ public sealed class NewsPaneState(
 
     public Task RemovePublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
     {
-        var removed = await publisherSignIn.RemoveAsync(owner, publisher.Id, ct);
+        var removed = await publisherSignIn.RemoveAsync(publisher.Id, ct);
         RemovingPublisher = null;
         Status = removed
             ? $"Removed {publisher.Name}. Its saved sign-in was deleted and its articles show feed excerpts."
@@ -412,7 +412,7 @@ public sealed class NewsPaneState(
     public Task SetPublisherConsentAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
     {
         var allow = !publisher.AllowRemoteArticleText;
-        var saved = await publisherSignIn.SetConsentAsync(owner, publisher.Id, allow, ct);
+        var saved = await publisherSignIn.SetConsentAsync(publisher.Id, allow, ct);
         Status = !saved ? "This sign-in has already changed." : allow
             ? "Full article text is allowed for AI summaries." : "AI summaries will use excerpts only.";
         await ReloadAsync(owner, ct);
@@ -424,13 +424,13 @@ public sealed class NewsPaneState(
     private async Task ReloadAsync(Guid owner, CancellationToken ct)
     {
         var fingerprint = RefreshFingerprint();
-        var feeds = await subscriptions.ListAsync(owner, ct);
-        Credentials = await credentials.ListAsync(owner, ct);
-        Publishers = await publisherSignIn.ListAsync(owner, ct);
-        OpmlLists = await subscriptions.ListOpmlAsync(owner, ct);
+        var feeds = await subscriptions.ListAsync(ct);
+        Credentials = await credentials.ListAsync(ct);
+        Publishers = await publisherSignIn.ListAsync(ct);
+        OpmlLists = await subscriptions.ListOpmlAsync(ct);
         if (Digest is null || ActiveRefresh is null)
         {
-            Digest = await subscriptions.ReadDigestAsync(owner, ct);
+            Digest = await subscriptions.ReadDigestAsync(ct);
         }
         Feeds = feeds;
         _refreshFingerprint = fingerprint;

@@ -58,17 +58,17 @@ public sealed record CopilotSessionEntry(
 /// <param name="HasMore">Whether more events were already saved after this page.</param>
 public sealed record CopilotSessionEventPage(CopilotSessionSummary Session, IReadOnlyList<CopilotSessionEntry> Entries, bool HasMore);
 
-/// <summary>Reads the signed-in owner's Copilot sessions. Another owner's session is reported as not found.</summary>
+/// <summary>Reads the current user's Copilot sessions. Another owner's session is reported as not found.</summary>
 public interface ICopilotSessionsPaneSource
 {
     /// <summary>The owner's most recent sessions.</summary>
-    Task<IReadOnlyList<CopilotSessionSummary>> ListAsync(Guid ownerId, CancellationToken ct);
+    Task<IReadOnlyList<CopilotSessionSummary>> ListAsync(CancellationToken ct);
 
     /// <summary>
     /// The session and up to <paramref name="limit"/> of its events after <paramref name="afterSequence"/>, or null when
     /// the owner has no such session.
     /// </summary>
-    Task<CopilotSessionEventPage?> ReadAsync(Guid ownerId, Guid sessionId, long afterSequence, int limit, CancellationToken ct);
+    Task<CopilotSessionEventPage?> ReadAsync(Guid sessionId, long afterSequence, int limit, CancellationToken ct);
 
     /// <summary>The owner-authenticated JSONL download of the session's events recorded so far.</summary>
     string DownloadUrl(Guid sessionId);

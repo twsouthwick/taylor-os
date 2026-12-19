@@ -23,7 +23,7 @@ public sealed class CalendarTabTests
         var owner = Guid.NewGuid();
         var snapshot = new CalendarSnapshot(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(7), []);
         var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(owner, Arg.Any<CancellationToken>()).Returns(
+        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
         [
             new("outlook", "Work", snapshot with { Calendars = [new("work-calendar", "Calendar", [])] }, [], null) { SupportsChanges = true },
             new("gmail", "Personal", snapshot with { Calendars = [new("primary", "Google calendar", [])] }, [], null)
@@ -34,7 +34,7 @@ public sealed class CalendarTabTests
         ui.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
         ui.Services.AddSingleton(TimeProvider.System);
         ui.Services.AddSingleton<ILogger<CalendarTab>>(NullLogger<CalendarTab>.Instance);
-        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        ui.AddCurrentUser(owner);
 
         var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context, new PaneViewContext([], null, default, default)));
 
@@ -51,7 +51,7 @@ public sealed class CalendarTabTests
         var owner = Guid.NewGuid();
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 3, 9, 8, 0, 0, TimeSpan.Zero));
         var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(owner, Arg.Any<CancellationToken>()).Returns(
+        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
         [
             new("outlook", "Work", null, [], clock.GetUtcNow().AddMinutes(-10)) { SupportsChanges = true },
             new("gmail", "Personal", null, [], clock.GetUtcNow().AddHours(-2)),
@@ -87,7 +87,7 @@ public sealed class CalendarTabTests
     {
         var owner = Guid.NewGuid();
         var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(owner, Arg.Any<CancellationToken>()).Returns(
+        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
             [new CalendarAccount("outlook", "Work", null, [], null), new CalendarAccount("gmail", "Personal", null, [], null)]);
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.QueueAsync(owner, Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "outlook"), Arg.Any<CancellationToken>())
@@ -110,7 +110,7 @@ public sealed class CalendarTabTests
     {
         var owner = Guid.NewGuid();
         var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(owner, Arg.Any<CancellationToken>()).Returns(
+        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
             [new CalendarAccount("outlook", "Work", null, [], null) { SupportsChanges = true }]);
         await using var ui = CreateContext(owner, source, Substitute.For<IAgentOrchestratorService>(), TimeProvider.System);
 
@@ -127,9 +127,9 @@ public sealed class CalendarTabTests
     {
         var owner = Guid.NewGuid();
         var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(owner, Arg.Any<CancellationToken>()).Returns(
+        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
             [new CalendarAccount("outlook", "Work", null, [], null) { SupportsChanges = true }]);
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(owner);
         await using var ui = CreateContext(owner, source, Substitute.For<IAgentOrchestratorService>(), TimeProvider.System);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
         var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
@@ -141,11 +141,11 @@ public sealed class CalendarTabTests
             null, default, default, OwnerId: owner)));
         await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Inbox("outlook")));
         await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Calendar("outlook")));
-        await source.Received(1).ReadAsync(owner, Arg.Any<CancellationToken>());
+        await source.Received(1).ReadAsync(Arg.Any<CancellationToken>());
 
         await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Calendar("outlook")));
         await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Account("outlook")));
-        await source.Received(3).ReadAsync(owner, Arg.Any<CancellationToken>());
+        await source.Received(3).ReadAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -155,9 +155,9 @@ public sealed class CalendarTabTests
         var snapshot = new CalendarSnapshot(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(7), []);
         var initial = new TaskCompletionSource<CalendarAccount[]>();
         var source = Substitute.For<ICalendarPaneSource>();
-        source.ReadAsync(owner, Arg.Any<CancellationToken>()).Returns(initial.Task, Task.FromResult<CalendarAccount[]>(
+        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(initial.Task, Task.FromResult<CalendarAccount[]>(
             [new("outlook", "Work", snapshot with { Calendars = [new("new", "Reconnected", [])] }, [], null) { SupportsChanges = true }]));
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(owner);
         await using var ui = CreateContext(owner, source, Substitute.For<IAgentOrchestratorService>(), TimeProvider.System);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
         var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
@@ -182,7 +182,7 @@ public sealed class CalendarTabTests
         ui.Services.AddSingleton(orchestrator);
         ui.Services.AddSingleton(clock);
         ui.Services.AddSingleton<ILogger<CalendarTab>>(NullLogger<CalendarTab>.Instance);
-        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        ui.AddCurrentUser(owner);
         return ui;
     }
 

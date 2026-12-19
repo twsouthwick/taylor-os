@@ -31,7 +31,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public MessageDigestStore Digests => new(Scoped, _cache);
     public InboxBriefingStore Briefings => new(Scoped, _cache, TimeProvider.System);
     public CleanupPlanStore BriefingCleanup => new(Scoped, TimeProvider.System, _cache);
-    public ConnectedAccountStore Accounts => new(Scoped, _tokens, TimeProvider.System, _changes);
+    public ConnectedAccountStore Accounts(Guid owner) => new(Scoped.For(owner), TestUsers.User(owner), _tokens, TimeProvider.System, _changes);
     private static IOptions<JobRunnerOptions> QueueOptions => Options.Create(new JobRunnerOptions { MaxConcurrency = 8 });
     public PostgresJobQueue Queue => new(Scoped, QueueOptions, _signals, _cache, _changes);
     public PostgresJobSystemStore SystemJobs => new(Factory, QueueOptions, _changes);
@@ -58,15 +58,15 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
 
     public async Task<string> ConnectAsync(Guid ownerId, string provider, string subject)
     {
-        Assert.Equal("connected", await Accounts.SaveAsync(ownerId, provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
+        Assert.Equal("connected", await Accounts(ownerId).SaveAsync(provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
             Tokens("synthetic-access"), default));
-        return (await Accounts.ListAsync(ownerId, default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test").Id;
+        return (await Accounts(ownerId).ListAsync(default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test").Id;
     }
 
     public async Task ReconnectAsync(Guid ownerId, string alias, string provider, string subject)
     {
-        var revision = (await Accounts.GetGrantAsync(ownerId, alias, default))!.Revision;
-        Assert.Equal("reconnected", await Accounts.SaveAsync(ownerId, provider, new ReconnectTarget(alias, revision),
+        var revision = (await Accounts(ownerId).GetGrantAsync(alias, default))!.Revision;
+        Assert.Equal("reconnected", await Accounts(ownerId).SaveAsync(provider, new ReconnectTarget(alias, revision),
             new ProviderAccount(subject, $"{subject}@example.test"), Tokens("new-access"), default));
     }
 
@@ -84,7 +84,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     }
 
     public async Task<InboxWriteFence> FenceAsync(Guid ownerId, string alias, JobLease lease) =>
-        new((await Accounts.GetGrantAsync(ownerId, alias, default))!.Revision, lease);
+        new((await Accounts(ownerId).GetGrantAsync(alias, default))!.Revision, lease);
 
     /// <summary>Runs <paramref name="write"/> under a claimed job's lease, then completes the job.</summary>
     public async Task<T> WithLeaseAsync<T>(Guid ownerId, string alias, Func<InboxWriteFence, JobLease, Task<T>> write)

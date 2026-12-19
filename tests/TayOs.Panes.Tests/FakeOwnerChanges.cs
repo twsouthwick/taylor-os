@@ -5,10 +5,11 @@ using TayOs.Services;
 namespace TayOs.Panes.Tests;
 
 /// <summary>
-/// One-shot owner change tokens that fire only when a test publishes. Like the real implementation, a topic without an
-/// alias also fires for its alias-specific changes. Tracks live callbacks so tests can check that panes unsubscribe.
+/// One-shot change tokens for the current user that fire only when a test publishes. Like the real implementation, a
+/// topic without an alias also fires for its alias-specific changes, and another owner's changes never fire. Tracks live
+/// callbacks so tests can check that panes unsubscribe.
 /// </summary>
-internal sealed class FakeOwnerChanges : IOwnerChanges
+internal sealed class FakeOwnerChanges(Guid currentUser) : IOwnerChanges
 {
     private readonly List<(Guid Owner, ChangeTopic Topic, Token Token)> _pending = [];
 
@@ -16,8 +17,9 @@ internal sealed class FakeOwnerChanges : IOwnerChanges
 
     public int ActiveCallbacks => _pending.Sum(pending => pending.Token.Callbacks.Count);
 
-    public IChangeToken Watch(Guid ownerId, ChangeTopic topic)
+    public IChangeToken Watch(ChangeTopic topic)
     {
+        var ownerId = currentUser;
         Watches.Add((ownerId, topic));
         var existing = _pending.FirstOrDefault(pending => pending.Owner == ownerId && pending.Topic == topic);
         if (existing.Token is not null)

@@ -132,7 +132,7 @@ public sealed class TasksTabTests
     public async Task SelectedJobRereadsItsLogWhenTheOwnersJobsChange()
     {
         var owner = Guid.NewGuid();
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(owner);
         await using var ui = new BunitContext();
         ui.Services.AddSingleton<IOwnerChanges>(changes);
         var running = Job("running", WorkItemStatus.Running);

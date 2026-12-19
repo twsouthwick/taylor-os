@@ -22,6 +22,13 @@ internal sealed class CurrentUserScope : ICurrentUser
         }
     }
 
+    internal static CurrentUserScope ForTest(Guid ownerId)
+    {
+        var scope = new CurrentUserScope();
+        scope.Bind(TayOsUser.ForTest(ownerId));
+        return scope;
+    }
+
     internal void MarkSystem() => Bind(SystemScope);
 
     internal void RequireSystem()

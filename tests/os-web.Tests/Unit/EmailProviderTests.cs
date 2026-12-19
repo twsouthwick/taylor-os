@@ -43,16 +43,15 @@ public sealed class EmailProviderTests
                 Content = new StringContent("""{"sub":"stable-subject","email":"display@example.test"}""")
             };
         }));
-        var owner = Guid.NewGuid();
         var properties = new AuthenticationProperties();
         properties.Items[OAuthConstants.CodeVerifierKey] = "synthetic-verifier";
-        using var tokens = await adapter.ExchangeCodeAsync(owner, client,
+        using var tokens = await adapter.ExchangeCodeAsync(client,
             new OAuthOptions { ClientId = "synthetic-client", ClientSecret = "synthetic-secret", TokenEndpoint = tokenUrl },
             new OAuthCodeExchangeContext(properties, "synthetic-code", callback), default);
         Assert.Null(tokens.Error);
         Assert.Equal("synthetic-refresh", tokens.RefreshToken);
         Assert.Equal("3600", tokens.ExpiresIn);
-        var account = await adapter.GetUserInfoAsync(owner, client, userInfoUrl, tokens.AccessToken!, default);
+        var account = await adapter.GetUserInfoAsync(client, userInfoUrl, tokens.AccessToken!, default);
         Assert.Equal(new ProviderAccount("stable-subject", "display@example.test"), account);
     }
 

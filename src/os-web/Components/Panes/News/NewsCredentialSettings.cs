@@ -1,12 +1,16 @@
+using TayOs.Services;
 using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
 
-internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetchCancellation fetches) : INewsCredentialSettings
+internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetchCancellation fetches, ICurrentUser currentUser)
+    : INewsCredentialSettings
 {
-    public Task<List<NewsCredentialView>> ListAsync(Guid owner, CancellationToken ct) => store.ListAsync(owner, ct);
+    private Guid Owner => currentUser.User.Id;
 
-    public async Task<bool> SaveAsync(Guid owner, Guid? subscription, NewsCredentialUse use, string target,
+    public Task<List<NewsCredentialView>> ListAsync(CancellationToken ct) => store.ListAsync(ct);
+
+    public async Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
         NewsCredentialInput input, CancellationToken ct)
     {
         var uri = PublicHttpFetcher.ParseUrl(target, fromOpml: true);
@@ -21,30 +25,30 @@ internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetc
         {
             throw new FeedInputException("Enter the credential separately, not in the URL.");
         }
-        if (!await store.SaveAsync(owner, subscription, subscription is null ? uri : null, use,
+        if (!await store.SaveAsync(subscription, subscription is null ? uri : null, use,
             origin, input, ct))
         {
             return false;
         }
         if (subscription is Guid id)
         {
-            fetches.Cancel(owner, id);
+            fetches.Cancel(Owner, id);
         }
         return true;
     }
 
-    public async Task<bool> RevokeAsync(Guid owner, Guid subscription, NewsCredentialUse use, CancellationToken ct)
+    public async Task<bool> RevokeAsync(Guid subscription, NewsCredentialUse use, CancellationToken ct)
     {
-        var revoked = await store.RevokeAsync(owner, subscription, use, ct);
+        var revoked = await store.RevokeAsync(subscription, use, ct);
         if (revoked)
         {
-            fetches.Cancel(owner, subscription);
+            fetches.Cancel(Owner, subscription);
         }
         return revoked;
     }
 
-    public Task<bool> SetConsentAsync(Guid owner, Guid subscription, string origin, bool allow, CancellationToken ct) =>
-        store.SetConsentAsync(owner, subscription, origin, allow, ct);
+    public Task<bool> SetConsentAsync(Guid subscription, string origin, bool allow, CancellationToken ct) =>
+        store.SetConsentAsync(subscription, origin, allow, ct);
 
     private static void Validate(NewsCredentialInput input)
     {

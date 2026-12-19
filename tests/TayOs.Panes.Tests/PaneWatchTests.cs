@@ -18,7 +18,7 @@ public sealed class PaneWatchTests
     [Fact]
     public async Task ReloadsOnlyForTheWatchedTopicsOfTheContextsOwner()
     {
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
         var pane = Render(context, Owner, [ChangeTopic.Calendar(), ChangeTopic.Account()]);
 
@@ -33,13 +33,12 @@ public sealed class PaneWatchTests
         Assert.Equal("1", pane.Find("output").TextContent);
         await Publish(pane, changes, Owner, ChangeTopic.Account("work"));
         Assert.Equal(2, pane.Instance.Reloads);
-        Assert.All(changes.Watches, watch => Assert.Equal(Owner, watch.Owner));
     }
 
     [Fact]
     public async Task ChangesDuringAReloadRunOneMoreReload()
     {
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
         var pane = Render(context, Owner, [ChangeTopic.News]);
         var first = new TaskCompletionSource();
@@ -58,7 +57,7 @@ public sealed class PaneWatchTests
     [Fact]
     public async Task AReloadFailureReachesTheErrorBoundary()
     {
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
         var boundary = context.Render<ErrorBoundary>(parameters => parameters
             .Add(b => b.ChildContent, builder =>
@@ -79,7 +78,7 @@ public sealed class PaneWatchTests
     [Fact]
     public async Task DisposingThePaneStopsWatching()
     {
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
         var pane = Render(context, Owner, [ChangeTopic.Inbox(), ChangeTopic.Account()]);
         var instance = pane.Instance;
@@ -96,7 +95,7 @@ public sealed class PaneWatchTests
     [Fact]
     public async Task WithoutAnOwnerNothingIsWatched()
     {
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
 
         Render(context, null, [ChangeTopic.Jobs]);

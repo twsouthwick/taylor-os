@@ -69,7 +69,7 @@ public sealed class GroupedNewsDigestState(
         LoadFailed = false;
         try
         {
-            var digest = await reader.ReadLatestAsync(owner, ct);
+            var digest = await reader.ReadLatestAsync(ct);
             if (!IsCurrent())
             {
                 return;
@@ -79,7 +79,7 @@ public sealed class GroupedNewsDigestState(
             IReadOnlyList<NewsPreference> preferences;
             try
             {
-                preferences = await preferenceSettings.ListAsync(owner, ct);
+                preferences = await preferenceSettings.ListAsync(ct);
             }
             catch (Exception ex) when (IsCurrent() && version != _preferenceVersion && Preferences is { } refreshed
                 && failures.IsSavedDataUnavailable(ex))
@@ -136,7 +136,7 @@ public sealed class GroupedNewsDigestState(
 
         return SaveAsync(async (owner, ct) =>
         {
-            var saved = await preferenceSettings.SetAsync(owner, change.Kind, change.Value, change.Weight, ct);
+            var saved = await preferenceSettings.SetAsync(change.Kind, change.Value, change.Weight, ct);
             if (!ct.IsCancellationRequested)
             {
                 if (!saved)
@@ -151,7 +151,7 @@ public sealed class GroupedNewsDigestState(
         });
     }
 
-    public Task ResetAsync() => SaveAsync(preferenceSettings.ResetAsync);
+    public Task ResetAsync() => SaveAsync((_, ct) => preferenceSettings.ResetAsync(ct));
 
     private bool CanSave => !_disposed && _ownerLifetime is not null && !Saving;
 
@@ -174,7 +174,7 @@ public sealed class GroupedNewsDigestState(
                 return;
             }
 
-            var preferences = await preferenceSettings.ListAsync(owner, ct);
+            var preferences = await preferenceSettings.ListAsync(ct);
             if (!ct.IsCancellationRequested)
             {
                 // Also invalidate reads that started while this save was in flight.

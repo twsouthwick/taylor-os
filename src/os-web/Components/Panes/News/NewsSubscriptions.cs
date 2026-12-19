@@ -1,36 +1,39 @@
 using System.Collections.Concurrent;
+using TayOs.Services;
 using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
 
-internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpFetcher fetcher, NewsOpmlListStore lists)
-    : INewsSubscriptionStore
+internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpFetcher fetcher, NewsOpmlListStore lists,
+    ICurrentUser currentUser) : INewsSubscriptionStore
 {
-    public Task<List<NewsSubscriptionView>> ListAsync(Guid owner, CancellationToken ct = default) => store.ListAsync(owner, ct);
+    private Guid Owner => currentUser.User.Id;
 
-    public Task<List<NewsDigestEntry>> ReadDigestAsync(Guid owner, CancellationToken ct) => store.ReadDigestAsync(owner, ct);
+    public Task<List<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
 
-    public async Task<bool> AddAsync(Guid owner, string url, CancellationToken ct = default)
+    public Task<List<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct) => store.ReadDigestAsync(ct);
+
+    public async Task<bool> AddAsync(string url, CancellationToken ct = default)
     {
         var uri = PublicHttpFetcher.ParseUrl(url);
-        if ((await store.ExistingAsync(owner, [uri.AbsoluteUri], ct)).Contains(uri.AbsoluteUri))
+        if ((await store.ExistingAsync([uri.AbsoluteUri], ct)).Contains(uri.AbsoluteUri))
         {
             return false;
         }
 
-        var feed = await ValidateAsync(owner, uri, ct);
-        return await store.InsertAsync(owner, [(feed, null)], ct) == 1;
+        var feed = await ValidateAsync(uri, ct);
+        return await store.InsertAsync([(feed, null)], ct) == 1;
     }
 
-    public async Task<NewsImportPreview> PreviewAsync(Guid owner, Stream opml, CancellationToken ct = default)
+    public async Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default)
     {
         var document = await PublicHttpFetcher.ReadBoundedAsync(opml, "The OPML file exceeds 1 MiB.", ct,
             INewsSubscriptionStore.MaxOpmlBytes);
-        var rows = await PreviewRowsAsync(owner, document, (urls, token) => store.ExistingAsync(owner, urls, token), ct);
-        return new NewsImportPreview(owner, rows);
+        var rows = await PreviewRowsAsync(document, (urls, token) => store.ExistingAsync(urls, token), ct);
+        return new NewsImportPreview(Owner, rows);
     }
 
-    internal async Task<IReadOnlyList<ImportRow>> PreviewRowsAsync(Guid owner, byte[] document,
+    internal async Task<IReadOnlyList<ImportRow>> PreviewRowsAsync(byte[] document,
         Func<string[], CancellationToken, Task<HashSet<string>>> existingUrls, CancellationToken ct)
     {
         var entries = FeedXml.ReadOpml(document);
@@ -64,7 +67,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
             {
                 try
                 {
-                    results[url] = (await ValidateAsync(owner, new Uri(url), token), null);
+                    results[url] = (await ValidateAsync(new Uri(url), token), null);
                 }
                 catch (FeedInputException ex)
                 {
@@ -117,18 +120,18 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
         return rows!;
     }
 
-    public Task<int> ConfirmAsync(Guid owner, NewsImportPreview preview, CancellationToken ct = default)
+    public Task<int> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default)
     {
-        if (preview.OwnerId != owner)
+        if (preview.OwnerId != Owner)
         {
             throw new InvalidOperationException("The OPML preview belongs to a different owner.");
         }
 
         var feeds = preview.Rows.Where(row => row.Feed is not null).Select(row => (row.Feed!, row.Group)).ToArray();
-        return store.InsertAsync(owner, feeds, ct);
+        return store.InsertAsync(feeds, ct);
     }
 
-    public Task<NewsEditResult> EditAsync(Guid owner, Guid id, uint version, string title, string? group,
+    public Task<NewsEditResult> EditAsync(Guid id, uint version, string title, string? group,
         bool paused, CancellationToken ct = default)
     {
         title = title.Trim();
@@ -138,29 +141,29 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
             throw new FeedInputException("Enter a name of 1–256 characters and a group of at most 256 characters.");
         }
 
-        return store.EditAsync(owner, id, version, title, group, paused, ct);
+        return store.EditAsync(id, version, title, group, paused, ct);
     }
 
-    public Task<bool> RemoveAsync(Guid owner, Guid id, CancellationToken ct = default) => store.RemoveAsync(owner, id, ct);
+    public Task<bool> RemoveAsync(Guid id, CancellationToken ct = default) => store.RemoveAsync(id, ct);
 
-    public Task<List<NewsOpmlListView>> ListOpmlAsync(Guid owner, CancellationToken ct = default) => lists.ListAsync(owner, ct);
+    public Task<List<NewsOpmlListView>> ListOpmlAsync(CancellationToken ct = default) => lists.ListAsync(ct);
 
-    public async Task<bool> FollowOpmlAsync(Guid owner, string url, CancellationToken ct = default)
+    public async Task<bool> FollowOpmlAsync(string url, CancellationToken ct = default)
     {
         var uri = PublicHttpFetcher.ParseUrl(url);
-        if (await lists.ExistsAsync(owner, uri.AbsoluteUri, ct))
+        if (await lists.ExistsAsync(uri.AbsoluteUri, ct))
         {
             return false;
         }
 
-        var (response, title, _) = await NewsOpmlSync.FetchAsync(fetcher, owner, uri, ct);
+        var (response, title, _) = await NewsOpmlSync.FetchAsync(fetcher, Owner, uri, ct);
         var canonical = response.CanonicalUrl.AbsoluteUri;
-        return await lists.InsertAsync(owner, canonical, title ?? response.CanonicalUrl.Host, ct);
+        return await lists.InsertAsync(canonical, title ?? response.CanonicalUrl.Host, ct);
     }
 
-    public Task<bool> UnfollowOpmlAsync(Guid owner, Guid id, CancellationToken ct = default) => lists.RemoveAsync(owner, id, ct);
+    public Task<bool> UnfollowOpmlAsync(Guid id, CancellationToken ct = default) => lists.RemoveAsync(id, ct);
 
-    private Task<ValidatedFeed> ValidateAsync(Guid owner, Uri uri, CancellationToken ct) =>
-        NewsOpmlSync.ValidateFeedAsync(fetcher, owner, uri, ct);
+    private Task<ValidatedFeed> ValidateAsync(Uri uri, CancellationToken ct) =>
+        NewsOpmlSync.ValidateFeedAsync(fetcher, Owner, uri, ct);
 
 }

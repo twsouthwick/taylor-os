@@ -33,7 +33,7 @@ public sealed class TodayTabTests
 
         var tab = Render(context);
 
-        Assert.Equal([OwnerId], calendars.Reads);
+        Assert.Equal(1, calendars.Reads.Count);
         Assert.Single(context.JSInterop.Invocations, invocation =>
             invocation.Identifier == "import" && Equals(invocation.Arguments[0], ModulePath));
         Assert.Contains("Time zone: UTC", tab.Markup);
@@ -119,7 +119,7 @@ public sealed class TodayTabTests
         Assert.Contains("Dentist", tab.Find(".today-dashboard").TextContent);
         await tab.InvokeAsync(() => tab.FindAll("label.calendar-inclusion input")[1].Change(false));
 
-        Assert.Equal((OwnerId, "outlook-1", "home", false), Assert.Single(calendars.Inclusions));
+        Assert.Equal(("outlook-1", "home", false), Assert.Single(calendars.Inclusions));
         Assert.Contains("Calendar inclusion updated.", tab.Markup);
         await ToggleSources(tab);
         Assert.Empty(tab.FindAll("#today-sources"));
@@ -382,7 +382,7 @@ public sealed class TodayTabTests
     {
         var calendars = new FakeCalendars(Account(("work", "Work", [])));
         var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
-        var changes = new FakeOwnerChanges();
+        var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(calendars, inbox);
         context.Services.AddSingleton<IOwnerChanges>(changes);
         var paneContext = new PaneViewContext([], null, default, default, OwnerId: OwnerId);
@@ -446,18 +446,18 @@ public sealed class TodayTabTests
     private sealed class FakeCalendars(CalendarAccount[]? accounts, Exception? failure = null) : ICalendarPaneSource
     {
         public CalendarAccount[]? Accounts { get; set; } = accounts;
-        public List<Guid> Reads { get; } = [];
-        public List<(Guid, string, string, bool)> Inclusions { get; } = [];
+        public List<DateTimeOffset> Reads { get; } = [];
+        public List<(string, string, bool)> Inclusions { get; } = [];
 
-        public Task<CalendarAccount[]> ReadAsync(Guid ownerId, CancellationToken ct)
+        public Task<CalendarAccount[]> ReadAsync(CancellationToken ct)
         {
-            Reads.Add(ownerId);
+            Reads.Add(default);
             return failure is null ? Task.FromResult(Accounts!) : Task.FromException<CalendarAccount[]>(failure);
         }
 
-        public Task<bool> SetIncludedAsync(Guid ownerId, string alias, string calendarId, bool included, CancellationToken ct)
+        public Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct)
         {
-            Inclusions.Add((ownerId, alias, calendarId, included));
+            Inclusions.Add((alias, calendarId, included));
             return Task.FromResult(true);
         }
     }

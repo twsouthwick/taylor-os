@@ -61,12 +61,12 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         });
         var logger = new RecordingWorkerLogger();
         await using var services = JobServices(factory, fetcher).AddSingleton<ILogger<JobWorker>>(logger).BuildServiceProvider();
-        var settings = services.GetRequiredService<NewsCredentialStore>();
-        var subscriptions = new NewsSubscriptionStore(new OwnerDatabase(factory), TimeProvider.System);
-        Assert.True(await settings.SaveAsync(owner, null, new Uri(feedOrigin + "/feed"), NewsCredentialUse.Feed,
+        var settings = services.For<NewsCredentialStore>(owner);
+        var subscriptions = new NewsSubscriptionStore(new OwnerDatabase(factory).For(owner), TimeProvider.System);
+        Assert.True(await settings.SaveAsync(null, new Uri(feedOrigin + "/feed"), NewsCredentialUse.Feed,
             feedOrigin, new(NewsCredentialScheme.Bearer, null, feedToken), default));
-        var subscription = Assert.Single(await subscriptions.ListAsync(owner)).Id;
-        Assert.True(await settings.SaveAsync(owner, subscription, null, NewsCredentialUse.Article, articleOrigin,
+        var subscription = Assert.Single(await subscriptions.ListAsync()).Id;
+        Assert.True(await settings.SaveAsync(subscription, null, NewsCredentialUse.Article, articleOrigin,
             new(NewsCredentialScheme.Bearer, null, articleToken), default));
 
         var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
@@ -75,16 +75,16 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         try
         {
             await RefreshAsync("first");
-            var first = Assert.Single(await subscriptions.ReadDigestAsync(owner, default));
+            var first = Assert.Single(await subscriptions.ReadDigestAsync(default));
             Assert.Equal(ArticleAvailability.FullArticle, first.ArticleStatus);
             Assert.True(first.FromPrivateFeed);
 
             await RefreshAsync("expired");
             await RefreshAsync("blocked");
             Assert.Equal(2, articleRequests);
-            var access = Assert.Single(await settings.ListAsync(owner, default), row => row.Use == NewsCredentialUse.Article);
+            var access = Assert.Single(await settings.ListAsync(default), row => row.Use == NewsCredentialUse.Article);
             Assert.Equal(NewsCredentialStatus.SignInRequired, access.Status);
-            var digest = await subscriptions.ReadDigestAsync(owner, default);
+            var digest = await subscriptions.ReadDigestAsync(default);
             Assert.Equal(3, digest.Count);
             Assert.All(digest, item =>
             {
@@ -103,7 +103,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         {
             var job = await orchestrator.QueueAsync(owner, Request(run));
             var outcome = await WaitAsync(orchestrator, owner, job.Id, item => item.IsTerminal);
-            var feed = Assert.Single(await subscriptions.ListAsync(owner));
+            var feed = Assert.Single(await subscriptions.ListAsync());
             Assert.True(outcome.Status == WorkItemStatus.Completed, $"{outcome.Message} {feed.RefreshError}");
             Assert.DoesNotContain(feedToken, JsonSerializer.Serialize(outcome));
             Assert.DoesNotContain(articleToken, JsonSerializer.Serialize(outcome));
@@ -177,7 +177,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.Equal(ArticleAvailability.FullArticle, pending.ArticleStatus);
             Assert.Equal(articleText, pending.ReadArticle().SummaryInput(pending.Excerpt));
             Assert.Equal("Publisher title", pending.ArticleTitle);
-            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher, new NewsOpmlListStore(contexts, TimeProvider.System)).ReadDigestAsync(owner, default);
+            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System), fetcher,
+                new NewsOpmlListStore(contexts.For(owner), TimeProvider.System), TestUsers.User(owner)).ReadDigestAsync(default);
             Assert.Equal("Full article", digest[0].StatusLabel);
             Assert.Equal("Feed teaser", digest[0].Excerpt);
         }
@@ -220,7 +221,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
         await using var claimScope = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var firstAttempt = Assert.IsType<JobSnapshot>(await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
-        await using (var scope = services.CreateAsyncScope())
+        await using (var scope = services.CreateUserScope(owner))
         {
             var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
             await handler.RunAsync(JsonSerializer.Deserialize<NewsRefreshPayload>(firstAttempt.Payload)!,
@@ -273,6 +274,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddLogging();
         services.AddSingleton(factory);
         services.AddSingleton<OwnerDatabase>();
+        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton(new ProtectedCache(new EphemeralDataProtectionProvider()));
         services.AddSingleton<JobSignals>();
@@ -292,9 +294,9 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var services = new ServiceCollection();
         AddQueueServices(services, factory);
         services.AddSingleton(TimeProvider.System);
-        services.AddSingleton<INewsRefreshStore, NewsRefreshStore>();
-        services.AddSingleton<NewsCredentialStore>();
-        services.AddSingleton<INewsFetchCredentials>(provider => provider.GetRequiredService<NewsCredentialStore>());
+        services.AddScoped<INewsRefreshStore, NewsRefreshStore>();
+        services.AddScoped<NewsCredentialStore>();
+        services.AddScoped<INewsFetchCredentials>(provider => provider.GetRequiredService<NewsCredentialStore>());
         services.AddSingleton<NewsFetchCancellation>();
         services.AddSingleton(fetcher);
         services.AddSingleton<IArticleReader, ArticleReader>();

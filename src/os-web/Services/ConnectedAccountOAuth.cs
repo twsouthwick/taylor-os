@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
+using TayOs.Models;
 
 namespace TayOs.Services;
 
@@ -31,8 +32,8 @@ internal static class ConnectedAccountOAuth
         services.AddSingleton(settings);
         services.AddOptions<ConnectedAccountScopeOptions>();
         services.TryAddSingleton<ConnectedAccountScopes>();
-        services.TryAddSingleton<ConnectedAccountStore>();
-        services.TryAddSingleton<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
+        services.TryAddScoped<ConnectedAccountStore>();
+        services.TryAddScoped<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
         services.TryAddKeyedSingleton<IAccountProvider, GraphAccountProvider>(ConnectedAccountProviders.Graph);
         services.TryAddKeyedSingleton<IAccountProvider, GoogleAccountProvider>(ConnectedAccountProviders.Google);
         var auth = services.AddAuthentication();
@@ -111,8 +112,7 @@ internal static class ConnectedAccountOAuth
                 return Results.BadRequest();
             }
 
-            var ownerId = OwnerIdentity.GetOwnerId(context.User)!.Value;
-            var removed = await store.RemoveAsync(ownerId, id.ToString("N"), context.RequestAborted);
+            var removed = await store.RemoveAsync(id.ToString("N"), context.RequestAborted);
             return removed is null ? Results.NotFound() : Results.LocalRedirect(AccountsUrl($"removed-{removed}"));
         });
     }
@@ -154,7 +154,7 @@ internal static class ConnectedAccountOAuth
         properties.Items.Add(SessionKey, sessionId);
         if (id is Guid connectionId)
         {
-            var target = await store.GetReconnectTargetAsync(ownerId, provider, connectionId.ToString("N"), context.RequestAborted);
+            var target = await store.GetReconnectTargetAsync(provider, connectionId.ToString("N"), context.RequestAborted);
             if (target is null)
             {
                 return Results.NotFound();
@@ -184,9 +184,12 @@ internal static class ConnectedAccountOAuth
 
 internal sealed class ConnectedAccountOAuthHandler(
     IOptionsMonitor<OAuthOptions> options, ILoggerFactory logger, UrlEncoder encoder,
-    ConnectedAccountSettings settings, ConnectedAccountScopes scopes, IConnectedAccountStore store, OwnerSessions sessions)
+    ConnectedAccountSettings settings, ConnectedAccountScopes scopes, IServiceScopeFactory serviceScopes, OwnerSessions sessions)
     : OAuthHandler<OAuthOptions>(options, logger, encoder)
 {
+    // The verified owner of this callback. Remote handlers run before the request's user scope is bound.
+    private TayOsUser? _user;
+
     private ConnectedAccountRegistration Registration => settings.Enabled.Single(p => p.Scheme == Scheme.Name);
     private IAccountProvider Provider => Context.RequestServices.GetRequiredKeyedService<IAccountProvider>(Registration.Provider);
 
@@ -211,10 +214,12 @@ internal sealed class ConnectedAccountOAuthHandler(
         // Request handlers run before the default cookie middleware populates HttpContext.User.
         var signIn = await Context.AuthenticateAsync(OidcSignIn.CookieScheme);
         if (signIn.Principal is not { } actor || !sessions.IsActive(sessionId)
-            || OwnerSessions.GetSessionId(actor) != sessionId || OwnerIdentity.GetOwnerId(actor)?.ToString("N") != properties.GetString(ConnectedAccountOAuth.OwnerKey))
+            || OwnerSessions.GetSessionId(actor) != sessionId || OwnerIdentity.GetTayOsUser(actor) is not { } user
+            || user.Id.ToString("N") != properties.GetString(ConnectedAccountOAuth.OwnerKey))
         {
             return Reject("owner session changed");
         }
+        _user = user;
 
         try
         {
@@ -239,7 +244,7 @@ internal sealed class ConnectedAccountOAuthHandler(
 
     protected override Task<OAuthTokenResponse> ExchangeCodeAsync(OAuthCodeExchangeContext context) =>
         context.RedirectUri == Registration.CallbackUrl
-            ? Provider.ExchangeCodeAsync(GetOwnerId(context.Properties), Backchannel, Options, context, Context.RequestAborted)
+            ? Provider.ExchangeCodeAsync(Backchannel, Options, context, Context.RequestAborted)
             : Task.FromResult(OAuthTokenResponse.Failed(new InvalidOperationException("Incorrect callback URL.")));
 
     protected override async Task<AuthenticationTicket> CreateTicketAsync(
@@ -258,8 +263,8 @@ internal sealed class ConnectedAccountOAuthHandler(
         }
 
         var ct = Context.RequestAborted;
-        var ownerId = GetOwnerId(properties);
-        var profile = await Provider.GetUserInfoAsync(ownerId, Backchannel, Options.UserInformationEndpoint, access, ct);
+        var user = _user ?? throw new AuthenticationFailureException("The owner session was not verified.");
+        var profile = await Provider.GetUserInfoAsync(Backchannel, Options.UserInformationEndpoint, access, ct);
         if (profile is null || !sessions.IsActive(properties.GetString(ConnectedAccountOAuth.SessionKey)!))
         {
             throw new AuthenticationFailureException("The delegated account or owner session is no longer valid.");
@@ -270,7 +275,9 @@ internal sealed class ConnectedAccountOAuthHandler(
         var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.ClientId);
         // Only the explicit enable-cleanup flow turns cleanup on, and only when the provider granted its scope.
         var cleanup = properties.Items.ContainsKey(ConnectedAccountOAuth.CleanupKey);
-        var outcome = await store.SaveAsync(ownerId, registration.Provider, target, profile, tokens, ct, cleanup,
+        await using var scope = await serviceScopes.CreateUserScopeAsync(user);
+        var store = scope.ServiceProvider.GetRequiredService<IConnectedAccountStore>();
+        var outcome = await store.SaveAsync(registration.Provider, target, profile, tokens, ct, cleanup,
             scopes.GetCapabilities(json.RootElement, registration.Provider, ConnectedAccountOAuth.Requested(scopes, registration,
                 properties.Items.ContainsKey(ConnectedAccountOAuth.MailOnlyKey))));
         if (cleanup && outcome == "reconnected")
@@ -286,7 +293,4 @@ internal sealed class ConnectedAccountOAuthHandler(
         Logger.LogWarning("Connected-account OAuth for {Provider} did not complete: {Reason}.", Registration.Provider, reason);
         return HandleRequestResult.Fail("Could not verify the connected-account request.");
     }
-
-    private static Guid GetOwnerId(AuthenticationProperties properties) =>
-        Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.OwnerKey)!, "N");
 }

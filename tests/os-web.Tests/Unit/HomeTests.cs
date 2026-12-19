@@ -11,6 +11,7 @@ using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -27,7 +28,7 @@ public sealed class HomeTests
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-        RegisterServices(ui, orchestrator, time);
+        RegisterServices(ui, orchestrator, time, new SwitchableUser(owner));
         var home = ui.Render<Home>();
         await orchestrator.Received(2).GetAllAsync(owner, Arg.Any<CancellationToken>());
         var item = new WorkItemProgress("sample", "mail", "Review", WorkItemStatus.Completed, 100, "Done.",
@@ -54,7 +55,8 @@ public sealed class HomeTests
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         orchestrator.GetAllAsync(first, Arg.Any<CancellationToken>()).Returns(new[] { Job("first") });
         orchestrator.GetAllAsync(current, Arg.Any<CancellationToken>()).Returns(new[] { Job("current") });
-        RegisterServices(ui, orchestrator, new FakeTimeProvider(), [new OwnerPaneView("today"), new OwnerPaneView("workstreams")]);
+        var user = new SwitchableUser(first);
+        RegisterServices(ui, orchestrator, new FakeTimeProvider(), user, [new OwnerPaneView("today"), new OwnerPaneView("workstreams")]);
 
         var dashboard = ui.Render<CascadingValue<Task<AuthenticationState>>>(parameters => SetAuthentication(parameters, Task.FromResult(Authenticate(first))));
         var shell = dashboard.FindComponent<DashboardShell>();
@@ -67,6 +69,7 @@ public sealed class HomeTests
         Assert.Empty(shell.Instance.WorkItems);
         Assert.Empty(shell.FindComponents<OwnerPane>());
 
+        user.Owner = current;
         dashboard.Render(parameters => SetAuthentication(parameters, Task.FromResult(Authenticate(current))));
         Assert.Equal("current", Assert.Single(shell.Instance.WorkItems).Id);
         Assert.Equal(current, shell.FindComponent<OwnerPane>().Instance.Owner);
@@ -86,14 +89,16 @@ public sealed class HomeTests
         await orchestrator.DidNotReceive().GetAllAsync(obsolete, Arg.Any<CancellationToken>());
         Assert.Equal("current", Assert.Single(shell.Instance.WorkItems).Id);
 
+        user.Owner = first;
         dashboard.Render(parameters => SetAuthentication(parameters, Task.FromResult(Authenticate(first))));
         Assert.Equal(first, shell.FindComponent<OwnerPane>().Instance.Owner);
         Assert.Equal("workstreams", shell.Find("nav [aria-current=true]").TextContent.Trim());
     }
 
     private static void RegisterServices(BunitContext ui, IAgentOrchestratorService orchestrator, FakeTimeProvider time,
-        IPaneView[]? panes = null)
+        SwitchableUser user, IPaneView[]? panes = null)
     {
+        ui.Services.AddSingleton<ICurrentUser>(user);
         ui.Services.AddSingleton(orchestrator);
         ui.Services.AddSingleton<TimeProvider>(time);
         ui.Services.AddOwnerChanges();

@@ -25,24 +25,19 @@ internal static class CopilotSessionExport
 
     private static async Task<IResult> ExportAsync(Guid sessionId, HttpContext context, ICopilotSessionStore store)
     {
-        if (OwnerIdentity.GetOwnerId(context.User) is not Guid ownerId)
-        {
-            return Results.Forbid();
-        }
-
-        if (await store.GetAsync(ownerId, sessionId, context.RequestAborted) is not { } session)
+        if (await store.GetAsync(sessionId, context.RequestAborted) is not { } session)
         {
             return Results.NotFound();
         }
 
         context.Response.Headers.CacheControl = "no-store";
-        return Results.Stream(stream => WriteAsync(stream, ownerId, session, store, context.RequestAborted),
+        return Results.Stream(stream => WriteAsync(stream, session, store, context.RequestAborted),
             ContentType, FileName(session.Id, session.StartedAtUtc));
     }
 
     // Events are read a page at a time, so a long session is never held in memory. An active session exports the events
     // recorded by the time each page is read.
-    internal static async Task WriteAsync(Stream stream, Guid ownerId, CopilotSessionView session, ICopilotSessionStore store,
+    internal static async Task WriteAsync(Stream stream, CopilotSessionView session, ICopilotSessionStore store,
         CancellationToken ct)
     {
         await using var writer = new Utf8JsonWriter(stream);
@@ -52,7 +47,7 @@ internal static class CopilotSessionExport
         var after = 0L;
         while (true)
         {
-            var page = await store.ReadEventsAsync(ownerId, session.Id, after, PageSize, ct);
+            var page = await store.ReadEventsAsync(session.Id, after, PageSize, ct);
             foreach (var e in page)
             {
                 writer.WriteStartObject();

@@ -5,11 +5,13 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NSubstitute;
+using NSubstitute.Extensions;
 using NSubstitute.ExceptionExtensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -110,7 +112,7 @@ public sealed class SyncInboxJobHandlerTests
         Assert.Single(test.Applied);
         Assert.Equal(good, test.Cursor);
         test.AssertFailureRecorded(InboxSyncStatus.Failed, "temporarily unavailable");
-        await test.Accounts.DidNotReceiveWithAnyArgs().BumpCacheGenerationAsync(default, default!, default);
+        await test.Accounts.DidNotReceiveWithAnyArgs().BumpCacheGenerationAsync(default!, default);
     }
 
     [Theory]
@@ -151,7 +153,7 @@ public sealed class SyncInboxJobHandlerTests
 
         Assert.Empty(test.Applied);
         test.AssertFailureRecorded(InboxSyncStatus.Reconnect, "Reconnect");
-        await test.Accounts.Received(1).BumpCacheGenerationAsync(test.Owner, Alias, CancellationToken.None);
+        await test.Accounts.Received(1).BumpCacheGenerationAsync(Alias, CancellationToken.None);
         // One refresh was tried before the grant was treated as rejected.
         Assert.Equal(["synthetic-refresh"], test.TokenEndpoint.RefreshTokens);
     }
@@ -160,7 +162,7 @@ public sealed class SyncInboxJobHandlerTests
     public async Task AMissingConnectionOrProviderRequiresReconnectWithoutReadingMail()
     {
         var removed = new Harness();
-        removed.Accounts.GetGrantAsync(removed.Owner, Alias, Arg.Any<CancellationToken>()).Returns((AccountGrant?)null);
+        removed.Accounts.GetGrantAsync(Alias, Arg.Any<CancellationToken>()).Returns((AccountGrant?)null);
         await Assert.ThrowsAsync<JobReconnectException>(removed.RunAsync);
         // Before the grant is read, a failure is bound only to the lease.
         Assert.Null(Assert.Single(removed.Fences).GrantRevision);
@@ -204,7 +206,7 @@ public sealed class SyncInboxJobHandlerTests
         Assert.Equal(["synthetic-refresh"], test.TokenEndpoint.RefreshTokens);
         Assert.Equal(["synthetic-access", "refreshed-1", "refreshed-1", "refreshed-1"], test.Provider.InboxReads.Select(r => r.AccessToken));
         Assert.Equal(["a", "b", "c"], Assert.Single(test.Applied).Upserts.Select(m => m.Id).Order());
-        await test.Accounts.Received(1).SaveRefreshedTokensAsync(test.Owner, original,
+        await test.Accounts.Received(1).SaveRefreshedTokensAsync(original,
             Arg.Is<DelegatedTokens>(t => t.AccessToken == "refreshed-1" && t.RefreshToken == "synthetic-refresh"), Arg.Any<CancellationToken>());
     }
 
@@ -246,7 +248,7 @@ public sealed class SyncInboxJobHandlerTests
         await Assert.ThrowsAsync<JobReconnectException>(test.RunAsync);
 
         await refresher.ReceivedWithAnyArgs(1).RefreshAsync(default!, default!, default!, default, default);
-        await test.Accounts.DidNotReceiveWithAnyArgs().SaveRefreshedTokensAsync(default, default!, default!, default);
+        await test.Accounts.DidNotReceiveWithAnyArgs().SaveRefreshedTokensAsync(default!, default!, default);
     }
 
     [Fact]
@@ -255,7 +257,7 @@ public sealed class SyncInboxJobHandlerTests
         var test = new Harness();
         test.Provider.InboxPageSize = 1;
         test.Provider.Deliver(test.Mailbox, Message("a", "First"), Message("b", "Second"));
-        test.Accounts.SaveRefreshedTokensAsync(default, default!, default!, default).ReturnsForAnyArgs((AccountGrant?)null);
+        test.Accounts.Configure().SaveRefreshedTokensAsync(default!, default!, default).ReturnsForAnyArgs((AccountGrant?)null);
         test.Provider.RejectedAccessTokens.Add("synthetic-access");
 
         await test.RunAsync();
@@ -285,7 +287,7 @@ public sealed class SyncInboxJobHandlerTests
 
         await Assert.ThrowsAsync<JobReconnectException>(test.RunAsync);
 
-        await test.Accounts.Received(1).BumpCacheGenerationAsync(test.Owner, Alias, CancellationToken.None);
+        await test.Accounts.Received(1).BumpCacheGenerationAsync(Alias, CancellationToken.None);
     }
 
     [Fact]
@@ -411,8 +413,8 @@ public sealed class SyncInboxJobHandlerTests
             Grant = new AccountGrant(Alias, provider, "alice-subject", Guid.NewGuid(),
                 new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddHours(1), GoogleClientId), [],
                 Capabilities: capabilities);
-            Accounts.GetGrantAsync(Owner, Alias, Arg.Any<CancellationToken>()).Returns(_ => Grant);
-            Accounts.SaveRefreshedTokensAsync(Owner, Arg.Any<AccountGrant>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>())
+            Accounts.GetGrantAsync(Alias, Arg.Any<CancellationToken>()).Returns(_ => Grant);
+            Accounts.SaveRefreshedTokensAsync(Arg.Any<AccountGrant>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>())
                 .Returns(call => Grant = call.Arg<AccountGrant>() with { Tokens = call.Arg<DelegatedTokens>() });
             Inbox.GetCursorAsync(Owner, Alias, Arg.Any<CancellationToken>()).Returns(_ => Cursor);
             Inbox.ApplyAsync(Owner, Alias, Arg.Any<InboxSyncBatch>(), Arg.Any<InboxWriteFence>(), Arg.Any<CancellationToken>())
@@ -438,6 +440,7 @@ public sealed class SyncInboxJobHandlerTests
             var services = new ServiceCollection().AddOptions()
                 .AddSingleton<ConnectedAccountScopes>()
                 .AddKeyedSingleton<IAccountProvider>("google", new FakeAccountProvider(Provider))
+                .AddSingleton(TestUsers.User(Owner))
                 .BuildServiceProvider();
             var http = Substitute.For<IHttpClientFactory>();
             http.CreateClient(SyncInboxJobHandler.HttpClientName).Returns(_ => new HttpClient(TokenEndpoint, disposeHandler: false));

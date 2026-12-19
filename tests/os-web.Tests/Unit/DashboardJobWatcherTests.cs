@@ -6,6 +6,7 @@ using NSubstitute;
 using TayOs.Components.Pages;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -32,7 +33,7 @@ public sealed class DashboardJobWatcherTests
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())),
             Task.FromResult(recovered),
             Task.FromException<IReadOnlyList<WorkItemProgress>>(unexpected));
-        await using var watcher = new DashboardJobWatcher(orchestrator, CreateChanges(), NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance);
         watcher.SetOwner(owner);
         await watcher.RefreshAsync();
 
@@ -66,7 +67,7 @@ public sealed class DashboardJobWatcherTests
         var snapshot = Snapshot("initial");
         orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(initial.Task,
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())));
-        await using var watcher = new DashboardJobWatcher(orchestrator, CreateChanges(), NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance);
         watcher.SetOwner(owner);
         var load = watcher.LoadInitialAsync();
         watcher.StartWatching(() =>
@@ -103,7 +104,8 @@ public sealed class DashboardJobWatcherTests
             });
         var updatedSnapshot = Snapshot("updated");
         orchestrator.GetAllAsync(current, Arg.Any<CancellationToken>()).Returns(currentSnapshot, updatedSnapshot);
-        await using var watcher = new DashboardJobWatcher(orchestrator, changes, NullLogger.Instance);
+        var user = new SwitchableUser(previous);
+        await using var watcher = new DashboardJobWatcher(orchestrator, new CurrentUserChanges(changes, user), NullLogger.Instance);
         watcher.SetOwner(previous);
         var oldUpdates = 0;
         watcher.StartWatching(() =>
@@ -114,6 +116,7 @@ public sealed class DashboardJobWatcherTests
         Assert.Same(previousSnapshot, watcher.WorkItems);
         var oldRefresh = watcher.RefreshAsync();
 
+        user.Owner = current;
         watcher.SetOwner(current);
         Assert.True(previousToken.IsCancellationRequested);
         Assert.Empty(watcher.WorkItems);
@@ -154,7 +157,7 @@ public sealed class DashboardJobWatcherTests
             token = call.Arg<CancellationToken>();
             return pending.Task.WaitAsync(token);
         });
-        var watcher = new DashboardJobWatcher(orchestrator, CreateChanges(), NullLogger.Instance);
+        var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(CreateChanges(), owner), NullLogger.Instance);
         watcher.SetOwner(owner);
         watcher.StartWatching(() => throw new InvalidOperationException("A canceled watch must not publish."), UnexpectedError);
 
@@ -183,7 +186,7 @@ public sealed class DashboardJobWatcherTests
             }
             return Task.FromResult(snapshots[Math.Min(read, snapshots.Length) - 1]);
         });
-        await using var watcher = new DashboardJobWatcher(orchestrator, changes, NullLogger.Instance);
+        await using var watcher = new DashboardJobWatcher(orchestrator, ChangesFor(changes, owner), NullLogger.Instance);
         watcher.SetOwner(owner);
         var renders = Channel.CreateUnbounded<IReadOnlyList<WorkItemProgress>>();
         watcher.StartWatching(() => renders.Writer.WriteAsync(watcher.WorkItems).AsTask(), UnexpectedError);
@@ -204,6 +207,8 @@ public sealed class DashboardJobWatcherTests
         Assert.Equal(3, reads);
         Assert.False(renders.Reader.TryRead(out _));
     }
+
+    private static IOwnerChanges ChangesFor(OwnerChanges changes, Guid owner) => new CurrentUserChanges(changes, TestUsers.User(owner));
 
     private static OwnerChanges CreateChanges() => new(new FakeTimeProvider(), NullLogger<OwnerChanges>.Instance);
 

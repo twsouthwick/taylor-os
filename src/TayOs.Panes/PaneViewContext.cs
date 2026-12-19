@@ -45,7 +45,7 @@ public abstract class PaneComponent : ComponentBase, IDisposable
     /// <summary>Reloads once for a change to any of <paramref name="topics"/>, as <see cref="Watch(ChangeTopic, Func{Task})"/>.</summary>
     protected void Watch(IReadOnlyCollection<ChangeTopic> topics, Func<Task> reload)
     {
-        if (_disposed || Context.OwnerId is not Guid owner || topics.Count == 0)
+        if (_disposed || Context.OwnerId is null || topics.Count == 0)
         {
             return;
         }
@@ -56,7 +56,7 @@ public abstract class PaneComponent : ComponentBase, IDisposable
         var again = false;
         foreach (var topic in topics.Distinct())
         {
-            _watches.Add(ChangeToken.OnChange(() => changes.Watch(owner, topic), Changed));
+            _watches.Add(ChangeToken.OnChange(() => changes.Watch(topic), Changed));
         }
 
         // Token callbacks can run on any thread. Changes before a scheduled reload starts are covered by its read.

@@ -12,10 +12,10 @@ internal enum NewsPublisherChange { Saved, Missing, DuplicateOrigin, Limit }
 
 internal interface INewsPublisherEntries
 {
-    Task<List<NewsPublisherEntry>> ListAsync(Guid owner, CancellationToken ct);
-    Task<NewsPublisherChange> AddAsync(Guid owner, NewsPublisherEntry entry, CancellationToken ct);
-    Task<NewsPublisherChange> UpdateAsync(Guid owner, NewsPublisherEntry entry, CancellationToken ct);
-    Task<bool> RemoveAsync(Guid owner, string publisherId, CancellationToken ct);
+    Task<List<NewsPublisherEntry>> ListAsync(CancellationToken ct);
+    Task<NewsPublisherChange> AddAsync(NewsPublisherEntry entry, CancellationToken ct);
+    Task<NewsPublisherChange> UpdateAsync(NewsPublisherEntry entry, CancellationToken ct);
+    Task<bool> RemoveAsync(string publisherId, CancellationToken ct);
 }
 
 /// <summary>
@@ -23,23 +23,23 @@ internal interface INewsPublisherEntries
 /// before saving them. Removing a publisher, or moving it to another origin, deletes the owner's saved session for it
 /// and returns its articles to the feed excerpt.
 /// </summary>
-internal sealed class NewsPublisherStore(OwnerDatabase contexts, TimeProvider time) : INewsPublisherEntries
+internal sealed class NewsPublisherStore(IUserDbContextFactory contexts, TimeProvider time) : INewsPublisherEntries
 {
     internal const int MaxPublishers = 25;
     internal const string RemovedReason = "The publisher was removed from your supported list. Showing the feed excerpt.";
 
-    public Task<List<NewsPublisherEntry>> ListAsync(Guid owner, CancellationToken ct) =>
+    public Task<List<NewsPublisherEntry>> ListAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(owner, ct);
+            await using var db = await contexts.CreateDbContextAsync(ct);
             var rows = await db.NewsPublishers.AsNoTracking().OrderBy(row => row.Name).ThenBy(row => row.PublisherId)
                 .ToListAsync(ct);
             return rows.Select(row => new NewsPublisherEntry(row.PublisherId, row.Name, row.Origin, row.SignInUrl,
                 row.NavigationOrigins)).ToList();
         });
 
-    public Task<NewsPublisherChange> AddAsync(Guid owner, NewsPublisherEntry entry, CancellationToken ct) =>
-        ChangeAsync(owner, async db =>
+    public Task<NewsPublisherChange> AddAsync(NewsPublisherEntry entry, CancellationToken ct) =>
+        ChangeAsync(async db =>
         {
             if (await db.NewsPublishers.AnyAsync(row => row.Origin == entry.Origin, ct))
             {
@@ -51,15 +51,15 @@ internal sealed class NewsPublisherStore(OwnerDatabase contexts, TimeProvider ti
             }
             var record = new NewsPublisherRecord
             {
-                OwnerId = owner, PublisherId = entry.Id, Name = entry.Name, Origin = entry.Origin, SignInUrl = entry.SignInUrl
+                PublisherId = entry.Id, Name = entry.Name, Origin = entry.Origin, SignInUrl = entry.SignInUrl
             };
             Apply(record, entry);
             db.NewsPublishers.Add(record);
             return NewsPublisherChange.Saved;
         }, ct);
 
-    public Task<NewsPublisherChange> UpdateAsync(Guid owner, NewsPublisherEntry entry, CancellationToken ct) =>
-        ChangeAsync(owner, async db =>
+    public Task<NewsPublisherChange> UpdateAsync(NewsPublisherEntry entry, CancellationToken ct) =>
+        ChangeAsync(async db =>
         {
             var record = await db.NewsPublishers.SingleOrDefaultAsync(row => row.PublisherId == entry.Id, ct);
             if (record is null)
@@ -79,8 +79,8 @@ internal sealed class NewsPublisherStore(OwnerDatabase contexts, TimeProvider ti
             return NewsPublisherChange.Saved;
         }, ct);
 
-    public async Task<bool> RemoveAsync(Guid owner, string publisherId, CancellationToken ct) =>
-        await ChangeAsync(owner, async db =>
+    public async Task<bool> RemoveAsync(string publisherId, CancellationToken ct) =>
+        await ChangeAsync(async db =>
         {
             var record = await db.NewsPublishers.SingleOrDefaultAsync(row => row.PublisherId == publisherId, ct);
             if (record is null)
@@ -121,11 +121,11 @@ internal sealed class NewsPublisherStore(OwnerDatabase contexts, TimeProvider ti
             .SetProperty(row => row.ArticlePublisherId, (string?)null), ct);
     }
 
-    private Task<NewsPublisherChange> ChangeAsync(Guid owner, Func<TayOsDbContext, Task<NewsPublisherChange>> change,
+    private Task<NewsPublisherChange> ChangeAsync(Func<TayOsDbContext, Task<NewsPublisherChange>> change,
         CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
-            await using var db = await contexts.CreateDbContextAsync(owner, ct);
+            await using var db = await contexts.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await db.LockUserAsync(ct);
             var result = await change(db);

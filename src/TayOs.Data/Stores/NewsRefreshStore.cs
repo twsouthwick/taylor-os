@@ -17,23 +17,23 @@ internal sealed record NewsRefreshAccess(Guid Revision, bool FeedSignInRequired,
 
 internal interface INewsRefreshStore
 {
-    Task<NewsRefreshState?> ReadAsync(Guid owner, Guid id, CancellationToken ct);
+    Task<NewsRefreshState?> ReadAsync(Guid id, CancellationToken ct);
     Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, FeedValidators? validators,
         string? documentHash, IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
         string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null,
         IReadOnlyCollection<PublisherSessionFence>? expiredSessions = null);
-    Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid owner, Guid subscription,
+    Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,
         IReadOnlyCollection<FeedItem>? items, CancellationToken ct);
 }
 
-internal sealed class NewsRefreshStore(OwnerDatabase contexts, TimeProvider time, IOwnerChangePublisher changes) : INewsRefreshStore
+internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvider time, IOwnerChangePublisher changes) : INewsRefreshStore
 {
     internal const int RetainedArticlesPerOwner = 100;
     private const int ArticlesPerFeedRefresh = 12;
 
-    public async Task<NewsRefreshState?> ReadAsync(Guid owner, Guid id, CancellationToken ct)
+    public async Task<NewsRefreshState?> ReadAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await db.NewsSubscriptions.Where(feed => feed.Id == id && !feed.IsPaused)
             .Select(feed => new NewsRefreshState(feed.FeedUrl, feed.ValidatorUrl, feed.ETag, feed.LastModified, feed.DocumentHash,
                 feed.LastRefreshExecutionId, feed.LastRefreshJobId, feed.LastRefreshChangedEntries, feed.RefreshError,
@@ -51,7 +51,8 @@ internal sealed class NewsRefreshStore(OwnerDatabase contexts, TimeProvider time
         string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null,
         IReadOnlyCollection<PublisherSessionFence>? expiredSessions = null)
     {
-        await using var db = await contexts.CreateDbContextAsync(lease.OwnerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        LeaseOwner.Require(db, lease);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         // Lock the feed before the job lease so a subscription edit cannot race the paused check.
@@ -156,10 +157,10 @@ internal sealed class NewsRefreshStore(OwnerDatabase contexts, TimeProvider time
             .ToDictionary(pair => pair.Key, pair => pair.Value);
     }
 
-    public async Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid owner, Guid subscription,
+    public async Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,
         IReadOnlyCollection<FeedItem>? items, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var entries = db.NewsEntries.Where(entry => entry.SubscriptionId == subscription);
         var now = time.GetUtcNow();
         var pending = await entries.Where(entry => entry.ArticleStatus == null || entry.ArticleRetryAtUtc <= now)

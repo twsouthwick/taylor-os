@@ -20,8 +20,8 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     public static void Register(IServiceCollection services)
     {
         AddConnectedAccountScopes(services);
-        services.AddSingleton<CalendarStore>();
-        services.AddSingleton<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
+        services.AddScoped<CalendarStore>();
+        services.AddScoped<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.AddSingleton<CalendarAgendaCache>();
         AddReadResilience(services.AddHttpClient<GraphCalendarProvider>());
         AddReadResilience(services.AddHttpClient<GoogleCalendarProvider>());
@@ -62,8 +62,8 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         {
             var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
             execution.Log.LogInformation("Checking the calendar connection and permissions.");
-            var grant = await accounts.GetGrantAsync(execution.OwnerId, alias, ct);
-            var account = grant is null ? null : binder.Bind(execution.OwnerId, grant);
+            var grant = await accounts.GetGrantAsync(alias, ct);
+            var account = grant is null ? null : binder.Bind(grant);
             // The account binds calendar reads only when its provider supports them and the grant includes calendar access.
             if (grant is null || account?.Get<ICalendarReadFeature>() is not { } calendar)
             {
@@ -74,7 +74,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             connected = alias;
             // Read the generation before the provider: a later reconnect or disconnect bumps it, so this write can't
             // become readable under the new connection state.
-            var scope = await accounts.GetCacheScopeAsync(execution.OwnerId, alias, ct) ?? throw ConnectionChanged();
+            var scope = await accounts.GetCacheScopeAsync(alias, ct) ?? throw ConnectionChanged();
 
             // Pad the UTC window for the viewer's zone and modest staleness between refreshes.
             var utcDay = new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date, TimeSpan.Zero);
@@ -95,7 +95,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             // The provider rejected the grant (or it was revoked); the agenda cached with it must not be served again.
             if (connected is not null)
             {
-                await accounts.BumpCacheGenerationAsync(execution.OwnerId, connected, CancellationToken.None);
+                await accounts.BumpCacheGenerationAsync(connected, CancellationToken.None);
             }
             throw new JobReconnectException("Reconnect this account in Accounts before refreshing its calendars.", "calendar_reconnect");
         }

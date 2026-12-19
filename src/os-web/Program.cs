@@ -36,7 +36,7 @@ builder.Services.AddSingleton<JobSignals>();
 builder.Services.AddOwnerChanges();
 builder.Services.TryAddSingleton<PostgresJobQueue>();
 builder.Services.TryAddSingleton<IJobQueue>(services => services.GetRequiredService<PostgresJobQueue>());
-builder.Services.TryAddSingleton<INewsRefreshStore, NewsRefreshStore>();
+builder.Services.TryAddScoped<INewsRefreshStore, NewsRefreshStore>();
 builder.Services.TryAddSingleton<IArticleReader, ArticleReader>();
 builder.Services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
 // Binds an owner's connected account and its features for one job or request (#290).

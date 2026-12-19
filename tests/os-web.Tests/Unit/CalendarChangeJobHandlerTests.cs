@@ -53,11 +53,11 @@ public sealed class CalendarChangeJobHandlerTests
                 test.Clock.Advance(TimeSpan.FromMinutes(15));
                 break;
             case "source generation":
-                test.Safety.ReadAsync(test.Preview.OwnerId, test.Source.Alias, default)
+                test.Safety.ReadAsync(test.Source.Alias, default)
                     .Returns(test.Source with { Generation = test.Source.Generation + 1 });
                 break;
             case "destination revision":
-                test.Safety.ReadAsync(test.Preview.OwnerId, test.Destination.Alias, default)
+                test.Safety.ReadAsync(test.Destination.Alias, default)
                     .Returns(test.Destination with { Revision = Guid.NewGuid() });
                 break;
             case "provider data":
@@ -168,13 +168,13 @@ public sealed class CalendarChangeJobHandlerTests
                     new("test-access", "test-refresh", Clock.GetUtcNow().AddHours(1), "test-client"), [],
                     Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar);
                 _grants[connection.Alias] = grant;
-                accounts.GetGrantAsync(Preview.OwnerId, connection.Alias, Arg.Any<CancellationToken>()).Returns(grant);
-                Safety.ReadAsync(Preview.OwnerId, connection.Alias, Arg.Any<CancellationToken>()).Returns(connection);
+                accounts.GetGrantAsync(connection.Alias, Arg.Any<CancellationToken>()).Returns(grant);
+                Safety.ReadAsync(connection.Alias, Arg.Any<CancellationToken>()).Returns(connection);
             }
-            Binder.Bind(default, default!).ReturnsForAnyArgs((IConnectedAccount?)null);
+            Binder.Bind(default!).ReturnsForAnyArgs((IConnectedAccount?)null);
             Bind(Destination, GraphAccountProvider.ProviderKind, [typeof(ICalendarWriteFeature)], Outlook);
             Bind(Source, GraphAccountProvider.ProviderKind, [typeof(ICalendarWriteFeature)], SourceCalendar);
-            accounts.ListAsync(Preview.OwnerId, Arg.Any<CancellationToken>()).Returns(
+            accounts.ListAsync(Arg.Any<CancellationToken>()).Returns(
                 [new("source", "graph", "Source account"), new("destination", "graph", "Destination account")]);
             Plan = new(Preview.OwnerId, Preview.Id, Clock.GetUtcNow().AddMinutes(15), Request, Destination, Source, Outlook.Changes);
             Queue.GetAsync(Preview.OwnerId, Preview.Id, Arg.Any<CancellationToken>()).Returns(Preview);
@@ -200,7 +200,7 @@ public sealed class CalendarChangeJobHandlerTests
             {
                 features.Set(feature);
             }
-            Binder.Bind(Preview.OwnerId, _grants[connection.Alias]).Returns(new TayOs.Services.ConnectedAccount(Preview.OwnerId, connection.Alias,
+            Binder.Bind(_grants[connection.Alias]).Returns(new TayOs.Services.ConnectedAccount(connection.Alias,
                 kind, $"{connection.Alias} account", new ReadOnlyFeatureCollection(features), new CancellationChangeToken(CancellationToken.None)));
         }
 

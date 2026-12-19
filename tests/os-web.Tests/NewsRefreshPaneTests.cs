@@ -48,17 +48,19 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
         try
         {
             await WaitAsync(orchestrator, owner, initial.Id, item => item.Status == WorkItemStatus.Completed);
-            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerDatabase(factory), TimeProvider.System), fetcher,
-            new NewsOpmlListStore(new OwnerDatabase(factory), TimeProvider.System));
-            var savedAt = Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc;
+            NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), fetcher,
+            new NewsOpmlListStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
+            var savedAt = Assert.Single(await subscriptions(owner).ListAsync()).LastSuccessfulRefreshAtUtc;
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
             context.Services.AddSharedPaneInputs().AddNewsPaneInputs();
             context.Services.AddSingleton(new OwnerDatabase(factory));
+            context.Services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             context.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
             context.Services.AddSingleton(orchestrator);
-            context.Services.AddSingleton<INewsSubscriptionStore>(subscriptions);
+            context.Services.AddSingleton<INewsSubscriptionStore>(subscriptions(owner));
             context.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+            context.BindCurrentUser(owner);
 
             var pane = new PaneViewContext(await orchestrator.GetAllAsync(owner), null, default, default);
             var news = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, pane));
@@ -90,7 +92,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
                 .Single(button => button.TextContent == "Cancel")
                 .ClickAsync(new());
             await WaitAsync(orchestrator, owner, active.Id, item => item.Status == WorkItemStatus.Cancelled);
-            var saved = Assert.Single(await subscriptions.ReadDigestAsync(owner, default));
+            var saved = Assert.Single(await subscriptions(owner).ReadDigestAsync(default));
             Assert.Equal("Saved headline", saved.Title);
 
             var failed = await orchestrator.QueueAsync(owner, Request("fails"));
@@ -102,9 +104,9 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             news.Find(".feed-row").Click();
             news.WaitForAssertion(() => Assert.Contains("Last refresh failed: The feed server returned HTTP 404.", news.Markup));
             Assert.DoesNotContain("No new or updated news", news.Markup);
-            Assert.Equal(savedAt, Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc);
-            Assert.True(await subscriptions.RemoveAsync(owner, subscriptionId));
-            Assert.Equal(saved.Key, Assert.Single(await subscriptions.ReadDigestAsync(owner, default)).Key);
+            Assert.Equal(savedAt, Assert.Single(await subscriptions(owner).ListAsync()).LastSuccessfulRefreshAtUtc);
+            Assert.True(await subscriptions(owner).RemoveAsync(subscriptionId));
+            Assert.Equal(saved.Key, Assert.Single(await subscriptions(owner).ReadDigestAsync(default)).Key);
         }
         finally
         {

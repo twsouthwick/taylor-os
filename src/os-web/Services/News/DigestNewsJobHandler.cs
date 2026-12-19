@@ -45,7 +45,7 @@ internal sealed class DigestNewsJobHandler(IAgentFactory agents, INewsGroupedDig
         IReadOnlyList<NewsDigestCandidate> candidates;
         try
         {
-            candidates = await store.ReadInputsAsync(execution.OwnerId, start, end, internalFeeds.UrlsFor(execution.OwnerId),
+            candidates = await store.ReadInputsAsync(start, end, internalFeeds.UrlsFor(execution.OwnerId),
                 MaxArticles + 1, ct);
         }
         catch (PersistenceAccessException ex) when (TransientDatabaseFailure.IsTransient(ex.InnerException!))

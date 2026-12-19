@@ -67,13 +67,13 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
         var contexts = new OwnerDatabase(factory);
-        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts, TimeProvider.System), fetcher,
-            new NewsOpmlListStore(contexts, TimeProvider.System));
-        Assert.True(await subscriptions.AddAsync(owner, direct));
-        Assert.True(await subscriptions.FollowOpmlAsync(owner, listUrl));
-        Assert.False(await subscriptions.FollowOpmlAsync(owner, listUrl));
-        Assert.Empty(await subscriptions.ListOpmlAsync(other));
-        var list = Assert.Single(await subscriptions.ListOpmlAsync(owner));
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System), fetcher,
+            new NewsOpmlListStore(contexts.For(owner), TimeProvider.System), TestUsers.User(owner));
+        Assert.True(await subscriptions(owner).AddAsync(direct));
+        Assert.True(await subscriptions(owner).FollowOpmlAsync(listUrl));
+        Assert.False(await subscriptions(owner).FollowOpmlAsync(listUrl));
+        Assert.Empty(await subscriptions(other).ListOpmlAsync());
+        var list = Assert.Single(await subscriptions(owner).ListOpmlAsync());
         Assert.Equal("Reading list", list.Title);
 
         var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
@@ -82,14 +82,14 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
         try
         {
             await RefreshAsync("first");
-            var feeds = await subscriptions.ListAsync(owner);
+            var feeds = await subscriptions(owner).ListAsync();
             Assert.Null(Assert.Single(feeds, feed => feed.FeedUrl == direct).OpmlListId);
             var first = Assert.Single(feeds, feed => feed.FeedUrl == "https://first.example/feed");
             Assert.Equal((list.Id, "Reading list"), (first.OpmlListId, first.Group));
             Assert.NotNull(first.LastSuccessfulRefreshAtUtc);
-            Assert.False(await subscriptions.RemoveAsync(owner, first.Id));
+            Assert.False(await subscriptions(owner).RemoveAsync(first.Id));
             Assert.Equal(NewsEditResult.Updated,
-                await subscriptions.EditAsync(owner, first.Id, first.Version, "My first feed", "Mine", false));
+                await subscriptions(owner).EditAsync(first.Id, first.Version, "My first feed", "Mine", false));
 
             listEtag = "\"v2\"";
             await RefreshAsync("unchanged-content-new-etag");
@@ -100,12 +100,12 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             sendNotModified = true;
             await RefreshAsync("not-modified-list");
             sendNotModified = false;
-            var edited = Assert.Single(await subscriptions.ListAsync(owner), feed => feed.Id == first.Id);
+            var edited = Assert.Single(await subscriptions(owner).ListAsync(), feed => feed.Id == first.Id);
             Assert.Equal(("My first feed", "Mine"), (edited.Title, edited.Group));
 
             listed = ["https://first.example/feed", direct];
             await RefreshAsync("canonical-redirect");
-            var canonical = Assert.Single(await subscriptions.ListAsync(owner), feed => feed.Id == first.Id);
+            var canonical = Assert.Single(await subscriptions(owner).ListAsync(), feed => feed.Id == first.Id);
             Assert.Equal(("My first feed", "Mine", "https://first.example/feed"),
                 (canonical.Title, canonical.Group, canonical.FeedUrl));
             await using (var db = contexts.CreateDbContext(owner))
@@ -117,26 +117,26 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             listed = ["https://second.example/feed", direct];
             failSecondFeed = true;
             await RefreshAsync("pending-addition");
-            feeds = await subscriptions.ListAsync(owner);
+            feeds = await subscriptions(owner).ListAsync();
             Assert.Contains(feeds, feed => feed.Id == first.Id);
             Assert.Contains(feeds, feed => feed.FeedUrl == direct);
             Assert.DoesNotContain(feeds, feed => feed.FeedUrl == "https://second.example/feed");
-            Assert.NotNull(Assert.Single(await subscriptions.ListOpmlAsync(owner)).SyncError);
+            Assert.NotNull(Assert.Single(await subscriptions(owner).ListOpmlAsync()).SyncError);
 
             failSecondFeed = false;
             await RefreshAsync("changed");
-            feeds = await subscriptions.ListAsync(owner);
+            feeds = await subscriptions(owner).ListAsync();
             Assert.Equal([direct, "https://second.example/feed"], feeds.Select(feed => feed.FeedUrl).Order());
-            Assert.Contains(await subscriptions.ReadDigestAsync(owner, default), entry => entry.SubscriptionId == first.Id);
+            Assert.Contains(await subscriptions(owner).ReadDigestAsync(default), entry => entry.SubscriptionId == first.Id);
 
             listIsValid = false;
             await RefreshAsync("broken");
-            Assert.Equal(2, (await subscriptions.ListAsync(owner)).Count);
-            Assert.NotNull(Assert.Single(await subscriptions.ListOpmlAsync(owner)).SyncError);
+            Assert.Equal(2, (await subscriptions(owner).ListAsync()).Count);
+            Assert.NotNull(Assert.Single(await subscriptions(owner).ListOpmlAsync()).SyncError);
 
-            Assert.True(await subscriptions.UnfollowOpmlAsync(owner, list.Id));
-            Assert.Equal(direct, Assert.Single(await subscriptions.ListAsync(owner)).FeedUrl);
-            Assert.Contains(await subscriptions.ReadDigestAsync(owner, default), entry => entry.SubscriptionId == first.Id);
+            Assert.True(await subscriptions(owner).UnfollowOpmlAsync(list.Id));
+            Assert.Equal(direct, Assert.Single(await subscriptions(owner).ListAsync()).FeedUrl);
+            Assert.Contains(await subscriptions(owner).ReadDigestAsync(default), entry => entry.SubscriptionId == first.Id);
         }
         finally
         {

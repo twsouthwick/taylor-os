@@ -170,9 +170,9 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
         await run.QueueAsync();
         var queuedBeforeReconnect = await run.ClaimAsync();
-        var accounts = test.Services.GetRequiredService<ConnectedAccountStore>();
-        var grant = (await accounts.GetGrantAsync(test.OwnerId, alias, default))!;
-        Assert.Equal("reconnected", await accounts.SaveAsync(test.OwnerId, "graph", new(alias, grant.Revision),
+        var accounts = test.Services.For<ConnectedAccountStore>(test.OwnerId);
+        var grant = (await accounts.GetGrantAsync(alias, default))!;
+        Assert.Equal("reconnected", await accounts.SaveAsync("graph", new(alias, grant.Revision),
             new("mail", "mail"), grant.Tokens, default));
         var superseded = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(queuedBeforeReconnect, validReader, agent));
         Assert.Equal("triage_superseded", superseded.ErrorCode);
@@ -247,7 +247,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     private sealed class Harness(InboxDatabaseTest test, string alias)
     {
         private Guid Owner => test.OwnerId;
-        private ConnectedAccountStore Accounts => test.Services.GetRequiredService<ConnectedAccountStore>();
+        private ConnectedAccountStore Accounts => test.Services.For<ConnectedAccountStore>(Owner);
         public InboxTriageStore Store => test.Services.GetRequiredService<InboxTriageStore>();
         public InboxBriefingStore Briefs => test.Services.GetRequiredService<InboxBriefingStore>();
         public PostgresJobQueue Queue => test.Services.GetRequiredService<PostgresJobQueue>();
@@ -257,7 +257,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
 
         public async Task SyncAsync(bool snapshot, params InboxMessage[] messages)
         {
-            var grant = (await Accounts.GetGrantAsync(Owner, alias, default))!;
+            var grant = (await Accounts.GetGrantAsync(alias, default))!;
             var (consent, needsSnapshot) = await Store.SyncConsentAsync(Owner, alias, grant.Revision, default);
             Assert.Equal(snapshot, needsSnapshot);
             var batch = new InboxSyncBatch(messages, [], snapshot, "synthetic-cursor", false) { TriageConsentId = consent };
