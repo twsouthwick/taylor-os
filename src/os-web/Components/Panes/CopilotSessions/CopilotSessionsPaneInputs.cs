@@ -67,6 +67,8 @@ internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAge
         return new CopilotSessionEventPage(Summary(session, job), [.. events.Take(limit).Select(Entry)], events.Count > limit);
     }
 
+    public string DownloadUrl(Guid sessionId) => CopilotSessionExport.Url(sessionId);
+
     private static CopilotSessionSummary Summary(CopilotSessionView session, WorkItemProgress? job) =>
         new(session.Id, session.JobId.ToString(), job?.Title, job?.Kind, session.Attempt, session.Agent, session.Model,
             session.Status switch

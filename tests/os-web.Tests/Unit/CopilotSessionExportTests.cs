@@ -1,0 +1,206 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Data;
+using TayOs.Services;
+using Xunit;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Unit")]
+public sealed class CopilotSessionExportTests
+{
+    private const string Secret = "SyntheticOpaqueToken321";
+    private static readonly Guid Alice = Guid.NewGuid();
+    private static readonly Guid Bob = Guid.NewGuid();
+    private static readonly DateTimeOffset Started = new(2026, 12, 18, 12, 3, 4, TimeSpan.Zero);
+
+    [Fact]
+    public async Task TheOwnerDownloadsMetadataThenEveryRedactedEventInOrder()
+    {
+        var store = new FakeStore();
+        var session = store.Add(Alice, CopilotSessionStatus.Completed);
+        store.Append(session, CopilotSessionEventType.UserMessage,
+            new JsonObject { ["text"] = $"Summarize alice@example.test. Authorization: Bearer {Secret}" });
+        store.Append(session, CopilotSessionEventType.ToolCall,
+            new JsonObject { ["tool"] = "count", ["arguments"] = new JsonObject { ["api_key"] = Secret, ["n"] = 2 } });
+        // More events than one store page, so the export reads several pages.
+        for (var i = 0; i < CopilotSessionExport.PageSize + 2; i++)
+        {
+            store.Append(session, CopilotSessionEventType.AssistantMessage, new JsonObject { ["text"] = $"Reply {i}" });
+        }
+        store.AppendUnreadable(session, CopilotSessionEventType.AssistantMessage);
+        await using var app = await StartAsync(store);
+        using var client = await SignInAsync(app, Alice);
+
+        using var response = await client.GetAsync(CopilotSessionExport.Url(session));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/x-ndjson", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("attachment", response.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Equal($"copilot-session-{session:D}-20261218T120304Z.jsonl", response.Content.Headers.ContentDisposition?.FileName);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.EndsWith("\n", body);
+        var lines = body.TrimEnd('\n').Split('\n').Select(line => JsonNode.Parse(line)!.AsObject()).ToArray();
+        Assert.Equal(CopilotSessionExport.PageSize + 6, lines.Length);
+
+        var meta = lines[0];
+        Assert.Equal(("session", session.ToString(), "Completed", "synthetic-agent", 1),
+            ((string?)meta["type"], (string?)meta["id"], (string?)meta["status"], (string?)meta["agent"], (int)meta["attempt"]!));
+        Assert.Equal(Started, meta["startedAt"]!.GetValue<DateTimeOffset>());
+
+        var events = lines[1..];
+        Assert.All(events, e => Assert.Equal("event", (string?)e["type"]));
+        Assert.Equal(Enumerable.Range(1, events.Length).Select(i => (long)i), events.Select(e => (long)e["sequence"]!));
+        Assert.Equal(["UserMessage", "ToolCall", "AssistantMessage"], events.Take(3).Select(e => (string?)e["eventType"]));
+        Assert.Contains("[REDACTED]", (string?)events[0]["payload"]!["text"]);
+        Assert.Equal("[REDACTED]", (string?)events[1]["payload"]!["arguments"]!["api_key"]);
+        Assert.Equal($"Reply {CopilotSessionExport.PageSize + 1}", (string?)events[^2]["payload"]!["text"]);
+        Assert.Null(events[^1]["payload"]);
+        Assert.DoesNotContain(Secret, body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnActiveSessionExportsTheEventsRecordedSoFar()
+    {
+        var store = new FakeStore();
+        var session = store.Add(Alice, CopilotSessionStatus.Running);
+        store.Append(session, CopilotSessionEventType.UserMessage, new JsonObject { ["text"] = "Still working" });
+        await using var app = await StartAsync(store);
+        using var client = await SignInAsync(app, Alice);
+
+        var lines = (await client.GetStringAsync(CopilotSessionExport.Url(session))).TrimEnd('\n').Split('\n');
+
+        Assert.Equal(2, lines.Length);
+        var meta = JsonNode.Parse(lines[0])!;
+        Assert.Equal(("Running", JsonValueKind.Null), ((string?)meta["status"], meta["endedAt"]?.GetValueKind() ?? JsonValueKind.Null));
+    }
+
+    [Fact]
+    public async Task AnotherOwnersOrAnUnknownSessionIsNotFound()
+    {
+        var store = new FakeStore();
+        var bobs = store.Add(Bob, CopilotSessionStatus.Completed);
+        store.Append(bobs, CopilotSessionEventType.UserMessage, new JsonObject { ["text"] = "Bob's prompt" });
+        await using var app = await StartAsync(store);
+        using var client = await SignInAsync(app, Alice);
+
+        foreach (var id in new[] { bobs, Guid.NewGuid() })
+        {
+            using var response = await client.GetAsync(CopilotSessionExport.Url(id));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.DoesNotContain("Bob's prompt", await response.Content.ReadAsStringAsync());
+        }
+        Assert.Empty(store.EventReads);
+    }
+
+    [Fact]
+    public async Task AnonymousRequestsAreRejected()
+    {
+        var store = new FakeStore();
+        var session = store.Add(Alice, CopilotSessionStatus.Completed);
+        await using var app = await StartAsync(store);
+        using var client = app.GetTestClient();
+
+        using var response = await client.GetAsync(CopilotSessionExport.Url(session));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(store.SessionReads);
+    }
+
+    private static async Task<WebApplication> StartAsync(FakeStore store)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<ICopilotSessionStore>(store);
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
+            options.Events.OnRedirectToLogin = context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return Task.CompletedTask;
+            });
+        builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
+            policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
+        var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapCopilotSessionExport();
+        app.MapGet("/test/sign-in/{owner:guid}", (Guid owner, HttpContext context) => context.SignInAsync(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, owner.ToString())],
+                CookieAuthenticationDefaults.AuthenticationScheme))));
+        await app.StartAsync();
+        return app;
+    }
+
+    private static async Task<HttpClient> SignInAsync(WebApplication app, Guid owner)
+    {
+        var client = app.GetTestClient();
+        using var signIn = await client.GetAsync($"/test/sign-in/{owner}");
+        signIn.EnsureSuccessStatusCode();
+        client.DefaultRequestHeaders.Add("Cookie",
+            string.Join("; ", signIn.Headers.GetValues("Set-Cookie").Select(cookie => cookie.Split(';')[0])));
+        return client;
+    }
+
+    /// <summary>Stores payloads the way the journal does: validated and redacted before they're saved.</summary>
+    private sealed class FakeStore : ICopilotSessionStore
+    {
+        private readonly Dictionary<Guid, (Guid Owner, CopilotSessionView View, List<CopilotSessionEventView> Events)> _sessions = [];
+
+        public List<Guid> SessionReads { get; } = [];
+        public List<Guid> EventReads { get; } = [];
+
+        public Guid Add(Guid owner, CopilotSessionStatus status)
+        {
+            var id = Guid.NewGuid();
+            _sessions[id] = (owner, new CopilotSessionView(id, Guid.NewGuid(), 1, "synthetic-agent", null, status, Started,
+                status == CopilotSessionStatus.Running ? null : Started.AddMinutes(1)), []);
+            return id;
+        }
+
+        public void Append(Guid session, CopilotSessionEventType type, JsonObject payload)
+        {
+            var events = _sessions[session].Events;
+            events.Add(new(events.Count + 1, type, Started.AddSeconds(events.Count), CopilotSessionPayloads.Sanitize(type, payload)));
+        }
+
+        public void AppendUnreadable(Guid session, CopilotSessionEventType type)
+        {
+            var events = _sessions[session].Events;
+            events.Add(new(events.Count + 1, type, Started.AddSeconds(events.Count), null));
+        }
+
+        public Task<CopilotSessionView?> GetAsync(Guid ownerId, Guid sessionId, CancellationToken ct)
+        {
+            SessionReads.Add(sessionId);
+            return Task.FromResult(_sessions.TryGetValue(sessionId, out var s) && s.Owner == ownerId ? s.View : null);
+        }
+
+        public Task<IReadOnlyList<CopilotSessionEventView>> ReadEventsAsync(Guid ownerId, Guid sessionId, long afterSequence, int limit,
+            CancellationToken ct)
+        {
+            EventReads.Add(sessionId);
+            IReadOnlyList<CopilotSessionEventView> page = _sessions.TryGetValue(sessionId, out var s) && s.Owner == ownerId
+                ? [.. s.Events.Where(e => e.Sequence > afterSequence).Take(Math.Clamp(limit, 0, CopilotSessionStore.MaxPage))]
+                : [];
+            return Task.FromResult(page);
+        }
+
+        public Task<Guid> StartAsync(Guid ownerId, Guid jobId, int attempt, string agent, string? model, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<bool> AppendAsync(Guid ownerId, Guid sessionId, long sequence, CopilotSessionEventType type, JsonObject payload,
+            CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<CopilotSessionView>> ListAsync(Guid ownerId, int limit, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+}

@@ -85,7 +85,8 @@ public sealed class CopilotSessionsTabTests
         Assert.Equal("<script>alert('x')</script> **bold**", events[0].QuerySelector("pre")!.TextContent);
         Assert.Equal("This event can no longer be read.", events[6].QuerySelector(".copilot-session-event__unreadable")!.TextContent);
         var detail = tab.Find(".pane-layout__detail");
-        Assert.Empty(detail.QuerySelectorAll("script, img, a, strong:not(.copilot-session-event__heading strong)"));
+        Assert.Empty(detail.QuerySelector("[role=log]")!.QuerySelectorAll("script, img, a, strong:not(.copilot-session-event__heading strong)"));
+        Assert.Empty(detail.QuerySelectorAll("script, img"));
         Assert.Contains("&lt;script&gt;", detail.InnerHtml);
         Assert.Contains("Job done (attempt 1)", detail.TextContent);
         Assert.Equal("Completed", detail.QuerySelector(".pane-detail__meta .status-chip")!.TextContent);
@@ -115,6 +116,25 @@ public sealed class CopilotSessionsTabTests
         var reads = source.Reads;
         clock.Advance(TimeSpan.FromSeconds(10));
         Assert.Equal(reads, source.Reads);
+    }
+
+    [Theory]
+    [InlineData(CopilotSessionState.Running)]
+    [InlineData(CopilotSessionState.Completed)]
+    public async Task ActiveAndFinishedSessionsOfferAJsonlDownload(CopilotSessionState status)
+    {
+        var source = new FakeSessions();
+        var session = Session("any", status, Now.AddMinutes(-2), status == CopilotSessionState.Running ? null : Now);
+        source.Add(Alice, session, Entry(1, CopilotSessionEntryKind.UserMessage, "Hello"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        var download = tab.Find(".pane-detail__actions[aria-label='Session actions'] a.copilot-session-download");
+        Assert.Equal("Download JSONL", download.TextContent);
+        Assert.Equal($"/fake/sessions/{session.Id}.jsonl", download.GetAttribute("href"));
+        Assert.True(download.HasAttribute("download"));
     }
 
     [Fact]
@@ -313,6 +333,8 @@ public sealed class CopilotSessionsTabTests
         public List<Guid> ReadOwners { get; } = [];
         public int Lists { get; private set; }
         public int Reads { get; private set; }
+
+        public string DownloadUrl(Guid sessionId) => $"/fake/sessions/{sessionId}.jsonl";
 
         public void Add(Guid owner, CopilotSessionSummary session, params CopilotSessionEntry[] entries) =>
             _sessions[session.Id] = (owner, session, [.. entries]);

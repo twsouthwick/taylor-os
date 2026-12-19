@@ -69,6 +69,9 @@ public interface ICopilotSessionsPaneSource
     /// the owner has no such session.
     /// </summary>
     Task<CopilotSessionEventPage?> ReadAsync(Guid ownerId, Guid sessionId, long afterSequence, int limit, CancellationToken ct);
+
+    /// <summary>The owner-authenticated JSONL download of the session's events recorded so far.</summary>
+    string DownloadUrl(Guid sessionId);
 }
 
 /// <summary>A Copilot sessions rail view.</summary>
