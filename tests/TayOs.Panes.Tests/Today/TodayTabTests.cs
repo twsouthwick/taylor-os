@@ -60,6 +60,19 @@ public sealed class TodayTabTests
     }
 
     [Fact]
+    public async Task ATodayItemThatFailsToRenderDoesNotHideTheOthers()
+    {
+        await using var context = CreateContext();
+        context.Services.AddSingleton(new PaneViewManager([new FailingPane(), new TodayPaneView()]));
+
+        var tab = Render(context);
+
+        Assert.Contains("This card couldn't be shown.", tab.Find(".today-dashboard__side").TextContent);
+        Assert.Equal(["today-needs-you-heading", "today-jobs-heading"], tab.FindAll(".today-dashboard__side h3").Select(heading => heading.Id));
+        Assert.Single(tab.FindAll(".today-dashboard__main h3"));
+    }
+
+    [Fact]
     public async Task ExcludingACalendarIsOwnerScopedAndHidesItsEvents()
     {
         var calendars = new FakeCalendars(Account(
@@ -351,5 +364,19 @@ public sealed class TodayTabTests
             builder.AddAttribute(1, "id", "contributed-item");
             builder.CloseElement();
         }
+    }
+
+    private sealed class FailingPane : IPaneView
+    {
+        public string Id => "failing";
+        public string Title => "Failing";
+        public string Icon => "!";
+        public RenderFragment Render(PaneViewContext context) => _ => { };
+        public IEnumerable<TodayItem> TodayItems => [TodayItem.For<FailingItem>("failing")];
+    }
+
+    private sealed class FailingItem : PaneComponent
+    {
+        protected override void OnInitialized() => throw new InvalidOperationException("Card failed.");
     }
 }

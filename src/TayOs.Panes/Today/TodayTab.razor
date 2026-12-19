@@ -38,13 +38,13 @@
                     <div class="today-dashboard__main">
                         @foreach (var item in _items.Where(item => item.Placement == TodayItemPlacement.Main))
                         {
-                            @item.Render(Context)
+                            @RenderItem(item)
                         }
                     </div>
                     <div class="today-dashboard__side">
                         @foreach (var item in _items.Where(item => item.Placement == TodayItemPlacement.Side))
                         {
-                            @item.Render(Context)
+                            @RenderItem(item)
                         }
                     </div>
                 </div>
@@ -109,6 +109,15 @@
 
     private RenderFragment CommandActions => @<button type="button" class="today-sources-toggle" aria-pressed="@(_showSources ? "true" : "false")"
                                                       @onclick="() => _showSources = !_showSources">@(_showSources ? "Back to Today" : "Sources")</button>;
+
+    // Isolates each card so one that fails to render doesn't take down the rest of Today.
+    private RenderFragment RenderItem(TodayItem item) =>
+        @<ErrorBoundary @key="item.Id">
+            <ChildContent>@item.Render(Context)</ChildContent>
+            <ErrorContent>
+                <PaneState Kind="PaneStateKind.Error" State="today-item-error">This card couldn't be shown.</PaneState>
+            </ErrorContent>
+        </ErrorBoundary>;
 
     public ValueTask DisposeAsync() => State?.DisposeAsync() ?? ValueTask.CompletedTask;
 }
