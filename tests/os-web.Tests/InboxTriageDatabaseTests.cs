@@ -109,6 +109,14 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.True(after.Messages.Single(m => m.Id == "a").Actions[0].Done);
         Assert.True(after.Messages.Single(m => m.Id == "a").Stale);
         Assert.False(after.Messages.Single(m => m.Id == "b").Stale);
+        Assert.True(await run.Briefs.UpdateAsync(test.OwnerId, alias, after.Revision, b => b with
+        {
+            Messages = b.Messages.Select(m => m.Id == "b" ? m with { Section = BriefingSection.NeedsYou } : m).ToArray()
+        }, default));
+        await run.SyncAsync(false, InboxDatabaseTest.Message("b", "New content") with { ConversationId = "t" });
+        var changed = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
+        Assert.Equal(BriefingSection.NeedsYou, changed.Messages.Single(m => m.Id == "b").Section);
+        Assert.True(changed.Messages.Single(m => m.Id == "c").Stale);
     }
 
     [PostgresFact]

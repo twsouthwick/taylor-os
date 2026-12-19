@@ -319,6 +319,8 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         var state = await GetOrAddStateAsync(db, ownerId, alias, ct);
         var existing = await db.InboxMessages.Where(m => m.MailboxAlias == alias)
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
+        var triage = await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias
+            && s.GrantRevision == fence.GrantRevision, ct);
 
         var changedThreads = new HashSet<string>(StringComparer.Ordinal);
         int added = 0, updated = 0, removed = 0;
@@ -328,7 +330,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             if (existing.TryGetValue(message.Id, out var record))
             {
                 var before = (record.ContentVersion, InboxTriageStore.ThreadKey(record));
-                if (Merge(record, message, snippet, now))
+                if (Merge(record, message, snippet, now, preserveDisposition: triage?.ReportId is not null && record.Triage is not null))
                 {
                     updated++;
                     var after = (record.ContentVersion, InboxTriageStore.ThreadKey(record));
@@ -370,8 +372,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
             state.CursorResets++;
         }
 
-        if ((batch.TriageConsentId is not null || changedThreads.Count > 0) && await db.InboxTriageStates
-            .SingleOrDefaultAsync(s => s.MailboxAlias == alias && s.GrantRevision == fence.GrantRevision, ct) is { } triage)
+        if (triage is not null)
         {
             if (batch.TriageConsentId is { } consent && triage.ConsentId == consent && (triage.SyncId is not null || batch.IsFullSnapshot))
             {
@@ -719,7 +720,8 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     /// preview bumps the content version and clears the classification, which described the old content. An unreadable
     /// saved preview can't prove the content is unchanged, so it is replaced and reclassified.
     /// </summary>
-    internal static bool Merge(InboxMessageRecord record, InboxMessage message, IDataProtector preview, DateTimeOffset now)
+    internal static bool Merge(InboxMessageRecord record, InboxMessage message, IDataProtector preview, DateTimeOffset now,
+        bool preserveDisposition = false)
     {
         string? previousPreview = null;
         var previewChanged = record.Preview is null
@@ -730,10 +732,13 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         {
             record.ContentVersion++;
             record.TriageNeedsYouGrant = null;
-            if (record.Attention is not (MailCategory.NeedsMe or MailCategory.NotForMe)) record.Attention = null;
+            if (!preserveDisposition || record.Attention is not (MailCategory.NeedsMe or MailCategory.NotForMe))
+            {
+                record.Attention = null;
+                record.ClassifiedAtUtc = null;
+            }
             record.Suggestion = null;
             record.ClassificationRationale = null;
-            record.ClassifiedAtUtc = null;
         }
         else
         {
