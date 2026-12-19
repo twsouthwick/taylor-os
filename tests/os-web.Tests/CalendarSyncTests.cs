@@ -76,7 +76,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<InvalidOperationException>(() => orchestrator.QueueAsync(owner, new("stale-first-sync", "Today",
             "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = Guid.NewGuid() }));
         var due = Assert.Single(await queue.ListFirstCalendarSyncsAsync(default), due => due.OwnerId == owner && due.Alias == graphAlias);
-        var firstRefresh = await orchestrator.QueueAsync(owner, new(PostgresJobQueue.FirstCalendarSyncRequestId(due.Alias, due.Revision),
+        var firstRefresh = await orchestrator.QueueAsync(owner, new(JobAdmission.FirstCalendarSyncRequestId(due.Alias, due.Revision),
             "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = due.Revision });
         Assert.Equal(firstRefresh.Id, (await QueueAsync(owner, graphAlias)).Id);
         await RunNextAsync();

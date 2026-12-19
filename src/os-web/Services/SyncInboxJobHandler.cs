@@ -326,7 +326,7 @@ internal sealed class InboxSyncScheduler(
         {
             try
             {
-                await orchestrator.QueueAsync(ownerId, new TabWorkRequest(PostgresJobQueue.FirstCalendarSyncRequestId(alias, revision),
+                await orchestrator.QueueAsync(ownerId, new TabWorkRequest(JobAdmission.FirstCalendarSyncRequestId(alias, revision),
                     "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: alias)
                 {
                     FirstCalendarSyncRevision = revision
