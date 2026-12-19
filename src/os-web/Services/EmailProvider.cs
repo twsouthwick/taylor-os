@@ -10,7 +10,8 @@ internal sealed record EmailMailbox(Guid OwnerId, string ProviderAccountId);
 internal sealed record EmailMessage(string Id, string Subject, string Folder, string From = "", string Body = "");
 
 /// <summary>One Inbox message as read from a provider. All text is untrusted provider data.</summary>
-internal sealed record InboxReadRequest(EmailMailbox Mailbox, string Provider, string AccessToken, string? Cursor);
+internal sealed record InboxReadRequest(EmailMailbox Mailbox, string Provider, string AccessToken, string? Cursor,
+    bool EntireInbox = false);
 
 /// <summary>
 /// One page of Inbox changes. <see cref="IsFullSnapshot"/> pages list every current message, so
@@ -20,7 +21,7 @@ internal sealed record InboxReadRequest(EmailMailbox Mailbox, string Provider, s
 internal sealed record InboxChanges(
     IReadOnlyList<InboxMessage> Upserts, IReadOnlyList<string> Removed, string NextCursor, bool HasMore, bool IsFullSnapshot);
 
-internal enum EmailProviderFailure { ReconnectRequired, Throttled, Transient, CursorExpired }
+internal enum EmailProviderFailure { ReconnectRequired, Throttled, Transient, CursorExpired, Incomplete }
 
 internal sealed class EmailProviderException(EmailProviderFailure failure) : Exception(failure.ToString())
 {

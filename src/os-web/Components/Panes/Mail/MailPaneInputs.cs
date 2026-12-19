@@ -134,13 +134,19 @@ internal static class MailPaneInputs
     }
 
     private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
-        CleanupPlanStore plans) : IInboxBriefingInputs
+        CleanupPlanStore plans, InboxTriageStore triage) : IInboxBriefingInputs
     {
         public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
             (await briefings.MailboxesAsync(owner, ct)).Select(ToPaneMailbox).ToArray();
 
         public Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct) =>
             briefings.ReadAsync(owner, alias, ct);
+
+        public Task<InboxTriageStatus?> TriageStatusAsync(Guid owner, string alias, CancellationToken ct) =>
+            triage.StatusAsync(owner, alias, ct);
+
+        public Task<bool> SetTriageConsentAsync(Guid owner, string alias, Guid disclosedGrant, bool enabled, CancellationToken ct) =>
+            triage.SetConsentAsync(owner, alias, disclosedGrant, enabled, ct);
 
         public async Task<BriefingOriginal?> ReadOriginalAsync(Guid owner, string alias, BriefingMessage message, CancellationToken ct)
         {

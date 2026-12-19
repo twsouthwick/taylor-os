@@ -44,6 +44,33 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task TodayDisclosesFullTextAndShowsBackgroundResultsWithoutClickingRefresh()
+    {
+        var inputs = new FakeBriefing { Triage = new(Guid.NewGuid(), false, false, false, null, null) };
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(new FakeInbox(Overview()), orchestrator: orchestrator);
+        context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
+        var digest = context.Render<InboxDigestCard>(p => p.Add(c => c.Context, PaneContext()));
+
+        Assert.Contains("entire accessible conversations", digest.Find("details").TextContent);
+        Assert.Contains("does not save full bodies or prompts", digest.Find("details").TextContent);
+        await digest.FindAll("button").Single(b => b.TextContent == "Enable automatic triage").ClickAsync(new());
+        Assert.Contains("waiting for the first full Inbox sync", digest.Markup);
+
+        inputs.Briefing = inputs.Briefing with { Automatic = true };
+        inputs.Triage = inputs.Triage! with { WaitingForSync = false, LastCompleteAtUtc = Now };
+        digest.Render(p => p.Add(c => c.Context, PaneContext(
+            new WorkItemProgress(inputs.Briefing.JobId.ToString(), "mail", "Automatic Inbox triage", WorkItemStatus.Completed,
+                100, "Ready", Now, [], [], JobKind.TriageInbox, "outlook-1"))));
+
+        Assert.Contains("Last complete briefing", digest.Markup);
+        Assert.Contains("Sign budget.", digest.Markup);
+        Assert.Contains("Review budget", digest.Markup);
+        Assert.Contains("No action suggested.", digest.Markup);
+        Assert.Empty(orchestrator.Requests);
+    }
+
+    [Fact]
     public async Task BriefingRailOpensAccountScopedReviewAndOnlyApplyQueuesChanges()
     {
         var inputs = new FakeBriefing();

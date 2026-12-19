@@ -3,6 +3,22 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace TayOs.Data;
 
+internal sealed class InboxTriageStateConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<InboxTriageState>
+{
+    public void Configure(EntityTypeBuilder<InboxTriageState> entity)
+    {
+        entity.ToTable("inbox_triage_states");
+        entity.HasKey(s => new { s.OwnerId, s.MailboxAlias });
+        entity.HasQueryFilter(s => context.CurrentOwnerId == s.OwnerId);
+        entity.Property(s => s.MailboxAlias).HasMaxLength(64);
+        entity.Property(s => s.AfterThread).HasMaxLength(514);
+        entity.Property(s => s.SweepError).HasMaxLength(256);
+        entity.Property(s => s.LastError).HasMaxLength(256);
+        entity.HasOne<MailboxAccount>().WithMany().HasForeignKey(s => new { s.OwnerId, s.MailboxAlias })
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 internal sealed class InboxSyncStateConfiguration(TayOsDbContext context) : IEntityTypeConfiguration<InboxSyncState>
 {
     public void Configure(EntityTypeBuilder<InboxSyncState> entity)

@@ -29,7 +29,8 @@ public enum JobKind
     AgenticCleanupTurn,
     DigestNews,
     DigestInboxBriefing,
-    PrepareBriefingCleanup
+    PrepareBriefingCleanup,
+    TriageInbox
 }
 
 /// <summary>

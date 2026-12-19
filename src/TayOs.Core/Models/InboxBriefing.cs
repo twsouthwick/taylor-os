@@ -10,6 +10,7 @@ public sealed record BriefingMessage(string Id, int ContentVersion, string Sende
     IReadOnlyList<BriefingAction> Actions, bool CanCleanUp, bool Keep = false)
 {
     public bool KeepLocked { get; init; }
+    public bool Stale { get; init; }
 
     public bool CanMove => CanCleanUp && !Keep && !KeepLocked && OriginalSection != BriefingSection.NeedsYou
         && Section is BriefingSection.Fyi or BriefingSection.Junk;
@@ -23,10 +24,14 @@ public sealed record InboxBriefing(Guid JobId, Guid Revision, Guid GrantRevision
     IReadOnlyList<BriefingMessage> Messages, IReadOnlyList<BriefingGroup> Groups, int Omitted)
 {
     public bool UsesSavedDispositions { get; init; }
+    public bool Automatic { get; init; }
 
     // Corrections include current-version messages outside the bounded briefing window.
     public IReadOnlyDictionary<string, BriefingCorrection> Corrections { get; init; } =
         new Dictionary<string, BriefingCorrection>(StringComparer.Ordinal);
 }
+
+public sealed record InboxTriageStatus(Guid GrantRevision, bool Enabled, bool WaitingForSync, bool InProgress,
+    DateTimeOffset? LastCompleteAtUtc, string? Error);
 
 public sealed record BriefingCleanupRequest(Guid BriefingId, Guid Revision, BriefingCleanupScope Scope, bool DeleteFyi);

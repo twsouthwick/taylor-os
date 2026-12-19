@@ -29,6 +29,14 @@ regeneration on the next sync. Without `EMBEDDINGS_DIMENSIONS`, unchanged messag
 regenerated so a provider-side dimension change cannot leave stale vectors. See
 [embedding configuration](../../../DEVELOPER.md#run-locally).
 
+Automatic Inbox triage stores consent and sweep progress per owner, mailbox and grant in
+`inbox_triage_states`. The durable job payload contains the consent generation, not mail
+text. Protected results live on the corresponding `inbox_messages` rows; protected user
+corrections live with the mailbox's triage state. A worker commits a thread's results and
+its sweep cursor together under the owner and job lease locks. No retrieved full bodies
+or model prompts are stored. Results for messages that leave the Inbox are removed with
+those rows; removing the connection also deletes its triage state.
+
 ## News subscriptions
 
 `news_subscriptions` stores feed URLs, display names, site links, optional groups, pause state,

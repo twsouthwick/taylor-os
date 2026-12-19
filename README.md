@@ -24,8 +24,13 @@ see its last successful sync, or change which calendars are included. Today refr
 the background every 15 minutes and keeps the last good agenda while it is cached for up to an hour.
 When jobs are active, the **Running** pill opens Workstreams.
 
-Use **Refresh briefing** in Today's Inbox digest to summarize the selected account's synced Inbox, or
-choose **Review cleanup** to open **Mail → Briefing**. The briefing uses Mail's saved classifications,
+In Today's **Inbox digest**, choose a mailbox and open **Set up automatic triage** to review what
+Copilot sees before enabling it. Taylor OS backfills the current Inbox, then checks conversations
+after Inbox syncs. Today shows each saved category, conversation summary and suggested next steps
+without a refresh. Turning triage off keeps the last saved briefing. If you haven't opted in, **Refresh
+briefing** still builds a manual briefing from synced previews.
+
+Choose **Review cleanup** to open **Mail → Briefing**. Cleanup uses Mail's saved classifications,
 so classify the Inbox first to see cleanup suggestions. Open a line for details and **Show email** for
 its synced preview. Action checkboxes and corrections never change your mailbox. Use **Needs me** to
 put an item in Needs you; classifying unchanged mail won't override that choice. **Apply all** prepares

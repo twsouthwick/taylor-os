@@ -86,7 +86,9 @@ Revoke a leaked provider credential at the provider first, then rotate it here.
    same data. Changing the issuer (for example `AUTH_HOST`) gives everyone a new, empty owner.
 3. Each person connects their own mailboxes in **Accounts** and chooses **Enable cleanup** per
    account if they want cleanup. If Entra requires admin consent, an administrator approves the app
-   once for the tenant. For a Google app in Testing, add each person as a test user.
+   once for the tenant. For a Google app in Testing, add each person as a test user. Connecting a
+   mailbox does not enable inference; each owner can explicitly enable automatic triage for a
+   selected mailbox in Today's **Inbox digest**.
 4. **Remove a person** by disabling them in the sign-in provider and restarting Taylor OS, which
    revokes every session. This keeps their data. To delete mailbox data, they (or you, while they
    can still sign in) remove each connection in **Accounts** first, which deletes its tokens, Inbox
@@ -94,6 +96,23 @@ Revoke a leaked provider credential at the provider first, then rotate it here.
    doesn't revoke the grant at the provider; revoke it in the provider's consent settings. Deleting
    a whole owner and the rest of their data (News, digests, job history) has no supported
    procedure yet.
+
+### Hosted Inbox triage
+
+Automatic triage uses the existing scheduled Inbox sync and durable worker. It needs a configured
+Copilot token, mail access for the selected connection, and Inbox scheduling enabled. It requests
+no additional OAuth scopes. It sends full readable conversation text, sender, subject and time to
+the same configured Copilot service used by the manual briefing, in bounded chunks when needed.
+That can include accessible sent or archived messages from the same conversation. It never
+loads external content, follows links in mail, sends attachments, or uses model tools.
+
+Taylor OS keeps protected summaries, categories, suggested actions, content fingerprints and owner
+corrections; it does not store retrieved full text or prompts. A read, inference or coverage failure
+leaves the last good result visible with its freshness and the problem. **Sync Inbox now** requests
+the next check; if the grant was rejected, reconnect in Accounts and confirm triage again for the
+new grant. Disabling triage stops future processing and keeps the last saved result for the current
+grant. Removing the connection removes it. Automatic triage never writes to the provider; cleanup
+still requires an account-scoped preview and explicit Apply.
 
 ## Data retention
 

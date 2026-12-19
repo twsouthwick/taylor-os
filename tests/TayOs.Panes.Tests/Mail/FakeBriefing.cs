@@ -11,6 +11,7 @@ internal sealed class FakeBriefing : IInboxBriefingInputs
     public List<(Guid, string, string)> Originals { get; } = [];
     public List<(Guid, string)> Reads { get; } = [];
     public List<BriefingEdit> Edits { get; } = [];
+    public InboxTriageStatus? Triage { get; set; }
 
     public InboxBriefing Briefing { get; set; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Now,
         [
@@ -36,6 +37,15 @@ internal sealed class FakeBriefing : IInboxBriefingInputs
     {
         Reads.Add((owner, alias));
         return Task.FromResult<InboxBriefing?>(alias == "outlook-1" ? Briefing : null);
+    }
+
+    public Task<InboxTriageStatus?> TriageStatusAsync(Guid owner, string alias, CancellationToken ct) => Task.FromResult(Triage);
+
+    public Task<bool> SetTriageConsentAsync(Guid owner, string alias, Guid disclosedGrant, bool enabled, CancellationToken ct)
+    {
+        if (Triage?.GrantRevision != disclosedGrant) return Task.FromResult(false);
+        Triage = Triage with { Enabled = enabled, WaitingForSync = enabled };
+        return Task.FromResult(true);
     }
 
     public Task<BriefingOriginal?> ReadOriginalAsync(Guid owner, string alias, BriefingMessage message, CancellationToken ct)

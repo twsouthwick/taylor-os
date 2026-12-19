@@ -27,10 +27,68 @@
         {
             <p class="digest-notice" role="status">@_notice</p>
         }
+        @if (_triage is { Enabled: true } status)
+        {
+            @if (status.WaitingForSync)
+            {
+                <p role="status">Automatic triage is waiting for the first full Inbox sync.</p>
+            }
+            else if (status.InProgress)
+            {
+                <p role="status">Checking conversations in the background.</p>
+            }
+            @if (status.LastCompleteAtUtc is { } fresh)
+            {
+                <p>Last complete briefing: <time datetime="@fresh.ToString("O")">@fresh.ToString("u")</time></p>
+            }
+        }
         @if (_briefing is { } briefing)
         {
-            <p class="digest-counts"><strong>@briefing.Messages.Count(m => m.Section == BriefingSection.Fyi)</strong> FYI
+            <p class="digest-counts">
+                @if (briefing.Automatic)
+                {
+                    <strong>@briefing.Messages.Count(m => m.Section == BriefingSection.NeedsYou)</strong><text> need you · </text>
+                }
+                <strong>@briefing.Messages.Count(m => m.Section == BriefingSection.Fyi)</strong> FYI
                 <span aria-hidden="true">·</span> <strong>@briefing.Messages.Count(m => m.Section == BriefingSection.Junk)</strong> junk</p>
+            @if (briefing.Automatic && briefing.Messages.Count > 0)
+            {
+                <details>
+                    <summary>Read briefing</summary>
+                    @foreach (var message in briefing.Messages.OrderBy(m => m.Section))
+                    {
+                        <details @key="message.Id">
+                            <summary>@SectionLabel(message.Section): @MailFormat.Subject(message.Subject)</summary>
+                            @if (message.Stale)
+                            {
+                                <p>This is the last good summary; the conversation needs to be checked again.</p>
+                            }
+                            <p>@message.Summary</p>
+                            @if (!string.IsNullOrEmpty(message.Why))
+                            {
+                                <p>@message.Why</p>
+                            }
+                            @if (message.Actions.Count == 0)
+                            {
+                                <p>No action suggested.</p>
+                            }
+                            else
+                            {
+                                <ul>
+                                    @foreach (var action in message.Actions)
+                                    {
+                                        <li>@(action.Done ? "Done: " : "")@action.Text</li>
+                                    }
+                                </ul>
+                            }
+                        </details>
+                    }
+                </details>
+            }
+            else if (_triage?.Enabled == true && !briefing.Automatic)
+            {
+                <p>The saved preview briefing is shown until a full conversation briefing is ready.</p>
+            }
         }
         else if (_notice is null)
         {
@@ -40,8 +98,31 @@
         {
             <div class="digest-actions">
                 <button type="button" @onclick="() => Navigation?.Navigate.InvokeAsync(PaneDestination.MailBriefing(alias)) ?? Task.CompletedTask">Review cleanup</button>
-                <button type="button" disabled="@(_busy || Active)" @onclick="RefreshAsync">@(Active ? "Refreshing briefing…" : "Refresh briefing")</button>
+                @if (_triage?.Enabled == true || _briefing?.Automatic != true)
+                {
+                    <button type="button" disabled="@(_busy || Active)" @onclick="RefreshAsync">@(_triage?.Enabled == true
+                        ? "Sync Inbox now" : Active ? "Refreshing briefing…" : "Refresh briefing")</button>
+                }
             </div>
+            @if (_triage is { } preference)
+            {
+                @if (preference.Enabled)
+                {
+                    <button type="button" disabled="@_busy" @onclick="() => SetConsentAsync(false)">Turn off automatic triage</button>
+                }
+                else
+                {
+                    <details>
+                        <summary>Set up automatic triage for @SelectedMailbox?.DisplayName</summary>
+                        <p>Taylor OS sends readable text from entire accessible conversations to the configured Copilot service.
+                            This includes sent or archived messages in the same thread, with sender, subject and time.
+                            It does not send attachments, load images or follow links. Taylor OS does not save full bodies or prompts.
+                            It keeps protected summaries, categories, suggested actions and your corrections for this mailbox.
+                            Turning this off stops future processing and keeps the last saved briefing. No mail is changed.</p>
+                        <button type="button" disabled="@_busy" @onclick="() => SetConsentAsync(true)">Enable automatic triage</button>
+                    </details>
+                }
+            }
         }
     }
 </section>
@@ -50,12 +131,15 @@
     [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
     private IReadOnlyList<PaneInboxMailbox> _mailboxes = [];
     private InboxBriefing? _briefing;
+    private InboxTriageStatus? _triage;
     private string? _alias;
     private string? _notice;
     private bool _loading = true;
     private bool _busy;
 
-    private WorkItemProgress? LatestRefresh => Context.WorkItems.Where(j => j.Kind == JobKind.DigestInboxBriefing && j.ConnectionAlias == _alias)
+    private PaneInboxMailbox? SelectedMailbox => _mailboxes.FirstOrDefault(m => m.Alias == _alias);
+    private WorkItemProgress? LatestRefresh => Context.WorkItems
+        .Where(j => j.Kind == (_triage?.Enabled == true ? JobKind.TriageInbox : JobKind.DigestInboxBriefing) && j.ConnectionAlias == _alias)
         .OrderBy(j => j.IsTerminal).ThenByDescending(j => j.UpdatedAt).FirstOrDefault();
     private bool Active => LatestRefresh is { IsTerminal: false };
 
@@ -83,18 +167,36 @@
     private async Task LoadAsync(Guid owner)
     {
         _briefing = _alias is { } alias ? await Inputs.ReadAsync(owner, alias, default) : null;
-        _notice = LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Cancelled or WorkItemStatus.Reconnect } job
-            ? job.Message : null;
+        _triage = _alias is { } mailbox ? await Inputs.TriageStatusAsync(owner, mailbox, default) : null;
+        _notice = _triage?.Error ?? (LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Reconnect } job
+            && (_triage?.Enabled != true || !_triage.WaitingForSync) ? job.Message : null);
     }
+
+    private Task SetConsentAsync(bool enabled) => RunAsync(async owner =>
+    {
+        if (_alias is not { } alias || _triage is not { } status) return;
+        var saved = await Inputs.SetTriageConsentAsync(owner, alias, status.GrantRevision, enabled, default);
+        await LoadAsync(owner);
+        if (!saved) _notice = "The mailbox changed. Review the settings for the current connection.";
+    });
 
     private Task RefreshAsync() => RunAsync(async owner =>
     {
         if (_alias is not { } alias || Active) return;
-        var job = await Jobs.QueueAsync(owner, new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing",
-            Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias));
+        var job = await Jobs.QueueAsync(owner, _triage?.Enabled == true
+            ? new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox", Kind: JobKind.SyncInbox, ConnectionAlias: alias)
+            : new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing", Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias));
         _notice = job.Message;
         await Context.JobsChanged.InvokeAsync();
     });
+
+    private static string SectionLabel(BriefingSection section) => section switch
+    {
+        BriefingSection.NeedsYou => "Needs you",
+        BriefingSection.Fyi => "FYI",
+        BriefingSection.Junk => "Junk",
+        _ => "Handled"
+    };
 
     private async Task RunAsync(Func<Guid, Task> action)
     {

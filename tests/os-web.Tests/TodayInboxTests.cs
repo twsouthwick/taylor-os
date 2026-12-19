@@ -57,6 +57,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton<IMailContentSource>(test.Inbox);
         ui.Services.AddSingleton(test.Services.GetRequiredService<OwnerScopedDbContextFactory>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
+        ui.Services.AddSingleton(test.Services.GetRequiredService<InboxTriageStore>());
         ui.Services.AddSingleton(new CalendarStore(new OwnerScopedDbContextFactory(test.Factory),
             new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), TimeProvider.System));
         ui.Services.AddHybridCache();

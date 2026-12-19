@@ -42,6 +42,11 @@ builder.Services.AddScoped<SyncInboxJobHandler>();
 SyncInboxJobHandler.AddConnectedAccountScopes(builder.Services);
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
+builder.Services.AddSingleton<InboxTriageStore>();
+builder.Services.AddSingleton<IInboxConversationReader, InboxConversationReader>();
+builder.Services.AddScoped<InboxTriageInference>();
+builder.Services.AddScoped<InboxTriageJob>();
+builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, InboxTriageJob>(JobKind.TriageInbox, replaySafe: true));
 // AnalyzeDashboard uses only samples.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true));
 // Cleanup (#61): a preview reads only the synced Inbox copy, so it can be retried. Apply moves only the messages the

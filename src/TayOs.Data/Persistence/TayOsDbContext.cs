@@ -49,6 +49,8 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<InboxSyncState> InboxSyncStates => Set<InboxSyncState>();
 
+    internal DbSet<InboxTriageState> InboxTriageStates => Set<InboxTriageState>();
+
     internal DbSet<MessageEmbedding> MessageEmbeddings => Set<MessageEmbedding>();
 
     internal DbSet<CleanupPlan> CleanupPlans => Set<CleanupPlan>();
@@ -114,6 +116,7 @@ public sealed class TayOsDbContext : DbContext
         modelBuilder.ApplyConfiguration(new CopilotSessionEventConfiguration(this));
 
         modelBuilder.ApplyConfiguration(new InboxSyncStateConfiguration(this));
+        modelBuilder.ApplyConfiguration(new InboxTriageStateConfiguration(this));
         modelBuilder.ApplyConfiguration(new InboxMessageConfiguration(this));
         modelBuilder.ApplyConfiguration(new MessageEmbeddingConfiguration(this));
         modelBuilder.ApplyConfiguration(new InboxSenderPreferenceConfiguration(this));

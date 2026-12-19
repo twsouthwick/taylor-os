@@ -28,6 +28,9 @@ internal sealed class InboxMessageRecord
 
     /// <summary>Changes whenever the classified content changes, so stale classifications are not saved.</summary>
     public int ContentVersion { get; set; }
+    public string? Triage { get; set; }
+    public bool TriageStale { get; set; }
+    public Guid? TriageNeedsYouGrant { get; set; }
     public MailCategory? Attention { get; set; }
     public MailSuggestion? Suggestion { get; set; }
     public string? ClassificationRationale { get; set; }

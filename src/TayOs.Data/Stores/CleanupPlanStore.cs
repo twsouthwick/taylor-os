@@ -254,8 +254,10 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
     internal static IQueryable<InboxMessageRecord> Eligible(TayOsDbContext db, string alias, SemanticCleanupOptions? semantic)
     {
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
+        var automatic = InboxStore.AutomaticAttention(db);
         var candidates = db.InboxMessages.Where(m => m.MailboxAlias == alias && m.ClassifiedAtUtc != null && m.HandledAtUtc == null
             && m.Attention == MailCategory.None
+            && !automatic.Any(a => a.MailboxAlias == m.MailboxAlias && a.ProviderMessageId == m.ProviderMessageId)
             && !keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey));
         return semantic is null ? candidates : candidates.Where(NotNearKept(db, semantic));
     }
