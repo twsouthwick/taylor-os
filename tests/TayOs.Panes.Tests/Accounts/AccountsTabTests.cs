@@ -179,6 +179,29 @@ public sealed class AccountsTabTests
         Assert.Equal([OwnerId, OwnerId], source.RequestedOwners);
     }
 
+    [Fact]
+    public async Task AnOlderReadFinishingLastDoesNotReplaceANewerOne()
+    {
+        var initial = new TaskCompletionSource<PaneAccount[]>();
+        var source = new QueuedAccounts(initial.Task, Task.FromResult<PaneAccount[]>([new("Work", "Outlook", null, "/remove")]));
+        var changes = new FakeOwnerChanges();
+        await using var component = new BunitContext();
+        component.Services.AddSingleton<IAccountsPaneSource>(source);
+        component.Services.AddSingleton<IPaneFailures, FakeFailures>();
+        component.Services.AddSingleton<AntiforgeryStateProvider, FakeAntiforgeryState>();
+        component.Services.AddSingleton<IOwnerChanges>(changes);
+        component.Services.AddLogging();
+        component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
+        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("work")));
+        tab.WaitForAssertion(() => Assert.Contains("Work", tab.Find(".account-card").TextContent));
+        await tab.InvokeAsync(() => initial.SetResult([]));
+
+        Assert.Single(tab.FindAll(".account-card"));
+    }
+
     internal static BunitContext CreateContext(FakeAccounts source)
     {
         var component = new BunitContext();
@@ -213,6 +236,13 @@ public sealed class AccountsTabTests
             RequestedOwners.Add(ownerId);
             return failure is not null ? Task.FromException<PaneAccount[]>(failure) : Task.FromResult(accounts);
         }
+    }
+
+    private sealed class QueuedAccounts(params Task<PaneAccount[]>[] reads) : IAccountsPaneSource
+    {
+        private readonly Queue<Task<PaneAccount[]>> _reads = new(reads);
+        public IReadOnlyList<AccountProvider> EnabledProviders => [];
+        public Task<PaneAccount[]> ListAsync(Guid ownerId, CancellationToken ct) => _reads.Dequeue();
     }
 
     internal sealed class FakeFailures : IPaneFailures

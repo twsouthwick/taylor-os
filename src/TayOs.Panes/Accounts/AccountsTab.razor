@@ -40,6 +40,7 @@
 
     private PaneAccount[] _accounts = [];
     private bool _unavailable;
+    private int _loadVersion;
 
     protected override async Task OnInitializedAsync()
     {
@@ -50,16 +51,25 @@
 
     private async Task LoadAsync()
     {
+        // The initial load and watched reloads can overlap; only the newest read updates the pane.
+        var version = ++_loadVersion;
         var ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
         try
         {
-            _accounts = await Connections.ListAsync(ownerId, CancellationToken.None);
-            _unavailable = false;
+            var accounts = await Connections.ListAsync(ownerId, CancellationToken.None);
+            if (version == _loadVersion)
+            {
+                _accounts = accounts;
+                _unavailable = false;
+            }
         }
         catch (Exception exception) when (Failures.IsTransient(exception))
         {
             Logger.LogWarning("Could not load connected accounts.");
-            _unavailable = true;
+            if (version == _loadVersion)
+            {
+                _unavailable = true;
+            }
         }
     }
 }

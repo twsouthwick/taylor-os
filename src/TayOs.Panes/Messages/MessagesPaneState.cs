@@ -16,6 +16,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
     private readonly HashSet<string> _savingActions = new(StringComparer.Ordinal);
     private string? _jobsFingerprint;
     private string? _digestFingerprint;
+    private bool _retryDigest;
     private int _loadVersion;
     private int _digestVersion;
     private int _digestCardsVersion;
@@ -105,6 +106,12 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
             await LoadDigestAsync();
         }
     }
+
+    /// <summary>Reloads the saved conversations after the Inbox changes.</summary>
+    public Task ReloadAsync() => LoadAsync();
+
+    /// <summary>Retries a digest load that failed, which otherwise waits for the next completed digest job.</summary>
+    public Task RetryFailedDigestAsync() => _retryDigest ? LoadDigestAsync() : Task.CompletedTask;
 
     public async Task RetryAsync()
     {
@@ -270,6 +277,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
                 Digest = digest;
                 DigestFailed = false;
                 DigestLoaded = true;
+                _retryDigest = false;
                 await LoadDigestCardsAsync();
             }
         }
@@ -283,6 +291,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
             {
                 // Forget the completed jobs this load was for, so the next update tries again.
                 _digestFingerprint = null;
+                _retryDigest = true;
                 // The last digest shown stays visible; only a first load reports the failure.
                 DigestFailed = Digest is null;
             }

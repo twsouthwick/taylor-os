@@ -22,19 +22,22 @@ internal sealed class ConnectedAccountResolver(
 {
     public async Task<IConnectedAccount?> GetAsync(Guid ownerId, string alias, CancellationToken ct)
     {
+        // Watch before reading, so a reconnect or setting change that commits during the read still fires the token.
+        var changed = changes.Watch(ownerId, ChangeTopic.Account(alias));
         var grant = await accounts.GetGrantAsync(ownerId, alias, ct);
-        return grant is null || grant.ConnectionId != alias ? null : Bind(ownerId, grant);
+        return grant is null || grant.ConnectionId != alias ? null : Bind(ownerId, grant, changed);
     }
 
-    public IConnectedAccount? Bind(Guid ownerId, AccountGrant grant)
+    public IConnectedAccount? Bind(Guid ownerId, AccountGrant grant) =>
+        Bind(ownerId, grant, changes.Watch(ownerId, ChangeTopic.Account(grant.ConnectionId)));
+
+    private IConnectedAccount? Bind(Guid ownerId, AccountGrant grant, IChangeToken changed)
     {
         if (services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
         {
             return null;
         }
 
-        // Watch before binding, so a reconnect or setting change while binding still fires the token.
-        var changed = changes.Watch(ownerId, ChangeTopic.Account(grant.ConnectionId));
         var client = http.CreateClient(SyncInboxJobHandler.HttpClientName);
         var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
         var features = new FeatureCollection();
@@ -57,7 +60,8 @@ internal sealed class ConnectedAccountResolver(
 
 /// <summary>
 /// Binds an account from a grant the caller already read, for jobs that also fence their writes on that grant's revision.
-/// The caller must have read <paramref name="grant"/> for <paramref name="ownerId"/>.
+/// The caller must have read <paramref name="grant"/> for <paramref name="ownerId"/>. The account's change token starts
+/// at binding, so a change between that read and binding is caught by the revision fence rather than the token.
 /// </summary>
 internal interface IConnectedAccountBinder
 {

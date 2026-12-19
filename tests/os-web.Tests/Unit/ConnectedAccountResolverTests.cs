@@ -79,6 +79,18 @@ public sealed class ConnectedAccountResolverTests
     }
 
     [Fact]
+    public async Task AChangeWhileTheGrantIsReadFiresTheBoundAccountsToken()
+    {
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail, cleanupEnabled: false);
+        _accounts.When(accounts => accounts.GetGrantAsync(Owner, "alias-1", Arg.Any<CancellationToken>()))
+            .Do(_ => _changes.Publish(Owner, ChangeTopic.Account("alias-1")));
+
+        var account = (await CreateResolver().GetAsync(Owner, "alias-1", default))!;
+
+        Assert.True(account.ChangeToken.HasChanged);
+    }
+
+    [Fact]
     public async Task FeaturesWhoseComponentsArentRegisteredAreNotBound()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: true);
