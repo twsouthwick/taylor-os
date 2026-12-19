@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -442,11 +441,11 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
                     managedProtection: first.GetRequiredService<IDataProtectionProvider>());
             }
 
-            await using var db = contexts.CreateDbContext(alice);
-            var key = XElement.Parse((await db.DataProtectionKeys.SingleAsync()).Xml);
+            var key = Assert.Single(new PostgresXmlRepository(dbFactory).GetAllElements());
             Assert.Contains(key.Descendants(), element => element.Name.LocalName == "encryptedSecret");
             Assert.DoesNotContain(key.Descendants(), element => element.Name.LocalName == "masterKey");
 
+            await using var db = contexts.CreateDbContext(alice);
             var storedMessage = await db.InboxMessages.SingleAsync(m => m.ProviderMessageId == messageId);
             Assert.DoesNotContain(preview, storedMessage.Preview);
             Assert.DoesNotContain(rationale, storedMessage.ClassificationRationale);
