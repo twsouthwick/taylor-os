@@ -135,7 +135,7 @@ internal sealed class PostgresJobQueue(
     }
 
     public async Task<JobSnapshot> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct) =>
-        (await (request.Kind == JobKind.RefreshNews
+        (await (request.Kind is JobKind.RefreshNews or JobKind.DigestNews
             ? PersistenceAccessException.TranslateAsync(() => EnqueueCoreAsync(ownerId, request, replaySafe, ct))
             : EnqueueCoreAsync(ownerId, request, replaySafe, ct))).ToSnapshot();
 

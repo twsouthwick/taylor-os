@@ -104,6 +104,9 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         {
             Add(db, test.OwnerId, "start", end.AddDays(-1));
             Add(db, test.OwnerId, "end", end);
+            Add(db, test.OwnerId, "duplicate", end.AddSeconds(-1), articleUrl: "https://news.example/end");
+            Add(db, test.OwnerId, "bad-url", end.AddSeconds(-2), articleUrl: "https://user:password@news.example/end");
+            Add(db, test.OwnerId, "blank", end.AddSeconds(-3), excerpt: " \t ");
             Add(db, test.OwnerId, "too-old", end.AddDays(-1).AddSeconds(-1));
             Add(db, test.OwnerId, "future", end.AddSeconds(1));
             Add(db, test.OwnerId, "private", end, isPrivate: true);
@@ -116,18 +119,19 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
             await db.SaveChangesAsync();
         }
 
-        var articles = await test.NewsDigests.ReadInputsAsync(test.OwnerId, end.AddDays(-1), end, [internalUrl], 5, default);
+        var articles = await test.NewsDigests.ReadInputsAsync(test.OwnerId, end.AddDays(-1), end, [internalUrl], 2, default);
 
-        Assert.Equal(["https://news.example/end", "https://news.example/start"], articles.Select(article => article.Url));
+        Assert.Equal(["https://news.example/end", "https://news.example/start"], articles.Select(article => article.Url.AbsoluteUri));
 
-        void Add(TayOsDbContext db, Guid owner, string key, DateTimeOffset published, bool isPrivate = false, string? feedUrl = null)
+        void Add(TayOsDbContext db, Guid owner, string key, DateTimeOffset published, bool isPrivate = false,
+            string? feedUrl = null, string? articleUrl = null, string excerpt = "Synthetic text.")
         {
             var feed = new NewsSubscription { OwnerId = owner, FeedUrl = feedUrl ?? $"https://news.example/feed/{key}", Title = key };
             db.NewsSubscriptions.Add(feed);
             db.NewsEntries.Add(new NewsEntry
             {
                 OwnerId = owner, SubscriptionId = feed.Id, Key = key, ContentHash = "hash", Title = key, FeedTitle = key,
-                Url = $"https://news.example/{key}", Excerpt = "Synthetic text.", FromPrivateFeed = isPrivate,
+                Url = articleUrl ?? $"https://news.example/{key}", Excerpt = excerpt, FromPrivateFeed = isPrivate,
                 FirstSeenAtUtc = end, PublishedAtUtc = published
             });
         }

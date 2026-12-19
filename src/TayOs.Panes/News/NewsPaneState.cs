@@ -147,7 +147,7 @@ public sealed class NewsPaneState(
         var job = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
             NewsRefreshRequest.Source, "Refresh News digest", Kind: JobKind.DigestNews), ct);
         Status = job.IsTerminal ? job.Message : "Digest requested. See Workstreams for details.";
-    });
+    }, savedDataError: "Unable to queue the News digest. Try again.");
 
     public Task AddAsync(string url) => RunAsync(async (owner, ct) =>
     {
@@ -374,7 +374,8 @@ public sealed class NewsPaneState(
         _refreshFingerprint = fingerprint;
     }
 
-    private async Task RunAsync(Func<Guid, CancellationToken, Task> action, bool preserveNotice = false)
+    private async Task RunAsync(Func<Guid, CancellationToken, Task> action, bool preserveNotice = false,
+        string? savedDataError = null)
     {
         if (Busy || Owner is not Guid owner)
         {
@@ -407,10 +408,10 @@ public sealed class NewsPaneState(
         }
         catch (Exception ex) when (failures.IsSavedDataUnavailable(ex))
         {
-            logger.LogWarning(ex, "Unable to access news subscriptions");
-            Error = Status is null
+            logger.LogWarning(ex, "Unable to access saved News data");
+            Error = savedDataError ?? (Status is null
                 ? "Unable to access subscriptions. Try again."
-                : "Unable to reload subscriptions. Reopen News to see the latest list.";
+                : "Unable to reload subscriptions. Reopen News to see the latest list.");
         }
         finally
         {

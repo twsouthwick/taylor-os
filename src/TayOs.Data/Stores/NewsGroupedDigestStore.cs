@@ -4,7 +4,21 @@ using TayOs.Models;
 
 namespace TayOs.Services.News;
 
-internal sealed record NewsDigestCandidate(string Url, string? Excerpt, SourceArticle Article, DateTimeOffset CoverageUtc);
+internal sealed record NewsDigestCandidate(Uri Url, string Text, bool ExcerptOnly, DateTimeOffset CoverageUtc)
+{
+    internal static NewsDigestCandidate? Create(string url, string? excerpt, SourceArticle article, DateTimeOffset coverage)
+    {
+        var text = article.SummaryInput(excerpt);
+        if (text is null || !text.Any(character => !char.IsWhiteSpace(character) && !char.IsControl(character))
+            || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("https" or "http") || uri.Host.Length == 0 || uri.UserInfo.Length != 0)
+        {
+            return null;
+        }
+
+        return new(uri, text, article.CredentialOrigin is not null || article.Article is null, coverage);
+    }
+}
 
 internal interface INewsGroupedDigestStore
 {
@@ -20,7 +34,7 @@ internal sealed class NewsGroupedDigestStore(OwnerScopedDbContextFactory context
         PersistenceAccessException.TranslateAsync<IReadOnlyList<NewsDigestCandidate>>(async () =>
         {
             await using var db = await contexts.CreateDbContextAsync(owner, ct);
-            var rows = await (
+            var rows =
                 from entry in db.NewsEntries.AsNoTracking()
                 join feed in db.NewsSubscriptions on entry.SubscriptionId equals feed.Id
                 let coverage = entry.PublishedAtUtc ?? entry.ArticlePublishedAtUtc ?? entry.FirstSeenAtUtc
@@ -28,10 +42,22 @@ internal sealed class NewsGroupedDigestStore(OwnerScopedDbContextFactory context
                     && !entry.FromPrivateFeed && entry.Url != null && coverage >= start && coverage <= end
                     && (entry.Excerpt != null || (entry.ArticleCredentialOrigin == null && entry.ArticleText != null))
                 orderby coverage descending, entry.SubscriptionId, entry.Key
-                select new { Entry = entry, Coverage = coverage })
-                .Take(limit).ToListAsync(ct);
-            return rows.Select(row => new NewsDigestCandidate(row.Entry.Url!, row.Entry.Excerpt, row.Entry.ReadArticle(),
-                row.Coverage)).ToArray();
+                select new { Entry = entry, Coverage = coverage };
+            var candidates = new List<NewsDigestCandidate>();
+            var urls = new HashSet<string>(StringComparer.Ordinal);
+            await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(ct))
+            {
+                var candidate = NewsDigestCandidate.Create(row.Entry.Url!, row.Entry.Excerpt, row.Entry.ReadArticle(), row.Coverage);
+                if (candidate is not null && urls.Add(candidate.Url.AbsoluteUri))
+                {
+                    candidates.Add(candidate);
+                    if (candidates.Count == limit)
+                    {
+                        break;
+                    }
+                }
+            }
+            return candidates;
         });
 
     public Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct) =>

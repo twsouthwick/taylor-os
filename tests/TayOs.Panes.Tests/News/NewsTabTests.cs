@@ -148,6 +148,21 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task GroupedDigestQueueFailureShowsRetryableError()
+    {
+        var orchestrator = new FakeOrchestrator { QueueError = new UnavailableException() };
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), orchestrator);
+        context.Services.AddSingleton<INewsGroupedDigestReader>(new FakeGroupedDigest());
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+
+        await tab.InvokeAsync(() => Button(tab, "Refresh digest").Click());
+
+        Assert.Equal("Unable to queue the News digest. Try again.", tab.Find("[role=alert]").TextContent);
+        Assert.False(Button(tab, "Refresh digest").HasAttribute("disabled"));
+    }
+
+    [Fact]
     public async Task FollowingAnOpmlListQueuesARefreshAndListFeedsPointBackToTheList()
     {
         var store = new FakeSubscriptions([], []);
@@ -672,10 +687,15 @@ public sealed class NewsTabTests
     private sealed class FakeOrchestrator : IAgentOrchestratorService
     {
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
+        public Exception? QueueError { get; init; }
 
         public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
         {
             Requests.Add((ownerId, request));
+            if (QueueError is not null)
+            {
+                return Task.FromException<WorkItemProgress>(QueueError);
+            }
             return Task.FromResult(new WorkItemProgress(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind));
         }
