@@ -13,21 +13,24 @@ To build or change Taylor OS, see [DEVELOPER.md](DEVELOPER.md).
 > mailbox only after its owner enables it for that account and confirms a preview. See
 > [OPERATIONS.md](deploy/OPERATIONS.md) for what to enable and how to run a shared server.
 
-Open **Today** for the next seven days in your device's time zone, mail that needs your attention,
-and active jobs. Refresh Outlook and Google calendars or Outlook and Gmail Inboxes through Jobs. Each account
-shows its last successful refresh. While Today is open it refreshes calendars in the background every
-15 minutes; the agenda is held only in the cache for an hour, so a failed refresh keeps the last good
-agenda, and after that Today shows "Refreshing…" until a refresh succeeds. Calendar checkboxes
-apply per Outlook account and update the agenda immediately. Conflicts and weekday 9 AM–5 PM free
-time use timed events from included calendars. **Mark handled** removes a message from Needs you
-in Taylor OS only. Today doesn't book or change events.
+Open **Today** for your current or next meeting, next free block, and the Inbox messages that need
+you. **Handled**, **Not for me**, and **Undo** change only Taylor OS state. Open a message directly
+in Mail, or view the full Needs you folder there. Today's timeline and seven-day strip use your
+device's time zone, show overlaps, and show free time from included calendars during weekday
+working hours (9 AM–5 PM). Today doesn't book or change events.
 
-In **Inbox briefing** on Today, pick an account and choose **Refresh briefing** to summarize its
-synced Inbox. The briefing uses Mail's saved classifications, so classify the Inbox in Mail first
-to see cleanup suggestions. Open a line for details and **Show email** for its synced preview.
-Action checkboxes and corrections change only the briefing in Taylor OS. **Apply all** prepares one
-review of the selected account's archive and delete changes, with Needs you protected. Nothing
-moves until you confirm that review. Unsubscribe isn't available from the briefing or Mail cleanup yet.
+The freshness chip opens Sources without hiding Today. Refresh each connected calendar or Inbox,
+see its last successful sync, or change which calendars are included. Today refreshes calendars in
+the background every 15 minutes and keeps the last good agenda while it is cached for up to an hour.
+When jobs are active, the **Running** pill opens Workstreams.
+
+Use **Refresh briefing** in Today's Inbox digest to summarize the selected account's synced Inbox, or
+choose **Review cleanup** to open **Mail → Briefing**. The briefing uses Mail's saved classifications,
+so classify the Inbox first to see cleanup suggestions. Open a line for details and **Show email** for
+its synced preview. Action checkboxes and corrections never change your mailbox. Use **Needs me** to
+put an item in Needs you; classifying unchanged mail won't override that choice. **Apply all** prepares
+one review of the selected account's archive and delete changes, with Needs you protected. Nothing moves
+until you confirm that review. Unsubscribe isn't available from the briefing or Mail cleanup yet.
 
 Open **Calendar** after refreshing Outlook in Today to preview an import or clear. The date
 range is UTC, includes From, excludes Until, and defaults to 366 days when Until is blank.
@@ -152,7 +155,7 @@ articles are unavailable. Authenticated article text is excluded from remote AI 
 default. The grouped digest never sends text retrieved with credentials; it uses public feed
 excerpts instead. Content from private and configured internal feeds stays local.
 
-For a configured, supported publisher, **Publisher sign-in** opens an isolated browser window where
+For a supported publisher, configured or added in the pane, **Publisher sign-in** opens an isolated browser window where
 you sign in yourself; Taylor OS then reads that publisher's subscriber articles with your encrypted
 session until it expires or you sign out. No publisher is configured or validated by default, and it
 is available only when running locally with Aspire. See [News publisher sign-in](src/TayOs.NewsBrowser/README.md).
@@ -253,7 +256,10 @@ certificate.
 - **Taylor OS exits at startup about `DataProtection:CertificatePath`.** The certificate isn't
   mounted or the password in `.env` doesn't match. Re-run `./init-secrets.sh`.
 
-## Copilot CLI extension
+## Retired Copilot extension
 
-This repository also contains a Copilot CLI extension with mail, calendar and cleanup tools. It runs
-separately from the dashboard. See [.github/extensions/taylor-os/README.md](.github/extensions/taylor-os/README.md).
+Use the Blazor dashboard for Taylor OS mail and calendar. The legacy Copilot canvas, chat mailbox
+commands, and workflows were removed without a replacement chat API. This removal does not migrate
+or erase any existing local SQLite files, account records, or other mailbox data, and does not change
+the dashboard database. The separate [Copilot Delivery board](.github/extensions/delivery-board)
+remains available for repository development.

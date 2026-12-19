@@ -7,7 +7,7 @@ namespace TayOs.Components.Panes.Today;
 
 /// <summary>
 /// Loads the owner's saved calendars and Inbox for Today, queues due background calendar refreshes and runs the
-/// pane's actions. Marking mail handled changes only Taylor OS state; the mailbox isn't changed.
+/// pane's actions. Inbox dispositions change only Taylor OS state.
 /// </summary>
 public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbox inbox, IAgentOrchestratorService orchestrator,
     IPaneFailures failures, TimeProvider clock, ILogger logger, Task<AuthenticationState> authentication) : IAsyncDisposable
@@ -16,17 +16,23 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     private readonly HashSet<string> _autoRefreshed = [];
     private int _calendarLoadVersion;
     private int _inboxLoadVersion;
+    private (string Alias, string Id)? _pendingDismissal;
+    private (PaneInboxDismissal Action, Func<CancellationToken, Task<bool>> Apply)? _undo;
 
     public CalendarAccount[]? Accounts { get; private set; }
 
     public PaneInboxToday? Inbox { get; private set; }
 
+    public PaneInboxToday? DisplayedInbox => Inbox is { } inbox && _pendingDismissal is { } pending ? Without(inbox, pending) : Inbox;
+
     public string? CalendarError { get; private set; }
 
     public string? InboxError { get; private set; }
 
-    /// <summary>The outcome of the last action, or a time zone notice.</summary>
     public string? Notice { get; private set; }
+    public string? ZoneNotice { get; private set; }
+    public string? DismissalError { get; private set; }
+    public string? UndoLabel => _undo is { } undo ? undo.Action == PaneInboxDismissal.Handled ? "Marked handled." : "Marked not for me." : null;
 
     public bool Working { get; private set; }
 
@@ -37,11 +43,12 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     public void SetZone(TimeZoneInfo zone, string? notice)
     {
         Time = new(zone);
-        if (notice is not null)
-        {
-            Notice = notice;
-        }
+        ZoneNotice = notice;
     }
+
+    public void DismissZoneNotice() => ZoneNotice = null;
+
+    public DateTimeOffset Now => clock.GetUtcNow();
 
     public async Task LoadAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
     {
@@ -50,14 +57,15 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     }
 
     /// <summary>The seven-day agenda of included calendars, once the time zone is known.</summary>
-    public CalendarAgenda? CreateAgenda() => Accounts is { Length: > 0 } accounts && Time.Zone is { } zone
-        ? CalendarAgenda.Create(accounts.Select(account => account.Included), clock.GetUtcNow(), zone)
+    public CalendarAgenda? CreateAgenda(DateTimeOffset now) => Accounts is { Length: > 0 } accounts && Time.Zone is { } zone
+        && accounts.Any(account => account.Snapshot is not null)
+        ? CalendarAgenda.Create(accounts.Select(account => account.Included), now, zone)
         : null;
 
     /// <summary>Why there's no agenda to show, or null when there is one.</summary>
     public string? AgendaPlaceholder(IReadOnlyList<WorkItemProgress> jobs) => Accounts switch
     {
-        null => CalendarError is null ? "Loading calendars…" : "Calendars couldn't be loaded.",
+        null => null,
         { Length: 0 } => "Connect an account with calendar access in Accounts to see your agenda.",
         _ when Time.Zone is null => "Waiting for your device's time zone.",
         var accounts when accounts.All(account => account.Snapshot is null) =>
@@ -67,6 +75,28 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     };
 
     public DateOnly? Today => Time.Zone is { } zone ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), zone).DateTime) : null;
+
+    public string? CalendarWarning(IReadOnlyList<WorkItemProgress> jobs) => CalendarError
+        ?? (CalendarSyncFailed(jobs) ? "A calendar refresh failed. See Sources for details." : null);
+
+    public (string Label, bool Warning) Freshness(IReadOnlyList<WorkItemProgress> jobs)
+    {
+        var now = Now;
+        var calendars = Accounts ?? [];
+        var mailboxes = Inbox?.Mailboxes ?? [];
+        var stamps = calendars.Select(a => a.SyncedAt).Concat(mailboxes.Select(m => m.LastSuccessAtUtc)).ToArray();
+        var warning = CalendarWarning(jobs) is not null || InboxError is not null
+            || calendars.Any(a => a.Snapshot is null || a.RefreshKey is not null || now - a.SyncedAt >= TimeSpan.FromMinutes(15))
+            || mailboxes.Any(m => m.SyncFailed || m.LastError is not null || now - m.LastSuccessAtUtc >= TimeSpan.FromHours(1))
+            || stamps.Contains(null);
+        var oldest = stamps.OfType<DateTimeOffset>().Order().Select(stamp => (DateTimeOffset?)stamp).FirstOrDefault();
+        var label = oldest is { } synced ? $"Synced {TodayTime.Age(now - synced)}"
+            : warning ? "Not synced" : Accounts is null || Inbox is null ? "Checking sync…" : "Sources";
+        return (label, warning);
+    }
+
+    private bool CalendarSyncFailed(IReadOnlyList<WorkItemProgress> jobs) => Accounts?.Any(a =>
+        LatestSync(jobs, JobKind.SyncCalendar, a.Id) is { Status: WorkItemStatus.Failed or WorkItemStatus.Cancelled or WorkItemStatus.Reconnect }) == true;
 
     public static WorkItemProgress? LatestSync(IReadOnlyList<WorkItemProgress> jobs, JobKind kind, string account) => jobs
         .Where(item => item.Kind == kind && item.ConnectionAlias == account)
@@ -90,24 +120,66 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         return $"{job.Title}: {job.StatusLabel}.";
     });
 
-    public Task MarkHandledAsync(PaneInboxMessage message) => RunAsync(async (owner, ct) =>
+    public Task DismissMessageAsync((PaneInboxMessage Message, PaneInboxDismissal Action) change) => RunDismissalAsync(async (owner, ct) =>
     {
-        var changed = await inbox.SetHandledAsync(owner, message.MailboxAlias, message.MessageId, true, ct);
-        if (Inbox is { } current)
+        var (message, action) = change;
+        var key = (message.MailboxAlias, message.MessageId);
+        _pendingDismissal = key;
+        var undo = await inbox.DismissAsync(owner, message, action, ct);
+        if (undo is not null)
         {
-            _inboxLoadVersion++;
-            var remaining = current.NeedsYou.Messages.Where(item =>
-                (item.MailboxAlias, item.MessageId) != (message.MailboxAlias, message.MessageId)).ToArray();
-            var removed = current.NeedsYou.Messages.Count - remaining.Length;
-            Inbox = current with { NeedsYou = current.NeedsYou with
-            {
-                Messages = remaining,
-                Total = Math.Max(0, current.NeedsYou.Total - removed)
-            } };
+            _undo = (action, undo);
+            if (Inbox is { } current) Inbox = Without(current, key);
+        }
+        else
+        {
+            DismissalError = "That message changed or is no longer in Needs you.";
         }
         await LoadInboxAsync(owner);
-        return changed ? "Marked handled in Taylor OS. Your mailbox was not changed." : "That message is no longer in the saved Inbox.";
     });
+
+    public Task UndoDismissalAsync() => RunDismissalAsync(async (owner, ct) =>
+    {
+        if (_undo is not { } undo) return;
+        if (!await undo.Apply(ct))
+        {
+            DismissalError = "That message changed; there is nothing to undo.";
+        }
+        _undo = null;
+        await LoadInboxAsync(owner);
+    });
+
+    private static PaneInboxToday Without(PaneInboxToday current, (string Alias, string Id) key)
+    {
+        var page = current.NeedsYou;
+        var remaining = page.Messages.Where(item => (item.MailboxAlias, item.MessageId) != key).ToArray();
+        return current with { NeedsYou = page with { Messages = remaining, Total = page.Total - (page.Messages.Count - remaining.Length) } };
+    }
+
+    private async Task RunDismissalAsync(Func<Guid, CancellationToken, Task> action)
+    {
+        if (Working) return;
+        Working = true;
+        DismissalError = null;
+        try
+        {
+            await action(await OwnerIdentity.RequireOwnerAsync(authentication), _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is InvalidOperationException || failures.IsTransient(ex))
+        {
+            logger.LogWarning(ex, "Could not confirm the saved Inbox action.");
+            DismissalError = "The change could not be confirmed. Reloading the saved Inbox.";
+            await LoadInboxAsync(await OwnerIdentity.RequireOwnerAsync(authentication));
+        }
+        finally
+        {
+            _pendingDismissal = null;
+            Working = false;
+        }
+    }
 
     public Task SetIncludedAsync(string account, string calendar, bool included) => RunAsync(async (owner, ct) =>
     {

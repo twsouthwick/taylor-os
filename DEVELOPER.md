@@ -20,7 +20,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues Outlook import and clear jobs through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
 | `src/TayOs.NewsBrowser` | The separate publisher sign-in worker. It opens isolated Playwright browser windows, routes every request through `BrowserRequestPolicy` and its own hardened HTTP client, and returns the publisher's cookies to the web host, which encrypts and stores them. A build check allows only the Core project reference. See [its README](src/TayOs.NewsBrowser/README.md). |
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, plus the News sign-in worker for local runs, and passes resource references and connection settings to the host. |
-| `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). Extension tests stay next to the extension. |
+| `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
@@ -37,8 +37,8 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`, plus the operator guide `OPERATIONS.md`. |
-| `.github/extensions/taylor-os` | Copilot CLI extension (canvas, mailbox tools, workflows). Separate from the dashboard. |
-| `.github/workflows` | CI for .NET, the extension and the container image. |
+| `.github/extensions/delivery-board` | Copilot Delivery board canvas, orchestration tools and colocated tests. Separate from the dashboard. |
+| `.github/workflows` | CI for .NET, the Delivery board extension and the container image. |
 
 ## Dashboard panes
 
@@ -46,7 +46,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order is tab order: Today, Calendar, Overview, Mail, News, Messages, Workstreams, Accounts. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. Keep owner IDs explicit, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
 3. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Add the new namespace segment to the `Panes` set and the descriptor/component pair to the colocation theory in [`PaneNamespaceBoundaryTests`](tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs). Update the host's [`PaneViewRegistrationTests`](tests/os-web.Tests/PaneViewRegistrationTests.cs) for the new tab and its position. No route, `Home.razor`, project, solution, or container changes are needed just to add a pane.
 
-To add a card to Today, return it from the descriptor's `TodayItems` (declared on [`IPaneView`](src/TayOs.Panes/IPaneView.cs)), for example `TodayItem.For<YourCard>("your-card")`. The card component inherits `PaneComponent`. `TodayItemPlacement.Main` puts it in the main column and the default `Side` puts it in the side column. Today doesn't reference other panes. It renders every registered item in pane registration order and then in the order each pane lists its items.
+To add a card to Today, return it from the descriptor's `TodayItems` (declared on [`IPaneView`](src/TayOs.Panes/IPaneView.cs)), for example `TodayItem.For<YourCard>("your-card")`. The card component inherits `PaneComponent`. `Top` spans the dashboard, `Primary` is the action area, `Main` is the schedule column, and the default `Side` follows the primary area on wide screens and the schedule on narrow screens. Within a placement, items render in pane registration order and then item order. Today doesn't reference other panes. To open another pane, use the shell's cascaded `PaneNavigation` callback with a `PaneDestination`.
 
 ### Pane layout components
 
@@ -83,7 +83,7 @@ form controls and check text, controls, and focus contrast on every surface.
 - [Aspire CLI 17.0.2](https://aspire.dev/get-started/install-cli/) for building and running the AppHost
   and running the .NET tests. The CLI bundle supplies the Aspire dashboard and orchestrator.
 - A container runtime for Aspire's PostgreSQL and Redis and the Authelia sign-in test.
-- Node.js, for the extension tests.
+- Node.js 24, for the Delivery board extension tests (`npm test`) and typecheck (`npm run typecheck`).
 
 ## Run locally
 
@@ -170,6 +170,31 @@ metadata only.
 
 Outside Development, the app also requires `DataProtection__CertificatePath` (and usually
 `DataProtection__CertificatePassword`) to encrypt the Data Protection key ring stored in PostgreSQL.
+
+## Outlook requests
+
+Outlook mail and calendar requests use the official Microsoft Graph .NET SDK through
+`GraphSdkSession` (`src/os-web/Services/GraphSdkSession.cs`). It wraps the caller's typed
+`HttpClient` with one connected-account grant, sends the grant only to `https://graph.microsoft.com`,
+adds no SDK retry or redirect middleware, and fails a claims challenge instead of re-sending the
+request. Build requests with the SDK's v1.0 request builders. Send a provider continuation link
+with `GraphSdkSession.Get` only after checking it with `IsGraphEndpoint`. `SendAsync` returns typed
+results with the raw JSON root. `SendRawAsync` returns the response so an adapter can keep its own
+status mapping and JSON validation. SDK types stay in these adapters, out of Core, Data and Panes.
+Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
+
+## Gmail and Google Calendar requests
+
+Gmail and Google Calendar requests use the official Gmail v1 and Calendar v3 .NET clients through
+`GoogleSdkSession` (`src/os-web/Services/GoogleSdkSession.cs`). Build each request with the SDK's
+request builders and decode responses into its models, but send it with `SendRawAsync` or
+`GetAsync`, which send it once through the caller's typed `HttpClient` with one connected-account
+grant, only to `gmail.googleapis.com` or `www.googleapis.com`. The SDK's own transport, with its
+retries, back-off, redirects and credential refresh, refuses to send, so a write can't be replayed.
+`GetAsync` keeps the Inbox readers' status mapping and returns the provider's error text for the
+adapter's own failure mapping. An unreadable success throws `GooglePayloadException`. SDK types
+stay in these adapters, out of Core, Data and Panes. Token refresh and the OIDC userinfo lookup are
+part of the OAuth flow and don't use the SDK.
 
 ## Container image
 

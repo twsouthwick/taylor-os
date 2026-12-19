@@ -1,0 +1,28 @@
+.news-edit-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.news-edit-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.news-edit-form label.news-check {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.news-hint {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.news-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}

@@ -2,8 +2,21 @@
     <div class="news-publisher__header">
         <strong>@Publisher.Name</strong>
         <span class="feed-url">@Publisher.Origin</span>
+        <span class="news-hint">@(Publisher.IsCustom ? "Added by you" : "Configured")</span>
     </div>
-    @if (Publisher.AuthorizedApiUrl is not null)
+    @if (Editing)
+    {
+        <PublisherForm Publisher="Publisher" Busy="Busy" OnSave="OnSave" OnCancel="OnCancelEdit" />
+    }
+    else if (Removing)
+    {
+        <div class="news-actions" role="group" aria-label="Confirm publisher removal">
+            <span>Remove @Publisher.Name? Your saved sign-in for it is deleted and its articles go back to feed excerpts.</span>
+            <button type="button" disabled="@Busy" @onclick="OnRemove">Confirm removal</button>
+            <button type="button" disabled="@Busy" @onclick="OnCancelRemove">Cancel removal</button>
+        </div>
+    }
+    else if (Publisher.AuthorizedApiUrl is not null)
     {
         <span>@Publisher.Name offers an authorized API. Use its token as article credentials for @Publisher.Origin instead of signing in.</span>
         <a href="@Publisher.AuthorizedApiUrl" rel="noreferrer" target="_blank">About the API</a>
@@ -33,6 +46,11 @@
             {
                 <button type="button" disabled="@Busy" @onclick="OnSignOut">Sign out of @Publisher.Name</button>
             }
+            @if (Publisher.IsCustom)
+            {
+                <button type="button" disabled="@Busy" @onclick="OnStartEdit">Edit @Publisher.Name</button>
+                <button type="button" disabled="@Busy" @onclick="OnStartRemove">Remove @Publisher.Name</button>
+            }
         </div>
         @if (Publisher.Status == NewsCredentialStatus.Connected)
         {
@@ -59,4 +77,20 @@
     [Parameter] public EventCallback OnSignOut { get; set; }
 
     [Parameter] public EventCallback OnConsent { get; set; }
+
+    [Parameter] public bool Editing { get; set; }
+
+    [Parameter] public bool Removing { get; set; }
+
+    [Parameter] public EventCallback OnStartEdit { get; set; }
+
+    [Parameter] public EventCallback OnCancelEdit { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherInput> OnSave { get; set; }
+
+    [Parameter] public EventCallback OnStartRemove { get; set; }
+
+    [Parameter] public EventCallback OnCancelRemove { get; set; }
+
+    [Parameter] public EventCallback OnRemove { get; set; }
 }

@@ -1,6 +1,9 @@
 @inherits PaneComponent
 
-<TodayNeedsYou Inbox="State.Inbox" Busy="State.Working" Time="State.Time" OnMarkHandled="Host.Callback<PaneInboxMessage>(State.MarkHandledAsync)" />
+<TodayNeedsYou Inbox="State.DisplayedInbox" Busy="State.Working" Now="Host.Now" Error="@State.InboxError" DismissalError="@State.DismissalError"
+               UndoLabel="@State.UndoLabel" OnUndo="Host.Callback(State.UndoDismissalAsync)"
+               OnDismiss="Host.Callback<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync)"
+               OnMail="@(Navigation?.Navigate ?? default)" />
 
 @code {
     [CascadingParameter] public TodayItemHost Host { get; set; } = default!;

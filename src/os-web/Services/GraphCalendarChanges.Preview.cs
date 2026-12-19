@@ -62,7 +62,8 @@ internal sealed partial class GraphCalendarChanges
         DateTimeOffset until, bool removeMissing, CancellationToken ct)
     {
         // Canvas ownership tags hash the Graph /me id, which can differ from the OIDC subject stored on the grant.
-        var account = Text(await Get(source.Grant, Root + "?$select=id", "UTC", ct), "id") is { Length: > 0 } graphId
+        var account = Text(await Get(source.Graph, source.Graph.Client.Me.ToGetRequestInformation(config =>
+            config.QueryParameters.Select = ["id"]), "UTC", ct), "id") is { Length: > 0 } graphId
             ? graphId : throw Unsupported();
         var key = Digest(account, source.Id);
         var sourceRows = Unique(await Pages(source, View(source, from, until), "UTC", ScanLimit, ct)).ToArray();
@@ -75,7 +76,7 @@ internal sealed partial class GraphCalendarChanges
         var view = await Pages(target, View(target, paddedStart, paddedEnd, TagExpansion), "UTC", ScanLimit, ct);
         // Root events locate a previously imported standalone copy even if it was moved far outside the window.
         var targetRows = sourceRows.Length == 0 && !removeMissing ? [] : await Pages(target,
-            target.Path + "/events?$top=100&" + Query(Fields, TagExpansion), "UTC", ScanLimit, ct);
+            EventList(target, Fields, TagExpansion), "UTC", ScanLimit, ct);
         var rootIds = targetRows.Select(Id).ToHashSet(StringComparer.Ordinal);
         var indexed = Unique(targetRows.Concat(view.Where(row => !rootIds.Contains(Id(row)))))
             .Select(row => (Row: row, Tag: ReadTag(row)))
@@ -217,7 +218,7 @@ internal sealed partial class GraphCalendarChanges
                 && group.Any(row => selectedMasters.Contains(Id(row)))).ToArray();
             if (singles.Length != 0 || series.Length != 0)
             {
-                var roots = Unique(await Pages(source, source.Path + "/events?$top=100&" + Query("id,type,isCancelled"),
+                var roots = Unique(await Pages(source, EventList(source, "id,type,isCancelled"),
                     "UTC", ScanLimit, ct)).ToArray();
                 if (roots.Any(row => Text(row, "type") is not ("singleInstance" or "seriesMaster")
                     || Value(row, "isCancelled").ValueKind is not (JsonValueKind.True or JsonValueKind.False)))
@@ -271,9 +272,8 @@ internal sealed partial class GraphCalendarChanges
         {
             return false;
         }
-        using var message = CreateRequest(source.Grant, HttpMethod.Get, new Uri(source.Path + "/events/" + Segment(sourceId)
-            + "?" + Query("id,type,isCancelled")), "UTC");
-        using var response = await client.SendAsync(message, ct);
+        using var response = await source.Graph.SendRawAsync(
+            Prepare(EventRead(source, sourceId, "id,type,isCancelled"), "UTC"), ct);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
             return true;

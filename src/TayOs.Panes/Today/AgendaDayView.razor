@@ -1,45 +1,73 @@
 <div class="agenda-day" data-date="@Day.Date.ToString("yyyy-MM-dd")">
-    <h4>@(Label is null ? "" : $"{Label}: ")@Day.Date.ToString("D")</h4>
     @if (Day.Events.Length == 0)
     {
         <p class="agenda-day__empty">No saved events.</p>
     }
-    else
-    {
-        <ul class="agenda-day__events">
-            @foreach (var entry in Day.Events)
+    <ol class="agenda-day__events">
+        @foreach (var entry in Day.Events.Where(TodaySchedule.IsAllDay))
+        {
+            @EventRow(entry)
+        }
+        @foreach (var row in Rows())
+        {
+            @if (row.Events is { } events)
             {
-                <li class="agenda-event" data-declined="@(entry.Response == "declined" ? "true" : null)">
-                    <span class="agenda-event__time">@Time.EventTime(entry, Day.Date)</span>
-                    <span class="agenda-event__title">@entry.Title</span>
-                    @if (entry.Response == "declined")
-                    {
-                        <StatusChip>Declined</StatusChip>
-                    }
-                    @if (Conflicted.Contains(entry))
-                    {
+                if (events.Length == 1)
+                {
+                    @EventRow(events[0])
+                }
+                else
+                {
+                    <li class="agenda-overlap">
                         <StatusChip Tone="StatusTone.Warning">Overlap</StatusChip>
-                    }
-                </li>
+                        <ul class="agenda-day__events">
+                            @foreach (var entry in events)
+                            {
+                                @EventRow(entry)
+                            }
+                        </ul>
+                    </li>
+                }
             }
-        </ul>
-    }
-    @if (ShowFreeTime && Day.FreeTime.Length > 0)
-    {
-        <p class="agenda-day__free">Free: @string.Join(", ", Day.FreeTime.Select(slot => $"{Time.Format(slot.Start, "t")}–{Time.Format(slot.End, "t")}"))</p>
-    }
+            else if (row.Free is { } free)
+            {
+                <li class="agenda-free"><span>@Time.Format(free.Start, "t") – @Time.Format(free.End, "t")</span> Free · @TodayTime.Duration(free.End - free.Start)</li>
+            }
+            else
+            {
+                <li class="agenda-now">Now · @Time.Format(row.Start, "t")</li>
+            }
+        }
+    </ol>
 </div>
 
 @code {
-    [Parameter, EditorRequired] public TayOs.Services.AgendaDay Day { get; set; } = default!;
-
-    /// <summary>Optional prefix such as "Today".</summary>
-    [Parameter] public string? Label { get; set; }
-
+    [Parameter, EditorRequired] public AgendaDay Day { get; set; } = default!;
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
+    [Parameter] public DateTimeOffset? Now { get; set; }
 
-    /// <summary>Events that overlap another event.</summary>
-    [Parameter] public IReadOnlySet<CalendarEvent> Conflicted { get; set; } = new HashSet<CalendarEvent>();
+    private IEnumerable<TimelineRow> Rows()
+    {
+        var rows = TodaySchedule.BusyGroups(Day.Events).Select(events => new TimelineRow(events[0].Start, events))
+            .Concat(Day.Events.Where(e => !e.BlocksTime && !TodaySchedule.IsAllDay(e)).Select(e => new TimelineRow(e.Start, [e])))
+            .Concat(Day.FreeTime.Select(free => new TimelineRow(free.Start, Free: free)));
+        if (Now is { } now)
+        {
+            rows = rows.Prepend(new(now));
+        }
+        return rows.OrderBy(row => row.Start);
+    }
 
-    [Parameter] public bool ShowFreeTime { get; set; }
+    private RenderFragment EventRow(CalendarEvent entry) => @<li class="agenda-event"
+        data-past="@(entry.End <= Now && !TodaySchedule.IsAllDay(entry) ? "true" : null)"
+        data-declined="@(string.Equals(entry.Response, "declined", StringComparison.OrdinalIgnoreCase) ? "true" : null)">
+        <span class="agenda-event__time">@Time.EventTime(entry, Day.Date)</span>
+        <span class="agenda-event__title">@entry.Title</span>
+        @if (string.Equals(entry.Response, "declined", StringComparison.OrdinalIgnoreCase))
+        {
+            <StatusChip>Declined</StatusChip>
+        }
+    </li>;
+
+    private sealed record TimelineRow(DateTimeOffset Start, CalendarEvent[]? Events = null, CalendarSlot? Free = null);
 }

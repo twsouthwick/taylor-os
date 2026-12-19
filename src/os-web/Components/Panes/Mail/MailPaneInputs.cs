@@ -171,7 +171,7 @@ internal static class MailPaneInputs
         {
             BriefingEditKind.Handled or BriefingEditKind.NotForMe => m.Section == BriefingSection.NeedsYou,
             BriefingEditKind.NeedsMe => m.Section == BriefingSection.Fyi,
-            BriefingEditKind.Keep or BriefingEditKind.Include => m.Section is BriefingSection.Fyi or BriefingSection.Junk,
+            BriefingEditKind.Keep or BriefingEditKind.Include => !m.KeepLocked && m.Section is BriefingSection.Fyi or BriefingSection.Junk,
             BriefingEditKind.CompleteAction or BriefingEditKind.ReopenAction =>
                 m.Section == BriefingSection.NeedsYou && edit.ActionIndex is int i && i >= 0 && i < m.Actions.Count,
             _ => false

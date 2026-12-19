@@ -65,10 +65,25 @@ public interface INewsPreferenceSettings
 /// <summary>
 /// Signs the owner in to a supported publisher in a separate, isolated browser window. The owner completes every
 /// step, including MFA; Taylor OS only saves the resulting session, encrypted for this owner and publisher.
+/// The owner can also add, edit and remove their own supported publishers; configured publishers are read-only.
 /// </summary>
 public interface INewsPublisherSignIn
 {
+    /// <summary>Whether the owner can add publishers to their supported list in this host.</summary>
+    bool CanAddPublishers => false;
+
     Task<List<NewsPublisherView>> ListAsync(Guid owner, CancellationToken ct);
+
+    /// <exception cref="FeedInputException">The entry is invalid or duplicates a listed publisher; the message says why.</exception>
+    Task AddAsync(Guid owner, NewsPublisherInput input, CancellationToken ct);
+
+    /// <exception cref="FeedInputException">The entry is invalid, configured or already removed; the message says why.</exception>
+    Task UpdateAsync(Guid owner, string publisherId, NewsPublisherInput input, CancellationToken ct);
+
+    /// <summary>Removes an owner-added publisher and deletes the owner's saved session for it.</summary>
+    /// <returns>False when it was already removed.</returns>
+    Task<bool> RemoveAsync(Guid owner, string publisherId, CancellationToken ct);
+
     Task StartAsync(Guid owner, string publisherId, CancellationToken ct);
     Task FinishAsync(Guid owner, string publisherId, CancellationToken ct);
     Task CancelAsync(Guid owner, string publisherId, CancellationToken ct);

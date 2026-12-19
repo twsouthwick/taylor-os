@@ -1,40 +1,48 @@
-.today-messages {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
+.today-messages { margin: 0; padding: 0; list-style: none; }
 
 .today-message {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding-block: 0.5rem;
+    display: grid;
+    gap: 0.45rem;
+    padding-block: 0.65rem;
     border-block-end: 1px solid var(--line);
 }
 
 .today-message__text {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    gap: 0.15rem;
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 
-.today-message__text strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.today-message__meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
 }
 
-.today-message__meta,
-.today-card__more {
-    color: var(--text-muted);
-    font-size: 0.8125rem;
+.today-message__meta time { flex-shrink: 0; }
+.today-message__meta, .today-message__summary { color: var(--text-muted); font-size: 0.8125rem; }
+.today-message__why { font-size: 0.875rem; }
+.today-card__warning { margin: 0; color: var(--warning); font-size: 0.875rem; }
+
+.today-row-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.today-row-menu { display: none; }
+
+.today-undo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.35rem 0.55rem;
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
 }
 
-.today-card__warning {
-    margin: 0.5rem 0 0;
-    color: var(--warning);
-    font-size: 0.8125rem;
+.today-mail-link { color: var(--accent); }
+
+@media (max-width: 56rem) {
+    .today-row-actions { display: none; }
+    .today-row-menu { display: block; }
+    .today-row-menu summary { cursor: pointer; color: var(--accent); }
+    .today-row-menu button { margin-block-start: 0.3rem; }
 }

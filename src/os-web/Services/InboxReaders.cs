@@ -1,27 +1,18 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Text.Json;
+using Google.Apis.Gmail.v1;
+using Microsoft.Kiota.Abstractions;
 
 namespace TayOs.Services;
 
-// Inbox readers only send GET requests to the provider's mail APIs. Taylor OS state such as
+// Inbox readers only send GET requests, built by the provider's SDK, to the provider's mail APIs. Taylor OS state such as
 // "handled" never reaches the provider, and the readers have no code path that writes mail.
 internal static class InboxReaderHttp
 {
-    public static async Task<(HttpStatusCode Status, JsonDocument? Body)> GetAsync(
-        HttpClient client, string url, string accessToken, CancellationToken ct, params string[] prefer)
+    /// <summary>Maps a buffered provider response to its status and JSON body, shared by every Inbox reader.</summary>
+    public static async Task<(HttpStatusCode Status, JsonDocument? Body)> ReadAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        foreach (var value in prefer)
-        {
-            request.Headers.TryAddWithoutValidation("Prefer", value);
-        }
-
-        // Buffer the whole body inside SendAsync, so the client's timeout and buffer limit also bound a stalled or huge body.
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
         OAuthEmailProvider.ThrowIfUnavailable(response);
         if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.MovedPermanently or HttpStatusCode.TemporaryRedirect)
         {
@@ -49,38 +40,60 @@ internal static class InboxReaderHttp
         && body.RootElement.TryGetProperty("error", out var error) ? error.ToString() : string.Empty;
 }
 
+/// <summary>
+/// Reads the Outlook Inbox with Microsoft Graph delta queries through the Graph SDK. Cursors are the provider's own
+/// next and delta links, so cursors stored before the SDK keep working.
+/// </summary>
 internal static class GraphInboxReader
 {
-    internal const string Origin = "https://graph.microsoft.com/";
-    internal const string DeltaUrl =
-        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$select=subject,from,receivedDateTime,isRead,bodyPreview,conversationId";
+    internal static readonly string[] Fields = ["subject", "from", "receivedDateTime", "isRead", "bodyPreview", "conversationId"];
 
     /// <summary>A snapshot covers this window so a large Inbox still finishes; the delta link then tracks later changes.</summary>
     internal static readonly TimeSpan SnapshotWindow = TimeSpan.FromDays(30);
 
-    internal static string InitialUrl(DateTimeOffset now) =>
-        DeltaUrl + "&$filter=receivedDateTime+ge+" + (now - SnapshotWindow).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+    internal static RequestInformation InitialRequest(GraphSdkSession graph, DateTimeOffset now) =>
+        graph.Client.Me.MailFolders["inbox"].Messages.Delta.ToGetRequestInformation(config =>
+        {
+            config.QueryParameters.Select = Fields;
+            config.QueryParameters.Filter = "receivedDateTime ge "
+                + (now - SnapshotWindow).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        });
     private const string FullPrefix = "full:";
     private const string DeltaPrefix = "delta:";
 
     public static async Task<InboxChanges> ReadAsync(HttpClient client, InboxReadRequest request, TimeProvider time, CancellationToken ct)
     {
+        var graph = new GraphSdkSession(client, request.AccessToken);
         var (url, full) = request.Cursor switch
         {
-            null => (InitialUrl(time.GetUtcNow()), true),
+            null => (null, true),
             { } c when c.StartsWith(FullPrefix, StringComparison.Ordinal) => (c[FullPrefix.Length..], true),
             { } c when c.StartsWith(DeltaPrefix, StringComparison.Ordinal) => (c[DeltaPrefix.Length..], false),
             _ => throw new EmailProviderException(EmailProviderFailure.CursorExpired)
         };
+        RequestInformation page;
+        if (url is null)
+        {
+            page = InitialRequest(graph, time.GetUtcNow());
+        }
         // Cursors are provider links. Never send the delegated token anywhere except Graph.
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !url.StartsWith(Origin, StringComparison.Ordinal)
-            || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0)
+        else if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && GraphSdkSession.IsGraphEndpoint(uri))
+        {
+            page = GraphSdkSession.Get(uri);
+        }
+        else
         {
             throw new EmailProviderException(EmailProviderFailure.CursorExpired);
         }
+        page.Headers.Add("Prefer", "odata.maxpagesize=50");
+        page.Headers.Add("Prefer", "IdType=\"ImmutableId\"");
 
-        var (status, body) = await InboxReaderHttp.GetAsync(client, url, request.AccessToken, ct,
-            "odata.maxpagesize=50", "IdType=\"ImmutableId\"");
+        HttpStatusCode status;
+        JsonDocument? body;
+        using (var response = await graph.SendRawAsync(page, ct))
+        {
+            (status, body) = await InboxReaderHttp.ReadAsync(response, ct);
+        }
         using (body)
         {
             if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
@@ -153,10 +166,14 @@ internal static class GraphInboxReader
     }
 }
 
+/// <summary>
+/// Reads the Gmail Inbox with the official Gmail v1 client: a bounded snapshot, then history deltas. Cursors are Taylor
+/// OS strings holding Gmail history IDs and page tokens, so cursors stored before the SDK keep working.
+/// </summary>
 internal static class GmailInboxReader
 {
-    internal const string Api = "https://gmail.googleapis.com/gmail/v1/users/me/";
     internal const int SnapshotLimit = 500;
+    private const string Me = "me";
     private const string FullPrefix = "full:";
     private const string HistoryPrefix = "history:";
 
@@ -165,8 +182,9 @@ internal static class GmailInboxReader
         var cursor = request.Cursor;
         if (cursor is null)
         {
-            using var profile = await GetAsync(client, request, "profile", ct) ?? throw new EmailProviderException(EmailProviderFailure.Transient);
-            return await ReadSnapshotAsync(client, request, HistoryId(profile.RootElement), 0, null, ct);
+            var profile = await GetAsync(client, request, GoogleSdkSession.Gmail.Users.GetProfile(Me), ct)
+                ?? throw new EmailProviderException(EmailProviderFailure.Transient);
+            return await ReadSnapshotAsync(client, request, HistoryId(profile.HistoryId), 0, null, ct);
         }
 
         var parts = cursor.Split(':');
@@ -189,11 +207,13 @@ internal static class GmailInboxReader
     private static async Task<InboxChanges> ReadSnapshotAsync(HttpClient client, InboxReadRequest request,
         string historyId, int count, string? pageToken, CancellationToken ct)
     {
-        var pageSize = Math.Min(100, SnapshotLimit - count);
-        var path = $"messages?labelIds=INBOX&maxResults={pageSize}" + (pageToken is null ? "" : $"&pageToken={Uri.EscapeDataString(pageToken)}");
-        using var page = await GetAsync(client, request, path, ct) ?? throw new EmailProviderException(EmailProviderFailure.Transient);
+        var list = GoogleSdkSession.Gmail.Users.Messages.List(Me);
+        list.LabelIds = "INBOX";
+        list.MaxResults = Math.Min(100, SnapshotLimit - count);
+        list.PageToken = pageToken;
+        var page = await GetAsync(client, request, list, ct) ?? throw new EmailProviderException(EmailProviderFailure.Transient);
         List<InboxMessage> upserts = [];
-        foreach (var id in Ids(page.RootElement, "messages"))
+        foreach (var id in Ids(page.Messages?.Select(m => m?.Id)))
         {
             if (await GetMessageAsync(client, request, id, ct) is { } message)
             {
@@ -202,7 +222,7 @@ internal static class GmailInboxReader
         }
 
         count += upserts.Count;
-        if (OAuthEmailProvider.ReadString(page.RootElement, "nextPageToken") is { } next && IsToken(next) && count < SnapshotLimit)
+        if (page.NextPageToken is { } next && IsToken(next) && count < SnapshotLimit)
         {
             return new InboxChanges(upserts, [], $"{FullPrefix}{historyId}:{count}:{next}", true, true);
         }
@@ -212,28 +232,28 @@ internal static class GmailInboxReader
     private static async Task<InboxChanges> ReadHistoryAsync(HttpClient client, InboxReadRequest request,
         string startHistoryId, string? pageToken, CancellationToken ct)
     {
-        var path = $"history?startHistoryId={startHistoryId}&maxResults=100" + (pageToken is null ? "" : $"&pageToken={Uri.EscapeDataString(pageToken)}");
-        using var page = await GetAsync(client, request, path, ct, notFound: EmailProviderFailure.CursorExpired)
+        if (!ulong.TryParse(startHistoryId, NumberStyles.None, CultureInfo.InvariantCulture, out var start))
+        {
+            throw new EmailProviderException(EmailProviderFailure.CursorExpired);
+        }
+        var list = GoogleSdkSession.Gmail.Users.History.List(Me);
+        list.StartHistoryId = start;
+        list.MaxResults = 100;
+        list.PageToken = pageToken;
+        var page = await GetAsync(client, request, list, ct, notFound: EmailProviderFailure.CursorExpired)
             ?? throw new EmailProviderException(EmailProviderFailure.CursorExpired);
-        var root = page.RootElement;
         HashSet<string> deleted = new(StringComparer.Ordinal);
         HashSet<string> changed = new(StringComparer.Ordinal);
-        if (root.TryGetProperty("history", out var history) && history.ValueKind == JsonValueKind.Array)
+        foreach (var entry in page.History ?? [])
         {
-            foreach (var entry in history.EnumerateArray())
+            if (entry is null)
             {
-                foreach (var id in Ids(entry, "messagesDeleted", nested: true))
-                {
-                    deleted.Add(id);
-                }
-                foreach (var key in new[] { "messagesAdded", "labelsAdded", "labelsRemoved" })
-                {
-                    foreach (var id in Ids(entry, key, nested: true))
-                    {
-                        changed.Add(id);
-                    }
-                }
+                continue;
             }
+            deleted.UnionWith(Ids(entry.MessagesDeleted?.Select(m => m?.Message?.Id)));
+            changed.UnionWith(Ids(entry.MessagesAdded?.Select(m => m?.Message?.Id)));
+            changed.UnionWith(Ids(entry.LabelsAdded?.Select(m => m?.Message?.Id)));
+            changed.UnionWith(Ids(entry.LabelsRemoved?.Select(m => m?.Message?.Id)));
         }
 
         List<InboxMessage> upserts = [];
@@ -250,69 +270,69 @@ internal static class GmailInboxReader
             }
         }
 
-        if (OAuthEmailProvider.ReadString(root, "nextPageToken") is { } next && IsToken(next))
+        if (page.NextPageToken is { } next && IsToken(next))
         {
             return new InboxChanges(upserts, removed, $"{HistoryPrefix}{startHistoryId}:{next}", true, false);
         }
-        return new InboxChanges(upserts, removed, HistoryId(root), false, false);
+        return new InboxChanges(upserts, removed, HistoryId(page.HistoryId), false, false);
     }
 
     // Returns null when the message no longer exists or has left the Inbox.
     private static async Task<InboxMessage?> GetMessageAsync(HttpClient client, InboxReadRequest request, string id, CancellationToken ct)
     {
-        using var json = await GetAsync(client, request,
-            $"messages/{Uri.EscapeDataString(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject", ct);
-        if (json is null)
+        var get = GoogleSdkSession.Gmail.Users.Messages.Get(Me, id);
+        get.Format = UsersResource.MessagesResource.GetRequest.FormatEnum.Metadata;
+        get.MetadataHeaders = new Google.Apis.Util.Repeatable<string>(["From", "Subject"]);
+        if (await GetAsync(client, request, get, ct) is not { } message)
         {
             return null;
         }
 
-        var root = json.RootElement;
-        var labels = root.TryGetProperty("labelIds", out var labelIds) && labelIds.ValueKind == JsonValueKind.Array
-            ? labelIds.EnumerateArray().Where(l => l.ValueKind == JsonValueKind.String).Select(l => l.GetString()).ToHashSet()
-            : [];
+        var labels = (message.LabelIds ?? []).ToHashSet(StringComparer.Ordinal);
         if (!labels.Contains("INBOX"))
         {
             return null;
         }
 
         string? from = null, subject = null;
-        if (root.TryGetProperty("payload", out var payload) && payload.ValueKind == JsonValueKind.Object
-            && payload.TryGetProperty("headers", out var headers) && headers.ValueKind == JsonValueKind.Array)
+        foreach (var header in message.Payload?.Headers?.OfType<Google.Apis.Gmail.v1.Data.MessagePartHeader>() ?? [])
         {
-            foreach (var header in headers.EnumerateArray())
+            if (string.Equals(header.Name, "From", StringComparison.OrdinalIgnoreCase))
             {
-                var name = OAuthEmailProvider.ReadString(header, "name");
-                if (string.Equals(name, "From", StringComparison.OrdinalIgnoreCase))
-                {
-                    from ??= OAuthEmailProvider.ReadString(header, "value");
-                }
-                else if (string.Equals(name, "Subject", StringComparison.OrdinalIgnoreCase))
-                {
-                    subject ??= OAuthEmailProvider.ReadString(header, "value");
-                }
+                from ??= header.Value;
+            }
+            else if (string.Equals(header.Name, "Subject", StringComparison.OrdinalIgnoreCase))
+            {
+                subject ??= header.Value;
             }
         }
 
-        var received = long.TryParse(OAuthEmailProvider.ReadString(root, "internalDate"), NumberStyles.None,
-            CultureInfo.InvariantCulture, out var ms) ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : DateTimeOffset.UnixEpoch;
+        var received = message.InternalDate is long ms && ms >= 0 && ms <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : DateTimeOffset.UnixEpoch;
         return new InboxMessage(id, InboxText.Clean(from, 256), InboxText.Clean(subject, 512), received,
             !labels.Contains("UNREAD"),
-            InboxText.Clean(WebUtility.HtmlDecode(OAuthEmailProvider.ReadString(root, "snippet")), 1024),
-            OAuthEmailProvider.ReadString(root, "threadId") is { } threadId && IsToken(threadId) ? threadId : null);
+            InboxText.Clean(WebUtility.HtmlDecode(message.Snippet), 1024),
+            message.ThreadId is { } threadId && IsToken(threadId) ? threadId : null);
     }
 
-    private static async Task<JsonDocument?> GetAsync(HttpClient client, InboxReadRequest request, string path, CancellationToken ct,
-        EmailProviderFailure? notFound = null)
+    private static async Task<T?> GetAsync<T>(HttpClient client, InboxReadRequest request,
+        Google.Apis.Requests.IClientServiceRequest<T> api, CancellationToken ct, EmailProviderFailure? notFound = null) where T : class
     {
-        var (status, body) = await InboxReaderHttp.GetAsync(client, Api + path, request.AccessToken, ct);
-        if (status is >= HttpStatusCode.OK and <= (HttpStatusCode)299)
+        HttpStatusCode status;
+        T? body;
+        string error;
+        try
+        {
+            (status, body, error) = await GoogleSdkSession.GetAsync(client, api, request.AccessToken, ct);
+        }
+        catch (GooglePayloadException)
+        {
+            throw new EmailProviderException(EmailProviderFailure.Transient);
+        }
+        if (body is not null)
         {
             return body;
         }
-
-        var error = InboxReaderHttp.ErrorText(body);
-        body?.Dispose();
         if (status == HttpStatusCode.NotFound)
         {
             return notFound is { } failure ? throw new EmailProviderException(failure) : null;
@@ -328,25 +348,11 @@ internal static class GmailInboxReader
         throw new EmailProviderException(EmailProviderFailure.Transient);
     }
 
-    private static IEnumerable<string> Ids(JsonElement element, string key, bool nested = false)
-    {
-        if (!element.TryGetProperty(key, out var items) || items.ValueKind != JsonValueKind.Array)
-        {
-            yield break;
-        }
-        foreach (var item in items.EnumerateArray())
-        {
-            var message = nested && item.ValueKind == JsonValueKind.Object && item.TryGetProperty("message", out var m) ? m : item;
-            if (OAuthEmailProvider.ReadString(message, "id") is { } id && IsToken(id))
-            {
-                yield return id;
-            }
-        }
-    }
+    private static IEnumerable<string> Ids(IEnumerable<string?>? ids) =>
+        ids?.OfType<string>().Where(IsToken) ?? [];
 
-    private static string HistoryId(JsonElement root) =>
-        OAuthEmailProvider.ReadString(root, "historyId") is { } id && IsHistoryId(id)
-            ? id : throw new EmailProviderException(EmailProviderFailure.Transient);
+    private static string HistoryId(ulong? id) =>
+        id?.ToString(CultureInfo.InvariantCulture) ?? throw new EmailProviderException(EmailProviderFailure.Transient);
 
     private static bool IsHistoryId(string value) =>
         value.Length is > 0 and <= 20 && value.All(char.IsAsciiDigit);

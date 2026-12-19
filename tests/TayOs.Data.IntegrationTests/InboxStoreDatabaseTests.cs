@@ -17,6 +17,57 @@ namespace TayOs.Tests;
 public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
 {
     [PostgresFact]
+    public async Task TodayOnlyTracksSourcesThatHaveMailAccess()
+    {
+        await using var test = await CreateAsync(postgres);
+        var mailbox = await test.ConnectAsync(test.OwnerId, "google", "mail");
+        Assert.Equal("connected", await test.Accounts.SaveAsync(test.OwnerId, "graph", null,
+            new("calendar", "Calendar only"), new("synthetic-access", "synthetic-refresh", Received.AddHours(1), "synthetic-client"),
+            default, capabilities: ConnectedAccountCapabilities.Calendar));
+        var today = await test.Inbox.GetTodayAsync(test.OwnerId, default);
+
+        Assert.Equal(mailbox, Assert.Single(today.Mailboxes).Alias);
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DismissalAndUndoAreScopedToTheCurrentSavedMessage(bool notForMe)
+    {
+        var disposition = notForMe ? InboxDisposition.NotForMe : InboxDisposition.Handled;
+        await using var test = await CreateAsync(postgres);
+        var alias = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
+        var otherAlias = await test.ConnectAsync(test.OtherOwnerId, "google", "bob-gmail");
+        var message = Message("same", "Please verify", isRead: false);
+        await test.SeedAsync(test.OwnerId, alias, message);
+        await test.SeedAsync(test.OtherOwnerId, otherAlias, message);
+        await test.ClassifyAsync(test.OwnerId, alias, ("same", MailCategory.Verify, MailSuggestion.Archive));
+        await test.ClassifyAsync(test.OtherOwnerId, otherAlias, ("same", MailCategory.Read, MailSuggestion.Keep));
+        var saved = Assert.Single((await test.Inbox.GetTodayAsync(test.OwnerId, default)).NeedsYou.Messages);
+        Assert.Null(await test.Inbox.DismissAsync(test.OtherOwnerId, alias, "same", saved.ContentVersion, disposition, default));
+
+        var undo = Assert.IsType<InboxAttentionUndo>(await test.Inbox.DismissAsync(test.OwnerId, alias, "same", saved.ContentVersion, disposition, default));
+        var dismissed = await test.Inbox.GetOverviewAsync(test.OwnerId, default);
+        Assert.Equal(0, dismissed.NeedsYouTotal);
+        Assert.Empty(dismissed.Group(InboxGroup.SuggestedCleanup).Messages);
+        Assert.False(Assert.Single(dismissed.Group(InboxGroup.LeftAlone).Messages).IsRead);
+        if (notForMe)
+        {
+            await test.ClassifyAsync(test.OwnerId, alias, ("same", MailCategory.Reply, MailSuggestion.Delete));
+            Assert.Equal(0, (await test.Inbox.GetTodayAsync(test.OwnerId, default)).NeedsYou.Total);
+        }
+        Assert.False(await test.Inbox.UndoDismissalAsync(test.OtherOwnerId, undo, default));
+        Assert.True(await test.Inbox.UndoDismissalAsync(test.OwnerId, undo, default));
+        Assert.Equal(MailCategory.Verify, Assert.Single((await test.Inbox.GetTodayAsync(test.OwnerId, default)).NeedsYou.Messages).Attention);
+        Assert.Single((await test.Inbox.GetTodayAsync(test.OtherOwnerId, default)).NeedsYou.Messages);
+
+        var stale = Assert.IsType<InboxAttentionUndo>(await test.Inbox.DismissAsync(test.OwnerId, alias, "same", saved.ContentVersion, disposition, default));
+        await test.SeedAsync(test.OwnerId, alias, message with { Preview = "A new request." });
+        Assert.False(await test.Inbox.UndoDismissalAsync(test.OwnerId, stale, default));
+        Assert.Null(await test.Inbox.DismissAsync(test.OwnerId, alias, "same", saved.ContentVersion, disposition, default));
+    }
+
+    [PostgresFact]
     public async Task OwnersNeverSeeEachOthersMessagesCursorsOrClassifications()
     {
         await using var test = await CreateAsync(postgres);

@@ -1,0 +1,7 @@
+<div class="today-skeleton" role="status" aria-label="@Label" aria-busy="true">
+    <span></span><span></span><span></span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+}

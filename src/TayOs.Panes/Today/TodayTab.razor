@@ -22,34 +22,32 @@
         </PaneCommandBar>
     </CommandBar>
     <ChildContent>
-        @foreach (var notice in new[] { State.CalendarError, State.InboxError, State.Notice }.Where(notice => notice is not null))
+        @if (State.ZoneNotice is { } zoneNotice)
         {
-            <PaneState Kind="PaneStateKind.Notice" State="notice">@notice</PaneState>
+            <PaneState Kind="PaneStateKind.Notice" State="time-zone">
+                @zoneNotice <button type="button" @onclick="State.DismissZoneNotice">Dismiss</button>
+            </PaneState>
         }
         @if (_showSources)
         {
-            <TodaySources Accounts="State.Accounts" Inbox="State.Inbox" Jobs="Context.WorkItems" Busy="State.Working" Time="State.Time"
-                          OnRefreshCalendar="RefreshCalendarAsync" OnRefreshInbox="RefreshInboxAsync" OnIncludeChanged="SetIncludedAsync" />
+            <section id="today-sources" aria-label="Sources" class="today-source-panel">
+                @if (State.Notice is { } notice)
+                {
+                    <p role="status">@notice</p>
+                }
+                <TodaySources Accounts="State.Accounts" Inbox="State.Inbox" Jobs="Context.WorkItems" Busy="State.Working" Time="State.Time"
+                              CalendarError="@State.CalendarError" InboxError="@State.InboxError"
+                              OnRefreshCalendar="RefreshCalendarAsync" OnRefreshInbox="RefreshInboxAsync" OnIncludeChanged="SetIncludedAsync" />
+            </section>
         }
-        else
-        {
-            <CascadingValue Value="_host" IsFixed="true">
-                <div class="today-dashboard">
-                    <div class="today-dashboard__main">
-                        @foreach (var item in _items.Where(item => item.Placement == TodayItemPlacement.Main))
-                        {
-                            @RenderItem(item)
-                        }
-                    </div>
-                    <div class="today-dashboard__side">
-                        @foreach (var item in _items.Where(item => item.Placement == TodayItemPlacement.Side))
-                        {
-                            @RenderItem(item)
-                        }
-                    </div>
-                </div>
-            </CascadingValue>
-        }
+        <CascadingValue Value="@(new TodayItemHost(State, this))">
+            <div class="today-dashboard">
+                @RenderPlacement(TodayItemPlacement.Top, "top")
+                @RenderPlacement(TodayItemPlacement.Primary, "primary")
+                @RenderPlacement(TodayItemPlacement.Main, "main")
+                @RenderPlacement(TodayItemPlacement.Side, "side")
+            </div>
+        </CascadingValue>
     </ChildContent>
 </PaneLayout>
 
@@ -59,13 +57,11 @@
     private TodayPaneState State { get; set; } = default!;
     private bool _showSources;
     private IReadOnlyList<TodayItem> _items = [];
-    private TodayItemHost _host = default!;
 
     protected override void OnInitialized()
     {
         _items = Panes.TodayItems();
         State = new TodayPaneState(CalendarStore, Inbox, Orchestrator, Failures, Clock, Logger, AuthenticationStateTask);
-        _host = new TodayItemHost(State, this);
     }
 
     protected override Task OnParametersSetAsync() => State.LoadAsync(Context.WorkItems, JobsChangedAsync);
@@ -107,8 +103,25 @@
     private Task SetIncludedAsync((string Account, string Calendar, bool Included) change) =>
         State.SetIncludedAsync(change.Account, change.Calendar, change.Included);
 
-    private RenderFragment CommandActions => @<button type="button" class="today-sources-toggle" aria-pressed="@(_showSources ? "true" : "false")"
-                                                      @onclick="() => _showSources = !_showSources">@(_showSources ? "Back to Today" : "Sources")</button>;
+    private RenderFragment CommandActions => @<text>
+        <TodayActiveJobs Jobs="Context.WorkItems" OnOpen="OpenWorkstreamsAsync" />
+        @{
+            var freshness = State.Freshness(Context.WorkItems);
+        }
+        <button type="button" class="today-sources-toggle" data-warning="@freshness.Warning.ToString().ToLowerInvariant()"
+                aria-label="@($"Sources: {freshness.Label}{(freshness.Warning ? " (refresh needed)" : "")}")"
+                aria-expanded="@(_showSources ? "true" : "false")" aria-controls="today-sources"
+                @onclick="() => _showSources = !_showSources">@freshness.Label</button>
+    </text>;
+
+    private Task OpenWorkstreamsAsync() => Navigation?.Navigate.InvokeAsync(new("workstreams")) ?? Task.CompletedTask;
+
+    private RenderFragment RenderPlacement(TodayItemPlacement placement, string name) => @<div class="today-dashboard__@name">
+        @foreach (var item in _items.Where(item => item.Placement == placement))
+        {
+            @RenderItem(item)
+        }
+    </div>;
 
     // Isolates each card so one that fails to render doesn't take down the rest of Today.
     private RenderFragment RenderItem(TodayItem item) =>

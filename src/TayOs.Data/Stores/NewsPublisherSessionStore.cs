@@ -22,7 +22,9 @@ internal interface INewsPublisherSessions
 internal interface INewsPublisherSessionSettings
 {
     Task<List<NewsPublisherSessionView>> ListAsync(Guid owner, CancellationToken ct);
-    Task<bool> SaveAsync(Guid owner, string publisherId, string origin, IReadOnlyList<NewsPublisherCookie> cookies, CancellationToken ct);
+    /// <param name="ownerAdded">True for a publisher the owner added; the session is saved only while it's still listed at this origin.</param>
+    Task<bool> SaveAsync(Guid owner, string publisherId, string origin, IReadOnlyList<NewsPublisherCookie> cookies, CancellationToken ct,
+        bool ownerAdded = false);
     Task<bool> SignOutAsync(Guid owner, string publisherId, CancellationToken ct);
     Task<bool> SetConsentAsync(Guid owner, string publisherId, bool allow, CancellationToken ct);
 }
@@ -48,10 +50,11 @@ internal sealed class NewsPublisherSessionStore(OwnerScopedDbContextFactory cont
         });
 
     public Task<bool> SaveAsync(Guid owner, string publisherId, string origin, IReadOnlyList<NewsPublisherCookie> cookies,
-        CancellationToken ct) => ChangeAsync(owner, async db =>
+        CancellationToken ct, bool ownerAdded = false) => ChangeAsync(owner, async db =>
     {
         if (PublicDestinationPolicy.HttpsOrigin(origin) != origin || cookies.Count is 0 or > NewsPublisherCookie.MaxCookies
-            || cookies.Any(cookie => !cookie.IsValidFor(new Uri(origin).IdnHost)))
+            || cookies.Any(cookie => !cookie.IsValidFor(new Uri(origin).IdnHost))
+            || (ownerAdded && !await NewsPublisherStore.ExistsAsync(db, publisherId, origin, ct)))
         {
             return false;
         }

@@ -1,6 +1,6 @@
 namespace TayOs.Services;
 
-public sealed record AgendaDay(DateOnly Date, CalendarEvent[] Events, CalendarSlot[] FreeTime);
+public sealed record AgendaDay(DateOnly Date, CalendarEvent[] Events, CalendarSlot[] FreeTime, CalendarSlot Bounds);
 public sealed record CalendarSlot(DateTimeOffset Start, DateTimeOffset End);
 public sealed record CalendarConflict(CalendarEvent First, CalendarEvent Second);
 public sealed record CalendarAgenda(AgendaDay[] Days, CalendarConflict[] Conflicts, bool HasCoverage)
@@ -40,7 +40,7 @@ public sealed record CalendarAgenda(AgendaDay[] Days, CalendarConflict[] Conflic
             var dayEvents = events.Where(e => e.AllDayStart is { } day
                 ? day <= date && e.AllDayEnd > date
                 : e.Start < end && e.End > start).ToArray();
-            return new AgendaDay(date, dayEvents, covered ? FreeTime(date, zone, now, busy) : []);
+            return new AgendaDay(date, dayEvents, covered ? FreeTime(date, zone, now, busy) : [], new(start, end));
         }).ToArray();
         return new(days, conflicts.ToArray(), covered);
     }

@@ -1,0 +1,16 @@
+.today-skeleton {
+    display: grid;
+    align-content: space-evenly;
+    block-size: 5rem;
+}
+
+.today-skeleton span {
+    display: block;
+    block-size: 0.65rem;
+    inline-size: 80%;
+    border-radius: 999px;
+    background: var(--line);
+}
+
+.today-skeleton span:nth-child(2) { inline-size: 55%; }
+.today-skeleton span:nth-child(3) { inline-size: 70%; }

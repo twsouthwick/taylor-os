@@ -62,7 +62,8 @@ internal sealed class DigestInboxBriefingJobHandler(IAgentFactory agents, IInbox
         {
             InboxBriefing = new(execution.Id, Guid.NewGuid(), snapshot.GrantRevision, clock.GetUtcNow(), messages, summaries, rows.Count - input.Length)
             {
-                Corrections = snapshot.Corrections
+                Corrections = snapshot.Corrections,
+                UsesSavedDispositions = true
             }
         }, messageText);
     }

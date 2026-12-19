@@ -24,11 +24,12 @@ internal sealed partial class GraphCalendarChanges
         var next = Value(master, "exceptionOccurrences@odata.nextLink");
         if (next.ValueKind == JsonValueKind.String)
         {
-            var inlinePath = calendar.Path + "/events/" + Segment(id) + "/exceptionOccurrences";
-            var mailboxPath = Root + "/events/" + Segment(id) + "/exceptionOccurrences";
-            exceptions.AddRange(await Pages(calendar, next.GetString()!, "UTC",
-                EventLimit - exceptions.Count - cancelled.Length, ct,
-                new Uri(inlinePath).AbsolutePath, new Uri(mailboxPath).AbsolutePath));
+            // The v1.0 SDK has no exceptionOccurrences builder; its continuation stays under the master event's path.
+            var inlinePath = Events(calendar)[Segment(id)].ToGetRequestInformation().URI.AbsolutePath + "/exceptionOccurrences";
+            var mailboxPath = calendar.Graph.Client.Me.Events[Segment(id)].ToGetRequestInformation().URI.AbsolutePath
+                + "/exceptionOccurrences";
+            exceptions.AddRange(await Pages(calendar, Continuation(next.GetString()!), "UTC",
+                EventLimit - exceptions.Count - cancelled.Length, ct, inlinePath, mailboxPath));
         }
         else if (next.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
         {
@@ -149,9 +150,14 @@ internal sealed partial class GraphCalendarChanges
         var until = center.AddDays(Math.Min(2, DateTime.MaxValue.Date.Subtract(center.UtcDateTime.Date).Days));
         // Graph exposes /me/events/{id}/instances. The parent and the selected instance are read
         // separately through the selected-calendar endpoints before they may be modified.
-        var path = Root + "/events/" + Segment(masterId) + "/instances";
-        var rows = await Pages(calendar, path + "?" + Range(from, until) + "&$top=100&" + Query(SafetyFields),
-            byDate ? zone ?? throw Unsupported() : "UTC", EventLimit, ct);
+        var instances = calendar.Graph.Client.Me.Events[Segment(masterId)].Instances.ToGetRequestInformation(config =>
+        {
+            config.QueryParameters.StartDateTime = Format(from);
+            config.QueryParameters.EndDateTime = Format(until);
+            config.QueryParameters.Top = 100;
+            config.QueryParameters.Select = Select(SafetyFields);
+        });
+        var rows = await Pages(calendar, instances, byDate ? zone ?? throw Unsupported() : "UTC", EventLimit, ct);
         JsonElement match = default;
         foreach (var item in Unique(rows))
         {
