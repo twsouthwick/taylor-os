@@ -16,7 +16,7 @@ internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
         if (!string.Equals(tokens.ClientId, registration.ClientId, StringComparison.Ordinal))
         {
             // The operator changed the app registration; the old refresh token cannot be used with it.
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, registration.TokenEndpoint)
@@ -34,7 +34,7 @@ internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
         OAuthEmailProvider.ThrowIfUnavailable(response);
         if (!response.IsSuccessStatusCode)
         {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
 
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
@@ -67,6 +67,6 @@ internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
         };
     }
 
-    private static EmailProviderException InvalidTokenResponse(string path) =>
-        new(EmailProviderFailure.ReconnectRequired) { InvalidTokenResponsePath = path };
+    private static AccountProviderException InvalidTokenResponse(string path) =>
+        new(AccountProviderFailure.ReconnectRequired) { InvalidTokenResponsePath = path };
 }

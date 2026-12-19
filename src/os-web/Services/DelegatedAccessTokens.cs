@@ -23,7 +23,7 @@ internal sealed class DelegatedAccessTokens(IConnectedAccountStore accounts, Con
 
     private async Task<string> RenewAsync(CancellationToken ct)
     {
-        var registration = settings.Find(grant.Provider) ?? throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+        var registration = settings.Find(grant.Provider) ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         var refreshed = await tokenRefresher.RefreshAsync(client, registration, grant.Tokens, time.GetUtcNow(), ct);
         var saved = await accounts.SaveRefreshedTokensAsync(ownerId, grant, refreshed, ct);
         if (saved is null)

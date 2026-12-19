@@ -44,7 +44,7 @@ internal interface IAccessTokenSource
 /// Features own auth through <see cref="Tokens"/>, so their methods take no client or token.
 /// </summary>
 internal sealed class AccountBinding(Guid ownerId, MailboxGrant grant, IAccessTokenSource tokens, HttpClient mailClient,
-    ConnectedAccountScopes scopes, IServiceProvider services)
+    ConnectedAccountScopes scopes, IServiceProvider services, ConnectedAccountRegistration? registration = null)
 {
     public Guid OwnerId => ownerId;
     public MailboxGrant Grant => grant;
@@ -59,6 +59,18 @@ internal sealed class AccountBinding(Guid ownerId, MailboxGrant grant, IAccessTo
     public bool Allows(ConnectedAccountCapabilities capability) =>
         grant.Capabilities.HasFlag(capability) && scopes.Supports(grant.Provider, capability);
 
+    /// <summary>
+    /// True when the grant includes <paramref name="capability"/> and a registered component asks for
+    /// <paramref name="scope"/> as part of it. Stored grants don't keep their scope list, so this relies on the capability
+    /// having been recorded when all of its registered scopes were granted; a grant from before a component was registered
+    /// fails at the provider and needs a reconnect.
+    /// </summary>
+    public bool Allows(ConnectedAccountCapabilities capability, string scope) =>
+        Allows(capability) && scopes.Includes(grant.Provider, capability, scope);
+
+    /// <summary>True when the grant was issued to the app registration that is configured now.</summary>
+    public bool IsCurrentClient => registration is not null && registration.ClientId == grant.Tokens.ClientId;
+
     /// <summary>True when the owner enabled cleanup, which grants its write scope, and a component registered that scope.</summary>
     public bool AllowsCleanup =>
         grant.CleanupEnabled && Allows(ConnectedAccountCapabilities.Mail) && scopes.Cleanup(grant.Provider).Length > 0;
@@ -67,7 +79,7 @@ internal sealed class AccountBinding(Guid ownerId, MailboxGrant grant, IAccessTo
 /// <summary>The standard OAuth 2.0 code exchange with PKCE and OpenID Connect user info, shared by both providers.</summary>
 internal abstract class OAuthAccountProvider : IAccountProvider
 {
-    private static readonly Type[] Features = [typeof(IInboxChangesFeature), typeof(ICalendarReadFeature), typeof(IMailMoveFeature)];
+    protected static readonly Type[] Features = [typeof(IInboxChangesFeature), typeof(ICalendarReadFeature), typeof(IMailMoveFeature)];
 
     public abstract AccountProviderKind Kind { get; }
     public abstract IReadOnlyList<string> SignInScopes { get; }
@@ -120,7 +132,7 @@ internal abstract class OAuthAccountProvider : IAccountProvider
         OAuthEmailProvider.ThrowIfUnavailable(response);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
         if (!response.IsSuccessStatusCode)
         {
@@ -151,12 +163,12 @@ internal abstract class OAuthAccountProvider : IAccountProvider
         }
     }
 
-    /// <summary>Binds calendar reads when the grant includes them and calendar sync registered its reader.</summary>
-    protected static void BindCalendarRead(AccountBinding binding, IFeatureCollection features, ICalendarReader? reader)
+    /// <summary>Binds calendar reads when the grant includes them and calendar sync registered the provider's reader.</summary>
+    protected static void BindCalendarRead(AccountBinding binding, IFeatureCollection features, CalendarRead? read)
     {
-        if (binding.Allows(ConnectedAccountCapabilities.Calendar) && reader is not null)
+        if (binding.Allows(ConnectedAccountCapabilities.Calendar) && read is not null)
         {
-            features.Set<ICalendarReadFeature>(new CalendarReadFeature(binding, reader));
+            features.Set<ICalendarReadFeature>(new CalendarReadFeature(binding, read));
         }
     }
 
@@ -170,11 +182,16 @@ internal abstract class OAuthAccountProvider : IAccountProvider
 /// <summary>Outlook accounts, through Microsoft Graph.</summary>
 internal sealed class GraphAccountProvider(TimeProvider time) : OAuthAccountProvider
 {
-    internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Graph, "Outlook");
+    internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Graph, "Outlook")
+    {
+        Service = "Microsoft"
+    };
     internal static readonly string[] Scopes = ["openid", "profile", "email", "offline_access"];
+    private static readonly Type[] GraphFeatures = [.. Features, typeof(ICalendarWriteFeature)];
 
     public override AccountProviderKind Kind => ProviderKind;
     public override IReadOnlyList<string> SignInScopes => Scopes;
+    public override IReadOnlyCollection<Type> SupportedFeatures => GraphFeatures;
 
     public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
@@ -183,7 +200,14 @@ internal sealed class GraphAccountProvider(TimeProvider time) : OAuthAccountProv
             features.Set<IInboxChangesFeature>(new InboxChangesFeature(binding,
                 (client, request, ct) => GraphInboxReader.ReadAsync(client, request, time, ct)));
         }
-        BindCalendarRead(binding, features, binding.Services.GetService<IOutlookCalendarProvider>());
+        BindCalendarRead(binding, features,
+            binding.Services.GetService<GraphCalendarProvider>() is { } reader ? reader.ReadCalendarsAsync : null);
+        // Only Outlook supports calendar changes. They need the write scope the calendar grant includes.
+        if (binding.Allows(ConnectedAccountCapabilities.Calendar, GraphCalendarChanges.WriteScope)
+            && binding.Services.GetService<GraphCalendarChanges>() is { } changes)
+        {
+            features.Set<ICalendarWriteFeature>(new GraphCalendarWriteFeature(binding, changes));
+        }
         BindMailMove(binding, features);
     }
 }
@@ -191,7 +215,11 @@ internal sealed class GraphAccountProvider(TimeProvider time) : OAuthAccountProv
 /// <summary>Gmail and Google Calendar accounts.</summary>
 internal sealed class GoogleAccountProvider : OAuthAccountProvider
 {
-    internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Google, "Gmail");
+    internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Google, "Gmail")
+    {
+        Service = "Google",
+        CalendarLabel = "Google"
+    };
     internal static readonly string[] Scopes = ["openid", "profile", "email"];
 
     public override AccountProviderKind Kind => ProviderKind;
@@ -203,7 +231,8 @@ internal sealed class GoogleAccountProvider : OAuthAccountProvider
         {
             features.Set<IInboxChangesFeature>(new InboxChangesFeature(binding, GmailInboxReader.ReadAsync));
         }
-        BindCalendarRead(binding, features, binding.Services.GetService<IGoogleCalendarProvider>());
+        BindCalendarRead(binding, features,
+            binding.Services.GetService<GoogleCalendarProvider>() is { } reader ? reader.ReadCalendarsAsync : null);
         BindMailMove(binding, features);
     }
 }

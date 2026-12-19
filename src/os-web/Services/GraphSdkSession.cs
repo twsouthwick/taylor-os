@@ -70,7 +70,7 @@ internal sealed class GraphSdkSession
         && uri.IdnHost == Host && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
     /// <summary>
-    /// Sends one SDK request. Unsuccessful statuses map to <see cref="EmailProviderException"/> (reconnect or throttling)
+    /// Sends one SDK request. Unsuccessful statuses map to <see cref="AccountProviderException"/> (reconnect or throttling)
     /// or <see cref="HttpRequestException"/> with only the status code; unreadable bodies throw
     /// <see cref="GraphPayloadException"/>. Neither carries response content.
     /// </summary>
@@ -85,15 +85,15 @@ internal sealed class GraphSdkSession
         }
         catch (ClaimsChallengeException)
         {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
         catch (ApiException ex)
         {
             throw ex.ResponseStatusCode switch
             {
                 (int)HttpStatusCode.Unauthorized or (int)HttpStatusCode.Forbidden =>
-                    new EmailProviderException(EmailProviderFailure.ReconnectRequired),
-                (int)HttpStatusCode.TooManyRequests => new EmailProviderException(EmailProviderFailure.Throttled),
+                    new AccountProviderException(AccountProviderFailure.ReconnectRequired),
+                (int)HttpStatusCode.TooManyRequests => new AccountProviderException(AccountProviderFailure.Throttled),
                 > 0 and var status => new HttpRequestException("Microsoft Graph returned an unsuccessful status.", null,
                     (HttpStatusCode)status),
                 _ => new HttpRequestException("Microsoft Graph returned an unsuccessful response.")

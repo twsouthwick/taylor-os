@@ -13,8 +13,11 @@ namespace TayOs.Services;
 /// through its request adapter; responses are read as JSON so preview, version and recurrence checks see exactly what
 /// Graph returned. Writes are sent once and never re-sent by the SDK.
 /// </summary>
-internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlookCalendarChanges
+internal sealed partial class GraphCalendarChanges(HttpClient client)
 {
+    /// <summary>The delegated scope calendar changes need. Calendar grants include it while changes are registered.</summary>
+    internal const string WriteScope = "Calendars.ReadWrite";
+
     private const int EventLimit = 500;
     private const int ScanLimit = 5000;
     private const string SourceProperty = "String {6d3f2a8e-5b7c-4e19-9a42-1c8b7e0f3d55} Name CalendarUtilitiesSource";
@@ -25,8 +28,8 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
     private const string SafetyFields = "id,type,attendees,isOrganizer,changeKey,seriesMasterId,originalStart,occurrenceId,isCancelled,start,end";
     private const string MasterFields = Fields + ",exceptionOccurrences,cancelledOccurrences";
 
-    public async Task<CalendarChangeSet> PreviewAsync(CalendarChangeRequest request, MailboxGrant destination,
-        MailboxGrant? source, CancellationToken ct)
+    public async Task<CalendarChangeSet> PreviewAsync(CalendarChangeRequest request, GraphCalendarAccess destination,
+        GraphCalendarAccess? source, CancellationToken ct)
     {
         var (from, until) = Window(request);
         var target = await ReadCalendar(request.Destination, destination, writable: true, ct);
@@ -48,7 +51,7 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
         return await PreviewImport(origin, target, from, until, request.RemoveMissing, ct);
     }
 
-    public async Task<string?> ApplyAsync(CalendarSelection destination, MailboxGrant grant, CalendarChange change,
+    public async Task<string?> ApplyAsync(CalendarSelection destination, GraphCalendarAccess grant, CalendarChange change,
         IReadOnlyDictionary<string, string> created, Func<CancellationToken, Task<IAsyncDisposable>> beforeWrite,
         CancellationToken ct)
     {
@@ -173,11 +176,11 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
         return isCreate ? confirmedId : null;
     }
 
-    private async Task<Calendar> ReadCalendar(CalendarSelection selection, MailboxGrant grant, bool writable,
+    private async Task<Calendar> ReadCalendar(CalendarSelection selection, GraphCalendarAccess grant, bool writable,
         CancellationToken ct)
     {
         ValidateGrant(selection, grant);
-        var graph = new GraphSdkSession(client, grant.Tokens.AccessToken);
+        var graph = new GraphSdkSession(client, grant.AccessToken);
         var data = await Get(graph, graph.Client.Me.Calendars[Segment(selection.CalendarId)]
             .ToGetRequestInformation(config => config.QueryParameters.Select = ["id", "name", "canEdit"]), "UTC", ct);
         if (Text(data, "id") != selection.CalendarId)
@@ -191,10 +194,9 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
         return new(graph, selection.CalendarId, Text(data, "name") ?? "Unnamed calendar", grant);
     }
 
-    private static void ValidateGrant(CalendarSelection selection, MailboxGrant grant)
+    private static void ValidateGrant(CalendarSelection selection, GraphCalendarAccess grant)
     {
-        if (selection.Connection != grant.ConnectionId || grant.Provider != ConnectedAccountProviders.Graph
-            || string.IsNullOrEmpty(grant.ProviderAccountId))
+        if (selection.Connection != grant.ConnectionId || string.IsNullOrEmpty(grant.ProviderAccountId))
         {
             throw Stale();
         }
@@ -386,5 +388,45 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
         new("calendar_paging", "Microsoft returned an invalid calendar continuation.");
     private static JobFailedException Limit() => new("calendar_limit", "Too many Outlook events matched. Choose a smaller date range.");
 
-    private sealed record Calendar(GraphSdkSession Graph, string Id, string Name, MailboxGrant Grant);
+    private sealed record Calendar(GraphSdkSession Graph, string Id, string Name, GraphCalendarAccess Grant);
+}
+
+/// <summary>One Outlook account's calendar access for a request: its connection, its Graph account and a current token.</summary>
+internal sealed record GraphCalendarAccess(string ConnectionId, string ProviderAccountId, string AccessToken)
+{
+    public override string ToString() => nameof(GraphCalendarAccess);
+}
+
+/// <summary>Outlook calendar changes for one bound account. The binding owns the token and its refresh.</summary>
+internal sealed class GraphCalendarWriteFeature(AccountBinding binding, GraphCalendarChanges changes) : ICalendarWriteFeature
+{
+    public async Task<CalendarChangeSet> PreviewAsync(CalendarChangeRequest request, ICalendarWriteFeature? source,
+        CancellationToken ct)
+    {
+        // An import reads its source through Graph as well, so the source must be an Outlook account that allows changes.
+        if (source is not (null or GraphCalendarWriteFeature))
+        {
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        }
+        var destination = await AccessAsync(ct);
+        var origin = source is GraphCalendarWriteFeature graph
+            ? ReferenceEquals(graph, this) ? destination : await graph.AccessAsync(ct)
+            : null;
+        return await changes.PreviewAsync(request, destination, origin, ct);
+    }
+
+    public async Task<string?> ApplyAsync(CalendarSelection destination, CalendarChange change,
+        IReadOnlyDictionary<string, string> created, Func<CancellationToken, Task<IAsyncDisposable>> beforeWrite,
+        CancellationToken ct) =>
+        await changes.ApplyAsync(destination, await AccessAsync(ct), change, created, beforeWrite, ct);
+
+    private async Task<GraphCalendarAccess> AccessAsync(CancellationToken ct)
+    {
+        // A grant issued to an earlier app registration can't be used with the current one; the owner must reconnect.
+        if (!binding.IsCurrentClient)
+        {
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        }
+        return new(binding.Grant.ConnectionId, binding.Grant.ProviderAccountId, await binding.Tokens.GetAsync(ct));
+    }
 }

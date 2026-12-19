@@ -48,7 +48,7 @@ internal sealed class InboxTriageJob(InboxTriageStore store, IInboxConversationR
                     {
                         messages = await reader.ReadAsync(client, grant.Provider, thread, AuthorizeReadAsync, run.Token);
                     }
-                    catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired && tokens.CanRetryRejected)
+                    catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && tokens.CanRetryRejected)
                     {
                         await AuthorizeAsync(run.Token);
                         await tokens.RefreshAsync(run.Token);
@@ -96,11 +96,11 @@ internal sealed class InboxTriageJob(InboxTriageStore store, IInboxConversationR
         {
             throw new JobReconnectException(ex.Message);
         }
-        catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
         {
             throw new JobReconnectException("Reconnect the mailbox in Accounts before triaging it.");
         }
-        catch (Exception ex) when (ex is EmailProviderException or HttpRequestException or JsonException or GraphPayloadException
+        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or JsonException or GraphPayloadException
             || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
             throw new TransientJobException("The provider could not return the complete conversation.", "triage_provider_unavailable");

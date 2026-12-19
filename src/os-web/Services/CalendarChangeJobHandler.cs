@@ -4,25 +4,27 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeSafety safety,
-    IConnectedAccountStore accounts, IOutlookCalendarProvider refresh, IOutlookCalendarChanges outlook,
-    ConnectedAccountSettings settings, TimeProvider clock, ILogger<CalendarChangeJobHandler> logger)
+    IConnectedAccountStore accounts, IConnectedAccountBinder binder, TimeProvider clock, ILogger<CalendarChangeJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
     private static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(15);
 
+    // The destination's calendar name, such as "Outlook", once its account is bound.
+    private string _label = "The calendar provider";
+
     /// <summary>
-    /// Confirmed imports and clears write Outlook events. Like calendar sync, this is optional at connect: a grant without
-    /// it still connects mail, and Accounts offers a reconnect to enable calendar.
+    /// Confirmed imports and clears write calendar events, which only Outlook supports. Like calendar sync, this is optional
+    /// at connect: a grant without it still connects mail, and Accounts offers a reconnect to enable calendar.
     /// </summary>
     public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) =>
         services.AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, "Calendars.ReadWrite");
+            ConnectedAccountScopeUse.Optional, GraphCalendarChanges.WriteScope);
 
     public static void Register(IServiceCollection services)
     {
         AddConnectedAccountScopes(services);
         services.AddSingleton<ICalendarChangeSafety, CalendarChangeSafety>();
-        services.AddHttpClient<IOutlookCalendarChanges, GraphCalendarChanges>(client => client.Timeout = TimeSpan.FromSeconds(25))
+        services.AddHttpClient<GraphCalendarChanges>(client => client.Timeout = TimeSpan.FromSeconds(25))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
         services.AddScoped<CalendarChangeJobHandler>();
@@ -34,25 +36,34 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
+        _label = "The calendar provider";
         try
         {
             return execution.Kind == JobKind.PreviewCalendarChanges
                 ? await PreviewAsync(payload, execution, ct)
                 : await ApplyAsync(payload, execution, ct);
         }
-        catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
         {
             throw Reconnect();
         }
-        catch (Exception ex) when (ex is EmailProviderException or HttpRequestException or JsonException
+        catch (AccountFeatureUnavailableException ex) when (ex.Feature == typeof(ICalendarWriteFeature))
+        {
+            throw ex.Reason == AccountFeatureUnavailableReason.NotAllowed
+                ? Reconnect()
+                : new JobFailedException("calendar_changes_not_supported",
+                    $"{ex.Provider.CalendarLabel} calendars can't be changed here. No calendar changes were made.");
+        }
+        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or JsonException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            logger.LogWarning("Outlook calendar review failed ({FailureType}).", ex.GetType().Name);
+            logger.LogWarning("Calendar change review failed ({FailureType}).", ex.GetType().Name);
             if (execution.Kind == JobKind.PreviewCalendarChanges)
             {
-                throw new TransientJobException("Outlook could not be read. No calendar changes were made.", "calendar_unavailable");
+                throw new TransientJobException($"{_label} could not be read. No calendar changes were made.", "calendar_unavailable");
             }
-            throw new JobFailedException("calendar_unavailable", "Outlook could not be checked. No calendar changes were made. Create a fresh preview.");
+            throw new JobFailedException("calendar_unavailable",
+                $"{_label} could not be checked. No calendar changes were made. Create a fresh preview.");
         }
     }
 
@@ -67,16 +78,16 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         var destination = await RequireScopeAsync(execution.OwnerId, request.Destination.Connection, ct);
         var source = request.Source is null ? null : request.Source.Connection == destination.Alias ? destination
             : await RequireScopeAsync(execution.OwnerId, request.Source.Connection, ct);
-        var (destinationGrant, sourceGrant) = await ReadGrantsAsync(execution.OwnerId, destination, source, ct);
-        var changes = await outlook.PreviewAsync(request, destinationGrant, sourceGrant, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(execution.OwnerId, destination, source, ct);
+        var changes = await destinationCalendar.PreviewAsync(request, sourceCalendar, ct);
         await RequireCurrentAsync(execution.OwnerId, destination, source, ct);
         var plan = new CalendarChangePlan(execution.OwnerId, execution.Id, clock.GetUtcNow() + PreviewLifetime,
             request, destination, source, changes);
         var (_, end) = request.GetWindow();
         var names = (await accounts.ListAsync(execution.OwnerId, ct)).ToDictionary(account => account.Id, account => account.DisplayName);
-        var destinationLabel = $"{names.GetValueOrDefault(destination.Alias, "Outlook")} / {changes.DestinationName}";
+        var destinationLabel = $"{names.GetValueOrDefault(destination.Alias, _label)} / {changes.DestinationName}";
         var scope = source is not null
-            ? $"{names.GetValueOrDefault(source.Alias, "Outlook")} / {changes.SourceName} → {destinationLabel}" : destinationLabel;
+            ? $"{names.GetValueOrDefault(source.Alias, _label)} / {changes.SourceName} → {destinationLabel}" : destinationLabel;
         TabSummary[] summaries = [
             new("scope", scope, "Reviewed scope",
                 $"{request.From:yyyy-MM-dd} to {end:yyyy-MM-dd} UTC (end excluded).", "Calendar"),
@@ -84,7 +95,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             .. changes.Actions.Select(action => new TabSummary(action.Key, action.Title, action.Label, action.Details, "Calendar"))
         ];
         return new(new JobResult(summaries, [], 0, 0) { CalendarPlan = plan },
-            changes.Actions.Length == 0 ? "No calendar changes to apply." : "Review the exact Outlook changes before applying.");
+            changes.Actions.Length == 0 ? "No calendar changes to apply." : $"Review the exact {_label} changes before applying.");
     }
 
     private async Task<JobOutcome> ApplyAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -100,8 +111,8 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             throw Stale();
         }
         await RequireCurrentAsync(plan.Owner, plan.Destination, plan.Source, ct);
-        var (destinationGrant, sourceGrant) = await ReadGrantsAsync(plan.Owner, plan.Destination, plan.Source, ct);
-        var current = await outlook.PreviewAsync(plan.Request, destinationGrant, sourceGrant, ct);
+        var (destinationCalendar, sourceCalendar) = await BindAsync(plan.Owner, plan.Destination, plan.Source, ct);
+        var current = await destinationCalendar.PreviewAsync(plan.Request, sourceCalendar, ct);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(plan.Changes), JsonSerializer.SerializeToElement(current)))
         {
             throw Stale();
@@ -118,10 +129,10 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             var armed = false;
             try
             {
-                var id = await outlook.ApplyAsync(plan.Request.Destination, destinationGrant, action, created, BeforeWriteAsync, ct);
+                var id = await destinationCalendar.ApplyAsync(plan.Request.Destination, action, created, BeforeWriteAsync, ct);
                 if (!armed)
                 {
-                    throw new InvalidOperationException("Outlook did not run the write guard.");
+                    throw new InvalidOperationException("The calendar write did not run its guard.");
                 }
                 if (id is not null)
                 {
@@ -133,28 +144,28 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             {
                 if (armed)
                 {
-                    await SaveReceiptAsync("Untouched", "Cancelled before the Outlook request was sent.");
+                    await SaveReceiptAsync("Untouched", $"Cancelled before the {_label} request was sent.");
                 }
                 throw;
             }
-            catch (Exception ex) when (ex is JobFailureException or EmailProviderException or HttpRequestException
+            catch (Exception ex) when (ex is JobFailureException or AccountProviderException or HttpRequestException
                 or JsonException or InvalidOperationException or OperationCanceledException)
             {
-                logger.LogWarning("Outlook calendar apply stopped ({FailureType}).", ex.GetType().Name);
-                var ambiguous = armed && ex is not (JobFailedException or JobReconnectException or EmailProviderException)
+                logger.LogWarning("Calendar change apply stopped ({FailureType}).", ex.GetType().Name);
+                var ambiguous = armed && ex is not (JobFailedException or JobReconnectException or AccountProviderException)
                     && (ex is not HttpRequestException http || http.StatusCode is null || (int)http.StatusCode >= 500);
                 result = result with { FailedSteps = 1 };
                 var message = ambiguous
-                    ? "Outlook did not confirm the outcome. Reconcile it with a fresh preview; do not replay."
+                    ? $"{_label} did not confirm the outcome. Reconcile it with a fresh preview; do not replay."
                     : ex is JobFailureException { UserMessage: { } reason } ? reason
                     : ex is CalendarChangeRejectedException changeRejected ? changeRejected.Message
-                    : "Outlook stopped accepting changes. Create a fresh preview before applying more changes.";
+                    : $"{_label} stopped accepting changes. Create a fresh preview before applying more changes.";
                 await SaveReceiptAsync(ambiguous ? "Outcome unconfirmed" : "Failed", message);
                 return new(result, message);
             }
 
             result = result with { SuccessfulSteps = result.SuccessfulSteps + 1 };
-            await SaveReceiptAsync("Applied", "Outlook confirmed the change.");
+            await SaveReceiptAsync("Applied", $"{_label} confirmed the change.");
             index++;
 
             async Task<IAsyncDisposable> BeforeWriteAsync(CancellationToken token)
@@ -164,7 +175,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
                 {
                     summaries[index] = summaries[index] with { Value = "Outcome unconfirmed" };
                     await execution.ReportAsync(execution.Checkpoint + 1, progress,
-                        "Sending a reviewed change to Outlook.", result with { Summaries = summaries }, token);
+                        $"Sending a reviewed change to {_label}.", result with { Summaries = summaries }, token);
                     armed = true;
                     return guard;
                 }
@@ -183,34 +194,32 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
                     (index + 1) * 99 / summaries.Length, message, result);
             }
         }
-        return new(result, "Outlook calendar changes applied.");
+        return new(result, $"{_label} calendar changes applied.");
     }
 
-    private async Task<(MailboxGrant Destination, MailboxGrant? Source)> ReadGrantsAsync(Guid owner,
+    private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(Guid owner,
         CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
     {
-        var destinationGrant = await ReadGrantAsync(owner, destination, ct);
-        return (destinationGrant, source is null ? null : source == destination ? destinationGrant : await ReadGrantAsync(owner, source, ct));
+        var destinationCalendar = await BindAsync(owner, destination, ct, destination: true);
+        return (destinationCalendar,
+            source is null ? null : source == destination ? destinationCalendar : await BindAsync(owner, source, ct));
     }
 
-    private async Task<MailboxGrant> ReadGrantAsync(Guid owner, CalendarConnection scope, CancellationToken ct)
+    private async Task<ICalendarWriteFeature> BindAsync(Guid owner, CalendarConnection scope, CancellationToken ct,
+        bool destination = false)
     {
         var grant = await accounts.GetGrantAsync(owner, scope.Alias, ct);
         if (grant is null || grant.Revision != scope.Revision)
         {
             throw Stale();
         }
-        if (grant.Provider != ConnectedAccountProviders.Graph || !grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar)
-            || settings.Find(ConnectedAccountSettings.Graph)?.ClientId != grant.Tokens.ClientId)
+        // The account has calendar changes only where its provider supports them and the grant includes calendar access.
+        var account = binder.Bind(owner, grant) ?? throw Reconnect();
+        if (destination)
         {
-            throw Reconnect();
+            _label = account.Provider.CalendarLabel;
         }
-        if (grant.Tokens.ExpiresAtUtc <= clock.GetUtcNow().AddMinutes(1))
-        {
-            var tokens = await refresh.RefreshGrantAsync(new(owner, grant.ProviderAccountId), grant.Tokens, ct);
-            grant = await accounts.SaveRefreshedTokensAsync(owner, grant, tokens, ct) ?? throw Stale();
-        }
-        return grant;
+        return account.Require<ICalendarWriteFeature>();
     }
 
     private async Task<CalendarConnection> RequireScopeAsync(Guid owner, string alias, CancellationToken ct) =>
@@ -226,8 +235,9 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
     }
 
     private static JobFailedException Stale() =>
-        new("calendar_preview_stale", "The Outlook connections, calendars or events changed, or the preview expired. Create a fresh preview.");
+        new("calendar_preview_stale",
+            "The calendar connections, calendars or events changed, or the preview expired. Create a fresh preview.");
 
     private static JobReconnectException Reconnect() =>
-        new("Reconnect Outlook in Accounts, allow calendar write access, then create a fresh preview.", "calendar_reconnect");
+        new("Reconnect the account in Accounts, allow calendar write access, then create a fresh preview.", "calendar_reconnect");
 }

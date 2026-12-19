@@ -1,28 +1,25 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 
 namespace TayOs.Services;
 
-internal enum CalendarWriteResult { Saved, LeaseLost, ConnectionChanged, GrantChanged }
+internal enum CalendarWriteResult { Saved, LeaseLost, ConnectionChanged }
 
 /// <summary>
 /// The durable part of a calendar connection: its inclusion settings, last successful refresh and
 /// shared-cache generation. Calendar events are never stored here; they live only in the shared cache.
 /// </summary>
-/// <param name="SupportsChanges">Whether the Calendar pane can import into or clear this connection's calendars (Outlook only).</param>
+/// <param name="Provider">The stored provider key. The app decides from the provider's features what the connection supports.</param>
 internal sealed record CalendarSettings(string Id, string Name, HashSet<string> Excluded, DateTimeOffset? SyncedAt,
-    long CacheGeneration, bool SupportsChanges = false);
+    long CacheGeneration, string Provider);
 
 internal interface ICalendarSyncStore
 {
     Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, MailboxGrant original, CancellationToken ct);
-    Task<CalendarWriteResult> SaveRefreshedGrantAsync(JobLease lease, MailboxGrant original,
-        DelegatedTokens tokens, CancellationToken ct);
 }
 
-internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection, TimeProvider clock)
+internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, TimeProvider clock)
     : ICalendarSyncStore
 {
     private const int MaxCalendarIdLength = 1024;
@@ -39,8 +36,7 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataP
             })
             .ToArrayAsync(ct);
         return accounts.Select(a => new CalendarSettings(a.ConnectionId, a.DisplayName!,
-            ParseExcluded(a.ExcludedCalendarIds), a.CalendarSyncedAt, a.Generation ?? 0,
-            a.Provider == ConnectedAccountProviders.Graph)).ToArray();
+            ParseExcluded(a.ExcludedCalendarIds), a.CalendarSyncedAt, a.Generation ?? 0, a.Provider)).ToArray();
     }
 
     /// <summary>
@@ -74,19 +70,6 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataP
         SaveAsync(lease, original, current =>
         {
             current.CalendarSyncedAt = clock.GetUtcNow();
-            return CalendarWriteResult.Saved;
-        }, ct);
-
-    public Task<CalendarWriteResult> SaveRefreshedGrantAsync(JobLease lease, MailboxGrant original,
-        DelegatedTokens tokens, CancellationToken ct) =>
-        SaveAsync(lease, original, current =>
-        {
-            if (!current.ProtectedTokens.AsSpan().SequenceEqual(original.ProtectedTokens))
-            {
-                return CalendarWriteResult.GrantChanged;
-            }
-            current.ProtectedTokens = ConnectedAccountStore.TokenProtector(protection, lease.OwnerId, original.Provider,
-                original.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
             return CalendarWriteResult.Saved;
         }, ct);
 

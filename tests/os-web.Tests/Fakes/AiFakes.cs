@@ -107,7 +107,7 @@ internal sealed class FakeMailContentSource : IMailContentSource
         return this;
     }
 
-    public void SetFailure(Guid ownerId, EmailProviderFailure? failure) => Provider.SetFailure(_mailboxes[ownerId], failure);
+    public void SetFailure(Guid ownerId, AccountProviderFailure? failure) => Provider.SetFailure(_mailboxes[ownerId], failure);
 
     public async Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
         CancellationToken cancellationToken)

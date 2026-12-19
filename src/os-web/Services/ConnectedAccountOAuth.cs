@@ -228,7 +228,7 @@ internal sealed class ConnectedAccountOAuthHandler(
         {
             return Reject("provider request failed");
         }
-        catch (EmailProviderException ex)
+        catch (AccountProviderException ex)
         {
             return Reject($"provider reported {ex.Failure}");
         }

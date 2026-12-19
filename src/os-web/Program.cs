@@ -38,7 +38,7 @@ builder.Services.TryAddSingleton<INewsRefreshStore, NewsRefreshStore>();
 builder.Services.TryAddSingleton<IArticleReader, ArticleReader>();
 builder.Services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
 // Binds an owner's connected account and its features for one job or request (#290).
-builder.Services.TryAddScoped<IConnectedAccountResolver, ConnectedAccountResolver>();
+ConnectedAccountResolver.Register(builder.Services);
 builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();

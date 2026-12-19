@@ -104,7 +104,7 @@ public sealed class SyncInboxJobHandlerTests
         // The first page of the refresh succeeds and the second fails; nothing from the refresh is applied.
         test.Provider.InboxPageSize = 1;
         test.Provider.Deliver(test.Mailbox, Message("b", "Second"), Message("c", "Third"));
-        test.Provider.FailInboxReadAfter(test.Mailbox, 1, EmailProviderFailure.Transient);
+        test.Provider.FailInboxReadAfter(test.Mailbox, 1, AccountProviderFailure.Transient);
         await Assert.ThrowsAsync<TransientJobException>(test.RunAsync);
 
         Assert.Single(test.Applied);
@@ -114,12 +114,12 @@ public sealed class SyncInboxJobHandlerTests
     }
 
     [Theory]
-    [InlineData(nameof(EmailProviderFailure.Throttled), "slow down")]
-    [InlineData(nameof(EmailProviderFailure.Transient), "temporarily unavailable")]
+    [InlineData(nameof(AccountProviderFailure.Throttled), "slow down")]
+    [InlineData(nameof(AccountProviderFailure.Transient), "temporarily unavailable")]
     public async Task ProviderFailuresAreRecordedAndRetried(string failure, string message)
     {
         var test = new Harness();
-        test.Provider.SetFailure(test.Mailbox, Enum.Parse<EmailProviderFailure>(failure));
+        test.Provider.SetFailure(test.Mailbox, Enum.Parse<AccountProviderFailure>(failure));
 
         await Assert.ThrowsAsync<TransientJobException>(test.RunAsync);
 
@@ -145,7 +145,7 @@ public sealed class SyncInboxJobHandlerTests
     public async Task ARejectedGrantRequiresReconnectAndMakesCachedContentUnreachable()
     {
         var test = new Harness();
-        test.Provider.SetFailure(test.Mailbox, EmailProviderFailure.ReconnectRequired);
+        test.Provider.SetFailure(test.Mailbox, AccountProviderFailure.ReconnectRequired);
 
         await Assert.ThrowsAsync<JobReconnectException>(test.RunAsync);
 
@@ -224,7 +224,7 @@ public sealed class SyncInboxJobHandlerTests
     {
         var refresher = Substitute.For<IDelegatedTokenRefresher>();
         refresher.RefreshAsync(default!, default!, default!, default, default).ThrowsAsyncForAnyArgs(
-            new EmailProviderException(EmailProviderFailure.ReconnectRequired));
+            new AccountProviderException(AccountProviderFailure.ReconnectRequired));
         var test = new Harness(tokenRefresher: refresher);
         test.Provider.RejectedAccessTokens.Add("synthetic-access");
 
@@ -265,7 +265,7 @@ public sealed class SyncInboxJobHandlerTests
     public async Task AReconnectFailureFromASupersededGrantStillMakesCachedContentUnreachable()
     {
         var test = new Harness();
-        test.Provider.SetFailure(test.Mailbox, EmailProviderFailure.ReconnectRequired);
+        test.Provider.SetFailure(test.Mailbox, AccountProviderFailure.ReconnectRequired);
         test.Inbox.RecordFailureAsync(default, default!, default, default!, default!, default).ReturnsForAnyArgs(false);
 
         await Assert.ThrowsAsync<JobReconnectException>(test.RunAsync);
@@ -304,7 +304,7 @@ public sealed class SyncInboxJobHandlerTests
     public async Task AFailureThatCannotBeRecordedStillRetriesTheJob()
     {
         var test = new Harness();
-        test.Provider.SetFailure(test.Mailbox, EmailProviderFailure.Transient);
+        test.Provider.SetFailure(test.Mailbox, AccountProviderFailure.Transient);
         test.Inbox.RecordFailureAsync(default, default!, default, default!, default!, default)
             .ThrowsAsyncForAnyArgs(new NpgsqlException("Simulated transient failure.", new TimeoutException()));
 

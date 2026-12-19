@@ -19,7 +19,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Messages` | The Messages pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Messages` namespace. It lists the owner's recent conversations (source, subject, participant and message counts, latest activity and Needs you) with each connection's last Inbox sync through `IMessagesPaneSource`, which carries no message text. The host adapter reads Core's `IMessageThreadSource` and the Inbox sync state; the pane generates no content. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Today` | The Today pane (components, descriptor and scoped styles) in the shared Razor Class Library, with its `today.js` time-zone module in the library's `wwwroot`. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. Outlook and Inbox sync, persistence and job execution stay in the host and `TayOs.Data`. |
-| `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues Outlook import and clear jobs through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
+| `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues import and clear jobs, for accounts whose provider supports calendar changes (Outlook today), through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
 | `src/TayOs.NewsBrowser` | The separate publisher sign-in worker. It opens isolated Playwright browser windows, routes every request through `BrowserRequestPolicy` and its own hardened HTTP client, and returns the publisher's cookies to the web host, which encrypts and stores them. A build check allows only Core and ServiceDefaults project references. See [its README](src/TayOs.NewsBrowser/README.md). |
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, plus the News sign-in worker for local runs, and passes resource references and connection settings to the host. |
 | `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web` and `news-browser`. |
@@ -186,9 +186,9 @@ still go to the normal process output. See [Monitoring](deploy/OPERATIONS.md#mon
 Standard HTTP resilience is opt-in, not a factory default. Only the dedicated Graph and Google
 calendar read clients use it: one retry for transient GET/HEAD failures, leaving HTTP 429 to
 the existing job policy. Keep their handlers separate so a circuit opened for one provider doesn't
-affect the other. Calendar grant refresh already shares one client across both providers; it and
-the Outlook preview/apply client each have their own deadlines and no retry pipeline because token
-exchanges and confirmed writes must not be replayed. Mailbox writes, OAuth backchannels, and
+affect the other. Calendar token refresh goes through the account binding's token source, which
+shares the Inbox sync client; it and the Outlook preview/apply client each have their own deadlines
+and no retry pipeline because token exchanges and confirmed writes must not be replayed. Mailbox writes, OAuth backchannels, and
 embedding POSTs also stay outside standard resilience.
 
 Public News uses a dedicated named `IHttpClientFactory` client with no automatic redirects,
@@ -246,7 +246,9 @@ its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
 
 `IConnectedAccountResolver.GetAsync(ownerId, alias, ct)` binds an account for one job or request
 from the owner's stored grant, capabilities and settings, with a token source that refreshes itself.
-It never caches or shares accounts, so each call reads only that owner's grant. Read a feature with
+It never caches or shares accounts, so each call reads only that owner's grant. A job that has
+already read the grant, and fences its own writes on that grant's revision, binds it with the
+internal `IConnectedAccountBinder.Bind(ownerId, grant)` instead of reading it again. Read a feature with
 `account.Get<T>()` or `account.Has<T>()`. `account.Require<T>()` throws
 `AccountFeatureUnavailableException` when it's missing: `NotAllowed` when the provider supports the
 feature but the grant or settings don't allow it, or `NotSupported` when the provider can't. The job
@@ -257,6 +259,19 @@ check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision 
 Each provider is an internal `IAccountProvider` in `src/os-web/Services/AccountProviders.cs`
 (`GraphAccountProvider`, `GoogleAccountProvider`). It owns its kind and label, its sign-in scopes, the
 OAuth code exchange and user info, and `BindFeatures`, which adds the features one account has.
+Messages take their names from the account's `AccountProviderKind`: `Label` for the account,
+`CalendarLabel` for its calendar and `Service` for the company behind its APIs. Don't branch on the
+provider ID.
+
+Calendar code uses two features from `src/os-web/Services/AccountFeatures.cs`.
+`ICalendarReadFeature` reads the account's calendars (`ProviderCalendar`) for a window; both providers
+bind it when the grant includes calendar access. It renews an expiring token, refreshes a rejected one
+once and reads again, and reports an unreadable token response as `CalendarPayloadException`.
+`ICalendarWriteFeature` previews and applies reviewed calendar changes. Only Outlook binds it
+(`GraphCalendarWriteFeature`), when the account has the Calendar capability and calendar changes
+registered `Calendars.ReadWrite` as part of it; the Calendar
+pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
+`AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
 To add a provider:
 
@@ -272,7 +287,8 @@ To add a feature:
 1. Define its interface in os-web (Core if panes or other projects need it). Its methods take no
    `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
 2. In each provider that supports it, set it in `BindFeatures` only when the binding allows it, for
-   example `binding.Allows(ConnectedAccountCapabilities.Mail)` for granted scopes or
+   example `binding.Allows(ConnectedAccountCapabilities.Mail)` for granted scopes,
+   `binding.Allows(capability, scope)` when the feature needs one scope of that capability, or
    `binding.AllowsCleanup` for cleanup moves, and add it to `SupportedFeatures`.
 3. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`.
 

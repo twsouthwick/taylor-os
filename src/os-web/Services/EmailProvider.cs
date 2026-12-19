@@ -19,14 +19,6 @@ internal sealed record InboxReadRequest(EmailMailbox Mailbox, string Provider, s
 internal sealed record InboxChanges(
     IReadOnlyList<InboxMessage> Upserts, IReadOnlyList<string> Removed, string NextCursor, bool HasMore, bool IsFullSnapshot);
 
-internal enum EmailProviderFailure { ReconnectRequired, Throttled, Transient, CursorExpired, Incomplete }
-
-internal sealed class EmailProviderException(EmailProviderFailure failure) : Exception(failure.ToString())
-{
-    public EmailProviderFailure Failure { get; } = failure;
-    public string? InvalidTokenResponsePath { get; init; }
-}
-
 internal interface IEmailProvider
 {
     Task<IReadOnlyList<EmailMessage>> ListMessagesAsync(EmailMailbox mailbox, CancellationToken ct);
@@ -59,11 +51,11 @@ internal sealed class OAuthEmailProvider(TimeProvider time) : IEmailProvider
     {
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {
-            throw new EmailProviderException(EmailProviderFailure.Throttled);
+            throw new AccountProviderException(AccountProviderFailure.Throttled);
         }
         if ((int)response.StatusCode >= 500)
         {
-            throw new EmailProviderException(EmailProviderFailure.Transient);
+            throw new AccountProviderException(AccountProviderFailure.Transient);
         }
     }
 

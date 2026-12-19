@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace TayOs.Services;
 
@@ -14,12 +15,17 @@ internal sealed class ConnectedAccountResolver(
     IHttpClientFactory http,
     IServiceProvider services,
     TimeProvider time,
-    ILogger<ConnectedAccountResolver> logger) : IConnectedAccountResolver
+    ILogger<ConnectedAccountResolver> logger) : IConnectedAccountResolver, IConnectedAccountBinder
 {
     public async Task<IConnectedAccount?> GetAsync(Guid ownerId, string alias, CancellationToken ct)
     {
         var grant = await accounts.GetGrantAsync(ownerId, alias, ct);
-        if (grant is null || grant.ConnectionId != alias || services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
+        return grant is null || grant.ConnectionId != alias ? null : Bind(ownerId, grant);
+    }
+
+    public IConnectedAccount? Bind(Guid ownerId, MailboxGrant grant)
+    {
+        if (services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
         {
             return null;
         }
@@ -28,10 +34,30 @@ internal sealed class ConnectedAccountResolver(
         var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
         var features = new FeatureCollection();
         features.Set(new AccountFeatureSupport(provider.SupportedFeatures));
-        provider.BindFeatures(new AccountBinding(ownerId, grant, tokens, client, scopes, services), features);
-        return new ConnectedAccount(ownerId, alias, provider.Kind,
+        provider.BindFeatures(
+            new AccountBinding(ownerId, grant, tokens, client, scopes, services, settings.Find(grant.Provider)), features);
+        return new ConnectedAccount(ownerId, grant.ConnectionId, provider.Kind,
             string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features));
     }
+
+    /// <summary>Registers the resolver for both the public lookup and grant-based binding.</summary>
+    public static IServiceCollection Register(IServiceCollection services)
+    {
+        services.TryAddScoped<ConnectedAccountResolver>();
+        services.TryAddScoped<IConnectedAccountResolver>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
+        services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
+        return services;
+    }
+}
+
+/// <summary>
+/// Binds an account from a grant the caller already read, for jobs that also fence their writes on that grant's revision.
+/// The caller must have read <paramref name="grant"/> for <paramref name="ownerId"/>.
+/// </summary>
+internal interface IConnectedAccountBinder
+{
+    /// <summary>Returns the bound account, or null when no provider is registered for the grant.</summary>
+    IConnectedAccount? Bind(Guid ownerId, MailboxGrant grant);
 }
 
 internal sealed record ConnectedAccount(Guid OwnerId, string Alias, AccountProviderKind Provider, string DisplayName,

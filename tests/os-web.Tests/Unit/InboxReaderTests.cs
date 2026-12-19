@@ -187,7 +187,7 @@ public sealed class InboxReaderTests
         });
         using var client = new HttpClient(transport);
 
-        var ex = await Assert.ThrowsAsync<EmailProviderException>(() => GraphInboxReader.ReadAsync(client,
+        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => GraphInboxReader.ReadAsync(client,
             new InboxReadRequest(Mailbox, "graph", "token", "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=d"),
             TimeProvider.System, default));
 
@@ -249,15 +249,15 @@ public sealed class InboxReaderTests
         foreach (var cursor in new[] { "delta:https://attacker.example.test/collect", "unknown", "delta:http://graph.microsoft.com/v1.0/x",
             "full:https://graph.microsoft.com:8443/v1.0/x", "delta:https://user@graph.microsoft.com/v1.0/x" })
         {
-            var ex = await Assert.ThrowsAsync<EmailProviderException>(() =>
+            var ex = await Assert.ThrowsAsync<AccountProviderException>(() =>
                 GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", cursor), TimeProvider.System, default));
-            Assert.Equal(EmailProviderFailure.CursorExpired, ex.Failure);
+            Assert.Equal(AccountProviderFailure.CursorExpired, ex.Failure);
         }
         Assert.Empty(transport.Requests);
 
-        var gone = await Assert.ThrowsAsync<EmailProviderException>(() => GraphInboxReader.ReadAsync(client,
+        var gone = await Assert.ThrowsAsync<AccountProviderException>(() => GraphInboxReader.ReadAsync(client,
             new InboxReadRequest(Mailbox, "graph", "token", "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=old"), TimeProvider.System, default));
-        Assert.Equal(EmailProviderFailure.CursorExpired, gone.Failure);
+        Assert.Equal(AccountProviderFailure.CursorExpired, gone.Failure);
     }
 
     [Fact]
@@ -304,9 +304,9 @@ public sealed class InboxReaderTests
         Assert.Equal(["g1", "g3"], history.Removed.Order());
         Assert.Equal(("120", false, false), (history.NextCursor, history.HasMore, history.IsFullSnapshot));
 
-        var expired = await Assert.ThrowsAsync<EmailProviderException>(() =>
+        var expired = await Assert.ThrowsAsync<AccountProviderException>(() =>
             GmailInboxReader.ReadAsync(historyClient, new InboxReadRequest(Mailbox, "google", "token", "5"), default));
-        Assert.Equal(EmailProviderFailure.CursorExpired, expired.Failure);
+        Assert.Equal(AccountProviderFailure.CursorExpired, expired.Failure);
         Assert.All(transport.Requests.Concat(archived.Requests), r => Assert.Equal(HttpMethod.Get, r.Method));
     }
 
@@ -351,22 +351,22 @@ public sealed class InboxReaderTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized, "{}", nameof(EmailProviderFailure.ReconnectRequired))]
-    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"insufficientPermissions\"}]}}", nameof(EmailProviderFailure.ReconnectRequired))]
-    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"rateLimitExceeded\"}]}}", nameof(EmailProviderFailure.Throttled))]
-    [InlineData(HttpStatusCode.ServiceUnavailable, "{}", nameof(EmailProviderFailure.Transient))]
-    [InlineData(HttpStatusCode.Found, "", nameof(EmailProviderFailure.Transient))]
-    [InlineData(HttpStatusCode.OK, "[]", nameof(EmailProviderFailure.Transient))]
-    [InlineData(HttpStatusCode.OK, "{\"historyId\":\"not-a-number\"}", nameof(EmailProviderFailure.Transient))]
+    [InlineData(HttpStatusCode.Unauthorized, "{}", nameof(AccountProviderFailure.ReconnectRequired))]
+    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"insufficientPermissions\"}]}}", nameof(AccountProviderFailure.ReconnectRequired))]
+    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"rateLimitExceeded\"}]}}", nameof(AccountProviderFailure.Throttled))]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "{}", nameof(AccountProviderFailure.Transient))]
+    [InlineData(HttpStatusCode.Found, "", nameof(AccountProviderFailure.Transient))]
+    [InlineData(HttpStatusCode.OK, "[]", nameof(AccountProviderFailure.Transient))]
+    [InlineData(HttpStatusCode.OK, "{\"historyId\":\"not-a-number\"}", nameof(AccountProviderFailure.Transient))]
     public async Task GmailFailuresMapToSyncFailuresWithASingleRequest(HttpStatusCode status, string body, string failure)
     {
         var transport = new Transport(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
         using var client = new HttpClient(transport);
 
-        var error = await Assert.ThrowsAsync<EmailProviderException>(() =>
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() =>
             GmailInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "google", "token", null), default));
 
-        Assert.Equal(Enum.Parse<EmailProviderFailure>(failure), error.Failure);
+        Assert.Equal(Enum.Parse<AccountProviderFailure>(failure), error.Failure);
         Assert.Single(transport.Requests);
     }
 
@@ -396,11 +396,11 @@ public sealed class InboxReaderTests
         Assert.Equal(("new-access", "old-refresh", now.AddHours(1)), (refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAtUtc));
 
         transport.Respond = _ => new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":"invalid_grant"}""") };
-        var rejected = await Assert.ThrowsAsync<EmailProviderException>(() => refresher.RefreshAsync(client, registration, tokens, now, default));
-        Assert.Equal(EmailProviderFailure.ReconnectRequired, rejected.Failure);
-        var otherClient = await Assert.ThrowsAsync<EmailProviderException>(() =>
+        var rejected = await Assert.ThrowsAsync<AccountProviderException>(() => refresher.RefreshAsync(client, registration, tokens, now, default));
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, rejected.Failure);
+        var otherClient = await Assert.ThrowsAsync<AccountProviderException>(() =>
             refresher.RefreshAsync(client, registration, tokens with { ClientId = "previous" }, now, default));
-        Assert.Equal(EmailProviderFailure.ReconnectRequired, otherClient.Failure);
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, otherClient.Failure);
     }
 
     private static object Metadata(string id, params string[] labels) => new

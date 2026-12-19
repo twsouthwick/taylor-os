@@ -52,7 +52,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         {
             reads.Add(thread.Key);
             if (thread.ConversationId is null) return [Message("a", "Review report")];
-            if (incomplete) throw new EmailProviderException(EmailProviderFailure.Transient);
+            if (incomplete) throw new AccountProviderException(AccountProviderFailure.Transient);
             return [Message("sent", archivedText, 0), Message("b", "Acknowledged", 1), Message("c", "Promotion", 2)];
         });
         var agent = new FakeAIAgent(NeedsReply, ThreadReply, ThreadReply);

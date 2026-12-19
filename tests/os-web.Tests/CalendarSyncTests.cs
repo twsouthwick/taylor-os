@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.Today;
@@ -46,8 +47,28 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddSingleton<ISharedCache, SharedCache>();
         SyncCalendarJobHandler.Register(services);
         services.AddCalendarPaneInputs();
-        services.AddSingleton<IOutlookCalendarProvider>(fake);
-        services.AddSingleton<IGoogleCalendarProvider>(fake);
+        services.AddOptions().AddSingleton<ConnectedAccountScopes>();
+        // Tokens that expire during the test are renewed through the account binding, as in production.
+        services.AddSingleton(new ConnectedAccountSettings(key => key switch
+        {
+            "GRAPH_CLIENT_ID" => "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a",
+            "GRAPH_CLIENT_SECRET" => "synthetic-secret",
+            "GRAPH_TENANT_ID" => "common",
+            "GOOGLE_CLIENT_ID" => "synthetic-client.apps.googleusercontent.com",
+            "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
+            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
+            _ => null
+        }));
+        var refresher = Substitute.For<IDelegatedTokenRefresher>();
+        refresher.RefreshAsync(default!, default!, default!, default, default).ReturnsForAnyArgs(call =>
+            call.Arg<DelegatedTokens>() with { AccessToken = "synthetic-refreshed-access", ExpiresAtUtc = clock.GetUtcNow().AddHours(1) });
+        services.AddSingleton(refresher);
+        services.AddHttpClient();
+        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph,
+            (_, _) => new FakeCalendarAccountProvider(new GraphAccountProvider(clock), fake));
+        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Google,
+            (_, _) => new FakeCalendarAccountProvider(new GoogleAccountProvider(), fake));
+        ConnectedAccountResolver.Register(services);
         await using var provider = services.BuildServiceProvider();
         var orchestrator = new PostgresAgentOrchestrator(queue, provider.GetServices<JobHandlerRegistration>());
         var calendars = provider.GetRequiredService<ICalendarPaneSource>();
@@ -65,10 +86,10 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var otherMailbox = fake.Seed(other, "outlook", "Other Outlook");
         var now = clock.GetUtcNow();
         var first = new CalendarEvent("first", null, "First", now.AddHours(1), now.AddHours(2), null, null, "busy", "accepted", false);
-        fake.SeedCalendars(mailbox, new OutlookCalendar("same-calendar-id", "Personal", [first]));
-        fake.SeedCalendars(secondMailbox, new OutlookCalendar("same-calendar-id", "Work", [first with { Title = "Second account" }]));
-        fake.SeedCalendars(otherMailbox, new OutlookCalendar("same-calendar-id", "Other personal", [first with { Title = "Other owner" }]));
-        fake.SeedCalendars(googleMailbox, new OutlookCalendar("primary", "Google primary", [first with { Title = "Google event" }]));
+        fake.SeedCalendars(mailbox, new ProviderCalendar("same-calendar-id", "Personal", [first]));
+        fake.SeedCalendars(secondMailbox, new ProviderCalendar("same-calendar-id", "Work", [first with { Title = "Second account" }]));
+        fake.SeedCalendars(otherMailbox, new ProviderCalendar("same-calendar-id", "Other personal", [first with { Title = "Other owner" }]));
+        fake.SeedCalendars(googleMailbox, new ProviderCalendar("primary", "Google primary", [first with { Title = "Google event" }]));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
@@ -132,7 +153,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Single(Assert.Single(await calendars.ReadAsync(other, default)).Included!.Calendars);
 
         clock.Now = now.AddHours(1);
-        fake.SetCalendarFailure(mailbox, EmailProviderFailure.Transient);
+        fake.SetCalendarFailure(mailbox, AccountProviderFailure.Transient);
         await QueueAsync(owner, graphAlias);
         var failure = await Assert.ThrowsAsync<TransientJobException>(RunNextAsync);
         Assert.Equal("calendar_unavailable", failure.ErrorCode);
@@ -156,7 +177,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
 
         // A revoked grant ends in Reconnect and bumps the generation; reconnecting clears that outcome so Today
         // can refresh the agenda again.
-        fake.SetCalendarFailure(secondMailbox, EmailProviderFailure.ReconnectRequired);
+        fake.SetCalendarFailure(secondMailbox, AccountProviderFailure.ReconnectRequired);
         await QueueAsync(owner, secondAlias);
         var revoked = await Assert.ThrowsAsync<JobReconnectException>(RunNextAsync);
         Assert.Equal("calendar_reconnect", revoked.ErrorCode);

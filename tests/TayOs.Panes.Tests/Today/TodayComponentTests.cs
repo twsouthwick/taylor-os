@@ -21,7 +21,7 @@ public sealed class TodayComponentTests
         var standup = Event("Standup", 10, 11);
         var tomorrow = Event("Planning", 10, 11) with { Start = Now.AddDays(1).AddHours(2), End = Now.AddDays(1).AddHours(3) };
         var agenda = CalendarAgenda.Create([new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
-            [new OutlookCalendar("work", "Work", [standup, Event("Design", 10.5, 11.5), tomorrow])])], Now, TimeZoneInfo.Utc);
+            [new ProviderCalendar("work", "Work", [standup, Event("Design", 10.5, 11.5), tomorrow])])], Now, TimeZoneInfo.Utc);
         var opened = false;
         var card = ui.Render<TodayWeek>(parameters => parameters.Add(a => a.Agenda, agenda).Add(a => a.Time, Utc)
             .Add(a => a.OnCalendar, () => opened = true));
@@ -59,7 +59,7 @@ public sealed class TodayComponentTests
         await using var ui = new BunitContext();
         var declined = Event("Lunch", 10, 11) with { Response = "declined" };
         var agenda = CalendarAgenda.Create([new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
-            [new OutlookCalendar("work", "Work", [Event("Standup", 10, 11), Event("Design", 10.5, 11.5),
+            [new ProviderCalendar("work", "Work", [Event("Standup", 10, 11), Event("Design", 10.5, 11.5),
                 Event("Retro", 11.25, 12), Event("Touching event", 12, 12.5), declined])])], Now, TimeZoneInfo.Utc);
         var day = agenda.Days[0];
 
@@ -104,7 +104,7 @@ public sealed class TodayComponentTests
         await using var ui = new BunitContext();
         (string Calendar, bool Included)? change = null;
         var account = new CalendarAccount("outlook-1", "Alice Outlook", new CalendarSnapshot(Now, Now.AddDays(7),
-            [new OutlookCalendar("work", "Work", [])]), ["work"], Now);
+            [new ProviderCalendar("work", "Work", [])]), ["work"], Now);
 
         var source = ui.Render<CalendarSource>(parameters => parameters
             .Add(s => s.Account, account).Add(s => s.Time, Utc).Add(s => s.Job, Job("cal", WorkItemStatus.Running))
