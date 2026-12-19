@@ -142,6 +142,7 @@ public sealed class GoogleCalendarProviderTests
     [InlineData(HttpStatusCode.Unauthorized, """{"error":{"message":"invalid"}}""", nameof(EmailProviderFailure.ReconnectRequired))]
     [InlineData(HttpStatusCode.Forbidden, """{"error":{"errors":[{"reason":"insufficientPermissions"}]}}""", nameof(EmailProviderFailure.ReconnectRequired))]
     [InlineData(HttpStatusCode.Forbidden, """{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}""", nameof(EmailProviderFailure.Throttled))]
+    [InlineData(HttpStatusCode.TooManyRequests, """{"error":{"message":"try later"}}""", nameof(EmailProviderFailure.Throttled))]
     [InlineData(HttpStatusCode.NotFound, """{"error":{"message":"missing"}}""", nameof(EmailProviderFailure.Transient))]
     public async Task ProviderErrorsMapToTheSyncFailureKinds(HttpStatusCode status, string body, string failure)
     {
@@ -150,6 +151,25 @@ public sealed class GoogleCalendarProviderTests
         var error = await Assert.ThrowsAsync<EmailProviderException>(() => ReadAsync(client));
 
         Assert.Equal(Enum.Parse<EmailProviderFailure>(failure), error.Failure);
+    }
+
+    [Fact]
+    public async Task CancellingAnInFlightReadStopsTheCalendarRequest()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = new HttpClient(new StubTransport(async (_, ct) =>
+        {
+            started.SetResult();
+            return await response.Task.WaitAsync(ct);
+        }));
+        var read = ReadAsync(client, cancellation.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Theory]
@@ -182,12 +202,12 @@ public sealed class GoogleCalendarProviderTests
         Assert.Equal(EmailProviderFailure.ReconnectRequired, error.Failure);
     }
 
-    private static Task<OutlookCalendar[]> ReadAsync(HttpClient client)
+    private static Task<OutlookCalendar[]> ReadAsync(HttpClient client, CancellationToken ct = default)
     {
         var provider = new GoogleCalendarProvider(client, client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
             new FakeTimeProvider(Start));
         return provider.ReadCalendarsAsync(new(Guid.NewGuid(), "synthetic-account"),
-            new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), default);
+            new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), ct);
     }
 
     private static Google.Apis.Calendar.v3.Data.Event Event(string json) =>
@@ -201,12 +221,17 @@ public sealed class GoogleCalendarProviderTests
         _ => null
     });
 
-    private sealed class StubTransport(Func<HttpRequestMessage, (HttpStatusCode Status, string Body)> respond) : HttpMessageHandler
+    private sealed class StubTransport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public StubTransport(Func<HttpRequestMessage, (HttpStatusCode Status, string Body)> respond) : this((request, _) =>
         {
             var (status, body) = respond(request);
             return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+        })
+        {
         }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            respond(request, cancellationToken);
     }
 }
