@@ -6,51 +6,23 @@ using Microsoft.Graph.Models;
 
 namespace TayOs.Services;
 
-/// <summary>Reads one connection's calendars for <c>SyncCalendar</c>. Each provider implements it with read-only requests.</summary>
-internal interface ICalendarReader
-{
-    Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct);
-    Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
-        DateTimeOffset from, DateTimeOffset until, CancellationToken ct);
-}
-
-internal interface IOutlookCalendarProvider : ICalendarReader;
-
-// Stage and path are parser-owned metadata, never taken from the response.
-internal sealed class OutlookCalendarPayloadException(string stage, string jsonPath)
-    : Exception("Outlook returned unreadable calendar or authorization data.")
-{
-    public string Stage { get; } = stage;
-    public string JsonPath { get; } = jsonPath;
-}
-
-internal sealed class GraphCalendarProvider(HttpClient client,
-    [FromKeyedServices(SyncCalendarJobHandler.GrantRefreshClientName)] HttpClient refreshClient, ConnectedAccountSettings settings,
-    IDelegatedTokenRefresher tokenRefresher, TimeProvider clock)
-    : IOutlookCalendarProvider
+/// <summary>
+/// Reads an Outlook account's calendars through Microsoft Graph with read-only requests. The account's
+/// <see cref="ICalendarReadFeature"/> calls it with the binding's current token.
+/// </summary>
+internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountSettings settings)
 {
     private const string CalendarList = "calendar list";
     private const string Events = "events";
     private const string ItemPath = "$.value[*]";
     private const string NextLinkPath = "$['@odata.nextLink']";
 
-    public Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct)
-    {
-        var registration = settings.Find(ConnectedAccountSettings.Graph);
-        if (registration is null || string.IsNullOrEmpty(grant.RefreshToken))
-        {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
-        }
-
-        return tokenRefresher.RefreshAsync(refreshClient, registration, grant, clock.GetUtcNow(), ct);
-    }
-
-    public async Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
-        DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
+    public async Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
+        CancellationToken ct)
     {
         if (settings.Find(ConnectedAccountSettings.Graph) is not { } registration || registration.ClientId != grant.ClientId)
         {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
         var graph = new GraphSdkSession(client, grant.AccessToken);
         var calendarList = graph.Client.Me.Calendars;
@@ -67,7 +39,7 @@ internal sealed class GraphCalendarProvider(HttpClient client,
 
         var startDateTime = from.ToString("O", CultureInfo.InvariantCulture);
         var endDateTime = until.ToString("O", CultureInfo.InvariantCulture);
-        var result = new List<OutlookCalendar>();
+        var result = new List<ProviderCalendar>();
         foreach (var calendar in calendars)
         {
             var id = RequiredString(calendar.Id, "id", CalendarList);
@@ -115,22 +87,22 @@ internal sealed class GraphCalendarProvider(HttpClient client,
             }
             catch (GraphPayloadException ex)
             {
-                throw new OutlookCalendarPayloadException(stage, ex.JsonPath);
+                throw new CalendarPayloadException(stage, ex.JsonPath);
             }
             if (!root.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array)
             {
-                throw new OutlookCalendarPayloadException(stage, "$.value");
+                throw new CalendarPayloadException(stage, "$.value");
             }
             if (root.TryGetProperty("@odata.nextLink", out var link) && link.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             {
-                throw new OutlookCalendarPayloadException(stage, NextLinkPath);
+                throw new CalendarPayloadException(stage, NextLinkPath);
             }
             results.AddRange(items(page) ?? []);
             next = page.OdataNextLink;
             if (next is not null && (!Uri.TryCreate(next, UriKind.Absolute, out var uri) || !GraphSdkSession.IsGraphEndpoint(uri)
                 || uri.AbsolutePath != first.AbsolutePath || !visited.Add(uri.AbsoluteUri)))
             {
-                throw new OutlookCalendarPayloadException(stage, NextLinkPath);
+                throw new CalendarPayloadException(stage, NextLinkPath);
             }
         } while (next is not null);
         return results;
@@ -140,7 +112,7 @@ internal sealed class GraphCalendarProvider(HttpClient client,
     {
         var start = GetInstant(item.Start, "start");
         var end = GetInstant(item.End, "end");
-        var allDay = item.IsAllDay ?? throw new OutlookCalendarPayloadException(Events, $"{ItemPath}.isAllDay");
+        var allDay = item.IsAllDay ?? throw new CalendarPayloadException(Events, $"{ItemPath}.isAllDay");
         var zone = allDay && item.OriginalStartTimeZone is { } zoneId ? CalendarAgenda.FindZone(zoneId) : null;
         var hasAllDayDates = allDay && (zone is not null
             || start.TimeOfDay == TimeSpan.Zero && end.TimeOfDay == TimeSpan.Zero);
@@ -149,7 +121,7 @@ internal sealed class GraphCalendarProvider(HttpClient client,
             hasAllDayDates ? EventDate(start, zone) : null,
             hasAllDayDates ? EventDate(end, zone) : null,
             WireValue(item.ShowAs) ?? "unknown", WireValue(item.ResponseStatus?.Response) ?? "none",
-            item.IsCancelled ?? throw new OutlookCalendarPayloadException(Events, $"{ItemPath}.isCancelled"))
+            item.IsCancelled ?? throw new CalendarPayloadException(Events, $"{ItemPath}.isCancelled"))
         {
             HasUnknownAllDayDates = allDay && !hasAllDayDates
         };
@@ -165,15 +137,15 @@ internal sealed class GraphCalendarProvider(HttpClient client,
         var path = $"{ItemPath}.{field}";
         if (value is null)
         {
-            throw new OutlookCalendarPayloadException(Events, path);
+            throw new CalendarPayloadException(Events, path);
         }
         if (!string.Equals(RequiredString(value.TimeZone, "timeZone", Events, path), "UTC", StringComparison.OrdinalIgnoreCase))
         {
-            throw new OutlookCalendarPayloadException(Events, $"{path}.timeZone");
+            throw new CalendarPayloadException(Events, $"{path}.timeZone");
         }
         return DateTimeOffset.TryParse(RequiredString(value.DateTime, "dateTime", Events, path), CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant)
-            ? instant : throw new OutlookCalendarPayloadException(Events, $"{path}.dateTime");
+            ? instant : throw new CalendarPayloadException(Events, $"{path}.dateTime");
     }
 
     // The cached agenda keeps Graph's wire values ("busy", "tentativelyAccepted"), not SDK enum names.
@@ -183,5 +155,5 @@ internal sealed class GraphCalendarProvider(HttpClient client,
             : null;
 
     private static string RequiredString(string? value, string field, string stage, string path = ItemPath) =>
-        value is { Length: > 0 } ? value : throw new OutlookCalendarPayloadException(stage, $"{path}.{field}");
+        value is { Length: > 0 } ? value : throw new CalendarPayloadException(stage, $"{path}.{field}");
 }

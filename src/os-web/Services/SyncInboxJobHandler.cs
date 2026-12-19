@@ -42,12 +42,12 @@ internal sealed class SyncInboxJobHandler(
         try
         {
             var grant = await accounts.GetGrantAsync(ownerId, alias, ct)
-                ?? throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+                ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             fence = fence with { GrantRevision = grant.Revision };
             if ((grant.Capabilities & ConnectedAccountCapabilities.Mail) == 0)
-                throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+                throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             var provider = services.GetKeyedService<IEmailProvider>(grant.Provider)
-                ?? throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+                ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             var client = http.CreateClient(HttpClientName);
             var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
             var mailbox = new EmailMailbox(ownerId, grant.ProviderAccountId);
@@ -59,7 +59,7 @@ internal sealed class SyncInboxJobHandler(
             {
                 batch = await ReadAsync(provider, client, tokens, mailbox, grant.Provider, cursor, false, consent is not null, ct);
             }
-            catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.CursorExpired && cursor is not null)
+            catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.CursorExpired && cursor is not null)
             {
                 // The provider no longer accepts the cursor. Take a fresh snapshot; it replaces the old one only if it completes.
                 logger.LogInformation("Inbox cursor for job {JobId} expired; taking a new snapshot.", execution.Id);
@@ -102,14 +102,14 @@ internal sealed class SyncInboxJobHandler(
             return new JobOutcome(new JobResult([new TabSummary($"{execution.Id}-inbox", payload.Title, detail, null, payload.Source)], [], 1, 0),
                 "Inbox synced. No mailbox changes were made.");
         }
-        catch (EmailProviderException ex)
+        catch (AccountProviderException ex)
         {
             var (status, message) = ex.Failure switch
             {
-                EmailProviderFailure.ReconnectRequired => (InboxSyncStatus.Reconnect, "Reconnect the account to resume Inbox sync."),
-                EmailProviderFailure.Throttled => (InboxSyncStatus.Failed, "The provider asked Taylor OS to slow down. Sync will retry."),
-                EmailProviderFailure.CursorExpired => (InboxSyncStatus.Failed, "The provider rejected a new snapshot. Sync will retry."),
-                EmailProviderFailure.Incomplete => (InboxSyncStatus.Failed, "The provider or sync limit prevented a complete Inbox snapshot. The previous briefing is unchanged."),
+                AccountProviderFailure.ReconnectRequired => (InboxSyncStatus.Reconnect, "Reconnect the account to resume Inbox sync."),
+                AccountProviderFailure.Throttled => (InboxSyncStatus.Failed, "The provider asked Taylor OS to slow down. Sync will retry."),
+                AccountProviderFailure.CursorExpired => (InboxSyncStatus.Failed, "The provider rejected a new snapshot. Sync will retry."),
+                AccountProviderFailure.Incomplete => (InboxSyncStatus.Failed, "The provider or sync limit prevented a complete Inbox snapshot. The previous briefing is unchanged."),
                 _ => (InboxSyncStatus.Failed, "The provider was temporarily unavailable. Sync will retry.")
             };
             await RecordFailureAsync(ownerId, alias, status, message, fence);
@@ -119,7 +119,7 @@ internal sealed class SyncInboxJobHandler(
                 await accounts.BumpCacheGenerationAsync(ownerId, alias, CancellationToken.None);
                 throw new JobReconnectException();
             }
-            if (ex.Failure == EmailProviderFailure.Incomplete)
+            if (ex.Failure == AccountProviderFailure.Incomplete)
                 throw new JobFailedException("incomplete_inbox", message);
             throw new TransientJobException();
         }
@@ -159,7 +159,7 @@ internal sealed class SyncInboxJobHandler(
             {
                 changes = await provider.ReadInboxChangesAsync(client, new InboxReadRequest(mailbox, providerName, token, cursor, entireInbox), ct);
             }
-            catch (EmailProviderException ex) when (ex.Failure == EmailProviderFailure.ReconnectRequired && tokens.CanRetryRejected)
+            catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && tokens.CanRetryRejected)
             {
                 // The access token may have expired during a long read. Refresh once and retry this page.
                 token = await tokens.RefreshAsync(ct);
@@ -186,9 +186,9 @@ internal sealed class SyncInboxJobHandler(
 
         // Too many changes to apply at once: a saved cursor is replaced by a bounded snapshot instead of
         // retrying the same backlog forever. A snapshot that is still too large can't be applied.
-        throw new EmailProviderException(full
-            ? entireInbox ? EmailProviderFailure.Incomplete : EmailProviderFailure.Transient
-            : EmailProviderFailure.CursorExpired);
+        throw new AccountProviderException(full
+            ? entireInbox ? AccountProviderFailure.Incomplete : AccountProviderFailure.Transient
+            : AccountProviderFailure.CursorExpired);
     }
 
     private async Task RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string message, InboxWriteFence fence)

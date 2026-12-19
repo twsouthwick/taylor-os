@@ -15,8 +15,8 @@ public sealed class GraphCalendarChangesTests
     private static readonly DateOnly From = new(2026, 3, 8);
     private static readonly CalendarChangeRequest Clear = new(Destination, From, From.AddDays(1));
     private static readonly CalendarChangeRequest Import = Clear with { Source = Source };
-    private static readonly MailboxGrant DestinationGrant = Grant(Destination.Connection);
-    private static readonly MailboxGrant SourceGrant = Grant(Source.Connection);
+    private static readonly GraphCalendarAccess DestinationGrant = Grant(Destination.Connection);
+    private static readonly GraphCalendarAccess SourceGrant = Grant(Source.Connection);
     private const string Tag = "String {6d3f2a8e-5b7c-4e19-9a42-1c8b7e0f3d55} Name CalendarUtilitiesSource";
     private const string Time = "2026-03-08T09:00:00";
 
@@ -396,8 +396,7 @@ public sealed class GraphCalendarChangesTests
         await Assert.ThrowsAsync<JobFailedException>(() => provider.PreviewAsync(Import, DestinationGrant, SourceGrant, default));
     }
 
-    private static MailboxGrant Grant(string alias) => new(alias, "graph", "oidc-subject-" + alias, Guid.NewGuid(),
-        new("fake-" + alias, "", DateTimeOffset.MaxValue, "fake"), []);
+    private static GraphCalendarAccess Grant(string alias) => new(alias, "oidc-subject-" + alias, "fake-" + alias);
 
     private static JsonObject Calendar(string id, bool canEdit) => new() { ["id"] = id, ["name"] = id, ["canEdit"] = canEdit };
 

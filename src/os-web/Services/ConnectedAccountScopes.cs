@@ -70,6 +70,10 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
     public bool Supports(string provider, ConnectedAccountCapabilities capability) =>
         Select(provider, capability, u => u != ConnectedAccountScopeUse.Cleanup).Length > 0;
 
+    /// <summary>True when a registered component asked for <paramref name="scope"/> as part of <paramref name="capability"/>.</summary>
+    public bool Includes(string provider, ConnectedAccountCapabilities capability, string scope) =>
+        Select(provider, capability, u => u != ConnectedAccountScopeUse.Cleanup).Contains(scope, StringComparer.Ordinal);
+
     public bool HasRequiredScopes(JsonElement response, ConnectedAccountRegistration registration, bool cleanup)
     {
         var required = Select(registration.Provider, use: u => u == ConnectedAccountScopeUse.Required

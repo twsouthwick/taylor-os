@@ -6,37 +6,21 @@ using Google.Apis.Requests;
 
 namespace TayOs.Services;
 
-internal interface IGoogleCalendarProvider : ICalendarReader;
-
 /// <summary>
 /// Reads Google Calendar with the official Calendar v3 client and the read-only <c>calendar.readonly</c> grant, to the same
 /// contract as the Outlook reader: GET requests only, every calendar in the user's calendar list, expanded instances within the window, in UTC.
 /// </summary>
-internal sealed class GoogleCalendarProvider(HttpClient client,
-    [FromKeyedServices(SyncCalendarJobHandler.GrantRefreshClientName)] HttpClient refreshClient, ConnectedAccountSettings settings,
-    IDelegatedTokenRefresher tokenRefresher, TimeProvider clock)
-    : IGoogleCalendarProvider
+internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccountSettings settings)
 {
     internal const string ReadScope = "https://www.googleapis.com/auth/calendar.readonly";
     private const int MaxPages = 50;
 
-    public Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct)
-    {
-        var registration = settings.Find(ConnectedAccountSettings.Google);
-        if (registration is null || string.IsNullOrEmpty(grant.RefreshToken))
-        {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
-        }
-
-        return tokenRefresher.RefreshAsync(refreshClient, registration, grant, clock.GetUtcNow(), ct);
-    }
-
-    public async Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
-        DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
+    public async Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
+        CancellationToken ct)
     {
         if (settings.Find(ConnectedAccountSettings.Google) is not { } registration || registration.ClientId != grant.ClientId)
         {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
 
         // List every calendar before reading events, as the Outlook reader does.
@@ -60,7 +44,7 @@ internal sealed class GoogleCalendarProvider(HttpClient client,
             }
         }
 
-        var calendars = new List<OutlookCalendar>();
+        var calendars = new List<ProviderCalendar>();
         foreach (var (id, name) in listed)
         {
             var events = new List<CalendarEvent>();
@@ -134,13 +118,13 @@ internal sealed class GoogleCalendarProvider(HttpClient client,
         }
         if (status == HttpStatusCode.Forbidden && error.Contains("rateLimitExceeded", StringComparison.OrdinalIgnoreCase))
         {
-            throw new EmailProviderException(EmailProviderFailure.Throttled);
+            throw new AccountProviderException(AccountProviderFailure.Throttled);
         }
         if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
-        throw new EmailProviderException(EmailProviderFailure.Transient);
+        throw new AccountProviderException(AccountProviderFailure.Transient);
     }
 
     /// <param name="self">The signed-in user's email, from the primary calendar. Null when the account has no primary calendar.</param>

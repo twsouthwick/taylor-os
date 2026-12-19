@@ -20,7 +20,6 @@ internal sealed class CalendarChangeSafety(OwnerScopedDbContextFactory contexts,
 
     internal static Task<CalendarConnection?> ReadAsync(TayOsDbContext db, string alias, CancellationToken ct) =>
         db.ConnectedAccounts.Where(account => account.ConnectionId == alias
-            && account.Provider == ConnectedAccountProviders.Graph
             && (account.Capabilities & ConnectedAccountCapabilities.Calendar) != 0)
             .Select(account => new CalendarConnection(account.ConnectionId, account.Revision,
                 db.ConnectionCacheGenerations.Where(generation => generation.ConnectionId == account.ConnectionId)
@@ -52,7 +51,7 @@ internal sealed class CalendarChangeSafety(OwnerScopedDbContextFactory contexts,
             }
             if (plan.Owner != lease.OwnerId || plan.Expires <= clock.GetUtcNow() || !await IsCurrentAsync(db, plan, ct))
             {
-                throw new CalendarChangeRejectedException("The Outlook connections or preview changed. Create a fresh preview.");
+                throw new CalendarChangeRejectedException("The calendar connections or preview changed. Create a fresh preview.");
             }
 
             held = true;

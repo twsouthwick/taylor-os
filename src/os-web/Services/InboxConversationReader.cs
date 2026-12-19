@@ -136,10 +136,10 @@ internal sealed class InboxConversationReader : IInboxConversationReader
         throw status switch
         {
             HttpStatusCode.Forbidden when error.Contains("rateLimitExceeded", StringComparison.OrdinalIgnoreCase)
-                => new EmailProviderException(EmailProviderFailure.Throttled),
-            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new EmailProviderException(EmailProviderFailure.ReconnectRequired),
+                => new AccountProviderException(AccountProviderFailure.Throttled),
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new AccountProviderException(AccountProviderFailure.ReconnectRequired),
             HttpStatusCode.NotFound => Incomplete(),
-            _ => new EmailProviderException(EmailProviderFailure.Transient)
+            _ => new AccountProviderException(AccountProviderFailure.Transient)
         };
     }
 

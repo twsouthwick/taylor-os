@@ -1,9 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using Microsoft.Extensions.Time.Testing;
 using Microsoft.Kiota.Serialization.Json;
-using NSubstitute;
-using NSubstitute.ExceptionExtensions;
 using TayOs.Services;
 using Xunit;
 
@@ -115,7 +112,7 @@ public sealed class GraphCalendarProviderTests
             requests++;
             return $$"""{"value":[],"@odata.nextLink":{{nextLink}}}""";
         }));
-        var error = await Assert.ThrowsAsync<OutlookCalendarPayloadException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
         Assert.Equal("calendar list", error.Stage);
         Assert.Equal("$['@odata.nextLink']", error.JsonPath);
         Assert.Equal(1, requests);
@@ -140,7 +137,7 @@ public sealed class GraphCalendarProviderTests
                 : $$"""{"value":[{"id":"b","name":"B"}],"@odata.nextLink":"{{page2}}"}""";
         }));
 
-        var error = await Assert.ThrowsAsync<OutlookCalendarPayloadException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
 
         Assert.Equal("calendar list", error.Stage);
         Assert.Equal("$['@odata.nextLink']", error.JsonPath);
@@ -176,7 +173,7 @@ public sealed class GraphCalendarProviderTests
             return """{"error":{"code":"private-payload-value","message":"private-payload-value"}}""";
         }, status));
 
-        var error = await Assert.ThrowsAsync<EmailProviderException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => ReadAsync(client));
 
         Assert.Equal(failure, error.Failure.ToString());
         Assert.Equal(1, requests);
@@ -210,7 +207,7 @@ public sealed class GraphCalendarProviderTests
     {
         using var client = new HttpClient(new StubTransport(_ => body, HttpStatusCode.OK, contentType));
 
-        var error = await Assert.ThrowsAsync<OutlookCalendarPayloadException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
 
         Assert.Equal("calendar list", error.Stage);
         Assert.Equal(path, error.JsonPath);
@@ -226,39 +223,17 @@ public sealed class GraphCalendarProviderTests
             cancellation.Token.ThrowIfCancellationRequested();
             return "{}";
         }));
-        var provider = new GraphCalendarProvider(client, client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
-            new FakeTimeProvider(Start));
+        var provider = new GraphCalendarProvider(client, Settings());
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.ReadCalendarsAsync(
-            new(Guid.NewGuid(), "synthetic-account"), new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId),
-            Start, Start.AddDays(7), cancellation.Token));
+            new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), cancellation.Token));
     }
 
-    [Fact]
-    public async Task RefreshPassesTheConfiguredGrantAndClockToTheRefresherAndPropagatesFailure()
+    private static Task<ProviderCalendar[]> ReadAsync(HttpClient client)
     {
-        using var client = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
-        using var cancellation = new CancellationTokenSource();
-        var refresher = Substitute.For<IDelegatedTokenRefresher>();
-        using var readClient = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
-        var provider = new GraphCalendarProvider(readClient, client, Settings(), refresher, new FakeTimeProvider(Start));
-        var grant = new DelegatedTokens("synthetic-access", "synthetic-refresh", Start, ClientId);
-        var error = new EmailProviderException(EmailProviderFailure.Transient);
-        refresher.RefreshAsync(client, Arg.Is<ConnectedAccountRegistration>(registration => registration.ClientId == ClientId),
-            grant, Start, cancellation.Token).ThrowsAsync(error);
-
-        var failure = await Assert.ThrowsAsync<EmailProviderException>(() =>
-            provider.RefreshGrantAsync(new(Guid.NewGuid(), "synthetic-account"), grant, cancellation.Token));
-
-        Assert.Same(error, failure);
-    }
-
-    private static Task<OutlookCalendar[]> ReadAsync(HttpClient client)
-    {
-        var provider = new GraphCalendarProvider(client, client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
-            new FakeTimeProvider(Start));
-        return provider.ReadCalendarsAsync(new(Guid.NewGuid(), "synthetic-account"),
-            new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), default);
+        var provider = new GraphCalendarProvider(client, Settings());
+        return provider.ReadCalendarsAsync(new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId),
+            Start, Start.AddDays(7), default);
     }
 
     private static ConnectedAccountSettings Settings() => new(key => key switch

@@ -156,7 +156,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
         {
             token = await tokens.GetAsync(ct);
         }
-        catch (Exception ex) when (ex is EmailProviderException or HttpRequestException)
+        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException)
         {
             return RenewalFailed(ex);
         }
@@ -173,7 +173,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
             {
                 token = await tokens.RefreshAsync(ct);
             }
-            catch (Exception ex) when (ex is EmailProviderException or HttpRequestException)
+            catch (Exception ex) when (ex is AccountProviderException or HttpRequestException)
             {
                 return RenewalFailed(ex);
             }
@@ -222,7 +222,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
     private (CleanupItemOutcome, string?, string?) RenewalFailed(Exception ex)
     {
         logger.LogWarning("Cleanup could not renew its access token: {ExceptionType}.", ex.GetType().Name);
-        return ex is EmailProviderException { Failure: EmailProviderFailure.ReconnectRequired }
+        return ex is AccountProviderException { Failure: AccountProviderFailure.ReconnectRequired }
             ? (CleanupItemOutcome.Failed, "The provider rejected the grant.", ReconnectHalt)
             : (CleanupItemOutcome.Failed, "Taylor OS couldn't renew access.", "The provider was unavailable. Prepare a new preview later.");
     }

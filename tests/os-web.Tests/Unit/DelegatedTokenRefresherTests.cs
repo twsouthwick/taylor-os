@@ -64,14 +64,14 @@ public sealed class DelegatedTokenRefresherTests
         using var client = new HttpClient(new StubTransport((_, _) =>
             throw new InvalidOperationException("A mismatched client registration must not send a request.")));
 
-        await AssertFailureAsync(client, tokens, EmailProviderFailure.ReconnectRequired);
+        await AssertFailureAsync(client, tokens, AccountProviderFailure.ReconnectRequired);
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.BadRequest, nameof(EmailProviderFailure.ReconnectRequired))]
-    [InlineData(HttpStatusCode.Unauthorized, nameof(EmailProviderFailure.ReconnectRequired))]
-    [InlineData(HttpStatusCode.TooManyRequests, nameof(EmailProviderFailure.Throttled))]
-    [InlineData(HttpStatusCode.ServiceUnavailable, nameof(EmailProviderFailure.Transient))]
+    [InlineData(HttpStatusCode.BadRequest, nameof(AccountProviderFailure.ReconnectRequired))]
+    [InlineData(HttpStatusCode.Unauthorized, nameof(AccountProviderFailure.ReconnectRequired))]
+    [InlineData(HttpStatusCode.TooManyRequests, nameof(AccountProviderFailure.Throttled))]
+    [InlineData(HttpStatusCode.ServiceUnavailable, nameof(AccountProviderFailure.Transient))]
     public async Task ClassifiesUnsuccessfulResponsesWithoutExposingProviderDiagnostics(
         HttpStatusCode status, string expectedFailure)
     {
@@ -79,7 +79,7 @@ public sealed class DelegatedTokenRefresherTests
         using var client = new HttpClient(new StubTransport((_, _) => Task.FromResult(JsonResponse(status,
             $$"""{"error":"invalid_grant","error_description":"{{tokens.AccessToken}} {{tokens.RefreshToken}} {{Registration.ClientSecret}}"}"""))));
 
-        await AssertFailureAsync(client, tokens, Enum.Parse<EmailProviderFailure>(expectedFailure));
+        await AssertFailureAsync(client, tokens, Enum.Parse<AccountProviderFailure>(expectedFailure));
     }
 
     [Theory]
@@ -95,7 +95,7 @@ public sealed class DelegatedTokenRefresherTests
         var tokens = ExistingTokens;
         using var client = new HttpClient(new StubTransport((_, _) => Task.FromResult(JsonResponse(HttpStatusCode.OK, body))));
 
-        await AssertFailureAsync(client, tokens, EmailProviderFailure.ReconnectRequired, path);
+        await AssertFailureAsync(client, tokens, AccountProviderFailure.ReconnectRequired, path);
     }
 
     [Fact]
@@ -113,10 +113,10 @@ public sealed class DelegatedTokenRefresherTests
             _refresher.RefreshAsync(client, Registration, ExistingTokens, _time.GetUtcNow(), cancellation.Token));
     }
 
-    private async Task AssertFailureAsync(HttpClient client, DelegatedTokens tokens, EmailProviderFailure expectedFailure,
+    private async Task AssertFailureAsync(HttpClient client, DelegatedTokens tokens, AccountProviderFailure expectedFailure,
         string? expectedPath = null)
     {
-        var error = await Assert.ThrowsAsync<EmailProviderException>(() =>
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() =>
             _refresher.RefreshAsync(client, Registration, tokens, _time.GetUtcNow(), default));
         Assert.Equal(expectedFailure, error.Failure);
         Assert.Equal(expectedPath, error.InvalidTokenResponsePath);

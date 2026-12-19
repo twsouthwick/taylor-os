@@ -250,15 +250,15 @@ public sealed class CopilotJobHandlerTests
     }
 
     [Theory]
-    [InlineData(nameof(EmailProviderFailure.ReconnectRequired), typeof(JobReconnectException), "mailbox_reconnect")]
-    [InlineData(nameof(EmailProviderFailure.Throttled), typeof(TransientJobException), "mailbox_throttled")]
-    [InlineData(nameof(EmailProviderFailure.Transient), typeof(TransientJobException), "mailbox_unavailable")]
+    [InlineData(nameof(AccountProviderFailure.ReconnectRequired), typeof(JobReconnectException), "mailbox_reconnect")]
+    [InlineData(nameof(AccountProviderFailure.Throttled), typeof(TransientJobException), "mailbox_throttled")]
+    [InlineData(nameof(AccountProviderFailure.Transient), typeof(TransientJobException), "mailbox_unavailable")]
     public async Task MailboxFailuresMapToDurableJobStatesWithoutReachingCopilot(string failure, Type expected,
         string errorCode)
     {
         var agent = new FakeAIAgent();
         var mail = new FakeMailContentSource().Add(Owner, Invoice);
-        mail.SetFailure(Owner, Enum.Parse<EmailProviderFailure>(failure));
+        mail.SetFailure(Owner, Enum.Parse<AccountProviderFailure>(failure));
         var test = new Harness(agent, mail);
 
         var exception = await Assert.ThrowsAnyAsync<JobFailureException>(() =>

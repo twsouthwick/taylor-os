@@ -1,8 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Time.Testing;
-using NSubstitute;
 using TayOs.Services;
 using Xunit;
 
@@ -139,18 +137,18 @@ public sealed class GoogleCalendarProviderTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized, """{"error":{"message":"invalid"}}""", nameof(EmailProviderFailure.ReconnectRequired))]
-    [InlineData(HttpStatusCode.Forbidden, """{"error":{"errors":[{"reason":"insufficientPermissions"}]}}""", nameof(EmailProviderFailure.ReconnectRequired))]
-    [InlineData(HttpStatusCode.Forbidden, """{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}""", nameof(EmailProviderFailure.Throttled))]
-    [InlineData(HttpStatusCode.TooManyRequests, """{"error":{"message":"try later"}}""", nameof(EmailProviderFailure.Throttled))]
-    [InlineData(HttpStatusCode.NotFound, """{"error":{"message":"missing"}}""", nameof(EmailProviderFailure.Transient))]
+    [InlineData(HttpStatusCode.Unauthorized, """{"error":{"message":"invalid"}}""", nameof(AccountProviderFailure.ReconnectRequired))]
+    [InlineData(HttpStatusCode.Forbidden, """{"error":{"errors":[{"reason":"insufficientPermissions"}]}}""", nameof(AccountProviderFailure.ReconnectRequired))]
+    [InlineData(HttpStatusCode.Forbidden, """{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}""", nameof(AccountProviderFailure.Throttled))]
+    [InlineData(HttpStatusCode.TooManyRequests, """{"error":{"message":"try later"}}""", nameof(AccountProviderFailure.Throttled))]
+    [InlineData(HttpStatusCode.NotFound, """{"error":{"message":"missing"}}""", nameof(AccountProviderFailure.Transient))]
     public async Task ProviderErrorsMapToTheSyncFailureKinds(HttpStatusCode status, string body, string failure)
     {
         using var client = new HttpClient(new StubTransport(_ => (status, body)));
 
-        var error = await Assert.ThrowsAsync<EmailProviderException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => ReadAsync(client));
 
-        Assert.Equal(Enum.Parse<EmailProviderFailure>(failure), error.Failure);
+        Assert.Equal(Enum.Parse<AccountProviderFailure>(failure), error.Failure);
     }
 
     [Fact]
@@ -194,20 +192,19 @@ public sealed class GoogleCalendarProviderTests
     public async Task AGrantForAnotherClientRequiresReconnectBeforeAnyRequest()
     {
         using var client = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
-        var provider = new GoogleCalendarProvider(client, client, Settings(), Substitute.For<IDelegatedTokenRefresher>(), new FakeTimeProvider(Start));
+        var provider = new GoogleCalendarProvider(client, Settings());
 
-        var error = await Assert.ThrowsAsync<EmailProviderException>(() => provider.ReadCalendarsAsync(new(Guid.NewGuid(), "account"),
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => provider.ReadCalendarsAsync(
             new("synthetic-access", "synthetic-refresh", Start.AddDays(1), "other.apps.googleusercontent.com"), Start, Start.AddDays(7), default));
 
-        Assert.Equal(EmailProviderFailure.ReconnectRequired, error.Failure);
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, error.Failure);
     }
 
-    private static Task<OutlookCalendar[]> ReadAsync(HttpClient client, CancellationToken ct = default)
+    private static Task<ProviderCalendar[]> ReadAsync(HttpClient client, CancellationToken ct = default)
     {
-        var provider = new GoogleCalendarProvider(client, client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
-            new FakeTimeProvider(Start));
-        return provider.ReadCalendarsAsync(new(Guid.NewGuid(), "synthetic-account"),
-            new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), ct);
+        var provider = new GoogleCalendarProvider(client, Settings());
+        return provider.ReadCalendarsAsync(new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId),
+            Start, Start.AddDays(7), ct);
     }
 
     private static Google.Apis.Calendar.v3.Data.Event Event(string json) =>

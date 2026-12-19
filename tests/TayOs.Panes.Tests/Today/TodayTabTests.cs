@@ -404,7 +404,7 @@ public sealed class TodayTabTests
 
     private static CalendarAccount[] Account(params (string Id, string Name, CalendarEvent[] Events)[] calendars) =>
         [new("outlook-1", "Alice Outlook", new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
-            calendars.Select(c => new OutlookCalendar(c.Id, c.Name, c.Events)).ToArray()), [], Now.AddMinutes(-10))];
+            calendars.Select(c => new ProviderCalendar(c.Id, c.Name, c.Events)).ToArray()), [], Now.AddMinutes(-10))];
 
     private static CalendarAccount Missing(string refreshKey) =>
         new("outlook-1", "Alice Outlook", null, [], Now.AddHours(-2)) { RefreshKey = refreshKey };

@@ -2,12 +2,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using TayOs.Services;
 
 namespace TayOs.Tests;
 
-internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvider, IGoogleCalendarProvider
+internal sealed class FakeEmailProvider : IEmailProvider
 {
     private readonly Dictionary<EmailMailbox, Mailbox> _mailboxes = [];
     private readonly Dictionary<(Guid OwnerId, string Code), AuthCode> _codes = [];
@@ -34,27 +35,20 @@ internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvid
     public void Authorize(string code, EmailMailbox mailbox, string challenge, string? scope = null) =>
         _codes.Add((mailbox.OwnerId, code), new AuthCode(mailbox, challenge, scope));
 
-    public void SetFailure(EmailMailbox mailbox, EmailProviderFailure? failure) => _mailboxes[mailbox].Failure = failure;
+    public void SetFailure(EmailMailbox mailbox, AccountProviderFailure? failure) => _mailboxes[mailbox].Failure = failure;
 
-    public void SeedCalendars(EmailMailbox mailbox, params OutlookCalendar[] calendars) => _mailboxes[mailbox].Calendars = calendars;
+    public void SeedCalendars(EmailMailbox mailbox, params ProviderCalendar[] calendars) => _mailboxes[mailbox].Calendars = calendars;
 
-    public void SetCalendarFailure(EmailMailbox mailbox, EmailProviderFailure? failure) => _mailboxes[mailbox].CalendarFailure = failure;
+    public void SetCalendarFailure(EmailMailbox mailbox, AccountProviderFailure? failure) => _mailboxes[mailbox].CalendarFailure = failure;
 
-    public Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        GetMailbox(mailbox);
-        return Task.FromResult(grant with { AccessToken = "synthetic-refreshed-access", ExpiresAtUtc = grant.ExpiresAtUtc.AddHours(1) });
-    }
-
-    public Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
+    public Task<ProviderCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
         DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var data = GetMailbox(mailbox);
         if (data.CalendarFailure is { } failure)
         {
-            throw new EmailProviderException(failure);
+            throw new AccountProviderException(failure);
         }
         return Task.FromResult(data.Calendars.Select(calendar => calendar with
         {
@@ -84,7 +78,7 @@ internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvid
     public void ExpireCursors(EmailMailbox mailbox) => _mailboxes[mailbox].Epoch++;
 
     /// <summary>Lets <paramref name="pages"/> more Inbox reads succeed, then fails once with <paramref name="failure"/>.</summary>
-    public void FailInboxReadAfter(EmailMailbox mailbox, int pages, EmailProviderFailure failure) =>
+    public void FailInboxReadAfter(EmailMailbox mailbox, int pages, AccountProviderFailure failure) =>
         _mailboxes[mailbox].PendingFailure = (pages, failure);
 
     public Task<OAuthTokenResponse> ExchangeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
@@ -136,7 +130,7 @@ internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvid
         }
         if (RejectedAccessTokens.Contains(request.AccessToken))
         {
-            throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
         var state = GetMailbox(request.Mailbox);
         if (state.PendingFailure is { } pending)
@@ -144,7 +138,7 @@ internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvid
             state.PendingFailure = pending.Pages == 0 ? null : (pending.Pages - 1, pending.Failure);
             if (pending.Pages == 0)
             {
-                throw new EmailProviderException(pending.Failure);
+                throw new AccountProviderException(pending.Failure);
             }
         }
 
@@ -157,7 +151,7 @@ internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvid
             var parts = cursor.Split(':');
             if (parts.Length < 3 || int.Parse(parts[1]) != state.Epoch)
             {
-                throw new EmailProviderException(EmailProviderFailure.CursorExpired);
+                throw new AccountProviderException(AccountProviderFailure.CursorExpired);
             }
             since = long.Parse(parts[2]);
             if (parts[0] == "page")
@@ -199,7 +193,7 @@ internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvid
         var mailbox = _mailboxes[key];
         if (mailbox.Failure is { } failure)
         {
-            throw new EmailProviderException(failure);
+            throw new AccountProviderException(failure);
         }
         return mailbox;
     }
@@ -207,14 +201,14 @@ internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvid
     private sealed record AuthCode(EmailMailbox Mailbox, string Challenge, string? Scope);
     private sealed record Mailbox(ProviderAccount Profile, List<EmailMessage> Messages)
     {
-        public EmailProviderFailure? Failure { get; set; }
-        public OutlookCalendar[] Calendars { get; set; } = [];
-        public EmailProviderFailure? CalendarFailure { get; set; }
+        public AccountProviderFailure? Failure { get; set; }
+        public ProviderCalendar[] Calendars { get; set; } = [];
+        public AccountProviderFailure? CalendarFailure { get; set; }
         public Dictionary<string, InboxMessage> Inbox { get; } = new(StringComparer.Ordinal);
         public List<(long Sequence, string Id)> Log { get; } = [];
         public long Sequence { get; set; }
         public int Epoch { get; set; }
-        public (int Pages, EmailProviderFailure Failure)? PendingFailure { get; set; }
+        public (int Pages, AccountProviderFailure Failure)? PendingFailure { get; set; }
     }
 }
 
@@ -233,5 +227,31 @@ internal sealed class FakeAccountProvider(FakeEmailProvider provider) : IAccount
 
     public void BindFeatures(AccountBinding binding, Microsoft.AspNetCore.Http.Features.IFeatureCollection features)
     {
+    }
+}
+
+/// <summary>
+/// A provider with <paramref name="real"/>'s kind, scopes and supported features whose accounts read their calendars from
+/// <paramref name="fake"/> through the real <see cref="CalendarReadFeature"/>.
+/// </summary>
+internal sealed class FakeCalendarAccountProvider(IAccountProvider real, FakeEmailProvider fake) : IAccountProvider
+{
+    public AccountProviderKind Kind => real.Kind;
+    public IReadOnlyList<string> SignInScopes => real.SignInScopes;
+    public IReadOnlyCollection<Type> SupportedFeatures => real.SupportedFeatures;
+
+    public Task<OAuthTokenResponse> ExchangeCodeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
+        OAuthCodeExchangeContext exchange, CancellationToken ct) => real.ExchangeCodeAsync(ownerId, client, options, exchange, ct);
+
+    public Task<ProviderAccount?> GetUserInfoAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
+        real.GetUserInfoAsync(ownerId, client, endpoint, accessToken, ct);
+
+    public void BindFeatures(AccountBinding binding, IFeatureCollection features)
+    {
+        if (binding.Allows(ConnectedAccountCapabilities.Calendar))
+        {
+            features.Set<ICalendarReadFeature>(new CalendarReadFeature(binding,
+                (grant, from, until, ct) => fake.ReadCalendarsAsync(binding.Mailbox, grant, from, until, ct)));
+        }
     }
 }
