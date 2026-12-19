@@ -5,12 +5,14 @@ FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY global.json nuget.config Directory.Build.props Directory.Build.targets ./
 COPY src/os-web/os-web.csproj src/os-web/
+COPY src/TayOs.Application/TayOs.Application.csproj src/TayOs.Application/
 COPY src/TayOs.Core/TayOs.Core.csproj src/TayOs.Core/
 COPY src/TayOs.Data/TayOs.Data.csproj src/TayOs.Data/
 COPY src/TayOs.Panes/TayOs.Panes.csproj src/TayOs.Panes/
 COPY src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj src/TayOs.ServiceDefaults/
 RUN dotnet restore src/os-web/os-web.csproj
 COPY src/os-web/ src/os-web/
+COPY src/TayOs.Application/ src/TayOs.Application/
 COPY src/TayOs.Core/ src/TayOs.Core/
 COPY src/TayOs.Data/ src/TayOs.Data/
 COPY src/TayOs.Panes/ src/TayOs.Panes/

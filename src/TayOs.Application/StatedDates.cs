@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace TayOs.Services;
+namespace TayOs.Application;
 
 /// <summary>
 /// Resolves the dates a quoted phrase states, relative to the day its message was sent (UTC), so a generated due date
