@@ -33,7 +33,13 @@ internal static class NewsPaneInputs
             .Validate(InternalFeeds.IsValid, "News:InternalFeeds requires an owner ID, a unique feed hostname URL without a query, and a private LAN address.")
             .ValidateOnStart();
         services.TryAddSingleton(sp => new InternalFeeds(sp.GetRequiredService<IOptions<InternalFeedsOptions>>().Value));
-        services.TryAddSingleton(sp => new PublicHttpFetcher(new HttpClient(PublicHttpFetcher.CreateHandler()),
+        services.AddHttpClient(PublicHttpFetcher.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(PublicHttpFetcher.CreateHandler)
+            // The singleton fetcher holds this client; its sockets rotate via PooledConnectionLifetime.
+            .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
+            .RemoveAllLoggers();
+        services.TryAddSingleton(sp => new PublicHttpFetcher(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(PublicHttpFetcher.HttpClientName),
             sp.GetRequiredService<TimeProvider>(), internalFeeds: sp.GetRequiredService<InternalFeeds>()));
         services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
         services.TryAddScoped<INewsGroupedDigestReader, NewsGroupedDigestReader>();
