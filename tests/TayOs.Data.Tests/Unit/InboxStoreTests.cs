@@ -43,13 +43,14 @@ public sealed class InboxStoreTests
     public async Task AFenceForAnotherOwnersLeaseIsRejectedBeforeTheDatabaseIsOpened()
     {
         var database = new UnusedDbContextFactory();
-        var store = new InboxStore(new OwnerDatabase(database), TimeProvider.System, _cache,
-            new OwnerChanges(TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
+        var user = new DataTestCurrentUser(Owner);
+        var store = new InboxStore(new UserDbContextFactory(user, new OwnerDatabase(database)), TimeProvider.System, _cache,
+            new OwnerChanges(TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance), user);
         var otherOwnersFence = new InboxWriteFence(Guid.NewGuid(), new JobLease(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()));
         var batch = new InboxSyncBatch([Message("a", "Synthetic")], [], true, "cursor", false);
 
-        Assert.Equal(InboxWriteResult.LeaseLost, (await store.ApplyAsync(Owner, "personal", batch, otherOwnersFence, default)).Result);
-        Assert.False(await store.RecordFailureAsync(Owner, "personal", InboxSyncStatus.Failed, "x", otherOwnersFence, default));
+        Assert.Equal(InboxWriteResult.LeaseLost, (await store.ApplyAsync("personal", batch, otherOwnersFence, default)).Result);
+        Assert.False(await store.RecordFailureAsync("personal", InboxSyncStatus.Failed, "x", otherOwnersFence, default));
         Assert.Equal(0, database.Attempts);
     }
 

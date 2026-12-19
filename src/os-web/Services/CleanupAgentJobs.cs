@@ -22,7 +22,7 @@ internal sealed record CleanupTurnResult(string Reply, IReadOnlyList<CleanupProp
 /// eligible mail metadata and short previews from the synced copy; <c>propose_plan</c> only records a proposal in memory.
 /// The handler saves that proposal as a cleanup preview the owner reviews; nothing here can move, delete or label mail.
 /// </summary>
-internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail mail, IOptions<CopilotOptions> options,
+internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail mail, ICurrentUser currentUser, IOptions<CopilotOptions> options,
     TimeProvider timeProvider)
 {
     internal const int MaxToolCalls = 15;
@@ -67,7 +67,7 @@ internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail
     /// Runs one turn for the owner's <paramref name="chat"/>, with their <paramref name="saved"/> instructions. Each tool
     /// call is reported to <paramref name="onToolCall"/> as it completes, without message text.
     /// </summary>
-    public async Task<CleanupTurnResult> RunTurnAsync(Guid ownerId, string alias, CleanupChatTurn chat,
+    public async Task<CleanupTurnResult> RunTurnAsync(string alias, CleanupChatTurn chat,
         IReadOnlyList<CleanupInstructionView> saved, SemanticCleanupOptions? semantic,
         Func<CleanupToolCall, CancellationToken, Task> onToolCall, CancellationToken cancellationToken)
     {
@@ -76,10 +76,10 @@ internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail
             throw new JobFailedException("invalid_request", "Ask for cleanup in a shorter message and try again.");
         }
 
-        var tools = new CleanupAgentTools(ownerId, alias, semantic, mail, timeProvider, onToolCall);
+        var tools = new CleanupAgentTools(alias, semantic, mail, timeProvider, onToolCall);
         var request = TurnRequest with { Tools = tools.Functions };
-        var (_, reply) = await CopilotRuns.RunAsync(agents, options.Value, timeProvider, ownerId, request,
-            async ct => await mail.ListSendersAsync(ownerId, alias, semantic, MaxOverviewSenders, ct),
+        var (_, reply) = await CopilotRuns.RunAsync(agents, options.Value, timeProvider, currentUser.User.Id, request,
+            async ct => await mail.ListSendersAsync(alias, semantic, MaxOverviewSenders, ct),
             senders => BuildPrompt(chat, saved, tools.Overview(senders)), cancellationToken);
         tools.ThrowIfStopped();
 
@@ -111,7 +111,6 @@ internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail
     /// </summary>
     private sealed class CleanupAgentTools
     {
-        private readonly Guid _ownerId;
         private readonly string _alias;
         private readonly SemanticCleanupOptions? _semantic;
         private readonly ICleanupAgentMail _mail;
@@ -123,10 +122,10 @@ internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail
         private readonly SemaphoreSlim _gate = new(1, 1);
         private Exception? _stopped;
 
-        public CleanupAgentTools(Guid ownerId, string alias, SemanticCleanupOptions? semantic, ICleanupAgentMail mail,
+        public CleanupAgentTools(string alias, SemanticCleanupOptions? semantic, ICleanupAgentMail mail,
             TimeProvider time, Func<CleanupToolCall, CancellationToken, Task> onToolCall)
         {
-            (_ownerId, _alias, _semantic, _mail, _time, _onToolCall) = (ownerId, alias, semantic, mail, time, onToolCall);
+            (_alias, _semantic, _mail, _time, _onToolCall) = (alias, semantic, mail, time, onToolCall);
             Functions =
             [
                 AIFunctionFactory.Create(ListGroupAsync, ListGroupTool,
@@ -174,7 +173,7 @@ internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail
                 }
 
                 var before = olderThanDays is { } days ? _time.GetUtcNow().AddDays(-days) : (DateTimeOffset?)null;
-                var page = await _mail.ListGroupAsync(_ownerId, _alias, _semantic,
+                var page = await _mail.ListGroupAsync(_alias, _semantic,
                     new CleanupAgentFilter(sender, subjectContains, before), MaxGroupMessages, cancellationToken);
                 var filters = new[] { sender is { Length: > 0 } ? "sender" : null, subjectContains is { Length: > 0 } ? "subject" : null,
                     olderThanDays is null ? null : "age" }.OfType<string>().ToArray();
@@ -198,7 +197,7 @@ internal sealed class CleanupAgentRunner(IAgentFactory agents, ICleanupAgentMail
                     return Rejected("Use a message id a tool returned in this turn.");
                 }
 
-                var similar = await _mail.FindSimilarAsync(_ownerId, _alias, _semantic, messageId, Math.Clamp(limit, 1, MaxSimilar),
+                var similar = await _mail.FindSimilarAsync(_alias, _semantic, messageId, Math.Clamp(limit, 1, MaxSimilar),
                     cancellationToken);
                 return (JsonSerializer.Serialize(new { messages = similar.Select(Describe) }), $"Found {similar.Count} similar messages.");
             }, cancellationToken);
@@ -362,7 +361,7 @@ internal sealed class AgenticCleanupTurnJobHandler(IConnectedAccountStore accoun
     {
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Agentic cleanup requires a connection.");
         var chat = payload.CleanupChat ?? throw new JobFailedException("invalid_request", "Ask Copilot how to clean up this mailbox.");
-        var grant = await accounts.GetGrantAsync(execution.OwnerId, alias, ct)
+        var grant = await accounts.GetGrantAsync(execution.User.Id, alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before cleaning up with Copilot.");
         if (!grant.CleanupEnabled)
         {
@@ -371,7 +370,7 @@ internal sealed class AgenticCleanupTurnJobHandler(IConnectedAccountStore accoun
 
         // A retry after the preview was saved returns that preview rather than asking Copilot again, so the reply and
         // the visible plan never disagree.
-        if (await plans.GetAsync(execution.OwnerId, execution.Id, ct) is { } recovered)
+        if (await plans.GetAsync(execution.Id, ct) is { } recovered)
         {
             var note = new TabSummary($"{execution.Id}-reply", "Taylor OS",
                 "This request was interrupted after Copilot proposed a preview, so Copilot's reply isn't available. The preview is below.",
@@ -380,9 +379,9 @@ internal sealed class AgenticCleanupTurnJobHandler(IConnectedAccountStore accoun
         }
 
         var semantic = embeddings?.Cleanup;
-        var saved = await instructions.ListAsync(execution.OwnerId, alias, ct);
+        var saved = await instructions.ListAsync(alias, ct);
         List<TabSummary> activity = [];
-        var turn = await CopilotJobFailures.RunAsync(() => runner.RunTurnAsync(execution.OwnerId, alias, chat, saved, semantic,
+        var turn = await CopilotJobFailures.RunAsync(() => runner.RunTurnAsync(alias, chat, saved, semantic,
             async (call, token) =>
             {
                 activity.Add(new TabSummary($"{execution.Id}-tool-{activity.Count + 1}", call.Tool, call.Detail, null, payload.Source));
@@ -397,7 +396,7 @@ internal sealed class AgenticCleanupTurnJobHandler(IConnectedAccountStore accoun
                 "Copilot replied without proposing cleanup. Nothing was changed.");
         }
 
-        var (result, plan, dropped) = await plans.SaveProposalAsync(execution.OwnerId, alias, execution.Id, grant.Revision,
+        var (result, plan, dropped) = await plans.SaveProposalAsync(alias, execution.Id, grant.Revision,
             execution.Lease, proposal, ct, semantic);
         switch (result)
         {
@@ -435,9 +434,9 @@ public static class AgenticCleanupServiceCollectionExtensions
     public static IServiceCollection AddTayOsAgenticCleanup(this IServiceCollection services)
     {
         services.AddTayOsCopilot();
-        services.TryAddSingleton<CleanupPlanStore>();
-        services.TryAddSingleton<CleanupInstructionStore>();
-        services.TryAddSingleton<ICleanupAgentMail, CleanupAgentStore>();
+        services.TryAddScoped<CleanupPlanStore>();
+        services.TryAddScoped<CleanupInstructionStore>();
+        services.TryAddScoped<ICleanupAgentMail, CleanupAgentStore>();
         services.AddScoped<CleanupAgentRunner>();
         services.AddScoped<AgenticCleanupTurnJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, AgenticCleanupTurnJobHandler>(

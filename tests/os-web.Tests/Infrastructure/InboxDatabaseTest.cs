@@ -24,8 +24,16 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public FaultInterceptor Faults { get; } = new();
     private IDbContextFactory<TayOsDbContext>? _factory;
     public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
-    public InboxStore Inbox => Services.GetRequiredService<InboxStore>();
-    public IAgentOrchestratorService Orchestrator => Services.GetRequiredService<IAgentOrchestratorService>();
+    public IServiceProvider Alice => _alice.ServiceProvider;
+    public IServiceProvider Bob => _bob.ServiceProvider;
+    public InboxStore Inbox => Alice.GetRequiredService<InboxStore>();
+    public IAgentOrchestratorService Orchestrator => Alice.GetRequiredService<IAgentOrchestratorService>();
+    private AsyncServiceScope _alice;
+    private AsyncServiceScope _bob;
+
+    public IServiceProvider For(Guid ownerId) => ownerId == OwnerId ? Alice
+        : ownerId == OtherOwnerId ? Bob
+        : throw new ArgumentOutOfRangeException(nameof(ownerId));
 
     public static InboxMessage Message(string id, string subject, bool isRead = false) =>
         new(id, $"Sender {id} <{id}@example.test>", subject, Received.AddMinutes(id[0]), isRead, $"Preview of {subject}");
@@ -39,6 +47,9 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
             test.OwnerId = await users.ResolveAsync("https://login.example.test", "alice", null, default);
             test.OtherOwnerId = await users.ResolveAsync("https://login.example.test", "bob", null, default);
             test.Services = test.BuildServices();
+            var scopes = test.Services.GetRequiredService<IServiceScopeFactory>();
+            test._alice = await scopes.CreateUserScopeAsync(new TestCurrentUser(test.OwnerId).User);
+            test._bob = await scopes.CreateUserScopeAsync(new TestCurrentUser(test.OtherOwnerId).User);
             return test;
         }
         catch
@@ -59,16 +70,17 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         PostgresJobSystemStore.Register(services);
         services.AddSingleton<JobSignals>();
         services.AddOwnerChanges();
-        services.AddSingleton<PostgresJobQueue>();
-        services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
-        services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
+        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
+        services.AddScoped<PostgresJobQueue>();
+        services.AddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
+        services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddSingleton<ProtectedCache>();
         services.AddSingleton<ConnectedAccountStore>();
-        services.AddSingleton<InboxStore>();
-        services.AddSingleton<InboxTriageStore>();
-        services.AddSingleton<InboxBriefingStore>();
+        services.AddScoped<InboxStore>();
+        services.AddScoped<InboxTriageStore>();
+        services.AddScoped<InboxBriefingStore>();
         // Jobs can be queued for display; no worker runs them.
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
         return services.BuildServiceProvider(validateScopes: true);
@@ -117,14 +129,16 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public async Task SeedAsync(Guid ownerId, string alias, params InboxMessage[] messages)
     {
         var batch = new InboxSyncBatch(messages, [], true, "cursor", false);
-        var result = await WithSyntheticLeaseAsync(ownerId, alias, fence => Inbox.ApplyAsync(ownerId, alias, batch, fence, default));
+        var inbox = For(ownerId).GetRequiredService<InboxStore>();
+        var result = await WithSyntheticLeaseAsync(ownerId, alias, fence => inbox.ApplyAsync(alias, batch, fence, default));
         Assert.Equal(InboxWriteResult.Saved, result.Result);
     }
 
     public async Task ClassifyAsync(Guid ownerId, string alias, params (string Id, MailCategory Category, MailSuggestion Suggestion)[] results)
     {
-        var read = await Inbox.ReadMessagesAsync(ownerId, alias, 50, default);
-        await Inbox.SaveAsync(ownerId, alias, results.Select(result =>
+        var inbox = For(ownerId).GetRequiredService<InboxStore>();
+        var read = await inbox.ReadMessagesAsync(alias, 50, default);
+        await inbox.SaveAsync(alias, results.Select(result =>
         {
             var message = read.Single(m => m.Id.EndsWith(":" + result.Id, StringComparison.Ordinal));
             return new MailClassification(message.Id, message.Subject, result.Category, "Reason.", result.Suggestion);
@@ -135,6 +149,14 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     {
         if (Services is not null)
         {
+            if (_bob.ServiceProvider is not null)
+            {
+                await _bob.DisposeAsync();
+            }
+            if (_alice.ServiceProvider is not null)
+            {
+                await _alice.DisposeAsync();
+            }
             await Services.DisposeAsync();
         }
         await database.DisposeAsync();

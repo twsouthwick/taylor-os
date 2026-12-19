@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Logging;
 using TayOs.Models;
 using TayOs.Services;
@@ -10,7 +9,7 @@ namespace TayOs.Components.Panes.Messages;
 /// It reads Taylor OS's saved copy only: nothing here contacts or changes a mailbox.
 /// </summary>
 public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneDigest digestSource,
-    IAgentOrchestratorService orchestrator, IPaneFailures failures, ILogger logger, Task<AuthenticationState> authentication) : IDisposable
+    IAgentOrchestratorService orchestrator, IPaneFailures failures, ILogger logger) : IDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
     private readonly HashSet<string> _savingActions = new(StringComparer.Ordinal);
@@ -133,9 +132,8 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         DigestNotice = null;
         try
         {
-            var owner = await OwnerIdentity.RequireOwnerAsync(authentication);
             // A refresh already queued or running is returned instead of starting another.
-            _queuedDigest = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "messages",
+            _queuedDigest = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "messages",
                 "Refresh Messages digest", Kind: JobKind.DigestMessages), _lifetime.Token);
             return true;
         }
@@ -171,8 +169,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         ActionNotice = null;
         try
         {
-            var owner = await OwnerIdentity.RequireOwnerAsync(authentication);
-            if (await digestSource.SetActionItemStateAsync(owner, item.Key, state, _lifetime.Token))
+            if (await digestSource.SetActionItemStateAsync(item.Key, state, _lifetime.Token))
             {
                 if (Digest is { } digest)
                 {
@@ -235,8 +232,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         Loading = true;
         try
         {
-            var owner = await OwnerIdentity.RequireOwnerAsync(authentication);
-            var messages = await source.ListRecentAsync(owner, _lifetime.Token);
+            var messages = await source.ListRecentAsync(_lifetime.Token);
             // A later reload supersedes this one.
             if (version == _loadVersion)
             {
@@ -270,8 +266,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         var version = ++_digestVersion;
         try
         {
-            var owner = await OwnerIdentity.RequireOwnerAsync(authentication);
-            var digest = await digestSource.ReadAsync(owner, _lifetime.Token);
+            var digest = await digestSource.ReadAsync(_lifetime.Token);
             if (version == _digestVersion)
             {
                 Digest = digest;
@@ -321,8 +316,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         var version = ++_digestCardsVersion;
         try
         {
-            var owner = await OwnerIdentity.RequireOwnerAsync(authentication);
-            IReadOnlyList<PaneMessageThread> cards = missing.Count == 0 ? [] : await source.ReadThreadsAsync(owner, missing, _lifetime.Token);
+            IReadOnlyList<PaneMessageThread> cards = missing.Count == 0 ? [] : await source.ReadThreadsAsync(missing, _lifetime.Token);
             if (version == _digestCardsVersion)
             {
                 _digestCardKeys = missing;

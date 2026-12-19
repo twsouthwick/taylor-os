@@ -23,6 +23,9 @@ public sealed class TayOsDbContext : DbContext
 
     public Guid? CurrentOwnerId { get; private set; }
 
+    internal Guid RequiredOwnerId => CurrentOwnerId
+        ?? throw new UnauthorizedAccessException("A Taylor OS user context is required.");
+
     public DbSet<OwnerRecord> Owners => Set<OwnerRecord>();
 
     public DbSet<AppUser> AppUsers => Set<AppUser>();

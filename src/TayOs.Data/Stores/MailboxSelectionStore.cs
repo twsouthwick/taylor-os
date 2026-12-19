@@ -9,23 +9,16 @@ namespace TayOs.Data;
 /// </summary>
 public interface IMailboxSelectionStore
 {
-    MailboxSelectionState Load(Guid ownerId);
-    void Save(Guid ownerId, MailboxSelectionState state);
+    Task<MailboxSelectionState> LoadAsync(CancellationToken ct);
+    Task SaveAsync(MailboxSelectionState state, CancellationToken ct);
 }
 
-internal sealed class MailboxSelectionStore : IMailboxSelectionStore
+internal sealed class MailboxSelectionStore(IUserDbContextFactory contexts) : IMailboxSelectionStore
 {
-    private readonly OwnerDatabase _dbContextFactory;
-
-    public MailboxSelectionStore(OwnerDatabase dbContextFactory)
+    public async Task<MailboxSelectionState> LoadAsync(CancellationToken ct)
     {
-        _dbContextFactory = dbContextFactory;
-    }
-
-    public MailboxSelectionState Load(Guid ownerId)
-    {
-        using var db = _dbContextFactory.CreateDbContext(ownerId);
-        var account = db.MailboxAccounts.SingleOrDefault(a => a.IsSelected);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var account = await db.MailboxAccounts.SingleOrDefaultAsync(a => a.IsSelected, ct);
         if (account is null)
         {
             return new MailboxSelectionState();
@@ -39,24 +32,22 @@ internal sealed class MailboxSelectionStore : IMailboxSelectionStore
         };
     }
 
-    public void Save(Guid ownerId, MailboxSelectionState state)
+    public async Task SaveAsync(MailboxSelectionState state, CancellationToken ct)
     {
-        using var db = _dbContextFactory.CreateDbContext(ownerId);
-        using var transaction = db.Database.BeginTransaction();
-        db.LockUser();
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        var db = locked.Db;
 
         // Execute before SaveChanges: EF need not order tracked updates to satisfy the partial index.
-        db.MailboxAccounts.Where(a => a.IsSelected && a.Alias != state.SelectedAlias)
-            .ExecuteUpdate(update => update.SetProperty(a => a.IsSelected, false));
+        await db.MailboxAccounts.Where(a => a.IsSelected && a.Alias != state.SelectedAlias)
+            .ExecuteUpdateAsync(update => update.SetProperty(a => a.IsSelected, false), ct);
 
         if (!string.IsNullOrWhiteSpace(state.SelectedAlias))
         {
-            var account = db.MailboxAccounts.SingleOrDefault(a => a.Alias == state.SelectedAlias);
+            var account = await db.MailboxAccounts.SingleOrDefaultAsync(a => a.Alias == state.SelectedAlias, ct);
             if (account is null)
             {
                 account = new MailboxAccount
                 {
-                    OwnerId = ownerId,
                     Alias = state.SelectedAlias,
                     CreatedAtUtc = state.UpdatedAtUtc
                 };
@@ -68,7 +59,7 @@ internal sealed class MailboxSelectionStore : IMailboxSelectionStore
             account.IsSelected = true;
         }
 
-        db.SaveChanges();
-        transaction.Commit();
+        await db.SaveChangesAsync(ct);
+        await locked.CommitAsync(ct);
     }
 }

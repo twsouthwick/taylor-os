@@ -16,12 +16,12 @@ internal sealed class InboxTriageSupersededException() : InvalidOperationExcepti
 internal sealed class InboxTriageChangedException() : InvalidOperationException("The Inbox changed during triage.");
 internal sealed class InboxTriageReconnectException() : InvalidOperationException("Reconnect the mailbox in Accounts before triaging it.");
 
-internal sealed class InboxTriageStore(OwnerDatabase owners, ProtectedCache cache, TimeProvider clock,
+internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCache cache, TimeProvider clock,
     JobSignals signals, IOwnerChangePublisher changes)
 {
-    public async Task<InboxTriageStatus?> StatusAsync(Guid owner, string alias, CancellationToken ct)
+    public async Task<InboxTriageStatus?> StatusAsync(string alias, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(owner, ct);
+        await using var db = await owners.CreateDbContextAsync(ct);
         var grant = await MailGrantAsync(db, alias, ct);
         if (grant is null) return null;
         var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias && s.GrantRevision == grant, ct);
@@ -42,9 +42,10 @@ internal sealed class InboxTriageStore(OwnerDatabase owners, ProtectedCache cach
         return new(grant.Value, true, waitingForSync, pending, state.LastCompleteAtUtc, error ?? state.SweepError ?? state.LastError);
     }
 
-    public async Task<bool> SetConsentAsync(Guid owner, string alias, Guid disclosedGrant, bool enabled, CancellationToken ct)
+    public async Task<bool> SetConsentAsync(string alias, Guid disclosedGrant, bool enabled, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(owner, ct);
+        await using var db = await owners.CreateDbContextAsync(ct);
+        var owner = db.RequiredOwnerId;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         if (await MailGrantAsync(db, alias, ct) != disclosedGrant) return false;
@@ -85,17 +86,17 @@ internal sealed class InboxTriageStore(OwnerDatabase owners, ProtectedCache cach
         return true;
     }
 
-    public async Task<Guid?> PendingBackfillConsentAsync(Guid owner, string alias, CancellationToken ct)
+    public async Task<Guid?> PendingBackfillConsentAsync(string alias, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(owner, ct);
+        await using var db = await owners.CreateDbContextAsync(ct);
         var grant = await MailGrantAsync(db, alias, ct);
         return await db.InboxTriageStates.Where(s => s.MailboxAlias == alias && s.SyncId == null && s.GrantRevision == grant)
             .Select(s => s.ConsentId).SingleOrDefaultAsync(ct);
     }
 
-    public async Task<(Guid? Consent, bool NeedsSnapshot)> SyncConsentAsync(Guid owner, string alias, Guid grant, CancellationToken ct)
+    public async Task<(Guid? Consent, bool NeedsSnapshot)> SyncConsentAsync(string alias, Guid grant, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(owner, ct);
+        await using var db = await owners.CreateDbContextAsync(ct);
         var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
             && s.GrantRevision == grant && s.ConsentId != null, ct);
         return state is null ? (null, false) : (state.ConsentId, state.SyncId is null);
@@ -120,7 +121,7 @@ internal sealed class InboxTriageStore(OwnerDatabase owners, ProtectedCache cach
 
     public async Task<TriageAttempt?> BeginAsync(JobLease lease, string alias, Guid consent, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(lease.OwnerId, ct);
+        await using var db = await owners.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var state = await CheckAsync(db, lease, alias, consent, ct);
@@ -133,16 +134,17 @@ internal sealed class InboxTriageStore(OwnerDatabase owners, ProtectedCache cach
 
     public async Task CheckAsync(JobLease lease, string alias, TriageAttempt attempt, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(lease.OwnerId, ct);
+        await using var db = await owners.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         await CheckAsync(db, lease, alias, attempt.Consent, ct, attempt);
         await tx.CommitAsync(ct);
     }
 
-    public async Task<TriageThread?> ReadNextAsync(Guid owner, string alias, TriageAttempt attempt, CancellationToken ct)
+    public async Task<TriageThread?> ReadNextAsync(string alias, TriageAttempt attempt, CancellationToken ct)
     {
-        await using var db = await owners.CreateDbContextAsync(owner, ct);
+        await using var db = await owners.CreateDbContextAsync(ct);
+        var owner = db.RequiredOwnerId;
         var state = await db.InboxTriageStates.AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
             && s.ConsentId == attempt.Consent && s.SweepId == attempt.Sweep, ct) ?? throw new InboxTriageSupersededException();
         var keys = db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias)
@@ -161,8 +163,8 @@ internal sealed class InboxTriageStore(OwnerDatabase owners, ProtectedCache cach
     public async Task SaveStepAsync(JobLease lease, string alias, TriageAttempt attempt, TriageThread? thread,
         IReadOnlyDictionary<string, SavedTriage>? results, string? error, CancellationToken ct)
     {
-        var owner = lease.OwnerId;
-        await using var db = await owners.CreateDbContextAsync(owner, ct);
+        await using var db = await owners.CreateDbContextAsync(ct);
+        var owner = db.RequiredOwnerId;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var state = await CheckAsync(db, lease, alias, attempt.Consent, ct, attempt);

@@ -11,30 +11,42 @@ internal interface IJobClaimStore
     Task<JobSnapshot?> ClaimAsync(CancellationToken ct);
 }
 
+internal interface IJobLeaseStore
+{
+    Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct);
+    Task<bool> IsCancellationRequestedAsync(JobSnapshot job, CancellationToken ct);
+    Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
+    Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
+    Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error,
+        JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false);
+    JobResult? ReadResult(JobSnapshot job);
+}
+
 internal interface IInboxSyncScheduleStore
 {
-    Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct);
+    Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct);
 
-    Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListPendingTriageAsync(CancellationToken ct);
+    Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListPendingTriageAsync(CancellationToken ct);
 
     /// <summary>
     /// Connections with calendar access that have never refreshed their calendars and have no calendar refresh
     /// job yet, so connecting an account starts its first calendar sync without a separate step.
     /// </summary>
-    Task<IReadOnlyList<(Guid OwnerId, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct);
+    Task<IReadOnlyList<(TayOsUser User, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct);
 }
 
 internal interface INewsRefreshScheduleStore
 {
-    Task<List<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct);
+    Task<IReadOnlyList<TayOsUser>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct);
 }
 
 /// <summary>
 /// Cross-owner job claims and scheduling reads. The worker must pick a job before it can bind an execution user.
 /// Schedulers only list candidates; admission rechecks eligibility under the owner lock.
 /// </summary>
-internal sealed class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> contexts, IOptions<JobRunnerOptions> options,
-    IOwnerChangePublisher changes) : IJobClaimStore, IInboxSyncScheduleStore, INewsRefreshScheduleStore
+internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> contexts, IOptions<JobRunnerOptions> options,
+    IOwnerChangePublisher changes, JobSignals signals, ProtectedCache cache)
+    : IJobClaimStore, IJobLeaseStore, IInboxSyncScheduleStore, INewsRefreshScheduleStore
 {
     private readonly JobRunnerOptions _options = options.Value;
 
@@ -46,6 +58,7 @@ internal sealed class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> c
             return ActivatorUtilities.CreateInstance<PostgresJobSystemStore>(sp);
         });
         services.TryAddScoped<IJobClaimStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
+        services.TryAddScoped<IJobLeaseStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
         services.TryAddScoped<IInboxSyncScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
         services.TryAddScoped<INewsRefreshScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
     }
@@ -54,8 +67,8 @@ internal sealed class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> c
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await PostgresJobQueue.LockCapacityAsync(db, ct);
-        var now = await PostgresJobQueue.DatabaseTimeAsync(db, ct);
+        await LockCapacityAsync(db, ct);
+        var now = await DatabaseTimeAsync(db, ct);
         if (await db.Jobs.IgnoreQueryFilters().CountAsync(j => j.Status == WorkItemStatus.Running && j.LeaseUntil > now, ct)
             >= _options.MaxConcurrency)
         {
@@ -107,11 +120,11 @@ internal sealed class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> c
         changes.Publish(job.OwnerId, ChangeTopic.Jobs);
         var snapshot = job.ToSnapshot();
         return snapshot.Status == WorkItemStatus.Running
-            ? snapshot with { ExecutionUser = TayOsUser.FromClaimedJob(snapshot.OwnerId) }
+            ? snapshot with { ExecutionUser = TayOsUser.FromDatabaseOwner(snapshot.OwnerId) }
             : snapshot;
     }
 
-    public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct)
+    public async Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         // This cross-owner read only identifies scheduling candidates; each job runs owner-scoped.
@@ -122,20 +135,20 @@ internal sealed class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> c
             .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
                 && j.Kind == JobKind.SyncInbox && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)))
             .Select(a => new { a.OwnerId, a.ConnectionId }).ToListAsync(ct);
-        return due.Select(a => (a.OwnerId, a.ConnectionId)).ToList();
+        return due.Select(a => (TayOsUser.FromDatabaseOwner(a.OwnerId), a.ConnectionId)).ToList();
     }
 
-    public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListPendingTriageAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListPendingTriageAsync(CancellationToken ct)
     {
         // Only schedule identifiers cross scopes; admission rechecks consent under the owner lock.
         await using var db = await contexts.CreateDbContextAsync(ct);
         var candidates = await InboxTriageStore.Due(db.InboxTriageStates.IgnoreQueryFilters(), db.InboxSyncStates.IgnoreQueryFilters(),
                 db.ConnectedAccounts.IgnoreQueryFilters(), db.Jobs.IgnoreQueryFilters())
             .Select(s => new { s.OwnerId, s.MailboxAlias }).ToArrayAsync(ct);
-        return candidates.Select(s => (s.OwnerId, s.MailboxAlias)).ToArray();
+        return candidates.Select(s => (TayOsUser.FromDatabaseOwner(s.OwnerId), s.MailboxAlias)).ToArray();
     }
 
-    public async Task<IReadOnlyList<(Guid OwnerId, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<(TayOsUser User, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         // Like ListDueAsync, this cross-owner read only identifies candidates; the queue rechecks ownership, access and
@@ -156,16 +169,17 @@ internal sealed class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> c
             .Concat(db.JobRequestAliases.IgnoreQueryFilters().Where(a => keys.Contains(a.IdempotencyKey)).Select(a => a.IdempotencyKey))
             .ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
         return candidates.Where(a => !attempted.Contains(JobAdmission.RequestKey(JobAdmission.FirstCalendarSyncRequestId(a.ConnectionId, a.Revision))))
-            .Select(a => (a.OwnerId, a.ConnectionId, a.Revision)).ToList();
+            .Select(a => (TayOsUser.FromDatabaseOwner(a.OwnerId), a.ConnectionId, a.Revision)).ToList();
     }
 
-    public async Task<List<Guid>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct)
+    public async Task<IReadOnlyList<TayOsUser>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         // Only owner IDs cross scopes; the queue rechecks eligibility under the owner's lock.
         var coalescing = PostgresJobQueue.CoalescingNewsJobs(db.Jobs.IgnoreQueryFilters(), dueBefore);
-        return await db.NewsSubscriptions.IgnoreQueryFilters().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
+        var owners = await db.NewsSubscriptions.IgnoreQueryFilters().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
             .Select(feed => feed.OwnerId).Union(db.NewsOpmlLists.IgnoreQueryFilters().Select(list => list.OwnerId)).Distinct()
             .Where(owner => !coalescing.Any(job => job.OwnerId == owner)).ToListAsync(ct);
+        return owners.Select(TayOsUser.FromDatabaseOwner).ToArray();
     }
 }

@@ -26,7 +26,7 @@ public sealed class DashboardJobWatcherTests
         var before = Snapshot("before");
         var recovered = Snapshot("recovered");
         var unexpected = new InvalidOperationException("Current refresh failed.");
-        orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
             Task.FromResult(before),
             delayed.Task,
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())),
@@ -64,7 +64,7 @@ public sealed class DashboardJobWatcherTests
         var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         var snapshot = Snapshot("initial");
-        orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(initial.Task,
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(initial.Task,
             Task.FromException<IReadOnlyList<WorkItemProgress>>(new NpgsqlException("Synthetic failure", new TimeoutException())));
         await using var watcher = new DashboardJobWatcher(orchestrator, CreateChanges(), NullLogger.Instance);
         watcher.SetOwner(owner);
@@ -75,7 +75,7 @@ public sealed class DashboardJobWatcherTests
             return Task.CompletedTask;
         }, UnexpectedError);
 
-        await orchestrator.Received(1).GetAllAsync(owner, Arg.Any<CancellationToken>());
+        await orchestrator.Received(1).GetAllAsync(Arg.Any<CancellationToken>());
         initial.SetResult(snapshot);
         await load;
         await changed.Task.WaitAsync(Watchdog);
@@ -93,16 +93,17 @@ public sealed class DashboardJobWatcherTests
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         var previousSnapshot = Snapshot("previous");
         var currentSnapshot = Snapshot("current");
+        var updatedSnapshot = Snapshot("updated");
         CancellationToken previousToken = default;
-        orchestrator.GetAllAsync(previous, Arg.Any<CancellationToken>()).Returns(
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
             _ => Task.FromResult(previousSnapshot),
             call =>
             {
                 previousToken = call.Arg<CancellationToken>();
                 return late.Task;
-            });
-        var updatedSnapshot = Snapshot("updated");
-        orchestrator.GetAllAsync(current, Arg.Any<CancellationToken>()).Returns(currentSnapshot, updatedSnapshot);
+            },
+            _ => Task.FromResult(currentSnapshot),
+            _ => Task.FromResult(updatedSnapshot));
         await using var watcher = new DashboardJobWatcher(orchestrator, changes, NullLogger.Instance);
         watcher.SetOwner(previous);
         var oldUpdates = 0;
@@ -138,8 +139,7 @@ public sealed class DashboardJobWatcherTests
         Assert.Same(updatedSnapshot, watcher.WorkItems);
         await watcher.DisposeAsync().AsTask().WaitAsync(Watchdog);
         Assert.Equal(1, oldUpdates);
-        await orchestrator.Received(2).GetAllAsync(previous, Arg.Any<CancellationToken>());
-        await orchestrator.Received(2).GetAllAsync(current, Arg.Any<CancellationToken>());
+        await orchestrator.Received(4).GetAllAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public sealed class DashboardJobWatcherTests
         var pending = new TaskCompletionSource<IReadOnlyList<WorkItemProgress>>();
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         CancellationToken token = default;
-        orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(call =>
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(call =>
         {
             token = call.Arg<CancellationToken>();
             return pending.Task.WaitAsync(token);
@@ -161,7 +161,7 @@ public sealed class DashboardJobWatcherTests
         await watcher.DisposeAsync().AsTask().WaitAsync(Watchdog);
         Assert.True(token.IsCancellationRequested);
         await watcher.RefreshAsync();
-        await orchestrator.Received(1).GetAllAsync(owner, Arg.Any<CancellationToken>());
+        await orchestrator.Received(1).GetAllAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public sealed class DashboardJobWatcherTests
         IReadOnlyList<WorkItemProgress>[] snapshots = [[job], [job with { }], [job with { Status = WorkItemStatus.Running }]];
         var reads = 0;
         var secondRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(_ =>
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(_ =>
         {
             var read = Interlocked.Increment(ref reads);
             if (read == 2)

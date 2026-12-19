@@ -12,22 +12,24 @@ internal interface IJobHandler<TPayload>
     Task<JobOutcome> RunAsync(TPayload payload, JobExecution execution, CancellationToken cancellationToken);
 }
 
-internal sealed class JobExecution(JobSnapshot job, IJobQueue queue, ILogger? log = null)
+internal sealed class JobExecution(JobSnapshot job, IJobLeaseStore leases, ILogger? log = null)
 {
     public Guid Id => job.Id;
     public Guid ExecutionId => job.ExecutionId;
     public Guid OwnerId => job.OwnerId;
-    public TayOsUser User => job.ExecutionUser is { } user && user.Id == job.OwnerId
-        ? user
-        : throw new UnauthorizedAccessException("A claimed Taylor OS job owner is required.");
+    public TayOsUser User => RequireUser(job);
     public string? ConnectionAlias => job.ConnectionAlias;
     public JobKind Kind => job.Kind;
     internal JobLease Lease => new(job.OwnerId, job.Id, job.LeaseToken);
     public int Checkpoint { get; private set; } = job.Checkpoint;
     public int Progress { get; private set; } = job.Progress;
-    public JobResult? PartialResult { get; } = job.Result is null ? null : queue.ReadResult(job);
+    public JobResult? PartialResult { get; } = job.Result is null ? null : leases.ReadResult(job);
 
     public ILogger Log { get; } = log ?? NullLogger.Instance;
+
+    internal static TayOsUser RequireUser(JobSnapshot job) => job.ExecutionUser is { } user && user.Id == job.OwnerId
+        ? user
+        : throw new UnauthorizedAccessException("A claimed Taylor OS job owner is required.");
 
     public Task ReportAsync(int checkpoint, int progress, string message, JobResult partialResult, CancellationToken cancellationToken) =>
         ReportCoreAsync(checkpoint, progress, message, partialResult, false, cancellationToken);
@@ -46,8 +48,8 @@ internal sealed class JobExecution(JobSnapshot job, IJobQueue queue, ILogger? lo
         }
 
         var saved = calendarReceipt
-            ? await queue.CheckpointCalendarReceiptAsync(job, checkpoint, progress, message, partialResult, cancellationToken)
-            : await queue.CheckpointAsync(job, checkpoint, progress, message, partialResult, cancellationToken);
+            ? await leases.CheckpointCalendarReceiptAsync(job, checkpoint, progress, message, partialResult, cancellationToken)
+            : await leases.CheckpointAsync(job, checkpoint, progress, message, partialResult, cancellationToken);
         if (!saved)
         {
             throw new OperationCanceledException("The job was cancelled or its lease was lost.", cancellationToken);

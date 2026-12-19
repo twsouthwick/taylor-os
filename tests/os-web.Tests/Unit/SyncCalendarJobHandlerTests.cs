@@ -164,7 +164,7 @@ public sealed class SyncCalendarJobHandlerTests
         var test = new Harness();
         test.Calendar.ReadCalendarsAsync(test.From, test.Until, default)
             .ThrowsAsync(new HttpRequestException("Private provider diagnostics.", null, HttpStatusCode.BadGateway));
-        var logs = new JobLogStore(test.Cache, test.Queue, test.Changes, test.Time, NullLogger<JobLogStore>.Instance);
+        var logs = new JobLogStore(test.Cache, Substitute.For<IJobQueue>(), test.Changes, test.Time, NullLogger<JobLogStore>.Instance);
         var job = test.Job with { Attempts = 1 };
 
         await using (var attempt = logs.StartAttempt(job, default))
@@ -211,7 +211,7 @@ public sealed class SyncCalendarJobHandlerTests
         {
             test.Time.Advance(TimeSpan.FromMinutes(59));
         }
-        var logs = new JobLogStore(test.Cache, test.Queue, test.Changes, test.Time, NullLogger<JobLogStore>.Instance);
+        var logs = new JobLogStore(test.Cache, Substitute.For<IJobQueue>(), test.Changes, test.Time, NullLogger<JobLogStore>.Instance);
         var job = test.Job with { Attempts = 1 };
 
         await using (var attempt = logs.StartAttempt(job, default))
@@ -330,7 +330,7 @@ public sealed class SyncCalendarJobHandlerTests
         private readonly SyncCalendarJobHandler _handler;
         private readonly AccountProviderKind _kind;
         public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
-        public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
+        public IJobLeaseStore Queue { get; } = Substitute.For<IJobLeaseStore>();
         public ICalendarSyncStore Store { get; } = Substitute.For<ICalendarSyncStore>();
         public IConnectedAccountStore Accounts { get; } = Substitute.For<IConnectedAccountStore>();
         /// <summary>A substitute binder, or the real resolver when the harness reads through a Graph HTTP stub.</summary>

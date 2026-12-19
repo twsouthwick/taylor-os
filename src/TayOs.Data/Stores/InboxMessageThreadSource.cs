@@ -12,13 +12,13 @@ namespace TayOs.Services;
 /// (<see cref="IMailContentSource.ReadThreadAsync"/>): the latest <see cref="MessageThreadLimits.MaxMessages"/> synced
 /// messages that share a provider thread id, oldest first.
 /// </summary>
-internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, TimeProvider time) : IMessageThreadSource
+internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, ICurrentUser currentUser, TimeProvider time) : IMessageThreadSource
 {
     private const string KeyPrefix = "mail";
     private const int MaxKeyLength = 256;
     private static readonly TimeSpan MinActiveWithin = TimeSpan.FromMinutes(1);
 
-    public async Task<MessageThreadList> ListRecentThreadsAsync(Guid ownerId, MessageThreadQuery query,
+    public async Task<MessageThreadList> ListRecentThreadsAsync(MessageThreadQuery query,
         CancellationToken cancellationToken)
     {
         var window = (query.ActiveWithin ?? MessageThreadLimits.DefaultActiveWithin) switch
@@ -30,18 +30,18 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, TimeProv
         var maxThreads = query.MaxThreads is { } max ? Math.Clamp(max, 1, MessageThreadLimits.MaxThreads) : int.MaxValue;
         var since = time.GetUtcNow() - window;
 
-        var connections = await ReadConnectionsAsync(ownerId, cancellationToken);
-        var messages = await index.ListThreadMessagesAsync(ownerId, null, since, cancellationToken);
-        var heads = Group(ownerId, messages.Where(m => connections.ContainsKey(m.MailboxAlias)))
+        var connections = await ReadConnectionsAsync(cancellationToken);
+        var messages = await index.ListThreadMessagesAsync(null, since, cancellationToken);
+        var heads = Group(currentUser.User.Id, messages.Where(m => connections.ContainsKey(m.MailboxAlias)))
             .Where(h => h.LatestActivity >= since)
             .OrderByDescending(h => h.NeedsYou).ThenByDescending(h => h.LatestActivity).ThenBy(h => h.Key, StringComparer.Ordinal)
             .Take(maxThreads)
             .ToList();
-        var threads = await ReadAsync(ownerId, heads, connections, cancellationToken);
+        var threads = await ReadAsync(heads, connections, cancellationToken);
         return new MessageThreadList(threads, connections.Values.ToList());
     }
 
-    public async Task<MessageThread?> ReadThreadAsync(Guid ownerId, string threadKey, CancellationToken cancellationToken)
+    public async Task<MessageThread?> ReadThreadAsync(string threadKey, CancellationToken cancellationToken)
     {
         if (!TryParseKey(threadKey, out var alias))
         {
@@ -49,22 +49,22 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, TimeProv
         }
 
         // The connection lookup is owner-scoped, so another owner's alias is never found.
-        var connections = await ReadConnectionsAsync(ownerId, cancellationToken);
+        var connections = await ReadConnectionsAsync(cancellationToken);
         if (!connections.ContainsKey(alias))
         {
             return null;
         }
 
         // The key hashes the owner and connection, so a key from either never matches here.
-        var head = Group(ownerId, await index.ListThreadMessagesAsync(ownerId, alias, null, cancellationToken))
+        var head = Group(currentUser.User.Id, await index.ListThreadMessagesAsync(alias, null, cancellationToken))
             .FirstOrDefault(h => string.Equals(h.Key, threadKey, StringComparison.Ordinal));
-        return head is null ? null : (await ReadAsync(ownerId, [head], connections, cancellationToken)).SingleOrDefault();
+        return head is null ? null : (await ReadAsync([head], connections, cancellationToken)).SingleOrDefault();
     }
 
-    private async Task<Dictionary<string, MessageConnection>> ReadConnectionsAsync(Guid ownerId, CancellationToken cancellationToken)
+    private async Task<Dictionary<string, MessageConnection>> ReadConnectionsAsync(CancellationToken cancellationToken)
     {
         var connections = new Dictionary<string, MessageConnection>(StringComparer.Ordinal);
-        foreach (var connection in await index.ListThreadConnectionsAsync(ownerId, cancellationToken))
+        foreach (var connection in await index.ListThreadConnectionsAsync(cancellationToken))
         {
             if (SourceKind(connection.Provider) is { } source)
             {
@@ -86,11 +86,11 @@ internal sealed class InboxMessageThreadSource(IInboxThreadIndex index, TimeProv
     };
 
     /// <summary>Reads every selected thread's previews in one query, keeping the threads' order.</summary>
-    private async Task<List<MessageThread>> ReadAsync(Guid ownerId, IReadOnlyList<ThreadHead> heads,
+    private async Task<List<MessageThread>> ReadAsync(IReadOnlyList<ThreadHead> heads,
         IReadOnlyDictionary<string, MessageConnection> connections, CancellationToken cancellationToken)
     {
         var wanted = heads.SelectMany(h => h.Messages.Select(m => (h.Alias, m.MessageId))).ToList();
-        var previews = (await index.ReadPreviewsAsync(ownerId, wanted, cancellationToken))
+        var previews = (await index.ReadPreviewsAsync(wanted, cancellationToken))
             .ToDictionary(p => (p.MailboxAlias, p.MessageId), p => p.Preview);
 
         List<MessageThread> threads = [];

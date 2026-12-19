@@ -35,14 +35,14 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         await AddOwnerAndStateAsync(scopedFactory, ownerA, "same-alias", "same-operation", "owner-a");
         await AddOwnerAndStateAsync(scopedFactory, ownerB, "same-alias", "same-operation", "owner-b");
 
-        var selectionStore = new MailboxSelectionStore(scopedFactory);
-        selectionStore.Save(ownerA, new MailboxSelectionState
+        var selectionStore = new MailboxSelectionStore(new UserDbContextFactory(new TestCurrentUser(ownerA), scopedFactory));
+        await selectionStore.SaveAsync(new MailboxSelectionState
         {
             SelectedAlias = "new-alias",
             UpdatedAtUtc = DateTimeOffset.UtcNow
-        });
-        Assert.Equal("new-alias", selectionStore.Load(ownerA).SelectedAlias);
-        Assert.Equal("same-alias", selectionStore.Load(ownerB).SelectedAlias);
+        }, default);
+        Assert.Equal("new-alias", (await selectionStore.LoadAsync(default)).SelectedAlias);
+        Assert.Equal("same-alias", (await new MailboxSelectionStore(new UserDbContextFactory(new TestCurrentUser(ownerB), scopedFactory)).LoadAsync(default)).SelectedAlias);
 
         var operationService = new MailboxOperationService(scopedFactory, TimeProvider.System);
         Assert.Contains(
@@ -374,11 +374,12 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync(issuer, "bob", null, default);
         var contexts = new OwnerDatabase(dbFactory);
         var time = DateTimeOffset.UtcNow;
-        var selections = new MailboxSelectionStore(contexts);
-        selections.Save(alice, new MailboxSelectionState { SelectedAlias = alias, Provider = "personal", UpdatedAtUtc = time });
-        selections.Save(alice, new MailboxSelectionState { SelectedAlias = "workiq", Provider = "workiq", UpdatedAtUtc = time });
-        selections.Save(alice, new MailboxSelectionState { SelectedAlias = alias, Provider = "personal", UpdatedAtUtc = time });
-        selections.Save(bob, new MailboxSelectionState { SelectedAlias = "workiq", Provider = "workiq", UpdatedAtUtc = time });
+        var selections = new MailboxSelectionStore(new UserDbContextFactory(new TestCurrentUser(alice), contexts));
+        var bobsSelections = new MailboxSelectionStore(new UserDbContextFactory(new TestCurrentUser(bob), contexts));
+        await selections.SaveAsync(new MailboxSelectionState { SelectedAlias = alias, Provider = "personal", UpdatedAtUtc = time }, default);
+        await selections.SaveAsync(new MailboxSelectionState { SelectedAlias = "workiq", Provider = "workiq", UpdatedAtUtc = time }, default);
+        await selections.SaveAsync(new MailboxSelectionState { SelectedAlias = alias, Provider = "personal", UpdatedAtUtc = time }, default);
+        await bobsSelections.SaveAsync(new MailboxSelectionState { SelectedAlias = "workiq", Provider = "workiq", UpdatedAtUtc = time }, default);
         using var prepared = JsonDocument.Parse(new MailboxOperationService(contexts, TimeProvider.System).PrepareReview(alice, alias, "Inbox", 0));
         var operation = prepared.RootElement.GetProperty("operationId").GetString()!;
         var jobId = Guid.NewGuid();
@@ -466,27 +467,32 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             Assert.Throws<CryptographicException>(() => cache.ForMailbox(alice, alias, "preview", "different-message").Unprotect(storedMessage.Preview!));
 
             var signedInAgain = await new AppUserStore(restartedFactory, TimeProvider.System).ResolveAsync(issuer, "alice", "new@example.test", default);
-            var restoredSelection = new MailboxSelectionStore(restartedContexts);
-            Assert.Equal((alias, "personal"), (restoredSelection.Load(signedInAgain).SelectedAlias, restoredSelection.Load(signedInAgain).Provider));
-            Assert.Equal("workiq", restoredSelection.Load(bob).SelectedAlias);
+            var currentUser = new TestCurrentUser(signedInAgain);
+            var currentContexts = new UserDbContextFactory(currentUser, restartedContexts);
+            var bobsUser = new TestCurrentUser(bob);
+            var bobsContexts = new UserDbContextFactory(bobsUser, restartedContexts);
+            var restoredSelection = await new MailboxSelectionStore(currentContexts).LoadAsync(default);
+            Assert.Equal((alias, "personal"), (restoredSelection.SelectedAlias, restoredSelection.Provider));
+            Assert.Equal("workiq", (await new MailboxSelectionStore(bobsContexts).LoadAsync(default)).SelectedAlias);
 
             var changes = new OwnerChanges(TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-            var inbox = new InboxStore(restartedContexts, TimeProvider.System, cache, changes);
-            Assert.Equal(cursor, await inbox.GetCursorAsync(signedInAgain, alias, default));
-            var bodies = (await inbox.ReadMessagesAsync(signedInAgain, alias, 500, default)).ToDictionary(m => m.Id.Split(':', 3)[2], m => m.Body);
+            var inbox = new InboxStore(currentContexts, TimeProvider.System, cache, changes, currentUser);
+            Assert.Equal(cursor, await inbox.GetCursorAsync(alias, default));
+            var bodies = (await inbox.ReadMessagesAsync(alias, 500, default)).ToDictionary(m => m.Id.Split(':', 3)[2], m => m.Body);
             Assert.Equal(preview, bodies[messageId]);
             Assert.Equal("bulk preview 299", bodies["a-299"]);
             Assert.Equal("bulk preview 300", bodies["B-300"]);
             Assert.Equal("", bodies["a-1"]);
             Assert.Equal(299, bodies.Count(b => b.Value.StartsWith("bulk preview ", StringComparison.Ordinal)));
-            var saved = Assert.Single((await inbox.GetOverviewAsync(signedInAgain, default)).Messages, m => m.MessageId == messageId);
+            var saved = Assert.Single((await inbox.GetOverviewAsync(default)).Messages, m => m.MessageId == messageId);
             Assert.Equal((MailCategory.Reply, MailSuggestion.Keep, rationale), (saved.Attention, saved.Suggestion, saved.Rationale));
-            Assert.Empty((await inbox.GetOverviewAsync(bob, default)).Messages);
-            Assert.Null(await inbox.GetCursorAsync(bob, alias, default));
-            var queue = new PostgresJobQueue(restartedContexts, Options.Create(new JobRunnerOptions()), new JobSignals(), cache, changes);
-            var job = Assert.IsType<JobSnapshot>(await queue.GetAsync(signedInAgain, jobId, default));
+            var bobsInbox = new InboxStore(bobsContexts, TimeProvider.System, cache, changes, bobsUser);
+            Assert.Empty((await bobsInbox.GetOverviewAsync(default)).Messages);
+            Assert.Null(await bobsInbox.GetCursorAsync(alias, default));
+            var queue = new PostgresJobQueue(currentContexts, currentUser, new JobSignals(), cache, changes);
+            var job = Assert.IsType<JobSnapshot>(await queue.GetAsync(jobId, default));
             Assert.Equal(summary, Assert.Single(queue.ReadResult(job)!.Summaries).Value);
-            Assert.Null(await queue.GetAsync(bob, jobId, default));
+            Assert.Null(await new PostgresJobQueue(bobsContexts, bobsUser, new JobSignals(), cache, changes).GetAsync(jobId, default));
 
             var operations = new MailboxOperationService(restartedContexts, TimeProvider.System);
             Assert.Contains("\"status\":\"not-found\"", await operations.ConfirmReviewAsync(bob, operation, alias, false));
@@ -508,7 +514,8 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
         var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
-        new MailboxSelectionStore(contexts).Save(owner, new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = time.GetUtcNow() });
+        await new MailboxSelectionStore(new UserDbContextFactory(new TestCurrentUser(owner), contexts))
+            .SaveAsync(new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = time.GetUtcNow() }, default);
         var operations = new MailboxOperationService(contexts, time);
 
         using var prepared = JsonDocument.Parse(operations.PrepareReview(owner, "workiq", "Inbox", 1));

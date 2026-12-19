@@ -105,18 +105,17 @@ internal sealed record InboxThreadPreview(string MailboxAlias, string MessageId,
 /// <summary>Owner-scoped, read-only thread facts for <see cref="InboxMessageThreadSource"/>.</summary>
 internal interface IInboxThreadIndex
 {
-    Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(Guid ownerId, CancellationToken ct);
+    Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(CancellationToken ct);
 
     /// <summary>
     /// Lists synced messages on one connection (or all when null). With <paramref name="activeSince"/>, only messages
     /// of threads with a message received at or after it, including that thread's older messages.
     /// </summary>
-    Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(Guid ownerId, string? connectionAlias,
+    Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(string? connectionAlias,
         DateTimeOffset? activeSince, CancellationToken ct);
 
     /// <summary>Reads the owner's synced previews for the given messages in one query. Missing messages are omitted.</summary>
-    Task<IReadOnlyList<InboxThreadPreview>> ReadPreviewsAsync(Guid ownerId,
-        IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct);
+    Task<IReadOnlyList<InboxThreadPreview>> ReadPreviewsAsync(IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct);
 }
 
 /// <summary>
@@ -124,41 +123,42 @@ internal interface IInboxThreadIndex
 /// </summary>
 internal sealed partial class InboxStore
 {
-    public Task<InboxOverview> GetOverviewAsync(Guid ownerId, CancellationToken ct) => GetOverviewAsync(ownerId, new InboxQuery(), ct);
+    public Task<InboxOverview> GetOverviewAsync(CancellationToken ct) => GetOverviewAsync(new InboxQuery(), ct);
 
-    public async Task<InboxOverview> GetOverviewAsync(Guid ownerId, InboxQuery query, CancellationToken ct)
+    public async Task<InboxOverview> GetOverviewAsync(InboxQuery query, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, ownerId, cache, time, null, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, cache, time, null, ct);
         var mailboxes = await InboxQueries.ReadMailboxesAsync(db, ct);
         var filtered = InboxQueries.Filter(db.InboxMessages.AsNoTracking(), query);
 
         List<InboxGroupPage> groups = [];
         foreach (var group in Enum.GetValues<InboxGroup>())
         {
-            groups.Add(await ReadGroupAsync(ownerId, db, filtered, group, query.Sort, query.LimitFor(group), ct));
+            groups.Add(await ReadGroupAsync(db, filtered, group, query.Sort, query.LimitFor(group), ct));
         }
         var needsYou = await InboxQueries.InGroup(db, db.InboxMessages, InboxGroup.NeedsYou).CountAsync(ct);
         return new InboxOverview(mailboxes, groups, needsYou);
     }
 
-    public async Task<InboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct)
+    public async Task<InboxToday> GetTodayAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, ownerId, cache, time, null, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, cache, time, null, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var mailboxes = await InboxQueries.ReadMailboxesAsync(db, ct, requireMail: true);
         var aliases = mailboxes.Select(mailbox => mailbox.Alias).ToArray();
         var messages = db.InboxMessages.AsNoTracking().Where(message => aliases.Contains(message.MailboxAlias));
-        var needsYou = await ReadGroupAsync(ownerId, db, messages, InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
+        var needsYou = await ReadGroupAsync(db, messages, InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
         await transaction.CommitAsync(ct);
         return new InboxToday(mailboxes, needsYou);
     }
 
-    private async Task<InboxGroupPage> ReadGroupAsync(Guid ownerId, TayOsDbContext db,
+    private async Task<InboxGroupPage> ReadGroupAsync(TayOsDbContext db,
         IQueryable<InboxMessageRecord> messages, InboxGroup group,
         InboxSort sort, int limit, CancellationToken ct)
     {
+        var ownerId = db.RequiredOwnerId;
         var all = db.InboxMessages;
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
         var inGroup = InboxQueries.InGroup(db, messages, group);
@@ -190,10 +190,11 @@ internal sealed partial class InboxStore
     /// Returns unhandled messages, unclassified first. Each ID binds the mailbox and content version, so a
     /// classification is saved only for the content that was read.
     /// </summary>
-    public async Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
+    public async Task<IReadOnlyList<MailContent>> ReadMessagesAsync(string? connectionAlias, int maxMessages,
         CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var ownerId = db.RequiredOwnerId;
         var messages = await db.InboxMessages.AsNoTracking()
             .Where(m => m.HandledAtUtc == null && (connectionAlias == null || m.MailboxAlias == connectionAlias))
             .OrderBy(m => m.ClassifiedAtUtc != null).ThenByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
@@ -204,10 +205,11 @@ internal sealed partial class InboxStore
             m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))).ToList();
     }
 
-    public async Task<MailContent?> ReadMessageAsync(Guid ownerId, string connectionAlias, string messageId,
+    public async Task<MailContent?> ReadMessageAsync(string connectionAlias, string messageId,
         CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var ownerId = db.RequiredOwnerId;
         var message = await db.InboxMessages.AsNoTracking()
             .Where(m => m.MailboxAlias == connectionAlias && m.ProviderMessageId == messageId)
             .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
@@ -223,10 +225,11 @@ internal sealed partial class InboxStore
     /// Reads the latest <paramref name="maxMessages"/> synced messages in the selected message's thread on that connection,
     /// oldest first, or null when the owner has no such message. A message without a thread id is its own thread.
     /// </summary>
-    public async Task<IReadOnlyList<MailContent>?> ReadThreadAsync(Guid ownerId, string connectionAlias, string messageId,
+    public async Task<IReadOnlyList<MailContent>?> ReadThreadAsync(string connectionAlias, string messageId,
         int maxMessages, CancellationToken cancellationToken)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var ownerId = db.RequiredOwnerId;
         var selected = await db.InboxMessages.AsNoTracking()
             .Where(m => m.MailboxAlias == connectionAlias && m.ProviderMessageId == messageId)
             .Select(m => new { m.ConversationId })
@@ -249,9 +252,9 @@ internal sealed partial class InboxStore
             m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))).ToList();
     }
 
-    public async Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(Guid ownerId, CancellationToken ct)
+    public async Task<IReadOnlyList<InboxThreadConnection>> ListThreadConnectionsAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await db.MailboxAccounts.AsNoTracking()
             .OrderBy(a => a.Alias)
             .Select(a => new InboxThreadConnection(a.Alias,
@@ -263,10 +266,10 @@ internal sealed partial class InboxStore
             .ToListAsync(ct);
     }
 
-    public async Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(Guid ownerId, string? connectionAlias,
+    public async Task<IReadOnlyList<InboxThreadMessage>> ListThreadMessagesAsync(string? connectionAlias,
         DateTimeOffset? activeSince, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var messages = db.InboxMessages.AsNoTracking()
             .Where(m => connectionAlias == null || m.MailboxAlias == connectionAlias);
         if (activeSince is { } since)
@@ -283,8 +286,7 @@ internal sealed partial class InboxStore
             .ToListAsync(ct);
     }
 
-    public async Task<IReadOnlyList<InboxThreadPreview>> ReadPreviewsAsync(Guid ownerId,
-        IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct)
+    public async Task<IReadOnlyList<InboxThreadPreview>> ReadPreviewsAsync(IReadOnlyCollection<(string MailboxAlias, string MessageId)> messages, CancellationToken ct)
     {
         if (messages.Count == 0)
         {
@@ -293,7 +295,8 @@ internal sealed partial class InboxStore
 
         var wanted = messages.ToHashSet();
         var ids = wanted.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).ToList();
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
         var stored = await db.InboxMessages.AsNoTracking()
             .Where(m => ids.Contains(m.ProviderMessageId))
             .Select(m => new { m.MailboxAlias, m.ProviderMessageId, m.Preview })

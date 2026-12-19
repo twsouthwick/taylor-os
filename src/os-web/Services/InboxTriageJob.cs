@@ -14,7 +14,7 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
     {
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Inbox triage requires a connection.");
         var consent = payload.InboxTriageConsentId ?? throw new InvalidOperationException("Inbox triage requires explicit consent.");
-        var owner = execution.OwnerId;
+        var owner = execution.User.Id;
         var lease = execution.Lease;
         try
         {
@@ -30,7 +30,7 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
             var checkedCount = 0;
             for (; checkedCount < BatchSize; checkedCount++)
             {
-                if (await store.ReadNextAsync(owner, alias, attempt, ct) is not { } thread)
+                if (await store.ReadNextAsync(alias, attempt, ct) is not { } thread)
                 {
                     await store.SaveStepAsync(lease, alias, attempt, null, null, null, ct);
                     return new(new JobResult([], [], checkedCount, 0), "Inbox triage sweep finished. See Today for briefing freshness.");

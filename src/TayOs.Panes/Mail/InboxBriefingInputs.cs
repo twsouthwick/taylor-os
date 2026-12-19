@@ -10,14 +10,14 @@ public sealed record BriefingEdit(BriefingEditKind Kind, IReadOnlyList<string> I
 
 public interface IInboxBriefingInputs
 {
-    Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct);
-    Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct);
-    Task<InboxDigestSummary?> ReadDigestAsync(Guid owner, string alias, CancellationToken ct);
-    Task<InboxBriefing?> ReadAutomaticPageAsync(Guid owner, string alias, int offset, int count, CancellationToken ct);
-    Task<InboxTriageStatus?> TriageStatusAsync(Guid owner, string alias, CancellationToken ct);
-    Task<bool> SetTriageConsentAsync(Guid owner, string alias, Guid disclosedGrant, bool enabled, CancellationToken ct);
-    Task<BriefingOriginal?> ReadOriginalAsync(Guid owner, string alias, BriefingMessage message, CancellationToken ct);
-    Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct);
-    Task<PaneCleanupPlan?> ReadPlanAsync(Guid owner, string alias, Guid planId, CancellationToken ct);
-    Task<PaneCleanupPlan?> SelectAsync(Guid owner, string alias, Guid planId, string key, bool selected, CancellationToken ct);
+    Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(CancellationToken ct);
+    Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct);
+    Task<InboxDigestSummary?> ReadDigestAsync(string alias, CancellationToken ct);
+    Task<InboxBriefing?> ReadAutomaticPageAsync(string alias, int offset, int count, CancellationToken ct);
+    Task<InboxTriageStatus?> TriageStatusAsync(string alias, CancellationToken ct);
+    Task<bool> SetTriageConsentAsync(string alias, Guid disclosedGrant, bool enabled, CancellationToken ct);
+    Task<BriefingOriginal?> ReadOriginalAsync(string alias, BriefingMessage message, CancellationToken ct);
+    Task<bool> UpdateAsync(string alias, Guid revision, BriefingEdit edit, CancellationToken ct);
+    Task<PaneCleanupPlan?> ReadPlanAsync(string alias, Guid planId, CancellationToken ct);
+    Task<PaneCleanupPlan?> SelectAsync(string alias, Guid planId, string key, bool selected, CancellationToken ct);
 }

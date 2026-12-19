@@ -85,14 +85,14 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
 
     public async Task LoadAsync(CancellationToken ct = default)
     {
-        if (session.OwnerId is not Guid ownerId)
+        if (!session.SignedIn)
         {
             return;
         }
         var generation = ++_generation;
         try
         {
-            var overview = await session.Inbox.GetOverviewAsync(ownerId, Filter.ToQuery(new Dictionary<PaneInboxGroup, int>(_limits)), ct);
+            var overview = await session.Inbox.GetOverviewAsync(Filter.ToQuery(new Dictionary<PaneInboxGroup, int>(_limits)), ct);
             if (generation != _generation)
             {
                 return;
@@ -160,8 +160,7 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
         }
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            var job = await session.Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+            var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
                 $"{(kind == JobKind.SyncInbox ? "Sync" : "Classify")} {mailbox.DisplayName}", Kind: kind, ConnectionAlias: mailbox.Alias));
             Message = $"{job.Title}: {job.StatusLabel}.";
         }

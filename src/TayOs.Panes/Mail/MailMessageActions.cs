@@ -40,8 +40,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
         }
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            var job = await session.Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+            var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
                 thread ? "Summarize thread" : "Summarize message", Kind: JobKind.SummarizeMessages,
                 ConnectionAlias: message.MailboxAlias, MessageId: message.MessageId, Thread: thread));
             _summaries[key] = job.Id;
@@ -67,8 +66,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
     {
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            inbox.Message = await session.Inbox.SetHandledAsync(ownerId, message.MailboxAlias, message.MessageId, handled, CancellationToken.None)
+            inbox.Message = await session.Inbox.SetHandledAsync(message.MailboxAlias, message.MessageId, handled, CancellationToken.None)
                 ? handled ? "Marked handled in Taylor OS. Your mailbox was not changed." : "Moved back. Your mailbox was not changed."
                 : "That message is no longer in the saved Inbox.";
         }
@@ -84,8 +82,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
     {
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            inbox.Message = await session.Cleanup.KeepSenderAsync(ownerId, message.MailboxAlias, message.MessageId, CancellationToken.None)
+            inbox.Message = await session.Cleanup.KeepSenderAsync(message.MailboxAlias, message.MessageId, CancellationToken.None)
                 ? "Taylor OS will always keep this sender's mail in this mailbox. Your mailbox was not changed."
                 : "That sender can't be kept; its address is unknown.";
         }
@@ -107,8 +104,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
         _similar[key] = null;
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            _similar[key] = await session.Inbox.FindSimilarAsync(ownerId, message.MailboxAlias, message.MessageId, CancellationToken.None);
+            _similar[key] = await session.Inbox.FindSimilarAsync(message.MailboxAlias, message.MessageId, CancellationToken.None);
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {

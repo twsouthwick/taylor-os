@@ -25,21 +25,21 @@ public sealed class HomeTests
         var owner = Guid.NewGuid();
         var time = new FakeTimeProvider();
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         RegisterServices(ui, orchestrator, time);
         var home = ui.Render<Home>();
-        await orchestrator.Received(2).GetAllAsync(owner, Arg.Any<CancellationToken>());
+        await orchestrator.Received(2).GetAllAsync(Arg.Any<CancellationToken>());
         var item = new WorkItemProgress("sample", "mail", "Review", WorkItemStatus.Completed, 100, "Done.",
             time.GetUtcNow(), [], []);
-        orchestrator.GetAllAsync(owner, Arg.Any<CancellationToken>()).Returns(new[] { item });
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { item });
 
         time.Advance(TimeSpan.FromMilliseconds(4999));
         Assert.Empty(home.FindComponent<DashboardShell>().Instance.WorkItems);
         time.Advance(TimeSpan.FromMilliseconds(1));
 
         home.WaitForAssertion(() => Assert.Same(item, Assert.Single(home.FindComponent<DashboardShell>().Instance.WorkItems)));
-        await orchestrator.Received(3).GetAllAsync(owner, Arg.Any<CancellationToken>());
+        await orchestrator.Received(3).GetAllAsync(Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -52,8 +52,7 @@ public sealed class HomeTests
         var obsolete = Guid.NewGuid();
         var current = Guid.NewGuid();
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        orchestrator.GetAllAsync(first, Arg.Any<CancellationToken>()).Returns(new[] { Job("first") });
-        orchestrator.GetAllAsync(current, Arg.Any<CancellationToken>()).Returns(new[] { Job("current") });
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { Job("first") });
         RegisterServices(ui, orchestrator, new FakeTimeProvider(), [new OwnerPaneView("today"), new OwnerPaneView("workstreams")]);
 
         var dashboard = ui.Render<CascadingValue<Task<AuthenticationState>>>(parameters => SetAuthentication(parameters, Task.FromResult(Authenticate(first))));
@@ -67,11 +66,13 @@ public sealed class HomeTests
         Assert.Empty(shell.Instance.WorkItems);
         Assert.Empty(shell.FindComponents<OwnerPane>());
 
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { Job("current") });
         dashboard.Render(parameters => SetAuthentication(parameters, Task.FromResult(Authenticate(current))));
         Assert.Equal("current", Assert.Single(shell.Instance.WorkItems).Id);
         Assert.Equal(current, shell.FindComponent<OwnerPane>().Instance.Owner);
         Assert.Equal("workstreams", shell.Find("nav [aria-current=true]").TextContent.Trim());
 
+        orchestrator.ClearReceivedCalls();
         await dashboard.InvokeAsync(() =>
         {
             if (fail)
@@ -83,7 +84,7 @@ public sealed class HomeTests
                 pending.SetResult(Authenticate(obsolete));
             }
         });
-        await orchestrator.DidNotReceive().GetAllAsync(obsolete, Arg.Any<CancellationToken>());
+        await orchestrator.DidNotReceive().GetAllAsync(Arg.Any<CancellationToken>());
         Assert.Equal("current", Assert.Single(shell.Instance.WorkItems).Id);
 
         dashboard.Render(parameters => SetAuthentication(parameters, Task.FromResult(Authenticate(first))));

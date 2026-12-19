@@ -33,9 +33,14 @@ public sealed class PersistenceBoundaryTests
         var ct = lifetime.Token;
         var store = Substitute.For<IInboxSyncScheduleStore>();
         store.ListDueAsync(time.GetUtcNow() - interval, ct)
-            .Returns((IReadOnlyList<(Guid, string)>)[(alice, alias), (bob, alias)]);
-        var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        var registrations = new ServiceCollection().AddSingleton(store).AddSingleton(orchestrator);
+            .Returns((IReadOnlyList<(TayOsUser, string)>)[(TayOsUser.ForTest(alice), alias), (TayOsUser.ForTest(bob), alias)]);
+        var orchestrators = new Dictionary<Guid, IAgentOrchestratorService>
+        {
+            [alice] = Substitute.For<IAgentOrchestratorService>(),
+            [bob] = Substitute.For<IAgentOrchestratorService>()
+        };
+        var registrations = new ServiceCollection().AddSingleton(store)
+            .AddScoped(sp => orchestrators[sp.GetRequiredService<ICurrentUser>().User.Id]);
         registrations.AddTaylorOsExecutionScopes();
         using var services = registrations.BuildServiceProvider(validateScopes: true);
         using var scheduler = new InboxSyncScheduler(services.GetRequiredService<IServiceScopeFactory>(),
@@ -46,8 +51,8 @@ public sealed class PersistenceBoundaryTests
         var slot = time.GetUtcNow().UtcTicks / interval.Ticks;
         var request = new TabWorkRequest($"inbox-sync:{alias}:{slot}", "mail", "Scheduled Inbox sync",
             Kind: JobKind.SyncInbox, ConnectionAlias: alias);
-        await orchestrator.Received(1).QueueAsync(alice, request, ct);
-        await orchestrator.Received(1).QueueAsync(bob, request, ct);
+        await orchestrators[alice].Received(1).QueueAsync(request, ct);
+        await orchestrators[bob].Received(1).QueueAsync(request, ct);
     }
 
     [Fact]

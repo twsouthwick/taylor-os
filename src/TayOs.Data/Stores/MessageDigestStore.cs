@@ -11,7 +11,7 @@ internal enum ActionItemState { Open, Done, Dismissed }
 internal interface IMessageDigestStore
 {
     /// <summary>Reads the owner's last good digest, or null when none was saved.</summary>
-    Task<MessageDigest?> ReadAsync(Guid ownerId, CancellationToken ct);
+    Task<MessageDigest?> ReadAsync(CancellationToken ct);
 
     /// <summary>
     /// Replaces the owner's digest while <paramref name="lease"/> still holds its job. Threads outside the new digest are
@@ -20,21 +20,22 @@ internal interface IMessageDigestStore
     Task SaveAsync(JobLease lease, MessageDigest digest, CancellationToken ct);
 
     /// <summary>The owner's done and dismissed marks by item key. Open items have none.</summary>
-    Task<IReadOnlyDictionary<string, ActionItemState>> ReadActionItemStatesAsync(Guid ownerId, CancellationToken ct);
+    Task<IReadOnlyDictionary<string, ActionItemState>> ReadActionItemStatesAsync(CancellationToken ct);
 
     /// <summary>
     /// Marks one of the owner's current action items. It changes Taylor OS state only. False when the owner's digest has
     /// no item with that key.
     /// </summary>
-    Task<bool> SetActionItemStateAsync(Guid ownerId, string itemKey, ActionItemState state, DateTimeOffset at, CancellationToken ct);
+    Task<bool> SetActionItemStateAsync(string itemKey, ActionItemState state, DateTimeOffset at, CancellationToken ct);
 }
 
 /// <summary>Owner-scoped storage for the Messages digest. Generated text is protected at rest.</summary>
-internal sealed class MessageDigestStore(OwnerDatabase contexts, ProtectedCache cache) : IMessageDigestStore
+internal sealed class MessageDigestStore(IUserDbContextFactory contexts, ProtectedCache cache) : IMessageDigestStore
 {
-    public async Task<MessageDigest?> ReadAsync(Guid ownerId, CancellationToken ct)
+    public async Task<MessageDigest?> ReadAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
         // The record and its thread rows come from one snapshot, so a concurrent save is never seen half-applied.
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var record = await db.MessageDigests.AsNoTracking().SingleOrDefaultAsync(ct);
@@ -86,8 +87,8 @@ internal sealed class MessageDigestStore(OwnerDatabase contexts, ProtectedCache 
 
     public async Task SaveAsync(JobLease lease, MessageDigest digest, CancellationToken ct)
     {
-        var ownerId = lease.OwnerId;
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
@@ -202,16 +203,16 @@ internal sealed class MessageDigestStore(OwnerDatabase contexts, ProtectedCache 
         return at - mark.MissingSinceUtc <= StateRetention;
     }
 
-    public async Task<IReadOnlyDictionary<string, ActionItemState>> ReadActionItemStatesAsync(Guid ownerId, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<string, ActionItemState>> ReadActionItemStatesAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var rows = await db.MessageActionItemStates.AsNoTracking().ToListAsync(ct);
         return rows.Select(row => (row.ItemKey, State: ParseState(row.State)))
             .Where(row => row.State != ActionItemState.Open)
             .ToDictionary(row => row.ItemKey, row => row.State, StringComparer.Ordinal);
     }
 
-    public async Task<bool> SetActionItemStateAsync(Guid ownerId, string itemKey, ActionItemState state, DateTimeOffset at,
+    public async Task<bool> SetActionItemStateAsync(string itemKey, ActionItemState state, DateTimeOffset at,
         CancellationToken ct)
     {
         if (!Enum.IsDefined(state))
@@ -219,7 +220,8 @@ internal sealed class MessageDigestStore(OwnerDatabase contexts, ProtectedCache 
             throw new ArgumentOutOfRangeException(nameof(state), state, "Unknown action item state.");
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         // Only an item in the owner's current digest can be marked; another owner's key reads as not found.

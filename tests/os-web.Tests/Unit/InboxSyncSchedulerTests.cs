@@ -34,34 +34,34 @@ public sealed class InboxSyncSchedulerTests : IDisposable
     [Fact]
     public async Task DueConnectionsAreQueuedOncePerIntervalSlotWithoutReadingMail()
     {
-        _schedule.ListDueAsync(default, default).ReturnsForAnyArgs([(Alice, "alice-gmail"), (Bob, "bob-outlook")]);
+        _schedule.ListDueAsync(default, default).ReturnsForAnyArgs([(TayOsUser.ForTest(Alice), "alice-gmail"), (TayOsUser.ForTest(Bob), "bob-outlook")]);
         var scheduler = Scheduler();
 
         Assert.Equal(2, await scheduler.EnqueueDueAsync(default));
 
         await _schedule.Received(1).ListDueAsync(_time.GetUtcNow() - TimeSpan.FromMinutes(15), Arg.Any<CancellationToken>());
         var slot = _time.GetUtcNow().UtcTicks / TimeSpan.FromMinutes(15).Ticks;
-        await _orchestrator.Received(1).QueueAsync(Alice, Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.SyncInbox
+        await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.SyncInbox
             && r.ConnectionAlias == "alice-gmail" && r.Id == $"inbox-sync:alice-gmail:{slot}"), Arg.Any<CancellationToken>());
-        await _orchestrator.Received(1).QueueAsync(Bob, Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "bob-outlook"),
+        await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "bob-outlook"),
             Arg.Any<CancellationToken>());
 
         // Within the same slot the request ID repeats, so the queue deduplicates a second pass.
         _time.Advance(TimeSpan.FromMinutes(7));
         await scheduler.EnqueueDueAsync(default);
-        await _orchestrator.Received(2).QueueAsync(Alice, Arg.Is<TabWorkRequest>(r => r.Id == $"inbox-sync:alice-gmail:{slot}"),
+        await _orchestrator.Received(2).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Id == $"inbox-sync:alice-gmail:{slot}"),
             Arg.Any<CancellationToken>());
         _time.Advance(TimeSpan.FromMinutes(1));
         await scheduler.EnqueueDueAsync(default);
-        await _orchestrator.Received(1).QueueAsync(Alice, Arg.Is<TabWorkRequest>(r => r.Id == $"inbox-sync:alice-gmail:{slot + 1}"),
+        await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Id == $"inbox-sync:alice-gmail:{slot + 1}"),
             Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task AConnectionRemovedAfterItWasListedIsSkipped()
     {
-        _schedule.ListDueAsync(default, default).ReturnsForAnyArgs([(Alice, "removed"), (Bob, "bob-outlook")]);
-        _orchestrator.QueueAsync(Alice, Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>())
+        _schedule.ListDueAsync(default, default).ReturnsForAnyArgs([(TayOsUser.ForTest(Alice), "removed"), (TayOsUser.ForTest(Bob), "bob-outlook")]);
+        _orchestrator.QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "removed"), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("The selected connection does not belong to this owner."));
 
         Assert.Equal(1, await Scheduler().EnqueueDueAsync(default));
@@ -71,13 +71,13 @@ public sealed class InboxSyncSchedulerTests : IDisposable
     public async Task EachNewCalendarConnectionGetsOneFirstRefreshAndRemovedOnesAreSkipped()
     {
         var revision = Guid.NewGuid();
-        _schedule.ListFirstCalendarSyncsAsync(default).ReturnsForAnyArgs([(Alice, "removed", Guid.NewGuid()), (Bob, "bob-outlook", revision)]);
-        _orchestrator.QueueAsync(Alice, Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>())
+        _schedule.ListFirstCalendarSyncsAsync(default).ReturnsForAnyArgs([(TayOsUser.ForTest(Alice), "removed", Guid.NewGuid()), (TayOsUser.ForTest(Bob), "bob-outlook", revision)]);
+        _orchestrator.QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "removed"), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("The selected connection does not belong to this owner."));
 
         Assert.Equal(1, await Scheduler().EnqueueFirstCalendarSyncsAsync(default));
 
-        await _orchestrator.Received(1).QueueAsync(Bob, Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.SyncCalendar
+        await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.SyncCalendar
             && r.ConnectionAlias == "bob-outlook" && r.Id == $"calendar-first-sync:bob-outlook:{revision:N}"
             && r.FirstCalendarSyncRevision == revision), Arg.Any<CancellationToken>());
     }
@@ -92,7 +92,7 @@ public sealed class InboxSyncSchedulerTests : IDisposable
             calls.Release();
             return ++attempts == 1
                 ? throw new NpgsqlException("Simulated transient failure.", new TimeoutException())
-                : Task.FromResult<IReadOnlyList<(Guid, string)>>([]);
+                : Task.FromResult<IReadOnlyList<(TayOsUser, string)>>([]);
         });
         using var scheduler = Scheduler();
 

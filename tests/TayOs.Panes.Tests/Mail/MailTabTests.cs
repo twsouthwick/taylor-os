@@ -22,7 +22,7 @@ public sealed class MailTabTests
     [Fact]
     public async Task DigestKeepsRefreshAndCleanupReviewScopedToTheSelectedMailbox()
     {
-        var inputs = new FakeBriefing();
+        var inputs = new FakeBriefing(OwnerId);
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(new FakeInbox(Overview()), orchestrator: orchestrator);
         context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
@@ -88,7 +88,7 @@ public sealed class MailTabTests
     [Fact]
     public async Task BriefingRailOpensAccountScopedReviewAndOnlyApplyQueuesChanges()
     {
-        var inputs = new FakeBriefing();
+        var inputs = new FakeBriefing(OwnerId);
         var orchestrator = new FakeOrchestrator { PreviewId = inputs.Plan.Id };
         await using var context = CreateContext(new FakeInbox(Overview()), orchestrator: orchestrator);
         context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
@@ -127,7 +127,7 @@ public sealed class MailTabTests
     [Fact]
     public async Task BriefingDestinationSelectsTheRequestedMailbox()
     {
-        var inputs = new FakeBriefing();
+        var inputs = new FakeBriefing(OwnerId);
         await using var context = CreateContext(new FakeInbox(Overview()));
         context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
         context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value, new(PaneDestination.MailBriefing("gmail-1"), default)));
@@ -142,7 +142,7 @@ public sealed class MailTabTests
     [Fact]
     public async Task IncludeAgainOnlyTargetsMessagesWithEditableKeep()
     {
-        var inputs = new FakeBriefing();
+        var inputs = new FakeBriefing(OwnerId);
         var fyi = inputs.Briefing.Messages.Single(m => m.Id == "fyi") with { Keep = true };
         inputs.Briefing = inputs.Briefing with
         {
@@ -301,7 +301,7 @@ public sealed class MailTabTests
         var pending = new Queue<TaskCompletionSource<PaneInboxOverview>>([older, newer]);
         var inbox = new FakeInbox(PaneInboxOverview.Empty) { Pending = pending };
         var session = new MailPaneSession(new FakeOrchestrator(), inbox, new FakeCleanup(), new FakeFailures(), new FixedTime(),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, OwnerId, () => Task.FromResult(OwnerId));
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, signedIn: true);
         var state = new MailInboxState(session, _ => Task.CompletedTask);
 
         var olderLoad = state.LoadAsync();
@@ -452,6 +452,29 @@ public sealed class MailTabTests
         Assert.Equal(OwnerId, owner);
         Assert.Equal(("mail", JobKind.SummarizeMessages, "personal"), (request.Source, request.Kind, request.ConnectionAlias));
         Assert.Contains("Summarize mail: Queued", tab.Find("[role=status]").TextContent);
+    }
+
+    [Fact]
+    public async Task ASelectionInFlightDoesNotQueueJobsForTheOldMailbox()
+    {
+        var saved = new TaskCompletionSource<MailboxSelection>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new FakeSelection(new("workiq", "Selected workiq.")) { Pending = saved.Task };
+        var jobs = new FakeOrchestrator();
+        var session = new MailPaneSession(jobs, new FakeInbox(PaneInboxOverview.Empty), new FakeCleanup(), new FakeFailures(),
+            new FixedTime(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, signedIn: true);
+        var state = new MailProviderSelection(session, store);
+        await state.LoadAsync();
+
+        var selecting = state.SelectAsync("personal");
+        await state.SelectAsync("workiq");
+        await state.QueueAsync(JobKind.SummarizeMessages, "Summarize mail");
+        Assert.Empty(jobs.Requests);
+        Assert.Equal("personal", Assert.Single(store.Selected).Item2);
+
+        saved.SetResult(new("personal", "Selected personal."));
+        await selecting;
+        await state.QueueAsync(JobKind.SummarizeMessages, "Summarize mail");
+        Assert.Equal("personal", Assert.Single(jobs.Requests).Request.ConnectionAlias);
     }
 
     [Fact]
@@ -771,7 +794,7 @@ public sealed class MailTabTests
         var selection = new FakeSelection(new("workiq", "Selected workiq."));
         await using var context = CreateContext(inbox, selection, owner: false);
 
-        var tab = Render(context);
+        var tab = Render(context, PaneContext() with { OwnerId = null });
 
         Assert.Contains("Sign in with an owner identity", tab.Markup);
         Assert.Empty(inbox.Queries);
@@ -861,15 +884,15 @@ public sealed class MailTabTests
 
         public bool SimilarityEnabled => Similar is not null;
 
-        public Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(Guid ownerId, string alias, string messageId, CancellationToken ct)
+        public Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(string alias, string messageId, CancellationToken ct)
         {
-            SimilarLookups.Add((ownerId, alias, messageId));
+            SimilarLookups.Add((OwnerId, alias, messageId));
             return Task.FromResult(Similar ?? []);
         }
 
-        public Task<PaneInboxOverview> GetOverviewAsync(Guid ownerId, PaneInboxQuery query, CancellationToken ct)
+        public Task<PaneInboxOverview> GetOverviewAsync(PaneInboxQuery query, CancellationToken ct)
         {
-            Queries.Add((ownerId, query with { Limits = new Dictionary<PaneInboxGroup, int>(query.Limits) }));
+            Queries.Add((OwnerId, query with { Limits = new Dictionary<PaneInboxGroup, int>(query.Limits) }));
             if (Pending is { Count: > 0 })
             {
                 return Pending.Dequeue().Task;
@@ -877,9 +900,9 @@ public sealed class MailTabTests
             return failure is null ? Task.FromResult(Respond?.Invoke(query) ?? overview) : Task.FromException<PaneInboxOverview>(failure);
         }
 
-        public Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct)
+        public Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct)
         {
-            Handled.Add((ownerId, alias, messageId, handled));
+            Handled.Add((OwnerId, alias, messageId, handled));
             return Task.FromResult(true);
         }
     }
@@ -890,31 +913,31 @@ public sealed class MailTabTests
         public IReadOnlyList<PaneSenderPreference> Preferences { get; set; } = [];
         public List<string> Calls { get; } = [];
 
-        public Task<PaneCleanupPlan?> GetLatestPlanAsync(Guid ownerId, string alias, CancellationToken ct) =>
-            Task.FromResult(ownerId == OwnerId && alias == Plan?.MailboxAlias ? Plan : null);
+        public Task<PaneCleanupPlan?> GetLatestPlanAsync(string alias, CancellationToken ct) =>
+            Task.FromResult(alias == Plan?.MailboxAlias ? Plan : null);
 
-        public Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid ownerId, Guid planId, string groupKey, bool keepSender, CancellationToken ct)
+        public Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid planId, string groupKey, bool keepSender, CancellationToken ct)
         {
             Calls.Add($"exclude {groupKey} {keepSender}");
             return Task.FromResult(Plan);
         }
 
-        public Task<bool> KeepSenderAsync(Guid ownerId, string alias, string messageId, CancellationToken ct)
+        public Task<bool> KeepSenderAsync(string alias, string messageId, CancellationToken ct)
         {
             Calls.Add($"keep {alias} {messageId}");
             return Task.FromResult(true);
         }
 
-        public Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(Guid ownerId, string alias, CancellationToken ct) =>
+        public Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(string alias, CancellationToken ct) =>
             Task.FromResult(Preferences);
 
-        public Task<bool> ForgetSenderAsync(Guid ownerId, string alias, string sender, CancellationToken ct)
+        public Task<bool> ForgetSenderAsync(string alias, string sender, CancellationToken ct)
         {
             Calls.Add($"forget {alias} {sender}");
             return Task.FromResult(true);
         }
 
-        public Task<int> ResetPreferencesAsync(Guid ownerId, string alias, CancellationToken ct)
+        public Task<int> ResetPreferencesAsync(string alias, CancellationToken ct)
         {
             Calls.Add($"reset {alias}");
             return Task.FromResult(1);
@@ -922,18 +945,17 @@ public sealed class MailTabTests
 
         public List<PaneCleanupInstruction> Instructions { get; } = [];
 
-        public Task<IReadOnlyList<PaneCleanupInstruction>> ListInstructionsAsync(Guid ownerId, string alias, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<PaneCleanupInstruction>>(ownerId == OwnerId
-                ? [.. Instructions.Where(i => i.MailboxAlias is null || i.MailboxAlias == alias)] : []);
+        public Task<IReadOnlyList<PaneCleanupInstruction>> ListInstructionsAsync(string alias, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<PaneCleanupInstruction>>([.. Instructions.Where(i => i.MailboxAlias is null || i.MailboxAlias == alias)]);
 
-        public Task<PaneCleanupInstructionResult> SaveInstructionAsync(Guid ownerId, string? alias, string name, string text, CancellationToken ct)
+        public Task<PaneCleanupInstructionResult> SaveInstructionAsync(string? alias, string name, string text, CancellationToken ct)
         {
             Calls.Add($"save {alias ?? "all"} {text}");
             Instructions.Add(new PaneCleanupInstruction(Guid.NewGuid(), alias, name, text));
             return Task.FromResult(PaneCleanupInstructionResult.Saved);
         }
 
-        public Task<bool> DeleteInstructionAsync(Guid ownerId, Guid id, CancellationToken ct)
+        public Task<bool> DeleteInstructionAsync(Guid id, CancellationToken ct)
         {
             Calls.Add("delete instruction");
             return Task.FromResult(Instructions.RemoveAll(i => i.Id == id) == 1);
@@ -944,17 +966,18 @@ public sealed class MailTabTests
     {
         public int Loads { get; private set; }
         public List<(Guid, string, DateTimeOffset)> Selected { get; } = [];
+        public Task<MailboxSelection>? Pending { get; init; }
 
-        public MailboxSelection? Load(Guid ownerId)
+        public Task<MailboxSelection?> LoadAsync(CancellationToken ct)
         {
             Loads++;
-            return initial;
+            return Task.FromResult(initial);
         }
 
-        public MailboxSelection Select(Guid ownerId, string alias, DateTimeOffset selectedAtUtc)
+        public Task<MailboxSelection> SelectAsync(string alias, DateTimeOffset selectedAtUtc, CancellationToken ct)
         {
-            Selected.Add((ownerId, alias, selectedAtUtc));
-            return new(alias, $"Selected {alias}.");
+            Selected.Add((OwnerId, alias, selectedAtUtc));
+            return Pending ?? Task.FromResult(new MailboxSelection(alias, $"Selected {alias}."));
         }
     }
 
@@ -963,24 +986,24 @@ public sealed class MailTabTests
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
         public Guid? PreviewId { get; init; }
 
-        public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
+        public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
         {
-            Requests.Add((ownerId, request));
+            Requests.Add((OwnerId, request));
             var id = request.Kind == JobKind.PrepareBriefingCleanup && PreviewId is { } preview ? preview.ToString() : request.Id;
             return Task.FromResult(new WorkItemProgress(id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind, request.ConnectionAlias));
         }
 
-        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default) =>
+        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<WorkItemProgress>>([]);
 
-        public Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult<WorkItemProgress?>(null);
 
-        public Task<bool> CancelAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<bool> CancelAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
-        public Task<WorkItemProgress?> RetryAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> RetryAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult<WorkItemProgress?>(null);
     }
 

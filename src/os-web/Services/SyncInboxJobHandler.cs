@@ -31,7 +31,7 @@ internal sealed class SyncInboxJobHandler(
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
-        var ownerId = execution.OwnerId;
+        var ownerId = execution.User.Id;
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Inbox sync requires a connection.");
         // Until the grant is read, failures are bound only to the lease; afterwards also to the grant revision.
         var fence = new InboxWriteFence(null, execution.Lease);
@@ -44,8 +44,8 @@ internal sealed class SyncInboxJobHandler(
             var changes = binder.Bind(ownerId, grant)?.Get<IInboxChangesFeature>()
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 
-            var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(ownerId, alias, grant.Revision, ct);
-            var cursor = snapshot ? null : await inbox.GetCursorAsync(ownerId, alias, ct);
+            var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(alias, grant.Revision, ct);
+            var cursor = snapshot ? null : await inbox.GetCursorAsync(alias, ct);
             InboxSyncBatch batch;
             try
             {
@@ -61,13 +61,13 @@ internal sealed class SyncInboxJobHandler(
             InboxApplyResult applied;
             try
             {
-                applied = await inbox.ApplyAsync(ownerId, alias, batch with { TriageConsentId = consent }, fence, ct);
+                applied = await inbox.ApplyAsync(alias, batch with { TriageConsentId = consent }, fence, ct);
             }
             catch (Exception ex) when (PersistenceAccessException.IsNonTransientWriteFailure(ex))
             {
                 // The transaction rolled back, so the last good snapshot stays. Show the failure instead of a silently stale Inbox.
                 logger.LogWarning("Inbox sync job {JobId} could not save the mailbox changes: {ExceptionType}.", execution.Id, ex.GetType().Name);
-                await RecordFailureAsync(ownerId, alias, InboxSyncStatus.Failed, "Taylor OS could not save the latest Inbox changes. Sync will retry.", fence);
+                await RecordFailureAsync(alias, InboxSyncStatus.Failed, "Taylor OS could not save the latest Inbox changes. Sync will retry.", fence);
                 throw;
             }
 
@@ -77,7 +77,7 @@ internal sealed class SyncInboxJobHandler(
                     // Read with a superseded grant; the next attempt reads with the current one.
                     throw new TransientJobException("The account was reconnected during sync. Sync will retry.", "connection_changed");
                 case InboxWriteResult.CancelRequested:
-                    await RecordCancellationAsync(ownerId, alias, fence);
+                    await RecordCancellationAsync(alias, fence);
                     throw new OperationCanceledException("The Inbox sync was cancelled.");
                 case InboxWriteResult.LeaseLost:
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
@@ -85,8 +85,7 @@ internal sealed class SyncInboxJobHandler(
 
             if (jobHandlers.Any(handler => handler.Kind == JobKind.EmbedMessages))
             {
-                await orchestrator.QueueAsync(ownerId,
-                    new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: JobKind.EmbedMessages,
+                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: JobKind.EmbedMessages,
                         ConnectionAlias: alias), ct);
             }
 
@@ -104,7 +103,7 @@ internal sealed class SyncInboxJobHandler(
                 AccountProviderFailure.Incomplete => (InboxSyncStatus.Failed, "The provider or sync limit prevented a complete Inbox snapshot. The previous briefing is unchanged."),
                 _ => (InboxSyncStatus.Failed, "The provider was temporarily unavailable. Sync will retry.")
             };
-            await RecordFailureAsync(ownerId, alias, status, message, fence);
+            await RecordFailureAsync(alias, status, message, fence);
             if (status == InboxSyncStatus.Reconnect)
             {
                 // The grant was rejected or revoked; cached content read with it must not be served again.
@@ -119,20 +118,20 @@ internal sealed class SyncInboxJobHandler(
             || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
             logger.LogWarning("Inbox sync job {JobId} could not read the provider: {ExceptionType}.", execution.Id, ex.GetType().Name);
-            await RecordFailureAsync(ownerId, alias, InboxSyncStatus.Failed, "The provider could not be reached. Sync will retry.", fence);
+            await RecordFailureAsync(alias, InboxSyncStatus.Failed, "The provider could not be reached. Sync will retry.", fence);
             throw new TransientJobException();
         }
         catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !ct.IsCancellationRequested)
         {
             // The database is temporarily unavailable; nothing was saved. Let the durable retry policy try again.
             logger.LogWarning("Inbox sync job {JobId} hit a temporary database failure: {ExceptionType}.", execution.Id, ex.GetType().Name);
-            await RecordFailureAsync(ownerId, alias, InboxSyncStatus.Failed, "Taylor OS could not save the Inbox right now. Sync will retry.", fence);
+            await RecordFailureAsync(alias, InboxSyncStatus.Failed, "Taylor OS could not save the Inbox right now. Sync will retry.", fence);
             throw new TransientJobException("Taylor OS could not save the Inbox right now.", "database_unavailable");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Recorded only if the owner cancelled this attempt; shutdown and lease loss leave the state to the next attempt.
-            await RecordCancellationAsync(ownerId, alias, fence);
+            await RecordCancellationAsync(alias, fence);
             throw;
         }
     }
@@ -173,12 +172,12 @@ internal sealed class SyncInboxJobHandler(
             : AccountProviderFailure.CursorExpired);
     }
 
-    private async Task RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string message, InboxWriteFence fence)
+    private async Task RecordFailureAsync(string alias, InboxSyncStatus status, string message, InboxWriteFence fence)
     {
         try
         {
             // Record the failure even when the job is being cancelled, so freshness stays truthful.
-            if (!await inbox.RecordFailureAsync(ownerId, alias, status, message, fence, CancellationToken.None))
+            if (!await inbox.RecordFailureAsync(alias, status, message, fence, CancellationToken.None))
             {
                 logger.LogInformation("Discarded an Inbox sync failure from a superseded grant or attempt.");
             }
@@ -189,11 +188,11 @@ internal sealed class SyncInboxJobHandler(
         }
     }
 
-    private async Task RecordCancellationAsync(Guid ownerId, string alias, InboxWriteFence fence)
+    private async Task RecordCancellationAsync(string alias, InboxWriteFence fence)
     {
         try
         {
-            await inbox.RecordFailureAsync(ownerId, alias, InboxSyncStatus.Cancelled,
+            await inbox.RecordFailureAsync(alias, InboxSyncStatus.Cancelled,
                 "Sync was cancelled. Your saved Inbox was not changed.", fence, CancellationToken.None, onlyIfCancelRequested: true);
         }
         catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex))
@@ -241,12 +240,13 @@ internal sealed class InboxSyncScheduler(
                     await EnqueueDueAsync(stoppingToken);
                     await using var scope = await scopes.CreateSystemScopeAsync();
                     var schedule = scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>();
-                    var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-                    foreach (var (owner, alias) in await schedule.ListPendingTriageAsync(stoppingToken))
+                    foreach (var (user, alias) in await schedule.ListPendingTriageAsync(stoppingToken))
                     {
                         try
                         {
-                            await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+                            await using var userScope = await scopes.CreateUserScopeAsync(user);
+                            await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
+                                .QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
                                 "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), stoppingToken);
                         }
                         catch (InboxTriageNotDueException)
@@ -273,21 +273,23 @@ internal sealed class InboxSyncScheduler(
     {
         await using var scope = await scopes.CreateSystemScopeAsync();
         var schedule = scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>();
-        var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        var triage = scope.ServiceProvider.GetService<InboxTriageStore>();
         var now = time.GetUtcNow();
         var dueBefore = now - _options.Interval;
         var due = await schedule.ListDueAsync(dueBefore, ct);
 
         var slot = now.UtcTicks / _options.Interval.Ticks;
         var queued = 0;
-        foreach (var (ownerId, alias) in due)
+        foreach (var (user, alias) in due)
         {
             try
             {
-                var backfill = triage is null ? null : await triage.PendingBackfillConsentAsync(ownerId, alias, ct);
+                await using var userScope = await scopes.CreateUserScopeAsync(user);
+                var services = userScope.ServiceProvider;
+                var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+                var triage = services.GetService<InboxTriageStore>();
+                var backfill = triage is null ? null : await triage.PendingBackfillConsentAsync(alias, ct);
                 var requestId = backfill is { } consent ? $"inbox-sync:{alias}:{slot}:{consent:N}" : $"inbox-sync:{alias}:{slot}";
-                await orchestrator.QueueAsync(ownerId, new TabWorkRequest(requestId, "mail", "Scheduled Inbox sync",
+                await orchestrator.QueueAsync(new TabWorkRequest(requestId, "mail", "Scheduled Inbox sync",
                     Kind: JobKind.SyncInbox, ConnectionAlias: alias), ct);
                 queued++;
             }
@@ -307,13 +309,14 @@ internal sealed class InboxSyncScheduler(
     {
         await using var scope = await scopes.CreateSystemScopeAsync();
         var schedule = scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>();
-        var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var queued = 0;
-        foreach (var (ownerId, alias, revision) in await schedule.ListFirstCalendarSyncsAsync(ct))
+        foreach (var (user, alias, revision) in await schedule.ListFirstCalendarSyncsAsync(ct))
         {
             try
             {
-                await orchestrator.QueueAsync(ownerId, JobAdmission.FirstCalendarSync(alias, revision), ct);
+                await using var userScope = await scopes.CreateUserScopeAsync(user);
+                await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
+                    .QueueAsync(JobAdmission.FirstCalendarSync(alias, revision), ct);
                 queued++;
             }
             catch (InvalidOperationException)

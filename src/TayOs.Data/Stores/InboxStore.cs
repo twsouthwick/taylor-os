@@ -29,11 +29,11 @@ internal sealed record InboxSyncBatch(
 
 internal interface IInboxStore
 {
-    Task<InboxOverview> GetOverviewAsync(Guid ownerId, InboxQuery query, CancellationToken ct);
-    Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct);
-    Task<string?> GetCursorAsync(Guid ownerId, string alias, CancellationToken ct);
-    Task<InboxApplyResult> ApplyAsync(Guid ownerId, string alias, InboxSyncBatch batch, InboxWriteFence fence, CancellationToken ct);
-    Task<bool> RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string error,
+    Task<InboxOverview> GetOverviewAsync(InboxQuery query, CancellationToken ct);
+    Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct);
+    Task<string?> GetCursorAsync(string alias, CancellationToken ct);
+    Task<InboxApplyResult> ApplyAsync(string alias, InboxSyncBatch batch, InboxWriteFence fence, CancellationToken ct);
+    Task<bool> RecordFailureAsync(string alias, InboxSyncStatus status, string error,
         InboxWriteFence fence, CancellationToken ct, bool onlyIfCancelRequested = false);
 }
 
@@ -42,17 +42,18 @@ internal interface IInboxStore
 /// stores its results (<see cref="IMailClassificationStore"/>); neither reaches the provider.
 /// Sync, failure, disposition and classification writes live here; reads are in InboxStore.Queries.cs.
 /// </summary>
-internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider time, ProtectedCache cache,
-    IOwnerChangePublisher ownerChanges)
+internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimeProvider time, ProtectedCache cache,
+    IOwnerChangePublisher ownerChanges, ICurrentUser currentUser)
     : IInboxStore, IMailContentSource, IMailClassificationStore, IInboxThreadIndex
 {
     /// <summary>
     /// Returns the saved cursor, or null when there is none or it can't be decrypted. Null makes the sync take a full
     /// snapshot, which replaces the cursor and previews only if <see cref="ApplyAsync"/> passes its write checks.
     /// </summary>
-    public async Task<string?> GetCursorAsync(Guid ownerId, string alias, CancellationToken ct)
+    public async Task<string?> GetCursorAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
         var stored = await db.InboxSyncStates.Where(s => s.MailboxAlias == alias).Select(s => s.Cursor).SingleOrDefaultAsync(ct);
         return stored is not null && ProtectedCache.TryUnprotect(cache.ForMailbox(ownerId, alias, "cursor"), stored, out var cursor)
             ? cursor
@@ -63,23 +64,24 @@ internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider ti
     /// Applies one complete sync in a single transaction, so a failed read never leaves a partial snapshot.
     /// Nothing is written unless <paramref name="fence"/> still holds.
     /// </summary>
-    public async Task<InboxApplyResult> ApplyAsync(Guid ownerId, string alias, InboxSyncBatch batch, InboxWriteFence fence, CancellationToken ct)
+    public async Task<InboxApplyResult> ApplyAsync(string alias, InboxSyncBatch batch, InboxWriteFence fence, CancellationToken ct)
     {
-        if (!IsOwnedBy(fence, ownerId))
+        if (!IsOwnedBy(fence, currentUser.User.Id))
         {
             return new InboxApplyResult(InboxWriteResult.LeaseLost);
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var fenced = await CheckFenceAsync(db, ownerId, alias, fence, ct);
+        var fenced = await CheckFenceAsync(db, alias, fence, ct);
         if (fenced != InboxWriteResult.Saved)
         {
             return new InboxApplyResult(fenced);
         }
 
         var now = time.GetUtcNow();
-        var state = await GetOrAddStateAsync(db, ownerId, alias, ct);
+        var state = await GetOrAddStateAsync(db, alias, ct);
         var existing = await db.InboxMessages.Where(m => m.MailboxAlias == alias)
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
         var triage = await db.InboxTriageStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias
@@ -135,23 +137,24 @@ internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider ti
     /// superseded grant or an attempt that lost its lease is discarded, so it can't hide a newer state.
     /// With <paramref name="onlyIfCancelRequested"/>, it records only when the owner cancelled this attempt.
     /// </summary>
-    public async Task<bool> RecordFailureAsync(Guid ownerId, string alias, InboxSyncStatus status, string error,
+    public async Task<bool> RecordFailureAsync(string alias, InboxSyncStatus status, string error,
         InboxWriteFence fence, CancellationToken ct, bool onlyIfCancelRequested = false)
     {
-        if (!IsOwnedBy(fence, ownerId))
+        if (!IsOwnedBy(fence, currentUser.User.Id))
         {
             return false;
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var fenced = await CheckFenceAsync(db, ownerId, alias, fence, ct);
+        var fenced = await CheckFenceAsync(db, alias, fence, ct);
         if (!CanRecordFailure(fenced, onlyIfCancelRequested))
         {
             return false;
         }
 
-        var state = await GetOrAddStateAsync(db, ownerId, alias, ct);
+        var state = await GetOrAddStateAsync(db, alias, ct);
         state.Status = status;
         state.LastAttemptAtUtc = time.GetUtcNow();
         state.LastError = error.Length > 256 ? error[..256] : error;
@@ -163,7 +166,7 @@ internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider ti
 
     // Takes the owner lock that reconnect also takes, then this attempt's job lease, so neither can change
     // until the write commits.
-    private static async Task<InboxWriteResult> CheckFenceAsync(TayOsDbContext db, Guid ownerId, string alias, InboxWriteFence fence,
+    private static async Task<InboxWriteResult> CheckFenceAsync(TayOsDbContext db, string alias, InboxWriteFence fence,
         CancellationToken ct)
     {
         await db.LockUserAsync(ct);
@@ -191,16 +194,16 @@ internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider ti
         && (!onlyIfCancelRequested || fenced == InboxWriteResult.CancelRequested);
 
     /// <summary>Marks or unmarks a message as handled. This is Taylor OS state only and never reaches the provider.</summary>
-    public async Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct)
+    public async Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, ownerId, cache, time, alias, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, cache, time, alias, ct);
         DateTimeOffset? value = handled ? time.GetUtcNow() : null;
         return await db.InboxMessages.Where(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId)
             .ExecuteUpdateAsync(s => s.SetProperty(m => m.HandledAtUtc, value), ct) == 1;
     }
 
-    public async Task<InboxAttentionUndo?> DismissAsync(Guid ownerId, string alias, string messageId, int contentVersion,
+    public async Task<InboxAttentionUndo?> DismissAsync(string alias, string messageId, int contentVersion,
         InboxDisposition disposition, CancellationToken ct)
     {
         if (disposition is not (InboxDisposition.Handled or InboxDisposition.NotForMe))
@@ -208,7 +211,7 @@ internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider ti
             throw new ArgumentOutOfRangeException(nameof(disposition));
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var grant = await db.ConnectedAccounts.Where(a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
@@ -233,9 +236,9 @@ internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider ti
         return undo;
     }
 
-    public async Task<bool> UndoDismissalAsync(Guid ownerId, InboxAttentionUndo undo, CancellationToken ct)
+    public async Task<bool> UndoDismissalAsync(InboxAttentionUndo undo, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var message = db.InboxMessages.Where(m => m.MailboxAlias == undo.Alias && m.ProviderMessageId == undo.MessageId
             && m.ContentVersion == undo.ContentVersion && db.ConnectedAccounts.Any(a => a.ConnectionId == undo.Alias
                 && a.Revision == undo.GrantRevision && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0));
@@ -277,11 +280,12 @@ internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider ti
     // The model's text may end in half a surrogate pair, which PostgreSQL rejects.
     internal static string CleanRationale(string reason) => InboxText.Clean(reason, MaxRationaleLength);
 
-    public async Task SaveAsync(Guid ownerId, string? connectionAlias, IReadOnlyList<MailClassification> classifications,
+    public async Task SaveAsync(string? connectionAlias, IReadOnlyList<MailClassification> classifications,
         CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
-        await using var db = await contexts.CreateDbContextAsync(ownerId, cancellationToken);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         foreach (var classification in classifications)
         {
@@ -303,12 +307,12 @@ internal sealed partial class InboxStore(OwnerDatabase contexts, TimeProvider ti
         await transaction.CommitAsync(cancellationToken);
     }
 
-    private static async Task<InboxSyncState> GetOrAddStateAsync(TayOsDbContext db, Guid ownerId, string alias, CancellationToken ct)
+    private static async Task<InboxSyncState> GetOrAddStateAsync(TayOsDbContext db, string alias, CancellationToken ct)
     {
         var state = await db.InboxSyncStates.SingleOrDefaultAsync(s => s.MailboxAlias == alias, ct);
         if (state is null)
         {
-            state = new InboxSyncState { OwnerId = ownerId, MailboxAlias = alias, Status = InboxSyncStatus.NeverSynced };
+            state = new InboxSyncState { MailboxAlias = alias, Status = InboxSyncStatus.NeverSynced };
             db.InboxSyncStates.Add(state);
         }
         return state;

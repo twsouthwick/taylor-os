@@ -43,28 +43,29 @@ public sealed class MessagesPaneSourceTests
                 saved = call.Arg<MessageDigest>();
                 return Task.CompletedTask;
             });
-        store.ReadAsync(Alice, Arg.Any<CancellationToken>()).Returns(_ => saved);
-        store.ReadActionItemStatesAsync(Alice, Arg.Any<CancellationToken>()).Returns(new Dictionary<string, ActionItemState>());
+        store.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => saved);
+        store.ReadActionItemStatesAsync(Arg.Any<CancellationToken>()).Returns(new Dictionary<string, ActionItemState>());
 
         await using var ui = new BunitContext();
         ui.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, Alice.ToString()));
+        ui.Services.AddOwnerChanges();
         ui.Services.AddLogging()
             .AddSingleton<IConfiguration>(new ConfigurationManager())
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Now))
             .AddSingleton<IAgentFactory>(new FakeAgentFactory(agent))
-            .AddSingleton<IMessageThreadSource>(new FakeThreadSource().Add(Alice, chat, mail))
+            .AddSingleton<IMessageThreadSource>(new FakeThreadSource(new TayOs.Tests.Infrastructure.TestCurrentUser(Alice)).Add(Alice, chat, mail))
             .AddSingleton<IMessageDigestStore>(store)
             .AddSingleton(Substitute.For<IAgentOrchestratorService>())
             .AddSharedPaneInputs()
             .AddMessagesPaneInputs()
             .AddTayOsCopilotJobs();
-        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Alice, Kind = JobKind.DigestMessages };
+        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Alice, ExecutionUser = TayOsUser.ForTest(Alice), Kind = JobKind.DigestMessages };
         await using var scope = ui.Services.CreateAsyncScope();
         var registration = ui.Services.GetServices<JobHandlerRegistration>().Single(handler => handler.Kind == job.Kind);
         await registration.RunAsync(scope.ServiceProvider, JsonSerializer.Serialize(new DashboardJobPayload("messages", "Refresh", null)),
-            new JobExecution(job, Substitute.For<IJobQueue>()), default);
+            new JobExecution(job, Substitute.For<IJobLeaseStore>()), default);
 
-        var tab = ui.Render<MessagesTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+        var tab = ui.Render<MessagesTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default, OwnerId: Alice)));
 
         Assert.Equal(["Release checklist", "Release schedule"],
             tab.FindAll(".thread-row__subject").Select(element => element.TextContent).Order(StringComparer.Ordinal));
@@ -93,15 +94,17 @@ public sealed class MessagesPaneSourceTests
         // Both owners use the same connection alias; the keys are opaque and owner-specific.
         var mine = Thread("synthetic:alice", Chat, "Alice release", "Alice's notes.");
         var theirs = Thread("synthetic:bob", Chat, "Bob release", "Bob's notes.");
-        await using var services = new ServiceCollection()
-            .AddSingleton<IMessageThreadSource>(new FakeThreadSource().Add(Alice, mine).Add(Bob, theirs))
+        ServiceProvider Create(Guid owner) => new ServiceCollection()
+            .AddSingleton<IMessageThreadSource>(new FakeThreadSource(new TayOs.Tests.Infrastructure.TestCurrentUser(owner))
+                .Add(Alice, mine).Add(Bob, theirs))
             .AddMessagesPaneInputs()
             .BuildServiceProvider();
-        var input = services.GetRequiredService<IMessagesPaneSource>();
+        await using var alice = Create(Alice);
+        await using var bob = Create(Bob);
         var keys = new[] { mine.Key, theirs.Key };
 
-        Assert.Equal(mine.Key, Assert.Single(await input.ReadThreadsAsync(Alice, keys, default)).Key);
-        Assert.Equal(theirs.Key, Assert.Single(await input.ReadThreadsAsync(Bob, keys, default)).Key);
+        Assert.Equal(mine.Key, Assert.Single(await alice.GetRequiredService<IMessagesPaneSource>().ReadThreadsAsync(keys, default)).Key);
+        Assert.Equal(theirs.Key, Assert.Single(await bob.GetRequiredService<IMessagesPaneSource>().ReadThreadsAsync(keys, default)).Key);
     }
 
     private static MessageThread Thread(string key, MessageConnection connection, string subject, string text, bool needsYou = false) =>

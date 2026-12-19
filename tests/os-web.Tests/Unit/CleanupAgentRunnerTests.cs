@@ -24,7 +24,7 @@ public sealed class CleanupAgentRunnerTests
         var (runner, factory, agent) = Runner(mail, """{"reply":"Nothing to clean up."}""");
         var saved = new[] { new CleanupInstructionView(Guid.NewGuid(), null, "Bank", "Never touch mail from my bank.", Now) };
 
-        var result = await runner.RunTurnAsync(Owner, "personal", new CleanupChatTurn("Archive newsletters.", ["Be careful."]), saved,
+        var result = await runner.RunTurnAsync("personal", new CleanupChatTurn("Archive newsletters.", ["Be careful."]), saved,
             Semantic, NoLog, default);
 
         var request = Assert.Single(factory.Requests);
@@ -58,7 +58,7 @@ public sealed class CleanupAgentRunnerTests
         });
         var calls = new List<CleanupToolCall>();
 
-        var result = await runner.RunTurnAsync(Owner, "personal", new CleanupChatTurn("Archive newsletters."), [], null,
+        var result = await runner.RunTurnAsync("personal", new CleanupChatTurn("Archive newsletters."), [], null,
             (call, _) => { calls.Add(call); return Task.CompletedTask; }, default);
 
         Assert.DoesNotContain("provider-id", listed);
@@ -88,7 +88,7 @@ public sealed class CleanupAgentRunnerTests
             return "I didn't change anything.";
         });
 
-        var result = await runner.RunTurnAsync(Owner, "personal", new CleanupChatTurn("Tidy up."), [], null, NoLog, default);
+        var result = await runner.RunTurnAsync("personal", new CleanupChatTurn("Tidy up."), [], null, NoLog, default);
 
         Assert.Null(result.Proposal);
         Assert.StartsWith("Error:", rejected);
@@ -111,7 +111,7 @@ public sealed class CleanupAgentRunnerTests
             return "Done.";
         });
 
-        await runner.RunTurnAsync(Owner, "personal", new CleanupChatTurn("List."), [], null, NoLog, default);
+        await runner.RunTurnAsync("personal", new CleanupChatTurn("List."), [], null, NoLog, default);
 
         var prompt = Assert.Single(Assert.Single(agent.Runs)).Text;
         foreach (var text in new[] { prompt, listed! })
@@ -136,7 +136,7 @@ public sealed class CleanupAgentRunnerTests
             return "Done.";
         });
 
-        await runner.RunTurnAsync(Owner, "personal", new CleanupChatTurn("Find similar."), [], Semantic, NoLog, default);
+        await runner.RunTurnAsync("personal", new CleanupChatTurn("Find similar."), [], Semantic, NoLog, default);
 
         Assert.StartsWith("Error:", results[0]);
         Assert.DoesNotContain("Error", results[1]);
@@ -157,7 +157,7 @@ public sealed class CleanupAgentRunnerTests
             return "Done.";
         });
 
-        var result = await runner.RunTurnAsync(Owner, "personal", new CleanupChatTurn("List."), [], null, NoLog, default);
+        var result = await runner.RunTurnAsync("personal", new CleanupChatTurn("List."), [], null, NoLog, default);
 
         Assert.Equal(CleanupAgentRunner.MaxToolCalls, result.Calls.Count);
         Assert.StartsWith("Error:", last);
@@ -179,7 +179,7 @@ public sealed class CleanupAgentRunnerTests
             return "Done.";
         });
 
-        await Assert.ThrowsAsync<OperationCanceledException>(() => runner.RunTurnAsync(Owner, "personal", new CleanupChatTurn("List."), [],
+        await Assert.ThrowsAsync<OperationCanceledException>(() => runner.RunTurnAsync("personal", new CleanupChatTurn("List."), [],
             null, (_, _) => throw new OperationCanceledException("Lease lost."), default));
     }
 
@@ -192,7 +192,7 @@ public sealed class CleanupAgentRunnerTests
         var (runner, _, _) = Runner(new FakeCleanupAgentMail(), reply);
 
         var failure = await Assert.ThrowsAsync<JobFailedException>(() =>
-            runner.RunTurnAsync(Owner, "personal", new CleanupChatTurn("Tidy up."), [], null, NoLog, default));
+            runner.RunTurnAsync("personal", new CleanupChatTurn("Tidy up."), [], null, NoLog, default));
 
         Assert.Equal("invalid_ai_output", failure.ErrorCode);
     }
@@ -202,7 +202,7 @@ public sealed class CleanupAgentRunnerTests
     {
         var (runner, factory, _) = Runner(new FakeCleanupAgentMail(), """{"reply":"x"}""");
 
-        await Assert.ThrowsAsync<JobFailedException>(() => runner.RunTurnAsync(Owner, "personal",
+        await Assert.ThrowsAsync<JobFailedException>(() => runner.RunTurnAsync("personal",
             new CleanupChatTurn(new string('a', CleanupChatTurn.MaxMessageLength + 1)), [], null, NoLog, default));
 
         Assert.Empty(factory.Requests);
@@ -215,20 +215,22 @@ public sealed class CleanupAgentRunnerTests
 
     private static (CleanupAgentRunner Runner, FakeAgentFactory Factory, FakeAIAgent Agent) Runner(FakeCleanupAgentMail mail, string reply)
     {
+        mail.Owner = Owner;
         var agent = new FakeAIAgent(reply);
         var factory = new FakeAgentFactory(agent);
-        return (new CleanupAgentRunner(factory, mail, Options.Create(new CopilotOptions()), new FakeTimeProvider(Now)), factory, agent);
+        return (new CleanupAgentRunner(factory, mail, new TayOs.Tests.Infrastructure.TestCurrentUser(Owner), Options.Create(new CopilotOptions()), new FakeTimeProvider(Now)), factory, agent);
     }
 
     /// <summary>Simulates the model: <paramref name="run"/> calls the request's tools, then returns the reply text.</summary>
     private static (CleanupAgentRunner Runner, FakeAgentFactory Factory, FakeAIAgent Agent) Runner(FakeCleanupAgentMail mail,
         Func<FakeAgentFactory, CancellationToken, Task<string>> run)
     {
+        mail.Owner = Owner;
         FakeAgentFactory? factory = null;
         var agent = new FakeAIAgent(new Func<CancellationToken, Task<AgentResponse>>(async ct =>
             new AgentResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(new { reply = await run(factory!, ct) })))));
         factory = new FakeAgentFactory(agent);
-        return (new CleanupAgentRunner(factory, mail, Options.Create(new CopilotOptions()), new FakeTimeProvider(Now)), factory, agent);
+        return (new CleanupAgentRunner(factory, mail, new TayOs.Tests.Infrastructure.TestCurrentUser(Owner), Options.Create(new CopilotOptions()), new FakeTimeProvider(Now)), factory, agent);
     }
     private static async Task<string> Invoke(FakeAgentFactory factory, string tool, object arguments, CancellationToken ct)
     {
@@ -243,26 +245,27 @@ public sealed class CleanupAgentRunnerTests
 /// <summary>Synthetic eligible mail for one owner and mailbox; records every read to prove scoping.</summary>
 internal sealed class FakeCleanupAgentMail(params CleanupAgentMessage[] messages) : ICleanupAgentMail
 {
+    public Guid Owner { get; set; }
     public List<(Guid OwnerId, string Alias)> Owners { get; } = [];
     public List<CleanupAgentFilter> Filters { get; } = [];
     public List<(string MessageId, int Limit)> Similar { get; } = [];
 
-    public Task<IReadOnlyList<CleanupAgentSender>> ListSendersAsync(Guid ownerId, string alias, SemanticCleanupOptions? semantic, int limit,
+    public Task<IReadOnlyList<CleanupAgentSender>> ListSendersAsync(string alias, SemanticCleanupOptions? semantic, int limit,
         CancellationToken ct)
     {
-        Owners.Add((ownerId, alias));
+        Owners.Add((Owner, alias));
         return Task.FromResult<IReadOnlyList<CleanupAgentSender>>([.. messages.GroupBy(m => m.Sender).Take(limit)
             .Select(g => new CleanupAgentSender(g.Key, g.Key, g.Count(), "Overview subject", g.Min(m => m.ReceivedAtUtc), g.Max(m => m.ReceivedAtUtc)))]);
     }
 
-    public Task<CleanupAgentPage> ListGroupAsync(Guid ownerId, string alias, SemanticCleanupOptions? semantic, CleanupAgentFilter filter,
+    public Task<CleanupAgentPage> ListGroupAsync(string alias, SemanticCleanupOptions? semantic, CleanupAgentFilter filter,
         int limit, CancellationToken ct)
     {
         Filters.Add(filter);
         return Task.FromResult(new CleanupAgentPage(messages.Length, [.. messages.Take(limit)]));
     }
 
-    public Task<IReadOnlyList<CleanupAgentMessage>> FindSimilarAsync(Guid ownerId, string alias, SemanticCleanupOptions? semantic,
+    public Task<IReadOnlyList<CleanupAgentMessage>> FindSimilarAsync(string alias, SemanticCleanupOptions? semantic,
         string messageId, int limit, CancellationToken ct)
     {
         Similar.Add((messageId, limit));

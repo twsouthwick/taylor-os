@@ -153,7 +153,7 @@ internal sealed class EmbedMessagesJobHandler(
         string? after = null;
         while (true)
         {
-            var page = await store.ReadPageAsync(execution.OwnerId, alias, after, settings.Model, settings.Dimensions, ct);
+            var page = await store.ReadPageAsync(alias, after, settings.Model, settings.Dimensions, ct);
             if (page is null)
             {
                 break;

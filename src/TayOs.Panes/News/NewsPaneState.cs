@@ -144,16 +144,16 @@ public sealed class NewsPaneState(
         || (CredentialUse is not null && CredentialSubscription == feed.Id)
         || Credentials.Any(access => access.SubscriptionId == feed.Id && access.Status != NewsCredentialStatus.Revoked);
 
-    public Task RefreshAsync() => RunAsync(async (owner, ct) =>
+    public Task RefreshAsync() => RunAsync(async (_, ct) =>
     {
-        var job = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
+        var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
             NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews), ct);
         Status = job.IsTerminal ? job.Message : "Refresh requested. See Workstreams for details.";
     });
 
-    public Task RefreshDigestAsync() => RunAsync(async (owner, ct) =>
+    public Task RefreshDigestAsync() => RunAsync(async (_, ct) =>
     {
-        var job = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
+        var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
             NewsRefreshRequest.Source, "Refresh News digest", Kind: JobKind.DigestNews), ct);
         Status = job.IsTerminal ? job.Message : "Digest requested. See Workstreams for details.";
     }, savedDataError: "Unable to queue the News digest. Try again.");
@@ -172,7 +172,7 @@ public sealed class NewsPaneState(
         OpmlFormKey++;
         if (followed)
         {
-            var job = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
+            var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
                 NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews), ct);
             Status = job.IsTerminal
                 ? "Following the list. Its feeds will be added on the next refresh."

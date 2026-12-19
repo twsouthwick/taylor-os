@@ -92,7 +92,7 @@ internal sealed class FakeAgentFactory(AIAgent agent, Func<CancellationToken, Ta
 /// Serves owner-keyed synthetic mail to Copilot jobs from <see cref="FakeMailProvider"/>, the same fake the
 /// connected-account tests use. Each owner gets its own fake mailbox; reads are recorded to prove owner scoping.
 /// </summary>
-internal sealed class FakeMailContentSource : IMailContentSource
+internal sealed class FakeMailContentSource(Guid ownerId) : IMailContentSource
 {
     private readonly Dictionary<Guid, ProviderAccountKey> _mailboxes = [];
 
@@ -109,7 +109,7 @@ internal sealed class FakeMailContentSource : IMailContentSource
 
     public void SetFailure(Guid ownerId, AccountProviderFailure? failure) => Provider.SetFailure(_mailboxes[ownerId], failure);
 
-    public async Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
+    public async Task<IReadOnlyList<MailContent>> ReadMessagesAsync(string? connectionAlias, int maxMessages,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -141,7 +141,7 @@ internal sealed class FakeMailContentSource : IMailContentSource
     }
 
     /// <summary>Only reads the thread from the given owner's own fake mailbox, like the owner-scoped Inbox store.</summary>
-    public async Task<IReadOnlyList<MailContent>?> ReadThreadAsync(Guid ownerId, string connectionAlias, string messageId,
+    public async Task<IReadOnlyList<MailContent>?> ReadThreadAsync(string connectionAlias, string messageId,
         int maxMessages, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -163,7 +163,7 @@ internal sealed class FakeMailContentSource : IMailContentSource
     }
 
     /// <summary>Only finds the message in the given owner's own fake mailbox, like the owner-scoped Inbox store.</summary>
-    public async Task<MailContent?> ReadMessageAsync(Guid ownerId, string connectionAlias, string messageId,
+    public async Task<MailContent?> ReadMessageAsync(string connectionAlias, string messageId,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

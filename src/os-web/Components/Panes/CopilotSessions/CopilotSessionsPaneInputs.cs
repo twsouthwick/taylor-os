@@ -41,10 +41,10 @@ internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAge
             return [];
         }
 
-        var known = (await jobs.GetAllAsync(ownerId, ct)).ToDictionary(job => job.Id, StringComparer.OrdinalIgnoreCase);
+        var known = (await jobs.GetAllAsync(ct)).ToDictionary(job => job.Id, StringComparer.OrdinalIgnoreCase);
         foreach (var jobId in sessions.Select(s => s.JobId.ToString()).Distinct().Where(id => !known.ContainsKey(id)))
         {
-            if (await jobs.GetByIdAsync(ownerId, jobId, ct) is { } job)
+            if (await jobs.GetByIdAsync(jobId, ct) is { } job)
             {
                 known[jobId] = job;
             }
@@ -63,7 +63,7 @@ internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAge
 
         limit = Math.Clamp(limit, 0, CopilotSessionStore.MaxPage - 1);
         var events = await store.ReadEventsAsync(ownerId, sessionId, Math.Max(afterSequence, 0), limit + 1, ct);
-        var job = await jobs.GetByIdAsync(ownerId, session.JobId.ToString(), ct);
+        var job = await jobs.GetByIdAsync(session.JobId.ToString(), ct);
         return new CopilotSessionEventPage(Summary(session, job), [.. events.Take(limit).Select(Entry)], events.Count > limit);
     }
 

@@ -53,7 +53,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     public async Task LoadAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
     {
         var owner = await OwnerIdentity.RequireOwnerAsync(authentication);
-        await Task.WhenAll(LoadCalendarsAsync(owner, jobs, jobsChanged), LoadInboxAsync(owner));
+        await Task.WhenAll(LoadCalendarsAsync(owner, jobs, jobsChanged), LoadInboxAsync());
     }
 
     /// <summary>Reloads the saved calendars after they change, queueing any refresh that's now due.</summary>
@@ -61,8 +61,6 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         await LoadCalendarsAsync(await OwnerIdentity.RequireOwnerAsync(authentication), jobs, jobsChanged);
 
     /// <summary>Reloads the saved Inbox after it changes.</summary>
-    public async Task LoadInboxAsync() => await LoadInboxAsync(await OwnerIdentity.RequireOwnerAsync(authentication));
-
     /// <summary>The seven-day agenda of included calendars, once the time zone is known.</summary>
     public CalendarAgenda? CreateAgenda(DateTimeOffset now) => Accounts is { Length: > 0 } accounts && Time.Zone is { } zone
         && accounts.Any(account => account.Snapshot is not null)
@@ -119,7 +117,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     /// <summary>Queues the existing calendar and Inbox syncs for every source without one already queued or running.</summary>
     public Task RefreshAllAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged) => RunAsync(async (owner, ct) =>
     {
-        var result = await SourceRefresh.QueueAsync(orchestrator, failures, owner, "Today", RefreshSources, jobs, ct);
+        var result = await SourceRefresh.QueueAsync(orchestrator, failures, "Today", RefreshSources, jobs, ct);
         foreach (var (source, error) in result.Failed)
         {
             logger.LogWarning(error, "Could not queue a {Kind} refresh.", source.Kind);
@@ -147,18 +145,18 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
 
     public Task QueueRefreshAsync(JobKind kind, string account, string title, Func<Task> jobsChanged) => RunAsync(async (owner, ct) =>
     {
-        var job = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
+        var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "Today",
             title, Kind: kind, ConnectionAlias: account), ct);
         await jobsChanged();
         return $"{job.Title}: {job.StatusLabel}.";
     });
 
-    public Task DismissMessageAsync((PaneInboxMessage Message, PaneInboxDismissal Action) change) => RunDismissalAsync(async (owner, ct) =>
+    public Task DismissMessageAsync((PaneInboxMessage Message, PaneInboxDismissal Action) change) => RunDismissalAsync(async ct =>
     {
         var (message, action) = change;
         var key = (message.MailboxAlias, message.MessageId);
         _pendingDismissal = key;
-        var undo = await inbox.DismissAsync(owner, message, action, ct);
+        var undo = await inbox.DismissAsync(message, action, ct);
         if (undo is not null)
         {
             _undo = (action, undo);
@@ -168,10 +166,10 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         {
             DismissalError = "That message changed or is no longer in Needs you.";
         }
-        await LoadInboxAsync(owner);
+        await LoadInboxAsync();
     });
 
-    public Task UndoDismissalAsync() => RunDismissalAsync(async (owner, ct) =>
+    public Task UndoDismissalAsync() => RunDismissalAsync(async ct =>
     {
         if (_undo is not { } undo) return;
         if (!await undo.Apply(ct))
@@ -179,7 +177,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
             DismissalError = "That message changed; there is nothing to undo.";
         }
         _undo = null;
-        await LoadInboxAsync(owner);
+        await LoadInboxAsync();
     });
 
     private static PaneInboxToday Without(PaneInboxToday current, (string Alias, string Id) key)
@@ -189,14 +187,14 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         return current with { NeedsYou = page with { Messages = remaining, Total = page.Total - (page.Messages.Count - remaining.Length) } };
     }
 
-    private async Task RunDismissalAsync(Func<Guid, CancellationToken, Task> action)
+    private async Task RunDismissalAsync(Func<CancellationToken, Task> action)
     {
         if (Working) return;
         Working = true;
         DismissalError = null;
         try
         {
-            await action(await OwnerIdentity.RequireOwnerAsync(authentication), _lifetime.Token);
+            await action(_lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -205,7 +203,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         {
             logger.LogWarning(ex, "Could not confirm the saved Inbox action.");
             DismissalError = "The change could not be confirmed. Reloading the saved Inbox.";
-            await LoadInboxAsync(await OwnerIdentity.RequireOwnerAsync(authentication));
+            await LoadInboxAsync();
         }
         finally
         {
@@ -237,7 +235,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
             {
                 Accounts = accounts;
                 CalendarError = null;
-                await QueueDueRefreshesAsync(owner, accounts, jobs, jobsChanged);
+                await QueueDueRefreshesAsync(accounts, jobs, jobsChanged);
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -253,12 +251,12 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         }
     }
 
-    private async Task LoadInboxAsync(Guid owner)
+    public async Task LoadInboxAsync()
     {
         var version = ++_inboxLoadVersion;
         try
         {
-            var today = await inbox.GetTodayAsync(owner, _lifetime.Token);
+            var today = await inbox.GetTodayAsync(_lifetime.Token);
             if (version == _inboxLoadVersion)
             {
                 Inbox = today;
@@ -282,7 +280,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     // due, queue a background refresh with the source's refresh key. The key is shared across tabs and changes
     // each refresh interval, so each tab queues at most once per interval and the queue coalesces the rest.
     // Accounts that were never synced, or whose last refresh needs a reconnect, are skipped.
-    private async Task QueueDueRefreshesAsync(Guid owner, CalendarAccount[] accounts, IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
+    private async Task QueueDueRefreshesAsync(CalendarAccount[] accounts, IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged)
     {
         var queued = false;
         foreach (var account in accounts)
@@ -295,7 +293,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
             }
             try
             {
-                await orchestrator.QueueAsync(owner, new TabWorkRequest(key, "Today",
+                await orchestrator.QueueAsync(new TabWorkRequest(key, "Today",
                     $"Refresh calendars: {account.Name}", Kind: JobKind.SyncCalendar, ConnectionAlias: account.Id), _lifetime.Token);
                 queued = true;
             }

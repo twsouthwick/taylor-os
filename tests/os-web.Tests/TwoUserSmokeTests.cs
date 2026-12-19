@@ -45,14 +45,16 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         var agents = new FakeAgentFactory(agent);
         var writer = new RecordingCleanupWriter();
         await using var services = WorkerServices(test, agents, writer);
-        var jobs = services.GetRequiredService<IAgentOrchestratorService>();
-        var plans = services.GetRequiredService<CleanupPlanStore>();
+        await using var aliceScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(alice).User);
+        var jobs = aliceScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var plans = aliceScope.ServiceProvider.GetRequiredService<CleanupPlanStore>();
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
         {
             // Typed Copilot output is validated and saved for the job's owner only.
-            var classify = await RunAsync(jobs, alice, new TabWorkRequest("classify", "mail", "Classify",
+            var classify = await RunAsync(jobs, new TabWorkRequest("classify", "mail", "Classify",
                 Kind: JobKind.ClassifyMessages, ConnectionAlias: aliceMail));
             AssertCompleted(classify);
             Assert.Equal(alice, Assert.Single(agents.Requests).OwnerId);
@@ -69,27 +71,31 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             Assert.Empty(await GroupAsync(test, bob, bobMail, InboxGroup.SuggestedCleanup));
             Assert.Equal(["n1", "p1"], await GroupAsync(test, bob, bobMail, InboxGroup.LeftAlone));
 
+            await using var bobScope = await services.GetRequiredService<IServiceScopeFactory>()
+                .CreateUserScopeAsync(new TestCurrentUser(bob).User);
+            var otherJobs = bobScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+            var otherPlans = bobScope.ServiceProvider.GetRequiredService<CleanupPlanStore>();
             // A guessed job id is invisible to the other owner.
-            Assert.Null(await jobs.GetByIdAsync(bob, classify.Id));
-            Assert.False(await jobs.CancelAsync(bob, classify.Id));
-            Assert.DoesNotContain(await jobs.GetAllAsync(bob), job => job.Id == classify.Id);
+            Assert.Null(await otherJobs.GetByIdAsync(classify.Id));
+            Assert.False(await otherJobs.CancelAsync(classify.Id));
+            Assert.DoesNotContain(await otherJobs.GetAllAsync(), job => job.Id == classify.Id);
 
             // A preview reads only local state and never writes to the provider.
-            var preview = await RunAsync(jobs, alice, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
+            var preview = await RunAsync(jobs, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
                 Kind: JobKind.BuildCleanupPreview, ConnectionAlias: aliceMail));
             AssertCompleted(preview);
-            var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(alice, aliceMail, default));
+            var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(aliceMail, default));
             Assert.Equal(CleanupPlanStatus.Prepared, plan.Status);
             Assert.Equal(3, plan.Included);
-            Assert.Null(await plans.GetLatestAsync(bob, aliceMail, default));
+            Assert.Null(await otherPlans.GetLatestAsync(aliceMail, default));
             Assert.Empty(writer.Moves);
 
             // Only the owner can confirm, and only the exact preview they saw.
-            await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.QueueAsync(bob, Apply(aliceMail, plan, plan.Digest)));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.QueueAsync(alice, Apply(aliceMail, plan, "not-the-digest")));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => otherJobs.QueueAsync(Apply(aliceMail, plan, plan.Digest)));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.QueueAsync(Apply(aliceMail, plan, "not-the-digest")));
             Assert.Empty(writer.Moves);
 
-            var apply = await RunAsync(jobs, alice, Apply(aliceMail, plan, plan.Digest));
+            var apply = await RunAsync(jobs, Apply(aliceMail, plan, plan.Digest));
             AssertCompleted(apply);
             Assert.Equal(
                 [("n1", CleanupGrouping.GmailArchive), ("n2", CleanupGrouping.GmailArchive), ("p1", CleanupGrouping.GmailTrash)],
@@ -100,10 +106,10 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             Assert.Equal(["n1", "p1"], await GroupAsync(test, bob, bobMail, InboxGroup.LeftAlone));
 
             // Confirming again returns the finished job; nothing moves twice.
-            var replay = await jobs.QueueAsync(alice, Apply(aliceMail, plan, plan.Digest));
+            var replay = await jobs.QueueAsync(Apply(aliceMail, plan, plan.Digest));
             Assert.Equal(apply.Id, replay.Id);
             Assert.Equal(3, writer.Moves.Count);
-            Assert.Empty(await jobs.GetAllAsync(bob));
+            Assert.Empty(await otherJobs.GetAllAsync());
         }
         finally
         {
@@ -125,24 +131,26 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         var writer = new RecordingCleanupWriter();
         // Cleanup is enabled, but no Gmail cleanup writer is registered, so the account binds no move feature.
         await using var services = WorkerServices(test, new FakeAgentFactory(agent), writer, registerWriters: false);
-        var jobs = services.GetRequiredService<IAgentOrchestratorService>();
-        var plans = services.GetRequiredService<CleanupPlanStore>();
+        await using var aliceScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(alice).User);
+        var jobs = aliceScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var plans = aliceScope.ServiceProvider.GetRequiredService<CleanupPlanStore>();
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
         {
-            AssertCompleted(await RunAsync(jobs, alice, new TabWorkRequest("classify", "mail", "Classify",
+            AssertCompleted(await RunAsync(jobs, new TabWorkRequest("classify", "mail", "Classify",
                 Kind: JobKind.ClassifyMessages, ConnectionAlias: aliceMail)));
-            AssertCompleted(await RunAsync(jobs, alice, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
+            AssertCompleted(await RunAsync(jobs, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
                 Kind: JobKind.BuildCleanupPreview, ConnectionAlias: aliceMail)));
-            var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(alice, aliceMail, default));
+            var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(aliceMail, default));
             Assert.Equal(2, plan.Included);
 
-            var apply = await RunAsync(jobs, alice, Apply(aliceMail, plan, plan.Digest));
+            var apply = await RunAsync(jobs, Apply(aliceMail, plan, plan.Digest));
 
             Assert.Contains("Reconnect the account and enable cleanup again", apply.Message, StringComparison.Ordinal);
             Assert.Empty(writer.Moves);
-            var finished = Assert.IsType<CleanupPlanView>(await plans.GetAsync(alice, plan.Id, default));
+            var finished = Assert.IsType<CleanupPlanView>(await plans.GetAsync(plan.Id, default));
             Assert.All(finished.Groups.Where(g => !g.Excluded), g => Assert.Equal((0, 0), (g.Moved, g.Unknown)));
             Assert.Equal(["n1", "n2"], await GroupAsync(test, alice, aliceMail, InboxGroup.SuggestedCleanup));
         }
@@ -183,13 +191,13 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             message.GetProperty("subject").GetString()!, message.GetProperty("body").GetString()!))];
     }
 
-    private static async Task<WorkItemProgress> RunAsync(IAgentOrchestratorService jobs, Guid owner, TabWorkRequest request)
+    private static async Task<WorkItemProgress> RunAsync(IAgentOrchestratorService jobs, TabWorkRequest request)
     {
-        var job = await jobs.QueueAsync(owner, request);
+        var job = await jobs.QueueAsync(request);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (true)
         {
-            var latest = await jobs.GetByIdAsync(owner, job.Id);
+            var latest = await jobs.GetByIdAsync(job.Id);
             if (latest is { IsTerminal: true })
             {
                 return latest;
@@ -199,7 +207,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
     }
 
     private static async Task<List<string>> GroupAsync(InboxDatabaseTest test, Guid owner, string alias, InboxGroup group) =>
-        [.. (await test.Inbox.GetOverviewAsync(owner, new InboxQuery(Mailbox: alias), default)).Group(group).Messages
+        [.. (await test.For(owner).GetRequiredService<InboxStore>().GetOverviewAsync(new InboxQuery(Mailbox: alias), default)).Group(group).Messages
             .Select(message => message.MessageId).Order()];
 
     private static ServiceProvider WorkerServices(InboxDatabaseTest test, IAgentFactory agents, RecordingCleanupWriter writer,
@@ -224,14 +232,14 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         // Tokens are valid for an hour, so no refresh is expected; a call would fail the apply.
         services.AddSingleton(Substitute.For<IDelegatedTokenRefresher>());
         services.AddHttpClient();
-        services.AddSingleton(test.Inbox);
-        services.AddSingleton<IMailContentSource>(provider => provider.GetRequiredService<InboxStore>());
-        services.AddSingleton<IMailClassificationStore>(provider => provider.GetRequiredService<InboxStore>());
+        services.AddScoped<InboxStore>();
+        services.AddScoped<IMailContentSource>(provider => provider.GetRequiredService<InboxStore>());
+        services.AddScoped<IMailClassificationStore>(provider => provider.GetRequiredService<InboxStore>());
         services.AddSingleton(agents);
         // Copilot options bind from configuration; an empty one keeps the defaults and no token.
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddTayOsCopilotJobs();
-        services.AddSingleton<CleanupPlanStore>();
+        services.AddScoped<CleanupPlanStore>();
         // Cleanup moves go through each account's real move feature, bound by the real providers, to the recording writer.
         services.AddOptions().AddSingleton<ConnectedAccountScopes>();
         SyncInboxJobHandler.AddConnectedAccountScopes(services);

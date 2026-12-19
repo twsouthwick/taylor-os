@@ -5,14 +5,12 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 internal sealed class JobWorker(
-    IJobQueue queue,
     JobSignals signals,
     IServiceScopeFactory scopes,
     IEnumerable<JobHandlerRegistration> handlers,
     IOptions<JobRunnerOptions> options,
     TimeProvider time,
     ILogger<JobWorker> logger,
-    JobLogStore? jobLogs = null,
     CopilotSessionJournal? copilotSessions = null) : BackgroundService
 {
     private readonly JobRunnerOptions _options = options.Value;
@@ -99,9 +97,12 @@ internal sealed class JobWorker(
 
     private async Task RunJobAsync(JobSnapshot job, CancellationToken stoppingToken)
     {
+        await using var systemScope = await scopes.CreateSystemScopeAsync();
+        var leases = systemScope.ServiceProvider.GetRequiredService<IJobLeaseStore>();
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         using var monitor = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        var heartbeat = MaintainLeaseAsync(job, execution, monitor.Token);
+        var heartbeat = MaintainLeaseAsync(leases, job, execution, monitor.Token);
+        JobLogStore.AttemptLogger? log = null;
         try
         {
             var status = WorkItemStatus.Failed;
@@ -110,27 +111,25 @@ internal sealed class JobWorker(
             JobResult? result = null;
             var backoff = TimeSpan.Zero;
             var requireCancellation = false;
-            await using var log = jobLogs?.StartAttempt(job, stoppingToken);
+            await using var userScope = scopes.CreateAsyncScope();
+            var services = userScope.ServiceProvider;
             // Automatic triage sends full conversation text, which must not be kept in the session journal.
             using var sessions = job.Kind == JobKind.TriageInbox ? null : copilotSessions?.Begin(job);
 
             try
             {
+                services.GetRequiredService<CurrentUserScope>().Bind(JobExecution.RequireUser(job));
+                log = services.GetService<JobLogStore>()?.StartAttempt(job, stoppingToken);
+                var jobExecution = new JobExecution(job, leases, log);
+                jobExecution.Log.LogInformation("Started.");
                 JobOutcome outcome;
-                await using (var scope = scopes.CreateAsyncScope())
+                try
                 {
-                    var handler = _handlers[job.Kind];
-                    var jobExecution = new JobExecution(job, queue, log);
-                    scope.ServiceProvider.GetRequiredService<CurrentUserScope>().Bind(jobExecution.User);
-                    jobExecution.Log.LogInformation("Started.");
-                    try
-                    {
-                        outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, jobExecution, execution.Token);
-                    }
-                    catch (AccountFeatureUnavailableException exception)
-                    {
-                        throw exception.ToJobFailure();
-                    }
+                    outcome = await _handlers[job.Kind].RunAsync(services, job.Payload, jobExecution, execution.Token);
+                }
+                catch (AccountFeatureUnavailableException exception)
+                {
+                    throw exception.ToJobFailure();
                 }
                 result = outcome.Result;
                 status = result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed;
@@ -203,9 +202,11 @@ internal sealed class JobWorker(
                             break;
                     }
                 }
-                await log.DisposeAsync();
+                var attemptLog = log;
+                log = null;
+                await attemptLog.DisposeAsync();
             }
-            if (!await queue.FinishAsync(job, status, message, error, result, backoff, stoppingToken,
+            if (!await leases.FinishAsync(job, status, message, error, result, backoff, stoppingToken,
                     requireCancellation || execution.IsCancellationRequested))
             {
                 logger.LogDebug("Job {JobId} was not finalized by this lease.", job.Id);
@@ -223,11 +224,15 @@ internal sealed class JobWorker(
         {
             await monitor.CancelAsync();
             await heartbeat;
+            if (log is not null)
+            {
+                await log.DisposeAsync();
+            }
             signals.Worker.Pulse();
         }
     }
 
-    private async Task MaintainLeaseAsync(JobSnapshot job, CancellationTokenSource execution, CancellationToken ct)
+    private async Task MaintainLeaseAsync(IJobLeaseStore leases, JobSnapshot job, CancellationTokenSource execution, CancellationToken ct)
     {
         using var timer = new PeriodicTimer(_options.LeaseDuration / 3 < _options.PollInterval
             ? _options.LeaseDuration / 3 : _options.PollInterval, time);
@@ -235,13 +240,13 @@ internal sealed class JobWorker(
         {
             while (await timer.WaitForNextTickAsync(ct))
             {
-                if (!await queue.RenewAsync(job, ct))
+                if (!await leases.RenewAsync(job, ct))
                 {
                     await execution.CancelAsync();
                     return;
                 }
                 if (job.Kind == JobKind.ApplyCalendarChanges && !execution.IsCancellationRequested
-                    && await queue.GetAsync(job.OwnerId, job.Id, ct) is { CancelRequested: true })
+                    && await leases.IsCancellationRequestedAsync(job, ct))
                 {
                     // Keep the lease while the in-flight Graph request finishes and its receipt is recorded.
                     await execution.CancelAsync();

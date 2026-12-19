@@ -48,16 +48,16 @@ public sealed class MailCleanupState(MailPaneSession session)
 
     public async Task LoadAsync(IReadOnlyList<PaneInboxMailbox> mailboxes)
     {
-        if (session.OwnerId is not Guid ownerId)
+        if (!session.SignedIn)
         {
             return;
         }
         foreach (var mailbox in mailboxes)
         {
             // Keep rules and saved results are Taylor OS state, shown even while cleanup is off.
-            _plans[mailbox.Alias] = await session.Cleanup.GetLatestPlanAsync(ownerId, mailbox.Alias, CancellationToken.None);
-            _preferences[mailbox.Alias] = await session.Cleanup.ListPreferencesAsync(ownerId, mailbox.Alias, CancellationToken.None);
-            _instructions[mailbox.Alias] = await session.Cleanup.ListInstructionsAsync(ownerId, mailbox.Alias, CancellationToken.None);
+            _plans[mailbox.Alias] = await session.Cleanup.GetLatestPlanAsync(mailbox.Alias, CancellationToken.None);
+            _preferences[mailbox.Alias] = await session.Cleanup.ListPreferencesAsync(mailbox.Alias, CancellationToken.None);
+            _instructions[mailbox.Alias] = await session.Cleanup.ListInstructionsAsync(mailbox.Alias, CancellationToken.None);
         }
     }
 
@@ -90,8 +90,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         }
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            var job = await session.Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+            var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
                 $"Prepare cleanup for {mailbox.DisplayName}", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: mailbox.Alias));
             Confirming = null;
             Message = $"{job.Title}: {job.StatusLabel}.";
@@ -117,8 +116,7 @@ public sealed class MailCleanupState(MailPaneSession session)
     {
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            var updated = await session.Cleanup.ExcludeGroupAsync(ownerId, plan.Id, group.Key, keepSender, CancellationToken.None);
+            var updated = await session.Cleanup.ExcludeGroupAsync(plan.Id, group.Key, keepSender, CancellationToken.None);
             Confirming = null;
             Message = updated is null ? "This preview can no longer be changed. Prepare a new preview."
                 : keepSender ? "Skipped, and Taylor OS will always keep this sender's mail in this mailbox."
@@ -142,9 +140,8 @@ public sealed class MailCleanupState(MailPaneSession session)
         Applying = true;
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
             // The digest binds the confirmation to exactly the preview shown; any change since rejects it.
-            var job = await session.Orchestrator.QueueAsync(ownerId, new TabWorkRequest($"apply:{plan.Id:N}", "mail",
+            var job = await session.Orchestrator.QueueAsync(new TabWorkRequest($"apply:{plan.Id:N}", "mail",
                 $"Apply cleanup for {mailbox.DisplayName}", Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: mailbox.Alias,
                 PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest));
             Message = $"{job.Title}: {job.StatusLabel}. See Workstreams for progress.";
@@ -171,8 +168,7 @@ public sealed class MailCleanupState(MailPaneSession session)
     {
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            await session.Cleanup.ForgetSenderAsync(ownerId, mailbox.Alias, preference.Sender, CancellationToken.None);
+            await session.Cleanup.ForgetSenderAsync(mailbox.Alias, preference.Sender, CancellationToken.None);
             Message = "Forgotten, including what Taylor OS learned from that sender's mail. It can be suggested for cleanup again.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
@@ -187,8 +183,7 @@ public sealed class MailCleanupState(MailPaneSession session)
     {
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            var removed = await session.Cleanup.ResetPreferencesAsync(ownerId, mailbox.Alias, CancellationToken.None);
+            var removed = await session.Cleanup.ResetPreferencesAsync(mailbox.Alias, CancellationToken.None);
             Message = $"Reset {removed} kept or learned {(removed == 1 ? "sender" : "senders")} for {mailbox.DisplayName}.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
@@ -208,11 +203,10 @@ public sealed class MailCleanupState(MailPaneSession session)
         }
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
             var turns = _chatTurns.TryGetValue(mailbox.Alias, out var existing) ? existing : _chatTurns[mailbox.Alias] = [];
             // Only the owner's own earlier requests carry over; Copilot's earlier replies are never sent back.
             var history = turns.Select(turn => turn.Message).TakeLast(CleanupChatTurn.MaxHistory).ToArray();
-            var job = await session.Orchestrator.QueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+            var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
                 $"Ask Copilot to clean up {mailbox.DisplayName}", Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: mailbox.Alias)
             {
                 CleanupChat = new CleanupChatTurn(text, history)
@@ -248,9 +242,8 @@ public sealed class MailCleanupState(MailPaneSession session)
         }
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
             var name = text.Length <= 80 ? text : text[..80];
-            var result = await session.Cleanup.SaveInstructionAsync(ownerId, allMailboxes ? null : mailbox.Alias, name, text, CancellationToken.None);
+            var result = await session.Cleanup.SaveInstructionAsync(allMailboxes ? null : mailbox.Alias, name, text, CancellationToken.None);
             Message = result switch
             {
                 PaneCleanupInstructionResult.Saved => allMailboxes
@@ -277,8 +270,7 @@ public sealed class MailCleanupState(MailPaneSession session)
     {
         try
         {
-            var ownerId = await session.RequireOwnerAsync();
-            Message = await session.Cleanup.DeleteInstructionAsync(ownerId, instruction.Id, CancellationToken.None)
+            Message = await session.Cleanup.DeleteInstructionAsync(instruction.Id, CancellationToken.None)
                 ? "Deleted. Copilot won't follow that instruction any more." : "That instruction was already deleted.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
