@@ -246,6 +246,9 @@ results with the raw JSON root. `SendRawAsync` returns the response so an adapte
 status mapping and JSON validation. SDK types stay in these adapters, out of Core, Data and Panes.
 Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
 
+Calendar paging follows the full Graph continuation URL unchanged after validating its host and
+collection path. Only calendar ID padding (`=` versus `%3D`) is normalized for path and loop checks.
+
 ## Gmail and Google Calendar requests
 
 Gmail and Google Calendar requests use the official Gmail v1 and Calendar v3 .NET clients through

@@ -103,7 +103,8 @@ internal sealed class GraphCalendarProvider(HttpClient client,
         where TPage : BaseCollectionPaginationCountResponse
     {
         var results = new List<TItem>();
-        var visited = new HashSet<string>(StringComparer.Ordinal) { first.AbsoluteUri };
+        var path = GraphSdkSession.CalendarPagingPath(first.AbsolutePath);
+        var visited = new HashSet<string>(StringComparer.Ordinal) { path + first.Query };
         string? next = null;
         do
         {
@@ -128,7 +129,8 @@ internal sealed class GraphCalendarProvider(HttpClient client,
             results.AddRange(items(page) ?? []);
             next = page.OdataNextLink;
             if (next is not null && (!Uri.TryCreate(next, UriKind.Absolute, out var uri) || !GraphSdkSession.IsGraphEndpoint(uri)
-                || uri.AbsolutePath != first.AbsolutePath || !visited.Add(uri.AbsoluteUri)))
+                || uri.Fragment.Length != 0 || GraphSdkSession.CalendarPagingPath(uri.AbsolutePath) != path
+                || !visited.Add(path + uri.Query)))
             {
                 throw new OutlookCalendarPayloadException(stage, NextLinkPath);
             }
