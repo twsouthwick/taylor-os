@@ -15,19 +15,19 @@
 
 <PageTitle>Dashboard</PageTitle>
 
-@if (_ownerId is null)
+@if (_jobs.Owner is null)
 {
     <p>Sign in with an owner identity to run jobs and see saved results.</p>
 }
-@if (_jobError is not null)
+@if (_jobs.Error is { } error)
 {
-    <p role="status">@_jobError</p>
+    <p role="status">@error</p>
 }
 @if (_actionMessage is not null)
 {
     <p role="status">@_actionMessage</p>
 }
-<DashboardShell Tabs="@_tabs" DefaultTabId="@(AccountsOutcome is null ? "today" : "accounts")" WorkItems="@_workItems" />
+<DashboardShell Tabs="@Tabs" DefaultTabId="@(AccountsOutcome is null ? "today" : "accounts")" WorkItems="@_jobs.WorkItems" />
 
 @code {
     [CascadingParameter]
@@ -36,88 +36,83 @@
     [SupplyParameterFromQuery(Name = "accounts")]
     private string? AccountsOutcome { get; set; }
 
-    private IReadOnlyList<DashboardTab> _tabs => PaneViews.Compose(new PaneViewContext(
-        _workItems,
-        AccountsOutcome,
-        EventCallback.Factory.Create<WorkItemProgress>(this, CancelAsync),
-        EventCallback.Factory.Create<WorkItemProgress>(this, RetryAsync),
-        EventCallback.Factory.Create(this, () => RefreshAsync(_lifetime.Token)),
-        ReadJobLogAsync));
-
-    private readonly CancellationTokenSource _lifetime = new();
-    private IReadOnlyList<WorkItemProgress> _workItems = [];
-    private Guid? _ownerId;
-    private Task? _watch;
-    private string? _jobError;
+    private DashboardJobWatcher _jobs = default!;
+    private Task<AuthenticationState>? _authentication;
+    private Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? _readJobLog;
     private string? _actionMessage;
 
-    protected override async Task OnInitializedAsync()
+    private IReadOnlyList<DashboardTab> Tabs
     {
-        _ownerId = OwnerIdentity.GetOwnerId((await AuthenticationStateTask).User);
-        await RefreshAsync(_lifetime.Token);
-    }
-
-    protected override void OnAfterRender(bool firstRender)
-    {
-        if (firstRender && _ownerId is Guid ownerId)
+        get
         {
-            _watch = WatchAsync(ownerId, _lifetime.Token);
+            var owner = _jobs.Owner;
+            return PaneViews.Compose(new PaneViewContext(
+                _jobs.WorkItems,
+                AccountsOutcome,
+                EventCallback.Factory.Create<WorkItemProgress>(this, item => CancelAsync(owner, item)),
+                EventCallback.Factory.Create<WorkItemProgress>(this, item => RetryAsync(owner, item)),
+                EventCallback.Factory.Create(this, _jobs.RefreshAsync),
+                _readJobLog));
         }
     }
 
-    private async Task WatchAsync(Guid ownerId, CancellationToken cancellationToken)
-    {
-        using var subscription = JobSignals.Subscribe(ownerId);
-        try
-        {
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                await RefreshAsync(cancellationToken);
-                StateHasChanged();
-                await subscription.Signal.WaitAsync(TimeSpan.FromSeconds(5), Time, cancellationToken);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception)
-        {
-            await DispatchExceptionAsync(exception);
-        }
-    }
+    protected override void OnInitialized() => _jobs = new(Orchestrator, JobSignals, Time, Logger);
 
-    private async Task RefreshAsync(CancellationToken cancellationToken)
+    protected override async Task OnParametersSetAsync()
     {
-        if (_ownerId is not Guid ownerId)
+        var authentication = AuthenticationStateTask;
+        if (ReferenceEquals(_authentication, authentication))
         {
             return;
         }
 
-        try
+        _authentication = authentication;
+        if (!authentication.IsCompletedSuccessfully)
         {
-            _workItems = await Orchestrator.GetAllAsync(ownerId, cancellationToken);
-            _jobError = null;
+            ChangeOwner(null);
         }
-        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+
+        var ownerId = OwnerIdentity.GetOwnerId((await authentication).User);
+        if (ReferenceEquals(_authentication, authentication) && ChangeOwner(ownerId))
         {
-            Logger.LogWarning(exception, "Could not load dashboard jobs.");
-            _jobError = "Job status is temporarily unavailable.";
+            await _jobs.RefreshAsync();
         }
     }
 
-    private Task CancelAsync(WorkItemProgress item) => RunJobActionAsync(async (ownerId, ct) =>
+    protected override void OnAfterRender(bool firstRender) =>
+        _jobs.StartWatching(() => InvokeAsync(StateHasChanged), DispatchExceptionAsync);
+
+    private bool ChangeOwner(Guid? ownerId)
+    {
+        if (!_jobs.SetOwner(ownerId))
+        {
+            return false;
+        }
+
+        _actionMessage = null;
+        _readJobLog = _jobs.Owner is { } owner ? (id, ct) => ReadJobLogAsync(owner, id, ct) : null;
+        return true;
+    }
+
+    private Task CancelAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async (ownerId, ct) =>
         await Orchestrator.CancelAsync(ownerId, item.Id, ct) ? "Cancellation requested." : "This job is no longer cancellable.");
 
-    private async Task<IReadOnlyList<JobLogEntry>?> ReadJobLogAsync(string id, CancellationToken ct)
+    private async Task<IReadOnlyList<JobLogEntry>?> ReadJobLogAsync(DashboardJobWatcher.OwnerScope owner, string id, CancellationToken ct)
     {
-        if (_ownerId is not Guid ownerId)
+        if (owner.Token.IsCancellationRequested)
         {
             return null;
         }
 
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
         try
         {
-            return await JobLogs.ReadAsync(ownerId, id, ct);
+            var entries = await JobLogs.ReadAsync(owner.Id, id, read.Token);
+            return read.IsCancellationRequested ? null : entries;
+        }
+        catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
+        {
+            return null;
         }
         catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
         {
@@ -126,33 +121,41 @@
         }
     }
 
-    private Task RetryAsync(WorkItemProgress item) => RunJobActionAsync(async (ownerId, ct) =>
+    private Task RetryAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async (ownerId, ct) =>
         await Orchestrator.RetryAsync(ownerId, item.Id, ct) is not null ? "Retry is recorded in Workstreams." : "This job cannot be retried.");
 
-    private async Task RunJobActionAsync(Func<Guid, CancellationToken, Task<string>> action)
+    private async Task RunJobActionAsync(DashboardJobWatcher.OwnerScope? owner, Func<Guid, CancellationToken, Task<string>> action)
     {
-        if (_ownerId is Guid ownerId)
+        if (owner is null || owner.Token.IsCancellationRequested)
         {
-            try
+            return;
+        }
+
+        try
+        {
+            var message = await action(owner.Id, owner.Token);
+            if (!owner.Token.IsCancellationRequested)
             {
-                _actionMessage = await action(ownerId, _lifetime.Token);
-                await RefreshAsync(_lifetime.Token);
+                _actionMessage = message;
+                await _jobs.RefreshAsync();
             }
-            catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        }
+        catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        {
+            Logger.LogWarning(exception, "Could not confirm dashboard job action.");
+            if (!owner.Token.IsCancellationRequested)
             {
-                Logger.LogWarning(exception, "Could not confirm dashboard job action.");
                 _actionMessage = "The action could not be confirmed. Check the job status before trying again.";
             }
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await _lifetime.CancelAsync();
-        if (_watch is not null)
-        {
-            await _watch;
-        }
-        _lifetime.Dispose();
+        _authentication = null;
+        return _jobs.DisposeAsync();
     }
 }

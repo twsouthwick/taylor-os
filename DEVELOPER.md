@@ -67,6 +67,8 @@ Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace
 
 Keep components small and single-purpose. The pane component composes the layout and owns state. Presentational child components (rows, lists and details) take only parameters and `EventCallback`s. Put data loading and view logic in injected services or plain state classes, not in large `@code` blocks. Use CSS isolation per component and `Virtualize` for long lists. Cover each component's structure with bUnit tests.
 
+`JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot, reacts to owner-specific signals, and polls as a fallback. The watcher still notifies the renderer on unchanged snapshots so panes can reload their own background data. Neither unit owns durable job state or approvals.
+
 `TayOs.Panes` ships the scoped CSS of the layout and pane components as static
 web assets, which the host's `TayOs.styles.css` bundle imports from `_content/`. The host still serves
 `TayOs.styles.css` (including the dashboard shell styles), and [`App.razor`](src/os-web/Components/App.razor) loads it alongside the host's `theme.js` and `themes.css`. The Today pane's `today.js` module is an RCL static web asset served at `_content/TayOs.Panes/today.js`.
