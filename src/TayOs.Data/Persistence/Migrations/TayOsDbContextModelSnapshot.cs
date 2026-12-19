@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219055755_AddCopilotSessions";
+    public override string LastMigrationId => "20261219063111_AddInboxTriage";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -506,6 +506,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)");
 
+                b.Property<string>("Triage")
+                    .HasColumnType("text");
+
+                b.Property<Guid?>("TriageNeedsYouGrant")
+                    .HasColumnType("uuid");
+
+                b.Property<bool>("TriageStale")
+                    .HasColumnType("boolean");
+
                 b.Property<DateTimeOffset>("UpdatedAtUtc")
                     .HasColumnType("timestamp with time zone");
 
@@ -588,6 +597,62 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("OwnerId", "MailboxAlias");
 
                 b.ToTable("inbox_sync_states");
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxTriageState", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("MailboxAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("AfterThread")
+                    .HasMaxLength(514)
+                    .HasColumnType("character varying(514)");
+
+                b.Property<Guid?>("CompletedSyncId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid?>("ConsentId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Corrections")
+                    .HasColumnType("text");
+
+                b.Property<Guid>("GrantRevision")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("LastCompleteAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<Guid?>("ReportId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("ReportedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("Revision")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("SweepError")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)");
+
+                b.Property<Guid?>("SweepId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid?>("SyncId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("OwnerId", "MailboxAlias");
+
+                b.ToTable("inbox_triage_states");
             });
 
         modelBuilder.Entity("TayOs.Data.Job", b =>
@@ -1524,6 +1589,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Data.InboxSyncState", b =>
+            {
+                b.HasOne("TayOs.Data.MailboxAccount", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "MailboxAlias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.InboxTriageState", b =>
             {
                 b.HasOne("TayOs.Data.MailboxAccount", null)
                     .WithMany()
