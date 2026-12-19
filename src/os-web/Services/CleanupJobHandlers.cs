@@ -95,9 +95,8 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 var item = items[index];
                 if (item.UnsubscribeSelected)
                 {
-                    stop = await UnsubscribeAsync(start, item, execution.Lease, ct);
-                    // Save the result before a later mailbox move can fail or be cancelled.
-                    await ReportAsync(index);
+                    var completed = index;
+                    stop = await UnsubscribeAsync(start, item, execution.Lease, receipt => ReportAsync(completed, receipt), ct);
                     if (stop is not null) break;
                 }
                 var (outcome, reason, halt) = await MoveAsync(tokens!, client, start, item, execution.Lease, ct);
@@ -147,13 +146,22 @@ internal sealed class ApplyCleanupPlanJobHandler(
         return new JobOutcome(new JobResult(Summaries(execution, payload, view), [],
             moved + included.Sum(g => g.Unsubscribe?.Succeeded ?? 0), failedSteps), message);
 
-        async Task ReportAsync(int complete)
+        async Task ReportAsync(int complete, bool receipt = false)
         {
-            var progress = await plans.GetAsync(ownerId, start.PlanId, ct);
-            var groups = progress?.Groups ?? [];
-            await execution.ReportAsync(execution.Checkpoint + 1, complete * 95 / items.Count, $"Moved {moved} of {items.Count}.",
-                new JobResult(Summaries(execution, payload, progress), [], moved + groups.Sum(g => g.Unsubscribe?.Succeeded ?? 0),
-                    failed + unknown + UnsubscribeFailures(groups)), ct);
+            var latest = await plans.GetAsync(ownerId, start.PlanId, receipt ? CancellationToken.None : ct);
+            var groups = latest?.Groups ?? [];
+            var result = new JobResult(Summaries(execution, payload, latest), [], moved + groups.Sum(g => g.Unsubscribe?.Succeeded ?? 0),
+                failed + unknown + UnsubscribeFailures(groups));
+            var progress = complete * 95 / items.Count;
+            var message = $"Moved {moved} of {items.Count}.";
+            if (receipt)
+            {
+                await execution.ReportProviderReceiptAsync(execution.Checkpoint + 1, progress, message, result);
+            }
+            else
+            {
+                await execution.ReportAsync(execution.Checkpoint + 1, progress, message, result, ct);
+            }
         }
     }
 
@@ -175,14 +183,33 @@ internal sealed class ApplyCleanupPlanJobHandler(
                     null, payload.Source);
         }).ToList() ?? [];
 
-    private async Task<string?> UnsubscribeAsync(CleanupApplyStart start, CleanupApplyItem item, JobLease lease, CancellationToken ct)
+    private async Task<string?> UnsubscribeAsync(CleanupApplyStart start, CleanupApplyItem item, JobLease lease,
+        Func<bool, Task> report, CancellationToken ct)
     {
         var (result, endpoint) = await plans.BeginUnsubscribeAsync(lease.OwnerId, start.PlanId, item.MessageId, lease, ct);
         switch (result)
         {
             case CleanupStartResult.Started when endpoint is not null:
-                var outcome = await unsubscribe.SendAsync(endpoint, ct);
-                await plans.RecordUnsubscribeOutcomeAsync(lease.OwnerId, start.PlanId, item.MessageId, outcome, CancellationToken.None);
+                var dispatched = false;
+                try
+                {
+                    // Save an unconfirmed receipt before the POST, so even a lost worker leaves an Activity record.
+                    await report(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (time.GetUtcNow() >= start.ExpiresAtUtc) return null;
+                    dispatched = true;
+                    var outcome = await unsubscribe.SendAsync(endpoint, ct);
+                    await plans.RecordUnsubscribeOutcomeAsync(lease.OwnerId, start.PlanId, item.MessageId, outcome, CancellationToken.None);
+                }
+                finally
+                {
+                    if (!dispatched)
+                    {
+                        await plans.RecordUnsubscribeOutcomeAsync(lease.OwnerId, start.PlanId, item.MessageId,
+                            CleanupUnsubscribeOutcome.Skipped, CancellationToken.None);
+                    }
+                    await report(true);
+                }
                 return null;
             case CleanupStartResult.Skipped:
                 return null;

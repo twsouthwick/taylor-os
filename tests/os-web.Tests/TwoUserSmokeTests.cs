@@ -24,9 +24,10 @@ namespace TayOs.Tests;
 public sealed class TwoUserSmokeTests(PostgresFixture postgres)
 {
     [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TwoOwnersStayIsolatedThroughTypedCopilotOutputAndConfirmedCleanup(bool approveUnsubscribe)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task TwoOwnersStayIsolatedThroughTypedCopilotOutputAndConfirmedCleanup(bool approveUnsubscribe, bool cancelDuringUnsubscribe)
     {
         var endpoint = new Uri("https://lists.example.test/u/alice-synthetic?code=private");
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
@@ -55,7 +56,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         agent = new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(_ => Task.FromResult(Classify(agent.Runs[^1]))));
         var agents = new FakeAgentFactory(agent);
         var writer = new RecordingCleanupWriter();
-        var transport = new RecordingUnsubscribeTransport();
+        var transport = new RecordingUnsubscribeTransport(cancelDuringUnsubscribe);
         await using var services = WorkerServices(test, agents, writer, transport);
         var jobs = services.GetRequiredService<IAgentOrchestratorService>();
         var plans = services.GetRequiredService<CleanupPlanStore>();
@@ -116,7 +117,29 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             }
             Assert.Empty(transport.Targets);
 
-            var apply = await RunAsync(jobs, alice, Apply(aliceMail, plan, plan.Digest));
+            var queuedApply = await jobs.QueueAsync(alice, Apply(aliceMail, plan, plan.Digest));
+            if (cancelDuringUnsubscribe)
+            {
+                try
+                {
+                    await transport.RequestStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    var inFlight = Assert.IsType<WorkItemProgress>(await jobs.GetByIdAsync(alice, queuedApply.Id));
+                    Assert.Contains("1 unknown", UnsubscribeActivity(inFlight).Value);
+                    Assert.True(await jobs.CancelAsync(alice, queuedApply.Id));
+                }
+                finally
+                {
+                    transport.ReleaseResponse.TrySetResult();
+                }
+                var cancelled = await WaitForCompletionAsync(jobs, alice, queuedApply.Id);
+                Assert.Equal(WorkItemStatus.Cancelled, cancelled.Status);
+                Assert.Contains("1 succeeded", UnsubscribeActivity(cancelled).Value);
+                Assert.Equal(endpoint, Assert.Single(transport.Targets));
+                Assert.DoesNotContain(writer.Moves, move => move.MessageId == "p1");
+                return;
+            }
+
+            var apply = await WaitForCompletionAsync(jobs, alice, queuedApply.Id);
             AssertCompleted(apply);
             Assert.Equal(
                 [("n1", CleanupGrouping.GmailArchive), ("n2", CleanupGrouping.GmailArchive), ("p1", CleanupGrouping.GmailTrash),
@@ -129,13 +152,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             Assert.Equal(approveUnsubscribe ? [endpoint] : Array.Empty<Uri>(), transport.Targets);
             if (approveUnsubscribe)
             {
-                var activity = Assert.Single(apply.Summaries, s => s.Title == "One-click unsubscribe");
-                var json = JsonSerializer.Serialize(activity);
-                Assert.Contains("1 succeeded", json);
-                Assert.DoesNotContain("Sale ends today", json);
-                Assert.DoesNotContain("alice-synthetic", json);
-                Assert.DoesNotContain("code=private", json);
-                Assert.DoesNotContain("https://", json);
+                Assert.Contains("1 succeeded", UnsubscribeActivity(apply).Value);
             }
 
             // Confirming again returns the finished job; nothing moves twice.
@@ -153,6 +170,17 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
 
     private static void AssertCompleted(WorkItemProgress job) =>
         Assert.True(job.Status == WorkItemStatus.Completed, $"{job.Title}: {job.Status}: {job.Message}");
+
+    private static TabSummary UnsubscribeActivity(WorkItemProgress job)
+    {
+        var activity = Assert.Single(job.Summaries, s => s.Title == "One-click unsubscribe");
+        var json = JsonSerializer.Serialize(activity);
+        Assert.DoesNotContain("Sale ends today", json);
+        Assert.DoesNotContain("alice-synthetic", json);
+        Assert.DoesNotContain("code=private", json);
+        Assert.DoesNotContain("https://", json);
+        return activity;
+    }
 
     private static TabWorkRequest Apply(string alias, CleanupPlanView plan, string digest) =>
         new($"apply:{plan.Id:N}", "mail", "Apply cleanup", Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: alias,
@@ -185,10 +213,15 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
     private static async Task<WorkItemProgress> RunAsync(IAgentOrchestratorService jobs, Guid owner, TabWorkRequest request)
     {
         var job = await jobs.QueueAsync(owner, request);
+        return await WaitForCompletionAsync(jobs, owner, job.Id);
+    }
+
+    private static async Task<WorkItemProgress> WaitForCompletionAsync(IAgentOrchestratorService jobs, Guid owner, string jobId)
+    {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (true)
         {
-            var latest = await jobs.GetByIdAsync(owner, job.Id);
+            var latest = await jobs.GetByIdAsync(owner, jobId);
             if (latest is { IsTerminal: true })
             {
                 return latest;
@@ -243,14 +276,18 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         return services.BuildServiceProvider(validateScopes: true);
     }
 
-    private sealed class RecordingUnsubscribeTransport : HttpMessageHandler
+    private sealed class RecordingUnsubscribeTransport(bool holdResponse) : HttpMessageHandler
     {
         public System.Collections.Concurrent.ConcurrentQueue<Uri> Targets { get; } = new();
+        public TaskCompletionSource RequestStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseResponse { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Targets.Enqueue(request.RequestUri!);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+            RequestStarted.TrySetResult();
+            if (holdResponse) await ReleaseResponse.Task;
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
     }
 

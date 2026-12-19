@@ -154,7 +154,7 @@ public sealed class CalendarChangeJobHandlerTests
             Queue.ReadResult(Preview).Returns(new JobResult([], [], 0, 0) { CalendarPlan = Plan });
             Queue.CheckpointAsync(Arg.Any<JobSnapshot>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
                 Arg.Any<JobResult>(), Arg.Any<CancellationToken>()).Returns(true);
-            Queue.CheckpointCalendarReceiptAsync(Arg.Any<JobSnapshot>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
+            Queue.CheckpointProviderReceiptAsync(Arg.Any<JobSnapshot>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
                 Arg.Any<JobResult>(), Arg.Any<CancellationToken>()).Returns(call =>
                 {
                     LastReceipt = call.Arg<JobResult>().Summaries.Select(summary => summary.Value).ToArray();

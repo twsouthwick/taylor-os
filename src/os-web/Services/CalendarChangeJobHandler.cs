@@ -179,7 +179,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             {
                 summaries[index] = summaries[index] with { Value = state };
                 result = result with { Summaries = summaries };
-                await execution.ReportCalendarReceiptAsync(execution.Checkpoint + 1,
+                await execution.ReportProviderReceiptAsync(execution.Checkpoint + 1,
                     (index + 1) * 99 / summaries.Length, message, result);
             }
         }

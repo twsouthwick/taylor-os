@@ -29,11 +29,11 @@ internal sealed class JobExecution(JobSnapshot job, IJobQueue queue, ILogger? lo
     public Task ReportAsync(int checkpoint, int progress, string message, JobResult partialResult, CancellationToken cancellationToken) =>
         ReportCoreAsync(checkpoint, progress, message, partialResult, false, cancellationToken);
 
-    internal Task ReportCalendarReceiptAsync(int checkpoint, int progress, string message, JobResult partialResult) =>
+    internal Task ReportProviderReceiptAsync(int checkpoint, int progress, string message, JobResult partialResult) =>
         ReportCoreAsync(checkpoint, progress, message, partialResult, true, CancellationToken.None);
 
     private async Task ReportCoreAsync(int checkpoint, int progress, string message, JobResult partialResult,
-        bool calendarReceipt, CancellationToken cancellationToken)
+        bool providerReceipt, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (checkpoint <= Checkpoint || progress < Progress || progress >= 100)
@@ -42,8 +42,8 @@ internal sealed class JobExecution(JobSnapshot job, IJobQueue queue, ILogger? lo
                 "The checkpoint must advance and progress cannot decrease or reach 100.");
         }
 
-        var saved = calendarReceipt
-            ? await queue.CheckpointCalendarReceiptAsync(job, checkpoint, progress, message, partialResult, cancellationToken)
+        var saved = providerReceipt
+            ? await queue.CheckpointProviderReceiptAsync(job, checkpoint, progress, message, partialResult, cancellationToken)
             : await queue.CheckpointAsync(job, checkpoint, progress, message, partialResult, cancellationToken);
         if (!saved)
         {

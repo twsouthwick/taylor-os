@@ -26,7 +26,7 @@ internal interface IJobQueue
     Task<JobSnapshot?> ClaimAsync(CancellationToken ct);
     Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct);
     Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
-    Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
+    Task<bool> CheckpointProviderReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
         CheckpointAsync(job, checkpoint, progress, message, result, ct);
     Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error,
         JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false);
@@ -521,9 +521,9 @@ internal sealed class PostgresJobQueue(
     public Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
         CheckpointCoreAsync(job, checkpoint, progress, message, result, allowAfterCancellation: false, ct);
 
-    public Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
+    public Task<bool> CheckpointProviderReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
         CheckpointCoreAsync(job, checkpoint, progress, message, result,
-            allowAfterCancellation: job.Kind == JobKind.ApplyCalendarChanges, ct);
+            allowAfterCancellation: job.Kind is JobKind.ApplyCalendarChanges or JobKind.ApplyCleanupPlan, ct);
 
     private async Task<bool> CheckpointCoreAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result,
         bool allowAfterCancellation, CancellationToken ct)
