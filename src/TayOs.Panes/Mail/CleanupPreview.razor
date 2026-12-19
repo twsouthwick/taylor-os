@@ -48,6 +48,7 @@
                         }
                     </ul>
                     <span>This changes your mailbox. Each message is checked again first; anything that changed or now needs you is skipped. Nothing is sent or permanently deleted.</span>
+                    <span class="cleanup-unsubscribe">Unsubscribe isn't available yet, so no unsubscribe request is sent.</span>
                     <div class="mailbox-actions">
                         <button class="confirm-cleanup" @onclick="() => State.ApplyAsync(Mailbox, Plan)" disabled="@State.Applying">Confirm and apply</button>
                         <button @onclick="() => State.Confirming = null">Back</button>
