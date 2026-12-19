@@ -1,20 +1,21 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using Google.Apis.Calendar.v3.Data;
+using Google.Apis.Requests;
 
 namespace TayOs.Services;
 
 internal interface IGoogleCalendarProvider : ICalendarReader;
 
 /// <summary>
-/// Reads Google Calendar with the read-only <c>calendar.readonly</c> grant, to the same contract as the Outlook reader:
-/// GET requests only, every calendar in the user's calendar list, expanded instances within the window, in UTC.
+/// Reads Google Calendar with the official Calendar v3 client and the read-only <c>calendar.readonly</c> grant, to the same
+/// contract as the Outlook reader: GET requests only, every calendar in the user's calendar list, expanded instances within the window, in UTC.
 /// </summary>
 internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccountSettings settings,
     IDelegatedTokenRefresher tokenRefresher, TimeProvider clock)
     : IGoogleCalendarProvider
 {
-    internal const string Api = "https://www.googleapis.com/calendar/v3/";
     internal const string ReadScope = "https://www.googleapis.com/auth/calendar.readonly";
     private const int MaxPages = 50;
 
@@ -37,19 +38,22 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
             throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
 
-        var range = $"timeMin={Uri.EscapeDataString(from.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture))}"
-            + $"&timeMax={Uri.EscapeDataString(until.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture))}";
         // List every calendar before reading events, as the Outlook reader does.
         var listed = new List<(string Id, string Name)>();
         string? self = null;
-        await foreach (var calendar in ReadPagesAsync("users/me/calendarList?maxResults=250"
-            + "&fields=items(id,summary,summaryOverride,primary),nextPageToken", grant, ct))
+        await foreach (var calendar in ReadPagesAsync(pageToken =>
         {
-            var id = Required(calendar, "id");
-            listed.Add((id,
-                OAuthEmailProvider.ReadString(calendar, "summaryOverride") is { Length: > 0 } custom ? custom : Required(calendar, "summary")));
+            var list = GoogleSdkSession.Calendar.CalendarList.List();
+            list.MaxResults = 250;
+            list.Fields = "items(id,summary,summaryOverride,primary),nextPageToken";
+            list.PageToken = pageToken;
+            return list;
+        }, page => (page.Items, page.NextPageToken), grant, ct))
+        {
+            var id = Required(calendar.Id, "id");
+            listed.Add((id, calendar.SummaryOverride is { Length: > 0 } custom ? custom : Required(calendar.Summary, "summary")));
             // The primary calendar's ID is the signed-in user's email: the attendee whose response is the user's own.
-            if (calendar.TryGetProperty("primary", out var primary) && primary.ValueKind == JsonValueKind.True)
+            if (calendar.Primary == true)
             {
                 self = id;
             }
@@ -59,10 +63,19 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
         foreach (var (id, name) in listed)
         {
             var events = new List<CalendarEvent>();
-            var path = $"calendars/{Uri.EscapeDataString(id)}/events?{range}&singleEvents=true&showDeleted=false"
-                + "&maxResults=250&timeZone=UTC"
-                + "&fields=items(id,iCalUID,summary,status,transparency,start,end,attendees(email,responseStatus)),nextPageToken";
-            await foreach (var item in ReadPagesAsync(path, grant, ct))
+            await foreach (var item in ReadPagesAsync(pageToken =>
+            {
+                var list = GoogleSdkSession.Calendar.Events.List(id);
+                list.TimeMinDateTimeOffset = from.ToUniversalTime();
+                list.TimeMaxDateTimeOffset = until.ToUniversalTime();
+                list.SingleEvents = true;
+                list.ShowDeleted = false;
+                list.MaxResults = 250;
+                list.TimeZone = "UTC";
+                list.Fields = "items(id,iCalUID,summary,status,transparency,start,end,attendees(email,responseStatus)),nextPageToken";
+                list.PageToken = pageToken;
+                return list;
+            }, page => (page.Items, page.NextPageToken), grant, ct))
             {
                 events.Add(ParseEvent(item, self));
             }
@@ -71,8 +84,9 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
         return calendars.ToArray();
     }
 
-    private async IAsyncEnumerable<JsonElement> ReadPagesAsync(string first, DelegatedTokens grant,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    private async IAsyncEnumerable<TItem> ReadPagesAsync<TPage, TItem>(Func<string?, IClientServiceRequest<TPage>> request,
+        Func<TPage, (IList<TItem>? Items, string? NextPageToken)> read, DelegatedTokens grant,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) where TPage : class
     {
         var tokens = new HashSet<string>(StringComparer.Ordinal);
         string? pageToken = null;
@@ -82,21 +96,12 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
             {
                 throw new JsonException("Google Calendar returned too many pages.");
             }
-            var url = Api + first + (pageToken is null ? "" : $"&pageToken={Uri.EscapeDataString(pageToken)}");
-            using var document = await GetAsync(url, grant, ct);
-            var root = document.RootElement;
-            if (root.TryGetProperty("items", out var items))
+            var (items, next) = read(await GetAsync(request(pageToken), grant, ct));
+            foreach (var item in items ?? [])
             {
-                if (items.ValueKind != JsonValueKind.Array)
-                {
-                    throw new JsonException("Google Calendar returned an invalid items field.");
-                }
-                foreach (var item in items.EnumerateArray())
-                {
-                    yield return item;
-                }
+                yield return item ?? throw new JsonException("Google Calendar returned an invalid item.");
             }
-            pageToken = OAuthEmailProvider.ReadString(root, "nextPageToken");
+            pageToken = next;
             if (pageToken is null)
             {
                 yield break;
@@ -108,16 +113,14 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
         }
     }
 
-    private async Task<JsonDocument> GetAsync(string url, DelegatedTokens grant, CancellationToken ct)
+    // GooglePayloadException is a JsonException, so an unreadable page fails the sync like any other bad payload.
+    private async Task<T> GetAsync<T>(IClientServiceRequest<T> request, DelegatedTokens grant, CancellationToken ct) where T : class
     {
-        var (status, body) = await InboxReaderHttp.GetAsync(client, url, grant.AccessToken, ct);
-        if (status is >= HttpStatusCode.OK and <= (HttpStatusCode)299 && body is not null)
+        var (status, body, error) = await GoogleSdkSession.GetAsync(client, request, grant.AccessToken, ct);
+        if (body is not null)
         {
             return body;
         }
-
-        var error = InboxReaderHttp.ErrorText(body);
-        body?.Dispose();
         if (status == HttpStatusCode.Forbidden && error.Contains("rateLimitExceeded", StringComparison.OrdinalIgnoreCase))
         {
             throw new EmailProviderException(EmailProviderFailure.Throttled);
@@ -130,10 +133,10 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
     }
 
     /// <param name="self">The signed-in user's email, from the primary calendar. Null when the account has no primary calendar.</param>
-    internal static CalendarEvent ParseEvent(JsonElement item, string? self)
+    internal static CalendarEvent ParseEvent(Event item, string? self)
     {
-        var start = RequiredProperty(item, "start");
-        var end = RequiredProperty(item, "end");
+        var start = item.Start ?? throw new JsonException("Google Calendar omitted the start field.");
+        var end = item.End ?? throw new JsonException("Google Calendar omitted the end field.");
         var allDayStart = Date(start);
         var allDayEnd = Date(end);
         if ((allDayStart is null) != (allDayEnd is null))
@@ -144,30 +147,28 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
         // All-day bounds are dates, with an exclusive end like Outlook's; use their UTC midnights as instants.
         var startInstant = allDayStart is { } startDate ? Midnight(startDate) : Instant(start);
         var endInstant = allDayEnd is { } endDate ? Midnight(endDate) : Instant(end);
-        var transparency = OAuthEmailProvider.ReadString(item, "transparency");
-        return new(Required(item, "id"), OAuthEmailProvider.ReadString(item, "iCalUID"),
-            OAuthEmailProvider.ReadString(item, "summary") is { Length: > 0 } summary ? summary : "(No title)",
+        return new(Required(item.Id, "id"), item.ICalUID,
+            item.Summary is { Length: > 0 } summary ? summary : "(No title)",
             startInstant, endInstant, allDayStart, allDayEnd,
-            string.Equals(transparency, "transparent", StringComparison.Ordinal) ? "free" : "busy",
+            string.Equals(item.Transparency, "transparent", StringComparison.Ordinal) ? "free" : "busy",
             OwnResponse(item, self),
-            string.Equals(OAuthEmailProvider.ReadString(item, "status"), "cancelled", StringComparison.Ordinal));
+            string.Equals(item.Status, "cancelled", StringComparison.Ordinal));
     }
 
     // The signed-in user's own response, in Outlook's vocabulary, so BlocksTime treats both providers alike. Google's
     // attendees[].self marks the calendar this copy appears on, which on a shared calendar is someone else, so match
     // the user's email instead.
-    private static string OwnResponse(JsonElement item, string? self)
+    private static string OwnResponse(Event item, string? self)
     {
-        if (self is null || !item.TryGetProperty("attendees", out var attendees) || attendees.ValueKind != JsonValueKind.Array)
+        if (self is null)
         {
             return "none";
         }
-        foreach (var attendee in attendees.EnumerateArray())
+        foreach (var attendee in item.Attendees?.OfType<EventAttendee>() ?? [])
         {
-            if (attendee.ValueKind == JsonValueKind.Object
-                && string.Equals(OAuthEmailProvider.ReadString(attendee, "email"), self, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(attendee.Email, self, StringComparison.OrdinalIgnoreCase))
             {
-                return OAuthEmailProvider.ReadString(attendee, "responseStatus") switch
+                return attendee.ResponseStatus switch
                 {
                     "accepted" => "accepted",
                     "declined" => "declined",
@@ -180,24 +181,19 @@ internal sealed class GoogleCalendarProvider(HttpClient client, ConnectedAccount
         return "none";
     }
 
-    private static DateOnly? Date(JsonElement bound) =>
-        OAuthEmailProvider.ReadString(bound, "date") is not { } text ? null
+    private static DateOnly? Date(EventDateTime bound) =>
+        bound.Date is not { } text ? null
         : DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             ? date : throw new JsonException("Google Calendar returned an invalid event date.");
 
     private static DateTimeOffset Midnight(DateOnly date) => new(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
 
-    private static DateTimeOffset Instant(JsonElement bound) =>
-        DateTimeOffset.TryParse(Required(bound, "dateTime"), CultureInfo.InvariantCulture,
+    private static DateTimeOffset Instant(EventDateTime bound) =>
+        DateTimeOffset.TryParse(Required(bound.DateTimeRaw, "dateTime"), CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
             out var instant)
             ? instant.ToUniversalTime() : throw new JsonException("Google Calendar returned an invalid event time.");
 
-    private static string Required(JsonElement item, string field) =>
-        OAuthEmailProvider.ReadString(item, field) is { Length: > 0 } text
-            ? text : throw new JsonException($"Google Calendar omitted a required {field} field.");
-
-    private static JsonElement RequiredProperty(JsonElement item, string field) =>
-        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Object
-            ? value : throw new JsonException($"Google Calendar omitted or returned an invalid {field} field.");
+    private static string Required(string? value, string field) =>
+        value is { Length: > 0 } text ? text : throw new JsonException($"Google Calendar omitted a required {field} field.");
 }

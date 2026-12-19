@@ -158,7 +158,7 @@ public sealed class InboxReaderTests
     {
         var transport = new Transport(request =>
         {
-            var path = request.RequestUri!.AbsolutePath[(new Uri(GmailInboxReader.Api).AbsolutePath.Length)..];
+            var path = request.RequestUri!.AbsolutePath[("/gmail/v1/users/me/".Length)..];
             var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
             return path switch
             {
@@ -201,6 +201,55 @@ public sealed class InboxReaderTests
             GmailInboxReader.ReadAsync(historyClient, new InboxReadRequest(Mailbox, "google", "token", "5"), default));
         Assert.Equal(EmailProviderFailure.CursorExpired, expired.Failure);
         Assert.All(transport.Requests.Concat(archived.Requests), r => Assert.Equal(HttpMethod.Get, r.Method));
+    }
+
+    [Fact]
+    public async Task GmailMessageReadsSelectOnlyMetadataHeaders()
+    {
+        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/gmail/v1/users/me/history" => Json(new { historyId = "101", history = new[] { new { messagesAdded = new[] { new { message = new { id = "g1" } } } } } }),
+            _ => Json(Metadata("g1", "INBOX"))
+        });
+        using var client = new HttpClient(transport);
+
+        await GmailInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "google", "token", "history:100:page-2"), default);
+
+        var history = QueryHelpers.ParseQuery(transport.Requests[0].RequestUri!.Query);
+        // The SDK omits maxResults=100 because it is Gmail's default page size.
+        Assert.Equal(("100", "page-2"), (history["startHistoryId"].ToString(), history["pageToken"].ToString()));
+        var message = transport.Requests[1];
+        Assert.Equal("/gmail/v1/users/me/messages/g1", message.RequestUri!.AbsolutePath);
+        var query = QueryHelpers.ParseQuery(message.RequestUri.Query);
+        Assert.Equal("metadata", query["format"].ToString());
+        Assert.Equal(["From", "Subject"], query["metadataHeaders"].ToArray());
+        Assert.All(transport.Requests, r => Assert.Equal(("Bearer token", HttpMethod.Get), (r.Headers.Authorization?.ToString(), r.Method)));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "{}", nameof(EmailProviderFailure.ReconnectRequired))]
+    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"insufficientPermissions\"}]}}", nameof(EmailProviderFailure.ReconnectRequired))]
+    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"rateLimitExceeded\"}]}}", nameof(EmailProviderFailure.Throttled))]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "{}", nameof(EmailProviderFailure.Transient))]
+    [InlineData(HttpStatusCode.Found, "", nameof(EmailProviderFailure.Transient))]
+    [InlineData(HttpStatusCode.OK, "[]", nameof(EmailProviderFailure.Transient))]
+    [InlineData(HttpStatusCode.OK, "{\"historyId\":\"not-a-number\"}", nameof(EmailProviderFailure.Transient))]
+    public async Task GmailFailuresMapToSyncFailuresWithASingleRequest(HttpStatusCode status, string body, string failure)
+    {
+        var transport = new Transport(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
+        using var client = new HttpClient(transport);
+
+        var error = await Assert.ThrowsAsync<EmailProviderException>(() =>
+            GmailInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "google", "token", null), default));
+
+        Assert.Equal(Enum.Parse<EmailProviderFailure>(failure), error.Failure);
+        Assert.Single(transport.Requests);
+    }
+
+    [Fact]
+    public async Task TheGoogleSdkTransportNeverSends()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => GoogleSdkSession.Gmail.Users.GetProfile("me").ExecuteAsync());
     }
 
     [Fact]

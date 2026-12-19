@@ -183,6 +183,19 @@ results with the raw JSON root. `SendRawAsync` returns the response so an adapte
 status mapping and JSON validation. SDK types stay in these adapters, out of Core, Data and Panes.
 Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
 
+## Gmail and Google Calendar requests
+
+Gmail and Google Calendar requests use the official Gmail v1 and Calendar v3 .NET clients through
+`GoogleSdkSession` (`src/os-web/Services/GoogleSdkSession.cs`). Build each request with the SDK's
+request builders and decode responses into its models, but send it with `SendRawAsync` or
+`GetAsync`, which send it once through the caller's typed `HttpClient` with one connected-account
+grant, only to `gmail.googleapis.com` or `www.googleapis.com`. The SDK's own transport, with its
+retries, back-off, redirects and credential refresh, refuses to send, so a write can't be replayed.
+`GetAsync` keeps the Inbox readers' status mapping and returns the provider's error text for the
+adapter's own failure mapping. An unreadable success throws `GooglePayloadException`. SDK types
+stay in these adapters, out of Core, Data and Panes. Token refresh and the OIDC userinfo lookup are
+part of the OAuth flow and don't use the SDK.
+
 ## Container image
 
 Build and run the image locally:
