@@ -96,12 +96,21 @@ and running the handler. `JobExecution.User` is that same `TayOsUser`, not an id
 payload. The worker keeps lease maintenance separate; progress checkpoints and results are fenced
 by the lease so an expired attempt cannot overwrite a newer one.
 
-To add a job, define its kind and shared request/result contracts in Core. Implement
-`IJobHandler<TPayload>` in the web host and register the scoped handler and its
-`JobHandlerRegistration.For<TPayload, THandler>(...)` entry in the feature's DI setup. Mark it
-replay-safe only if it's safe to resume or retry, and keep any approval and grant rechecks at the
-point of an external write. See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the
-queue contract and [Copilot job handlers](src/os-web/Data/README.md#copilot-job-handlers) for the SDK adapter.
+To add a job:
+
+1. Define its kind and any shared request/result changes in Core. Reuse `DashboardJobPayload`
+   if it carries the inputs you need. Otherwise update serialization in `PostgresJobQueue`
+   and progress projection in `PostgresAgentOrchestrator` to handle the new payload, as for
+   `RefreshNews`. Handler registration alone does not change what the queue stores.
+2. Check `JobAdmission.RequireConnectionRules`: connection-bound jobs need an alias, and new
+   owner-wide kinds need an explicit rule allowing no alias and rejecting requests with one.
+3. Implement `IJobHandler<TPayload>` in the web host and register the scoped handler and its
+   `JobHandlerRegistration.For<TPayload, THandler>(...)` entry in the feature's DI setup. Mark it
+   replay-safe only if it's safe to resume or retry, and keep approval and grant rechecks at
+   the point of an external write.
+
+See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue contract and
+[Copilot job handlers](src/os-web/Data/README.md#copilot-job-handlers) for the SDK adapter.
 
 ## Dashboard panes
 
