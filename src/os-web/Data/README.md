@@ -265,6 +265,11 @@ rechecks the revision and refresh state under the owner lock, and a calendar ref
 that already has one queued or running returns that job instead of adding another. After the first
 refresh, Today keeps the agenda fresh. Outlook and Gmail connections both get calendar access; only
 Outlook calendars can be changed from the Calendar pane.
+If Outlook returns a shifted all-day event with an unrecognized original time zone, the agenda
+uses the event's supplied start and end instants rather than guessing the original dates. It still
+doesn't block free time.
+Malformed Outlook JSON or invalid calendar fields fail without automatic retries, keep the
+cached agenda, and log only the failing stage and JSON path, not response content.
 Reconnecting also expires that connection's unconfirmed and confirmed cleanup plans and drops a
 queued apply.
 

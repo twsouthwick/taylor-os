@@ -113,6 +113,11 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             execution.Log.LogWarning("{Service} throttled the request (HTTP 429).", service);
             throw new TransientJobException($"{label} is throttling calendar refresh. The cached agenda was kept.", "calendar_throttled");
         }
+        catch (OutlookCalendarPayloadException ex)
+        {
+            execution.Log.LogWarning("Microsoft returned unreadable data during {Stage} at {JsonPath}.", ex.Stage, ex.JsonPath);
+            throw new JobFailedException("calendar_unreadable", "Outlook returned unreadable data. The cached agenda was kept.");
+        }
         catch (Exception ex) when (ex is EmailProviderException or HttpRequestException or JsonException
             || ex is TaskCanceledException && !ct.IsCancellationRequested)
         {

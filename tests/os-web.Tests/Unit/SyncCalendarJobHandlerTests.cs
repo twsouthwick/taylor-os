@@ -109,6 +109,57 @@ public sealed class SyncCalendarJobHandlerTests
                 && entries.All(e => !e.Message.Contains("Private provider diagnostics."))), ct: default);
     }
 
+    [Theory]
+    [InlineData("token", """{"access_token":"private-payload-value","private-property":""", "$", 1)]
+    [InlineData("calendar list", """{"value":[{"id":"private-payload-value","name":null}]}""", "$.value[*].name", 1)]
+    [InlineData("events", """
+        {"value":[{"id":"event","subject":"private-payload-value",
+          "start":{"timeZone":"UTC","dateTime":"private-payload-value"}}]}
+        """, "$.value[*].start.dateTime", 2)]
+    public async Task UnreadableOutlookResponsesFailWithoutRetryingOrLoggingProviderData(
+        string stage, string response, string path, int expectedRequests)
+    {
+        var requests = 0;
+        using var client = new HttpClient(new StubTransport(request =>
+        {
+            requests++;
+            if (stage == "token")
+            {
+                Assert.Equal(HttpMethod.Post, request.Method);
+                return response;
+            }
+            if (request.RequestUri!.AbsolutePath == "/v1.0/me/calendars" && stage == "events")
+            {
+                return """{"value":[{"id":"cal","name":"Personal"}]}""";
+            }
+            return response;
+        }));
+        var test = new Harness(graphClient: client);
+        if (stage == "token")
+        {
+            test.Time.Advance(TimeSpan.FromMinutes(1));
+        }
+        var logs = new JobLogStore(test.Cache, test.Queue, new JobSignals(), test.Time, NullLogger<JobLogStore>.Instance);
+        var job = test.Job with { Attempts = 1 };
+
+        await using (var attempt = logs.StartAttempt(job, default))
+        {
+            var error = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(new(job, test.Queue, attempt)));
+            Assert.Equal("calendar_unreadable", error.ErrorCode);
+            Assert.Contains("The cached agenda was kept.", error.Message);
+        }
+
+        Assert.Equal(expectedRequests, requests);
+        Assert.Empty(test.Store.ReceivedCalls());
+        await test.Cache.DidNotReceive().SetAsync(CacheFeature.Agenda, Arg.Any<CacheScope>(), Arg.Any<string>(),
+            Arg.Any<CalendarSnapshot>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
+        await test.Accounts.DidNotReceiveWithAnyArgs().BumpCacheGenerationAsync(default, default!, default);
+        await test.Cache.Received().SetAsync(CacheFeature.JobLog, CacheScope.Owner(job.OwnerId), Arg.Any<string>(),
+            Arg.Is<JobLogEntry[]>(entries => entries.Any(e => e.Message == $"Microsoft returned unreadable data during {stage} at {path}.")
+                && entries.All(e => !e.Message.Contains("private-payload-value") && !e.Message.Contains("private-property")
+                    && !e.Message.Contains("synthetic-access") && !e.Message.Contains("synthetic-refresh"))), ct: default);
+    }
+
     [Fact]
     public async Task AGrantChangedDuringRefreshRetriesBeforeReadingOrSavingEvents()
     {
@@ -186,12 +237,13 @@ public sealed class SyncCalendarJobHandlerTests
 
     private sealed class Harness
     {
+        private const string GraphClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
         private readonly SyncCalendarJobHandler _handler;
         public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
         public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
         public ICalendarSyncStore Store { get; } = Substitute.For<ICalendarSyncStore>();
         public IConnectedAccountStore Accounts { get; } = Substitute.For<IConnectedAccountStore>();
-        public IOutlookCalendarProvider Outlook { get; } = Substitute.For<IOutlookCalendarProvider>();
+        public IOutlookCalendarProvider Outlook { get; }
         public IGoogleCalendarProvider Google { get; } = Substitute.For<IGoogleCalendarProvider>();
         /// <summary>The reader for <see cref="Grant">'s provider.</summary>
         public ICalendarReader Provider { get; }
@@ -206,11 +258,21 @@ public sealed class SyncCalendarJobHandlerTests
         public DateTimeOffset Until { get; } = new(2026, 12, 26, 0, 0, 0, TimeSpan.Zero);
         public EmailMailbox Mailbox => new(Job.OwnerId, Grant.ProviderAccountId);
 
-        public Harness(string provider = ConnectedAccountSettings.Graph)
+        public Harness(string provider = ConnectedAccountSettings.Graph, HttpClient? graphClient = null)
         {
+            Outlook = graphClient is null ? Substitute.For<IOutlookCalendarProvider>() :
+                new GraphCalendarProvider(graphClient, new ConnectedAccountSettings(key => key switch
+                {
+                    "GRAPH_CLIENT_ID" => GraphClientId,
+                    "GRAPH_CLIENT_SECRET" => "synthetic-secret",
+                    "GRAPH_TENANT_ID" => "common",
+                    "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
+                    _ => null
+                }), new DelegatedTokenRefresher(), Time);
             Provider = provider == ConnectedAccountSettings.Google ? Google : Outlook;
             Execution = new(Job, Queue);
-            var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddMinutes(2), "synthetic-client");
+            var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddMinutes(2),
+                graphClient is null ? "synthetic-client" : GraphClientId);
             Grant = new(Job.ConnectionAlias!, provider, "sample-account", Guid.NewGuid(), tokens, [],
                 Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar);
             Refreshed = tokens with { AccessToken = "synthetic-renewed", ExpiresAtUtc = Time.GetUtcNow().AddHours(1) };
@@ -224,5 +286,11 @@ public sealed class SyncCalendarJobHandlerTests
 
         public Task<JobOutcome> RunAsync(JobExecution? execution = null) =>
             _handler.RunAsync(new("Today", "Refresh calendar", null), execution ?? Execution, default);
+    }
+
+    private sealed class StubTransport(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(respond(request)) });
     }
 }
