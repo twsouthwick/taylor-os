@@ -14,10 +14,21 @@ public sealed record NewsCredentialInput(NewsCredentialScheme Scheme, string? Us
     public override string ToString() => nameof(NewsCredentialInput);
 }
 
-/// <summary>A publisher on the configured supported list, with the owner's sign-in state for it.</summary>
+/// <summary>A publisher on the supported list, with the owner's sign-in state for it.</summary>
 /// <param name="AuthorizedApiUrl">Set when the publisher offers an authorized API; use article credentials instead of browser sign-in.</param>
 public sealed record NewsPublisherView(string Id, string Name, string Origin, string? AuthorizedApiUrl,
-    NewsCredentialStatus? Status, bool AllowRemoteArticleText, bool SignInPending, bool SignInAvailable);
+    NewsCredentialStatus? Status, bool AllowRemoteArticleText, bool SignInPending, bool SignInAvailable)
+{
+    /// <summary>True when the owner added this publisher and can edit or remove it; configured publishers are read-only.</summary>
+    public bool IsCustom { get; init; }
+    public string? SignInUrl { get; init; }
+    /// <summary>Other HTTPS origins the sign-in window may navigate to, excluding <see cref="Origin"/>.</summary>
+    public IReadOnlyList<string> NavigationOrigins { get; init; } = [];
+}
+
+/// <summary>A publisher the owner adds to, or edits on, their supported sign-in list.</summary>
+/// <param name="NavigationOrigins">Other HTTPS origins the sign-in window may navigate to, such as an identity provider.</param>
+public sealed record NewsPublisherInput(string Name, string Origin, string SignInUrl, IReadOnlyList<string> NavigationOrigins);
 
 public sealed record FeedMetadata(string Title, string? SiteUrl);
 

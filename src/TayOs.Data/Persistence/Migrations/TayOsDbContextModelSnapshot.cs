@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219040531_AddNewsPreferences";
+    public override string LastMigrationId => "20261219052942_AddNewsPublishers";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1067,6 +1067,47 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("news_preferences");
             });
 
+        modelBuilder.Entity("TayOs.Data.NewsPublisherRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("PublisherId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)");
+
+                b.PrimitiveCollection<string[]>("NavigationOrigins")
+                    .IsRequired()
+                    .HasColumnType("text[]");
+
+                b.Property<string>("Origin")
+                    .IsRequired()
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)")
+                    .UseCollation("C");
+
+                b.Property<string>("SignInUrl")
+                    .IsRequired()
+                    .HasMaxLength(2048)
+                    .HasColumnType("character varying(2048)");
+
+                b.Property<DateTimeOffset>("UpdatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("OwnerId", "PublisherId");
+
+                b.HasIndex("OwnerId", "Origin")
+                    .IsUnique();
+
+                b.ToTable("news_publishers");
+            });
+
         modelBuilder.Entity("TayOs.Data.NewsPublisherSession", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -1494,6 +1535,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Data.NewsPreferenceRecord", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.NewsPublisherRecord", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()

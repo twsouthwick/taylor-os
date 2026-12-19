@@ -6,39 +6,88 @@ namespace TayOs.Components.Panes.News;
 
 /// <summary>
 /// Runs publisher sign-in through the separate browser worker. Pending attempts are bound to the owner here, so one
-/// owner can never finish another owner's window, and they expire after <see cref="AttemptLifetime"/>.
+/// owner can never finish another owner's window, and they expire after <see cref="AttemptLifetime"/>. Also manages
+/// the publishers the owner adds to their supported list, which pass the same validation as configured ones.
 /// </summary>
 internal sealed class NewsPublisherSignIn(
     NewsPublisherCatalog catalog,
     INewsBrowserWorker browser,
     INewsPublisherSessionSettings sessions,
     NewsFetchCancellation fetches,
-    TimeProvider time) : INewsPublisherSignIn
+    TimeProvider time,
+    INewsPublisherEntries? entries = null) : INewsPublisherSignIn
 {
     internal static readonly TimeSpan AttemptLifetime = TimeSpan.FromMinutes(10);
     internal const string Expired = "The sign-in window closed or expired. Start signing in again.";
 
     private readonly ConcurrentDictionary<(Guid Owner, string Publisher), Attempt> _attempts = new();
 
+    public bool CanAddPublishers => entries is not null;
+
     public async Task<List<NewsPublisherView>> ListAsync(Guid owner, CancellationToken ct)
     {
-        if (catalog.All.Count == 0)
+        var publishers = await catalog.ForOwnerAsync(owner, ct);
+        if (publishers.All.Count == 0)
         {
             return [];
         }
         var saved = (await sessions.ListAsync(owner, ct)).ToDictionary(session => session.PublisherId, StringComparer.Ordinal);
-        return catalog.All.Select(publisher =>
+        return publishers.All.Select(publisher =>
         {
-            var session = saved.GetValueOrDefault(publisher.Id);
+            // A session saved for another origin, such as before the publisher was edited, isn't this publisher's.
+            var session = saved.GetValueOrDefault(publisher.Id) is { } match && match.Origin == publisher.Origin ? match : null;
             return new NewsPublisherView(publisher.Id, publisher.Name, publisher.Origin, publisher.AuthorizedApiUrl,
                 session?.Status, session?.AllowRemoteArticleText == true, Pending(owner, publisher.Id) is not null,
-                publisher.UsesBrowserSignIn && browser.IsAvailable);
+                publisher.UsesBrowserSignIn && browser.IsAvailable)
+            {
+                IsCustom = publisher.IsCustom,
+                SignInUrl = publisher.SignInUrl,
+                NavigationOrigins = [.. publisher.NavigationOrigins.Where(origin => origin != publisher.Origin)]
+            };
         }).ToList();
+    }
+
+    public async Task AddAsync(Guid owner, NewsPublisherInput input, CancellationToken ct)
+    {
+        var store = Entries();
+        var entry = Validate(NewsPublisherCatalog.NewId(), input);
+        EnsureNotConfigured(entry);
+        EnsureSaved(await store.AddAsync(owner, entry, ct), entry);
+    }
+
+    public async Task UpdateAsync(Guid owner, string publisherId, NewsPublisherInput input, CancellationToken ct)
+    {
+        var store = Entries();
+        if (catalog.Configured.Find(publisherId) is not null)
+        {
+            throw new FeedInputException("Configured publishers can't be changed here. Update News:Publishers instead.");
+        }
+        var entry = Validate(publisherId, input);
+        EnsureNotConfigured(entry);
+        await CancelAsync(owner, publisherId, ct);
+        EnsureSaved(await store.UpdateAsync(owner, entry, ct), entry);
+        fetches.CancelOwner(owner);
+    }
+
+    public async Task<bool> RemoveAsync(Guid owner, string publisherId, CancellationToken ct)
+    {
+        var store = Entries();
+        if (catalog.Configured.Find(publisherId) is not null)
+        {
+            throw new FeedInputException("Configured publishers can't be removed here. Update News:Publishers instead.");
+        }
+        await CancelAsync(owner, publisherId, ct);
+        var removed = await store.RemoveAsync(owner, publisherId, ct);
+        if (removed)
+        {
+            fetches.CancelOwner(owner);
+        }
+        return removed;
     }
 
     public async Task StartAsync(Guid owner, string publisherId, CancellationToken ct)
     {
-        var publisher = BrowserPublisher(publisherId);
+        var publisher = await BrowserPublisherAsync(owner, publisherId, ct);
         if (_attempts.TryRemove((owner, publisher.Id), out var previous))
         {
             await CancelQuietlyAsync(previous.Id, ct);
@@ -51,7 +100,7 @@ internal sealed class NewsPublisherSignIn(
 
     public async Task FinishAsync(Guid owner, string publisherId, CancellationToken ct)
     {
-        var publisher = BrowserPublisher(publisherId);
+        var publisher = await BrowserPublisherAsync(owner, publisherId, ct);
         if (!_attempts.TryRemove((owner, publisher.Id), out var attempt) || attempt.ExpiresAt <= time.GetUtcNow())
         {
             if (attempt is not null)
@@ -70,7 +119,7 @@ internal sealed class NewsPublisherSignIn(
             throw new FeedInputException($"No signed-in session for {publisher.Name} was found. Complete every sign-in step "
                 + "in the window before choosing Finish sign-in, then start again.");
         }
-        if (!await sessions.SaveAsync(owner, publisher.Id, publisher.Origin, session, ct))
+        if (!await sessions.SaveAsync(owner, publisher.Id, publisher.Origin, session, ct, publisher.IsCustom))
         {
             throw new FeedInputException("The publisher session was not saved. Start signing in again.");
         }
@@ -102,10 +151,43 @@ internal sealed class NewsPublisherSignIn(
     private Attempt? Pending(Guid owner, string publisherId) =>
         _attempts.TryGetValue((owner, publisherId), out var attempt) && attempt.ExpiresAt > time.GetUtcNow() ? attempt : null;
 
-    private NewsPublisher BrowserPublisher(string publisherId) =>
-        catalog.Find(publisherId) is { UsesBrowserSignIn: true } publisher
+    private async Task<NewsPublisher> BrowserPublisherAsync(Guid owner, string publisherId, CancellationToken ct) =>
+        (await catalog.ForOwnerAsync(owner, ct)).Find(publisherId) is { UsesBrowserSignIn: true } publisher
             ? browser.IsAvailable ? publisher : throw new FeedInputException(NewsBrowserClient.Unavailable)
             : throw new FeedInputException("This publisher isn't on the supported sign-in list; its articles stay excerpt-only.");
+
+    private INewsPublisherEntries Entries() =>
+        entries ?? throw new FeedInputException("Adding publishers isn't available in this host.");
+
+    private static NewsPublisherEntry Validate(string id, NewsPublisherInput input)
+    {
+        try
+        {
+            return NewsPublisherCatalog.ValidateEntry(id, input);
+        }
+        catch (FormatException ex)
+        {
+            throw new FeedInputException(ex.Message);
+        }
+    }
+
+    private void EnsureNotConfigured(NewsPublisherEntry entry)
+    {
+        if (catalog.Configured.ContainsOrigin(entry.Origin))
+        {
+            throw new FeedInputException($"{entry.Origin} is already a configured publisher.");
+        }
+    }
+
+    private static void EnsureSaved(NewsPublisherChange change, NewsPublisherEntry entry) => _ = change switch
+    {
+        NewsPublisherChange.Saved => true,
+        NewsPublisherChange.Missing => throw new FeedInputException("This publisher was already removed."),
+        NewsPublisherChange.DuplicateOrigin => throw new FeedInputException($"You already added a publisher for {entry.Origin}."),
+        NewsPublisherChange.Limit => throw new FeedInputException(
+            $"You can add up to {NewsPublisherStore.MaxPublishers} publishers. Remove one to add another."),
+        _ => throw new ArgumentOutOfRangeException(nameof(change))
+    };
 
     private async Task CancelQuietlyAsync(string attemptId, CancellationToken ct)
     {

@@ -566,6 +566,57 @@ public sealed class NewsTabTests
         Assert.Equal("Article credentials", tab.Find(".news-credential-form h4").TextContent);
     }
 
+    [Fact]
+    public async Task OwnerCanAddEditAndRemoveTheirOwnPublishersButNotConfiguredOnes()
+    {
+        var publishers = new FakePublishers(includeConfigured: false);
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), publishers: publishers);
+        var tab = Render(context);
+        await Navigate(tab, "Publishers");
+        Assert.Contains("No publishers are on your supported sign-in list yet.", Text(tab));
+
+        var form = tab.Find("form[aria-label='Add a publisher']");
+        form.QuerySelectorAll("input")[0].Change("Custom News");
+        form.QuerySelectorAll("input")[1].Change("http://custom.example");
+        form.QuerySelectorAll("input")[2].Change("https://custom.example/login");
+        form.QuerySelector("textarea")!.Change("https://id.custom.example\n\n https://sso.custom.example ");
+        await tab.InvokeAsync(() => tab.Find("form[aria-label='Add a publisher']").Submit());
+        Assert.Contains("This publisher has an invalid origin.", Text(tab));
+        Assert.Equal(["https://id.custom.example", "https://sso.custom.example"], publishers.Inputs.Single().NavigationOrigins);
+
+        tab.Find("form[aria-label='Add a publisher'] input[type=url]").Change("https://custom.example");
+        await tab.InvokeAsync(() => tab.Find("form[aria-label='Add a publisher']").Submit());
+        Assert.Contains("Added Custom News to your supported publishers.", tab.Find("[role=status]").TextContent);
+        Assert.Equal("", tab.Find("form[aria-label='Add a publisher'] input").GetAttribute("value") ?? "");
+        Assert.Contains("Added by you", Text(tab));
+
+        await tab.InvokeAsync(() => Button(tab, "Edit Custom News").Click());
+        var edit = tab.Find("form[aria-label='Edit Custom News']");
+        Assert.Equal("https://custom.example/login", edit.QuerySelectorAll("input")[2].GetAttribute("value"));
+        edit.QuerySelectorAll("input")[0].Change("Renamed News");
+        await tab.InvokeAsync(() => tab.Find("form[aria-label='Edit Custom News']").Submit());
+        Assert.Contains("Saved Renamed News.", tab.Find("[role=status]").TextContent);
+
+        await tab.InvokeAsync(() => Button(tab, "Remove Renamed News").Click());
+        Assert.Contains("Its articles go back to feed excerpts", Text(tab), StringComparison.OrdinalIgnoreCase);
+        await tab.InvokeAsync(() => Button(tab, "Confirm removal").Click());
+        Assert.Equal(["add", "update", "remove"], publishers.Calls.Select(call => call.Action));
+        Assert.All(publishers.Calls, call => Assert.Equal(OwnerId, call.Owner));
+        Assert.Contains("Removed Renamed News.", tab.Find("[role=status]").TextContent);
+    }
+
+    [Fact]
+    public async Task ConfiguredPublishersOfferNoEditOrRemove()
+    {
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        var tab = Render(context);
+        await Navigate(tab, "Publishers");
+
+        Assert.Contains("Configured", Text(tab));
+        Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim().StartsWith("Edit ", StringComparison.Ordinal)
+            || button.TextContent.Trim().StartsWith("Remove ", StringComparison.Ordinal));
+    }
+
     private static readonly NewsPublisherView Fixture =
         new("fixture-news", "Fixture News", "https://publisher.example", null, null, false, false, true);
 
@@ -628,14 +679,49 @@ public sealed class NewsTabTests
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<NewsTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
 
-    private sealed class FakePublishers(NewsPublisherView? fixture = null) : INewsPublisherSignIn
+    private sealed class FakePublishers(NewsPublisherView? fixture = null, bool includeConfigured = true) : INewsPublisherSignIn
     {
         private NewsPublisherView _fixture = fixture ?? Fixture;
         private readonly NewsPublisherView _api = new("api-news", "API News", "https://api.example", "https://api.example/docs", null,
             false, false, false);
         public List<(Guid Owner, string Action, string Publisher)> Calls { get; } = [];
+        public List<NewsPublisherView> Added { get; } = [];
+        public List<NewsPublisherInput> Inputs { get; } = [];
 
-        public Task<List<NewsPublisherView>> ListAsync(Guid owner, CancellationToken ct) => Task.FromResult(new List<NewsPublisherView> { _fixture, _api });
+        public bool CanAddPublishers => true;
+
+        public Task<List<NewsPublisherView>> ListAsync(Guid owner, CancellationToken ct) =>
+            Task.FromResult<List<NewsPublisherView>>(includeConfigured ? [_fixture, _api, .. Added] : [.. Added]);
+
+        public Task AddAsync(Guid owner, NewsPublisherInput input, CancellationToken ct)
+        {
+            Inputs.Add(input);
+            if (!input.Origin.StartsWith("https://", StringComparison.Ordinal))
+            {
+                throw new FeedInputException("This publisher has an invalid origin.");
+            }
+            Calls.Add((owner, "add", input.Name));
+            Added.Add(new NewsPublisherView("custom-1", input.Name, input.Origin, null, null, false, false, true)
+            {
+                IsCustom = true, SignInUrl = input.SignInUrl, NavigationOrigins = input.NavigationOrigins
+            });
+            return Task.CompletedTask;
+        }
+
+        public Task UpdateAsync(Guid owner, string publisherId, NewsPublisherInput input, CancellationToken ct)
+        {
+            Inputs.Add(input);
+            Calls.Add((owner, "update", publisherId));
+            var index = Added.FindIndex(view => view.Id == publisherId);
+            Added[index] = Added[index] with { Name = input.Name, Origin = input.Origin, SignInUrl = input.SignInUrl };
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> RemoveAsync(Guid owner, string publisherId, CancellationToken ct)
+        {
+            Calls.Add((owner, "remove", publisherId));
+            return Task.FromResult(Added.RemoveAll(view => view.Id == publisherId) == 1);
+        }
 
         public Task StartAsync(Guid owner, string publisherId, CancellationToken ct) => Record(owner, "start", publisherId,
             _fixture with { SignInPending = true });

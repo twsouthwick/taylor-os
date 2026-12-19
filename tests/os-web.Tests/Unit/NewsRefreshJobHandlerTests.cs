@@ -318,14 +318,26 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.Equal([new PublisherSessionFence("fixture-news", revision)], expired);
     }
 
-    [Fact]
-    public async Task WithoutASessionAPublisherArticleIsReadPubliclyAndFencedToNoSession()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithoutASessionAPublisherArticleIsReadPubliclyAndFencedToNoSession(bool ownerAdded)
     {
         var test = new Harness();
+        var publisher = "fixture-news";
+        if (ownerAdded)
+        {
+            // The same publisher added by this owner at runtime is used for their refresh.
+            publisher = "custom-fixture";
+            var entries = Substitute.For<INewsPublisherEntries>();
+            entries.ListAsync(test.Job.OwnerId, Arg.Any<CancellationToken>()).Returns(
+                [new NewsPublisherEntry(publisher, "Fixture News", PublisherOrigin, PublisherOrigin + "/sign-in", [])]);
+            test.Publishers = new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions()), entries);
+        }
         var candidate = new ArticleCandidate("story", PublisherOrigin + "/story", "Excerpt");
         test.Store.ReadCandidatesAsync(test.Job.OwnerId, test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
             .Returns(new[] { candidate });
-        test.PublisherSessions.ReadForFetchAsync(test.Job.OwnerId, "fixture-news", PublisherOrigin, Arg.Any<CancellationToken>())
+        test.PublisherSessions.ReadForFetchAsync(test.Job.OwnerId, publisher, PublisherOrigin, Arg.Any<CancellationToken>())
             .Returns((NewsPublisherFetchSession?)null);
         test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>())
             .Returns(new SourceArticle(ArticleAvailability.FeedExcerptOnly, "The page had no readable article.", null));
@@ -342,9 +354,35 @@ public sealed class NewsRefreshJobHandlerTests
 
         await test.Reader.DidNotReceiveWithAnyArgs().ReadAsync(default, default, default(NewsRequestCredential)!, default);
         // If the owner signs in before this result is saved, the store drops it so the next refresh reads it signed in.
-        Assert.Equal(new PublisherSessionFence("fixture-news", null), saved?[candidate.Key].Fence);
+        Assert.Equal(new PublisherSessionFence(publisher, null), saved?[candidate.Key].Fence);
         Assert.Null(saved?[candidate.Key].PublisherId);
         Assert.Null(expired);
+        await test.PublisherSessions.Received(1).ReadForFetchAsync(test.Job.OwnerId, publisher, PublisherOrigin, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EachFeedSeesPublishersAddedEarlierInTheSameRun()
+    {
+        var test = new Harness();
+        var later = Guid.NewGuid();
+        var entries = Substitute.For<INewsPublisherEntries>();
+        // The owner adds the publisher while the first feed is refreshing.
+        entries.ListAsync(test.Job.OwnerId, Arg.Any<CancellationToken>()).Returns(
+            [], [new NewsPublisherEntry("custom-fixture", "Fixture News", PublisherOrigin, PublisherOrigin + "/sign-in", [])]);
+        test.Publishers = new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions()), entries);
+        var candidate = new ArticleCandidate("story", PublisherOrigin + "/story", "Excerpt");
+        test.Store.ReadAsync(test.Job.OwnerId, later, Arg.Any<CancellationToken>()).Returns(Feed);
+        test.Store.ReadCandidatesAsync(test.Job.OwnerId, later, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+            .Returns(new[] { candidate });
+        test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>())
+            .Returns(new SourceArticle(ArticleAvailability.FeedExcerptOnly, "Public", null));
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Rss());
+
+        await test.RunAsync(fetcher, test.FeedId, later);
+
+        await entries.Received(2).ListAsync(test.Job.OwnerId, Arg.Any<CancellationToken>());
+        await test.PublisherSessions.Received(1).ReadForFetchAsync(test.Job.OwnerId, "custom-fixture", PublisherOrigin,
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]

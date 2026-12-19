@@ -1,0 +1,46 @@
+<form class="news-edit-form" @onsubmit="SaveAsync" @onsubmit:preventDefault aria-label="@Label">
+    <label>Name <input @bind="_name" maxlength="128" required disabled="@Busy" /></label>
+    <label>Origin <input @bind="_origin" type="url" maxlength="2048" required placeholder="https://news.example" disabled="@Busy" /></label>
+    <label>Sign-in page <input @bind="_signInUrl" type="url" maxlength="2048" required placeholder="https://news.example/login" disabled="@Busy" /></label>
+    <label>Other sign-in origins, one per line
+        <textarea @bind="_navigationOrigins" rows="3" placeholder="https://id.news.example" disabled="@Busy"></textarea>
+    </label>
+    <span class="news-hint">Use HTTPS origins only, such as the publisher's identity provider. The sign-in page must be on one of them.</span>
+    <div class="news-actions">
+        <button type="submit" class="button-primary" disabled="@Busy">@(Publisher is null ? "Add publisher" : "Save changes")</button>
+        @if (Publisher is not null)
+        {
+            <button type="button" disabled="@Busy" @onclick="OnCancel">Cancel edit</button>
+        }
+    </div>
+</form>
+
+@code {
+    private string _name = "";
+    private string _origin = "";
+    private string _signInUrl = "";
+    private string _navigationOrigins = "";
+
+    /// <summary>The publisher being edited, or null to add one.</summary>
+    [Parameter] public NewsPublisherView? Publisher { get; set; }
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter] public EventCallback<NewsPublisherInput> OnSave { get; set; }
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private string Label => Publisher is null ? "Add a publisher" : $"Edit {Publisher.Name}";
+
+    protected override void OnInitialized()
+    {
+        if (Publisher is not null)
+        {
+            (_name, _origin, _signInUrl) = (Publisher.Name, Publisher.Origin, Publisher.SignInUrl ?? "");
+            _navigationOrigins = string.Join('\n', Publisher.NavigationOrigins);
+        }
+    }
+
+    private Task SaveAsync() => OnSave.InvokeAsync(new NewsPublisherInput(_name, _origin, _signInUrl,
+        _navigationOrigins.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+}
