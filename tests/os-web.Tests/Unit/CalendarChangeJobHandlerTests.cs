@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Data;
@@ -200,7 +201,7 @@ public sealed class CalendarChangeJobHandlerTests
                 features.Set(feature);
             }
             Binder.Bind(Preview.OwnerId, _grants[connection.Alias]).Returns(new TayOs.Services.ConnectedAccount(Preview.OwnerId, connection.Alias,
-                kind, $"{connection.Alias} account", new ReadOnlyFeatureCollection(features)));
+                kind, $"{connection.Alias} account", new ReadOnlyFeatureCollection(features), new CancellationChangeToken(CancellationToken.None)));
         }
 
         public Task<JobOutcome> ApplyAsync(CancellationToken ct = default) => Handler.RunAsync(

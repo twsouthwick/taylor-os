@@ -1,8 +1,8 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
+@using TayOs.Models
 @using TayOs.Services
 @inherits PaneComponent
-@implements IDisposable
 @inject ICopilotSessionsPaneSource Sessions
 @inject IPaneFailures Failures
 @inject TimeProvider Clock
@@ -88,8 +88,12 @@
 
     private IReadOnlyList<CopilotSessionSummary> Visible => [.. _sessions.Where(s => _filter.Matches(s))];
 
-    protected override async Task OnInitializedAsync() =>
+    protected override async Task OnInitializedAsync()
+    {
         _ownerId = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
+        // A running job may start its session without changing its progress, so reload on its job changes and polls.
+        Watch(ChangeTopic.Jobs, () => Context.WorkItems.Any(job => !job.IsTerminal) ? LoadAsync() : Task.CompletedTask);
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -104,9 +108,8 @@
         }
 
         // Sessions start and end with their job's attempt, so a change to the dashboard's jobs is the cue to refresh them.
-        // A running job may start its session after its last update, so every dashboard refresh reloads while one runs.
         var jobs = JobsVersion(Context.WorkItems);
-        if (_loadedFor != jobs || Context.WorkItems.Any(job => !job.IsTerminal))
+        if (_loadedFor != jobs)
         {
             _loadedFor = jobs;
             await LoadAsync();
@@ -164,7 +167,7 @@
         }
     }
 
-    public void Dispose()
+    protected override void Dispose(bool disposing)
     {
         _lifetime.Cancel();
         _lifetime.Dispose();

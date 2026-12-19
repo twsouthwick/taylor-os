@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Primitives;
+using TayOs.Models;
 
 namespace TayOs.Services;
 
@@ -15,15 +17,21 @@ internal sealed class ConnectedAccountResolver(
     IHttpClientFactory http,
     IServiceProvider services,
     TimeProvider time,
+    IOwnerChanges changes,
     ILogger<ConnectedAccountResolver> logger) : IConnectedAccountResolver, IConnectedAccountBinder
 {
     public async Task<IConnectedAccount?> GetAsync(Guid ownerId, string alias, CancellationToken ct)
     {
+        // Watch before reading, so a reconnect or setting change that commits during the read still fires the token.
+        var changed = changes.Watch(ownerId, ChangeTopic.Account(alias));
         var grant = await accounts.GetGrantAsync(ownerId, alias, ct);
-        return grant is null || grant.ConnectionId != alias ? null : Bind(ownerId, grant);
+        return grant is null || grant.ConnectionId != alias ? null : Bind(ownerId, grant, changed);
     }
 
-    public IConnectedAccount? Bind(Guid ownerId, AccountGrant grant)
+    public IConnectedAccount? Bind(Guid ownerId, AccountGrant grant) =>
+        Bind(ownerId, grant, changes.Watch(ownerId, ChangeTopic.Account(grant.ConnectionId)));
+
+    private IConnectedAccount? Bind(Guid ownerId, AccountGrant grant, IChangeToken changed)
     {
         if (services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
         {
@@ -37,7 +45,7 @@ internal sealed class ConnectedAccountResolver(
         provider.BindFeatures(
             new AccountBinding(ownerId, grant, tokens, client, scopes, services, settings.Find(grant.Provider)), features);
         return new ConnectedAccount(ownerId, grant.ConnectionId, provider.Kind,
-            string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features));
+            string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features), changed);
     }
 
     /// <summary>Registers the resolver for both the public lookup and grant-based binding.</summary>
@@ -52,7 +60,8 @@ internal sealed class ConnectedAccountResolver(
 
 /// <summary>
 /// Binds an account from a grant the caller already read, for jobs that also fence their writes on that grant's revision.
-/// The caller must have read <paramref name="grant"/> for <paramref name="ownerId"/>.
+/// The caller must have read <paramref name="grant"/> for <paramref name="ownerId"/>. The account's change token starts
+/// at binding, so a change between that read and binding is caught by the revision fence rather than the token.
 /// </summary>
 internal interface IConnectedAccountBinder
 {
@@ -61,7 +70,7 @@ internal interface IConnectedAccountBinder
 }
 
 internal sealed record ConnectedAccount(Guid OwnerId, string Alias, AccountProviderKind Provider, string DisplayName,
-    IFeatureCollection Features) : IConnectedAccount
+    IFeatureCollection Features, IChangeToken ChangeToken) : IConnectedAccount
 {
     public override string ToString() => $"{nameof(ConnectedAccount)} {{ {Provider} }}";
 }

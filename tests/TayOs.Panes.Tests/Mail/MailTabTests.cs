@@ -182,17 +182,19 @@ public sealed class MailTabTests
         var overview = Overview((PaneInboxGroup.NeedsYou, [message]));
         var unavailable = true;
         var inbox = new FakeInbox(overview) { Respond = _ => unavailable ? throw new TimeoutException() : overview };
-        await using var context = CreateContext(inbox);
+        var changes = new FakeOwnerChanges();
+        await using var context = CreateContext(inbox, changes: changes);
         context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
             new(PaneDestination.MailNeedsYou(message.MailboxAlias, message.MessageId), default)));
         var tab = Render(context);
         Assert.Contains("could not be refreshed", tab.Markup);
         Assert.DoesNotContain("no longer on the Needs you list", tab.Markup);
 
+        // The watch's poll fallback, or the next Inbox change, retries the failed load.
         unavailable = false;
-        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext()));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox(message.MailboxAlias)));
 
-        Assert.Equal("Recovered request", tab.Find(".pane-detail__header h3").TextContent);
+        tab.WaitForAssertion(() => Assert.Equal("Recovered request", tab.Find(".pane-detail__header h3").TextContent));
     }
 
     [Fact]
@@ -470,7 +472,8 @@ public sealed class MailTabTests
     {
         var orchestrator = new FakeOrchestrator();
         var inbox = new FakeInbox(new PaneInboxOverview([Gmail], [], 0));
-        await using var context = CreateContext(inbox, orchestrator: orchestrator);
+        var changes = new FakeOwnerChanges();
+        await using var context = CreateContext(inbox, orchestrator: orchestrator, changes: changes);
         var tab = Render(context);
 
         await tab.InvokeAsync(() => Button(tab, "Sync now").Click());
@@ -481,12 +484,14 @@ public sealed class MailTabTests
             (request.Source, request.Kind, request.ConnectionAlias, request.Title));
         Assert.Contains("Sync Alice Gmail: Queued.", tab.Find("[role=status]").TextContent);
 
-        // A changed sync job reloads the saved Inbox and disables the button while it runs.
+        // A running sync disables the button; the saved Inbox reloads when the sync saves mail, not on job progress.
         var loads = inbox.Queries.Count;
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
             Job("sync", JobKind.SyncInbox, "gmail-1", WorkItemStatus.Running))));
-        Assert.Equal(loads + 1, inbox.Queries.Count);
+        Assert.Equal(loads, inbox.Queries.Count);
         Assert.True(Button(tab, "Syncing…").HasAttribute("disabled"));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox("gmail-1")));
+        tab.WaitForAssertion(() => Assert.Equal(loads + 1, inbox.Queries.Count));
     }
 
     [Fact]
@@ -776,9 +781,10 @@ public sealed class MailTabTests
     }
 
     private static BunitContext CreateContext(FakeInbox inbox, FakeSelection? selection = null,
-        FakeOrchestrator? orchestrator = null, bool owner = true, FakeCleanup? cleanup = null)
+        FakeOrchestrator? orchestrator = null, bool owner = true, FakeCleanup? cleanup = null, FakeOwnerChanges? changes = null)
     {
         var context = new BunitContext();
+        context.Services.AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges());
         context.Services.AddSingleton<IMailPaneInbox>(inbox);
         context.Services.AddSingleton<IMailPaneCleanup>(cleanup ?? new FakeCleanup());
         context.Services.AddSingleton<IMailboxSelection>(selection ?? new FakeSelection(new("workiq", "Selected workiq.")));
@@ -797,7 +803,7 @@ public sealed class MailTabTests
     private static IRenderedComponent<MailTab> Render(BunitContext context, PaneViewContext? paneContext = null) =>
         context.Render<MailTab>(parameters => parameters.Add(p => p.Context, paneContext ?? PaneContext()));
 
-    private static PaneViewContext PaneContext(params WorkItemProgress[] items) => new(items, null, default, default);
+    private static PaneViewContext PaneContext(params WorkItemProgress[] items) => new(items, null, default, default, OwnerId: OwnerId);
 
     private static string Group(IRenderedComponent<MailTab> tab, PaneInboxGroup group)
     {

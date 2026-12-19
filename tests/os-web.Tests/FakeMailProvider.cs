@@ -331,6 +331,7 @@ internal static class TestAccountResolver
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         return new ConnectedAccountResolver(accounts, new ConnectedAccountSettings(_ => null), built.GetRequiredService<ConnectedAccountScopes>(),
-            Substitute.For<IDelegatedTokenRefresher>(), http, built, TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance);
+            Substitute.For<IDelegatedTokenRefresher>(), http, built, TimeProvider.System, Substitute.For<IOwnerChanges>(),
+            NullLogger<ConnectedAccountResolver>.Instance);
     }
 }

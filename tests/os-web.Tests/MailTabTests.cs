@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Mail;
 using TayOs.Data;
@@ -131,7 +132,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task AFailedInboxReadIsRetriedOnTheNextPollEvenIfNoJobChanged()
+    public async Task AFailedInboxReadIsRetriedOnTheNextChangePollEvenIfNothingChanged()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
@@ -147,15 +148,16 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        var poll = new FakeTimeProvider();
+        context.Services.AddSingleton<IOwnerChanges>(new OwnerChanges(poll, NullLogger<OwnerChanges>.Instance));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         test.Faults.Arm(sql => sql.Contains("inbox_sync_states", StringComparison.Ordinal));
-        IReadOnlyList<WorkItemProgress> unchanged = [];
-        var paneContext = EmptyPaneContext(unchanged);
+        var paneContext = EmptyPaneContext() with { OwnerId = test.OwnerId };
         var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, paneContext));
         tab.WaitForAssertion(() => Assert.Contains("temporarily unavailable", tab.Markup));
 
-        // The dashboard polls again with the same (empty) job list after the database recovers.
-        tab.Render(parameters => parameters.Add(p => p.Context, paneContext));
+        // The pane's change watch polls again after the database recovers, though no job or Inbox change was published.
+        poll.Advance(TimeSpan.FromSeconds(5));
         // The unclassified message is in Left alone.
         tab.WaitForAssertion(() => Assert.Equal("1", RailItem(tab, "Left alone").QuerySelector(".pane-rail-item__count")!.TextContent));
         await ClickAsync(tab, () => RailItem(tab, "Left alone"));

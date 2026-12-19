@@ -136,17 +136,31 @@
     private bool _removeMissing;
     private bool _busy;
     private string? _error;
+    private int _loadVersion;
 
-    protected override void OnInitialized() => _from = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
-
-    protected override async Task OnParametersSetAsync()
+    protected override async Task OnInitializedAsync()
     {
+        _from = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
+        // Calendar syncs and account changes publish these; job progress still arrives with the context.
+        Watch([ChangeTopic.Calendar(), ChangeTopic.Account()], LoadAsync);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        // The initial load and watched reloads can overlap; only the newest read updates the pane.
+        var version = ++_loadVersion;
         var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
         try
         {
             // Only Outlook calendars can be changed; other connected calendars are read-only and appear in Today.
-            _accounts = await Calendars.ReadAsync(owner, CancellationToken.None);
-            _choices = _accounts.Where(account => account.SupportsChanges)
+            var accounts = await Calendars.ReadAsync(owner, CancellationToken.None);
+            if (version != _loadVersion)
+            {
+                return;
+            }
+            _accounts = accounts;
+            _choices = accounts.Where(account => account.SupportsChanges)
                 .SelectMany(account => (account.Snapshot?.Calendars ?? []).Select(calendar =>
                     new Choice($"{account.Id}:{calendar.Id}", $"{account.Name} / {calendar.Name}", new(account.Id, calendar.Id))))
                 .ToArray();
@@ -154,7 +168,10 @@
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
             Logger.LogWarning("Cannot load saved Outlook calendars ({FailureType}).", ex.GetType().Name);
-            _error = "Saved Outlook calendars are temporarily unavailable.";
+            if (version == _loadVersion)
+            {
+                _error = "Saved Outlook calendars are temporarily unavailable.";
+            }
         }
     }
 

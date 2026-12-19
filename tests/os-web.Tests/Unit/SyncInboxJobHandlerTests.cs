@@ -452,7 +452,8 @@ public sealed class SyncInboxJobHandlerTests
                 ? [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.EmbedMessages, replaySafe: true)]
                 : [];
             var binder = new ConnectedAccountResolver(Accounts, settings, services.GetRequiredService<ConnectedAccountScopes>(),
-                tokenRefresher ?? new DelegatedTokenRefresher(), http, services, Time, NullLogger<ConnectedAccountResolver>.Instance);
+                tokenRefresher ?? new DelegatedTokenRefresher(), http, services, Time, Substitute.For<IOwnerChanges>(),
+                NullLogger<ConnectedAccountResolver>.Instance);
             Handler = new SyncInboxJobHandler(Accounts, binder, Inbox, Orchestrator, handlers, NullLogger<SyncInboxJobHandler>.Instance);
             Execution = new JobExecution(new JobSnapshot
             {

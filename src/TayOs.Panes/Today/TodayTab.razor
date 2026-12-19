@@ -2,7 +2,6 @@
 @using Microsoft.Extensions.Logging
 @using Microsoft.JSInterop
 @inherits PaneComponent
-@implements IAsyncDisposable
 @inject ICalendarPaneSource CalendarStore
 @inject ITodayPaneInbox Inbox
 @inject IPaneFailures Failures
@@ -57,14 +56,27 @@
     private TodayPaneState State { get; set; } = default!;
     private bool _showSources;
     private IReadOnlyList<TodayItem> _items = [];
+    private PaneViewContext? _loadedContext;
 
     protected override void OnInitialized()
     {
         _items = Panes.TodayItems();
         State = new TodayPaneState(CalendarStore, Inbox, Orchestrator, Failures, Clock, Logger, AuthenticationStateTask);
+        Watch([ChangeTopic.Calendar(), ChangeTopic.Account()], () => State.LoadCalendarsAsync(Context.WorkItems, JobsChangedAsync));
+        Watch([ChangeTopic.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
     }
 
-    protected override Task OnParametersSetAsync() => State.LoadAsync(Context.WorkItems, JobsChangedAsync);
+    // The dashboard supplies a new context when the jobs change, which can change which calendar refreshes are due, so
+    // reload with it. Saved data changes arrive through the watches.
+    protected override Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_loadedContext, Context))
+        {
+            return Task.CompletedTask;
+        }
+        _loadedContext = Context;
+        return State.LoadAsync(Context.WorkItems, JobsChangedAsync);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -147,5 +159,6 @@
             </ErrorContent>
         </ErrorBoundary>;
 
-    public ValueTask DisposeAsync() => State?.DisposeAsync() ?? ValueTask.CompletedTask;
+    // Cancels the pane's outstanding reads and actions; nothing waits for them to observe it.
+    protected override void Dispose(bool disposing) => _ = State?.DisposeAsync().AsTask();
 }

@@ -1,19 +1,26 @@
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Primitives;
 using TayOs.Models;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes;
 
+/// <param name="OwnerId">The signed-in owner whose changes the panes watch, or null when there is none.</param>
 public sealed record PaneViewContext(
     IReadOnlyList<WorkItemProgress> WorkItems,
     string? AccountsOutcome,
     EventCallback<WorkItemProgress> Cancel,
     EventCallback<WorkItemProgress> Retry,
     EventCallback JobsChanged = default,
-    Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? ReadJobLog = null);
+    Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? ReadJobLog = null,
+    Guid? OwnerId = null);
 
-public abstract class PaneComponent : ComponentBase
+public abstract class PaneComponent : ComponentBase, IDisposable
 {
+    private readonly List<IDisposable> _watches = [];
+    private bool _disposed;
+
     [Parameter, EditorRequired]
     public PaneViewContext Context { get; set; } = default!;
 
@@ -25,4 +32,97 @@ public abstract class PaneComponent : ComponentBase
 
     protected TayOsUser User => CurrentUser?.User
         ?? throw new UnauthorizedAccessException("A signed-in Taylor OS owner is required.");
+
+    [Inject]
+    private IServiceProvider Services { get; set; } = default!;
+
+    /// <summary>
+    /// Reloads and re-renders whenever <paramref name="topic"/> changes for the context's owner, until the pane is disposed.
+    /// Overlapping changes run one more reload after the current one. Does nothing without an owner.
+    /// </summary>
+    protected void Watch(ChangeTopic topic, Func<Task> reload) => Watch([topic], reload);
+
+    /// <summary>Reloads once for a change to any of <paramref name="topics"/>, as <see cref="Watch(ChangeTopic, Func{Task})"/>.</summary>
+    protected void Watch(IReadOnlyCollection<ChangeTopic> topics, Func<Task> reload)
+    {
+        if (_disposed || Context.OwnerId is not Guid owner || topics.Count == 0)
+        {
+            return;
+        }
+
+        var changes = Services.GetRequiredService<IOwnerChanges>();
+        var scheduled = 0;
+        var running = false;
+        var again = false;
+        foreach (var topic in topics.Distinct())
+        {
+            _watches.Add(ChangeToken.OnChange(() => changes.Watch(owner, topic), Changed));
+        }
+
+        // Token callbacks can run on any thread. Changes before a scheduled reload starts are covered by its read.
+        void Changed()
+        {
+            if (Interlocked.Exchange(ref scheduled, 1) == 0)
+            {
+                _ = InvokeAsync(ReloadAsync);
+            }
+        }
+
+        // Runs on the renderer's dispatcher, so the flags need no lock.
+        async Task ReloadAsync()
+        {
+            Volatile.Write(ref scheduled, 0);
+            if (running)
+            {
+                again = true;
+                return;
+            }
+            running = true;
+            try
+            {
+                do
+                {
+                    again = false;
+                    if (_disposed)
+                    {
+                        return;
+                    }
+                    await reload();
+                    if (!_disposed)
+                    {
+                        StateHasChanged();
+                    }
+                }
+                while (again);
+            }
+            catch (Exception exception)
+            {
+                // Expected failures are handled by the reload through IPaneFailures; anything else reaches the error boundary.
+                if (!_disposed)
+                {
+                    await DispatchExceptionAsync(exception);
+                }
+            }
+            finally
+            {
+                running = false;
+            }
+        }
+    }
+
+    void IDisposable.Dispose()
+    {
+        _disposed = true;
+        foreach (var watch in _watches)
+        {
+            watch.Dispose();
+        }
+        _watches.Clear();
+        Dispose(true);
+    }
+
+    /// <summary>Releases the pane's own resources; its watches are already disposed.</summary>
+    protected virtual void Dispose(bool disposing)
+    {
+    }
 }
