@@ -26,7 +26,7 @@
 }
 else
 {
-    <PaneDetail Title="@session.WorkflowLabel()" Meta="@Meta">
+    <PaneDetail Title="@session.WorkflowLabel()" Meta="@Meta" Actions="@Actions" ActionsLabel="Session actions">
         <dl class="copilot-session-meta">
             <dt>Job</dt>
             <dd>@session.JobLabel() (attempt @session.Attempt)</dd>
@@ -101,6 +101,12 @@ else
     private RenderFragment Meta => __builder =>
     {
         <StatusChip Tone="@_session!.Status.Tone()">@_session.Status.Label()</StatusChip>
+    };
+
+    // A plain download link: the browser sends the owner's cookie, and Blazor doesn't intercept links with download.
+    private RenderFragment Actions => __builder =>
+    {
+        <a class="copilot-session-download" href="@Sessions.DownloadUrl(SessionId)" download>Download JSONL</a>
     };
 
     protected override Task OnInitializedAsync() => LoadFirstAsync();

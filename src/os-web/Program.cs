@@ -143,6 +143,7 @@ app.MapDefaultEndpoints();
 app.MapStaticAssets();
 OidcSignIn.MapTaylorOsSignIn(app);
 app.MapConnectedAccounts();
+app.MapCopilotSessionExport();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options =>
         options.ConfigureConnection = connection => connection.CloseOnAuthenticationExpiration = true)
