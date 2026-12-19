@@ -75,62 +75,25 @@ internal sealed class GraphSdkSession
     public static string CalendarPagingPath(string path) =>
         string.Join('/', path.Split('/').Select(segment => Uri.EscapeDataString(Uri.UnescapeDataString(segment))));
 
-    private static readonly HashSet<string> KnownSegments = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "", "v1.0", "beta", "me", "users", "calendar", "calendars", "calendarGroups", "calendarView", "events",
-        "instances", "exceptionOccurrences", "delta",
-    };
-
     /// <summary>
-    /// Explains why a continuation link was rejected using only its structure: Graph path keywords, query parameter
-    /// names and escape sequences. IDs, query values, other hosts and credentials are replaced or omitted.
+    /// Explains why a continuation link was rejected, including the full link and request URLs (IDs and query values
+    /// included) so the actual Graph shape can be compared. Only URL credentials are removed.
     /// </summary>
     public static string DescribeContinuation(string link, Uri request, bool repeated)
     {
         if (!Uri.TryCreate(link, UriKind.Absolute, out var uri))
         {
-            return "the link is not an absolute URL";
+            return $"the link is not an absolute URL: {link}";
         }
-        if (!IsGraphEndpoint(uri))
-        {
-            var problems = new List<string>();
-            if (uri.Scheme != Uri.UriSchemeHttps) problems.Add($"scheme {(uri.Scheme is "http" ? "http" : "other")}");
-            if (uri.IdnHost != Host) problems.Add("another host");
-            if (!uri.IsDefaultPort) problems.Add("a non-default port");
-            if (uri.UserInfo.Length != 0) problems.Add("credentials");
-            return $"the link is not HTTPS on {Host} ({string.Join(", ", problems)})";
-        }
-        if (uri.Fragment.Length != 0)
-        {
-            return "the link has a fragment";
-        }
-        if (repeated)
-        {
-            return $"the link repeats a page already read ({Shape(uri)})";
-        }
-        return $"the link {Shape(uri)} doesn't match the request {Shape(request)}";
+        var reason = !IsGraphEndpoint(uri) ? $"the link is not HTTPS on {Host}"
+            : uri.Fragment.Length != 0 ? "the link has a fragment"
+            : repeated ? "the link repeats a page already read"
+            : "the link doesn't match the request path";
+        return $"{reason}. Link: {WithoutCredentials(uri)} Request: {WithoutCredentials(request)}";
     }
 
-    private static string Shape(Uri uri)
-    {
-        var path = string.Join('/', uri.AbsolutePath.Split('/').Select(segment =>
-        {
-            if (KnownSegments.Contains(segment))
-            {
-                return segment;
-            }
-            var key = segment.IndexOf('(');
-            return key > 0 && segment.EndsWith(')') && KnownSegments.Contains(segment[..key]) ? segment[..key] + "({id})" : "{id}";
-        }));
-        var names = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries).Select(pair =>
-        {
-            var name = Uri.UnescapeDataString(pair.Split('=')[0]);
-            return System.Text.RegularExpressions.Regex.IsMatch(name, @"^\$?[A-Za-z][A-Za-z0-9]{0,31}$") ? name : "{param}";
-        });
-        var escapes = System.Text.RegularExpressions.Regex.Matches(uri.AbsolutePath, "%[0-9A-Fa-f]{2}")
-            .Select(m => m.Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        return $"{path}?{string.Join('&', names)} [path escapes: {(escapes.Length == 0 ? "none" : string.Join(' ', escapes))}]";
-    }
+    private static string WithoutCredentials(Uri uri) =>
+        uri.UserInfo.Length == 0 ? uri.AbsoluteUri : new UriBuilder(uri) { UserName = "", Password = "" }.Uri.AbsoluteUri;
 
     /// <summary>
     /// Sends one SDK request. Unsuccessful statuses map to <see cref="AccountProviderException"/> (reconnect or throttling)

@@ -140,19 +140,9 @@ public sealed class GraphCalendarProviderTests
             var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
             Assert.Equal("events", error.Stage);
             Assert.Equal("$['@odata.nextLink']", error.JsonPath);
-            Assert.Equal(finalPath.EndsWith("/events", StringComparison.Ordinal)
-                    ? "the link /v1.0/me/calendars/{id}/events?startDateTime&endDateTime&$skip [path escapes: none]"
-                      + " doesn't match the request /v1.0/me/calendars/{id}/calendarView?endDateTime&startDateTime&$select"
-                      + " [path escapes: %3D]"
-                    : finalPath.StartsWith("AAMkOther", StringComparison.Ordinal)
-                        ? "the link /v1.0/me/calendars/{id}/calendarView?startDateTime&endDateTime&$skip [path escapes: none]"
-                          + " doesn't match the request /v1.0/me/calendars/{id}/calendarView?endDateTime&startDateTime&$select"
-                          + " [path escapes: %3D]"
-                        : "the link repeats a page already read"
-                          + " (/v1.0/me/calendars/{id}/calendarView?startDateTime&endDateTime&$skip [path escapes: %3d])",
-                error.Detail);
-            Assert.DoesNotContain("AAMk", error.Detail);
-            Assert.DoesNotContain("2026", error.Detail);
+            Assert.StartsWith(finalPath.StartsWith("AAMkSynthetic%3d", StringComparison.Ordinal)
+                ? "the link repeats a page already read." : "the link doesn't match the request path.", error.Detail);
+            Assert.Contains($"Link: {root}{finalPath}{query} Request: {root}AAMkSynthetic%3D/calendarView?", error.Detail);
         }
         else
         {

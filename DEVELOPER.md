@@ -323,9 +323,9 @@ Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't 
 
 Calendar paging follows the full Graph continuation URL unchanged after validating its host and
 collection path. Path and loop checks compare each path segment in a canonical escaping, so `=` and
-`%3D` in an ID match but an escaped `/` can't add a segment. A rejected link is logged only by its
-structure: the failed check, Graph path keywords with IDs as `{id}`, query parameter names and the
-escape sequences in the path. IDs, query values, other hosts and credentials are never logged.
+`%3D` in an ID match but an escaped `/` can't add a segment. A rejected link is logged with the failed
+check and the full link and request URLs, including IDs and query values, with only URL credentials
+removed. Tokens are never logged.
 
 ## Gmail and Google Calendar requests
 

@@ -188,9 +188,6 @@ public sealed class SyncCalendarJobHandlerTests
         {"value":[{"id":"event","subject":"private-payload-value",
           "start":{"timeZone":"UTC","dateTime":"private-payload-value"}}]}
         """, "$.value[*].start.dateTime", 2)]
-    [InlineData("events", """
-        {"value":[],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendars/private-payload-value/calendarView?$skip=private-payload-value"}
-        """, "$['@odata.nextLink']", 2)]
     public async Task UnreadableOutlookResponsesFailWithoutRetryingOrLoggingProviderData(
         string stage, string response, string path, int expectedRequests)
     {
