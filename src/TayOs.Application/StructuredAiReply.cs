@@ -1,0 +1,58 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace TayOs.Application;
+
+internal static class StructuredAiReply
+{
+    private static readonly JsonSerializerOptions ReplyOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowTrailingCommas = false,
+        ReadCommentHandling = JsonCommentHandling.Disallow
+    };
+
+    /// <summary>Reads exactly one JSON object (optionally in a code fence) with no unknown properties.</summary>
+    public static T Parse<T>(string? reply) where T : class
+    {
+        var text = reply?.Trim() ?? string.Empty;
+        if (text.StartsWith("```", StringComparison.Ordinal) && text.EndsWith("```", StringComparison.Ordinal) && text.Length > 6)
+        {
+            var firstLine = text.IndexOf('\n');
+            text = firstLine < 0 ? string.Empty : text[(firstLine + 1)..^3].Trim();
+        }
+
+        return JsonSerializer.Deserialize<T>(text, ReplyOptions) ?? throw new JsonException("The reply was JSON null.");
+    }
+
+    /// <summary>Collapses whitespace and control characters and trims to <paramref name="maxLength"/>.</summary>
+    public static string Clean(string value, int maxLength)
+    {
+        var builder = new StringBuilder(Math.Min(value.Length, maxLength));
+        var space = false;
+        foreach (var character in value)
+        {
+            if (char.IsWhiteSpace(character) || char.IsControl(character))
+            {
+                space = builder.Length > 0;
+                continue;
+            }
+
+            if (space)
+            {
+                builder.Append(' ');
+                space = false;
+            }
+
+            builder.Append(character);
+            if (builder.Length >= maxLength)
+            {
+                break;
+            }
+        }
+
+        return builder.ToString();
+    }
+}

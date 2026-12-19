@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using TayOs.Application;
 using TayOs.Models;
 
 namespace TayOs.Services;
@@ -407,6 +408,7 @@ public static class CopilotJobServiceCollectionExtensions
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SummarizeMessagesJobHandler>(
             JobKind.SummarizeMessages, replaySafe: true));
         // The Messages digest reads saved threads and replaces the owner's saved digest, so a replay saves one copy.
+        services.AddScoped<MessageDigestWorkflow>();
         services.AddScoped<DigestMessagesJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, DigestMessagesJobHandler>(
             JobKind.DigestMessages, replaySafe: true));

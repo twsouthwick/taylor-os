@@ -7,7 +7,8 @@ For installing and running Taylor OS, see [README.md](README.md).
 | Path | What it is |
 |---|---|
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. RSS, Graph, Redis/HybridCache, and Copilot/AIAgent providers and adapters live here. |
-| `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
+| `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core and the .NET base framework. |
+| `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core, not the dashboard or AppHost. |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
@@ -23,6 +24,7 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, plus the News sign-in worker for local runs, and passes resource references and connection settings to the host. |
 | `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web` and `news-browser`. |
 | `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
+| `tests/TayOs.Application.Tests` | Workflow unit tests with fake model replies, owner-scoped thread sources, and time. Does not reference the web host, Data, Panes or Aspire. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
@@ -42,6 +44,30 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `deploy/` | Self-hosting stack: Docker Compose, Caddy, Authelia and `init-secrets.sh`, plus the operator guide `OPERATIONS.md`. |
 | `.github/extensions/delivery-board` | Copilot Delivery board canvas, orchestration tools and colocated tests. Separate from the dashboard. |
 | `.github/workflows` | CI for .NET, the Delivery board extension and the container image. |
+
+## Application workflows
+
+`os-web` composes `TayOs.Application`, `TayOs.Data`, and `TayOs.Panes`. Each of those three
+projects points inward to `TayOs.Core`, not to the host or to each other. The Aspire AppHost
+owns runtime resources and supplies their configuration to `os-web`.
+
+Under `os-web/Services`, keep worker activation and job registration, owner/session and OAuth
+checks, provider SDK adapters, deadlines and job failure mapping in the host. Keep database stores,
+queue leases and encrypted persistence in Data. For example, the Messages job handler reads the
+last digest for the lease owner, invokes the application workflow with that owner and a tool-free
+Copilot callback, and saves the validated digest using the original lease. Only the conversation
+and digest contracts cross layers; the use-case and prompt policy stay out of Core. Routes,
+approval gates, scheduling, and deployment configuration did not move.
+
+Scoped follow-ups (not part of the Messages extraction):
+
+- **News digest:** Extract article selection and reply reference validation from `DigestNewsJobHandler`.
+  Keep feed fetching, the periodic scheduler, Copilot execution, and lease-checked publishing in their current layers.
+- **Calendar changes:** Extract the deterministic stale-preview and change-matching decisions from
+  `CalendarChangeJobHandler` behind fakeable inputs. Leave approval enforcement, OAuth and Graph
+  calls, cancellation receipts, and persistence in the host and Data.
+- **Inbox workflows:** Reassess orchestration seams only after [#247](https://github.com/twsouthwick/taylor-os/issues/247)
+  settles the Inbox/cleanup/queue persistence boundaries; do not move triage or unsubscribe code as part of this slice.
 
 ## Dashboard panes
 
@@ -65,7 +91,7 @@ Build pane UIs from the shared components in `src/TayOs.Panes/Layout` (namespace
 | `CopilotOutput` | Container that marks content as generated by Copilot. |
 | `StatusChip`, `StatusTones` | Status pills, plus one tone per job status. |
 
-Keep components small and single-purpose. The pane component composes the layout and owns state. Presentational child components (rows, lists and details) take only parameters and `EventCallback`s. Put data loading and view logic in injected services or plain state classes, not in large `@code` blocks. Use CSS isolation per component and `Virtualize` for long lists. Cover each component's structure with bUnit tests.
+Keep components small and single-purpose. The pane component composes the layout and owns rendering and lifecycle. Presentational child components (rows, lists and details) take only parameters and `EventCallback`s. Put async workflow state in a plain class owned by the component (for example [`InboxBriefingState`](src/TayOs.Panes/Mail/InboxBriefingState.cs)); pass owner and selection explicitly and cancel obsolete work on input changes or disposal. Test those transitions with fake inputs and use bUnit for the rendered behavior. Use CSS isolation per component and `Virtualize` for long lists.
 
 `JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot, reacts to owner-specific signals, and polls as a fallback. The watcher still notifies the renderer on unchanged snapshots so panes can reload their own background data. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
 
@@ -157,11 +183,20 @@ still go to the normal process output. See [Monitoring](deploy/OPERATIONS.md#mon
 
 Standard HTTP resilience is opt-in, not a factory default. Only the dedicated Graph and Google
 calendar read clients use it: one retry for transient GET/HEAD failures, leaving HTTP 429 to
-the existing job policy. Calendar refresh exchanges use a separate client without resilience.
-Mailbox and calendar writes, OAuth backchannels and refreshes, and embedding POSTs don't use the
-standard handler. Neither do the News clients: publisher sign-in requests aren't replayed, and feed
-and browser fetches keep their own SSRF checks, manual redirects, per-origin pacing, Retry-After and
-deadlines.
+the existing job policy. Keep their handlers separate so a circuit opened for one provider doesn't
+affect the other. Calendar grant refresh already shares one client across both providers; it and
+the Outlook preview/apply client each have their own deadlines and no retry pipeline because token
+exchanges and confirmed writes must not be replayed. Mailbox writes, OAuth backchannels, and
+embedding POSTs also stay outside standard resilience.
+
+Public News uses a dedicated named `IHttpClientFactory` client with no automatic redirects,
+cookies, proxies, service discovery, or request logging. The singleton fetcher keeps one handler
+and its sockets recycle after two minutes. Configured internal feeds instead keep a separate
+handler and socket pool per owner and exact allowlisted URL, pinned to its configured LAN address
+without DNS or redirects. Neither feed transport uses standard resilience: the fetcher owns
+redirect validation, per-origin pacing and Retry-After, its end-to-end deadline, and deciding
+when to attach credentials. The separate News browser client uses service discovery but no
+standard resilience, so publisher sign-in requests aren't replayed.
 
 ## Build and test
 

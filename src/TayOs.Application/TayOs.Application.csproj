@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <CoreProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))</CoreProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TayOs" />
+    <InternalsVisibleTo Include="TayOs.Application.Tests" />
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+  </ItemGroup>
+
+  <Target Name="CheckApplicationReferences" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <_DisallowedApplicationFramework Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />
+    </ItemGroup>
+    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)'"
+           Text="TayOs.Application may only reference the TayOs.Core project: %(ProjectReference.Identity)" />
+    <Error Condition="'@(PackageReference)' != '' Or '@(Reference)' != '' Or '@(_DisallowedApplicationFramework)' != ''"
+           Text="TayOs.Application may reference only the .NET base framework and TayOs.Core, not extra packages or assemblies." />
+  </Target>
+
+</Project>
