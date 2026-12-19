@@ -14,13 +14,31 @@
 <section class="tab-section">
     <h2>Outlook Calendar</h2>
     <p>Import appointments or clear appointments from one calendar. Previewing never changes Outlook. Meetings will not be cancelled and no invitations will be sent.</p>
+    @{
+        var sources = RefreshSources;
+        var active = SourceRefresh.ActiveCount(Context.WorkItems, sources);
+    }
+    <div class="calendar-refresh">
+        @if (SyncedLabel is { } synced)
+        {
+            <p class="calendar-refresh__synced">@synced</p>
+        }
+        @if (active > 0)
+        {
+            <p role="status">Refreshing @SourceRefresh.Count(active, "calendar account", "calendar accounts")…</p>
+        }
+        <button type="button" aria-label="@(active > 0 ? "Refreshing calendars" : "Refresh calendars")"
+                disabled="@(_busy || sources.Count == 0 || active > 0)" @onclick="RefreshAsync">
+            <span aria-hidden="true">↻</span> @(active > 0 ? "Refreshing calendars…" : "Refresh calendars")
+        </button>
+    </div>
     @if (_error is not null)
     {
         <p role="alert">@_error</p>
     }
     @if (_choices is { Count: 0 })
     {
-        <p>Connect Outlook in Accounts and refresh its calendars in Today to get started.</p>
+        <p>No Outlook calendars are available yet. Connect Outlook in Accounts, then use Refresh calendars to load them.</p>
     }
     else if (_choices is not null)
     {
@@ -108,6 +126,7 @@
 @code {
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
+    private CalendarAccount[]? _accounts;
     private IReadOnlyList<Choice>? _choices;
     private string _operation = "import";
     private string? _source;
@@ -126,7 +145,8 @@
         try
         {
             // Only Outlook calendars can be changed; other connected calendars are read-only and appear in Today.
-            _choices = (await Calendars.ReadAsync(owner, CancellationToken.None)).Where(account => account.SupportsChanges)
+            _accounts = await Calendars.ReadAsync(owner, CancellationToken.None);
+            _choices = _accounts.Where(account => account.SupportsChanges)
                 .SelectMany(account => (account.Snapshot?.Calendars ?? []).Select(calendar =>
                     new Choice($"{account.Id}:{calendar.Id}", $"{account.Name} / {calendar.Name}", new(account.Id, calendar.Id))))
                 .ToArray();
@@ -158,7 +178,22 @@
         new(Guid.NewGuid().ToString("N"), "Calendar", "Apply reviewed Outlook calendar changes",
             Kind: JobKind.ApplyCalendarChanges, PreviewJobId: id)));
 
-    private async Task QueueAsync(Func<Guid, Task<WorkItemProgress>> queue)
+    private IReadOnlyList<RefreshSource> RefreshSources => [.. (_accounts ?? []).Select(RefreshSource.Calendar)];
+
+    private string? SyncedLabel => _accounts switch
+    {
+        null or [] => null,
+        var accounts when accounts.Min(account => account.SyncedAt) is { } oldest =>
+            $"Calendars last synced {SourceRefresh.Age(Clock.GetUtcNow() - oldest)}"
+                + (accounts.Any(account => account.SyncedAt is null) ? "; some aren't synced yet." : "."),
+        _ => "Calendars aren't synced yet.",
+    };
+
+    // Refreshes every connected calendar, including read-only ones shown in Today, with the same jobs Today queues.
+    private Task RefreshAsync() => QueueAsync(owner =>
+        SourceRefresh.QueueAsync(Orchestrator, owner, "Calendar", RefreshSources, Context.WorkItems, CancellationToken.None));
+
+    private async Task QueueAsync(Func<Guid, Task> queue)
     {
         _busy = true;
         _error = null;
