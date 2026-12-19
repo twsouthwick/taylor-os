@@ -106,6 +106,48 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task GroupedDigestShowsRankReasonsCitationsAndReloadsAfterCompletion()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var reader = new FakeGroupedDigest();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), orchestrator);
+        context.Services.AddSingleton<INewsGroupedDigestReader>(reader);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+        Assert.Contains("Refresh the digest", Text(tab));
+
+        await tab.InvokeAsync(() => Button(tab, "Refresh digest").Click());
+        var (owner, request) = Assert.Single(orchestrator.Requests);
+        Assert.Equal((OwnerId, JobKind.DigestNews, null), (owner, request.Kind, request.ConnectionAlias));
+        var running = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Running, 0,
+            "Generating digest.", Now, [], [], JobKind.DigestNews);
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(running)));
+        Assert.True(Button(tab, "Refresh digest").HasAttribute("disabled"));
+        Assert.Single(reader.Owners);
+
+        reader.Digest = new(Now.AddDays(-1), Now, "fixture", "v1",
+        [
+            new([new("Opens Friday.", ["a1"]), new("Opens Saturday.", ["a2"])],
+                [new("a1", "https://one.example/a", "one.example", false, "hash", Now.AddHours(-1)),
+                    new("a2", "https://two.example/b", "two.example", true, "hash", Now.AddHours(-2))],
+                true, 2, Now.AddHours(-1))
+        ], false);
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(running with
+        {
+            Status = WorkItemStatus.Completed, UpdatedAt = Now.AddSeconds(1)
+        })));
+
+        Assert.Equal([OwnerId, OwnerId], reader.Owners);
+        var development = tab.Find(".developments li");
+        Assert.Contains("2 publishers", development.TextContent);
+        Assert.Contains("Latest coverage", development.TextContent);
+        Assert.Contains("Conflicting reports", development.TextContent);
+        Assert.Contains("feed excerpt only", development.TextContent);
+        Assert.Equal(["https://one.example/a", "https://two.example/b"],
+            development.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
+    }
+
+    [Fact]
     public async Task FollowingAnOpmlListQueuesARefreshAndListFeedsPointBackToTheList()
     {
         var store = new FakeSubscriptions([], []);
@@ -411,6 +453,18 @@ public sealed class NewsTabTests
 
     private static readonly NewsPublisherView Fixture =
         new("fixture-news", "Fixture News", "https://publisher.example", null, null, false, false, true);
+
+    private sealed class FakeGroupedDigest : INewsGroupedDigestReader
+    {
+        public NewsGroupedDigest? Digest { get; set; }
+        public List<Guid> Owners { get; } = [];
+
+        public Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct)
+        {
+            Owners.Add(owner);
+            return Task.FromResult(Digest);
+        }
+    }
 
     private static BunitContext CreateContext(FakeSubscriptions store, FakeOrchestrator? orchestrator = null,
         bool owner = true, FakeCredentials? credentials = null, FakePublishers? publishers = null)

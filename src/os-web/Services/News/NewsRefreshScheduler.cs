@@ -25,6 +25,9 @@ internal sealed class NewsRefreshScheduler(
         NewsPublisherCatalog.AddNewsPublishers(services);
         NewsRefreshJobHandler.AddServices(services);
         services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
+        services.AddScoped<DigestNewsJobHandler>();
+        services.AddSingleton<JobHandlerRegistration>(JobHandlerRegistration.For<DashboardJobPayload, DigestNewsJobHandler>(
+            JobKind.DigestNews, replaySafe: true));
         services.AddHostedService<NewsRefreshScheduler>();
     }
 

@@ -123,15 +123,20 @@ the feeds newly listed and unfollows the ones removed from it. You can rename, g
 subscriptions; a list's feeds are removed by editing the list or unfollowing it. Active feeds refresh in the background every 15
 minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Workstreams** shows
 progress and lets you cancel. Select a job to follow its recent log as it runs. Logs expire from the
-cache one hour after the last entry for each attempt. The News digest shows saved feed excerpts and
-reports source errors separately, without clearing saved entries when a source fails.
+cache one hour after the last entry for each attempt. **All stories** shows saved feed excerpts and
+reports source errors separately, without clearing saved entries when a source fails. In **Grouped
+digest**, select **Refresh digest** to ask Copilot to group up to 24 recent saved articles from the
+previous 24 hours. **What matters** ranks developments by distinct publisher and then latest
+coverage. Each statement links to its sources; conflicting reports and excerpt-only sources are
+labeled. A failed digest does not replace the last saved one.
 
 Choose **Add private feed** for a feed that needs HTTPS Basic or Bearer credentials. For subscriber
 articles, choose **Add article credentials** on the subscription and enter the publisher's exact
 HTTPS origin. Feed and article access are separate. If access expires, use **Reconnect**; **Revoke**
 deletes the saved credential and stops fetching with it. News uses labeled excerpts when full
 articles are unavailable. Authenticated article text is excluded from remote AI summaries by
-default, and content from private feeds stays local.
+default. The grouped digest never sends text retrieved with credentials; it uses public feed
+excerpts instead. Content from private and configured internal feeds stays local.
 
 For a configured, supported publisher, **Publisher sign-in** opens an isolated browser window where
 you sign in yourself; Taylor OS then reads that publisher's subscriber articles with your encrypted

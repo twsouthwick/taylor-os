@@ -1,0 +1,13 @@
+.developments {
+    padding-inline-start: 2rem;
+}
+
+.developments > li {
+    border-bottom: 1px solid var(--control-border);
+    padding-block: .75rem;
+}
+
+.rank-reason,
+.excerpt-label {
+    font-size: .875em;
+}

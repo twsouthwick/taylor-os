@@ -57,6 +57,8 @@ public sealed class NewsPaneState(
     private IEnumerable<WorkItemProgress> RefreshJobs => _workItems.Where(job => job.Kind == JobKind.RefreshNews);
     public WorkItemProgress? ActiveRefresh => RefreshJobs.FirstOrDefault(job => !job.IsTerminal);
     public WorkItemProgress? LatestRefresh => RefreshJobs.MaxBy(job => job.UpdatedAt);
+    public WorkItemProgress? LatestDigest => _workItems.Where(job => job.Kind == JobKind.DigestNews)
+        .MaxBy(job => job.UpdatedAt);
 
     public bool CanRefresh => !Busy && ActiveRefresh is null && Feeds is not null
         && (Feeds.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired) || OpmlLists.Count != 0);
@@ -138,6 +140,13 @@ public sealed class NewsPaneState(
         var job = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
             NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews), ct);
         Status = job.IsTerminal ? job.Message : "Refresh requested. See Workstreams for details.";
+    });
+
+    public Task RefreshDigestAsync() => RunAsync(async (owner, ct) =>
+    {
+        var job = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
+            NewsRefreshRequest.Source, "Refresh News digest", Kind: JobKind.DigestNews), ct);
+        Status = job.IsTerminal ? job.Message : "Digest requested. See Workstreams for details.";
     });
 
     public Task AddAsync(string url) => RunAsync(async (owner, ct) =>

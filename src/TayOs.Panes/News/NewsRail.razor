@@ -1,5 +1,7 @@
 <PaneRail Label="News navigation">
     <PaneRailSection Title="Read">
+        <PaneRailItem Text="Grouped digest" Selected="@(View.Kind == NewsViewKind.GroupedDigest)"
+                      OnSelected="() => ViewChanged.InvokeAsync(new(NewsViewKind.GroupedDigest))" />
         <PaneRailItem Text="All stories" Count="@Digest.Count" Selected="@(View == NewsView.AllStories)"
                       OnSelected="() => ViewChanged.InvokeAsync(NewsView.AllStories)" />
         @foreach (var feed in Feeds)

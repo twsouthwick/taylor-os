@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
@@ -10,6 +11,7 @@ internal static class NewsPaneInputs
     internal static IServiceCollection AddNewsPaneInputs(this IServiceCollection services)
     {
         services.TryAddSingleton<NewsSubscriptionStore>();
+        services.TryAddSingleton<INewsGroupedDigestStore, NewsGroupedDigestStore>();
         services.TryAddSingleton<NewsOpmlListStore>();
         services.TryAddSingleton<NewsCredentialStore>();
         services.TryAddSingleton<INewsFetchCredentials>(sp => sp.GetRequiredService<NewsCredentialStore>());
@@ -31,7 +33,13 @@ internal static class NewsPaneInputs
         services.TryAddSingleton(sp => new PublicHttpFetcher(new HttpClient(PublicHttpFetcher.CreateHandler()),
             sp.GetRequiredService<TimeProvider>(), internalFeeds: sp.GetRequiredService<InternalFeeds>()));
         services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
+        services.TryAddScoped<INewsGroupedDigestReader, NewsGroupedDigestReader>();
         services.TryAddScoped<INewsCredentialSettings, NewsCredentialSettings>();
         return services;
     }
+}
+
+internal sealed class NewsGroupedDigestReader(INewsGroupedDigestStore store) : INewsGroupedDigestReader
+{
+    public Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct) => store.ReadLatestAsync(owner, ct);
 }

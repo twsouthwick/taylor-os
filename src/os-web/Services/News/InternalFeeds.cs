@@ -36,6 +36,9 @@ internal sealed class InternalFeeds : IDisposable
 
     internal HttpClient? Find(Guid ownerId, Uri uri) => _clients.GetValueOrDefault((ownerId, uri.AbsoluteUri));
 
+    internal string[] UrlsFor(Guid ownerId) =>
+        _clients.Keys.Where(key => key.OwnerId == ownerId).Select(key => key.Url).ToArray();
+
     internal static bool IsValid(InternalFeedsOptions options) => Parse(options) is not null;
 
     private static Dictionary<(Guid OwnerId, string Url), IPEndPoint>? Parse(InternalFeedsOptions options)

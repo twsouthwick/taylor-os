@@ -10,7 +10,7 @@ namespace TayOs.Services.News;
 
 internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
     FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false,
-    bool Authenticated = false);
+    bool Authenticated = false, bool FromInternalFeed = false);
 
 internal sealed class NewsRequestCredential
 {
@@ -215,8 +215,9 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             {
                 throw new FeedInputException("Credential data cannot appear in the request URL.");
             }
-            return await FetchCoreAsync(uri, credential is null ? validators : null, robots: false, request.Token,
+            var response = await FetchCoreAsync(uri, credential is null ? validators : null, robots: false, request.Token,
                 credential, internalClient);
+            return response with { FromInternalFeed = internalClient is not null };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

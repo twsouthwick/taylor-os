@@ -203,7 +203,12 @@ internal sealed class PostgresJobQueue(
             throw new InvalidOperationException("The Messages digest covers every connection; don't select one.");
         }
 
-        if (alias is null && request.Kind is not (JobKind.AnalyzeDashboard or JobKind.RefreshNews or JobKind.DigestMessages))
+        if (request.Kind == JobKind.DigestNews && alias is not null)
+        {
+            throw new InvalidOperationException("The News digest does not use a mailbox connection.");
+        }
+
+        if (alias is null && request.Kind is not (JobKind.AnalyzeDashboard or JobKind.RefreshNews or JobKind.DigestMessages or JobKind.DigestNews))
         {
             throw new InvalidOperationException("Select a connection before queueing this job.");
         }
@@ -275,7 +280,8 @@ internal sealed class PostgresJobQueue(
         }
 
         // One digest refresh at a time: a request while one is queued or running is acknowledged as that job.
-        if (request.Kind == JobKind.DigestMessages && await ActiveDigestAsync(db, ct) is { } activeDigest)
+        if (request.Kind is JobKind.DigestMessages or JobKind.DigestNews
+            && await ActiveDigestAsync(db, request.Kind, ct) is { } activeDigest)
         {
             return await AcknowledgeAsAsync(db, transaction, ownerId, key, activeDigest, ct);
         }
@@ -330,8 +336,8 @@ internal sealed class PostgresJobQueue(
         return job;
     }
 
-    private static Task<Job?> ActiveDigestAsync(TayOsDbContext db, CancellationToken ct) =>
-        db.Jobs.Where(j => j.Kind == JobKind.DigestMessages
+    private static Task<Job?> ActiveDigestAsync(TayOsDbContext db, JobKind kind, CancellationToken ct) =>
+        db.Jobs.Where(j => j.Kind == kind
                 && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
             .OrderByDescending(j => j.Sequence).FirstOrDefaultAsync(ct)!;
 
@@ -386,7 +392,8 @@ internal sealed class PostgresJobQueue(
         }
 
         // As in EnqueueAsync, retrying a digest while one is queued or running is acknowledged as that job.
-        if (original.Kind == JobKind.DigestMessages && await ActiveDigestAsync(db, ct) is { } activeDigest)
+        if (original.Kind is JobKind.DigestMessages or JobKind.DigestNews
+            && await ActiveDigestAsync(db, original.Kind, ct) is { } activeDigest)
         {
             return (await AcknowledgeAsAsync(db, transaction, ownerId, key, activeDigest, ct)).ToSnapshot();
         }
@@ -557,7 +564,12 @@ internal sealed class PostgresJobQueue(
         return new Job
         {
             Id = id, ExecutionId = id, OwnerId = ownerId, Kind = kind, ConnectionAlias = alias,
-            Lane = kind switch { JobKind.RefreshNews => ":news", JobKind.DigestMessages => ":messages", _ => alias ?? "" },
+            Lane = kind switch
+            {
+                JobKind.RefreshNews or JobKind.DigestNews => ":news",
+                JobKind.DigestMessages => ":messages",
+                _ => alias ?? ""
+            },
             IdempotencyKey = key, ReplaySafe = replaySafe, Payload = payload,
             CreatedAt = now, UpdatedAt = now, AvailableAt = now
         };
