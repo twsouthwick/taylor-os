@@ -137,6 +137,24 @@ public sealed class InboxBriefingStateTests
             Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task UnchangedJobPollDoesNotKeepBriefingBusyWithAnotherRead()
+    {
+        var pending = new TaskCompletionSource<InboxBriefing?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _inputs.ReadAsync(Owner, Work, Arg.Any<CancellationToken>()).Returns(pending.Task);
+        var job = Job("refresh", WorkItemStatus.Completed, JobKind.DigestInboxBriefing);
+        using var state = CreateState();
+
+        var load = state.SetInputsAsync(Owner, Work, [job with { Summaries = [new("briefing", "Inbox", "Ready")] }]);
+        Assert.True(state.Busy);
+        await state.SetInputsAsync(Owner, Work, [job with { Summaries = [new("briefing", "Inbox", "Ready")] }]);
+        pending.SetResult(_sample.Briefing);
+        await load;
+
+        Assert.False(state.Busy);
+        await _inputs.Received(1).ReadAsync(Owner, Work, Arg.Any<CancellationToken>());
+    }
+
     private InboxBriefingState CreateState() => new(_inputs, _jobs, _failures, NullLogger.Instance);
 
     private WorkItemProgress Job(string id, WorkItemStatus status, JobKind kind) =>

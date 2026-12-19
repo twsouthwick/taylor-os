@@ -43,8 +43,6 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
             return Task.CompletedTask;
         }
 
-        var jobsChanged = !ReferenceEquals(_workItems, workItems);
-        _workItems = workItems;
         if (_owner != owner || _initialMailbox != initialMailbox)
         {
             if (_owner != owner)
@@ -58,14 +56,24 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
             ResetMailbox(initialMailbox);
             CancelOperation();
         }
+        // Pick up real job transitions during a read, not fresh projections of the same jobs from polling.
+        if (Busy && !_reloadRequested && !ReferenceEquals(_workItems, workItems))
+        {
+            _reloadRequested = !BriefingJobs(_workItems).SequenceEqual(BriefingJobs(workItems));
+        }
+        _workItems = workItems;
         if (Busy)
         {
-            // A job may finish while an edit or a preview read is in flight.
-            _reloadRequested |= jobsChanged;
             return Task.CompletedTask;
         }
         return RunAsync(LoadAsync, clearNotice: false);
     }
+
+    private IEnumerable<(string Id, JobKind Kind, WorkItemStatus Status, string Message, DateTimeOffset UpdatedAt)> BriefingJobs(
+        IReadOnlyList<WorkItemProgress> workItems) => workItems
+        .Where(job => job.Id == _previewId || (job.ConnectionAlias == Alias && job.Kind is
+            JobKind.SyncInbox or JobKind.TriageInbox or JobKind.DigestInboxBriefing or JobKind.ApplyCleanupPlan))
+        .Select(job => (job.Id, job.Kind, job.Status, job.Message, job.UpdatedAt));
 
     public Task ChangeMailboxAsync(string? alias) => RunAsync((owner, ct) =>
     {
