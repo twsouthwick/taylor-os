@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Data;
@@ -14,6 +15,21 @@ public sealed class CopilotSessionsPaneSourceTests
     private static readonly Guid Alice = Guid.NewGuid();
     private static readonly Guid Bob = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void SourceResolvesWithTheScopedOrchestrator()
+    {
+        using var provider = new ServiceCollection()
+            .AddSingleton(Substitute.For<ICopilotSessionStore>())
+            .AddScoped(_ => Substitute.For<IAgentOrchestratorService>())
+            .AddCopilotSessionsPaneInputs()
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        using var alice = provider.CreateScope();
+        using var bob = provider.CreateScope();
+
+        Assert.NotSame(alice.ServiceProvider.GetRequiredService<ICopilotSessionsPaneSource>(),
+            bob.ServiceProvider.GetRequiredService<ICopilotSessionsPaneSource>());
+    }
 
     [Fact]
     public async Task AnotherOwnersSessionIsNotFoundAndItsEventsAreNotRead()

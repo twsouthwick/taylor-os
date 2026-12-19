@@ -12,7 +12,7 @@ internal static class CopilotSessionsPaneInputs
 {
     internal static IServiceCollection AddCopilotSessionsPaneInputs(this IServiceCollection services)
     {
-        services.TryAddSingleton<ICopilotSessionsPaneSource, CopilotSessionsPaneSource>();
+        services.TryAddScoped<ICopilotSessionsPaneSource, CopilotSessionsPaneSource>();
         return services;
     }
 }

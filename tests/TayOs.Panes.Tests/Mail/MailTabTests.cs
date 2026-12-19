@@ -455,6 +455,28 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task ASelectionCannotStartWhileRestoringTheSavedMailbox()
+    {
+        var restored = new TaskCompletionSource<MailboxSelection?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new FakeSelection(null) { PendingLoad = restored.Task };
+        var session = new MailPaneSession(new FakeOrchestrator(), new FakeInbox(PaneInboxOverview.Empty), new FakeCleanup(),
+            new FakeFailures(), new FixedTime(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, signedIn: true);
+        var state = new MailProviderSelection(session, store);
+
+        var loading = state.LoadAsync();
+        Assert.False(state.CanSelect);
+        await state.SelectAsync("personal");
+        Assert.Empty(store.Selected);
+
+        restored.SetResult(new("workiq", "Selected workiq."));
+        await loading;
+        Assert.True(state.CanSelect);
+        Assert.Equal("workiq", state.SelectedAlias);
+        await state.SelectAsync("personal");
+        Assert.Equal("personal", state.SelectedAlias);
+    }
+
+    [Fact]
     public async Task ASelectionInFlightDoesNotQueueJobsForTheOldMailbox()
     {
         var saved = new TaskCompletionSource<MailboxSelection>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -966,12 +988,13 @@ public sealed class MailTabTests
     {
         public int Loads { get; private set; }
         public List<(Guid, string, DateTimeOffset)> Selected { get; } = [];
+        public Task<MailboxSelection?>? PendingLoad { get; init; }
         public Task<MailboxSelection>? Pending { get; init; }
 
         public Task<MailboxSelection?> LoadAsync(CancellationToken ct)
         {
             Loads++;
-            return Task.FromResult(initial);
+            return PendingLoad ?? Task.FromResult(initial);
         }
 
         public Task<MailboxSelection> SelectAsync(string alias, DateTimeOffset selectedAtUtc, CancellationToken ct)

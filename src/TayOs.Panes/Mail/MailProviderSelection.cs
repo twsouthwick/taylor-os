@@ -11,14 +11,14 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
 {
     // Changes whenever the selected mailbox changes, so a slow action can't report into a newer selection.
     private int _version;
-    private bool _selecting;
+    private bool _updatingSelection;
 
     public MailboxSelection? Mailbox { get; private set; }
     public string SelectedAlias { get; private set; } = "Not selected";
     public string StatusMessage { get; private set; } = string.Empty;
     public string? JobMessage { get; private set; }
     public bool Submitting { get; private set; }
-    public bool CanSelect => session.SignedIn && !_selecting;
+    public bool CanSelect => session.SignedIn && !_updatingSelection;
 
     public IReadOnlyList<RecommendationItem> Recommendations => session.WorkItems
         .Where(item => item.ConnectionAlias == SelectedAlias)
@@ -33,9 +33,22 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
             StatusMessage = "Sign in with an owner identity to load saved mailbox state.";
             return;
         }
-        Mailbox = await store.LoadAsync(default);
-        SelectedAlias = Mailbox?.Alias ?? "Not selected";
-        StatusMessage = Mailbox?.Status ?? "Choose a mailbox to continue.";
+        if (!CanSelect)
+        {
+            return;
+        }
+
+        _updatingSelection = true;
+        try
+        {
+            Mailbox = await store.LoadAsync(default);
+            SelectedAlias = Mailbox?.Alias ?? "Not selected";
+            StatusMessage = Mailbox?.Status ?? "Choose a mailbox to continue.";
+        }
+        finally
+        {
+            _updatingSelection = false;
+        }
     }
 
     public async Task SelectAsync(string alias)
@@ -45,7 +58,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
             return;
         }
 
-        _selecting = true;
+        _updatingSelection = true;
         try
         {
             Mailbox = await store.SelectAsync(alias, session.Time.GetUtcNow(), default);
@@ -56,7 +69,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         }
         finally
         {
-            _selecting = false;
+            _updatingSelection = false;
         }
         await session.RenderAsync();
     }
