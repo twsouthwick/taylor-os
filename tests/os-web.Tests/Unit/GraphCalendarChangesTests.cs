@@ -178,6 +178,35 @@ public sealed class GraphCalendarChangesTests
     }
 
     [Fact]
+    public async Task PreviewsEveryCalendarViewPageWhenGraphReturnsUnescapedCalendarIdPadding()
+    {
+        const string path = "/v1.0/me/calendars/AAMkSynthetic=";
+        const string next = "https://graph.microsoft.com" + path + "/calendarView?%24skip=10";
+        using var client = Client(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            var uri = request.RequestUri!;
+            if (uri.AbsoluteUri == next)
+            {
+                return Page(Event("second", Time));
+            }
+            if (uri.AbsolutePath == "/v1.0/me/calendars/AAMkSynthetic%3D/calendarView")
+            {
+                var page = Page(Event("first", Time));
+                page["@odata.nextLink"] = next;
+                return page;
+            }
+            Assert.Equal("/v1.0/me/calendars/AAMkSynthetic%3D", uri.AbsolutePath);
+            return Calendar("AAMkSynthetic=", true);
+        });
+
+        var request = Clear with { Destination = Destination with { CalendarId = "AAMkSynthetic=" } };
+        var plan = await new GraphCalendarChanges(client).PreviewAsync(request, DestinationGrant, null, default);
+
+        Assert.Equal(["first", "second"], plan.Actions.Select(change => change.EventId));
+    }
+
+    [Fact]
     public async Task UnderstandsCanvasV1CopiesAndUpdatesWithoutInvitations()
     {
         var source = Event("source-event", Time);
