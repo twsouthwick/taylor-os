@@ -99,13 +99,22 @@ Each successful feed transaction preserves unchanged entries. It uses ETag/Last-
 the URL that supplied them, skips unchanged documents by hash, and upserts `news_entries` by RSS
 GUID or Atom ID within a subscription. RSS items without a GUID can use a valid article link,
 including its fragment, as their identity; items without a stable identity are skipped. A failed source does not replace its
-saved entries, and the digest shows the most recently collected entries even after unsubscribe.
+saved entries, and **All stories** shows the most recently collected entries even after unsubscribe.
 Excerpts come from feeds only and are stored as plain text, up to 1,024 characters. Refreshes
 check up to 12 unchecked or changed article links per feed at a time; later refreshes drain
 the backlog even on a 304 and can retry temporary failures after an hour. Only the entry
 link is fetched. The HTML parser does not execute scripts, load resources, or follow
 in-page links. It records the retrieval status and reason,
 including when a publisher gate or an incomplete page left only the feed excerpt.
+
+**Refresh digest** queues the owner-scoped `DigestNews` job on the same lane as feed refresh.
+It reads a rolling 24-hour window of saved coverage from active subscriptions at job start, using
+publication time or, when unavailable, first-seen time. At most 24 articles go to a tool-free
+Copilot turn. Authenticated text and private or configured internal feeds are excluded.
+The handler validates article IDs and excerpt quotations before returning a result. Ranking
+uses publisher hosts and coverage times, not model output. The encrypted job result stores the
+validated digest, window, model, prompt version, and hashes of the bounded inputs under the
+normal job-history retention period. A failed generation leaves the last successful digest intact.
 
 The shared outbound fetcher checks robots.txt for `TaylorOS` at every destination origin,
 including redirects. It uses four global concurrent operations per process, at least one

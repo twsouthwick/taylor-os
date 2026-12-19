@@ -12,7 +12,7 @@ internal sealed record NewsRefreshState(string FeedUrl, string? ValidatorUrl, st
     string? RefreshError, bool RefreshErrorIsTransient, Guid CredentialRevision = default,
     bool FeedSignInRequired = false, NewsCredentialView? FeedAccess = null, NewsCredentialView? ArticleAccess = null);
 internal sealed record NewsRefreshAccess(Guid Revision, bool FeedSignInRequired, string? FeedOrigin,
-    string? ExpiredArticleOrigin);
+    string? ExpiredArticleOrigin, bool FromInternalFeed = false);
 
 internal interface INewsRefreshStore
 {
@@ -77,8 +77,14 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
         if (error is null)
         {
             var now = time.GetUtcNow();
+            if (access is { FromInternalFeed: true })
+            {
+                // Also mark cached entries when an internal feed returns an unchanged document.
+                await db.NewsEntries.Where(entry => entry.SubscriptionId == id && !entry.FromPrivateFeed)
+                    .ExecuteUpdateAsync(update => update.SetProperty(entry => entry.FromPrivateFeed, true), ct);
+            }
             changed = await SaveEntriesAsync(db, feed, items ?? [], await CurrentSessionResultsAsync(db, articles!, ct), now,
-                access?.FeedOrigin is not null, ct);
+                access is { FeedOrigin: not null } or { FromInternalFeed: true }, ct);
             feed.ValidatorUrl = validators!.Url;
             feed.ETag = validators.ETag;
             feed.LastModified = validators.LastModified;

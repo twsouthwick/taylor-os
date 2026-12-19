@@ -37,6 +37,10 @@
             {
                 @switch (_view.Kind)
                 {
+                    case NewsViewKind.GroupedDigest:
+                        <GroupedNewsDigestView Owner="State.Owner.Value" LatestJob="State.LatestDigest" Busy="State.Busy"
+                                               OnRefresh="State.RefreshDigestAsync" />
+                        break;
                     case NewsViewKind.Stories:
                         <StoryList Entries="Stories" Selected="_story" OnSelected="SelectStory"
                                    EmptyText="@(State.Digest is null ? "Loading stories…" : "No saved news entries yet. Follow a feed in Subscriptions, then refresh.")" />

@@ -11,6 +11,9 @@ internal sealed record JobResult(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CalendarChangePlan? CalendarPlan { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NewsGroupedDigest? NewsDigest { get; init; }
 }
 
 // Only these server-created values are persisted. Do not put delegated credentials in job payloads.

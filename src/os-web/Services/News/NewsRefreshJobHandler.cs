@@ -189,8 +189,9 @@ internal sealed class NewsRefreshJobHandler(
         var signedIn = new PublisherReads(publishers, publisherSessions, articleReader, execution.OwnerId);
         var (articles, expiredOrigin) = error is null
             ? await ReadArticlesAsync(execution.OwnerId, id, items, previous, signedIn, ct) : (null, null);
-        var access = previous.CredentialRevision != Guid.Empty || feedSignInRequired
-            ? new NewsRefreshAccess(previous.CredentialRevision, feedSignInRequired, feedOrigin, expiredOrigin) : null;
+        var fromInternalFeed = response?.FromInternalFeed == true;
+        var access = previous.CredentialRevision != Guid.Empty || feedSignInRequired || fromInternalFeed
+            ? new NewsRefreshAccess(previous.CredentialRevision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
         return await store.SaveAsync(execution.Lease, execution.ExecutionId, id, response?.Validators,
             documentHash, items, articles, error?.Message, error?.IsTransient ?? false, ct, access, signedIn.Expired);
     }

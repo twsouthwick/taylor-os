@@ -57,6 +57,8 @@ public sealed class NewsPaneState(
     private IEnumerable<WorkItemProgress> RefreshJobs => _workItems.Where(job => job.Kind == JobKind.RefreshNews);
     public WorkItemProgress? ActiveRefresh => RefreshJobs.FirstOrDefault(job => !job.IsTerminal);
     public WorkItemProgress? LatestRefresh => RefreshJobs.MaxBy(job => job.UpdatedAt);
+    public WorkItemProgress? LatestDigest => _workItems.Where(job => job.Kind == JobKind.DigestNews)
+        .MaxBy(job => job.UpdatedAt);
 
     public bool CanRefresh => !Busy && ActiveRefresh is null && Feeds is not null
         && (Feeds.Any(feed => !feed.IsPaused && !feed.FeedSignInRequired) || OpmlLists.Count != 0);
@@ -139,6 +141,13 @@ public sealed class NewsPaneState(
             NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews), ct);
         Status = job.IsTerminal ? job.Message : "Refresh requested. See Workstreams for details.";
     });
+
+    public Task RefreshDigestAsync() => RunAsync(async (owner, ct) =>
+    {
+        var job = await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"),
+            NewsRefreshRequest.Source, "Refresh News digest", Kind: JobKind.DigestNews), ct);
+        Status = job.IsTerminal ? job.Message : "Digest requested. See Workstreams for details.";
+    }, savedDataError: "Unable to queue the News digest. Try again.");
 
     public Task AddAsync(string url) => RunAsync(async (owner, ct) =>
     {
@@ -365,7 +374,8 @@ public sealed class NewsPaneState(
         _refreshFingerprint = fingerprint;
     }
 
-    private async Task RunAsync(Func<Guid, CancellationToken, Task> action, bool preserveNotice = false)
+    private async Task RunAsync(Func<Guid, CancellationToken, Task> action, bool preserveNotice = false,
+        string? savedDataError = null)
     {
         if (Busy || Owner is not Guid owner)
         {
@@ -398,10 +408,10 @@ public sealed class NewsPaneState(
         }
         catch (Exception ex) when (failures.IsSavedDataUnavailable(ex))
         {
-            logger.LogWarning(ex, "Unable to access news subscriptions");
-            Error = Status is null
+            logger.LogWarning(ex, "Unable to access saved News data");
+            Error = savedDataError ?? (Status is null
                 ? "Unable to access subscriptions. Try again."
-                : "Unable to reload subscriptions. Reopen News to see the latest list.";
+                : "Unable to reload subscriptions. Reopen News to see the latest list.");
         }
         finally
         {

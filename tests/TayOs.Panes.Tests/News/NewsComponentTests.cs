@@ -28,12 +28,12 @@ public sealed class NewsComponentTests
             .Add(r => r.View, NewsView.AllStories)
             .Add(r => r.ViewChanged, view => chosen = view));
 
-        Assert.Equal(["All stories", "Daily feed", "Subscriptions"],
+        Assert.Equal(["Grouped digest", "All stories", "Daily feed", "Subscriptions"],
             rail.FindAll(".pane-rail-item__text").Select(text => text.TextContent));
         Assert.Equal(["1", "1", "2"], rail.FindAll(".pane-rail-item__count").Select(count => count.TextContent));
         Assert.Equal("All stories", rail.Find("[aria-current=page] .pane-rail-item__text").TextContent);
 
-        await rail.InvokeAsync(() => rail.FindAll(".pane-rail-item")[1].Click());
+        await rail.InvokeAsync(() => rail.FindAll(".pane-rail-item")[2].Click());
         Assert.Equal(new NewsView(NewsViewKind.Stories, Daily.Id), chosen);
     }
 

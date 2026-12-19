@@ -1,3 +1,4 @@
+using TayOs.Models;
 using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
@@ -40,6 +41,11 @@ public interface INewsCredentialSettings
         NewsCredentialInput input, CancellationToken ct);
     Task<bool> RevokeAsync(Guid owner, Guid subscription, NewsCredentialUse use, CancellationToken ct);
     Task<bool> SetConsentAsync(Guid owner, Guid subscription, string origin, bool allow, CancellationToken ct);
+}
+
+public interface INewsGroupedDigestReader
+{
+    Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct);
 }
 
 /// <summary>
