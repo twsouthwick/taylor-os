@@ -236,6 +236,46 @@ metadata only.
 Outside Development, the app also requires `DataProtection__CertificatePath` (and usually
 `DataProtection__CertificatePassword`) to encrypt the Data Protection key ring stored in PostgreSQL.
 
+## Connected accounts and features
+
+A connected account is an `IConnectedAccount` (`src/TayOs.Core/Services/ConnectedAccounts.cs`): its
+owner-scoped `Alias`, its `Provider` (an `AccountProviderKind` with the stored ID and display label),
+its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
+`Microsoft.Extensions.Features` package for the collection (its types are in the
+`Microsoft.AspNetCore.Http.Features` namespace) and doesn't reference the ASP.NET Core framework.
+
+`IConnectedAccountResolver.GetAsync(ownerId, alias, ct)` binds an account for one job or request
+from the owner's stored grant, capabilities and settings, with a token source that refreshes itself.
+It never caches or shares accounts, so each call reads only that owner's grant. Read a feature with
+`account.Get<T>()` or `account.Has<T>()`. `account.Require<T>()` throws
+`AccountFeatureUnavailableException` when it's missing: `NotAllowed` when the provider supports the
+feature but the grant or settings don't allow it, or `NotSupported` when the provider can't. The job
+worker maps these to the Reconnect status and a permanent `feature_not_supported` failure
+(`AccountFeatureFailures.ToJobFailure`). A feature's presence is a snapshot, not an authorization
+check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision and `CleanupEnabled`.
+
+Each provider is an internal `IAccountProvider` in `src/os-web/Services/AccountProviders.cs`
+(`GraphAccountProvider`, `GoogleAccountProvider`). It owns its kind and label, its sign-in scopes, the
+OAuth code exchange and user info, and `BindFeatures`, which adds the features one account has.
+
+To add a provider:
+
+1. Add an `IAccountProvider` (usually deriving from `OAuthAccountProvider`) with its
+   `AccountProviderKind`, sign-in scopes, `SupportedFeatures` and `BindFeatures`.
+2. Register it in `ConnectedAccountOAuth.AddConnectedAccounts` with
+   `TryAddKeyedSingleton<IAccountProvider, ...>(kind.Id)` and add its kind to `AccountProviderKinds`.
+3. Add its configuration to `ConnectedAccountSettings`, and have each component that supports it
+   register its delegated scopes with `AddConnectedAccountScopes`.
+
+To add a feature:
+
+1. Define its interface in os-web (Core if panes or other projects need it). Its methods take no
+   `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
+2. In each provider that supports it, set it in `BindFeatures` only when the binding allows it, for
+   example `binding.Allows(ConnectedAccountCapabilities.Mail)` for granted scopes or
+   `binding.AllowsCleanup` for cleanup moves, and add it to `SupportedFeatures`.
+3. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`.
+
 ## Outlook requests
 
 Outlook mail and calendar requests use the official Microsoft Graph .NET SDK through

@@ -217,3 +217,21 @@ internal sealed class FakeEmailProvider : IEmailProvider, IOutlookCalendarProvid
         public (int Pages, EmailProviderFailure Failure)? PendingFailure { get; set; }
     }
 }
+
+/// <summary>Sends the connect flow's code exchange and user info to the fake mailbox provider.</summary>
+internal sealed class FakeAccountProvider(FakeEmailProvider provider) : IAccountProvider
+{
+    public AccountProviderKind Kind { get; } = new("fake", "Fake");
+    public IReadOnlyList<string> SignInScopes => [];
+    public IReadOnlyCollection<Type> SupportedFeatures => [];
+
+    public Task<OAuthTokenResponse> ExchangeCodeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
+        OAuthCodeExchangeContext exchange, CancellationToken ct) => provider.ExchangeAsync(ownerId, client, options, exchange, ct);
+
+    public Task<ProviderAccount?> GetUserInfoAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
+        provider.GetAccountAsync(ownerId, client, endpoint, accessToken, ct);
+
+    public void BindFeatures(AccountBinding binding, Microsoft.AspNetCore.Http.Features.IFeatureCollection features)
+    {
+    }
+}

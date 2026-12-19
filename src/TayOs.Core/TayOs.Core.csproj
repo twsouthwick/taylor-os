@@ -15,12 +15,18 @@
     <InternalsVisibleTo Include="os-web.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Connected-account feature collections. The package has no dependencies and isn't the ASP.NET Core framework. -->
+    <PackageReference Include="Microsoft.Extensions.Features" Version="11.0.1" />
+  </ItemGroup>
+
   <Target Name="CheckCoreReferences" BeforeTargets="PrepareForBuild">
     <ItemGroup>
       <_DisallowedCoreFramework Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />
+      <_DisallowedCorePackage Include="@(PackageReference)" Exclude="Microsoft.Extensions.Features" />
     </ItemGroup>
-    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != '' Or '@(Reference)' != '' Or '@(_DisallowedCoreFramework)' != ''"
-           Text="TayOs.Core may reference only the .NET base framework, not other projects, packages or assemblies." />
+    <Error Condition="'@(ProjectReference)' != '' Or '@(_DisallowedCorePackage)' != '' Or '@(Reference)' != '' Or '@(_DisallowedCoreFramework)' != ''"
+           Text="TayOs.Core may reference only the .NET base framework and Microsoft.Extensions.Features, not other projects, packages or assemblies." />
   </Target>
 
 </Project>

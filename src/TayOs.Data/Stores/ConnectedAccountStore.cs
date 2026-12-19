@@ -213,7 +213,8 @@ internal sealed class ConnectedAccountStore(
     public async Task<MailboxGrant?> GetGrantAsync(Guid ownerId, string connectionId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var account = await db.ConnectedAccounts.AsNoTracking().SingleOrDefaultAsync(a => a.ConnectionId == connectionId, ct);
+        var account = await db.ConnectedAccounts.AsNoTracking().Include(a => a.Mailbox)
+            .SingleOrDefaultAsync(a => a.ConnectionId == connectionId, ct);
         if (account is null)
         {
             return null;
@@ -225,7 +226,7 @@ internal sealed class ConnectedAccountStore(
                 TokenProtector(ownerId, account.Provider, account.ProviderAccountId).Unprotect(account.ProtectedTokens));
             return tokens is null ? null
                 : new MailboxGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens,
-                    account.ProtectedTokens, account.CleanupEnabled, account.Capabilities);
+                    account.ProtectedTokens, account.CleanupEnabled, account.Capabilities, account.Mailbox.DisplayName);
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {
@@ -255,7 +256,8 @@ internal sealed class ConnectedAccountStore(
 
 internal sealed record MailboxGrant(
     string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens,
-    bool CleanupEnabled = false, ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail)
+    bool CleanupEnabled = false, ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail,
+    string? DisplayName = null)
 {
     public override string ToString() => $"{nameof(MailboxGrant)} {{ {Provider} }}";
 }

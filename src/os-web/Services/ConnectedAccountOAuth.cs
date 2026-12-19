@@ -33,6 +33,8 @@ internal static class ConnectedAccountOAuth
         services.TryAddSingleton<ConnectedAccountScopes>();
         services.TryAddSingleton<ConnectedAccountStore>();
         services.TryAddSingleton<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
+        services.TryAddKeyedSingleton<IAccountProvider, GraphAccountProvider>(ConnectedAccountProviders.Graph);
+        services.TryAddKeyedSingleton<IAccountProvider, GoogleAccountProvider>(ConnectedAccountProviders.Google);
         var auth = services.AddAuthentication();
         foreach (var registration in settings.Enabled)
         {
@@ -187,7 +189,7 @@ internal sealed class ConnectedAccountOAuthHandler(
     : OAuthHandler<OAuthOptions>(options, logger, encoder)
 {
     private ConnectedAccountRegistration Registration => settings.Enabled.Single(p => p.Scheme == Scheme.Name);
-    private IEmailProvider Provider => Context.RequestServices.GetRequiredKeyedService<IEmailProvider>(Registration.Provider);
+    private IAccountProvider Provider => Context.RequestServices.GetRequiredKeyedService<IAccountProvider>(Registration.Provider);
 
     protected override async Task<HandleRequestResult> HandleRemoteAuthenticateAsync()
     {
@@ -238,7 +240,7 @@ internal sealed class ConnectedAccountOAuthHandler(
 
     protected override Task<OAuthTokenResponse> ExchangeCodeAsync(OAuthCodeExchangeContext context) =>
         context.RedirectUri == Registration.CallbackUrl
-            ? Provider.ExchangeAsync(GetOwnerId(context.Properties), Backchannel, Options, context, Context.RequestAborted)
+            ? Provider.ExchangeCodeAsync(GetOwnerId(context.Properties), Backchannel, Options, context, Context.RequestAborted)
             : Task.FromResult(OAuthTokenResponse.Failed(new InvalidOperationException("Incorrect callback URL.")));
 
     protected override async Task<AuthenticationTicket> CreateTicketAsync(
@@ -258,7 +260,7 @@ internal sealed class ConnectedAccountOAuthHandler(
 
         var ct = Context.RequestAborted;
         var ownerId = GetOwnerId(properties);
-        var profile = await Provider.GetAccountAsync(ownerId, Backchannel, Options.UserInformationEndpoint, access, ct);
+        var profile = await Provider.GetUserInfoAsync(ownerId, Backchannel, Options.UserInformationEndpoint, access, ct);
         if (profile is null || !sessions.IsActive(properties.GetString(ConnectedAccountOAuth.SessionKey)!))
         {
             throw new AuthenticationFailureException("The delegated account or owner session is no longer valid.");
