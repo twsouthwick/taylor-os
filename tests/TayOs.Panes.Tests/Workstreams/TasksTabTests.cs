@@ -128,6 +128,26 @@ public sealed class TasksTabTests
     }
 
     [Fact]
+    public async Task JobLogAnnouncesLoadingFailureAndRecovery()
+    {
+        await using var ui = new BunitContext();
+        var item = Job("running", WorkItemStatus.Running);
+        var pending = new TaskCompletionSource<IReadOnlyList<JobLogEntry>?>();
+        var reads = 0;
+        Task<IReadOnlyList<JobLogEntry>?> Read(string id, CancellationToken ct) => ++reads == 1
+            ? pending.Task
+            : Task.FromResult<IReadOnlyList<JobLogEntry>?>([]);
+        var rendered = ui.Render<JobLog>(parameters => parameters.Add(log => log.Item, item).Add(log => log.Read, Read));
+
+        Assert.Equal("Loading job log…", rendered.Find("[role=status]").TextContent);
+        pending.SetResult(null);
+        rendered.WaitForAssertion(() => Assert.Equal("The job log is temporarily unavailable.", rendered.Find("[role=status]").TextContent));
+
+        rendered.Render(parameters => parameters.Add(log => log.Item, item));
+        Assert.Equal("Waiting for log entries…", rendered.Find("[role=status]").TextContent);
+    }
+
+    [Fact]
     public async Task CancelAndRetryInvokeTheSuppliedCallbacksWithTheirJob()
     {
         await using var ui = new BunitContext();

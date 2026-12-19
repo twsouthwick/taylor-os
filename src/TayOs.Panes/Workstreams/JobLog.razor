@@ -1,23 +1,24 @@
 @implements IDisposable
+@inject Microsoft.Extensions.Logging.ILogger<JobLog> Logger
 
 <section aria-label="Job log" class="job-log">
     <h4>Job log</h4>
-    @if (_loading)
+    @if (_state.Loading)
     {
         <p role="status">Loading job log…</p>
     }
-    else if (_entries is null)
+    else if (_state.Entries is not { } entries)
     {
         <p role="status">The job log is temporarily unavailable.</p>
     }
-    else if (_entries.Count == 0)
+    else if (entries.Count == 0)
     {
         <p role="status">@(Item.IsTerminal ? "No recent log entries. Job logs expire after an hour." : "Waiting for log entries…")</p>
     }
     else
     {
         <ol role="log" aria-label="Log entries" tabindex="0">
-            @foreach (var line in _entries)
+            @foreach (var line in entries)
             {
                 <li><time datetime="@line.Timestamp.ToString("O")">@line.Timestamp.ToString("HH:mm:ss") UTC</time> · Attempt @line.Attempt · @line.Level · @line.Message</li>
             }
@@ -29,40 +30,11 @@
     [Parameter, EditorRequired] public WorkItemProgress Item { get; set; } = default!;
     [Parameter, EditorRequired] public Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>> Read { get; set; } = default!;
 
-    private readonly CancellationTokenSource _lifetime = new();
-    private IReadOnlyList<JobLogEntry>? _entries;
-    private DateTimeOffset? _loadedTerminalAt;
-    private bool _loading = true;
-    private int _readVersion;
+    private JobLogState _state = default!;
 
-    protected override async Task OnParametersSetAsync()
-    {
-        var terminalAt = Item.IsTerminal ? Item.UpdatedAt : (DateTimeOffset?)null;
-        if (terminalAt.HasValue && terminalAt == _loadedTerminalAt)
-        {
-            return;
-        }
+    protected override void OnInitialized() => _state = new(Logger);
 
-        var version = ++_readVersion;
-        var ct = _lifetime.Token;
-        try
-        {
-            var entries = await Read(Item.Id, ct);
-            if (!ct.IsCancellationRequested && version == _readVersion)
-            {
-                _entries = entries;
-                _loading = false;
-                _loadedTerminalAt = entries is not null ? terminalAt : null;
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-    }
+    protected override Task OnParametersSetAsync() => _state.LoadAsync(Item, Read);
 
-    public void Dispose()
-    {
-        _lifetime.Cancel();
-        _lifetime.Dispose();
-    }
+    public void Dispose() => _state?.Dispose();
 }
