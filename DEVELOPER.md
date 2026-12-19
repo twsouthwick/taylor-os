@@ -171,6 +171,18 @@ metadata only.
 Outside Development, the app also requires `DataProtection__CertificatePath` (and usually
 `DataProtection__CertificatePassword`) to encrypt the Data Protection key ring stored in PostgreSQL.
 
+## Outlook requests
+
+Outlook mail and calendar requests use the official Microsoft Graph .NET SDK through
+`GraphSdkSession` (`src/os-web/Services/GraphSdkSession.cs`). It wraps the caller's typed
+`HttpClient` with one connected-account grant, sends the grant only to `https://graph.microsoft.com`,
+adds no SDK retry or redirect middleware, and fails a claims challenge instead of re-sending the
+request. Build requests with the SDK's v1.0 request builders. Send a provider continuation link
+with `GraphSdkSession.Get` only after checking it with `IsGraphEndpoint`. `SendAsync` returns typed
+results with the raw JSON root. `SendRawAsync` returns the response so an adapter can keep its own
+status mapping and JSON validation. SDK types stay in these adapters, out of Core, Data and Panes.
+Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
+
 ## Container image
 
 Build and run the image locally:

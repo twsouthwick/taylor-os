@@ -20,8 +20,10 @@ public sealed class InboxReaderTests
         const string delta = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=done";
         var transport = new Transport(request => request.RequestUri!.AbsoluteUri switch
         {
-            var url when url.StartsWith(new Uri(GraphInboxReader.DeltaUrl).AbsoluteUri, StringComparison.Ordinal)
-                && url.EndsWith("$filter=receivedDateTime+ge+2026-11-15T08:30:00Z", StringComparison.Ordinal) => Json(new Dictionary<string, object>
+            // The SDK addresses the delta function as delta(), which Graph accepts.
+            var url when Uri.UnescapeDataString(url) == "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta()"
+                + "?$filter=receivedDateTime ge 2026-11-15T08:30:00Z&$select=subject,from,receivedDateTime,isRead,bodyPreview,conversationId"
+                => Json(new Dictionary<string, object>
             {
                 ["value"] = new object[]
                 {
@@ -56,6 +58,34 @@ public sealed class InboxReaderTests
         Assert.Equal("delta:" + delta, second.NextCursor);
 
         Assert.All(transport.Requests, r => Assert.Equal((HttpMethod.Get, "token"), (r.Method, r.Headers.Authorization?.Parameter)));
+        Assert.All(transport.Requests, r => Assert.Equal(["odata.maxpagesize=50", "IdType=\"ImmutableId\""], r.Headers.GetValues("Prefer")));
+        Assert.Equal(2, transport.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "ReconnectRequired")]
+    [InlineData(HttpStatusCode.TooManyRequests, "Throttled")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "Transient")]
+    public async Task GraphReaderMapsFailuresWithoutRetrying(HttpStatusCode status, string failure)
+    {
+        var transport = new Transport(_ =>
+        {
+            var response = new HttpResponseMessage(status) { Content = new StringContent("{}") };
+            if (status == HttpStatusCode.Unauthorized)
+            {
+                response.Headers.WwwAuthenticate.ParseAdd(
+                    "Bearer realm=\"\", error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
+            }
+            return response;
+        });
+        using var client = new HttpClient(transport);
+
+        var ex = await Assert.ThrowsAsync<EmailProviderException>(() => GraphInboxReader.ReadAsync(client,
+            new InboxReadRequest(Mailbox, "graph", "token", "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=d"),
+            TimeProvider.System, default));
+
+        Assert.Equal(failure, ex.Failure.ToString());
+        Assert.Single(transport.Requests);
     }
 
     [Fact]
@@ -109,7 +139,8 @@ public sealed class InboxReaderTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.Gone) { Content = new StringContent("{}") });
         using var client = new HttpClient(transport);
-        foreach (var cursor in new[] { "delta:https://attacker.example.test/collect", "unknown", "delta:http://graph.microsoft.com/v1.0/x" })
+        foreach (var cursor in new[] { "delta:https://attacker.example.test/collect", "unknown", "delta:http://graph.microsoft.com/v1.0/x",
+            "full:https://graph.microsoft.com:8443/v1.0/x", "delta:https://user@graph.microsoft.com/v1.0/x" })
         {
             var ex = await Assert.ThrowsAsync<EmailProviderException>(() =>
                 GraphInboxReader.ReadAsync(client, new InboxReadRequest(Mailbox, "graph", "token", cursor), TimeProvider.System, default));
