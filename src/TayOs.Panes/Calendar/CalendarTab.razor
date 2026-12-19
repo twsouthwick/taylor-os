@@ -175,7 +175,7 @@
         }
     }
 
-    private Task PreviewAsync() => QueueAsync(owner =>
+    private Task PreviewAsync() => QueueAsync(() =>
     {
         var destination = _choices?.FirstOrDefault(choice => choice.Value == _destination)?.Selection;
         var source = _operation == "import" ? _choices?.FirstOrDefault(choice => choice.Value == _source)?.Selection : null;
@@ -183,7 +183,7 @@
         {
             throw new CalendarChangeRejectedException("Select the calendars and enter a From date.");
         }
-        return Orchestrator.QueueAsync(owner, new(Guid.NewGuid().ToString("N"), "Calendar",
+        return Orchestrator.QueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar",
             source is null ? "Review Outlook calendar clear" : "Review Outlook calendar import",
             Kind: JobKind.PreviewCalendarChanges, ConnectionAlias: destination.Connection)
         {
@@ -191,8 +191,7 @@
         });
     });
 
-    private Task ApplyAsync(Guid id) => QueueAsync(owner => Orchestrator.QueueAsync(owner,
-        new(Guid.NewGuid().ToString("N"), "Calendar", "Apply reviewed Outlook calendar changes",
+    private Task ApplyAsync(Guid id) => QueueAsync(() => Orchestrator.QueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar", "Apply reviewed Outlook calendar changes",
             Kind: JobKind.ApplyCalendarChanges, PreviewJobId: id)));
 
     private IReadOnlyList<RefreshSource> RefreshSources => [.. (_accounts ?? []).Select(RefreshSource.Calendar)];
@@ -207,9 +206,9 @@
     };
 
     // Refreshes every connected calendar, including read-only ones shown in Today, with the same jobs Today queues.
-    private Task RefreshAsync() => QueueAsync(async owner =>
+    private Task RefreshAsync() => QueueAsync(async () =>
     {
-        var result = await SourceRefresh.QueueAsync(Orchestrator, Failures, owner, "Calendar", RefreshSources, Context.WorkItems, CancellationToken.None);
+        var result = await SourceRefresh.QueueAsync(Orchestrator, Failures, "Calendar", RefreshSources, Context.WorkItems, CancellationToken.None);
         foreach (var (_, error) in result.Failed)
         {
             Logger.LogWarning("Cannot queue a calendar refresh ({FailureType}).", error.GetType().Name);
@@ -220,13 +219,13 @@
         }
     });
 
-    private async Task QueueAsync(Func<Guid, Task> queue)
+    private async Task QueueAsync(Func<Task> queue)
     {
         _busy = true;
         _error = null;
         try
         {
-            await queue(await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask));
+            await queue();
             await Context.JobsChanged.InvokeAsync();
         }
         catch (CalendarChangeRejectedException ex)

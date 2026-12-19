@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Data;
@@ -14,6 +15,21 @@ public sealed class CopilotSessionsPaneSourceTests
     private static readonly Guid Alice = Guid.NewGuid();
     private static readonly Guid Bob = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void SourceResolvesWithTheScopedOrchestrator()
+    {
+        using var provider = new ServiceCollection()
+            .AddSingleton(Substitute.For<ICopilotSessionStore>())
+            .AddScoped(_ => Substitute.For<IAgentOrchestratorService>())
+            .AddCopilotSessionsPaneInputs()
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        using var alice = provider.CreateScope();
+        using var bob = provider.CreateScope();
+
+        Assert.NotSame(alice.ServiceProvider.GetRequiredService<ICopilotSessionsPaneSource>(),
+            bob.ServiceProvider.GetRequiredService<ICopilotSessionsPaneSource>());
+    }
 
     [Fact]
     public async Task AnotherOwnersSessionIsNotFoundAndItsEventsAreNotRead()
@@ -43,7 +59,7 @@ public sealed class CopilotSessionsPaneSourceTests
             new CopilotSessionEventView(7, CopilotSessionEventType.ToolFailed, Now, new JsonObject { ["tool"] = "search", ["error"] = "timeout" }),
             new CopilotSessionEventView(8, CopilotSessionEventType.AssistantMessage, Now, null),
         ]);
-        jobs.GetByIdAsync(Alice, jobId.ToString(), Arg.Any<CancellationToken>()).Returns(
+        jobs.GetByIdAsync(jobId.ToString(), Arg.Any<CancellationToken>()).Returns(
             new WorkItemProgress(jobId.ToString(), "mail", "Summarize Inbox", WorkItemStatus.Running, 0, "", Now, [], [], JobKind.SummarizeMessages));
         var source = new CopilotSessionsPaneSource(store, jobs);
 
@@ -73,15 +89,15 @@ public sealed class CopilotSessionsPaneSourceTests
         var older = Guid.NewGuid();
         store.ListAsync(Alice, CopilotSessionsPaneSource.ListLimit, Arg.Any<CancellationToken>()).Returns(
             [View(Guid.NewGuid(), recent, CopilotSessionStatus.Completed), View(Guid.NewGuid(), older, CopilotSessionStatus.Cancelled)]);
-        jobs.GetAllAsync(Alice, Arg.Any<CancellationToken>()).Returns([Job(recent, "Recent")]);
-        jobs.GetByIdAsync(Alice, older.ToString(), Arg.Any<CancellationToken>()).Returns(Job(older, "Older"));
+        jobs.GetAllAsync(Arg.Any<CancellationToken>()).Returns([Job(recent, "Recent")]);
+        jobs.GetByIdAsync(older.ToString(), Arg.Any<CancellationToken>()).Returns(Job(older, "Older"));
         var source = new CopilotSessionsPaneSource(store, jobs);
 
         var sessions = await source.ListAsync(Alice, CancellationToken.None);
 
         Assert.Equal([("Recent", CopilotSessionState.Completed), ("Older", CopilotSessionState.Cancelled)],
             sessions.Select(s => (s.JobTitle, s.Status)));
-        await jobs.DidNotReceive().GetByIdAsync(Alice, recent.ToString(), Arg.Any<CancellationToken>());
+        await jobs.DidNotReceive().GetByIdAsync(recent.ToString(), Arg.Any<CancellationToken>());
     }
 
     private static CopilotSessionView View(Guid id, Guid jobId, CopilotSessionStatus status) =>

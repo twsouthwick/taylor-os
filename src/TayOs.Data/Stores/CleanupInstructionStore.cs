@@ -12,12 +12,12 @@ internal enum CleanupInstructionSaveResult { Saved, Invalid, MailboxNotFound, Li
 /// The owner's saved plain-language cleanup instructions, per user or per mailbox. Agentic cleanup turns read the ones that
 /// apply to their mailbox. Every read and write is scoped to the owner.
 /// </summary>
-internal sealed class CleanupInstructionStore(OwnerDatabase contexts, TimeProvider time)
+internal sealed class CleanupInstructionStore(IUserDbContextFactory contexts, TimeProvider time)
 {
     /// <summary>The owner's instructions for every mailbox, then those for <paramref name="alias"/>, oldest first.</summary>
-    public async Task<IReadOnlyList<CleanupInstructionView>> ListAsync(Guid ownerId, string alias, CancellationToken ct)
+    public async Task<IReadOnlyList<CleanupInstructionView>> ListAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var instructions = await db.CleanupInstructions.AsNoTracking()
             .Where(i => i.MailboxAlias == null || i.MailboxAlias == alias)
             .OrderBy(i => i.MailboxAlias != null).ThenBy(i => i.CreatedAtUtc).ThenBy(i => i.Id).ToListAsync(ct);
@@ -29,7 +29,7 @@ internal sealed class CleanupInstructionStore(OwnerDatabase contexts, TimeProvid
     /// control characters; empty or over-long text, or more than <see cref="CleanupInstruction.MaxPerScope"/> in a scope,
     /// is rejected.
     /// </summary>
-    public async Task<(CleanupInstructionSaveResult Result, CleanupInstructionView? Instruction)> SaveAsync(Guid ownerId, string? alias,
+    public async Task<(CleanupInstructionSaveResult Result, CleanupInstructionView? Instruction)> SaveAsync(string? alias,
         string name, string text, CancellationToken ct)
     {
         var cleanName = InboxText.Clean(name, CleanupInstruction.MaxNameLength + 1);
@@ -40,7 +40,8 @@ internal sealed class CleanupInstructionStore(OwnerDatabase contexts, TimeProvid
         }
 
         // The owner lock makes the mailbox check and the per-scope limit hold until the insert commits.
-        await using var locked = await contexts.CreateOwnerLockedAsync(ownerId, ct);
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        var ownerId = locked.Db.RequiredOwnerId;
         var db = locked.Db;
         if (alias is not null && !await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct))
         {
@@ -62,9 +63,9 @@ internal sealed class CleanupInstructionStore(OwnerDatabase contexts, TimeProvid
             new CleanupInstructionView(instruction.Id, alias, instruction.Name, instruction.Text, instruction.CreatedAtUtc));
     }
 
-    public async Task<bool> DeleteAsync(Guid ownerId, Guid id, CancellationToken ct)
+    public async Task<bool> DeleteAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await db.CleanupInstructions.Where(i => i.Id == id).ExecuteDeleteAsync(ct) == 1;
     }
 }

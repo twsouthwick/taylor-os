@@ -4,9 +4,9 @@ using TayOs.Services;
 
 namespace TayOs.Components.Panes.Mail;
 
-/// <summary>The services, owner and live job list that the Mail pane's state classes share for one rendered pane.</summary>
+/// <summary>The scoped services and live job list that the Mail pane's state classes share.</summary>
 public sealed class MailPaneSession(IAgentOrchestratorService orchestrator, IMailPaneInbox inbox, IMailPaneCleanup cleanup,
-    IPaneFailures failures, TimeProvider time, ILogger logger, Guid? ownerId, Func<Task<Guid>> requireOwner)
+    IPaneFailures failures, TimeProvider time, ILogger logger, bool signedIn)
 {
     public IAgentOrchestratorService Orchestrator { get; } = orchestrator;
     public IMailPaneInbox Inbox { get; } = inbox;
@@ -14,7 +14,7 @@ public sealed class MailPaneSession(IAgentOrchestratorService orchestrator, IMai
     public IPaneFailures Failures { get; } = failures;
     public TimeProvider Time { get; } = time;
     public ILogger Logger { get; } = logger;
-    public Guid? OwnerId { get; } = ownerId;
+    public bool SignedIn { get; } = signedIn;
 
     public IReadOnlyList<WorkItemProgress> WorkItems { get; set; } = [];
 
@@ -29,13 +29,6 @@ public sealed class MailPaneSession(IAgentOrchestratorService orchestrator, IMai
     /// pane. Saved data the pane shows reloads through the pane's owner change watches instead.
     /// </summary>
     public Func<Task> RenderAsync { get; set; } = () => Task.CompletedTask;
-
-    /// <summary>The signed-in owner, rejecting a circuit whose owner changed since the pane loaded.</summary>
-    public async Task<Guid> RequireOwnerAsync()
-    {
-        var current = await requireOwner();
-        return current == OwnerId ? current : throw new UnauthorizedAccessException("The circuit owner changed.");
-    }
 
     public bool IsActive(string alias, JobKind kind) =>
         WorkItems.Any(item => item.Kind == kind && item.ConnectionAlias == alias && !item.IsTerminal);

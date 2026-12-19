@@ -25,8 +25,8 @@ public sealed class TayOsUser
             : null;
     }
 
-    // Used by the durable job adapter, never to turn an application-supplied owner ID into a user.
-    internal static TayOsUser FromClaimedJob(Guid ownerId) => new(RequireOwnerId(ownerId));
+    // Used by the system store for claimed jobs and scheduling candidates read from the database.
+    internal static TayOsUser FromDatabaseOwner(Guid ownerId) => new(RequireOwnerId(ownerId));
 
     internal static TayOsUser ForTest(Guid ownerId) => new(RequireOwnerId(ownerId));
 

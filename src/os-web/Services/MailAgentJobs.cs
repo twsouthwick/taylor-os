@@ -11,20 +11,20 @@ namespace TayOs.Services;
 /// <summary>Mail text read for one owner. Every field is untrusted provider data.</summary>
 internal sealed class DiscardingMailClassificationStore : IMailClassificationStore
 {
-    public Task SaveAsync(Guid ownerId, string? connectionAlias, IReadOnlyList<MailClassification> classifications,
+    public Task SaveAsync(string? connectionAlias, IReadOnlyList<MailClassification> classifications,
         CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>Production default until a delegated mailbox reader is wired to Copilot jobs (#63, #56).</summary>
 internal sealed class UnconnectedMailContentSource : IMailContentSource
 {
-    public Task<IReadOnlyList<MailContent>> ReadMessagesAsync(Guid ownerId, string? connectionAlias, int maxMessages,
+    public Task<IReadOnlyList<MailContent>> ReadMessagesAsync(string? connectionAlias, int maxMessages,
         CancellationToken cancellationToken) => throw NotConnected();
 
-    public Task<MailContent?> ReadMessageAsync(Guid ownerId, string connectionAlias, string messageId,
+    public Task<MailContent?> ReadMessageAsync(string connectionAlias, string messageId,
         CancellationToken cancellationToken) => throw NotConnected();
 
-    public Task<IReadOnlyList<MailContent>?> ReadThreadAsync(Guid ownerId, string connectionAlias, string messageId,
+    public Task<IReadOnlyList<MailContent>?> ReadThreadAsync(string connectionAlias, string messageId,
         int maxMessages, CancellationToken cancellationToken) => throw NotConnected();
 
     private static JobReconnectException NotConnected() =>
@@ -41,7 +41,7 @@ public sealed record MailSummary(string Summary, IReadOnlyList<MailRecommendatio
 /// Runs Copilot mail work through <see cref="AIAgent"/> only: one short-lived session per job, minimized
 /// untrusted input, and strict validation of the structured reply. Any deviation fails closed.
 /// </summary>
-internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource mail, IOptions<CopilotOptions> options,
+internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource mail, ICurrentUser currentUser, IOptions<CopilotOptions> options,
     TimeProvider timeProvider)
 {
     internal const int MaxMessages = MessageThreadLimits.MaxMessages;
@@ -107,11 +107,11 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
         ["delete"] = MailSuggestion.Delete
     };
 
-    public async Task<IReadOnlyList<MailClassification>> ClassifyAsync(Guid ownerId, string? connectionAlias,
+    public async Task<IReadOnlyList<MailClassification>> ClassifyAsync(string? connectionAlias,
         CancellationToken cancellationToken)
     {
-        var (input, reply) = await RunAsync(ownerId, ClassifyRequest,
-            ct => ReadMailAsync(ownerId, connectionAlias, ct), cancellationToken);
+        var (input, reply) = await RunAsync(ClassifyRequest,
+            ct => ReadMailAsync(connectionAlias, ct), cancellationToken);
         if (input.Count == 0)
         {
             return [];
@@ -153,12 +153,12 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
     /// one, or that message's synced thread when <paramref name="thread"/> is set. A selected message must be the owner's
     /// own synced message on that connection.
     /// </summary>
-    public async Task<MailSummary> SummarizeAsync(Guid ownerId, string? connectionAlias, string? messageId, bool thread,
+    public async Task<MailSummary> SummarizeAsync(string? connectionAlias, string? messageId, bool thread,
         CancellationToken cancellationToken)
     {
-        var (input, reply) = await RunAsync(ownerId, SummarizeRequest, messageId is null
-            ? ct => ReadMailAsync(ownerId, connectionAlias, ct)
-            : ct => ReadSelectedAsync(ownerId, connectionAlias, messageId, thread, ct), cancellationToken,
+        var (input, reply) = await RunAsync(SummarizeRequest, messageId is null
+            ? ct => ReadMailAsync(connectionAlias, ct)
+            : ct => ReadSelectedAsync(connectionAlias, messageId, thread, ct), cancellationToken,
             messageId is not null && thread ? ThreadHeader : DataHeader);
         if (input.Count == 0)
         {
@@ -192,10 +192,10 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
     private const string DataHeader = "Untrusted mail data (JSON):";
     private const string ThreadHeader = "Untrusted mail data, one email thread, oldest first (JSON):";
 
-    private async Task<(IReadOnlyDictionary<string, MailContent> Input, AgentResponse? Reply)> RunAsync(Guid ownerId,
+    private async Task<(IReadOnlyDictionary<string, MailContent> Input, AgentResponse? Reply)> RunAsync(
         AgentRequest request, Func<CancellationToken, Task<IReadOnlyList<MailContent>>> readMail,
         CancellationToken cancellationToken, string header = DataHeader) =>
-        await CopilotRuns.RunAsync(agents, options.Value, timeProvider, ownerId, request, async ct =>
+        await CopilotRuns.RunAsync(agents, options.Value, timeProvider, currentUser.User.Id, request, async ct =>
             {
                 var messages = await readMail(ct);
                 return (IReadOnlyDictionary<string, MailContent>)messages.Take(MaxMessages)
@@ -204,17 +204,17 @@ internal sealed class MailAgentRunner(IAgentFactory agents, IMailContentSource m
             },
             input => input.Count == 0 ? null : BuildPrompt(header, input), cancellationToken);
 
-    private Task<IReadOnlyList<MailContent>> ReadMailAsync(Guid ownerId, string? connectionAlias,
+    private Task<IReadOnlyList<MailContent>> ReadMailAsync(string? connectionAlias,
         CancellationToken cancellationToken) =>
-        ReadAsync(ct => mail.ReadMessagesAsync(ownerId, connectionAlias, MaxMessages, ct), cancellationToken);
+        ReadAsync(ct => mail.ReadMessagesAsync(connectionAlias, MaxMessages, ct), cancellationToken);
 
-    private async Task<IReadOnlyList<MailContent>> ReadSelectedAsync(Guid ownerId, string? connectionAlias, string messageId,
+    private async Task<IReadOnlyList<MailContent>> ReadSelectedAsync(string? connectionAlias, string messageId,
         bool thread, CancellationToken cancellationToken)
     {
         // The read is scoped to the job's owner, so another owner's message (or a guessed ID) is never found or sent.
         IReadOnlyList<MailContent>? messages = connectionAlias is null ? null : thread
-            ? await ReadAsync(ct => mail.ReadThreadAsync(ownerId, connectionAlias, messageId, MaxMessages, ct), cancellationToken)
-            : await ReadAsync(async ct => await mail.ReadMessageAsync(ownerId, connectionAlias, messageId, ct) is { } message
+            ? await ReadAsync(ct => mail.ReadThreadAsync(connectionAlias, messageId, MaxMessages, ct), cancellationToken)
+            : await ReadAsync(async ct => await mail.ReadMessageAsync(connectionAlias, messageId, ct) is { } message
                 ? (IReadOnlyList<MailContent>)[message] : null, cancellationToken);
         return messages is null or { Count: 0 }
             ? throw new JobFailedException("message_not_found",
@@ -334,8 +334,8 @@ internal sealed class ClassifyMessagesJobHandler(MailAgentRunner runner, IMailCl
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken)
     {
         var classifications = await CopilotJobFailures.RunAsync(
-            () => runner.ClassifyAsync(execution.OwnerId, execution.ConnectionAlias, cancellationToken), cancellationToken);
-        await store.SaveAsync(execution.OwnerId, execution.ConnectionAlias, classifications, cancellationToken);
+            () => runner.ClassifyAsync(execution.ConnectionAlias, cancellationToken), cancellationToken);
+        await store.SaveAsync(execution.ConnectionAlias, classifications, cancellationToken);
         var counts = string.Join(", ", classifications.GroupBy(item => item.Category).OrderBy(group => group.Key)
             .Select(group => $"{group.Count()} {Label(group.Key).ToLowerInvariant()}"));
         var summary = new TabSummary($"{execution.Id}-classified", payload.Title,
@@ -372,7 +372,7 @@ internal sealed class SummarizeMessagesJobHandler(MailAgentRunner runner) : IJob
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken)
     {
         var summary = await CopilotJobFailures.RunAsync(
-            () => runner.SummarizeAsync(execution.OwnerId, execution.ConnectionAlias, payload.MessageId, payload.Thread,
+            () => runner.SummarizeAsync(execution.ConnectionAlias, payload.MessageId, payload.Thread,
                 cancellationToken),
             cancellationToken);
         var item = new TabSummary($"{execution.Id}-summary", payload.Title, summary.Summary, Source: payload.Source);
@@ -397,8 +397,8 @@ public static class CopilotJobServiceCollectionExtensions
     public static IServiceCollection AddTayOsCopilotJobs(this IServiceCollection services)
     {
         services.AddTayOsCopilot();
-        services.TryAddSingleton<IMailContentSource, UnconnectedMailContentSource>();
-        services.TryAddSingleton<IMailClassificationStore, DiscardingMailClassificationStore>();
+        services.TryAddScoped<IMailContentSource, UnconnectedMailContentSource>();
+        services.TryAddScoped<IMailClassificationStore, DiscardingMailClassificationStore>();
         services.AddScoped<MailAgentRunner>();
         services.AddScoped<ClassifyMessagesJobHandler>();
         services.AddScoped<SummarizeMessagesJobHandler>();

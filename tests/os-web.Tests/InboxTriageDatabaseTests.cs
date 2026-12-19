@@ -34,7 +34,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, "google", "mail");
         var run = new Harness(test, alias);
         await Assert.ThrowsAsync<InboxTriageNotDueException>(() => run.QueueAsync());
-        Assert.False(await run.Store.SetConsentAsync(test.OwnerId, otherAlias, Guid.NewGuid(), true, default));
+        Assert.False(await run.Store.SetConsentAsync(otherAlias, Guid.NewGuid(), true, default));
         Assert.True(await run.EnableAsync());
         Assert.True((await run.StatusAsync()).WaitingForSync);
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"),
@@ -57,17 +57,17 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         });
         var agent = new FakeAIAgent(NeedsReply, ThreadReply, ThreadReply);
         await Assert.ThrowsAsync<TransientJobException>(() => run.RunAsync(first, reader, agent));
-        var prior = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
+        var prior = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
         Assert.Equal("a", Assert.Single(prior.Messages).Id);
-        Assert.Empty((await run.Briefs.ReadAsync(test.OtherOwnerId, alias, default))?.Messages ?? []);
-        var today = await test.Inbox.GetTodayAsync(test.OwnerId, default);
+        Assert.Empty((await test.Bob.GetRequiredService<InboxBriefingStore>().ReadAsync( alias, default))?.Messages ?? []);
+        var today = await test.Inbox.GetTodayAsync(default);
         var attention = Assert.Single(today.NeedsYou.Messages);
         Assert.Equal("a", attention.MessageId);
-        var undo = Assert.IsType<InboxAttentionUndo>(await test.Inbox.DismissAsync(test.OwnerId, alias, "a", attention.ContentVersion,
+        var undo = Assert.IsType<InboxAttentionUndo>(await test.Inbox.DismissAsync(alias, "a", attention.ContentVersion,
             InboxDisposition.NotForMe, default));
-        Assert.Empty((await test.Inbox.GetTodayAsync(test.OwnerId, default)).NeedsYou.Messages);
-        Assert.True(await test.Inbox.UndoDismissalAsync(test.OwnerId, undo, default));
-        Assert.True(await run.Briefs.UpdateAsync(test.OwnerId, alias, prior.Revision, b => b with
+        Assert.Empty((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages);
+        Assert.True(await test.Inbox.UndoDismissalAsync(undo, default));
+        Assert.True(await run.Briefs.UpdateAsync(alias, prior.Revision, b => b with
         {
             Messages = [b.Messages[0] with { Actions = [new("Review report", true)] }]
         }, default));
@@ -82,23 +82,23 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.NotEqual(first.LeaseToken, resumed.LeaseToken);
         incomplete = false;
         await test.ClassifyAsync(test.OwnerId, alias, ("b", MailCategory.Reply, MailSuggestion.Archive));
-        Assert.Contains((await test.Inbox.GetTodayAsync(test.OwnerId, default)).NeedsYou.Messages, m => m.MessageId == "b");
+        Assert.Contains((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages, m => m.MessageId == "b");
         await run.CompleteAsync(resumed, reader, agent);
         Assert.Equal(["m:a", "t:t", "t:t"], reads);
         Assert.Equal(2, agent.Runs.Count);
         Assert.NotNull((await run.StatusAsync()).LastCompleteAtUtc);
         Assert.Empty(await run.ListPendingTriageAsync());
-        var saved = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
+        var saved = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
         Assert.True(saved.Messages.Single(m => m.Id == "a").Actions[0].Done);
         Assert.Equal(BriefingSection.Fyi, saved.Messages.Single(m => m.Id == "b").Section);
         Assert.Equal(BriefingSection.Junk, saved.Messages.Single(m => m.Id == "c").Section);
-        Assert.DoesNotContain((await test.Inbox.GetTodayAsync(test.OwnerId, default)).NeedsYou.Messages, m => m.MessageId == "b");
-        Assert.Null(await test.Inbox.DismissAsync(test.OwnerId, alias, "b", saved.Messages.Single(m => m.Id == "b").ContentVersion,
+        Assert.DoesNotContain((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages, m => m.MessageId == "b");
+        Assert.Null(await test.Inbox.DismissAsync(alias, "b", saved.Messages.Single(m => m.Id == "b").ContentVersion,
             InboxDisposition.NotForMe, default));
-        Assert.Equal(BriefingSection.Fyi, (await run.Briefs.ReadInputsAsync(test.OwnerId, alias, 10, default))!.Messages.Single(m => m.Id == "b").Section);
-        var digest = Assert.IsType<InboxDigestSummary>(await run.Briefs.ReadDigestAsync(test.OwnerId, alias, default));
+        Assert.Equal(BriefingSection.Fyi, (await run.Briefs.ReadInputsAsync(alias, 10, default))!.Messages.Single(m => m.Id == "b").Section);
+        var digest = Assert.IsType<InboxDigestSummary>(await run.Briefs.ReadDigestAsync(alias, default));
         Assert.Equal((true, 3), (digest.Automatic, digest.Total));
-        var page = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAutomaticPageAsync(test.OwnerId, alias, 1, 1, default));
+        var page = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAutomaticPageAsync(alias, 1, 1, default));
         Assert.Equal("b", Assert.Single(page.Messages).Id);
 
         await run.SyncAsync(false);
@@ -115,16 +115,16 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.Equal(3, agent.Runs.Count);
         Assert.Contains(archivedText, Assert.Single(agent.Runs[^1]).Text);
         Assert.Contains("could not be read in full", (await run.StatusAsync()).Error);
-        var after = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
+        var after = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
         Assert.True(after.Messages.Single(m => m.Id == "a").Actions[0].Done);
         Assert.True(after.Messages.Single(m => m.Id == "a").Stale);
         Assert.False(after.Messages.Single(m => m.Id == "b").Stale);
-        Assert.True(await run.Briefs.UpdateAsync(test.OwnerId, alias, after.Revision, b => b with
+        Assert.True(await run.Briefs.UpdateAsync(alias, after.Revision, b => b with
         {
             Messages = b.Messages.Select(m => m.Id == "b" ? m with { Section = BriefingSection.NeedsYou } : m).ToArray()
         }, default));
         await run.SyncAsync(false, InboxDatabaseTest.Message("b", "New content") with { ConversationId = "t" });
-        var changed = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
+        var changed = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
         Assert.Equal(BriefingSection.NeedsYou, changed.Messages.Single(m => m.Id == "b").Section);
         Assert.True(changed.Messages.Single(m => m.Id == "c").Stale);
     }
@@ -141,13 +141,13 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var job = await run.ClaimAsync();
         var status = await run.StatusAsync();
         var reader = new Reader(_ => [Message("a", "Review report")],
-            () => run.Store.SetConsentAsync(test.OwnerId, alias, status.GrantRevision, false, default));
+            () => run.Store.SetConsentAsync(alias, status.GrantRevision, false, default));
         var agent = new FakeAIAgent(NeedsReply);
         var revoked = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(job, reader, agent));
         Assert.Equal("triage_superseded", revoked.ErrorCode);
         Assert.Empty(agent.Runs);
-        Assert.Null(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
-        Assert.True(await run.Queue.FinishAsync(job, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.Null(await run.Briefs.ReadAsync(alias, default));
+        Assert.True(await FinishAsync(test, job, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
 
         Assert.True(await run.EnableAsync());
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
@@ -155,7 +155,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var beforeSave = await run.ClaimAsync();
         async Task<AgentResponse> RevokeDuringInference(CancellationToken ct)
         {
-            Assert.True(await run.Store.SetConsentAsync(test.OwnerId, alias, status.GrantRevision, false, ct));
+            Assert.True(await run.Store.SetConsentAsync(alias, status.GrantRevision, false, ct));
             return new(new ChatMessage(ChatRole.Assistant, NeedsReply));
         }
         var dispatched = new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)RevokeDuringInference);
@@ -163,8 +163,8 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var rejected = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(beforeSave, validReader, dispatched));
         Assert.Equal("triage_superseded", rejected.ErrorCode);
         Assert.Single(dispatched.Runs);
-        Assert.Null(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
-        Assert.True(await run.Queue.FinishAsync(beforeSave, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.Null(await run.Briefs.ReadAsync(alias, default));
+        Assert.True(await FinishAsync(test, beforeSave, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
 
         Assert.True(await run.EnableAsync());
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
@@ -178,7 +178,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.Equal("triage_superseded", superseded.ErrorCode);
         Assert.False((await run.StatusAsync()).Enabled);
         Assert.Empty(agent.Runs);
-        Assert.Null(await run.Briefs.ReadAsync(test.OwnerId, alias, default));
+        Assert.Null(await run.Briefs.ReadAsync(alias, default));
     }
 
     [PostgresFact]
@@ -191,12 +191,12 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await run.SyncAsync(true, Enumerable.Range(0, 9).Select(i => InboxDatabaseTest.Message($"m{i}", "Review report")).ToArray());
         await run.QueueAsync();
         var failed = await run.ClaimAsync();
-        Assert.True(await run.Queue.FinishAsync(failed, WorkItemStatus.Reconnect, "Reconnect the mailbox.",
+        Assert.True(await FinishAsync(test, failed, WorkItemStatus.Reconnect, "Reconnect the mailbox.",
             "reconnect", null, TimeSpan.Zero, default));
         Assert.Equal("Reconnect the mailbox.", (await run.StatusAsync()).Error);
         Assert.Empty(await run.ListPendingTriageAsync());
 
-        var retry = Assert.IsType<JobSnapshot>(await run.Queue.RetryAsync(test.OwnerId, failed.Id, default));
+        var retry = Assert.IsType<JobSnapshot>(await run.Queue.RetryAsync(failed.Id, default));
         var claimed = await run.ClaimAsync();
         Assert.Equal(retry.Id, claimed.Id);
         var agent = new FakeAIAgent(Enumerable.Repeat<object>(NeedsReply, 10).ToArray());
@@ -244,29 +244,36 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         }
     }
 
+    private static async Task<bool> FinishAsync(InboxDatabaseTest test, JobSnapshot job, WorkItemStatus status,
+        string message, string? error, JobResult? result, TimeSpan backoff, CancellationToken ct)
+    {
+        await using var system = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+        return await system.ServiceProvider.GetRequiredService<IJobLeaseStore>()
+            .FinishAsync(job, status, message, error, result, backoff, ct);
+    }
+
     private sealed class Harness(InboxDatabaseTest test, string alias)
     {
         private Guid Owner => test.OwnerId;
         private ConnectedAccountStore Accounts => test.Services.GetRequiredService<ConnectedAccountStore>();
-        public InboxTriageStore Store => test.Services.GetRequiredService<InboxTriageStore>();
-        public InboxBriefingStore Briefs => test.Services.GetRequiredService<InboxBriefingStore>();
-        public PostgresJobQueue Queue => test.Services.GetRequiredService<PostgresJobQueue>();
+        public InboxTriageStore Store => test.Alice.GetRequiredService<InboxTriageStore>();
+        public InboxBriefingStore Briefs => test.Alice.GetRequiredService<InboxBriefingStore>();
+        public PostgresJobQueue Queue => test.Alice.GetRequiredService<PostgresJobQueue>();
 
-        public async Task<InboxTriageStatus> StatusAsync() => Assert.IsType<InboxTriageStatus>(await Store.StatusAsync(Owner, alias, default));
-        public async Task<bool> EnableAsync() => await Store.SetConsentAsync(Owner, alias, (await StatusAsync()).GrantRevision, true, default);
+        public async Task<InboxTriageStatus> StatusAsync() => Assert.IsType<InboxTriageStatus>(await Store.StatusAsync(alias, default));
+        public async Task<bool> EnableAsync() => await Store.SetConsentAsync(alias, (await StatusAsync()).GrantRevision, true, default);
 
         public async Task SyncAsync(bool snapshot, params InboxMessage[] messages)
         {
             var grant = (await Accounts.GetGrantAsync(Owner, alias, default))!;
-            var (consent, needsSnapshot) = await Store.SyncConsentAsync(Owner, alias, grant.Revision, default);
+            var (consent, needsSnapshot) = await Store.SyncConsentAsync(alias, grant.Revision, default);
             Assert.Equal(snapshot, needsSnapshot);
             var batch = new InboxSyncBatch(messages, [], snapshot, "synthetic-cursor", false) { TriageConsentId = consent };
             Assert.Equal(InboxWriteResult.Saved,
-                (await test.WithSyntheticLeaseAsync(Owner, alias, fence => test.Inbox.ApplyAsync(Owner, alias, batch, fence, default))).Result);
+                (await test.WithSyntheticLeaseAsync(Owner, alias, fence => test.Inbox.ApplyAsync(alias, batch, fence, default))).Result);
         }
 
-        public Task<JobSnapshot> QueueAsync() => Queue.EnqueueAsync(Owner,
-            new(Guid.NewGuid().ToString("N"), "mail", "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), true, default);
+        public Task<JobSnapshot> QueueAsync() => Queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), true, default);
         public async Task<JobSnapshot> ClaimAsync()
         {
             await using var scope = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
@@ -276,21 +283,24 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListPendingTriageAsync()
         {
             await using var scope = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
-            return await scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>().ListPendingTriageAsync(default);
+            return [.. (await scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>().ListPendingTriageAsync(default))
+                .Select(candidate => (candidate.User.Id, candidate.Alias))];
         }
 
-        public Task<JobOutcome> RunAsync(JobSnapshot job, Reader reader, FakeAIAgent agent)
+        public async Task<JobOutcome> RunAsync(JobSnapshot job, Reader reader, FakeAIAgent agent)
         {
+            await using var system = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
             var inference = new InboxTriageInference(new FakeAgentFactory(agent), Options.Create(new CopilotOptions()), TimeProvider.System);
             var binder = TestAccountResolver.Create(Accounts, (binding, features) => features.Set(reader.Bind(binding)));
             var handler = new InboxTriageJob(Store, inference, Accounts, binder, TimeProvider.System);
-            return handler.RunAsync(JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)!, new(job, Queue), default);
+            return await handler.RunAsync(JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)!,
+                new(job, system.ServiceProvider.GetRequiredService<IJobLeaseStore>()), default);
         }
 
         public async Task CompleteAsync(JobSnapshot job, Reader reader, FakeAIAgent agent)
         {
             var outcome = await RunAsync(job, reader, agent);
-            Assert.True(await Queue.FinishAsync(job, WorkItemStatus.Completed, outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
+            Assert.True(await FinishAsync(test, job, WorkItemStatus.Completed, outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
         }
     }
 }

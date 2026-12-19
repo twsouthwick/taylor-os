@@ -70,7 +70,7 @@ internal sealed class MessageDigestWorkflow(IMessageThreadSource source, TimePro
     // The adapter builds the prompt inside its inference deadline, after authorizing the request.
     internal delegate Task<string?> GenerateReply(Func<string> buildPrompt, CancellationToken cancellationToken);
 
-    public async Task<(MessageDigest Digest, string Message)> RefreshAsync(Guid ownerId, Guid jobId, string model,
+    public async Task<(MessageDigest Digest, string Message)> RefreshAsync(Guid jobId, string model,
         MessageDigest? previous, GenerateReply generateReply, CancellationToken cancellationToken)
     {
         var reusable = previous is not null && previous.Model == model && previous.PromptVersion == PromptVersion
@@ -79,8 +79,7 @@ internal sealed class MessageDigestWorkflow(IMessageThreadSource source, TimePro
 
         // Every one of the job owner's threads in the window is read; their keys never leave this job. At most MaxThreads
         // (Needs-you first, as the source orders them) are sent so the prompt stays bounded, and the rest are counted.
-        var list = await source.ListRecentThreadsAsync(ownerId,
-            new MessageThreadQuery(MessageThreadLimits.DefaultActiveWithin, MaxThreads: null), cancellationToken);
+        var list = await source.ListRecentThreadsAsync(new MessageThreadQuery(MessageThreadLimits.DefaultActiveWithin, MaxThreads: null), cancellationToken);
         var input = list.Threads.Take(MaxThreads).Select((thread, index) =>
         {
             var hash = ContentHash(thread);

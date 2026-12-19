@@ -62,17 +62,18 @@ internal sealed class NewsRefreshScheduler(
     {
         await using var scope = await scopes.CreateSystemScopeAsync();
         var schedules = scope.ServiceProvider.GetRequiredService<INewsRefreshScheduleStore>();
-        var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var now = time.GetUtcNow();
         var dueBefore = now - options.Value.Interval;
         var due = await schedules.ListDueOwnersAsync(dueBefore, ct);
 
         var slot = now.UtcTicks / options.Value.Interval.Ticks;
-        foreach (var owner in due)
+        foreach (var user in due)
         {
             try
             {
-                await orchestrator.QueueAsync(owner, JobAdmission.ScheduledNewsRefresh(slot, dueBefore), ct);
+                await using var userScope = await scopes.CreateUserScopeAsync(user);
+                await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
+                    .QueueAsync(JobAdmission.ScheduledNewsRefresh(slot, dueBefore), ct);
             }
             catch (OwnerMissingException)
             {

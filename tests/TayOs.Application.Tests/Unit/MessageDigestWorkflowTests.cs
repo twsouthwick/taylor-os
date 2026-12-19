@@ -31,7 +31,7 @@ public sealed class MessageDigestWorkflowTests
         var source = new FakeThreadSource().Add(Owner, Offsite, Budget, Dinner).Add(OtherOwner, Other());
         var workflow = new MessageDigestWorkflow(source, new FakeTimeProvider(Now));
 
-        var (digest, message) = await workflow.RefreshAsync(Owner, Job, Model, null, model.ReplyAsync, default);
+        var (digest, message) = await workflow.RefreshAsync(Job, Model, null, model.ReplyAsync, default);
 
         Assert.Equal((Job, Model, MessageDigestWorkflow.PromptVersion, Now),
             (digest.JobId, digest.Model, digest.PromptVersion, digest.GeneratedAtUtc));
@@ -437,7 +437,7 @@ public sealed class MessageDigestWorkflowTests
 
     private static Task<(MessageDigest Digest, string Message)> RefreshAsync(FakeModel model, FakeThreadSource source,
         MessageDigest? previous = null) =>
-        new MessageDigestWorkflow(source, new FakeTimeProvider(Now)).RefreshAsync(Owner, Job, Model, previous, model.ReplyAsync, default);
+        new MessageDigestWorkflow(source, new FakeTimeProvider(Now)).RefreshAsync(Job, Model, previous, model.ReplyAsync, default);
 
     private sealed class FakeModel(string? reply = null)
     {
@@ -463,17 +463,17 @@ public sealed class MessageDigestWorkflowTests
             return this;
         }
 
-        public Task<MessageThreadList> ListRecentThreadsAsync(Guid ownerId, MessageThreadQuery query, CancellationToken cancellationToken)
+        public Task<MessageThreadList> ListRecentThreadsAsync(MessageThreadQuery query, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Reads.Add(ownerId);
+            Reads.Add(Owner);
             Queries.Add(query);
-            var threads = _threads.GetValueOrDefault(ownerId) ?? [];
+            var threads = _threads.GetValueOrDefault(Owner) ?? [];
             return Task.FromResult(new MessageThreadList(threads.Take(query.MaxThreads ?? int.MaxValue).ToArray(),
                 threads.Select(thread => thread.Connection).Distinct().ToArray()));
         }
 
-        public Task<MessageThread?> ReadThreadAsync(Guid ownerId, string threadKey, CancellationToken cancellationToken) =>
+        public Task<MessageThread?> ReadThreadAsync(string threadKey, CancellationToken cancellationToken) =>
             throw new NotSupportedException("The digest only reads recent threads.");
     }
 }

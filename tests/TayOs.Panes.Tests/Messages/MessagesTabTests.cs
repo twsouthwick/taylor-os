@@ -642,15 +642,14 @@ public sealed class MessagesTabTests
         public List<PaneMessageThread> Older { get; } = [];
         public List<IReadOnlyCollection<string>> ReadKeys { get; } = [];
 
-        public Task<PaneMessages> ListRecentAsync(Guid ownerId, CancellationToken ct)
+        public Task<PaneMessages> ListRecentAsync(CancellationToken ct)
         {
-            RequestedOwners.Add(ownerId);
+            RequestedOwners.Add(OwnerId);
             return Failure is not null ? Task.FromException<PaneMessages>(Failure) : Task.FromResult(Result);
         }
 
-        public Task<IReadOnlyList<PaneMessageThread>> ReadThreadsAsync(Guid ownerId, IReadOnlyCollection<string> keys, CancellationToken ct)
+        public Task<IReadOnlyList<PaneMessageThread>> ReadThreadsAsync(IReadOnlyCollection<string> keys, CancellationToken ct)
         {
-            Assert.Equal(OwnerId, ownerId);
             ReadKeys.Add([.. keys.Order(StringComparer.Ordinal)]);
             return Task.FromResult<IReadOnlyList<PaneMessageThread>>([.. Older.Where(thread => keys.Contains(thread.Key))]);
         }
@@ -666,20 +665,20 @@ public sealed class MessagesTabTests
         public bool MarkResult { get; set; } = true;
         public Exception? MarkFailure { get; set; }
 
-        public Task<PaneMessageDigest?> ReadAsync(Guid ownerId, CancellationToken ct)
+        public Task<PaneMessageDigest?> ReadAsync(CancellationToken ct)
         {
-            RequestedOwners.Add(ownerId);
+            RequestedOwners.Add(OwnerId);
             return Failure is not null ? Task.FromException<PaneMessageDigest?>(Failure) : Task.FromResult(Result);
         }
 
-        public Task<bool> SetActionItemStateAsync(Guid ownerId, string itemKey, PaneActionItemState state, CancellationToken ct)
+        public Task<bool> SetActionItemStateAsync(string itemKey, PaneActionItemState state, CancellationToken ct)
         {
             if (MarkFailure is not null)
             {
                 return Task.FromException<bool>(MarkFailure);
             }
 
-            Marks.Add((ownerId, itemKey, state));
+            Marks.Add((OwnerId, itemKey, state));
             return Task.FromResult(MarkResult);
         }
     }
@@ -689,24 +688,24 @@ public sealed class MessagesTabTests
         public List<(Guid Owner, TabWorkRequest Request)> Requests { get; } = [];
         public WorkItemProgress? Queued { get; private set; }
 
-        public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
+        public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
         {
-            Requests.Add((ownerId, request));
+            Requests.Add((OwnerId, request));
             Queued = new WorkItemProgress("digest-job", request.Source, request.Title, WorkItemStatus.Queued, 0, "", Now, [], [],
                 request.Kind);
             return Task.FromResult(Queued);
         }
 
-        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default) =>
+        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task<bool> CancelAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<bool> CancelAsync(string workItemId, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task<WorkItemProgress?> RetryAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> RetryAsync(string workItemId, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 

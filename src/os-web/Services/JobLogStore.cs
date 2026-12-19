@@ -13,9 +13,9 @@ internal sealed class JobLogStore(ISharedCache cache, IJobQueue queue, IOwnerCha
     private const int RetainedAttempts = 3;
     private const int EntriesPerAttempt = 40;
 
-    public async Task<IReadOnlyList<JobLogEntry>> ReadAsync(Guid ownerId, string jobId, CancellationToken ct)
+    public async Task<IReadOnlyList<JobLogEntry>> ReadAsync(string jobId, CancellationToken ct)
     {
-        if (!Guid.TryParse(jobId, out var id) || await queue.GetAsync(ownerId, id, ct) is not { } job)
+        if (!Guid.TryParse(jobId, out var id) || await queue.GetAsync(id, ct) is not { } job)
         {
             return [];
         }
@@ -23,7 +23,7 @@ internal sealed class JobLogStore(ISharedCache cache, IJobQueue queue, IOwnerCha
         var entries = new List<JobLogEntry>();
         for (var attempt = Math.Max(1, job.Attempts - RetainedAttempts + 1); attempt <= job.Attempts; attempt++)
         {
-            var lines = await cache.TryGetAsync<JobLogEntry[]>(CacheFeature.JobLog, CacheScope.Owner(ownerId),
+            var lines = await cache.TryGetAsync<JobLogEntry[]>(CacheFeature.JobLog, CacheScope.Owner(job.OwnerId),
                 Key(id, attempt), ct: ct);
             if (lines is not null)
             {

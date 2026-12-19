@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services.News;
@@ -18,17 +17,11 @@ internal sealed class JobRunnerOptions
 
 internal interface IJobQueue
 {
-    Task<JobSnapshot> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct);
-    Task<IReadOnlyList<JobSnapshot>> ListAsync(Guid ownerId, CancellationToken ct);
-    Task<JobSnapshot?> GetAsync(Guid ownerId, Guid id, CancellationToken ct);
-    Task<JobSnapshot?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct);
-    Task<bool> CancelAsync(Guid ownerId, Guid id, CancellationToken ct);
-    Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct);
-    Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
-    Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
-        CheckpointAsync(job, checkpoint, progress, message, result, ct);
-    Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error,
-        JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false);
+    Task<JobSnapshot> EnqueueAsync(TabWorkRequest request, bool replaySafe, CancellationToken ct);
+    Task<IReadOnlyList<JobSnapshot>> ListAsync(CancellationToken ct);
+    Task<JobSnapshot?> GetAsync(Guid id, CancellationToken ct);
+    Task<JobSnapshot?> RetryAsync(Guid id, CancellationToken ct);
+    Task<bool> CancelAsync(Guid id, CancellationToken ct);
     JobResult? ReadResult(JobSnapshot job);
     bool TryReadResult(JobSnapshot job, out JobResult? result);
 }
@@ -36,27 +29,28 @@ internal interface IJobQueue
 /// <summary>
 /// The durable, owner-scoped job queue. This file admits work: under the owner lock, enqueue and retry check the request
 /// (<see cref="JobAdmission"/> for rules that need no data), coalesce it with active work, and record an idempotency key
-/// or request alias so a replayed request returns the same job. Lease operations are in PostgresJobQueue.Leases.cs;
-/// <see cref="PostgresJobSystemStore"/> owns cross-owner claims and scheduling reads.
+/// or request alias so a replayed request returns the same job. <see cref="PostgresJobSystemStore"/> owns claims,
+/// lease operations and cross-owner scheduling reads.
 /// </summary>
 internal sealed partial class PostgresJobQueue(
-    OwnerDatabase ownerContexts,
-    IOptions<JobRunnerOptions> options,
+    IUserDbContextFactory contexts,
+    ICurrentUser currentUser,
     JobSignals signals,
     ProtectedCache cache,
     IOwnerChangePublisher changes,
     TimeProvider? time = null) : IJobQueue
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
-    private readonly JobRunnerOptions _options = options.Value;
+    public JobResult? ReadResult(JobSnapshot job) => cache.ReadJobResult(RequireOwnedResult(job));
 
-    public JobResult? ReadResult(JobSnapshot job) => cache.ReadJobResult(job);
+    public bool TryReadResult(JobSnapshot job, out JobResult? result) => cache.TryReadJobResult(RequireOwnedResult(job), out result);
 
-    public bool TryReadResult(JobSnapshot job, out JobResult? result) => cache.TryReadJobResult(job, out result);
+    private JobSnapshot RequireOwnedResult(JobSnapshot job) => job.OwnerId == currentUser.User.Id
+        ? job : throw new UnauthorizedAccessException("The job does not belong to the current user.");
 
-    public async Task<IReadOnlyList<JobSnapshot>> ListAsync(Guid ownerId, CancellationToken ct)
+    public async Task<IReadOnlyList<JobSnapshot>> ListAsync(CancellationToken ct)
     {
-        await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var jobs = db.Jobs.AsNoTracking();
         var active = await jobs.Where(j => j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)
             .OrderBy(j => j.Sequence).ToListAsync(ct);
@@ -66,23 +60,23 @@ internal sealed partial class PostgresJobQueue(
             .Select(j => j.ToSnapshot()).ToList();
     }
 
-    public async Task<JobSnapshot?> GetAsync(Guid ownerId, Guid id, CancellationToken ct)
+    public async Task<JobSnapshot?> GetAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return (await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id, ct))?.ToSnapshot();
     }
 
-    public async Task<JobSnapshot> EnqueueAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct) =>
+    public async Task<JobSnapshot> EnqueueAsync(TabWorkRequest request, bool replaySafe, CancellationToken ct) =>
         (await (request.Kind is JobKind.RefreshNews or JobKind.DigestNews
-            ? PersistenceAccessException.TranslateAsync(() => EnqueueCoreAsync(ownerId, request, replaySafe, ct))
-            : EnqueueCoreAsync(ownerId, request, replaySafe, ct))).ToSnapshot();
+            ? PersistenceAccessException.TranslateAsync(() => EnqueueCoreAsync(request, replaySafe, ct))
+            : EnqueueCoreAsync(request, replaySafe, ct))).ToSnapshot();
 
-    private async Task<Job> EnqueueCoreAsync(Guid ownerId, TabWorkRequest request, bool replaySafe, CancellationToken ct)
+    private async Task<Job> EnqueueCoreAsync(TabWorkRequest request, bool replaySafe, CancellationToken ct)
     {
-        await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // Assign queue sequence numbers in commit order for each owner.
-        await db.LockUserAsync(ct);
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        var db = locked.Db;
+        var ownerId = db.RequiredOwnerId;
 
         var alias = request.ConnectionAlias;
         var key = JobAdmission.RequestKey(request.Id);
@@ -106,7 +100,7 @@ internal sealed partial class PostgresJobQueue(
                 || plan.Changes.Actions.Length == 0 || plan.Destination.Alias != preview.ConnectionAlias
                 || plan.Request.Destination.Connection != plan.Destination.Alias || plan.Request.Source?.Connection != plan.Source?.Alias
                 || request.CalendarChange is not null || alias is not null && alias != plan.Destination.Alias
-                || plan.Expires <= await DatabaseTimeAsync(db, ct) || !await CalendarChangeSafety.IsCurrentAsync(db, plan, ct))
+                || plan.Expires <= await PostgresJobSystemStore.DatabaseTimeAsync(db, ct) || !await CalendarChangeSafety.IsCurrentAsync(db, plan, ct))
             {
                 throw new CalendarChangeRejectedException("Confirm a current Outlook calendar preview. Create a fresh preview if it expired or the connection changed.");
             }
@@ -208,7 +202,7 @@ internal sealed partial class PostgresJobQueue(
 
         if (await ActiveJobAsync(db, request.Kind, alias, request.ScheduledNewsDueBeforeUtc, ct) is { } active)
         {
-            return await AcknowledgeAsAsync(db, transaction, ownerId, key, active, ct);
+            return await AcknowledgeAsAsync(locked, key, active, ct);
         }
 
         Guid? triageConsent = request.Kind != JobKind.TriageInbox ? null
@@ -236,7 +230,7 @@ internal sealed partial class PostgresJobQueue(
             });
         }
 
-        var job = NewJob(ownerId, request.Kind, alias, key, replaySafe, payload, await DatabaseTimeAsync(db, ct));
+        var job = NewJob(request.Kind, alias, key, replaySafe, payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
         if (request.Kind == JobKind.ApplyCleanupPlan)
         {
             // The owner confirms the exact, unexpired preview they reviewed; it binds this one apply job.
@@ -248,7 +242,7 @@ internal sealed partial class PostgresJobQueue(
         }
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        await locked.CommitAsync(ct);
         signals.Worker.Pulse();
         changes.Publish(ownerId, ChangeTopic.Jobs);
         return job;
@@ -278,11 +272,10 @@ internal sealed partial class PostgresJobQueue(
         }
     }
 
-    public async Task<JobSnapshot?> RetryAsync(Guid ownerId, Guid id, CancellationToken ct)
+    public async Task<JobSnapshot?> RetryAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await db.LockUserAsync(ct);
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
+        var db = locked.Db;
 
         var original = await db.Jobs.SingleOrDefaultAsync(j => j.Id == id && j.ReplaySafe
             && (j.Status == WorkItemStatus.Failed || j.Status == WorkItemStatus.Reconnect), ct);
@@ -303,29 +296,29 @@ internal sealed partial class PostgresJobQueue(
         if (JobAdmission.Coalescing(original.Kind) is JobCoalescing.NewsRefresh or JobCoalescing.SameKind
             && await ActiveJobAsync(db, original.Kind, original.ConnectionAlias, null, ct) is { } active)
         {
-            return (await AcknowledgeAsAsync(db, transaction, ownerId, key, active, ct)).ToSnapshot();
+            return (await AcknowledgeAsAsync(locked, key, active, ct)).ToSnapshot();
         }
 
-        var job = NewJob(ownerId, original.Kind, original.ConnectionAlias, key, original.ReplaySafe,
-            original.Payload, await DatabaseTimeAsync(db, ct));
+        var job = NewJob(original.Kind, original.ConnectionAlias, key, original.ReplaySafe,
+            original.Payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
         job.ExecutionId = original.ExecutionId;
         job.Checkpoint = original.Checkpoint;
         job.Progress = original.Progress;
         job.Result = original.Result;
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        await locked.CommitAsync(ct);
         signals.Worker.Pulse();
-        changes.Publish(ownerId, ChangeTopic.Jobs);
+        changes.Publish(job.OwnerId, ChangeTopic.Jobs);
         return job.ToSnapshot();
     }
 
-    private static Job NewJob(Guid ownerId, JobKind kind, string? alias, string key, bool replaySafe, string payload, DateTimeOffset now)
+    private static Job NewJob(JobKind kind, string? alias, string key, bool replaySafe, string payload, DateTimeOffset now)
     {
         var id = Guid.NewGuid();
         return new Job
         {
-            Id = id, ExecutionId = id, OwnerId = ownerId, Kind = kind, ConnectionAlias = alias,
+            Id = id, ExecutionId = id, Kind = kind, ConnectionAlias = alias,
             Lane = JobAdmission.Lane(kind, alias),
             IdempotencyKey = key, ReplaySafe = replaySafe, Payload = payload,
             CreatedAt = now, UpdatedAt = now, AvailableAt = now
@@ -346,12 +339,33 @@ internal sealed partial class PostgresJobQueue(
         db.Jobs.SingleOrDefaultAsync(job => db.JobRequestAliases.Any(a => a.IdempotencyKey == key && a.JobId == job.Id), ct);
 
     // Records that this request was acknowledged with an existing job, so replaying it returns the same job.
-    private static async Task<Job> AcknowledgeAsAsync(TayOsDbContext db,
-        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, Guid ownerId, string key, Job job, CancellationToken ct)
+    private static async Task<Job> AcknowledgeAsAsync(OwnerLockedDbContext locked, string key, Job job, CancellationToken ct)
     {
-        db.JobRequestAliases.Add(new JobRequestAlias { OwnerId = ownerId, IdempotencyKey = key, JobId = job.Id });
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        locked.Db.JobRequestAliases.Add(new JobRequestAlias { IdempotencyKey = key, JobId = job.Id });
+        await locked.Db.SaveChangesAsync(ct);
+        await locked.CommitAsync(ct);
         return job;
+    }
+
+    public async Task<bool> CancelAsync(Guid id, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
+        var updated = await db.Database.ExecuteSqlAsync($"""
+            UPDATE jobs
+            SET "CancelRequested" = true, "UpdatedAt" = clock_timestamp(),
+                "Status" = CASE WHEN "Status" = 'Queued' THEN 'Cancelled' ELSE "Status" END,
+                "CompletedAt" = CASE WHEN "Status" = 'Queued' THEN clock_timestamp() ELSE NULL END,
+                "Error" = CASE WHEN "Status" = 'Queued' THEN NULL ELSE "Error" END,
+                "Message" = CASE WHEN "Status" = 'Queued' THEN 'Cancelled.' ELSE 'Cancellation requested.' END
+            WHERE "OwnerId" = {ownerId} AND "Id" = {id} AND "Status" IN ('Queued', 'Running') AND NOT "CancelRequested"
+            """, ct);
+        if (updated != 0)
+        {
+            signals.Worker.Pulse();
+            changes.Publish(ownerId, ChangeTopic.Jobs);
+        }
+
+        return updated != 0;
     }
 }

@@ -48,9 +48,9 @@ internal sealed partial class CleanupPlanStore
     /// Starts applying the plan this job confirmed, exactly once. Each item is revalidated against the synced Inbox:
     /// anything changed, handled, kept or now needing the owner is skipped and recorded.
     /// </summary>
-    public async Task<CleanupApplyStart> BeginApplyAsync(Guid ownerId, Guid applyJobId, JobLease lease, CancellationToken ct)
+    public async Task<CleanupApplyStart> BeginApplyAsync(Guid applyJobId, JobLease lease, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         switch (await lease.LockAsync(db, ct))
@@ -73,7 +73,7 @@ internal sealed partial class CleanupPlanStore
         }
         if (cache is not null)
         {
-            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, ownerId, cache, time, plan.MailboxAlias, ct);
+            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, cache, time, plan.MailboxAlias, ct);
         }
 
         var briefingCurrent = plan.Source != CleanupPlanSource.Briefing
@@ -122,10 +122,10 @@ internal sealed partial class CleanupPlanStore
     /// Records that one provider write is about to start, only while this job still holds its lease and the grant
     /// the plan was confirmed for is current. An attempt left in this state after a failure reads as unknown.
     /// </summary>
-    public async Task<CleanupStartResult> MarkAttemptingAsync(Guid ownerId, Guid planId, string messageId, JobLease lease, CancellationToken ct,
+    public async Task<CleanupStartResult> MarkAttemptingAsync(Guid planId, string messageId, JobLease lease, CancellationToken ct,
         bool retry = false)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var plan = await db.CleanupPlans.AsNoTracking().SingleOrDefaultAsync(p => p.Id == planId && p.ApplyJobId == lease.JobId, ct);
@@ -186,10 +186,10 @@ internal sealed partial class CleanupPlanStore
     /// Records a provider write's outcome. A moved message leaves the local Inbox copy right away; the next sync
     /// would remove it too. Outcomes are recorded even after cancellation, because the provider already acted.
     /// </summary>
-    public async Task RecordOutcomeAsync(Guid ownerId, Guid planId, string messageId, CleanupItemOutcome outcome, string? reason,
+    public async Task RecordOutcomeAsync(Guid planId, string messageId, CleanupItemOutcome outcome, string? reason,
         CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var plan = await db.CleanupPlans.AsNoTracking().Where(p => p.Id == planId).Select(p => new { p.MailboxAlias }).SingleAsync(ct);
         await db.CleanupPlanItems.Where(i => i.PlanId == planId && i.ProviderMessageId == messageId
@@ -208,9 +208,9 @@ internal sealed partial class CleanupPlanStore
     /// Finishes the plan: anything never attempted is recorded as skipped with <paramref name="notAttemptedReason"/>,
     /// and each sender with moved mail counts one approved cleanup.
     /// </summary>
-    public async Task<CleanupPlanView?> FinishApplyAsync(Guid ownerId, Guid planId, string notAttemptedReason, CancellationToken ct)
+    public async Task<CleanupPlanView?> FinishApplyAsync(Guid planId, string notAttemptedReason, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         var plan = await db.CleanupPlans.Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId, ct);
@@ -231,7 +231,7 @@ internal sealed partial class CleanupPlanStore
             foreach (var sender in plan.Items.Where(i => i.Outcome == CleanupItemOutcome.Moved && i.SenderKey.Length > 0)
                          .Select(i => i.SenderKey).Distinct(StringComparer.Ordinal))
             {
-                (await PreferenceAsync(db, ownerId, plan.MailboxAlias, sender, now, ct)).ApprovedCleanups++;
+                (await PreferenceAsync(db, plan.MailboxAlias, sender, now, ct)).ApprovedCleanups++;
             }
             await db.SaveChangesAsync(ct);
         }

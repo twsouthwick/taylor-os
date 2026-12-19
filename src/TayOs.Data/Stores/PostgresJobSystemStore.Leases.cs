@@ -1,48 +1,34 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Services.News;
 
 namespace TayOs.Services;
+
 /// <summary>
-/// Lease operations: renewal, checkpoints, finish and cancel. These use direct SQL on purpose, not for style:
+/// System lease operations: renewal, checkpoints and finish.
 /// <list type="bullet">
 /// <item>Renewal, checkpoint and finish are single conditional <c>UPDATE</c>s fenced on the lease token, an unexpired
 /// lease and the cancel flag, all checked against <c>clock_timestamp()</c>. Database time keeps fences correct when web
 /// and worker clocks drift, and one statement means a lost lease can never write.</item>
 /// <item>Finish ends the attempt's running Copilot sessions in the same statement, from the job's final status.</item>
-/// <item>Cancel marks a queued job cancelled, or asks a running one to stop, in one statement.</item>
 /// </list>
 /// Admission and coalescing are in PostgresJobQueue.cs and <see cref="JobAdmission"/>.
 /// </summary>
-internal sealed partial class PostgresJobQueue
+internal sealed partial class PostgresJobSystemStore
 {
-    public async Task<bool> CancelAsync(Guid ownerId, Guid id, CancellationToken ct)
-    {
-        await using var db = await ownerContexts.CreateDbContextAsync(ownerId, ct);
-        var updated = await db.Database.ExecuteSqlAsync($"""
-            UPDATE jobs
-            SET "CancelRequested" = true, "UpdatedAt" = clock_timestamp(),
-                "Status" = CASE WHEN "Status" = 'Queued' THEN 'Cancelled' ELSE "Status" END,
-                "CompletedAt" = CASE WHEN "Status" = 'Queued' THEN clock_timestamp() ELSE NULL END,
-                "Error" = CASE WHEN "Status" = 'Queued' THEN NULL ELSE "Error" END,
-                "Message" = CASE WHEN "Status" = 'Queued' THEN 'Cancelled.' ELSE 'Cancellation requested.' END
-            WHERE "OwnerId" = {ownerId} AND "Id" = {id} AND "Status" IN ('Queued', 'Running') AND NOT "CancelRequested"
-            """, ct);
-        if (updated != 0)
-        {
-            signals.Worker.Pulse();
-            changes.Publish(ownerId, ChangeTopic.Jobs);
-        }
+    public JobResult? ReadResult(JobSnapshot job) => cache.ReadJobResult(job);
 
-        return updated != 0;
+    public async Task<bool> IsCancellationRequestedAsync(JobSnapshot job, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        db.SetOwner(job.OwnerId);
+        return await db.Jobs.AnyAsync(j => j.Id == job.Id && j.LeaseToken == job.LeaseToken && j.CancelRequested, ct);
     }
 
     public async Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct)
     {
-        await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await LockCapacityAsync(db, ct);
         var updated = await db.Database.ExecuteSqlAsync($"""
@@ -65,7 +51,7 @@ internal sealed partial class PostgresJobQueue
     private async Task<bool> CheckpointCoreAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result,
         bool allowAfterCancellation, CancellationToken ct)
     {
-        await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE jobs SET "Checkpoint" = {checkpoint}, "Progress" = {progress}, "Message" = {message},
                             "Result" = CAST({cache.SealJobResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(result))} AS jsonb),
@@ -85,7 +71,7 @@ internal sealed partial class PostgresJobQueue
     public async Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error,
         JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false)
     {
-        await using var db = await ownerContexts.CreateDbContextAsync(job.OwnerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         // The attempt's running Copilot sessions end in the same statement, from the job's final status.
         var updated = (await db.Database.SqlQuery<int>($"""
             WITH finished AS (

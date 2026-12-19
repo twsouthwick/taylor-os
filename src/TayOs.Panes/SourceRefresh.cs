@@ -33,7 +33,7 @@ public static class SourceRefresh
     /// Queues a sync for each source that doesn't already have one queued or running. A source that can't be queued,
     /// such as one disconnected since it loaded, is reported in <see cref="RefreshResult.Failed"/> and the rest still queue.
     /// </summary>
-    public static async Task<RefreshResult> QueueAsync(IAgentOrchestratorService orchestrator, IPaneFailures failures, Guid owner,
+    public static async Task<RefreshResult> QueueAsync(IAgentOrchestratorService orchestrator, IPaneFailures failures,
         string pane, IEnumerable<RefreshSource> sources, IReadOnlyList<WorkItemProgress> jobs, CancellationToken ct)
     {
         var queued = 0;
@@ -42,7 +42,7 @@ public static class SourceRefresh
         {
             try
             {
-                await orchestrator.QueueAsync(owner, new TabWorkRequest(Guid.NewGuid().ToString("N"), pane,
+                await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), pane,
                     source.Title, Kind: source.Kind, ConnectionAlias: source.Alias), ct);
                 queued++;
             }

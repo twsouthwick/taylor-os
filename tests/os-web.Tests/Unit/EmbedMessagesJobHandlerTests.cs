@@ -20,7 +20,7 @@ public sealed class EmbedMessagesJobHandlerTests
     private readonly JobExecution _execution = new(new JobSnapshot
     {
         Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.EmbedMessages, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
-    }, queue: null!);
+    }, leases: null!);
     private readonly List<(JobLease Lease, string Alias, string Model, int? Dimensions, IReadOnlyList<EmbeddingMessage> Pending, IReadOnlyList<ReadOnlyMemory<float>> Vectors)> _saved = [];
 
     public EmbedMessagesJobHandlerTests() =>
@@ -56,8 +56,8 @@ public sealed class EmbedMessagesJobHandlerTests
         Assert.All(_saved, page => Assert.Equal((_execution.Lease, Alias, "synthetic-v1", (int?)8), (page.Lease, page.Alias, page.Model, page.Dimensions)));
         Assert.Equal(["a", "b"], _saved[0].Pending.Select(m => m.ProviderMessageId));
         Assert.All(_saved.SelectMany(page => page.Vectors), vector => Assert.Equal(8, vector.Length));
-        await _store.Received(1).ReadPageAsync(_execution.OwnerId, Alias, "b", "synthetic-v1", 8, Arg.Any<CancellationToken>());
-        await _store.Received(1).ReadPageAsync(_execution.OwnerId, Alias, "d", "synthetic-v1", 8, Arg.Any<CancellationToken>());
+        await _store.Received(1).ReadPageAsync(Alias, "b", "synthetic-v1", 8, Arg.Any<CancellationToken>());
+        await _store.Received(1).ReadPageAsync(Alias, "d", "synthetic-v1", 8, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -151,7 +151,7 @@ public sealed class EmbedMessagesJobHandlerTests
     [Fact]
     public async Task AJobWithoutAConnectionIsRejected()
     {
-        var execution = new JobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.EmbedMessages }, queue: null!);
+        var execution = new JobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.EmbedMessages }, leases: null!);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Handler(new DeterministicEmbeddingGenerator()).RunAsync(Payload, execution, default));
@@ -162,7 +162,7 @@ public sealed class EmbedMessagesJobHandlerTests
     private void Pages(params EmbeddingPage[] pages)
     {
         var queue = new Queue<EmbeddingPage>(pages);
-        _store.ReadPageAsync(default, default!, default, default!, default, default)
+        _store.ReadPageAsync(default!, default, default!, default, default)
             .ReturnsForAnyArgs(_ => queue.TryDequeue(out var page) ? page : null);
     }
 

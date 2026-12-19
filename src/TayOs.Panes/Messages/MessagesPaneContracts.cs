@@ -21,13 +21,13 @@ public interface IMessagesPaneSource
     /// <summary>How far back a conversation's latest activity may be to be listed.</summary>
     TimeSpan ActiveWithin { get; }
 
-    Task<PaneMessages> ListRecentAsync(Guid ownerId, CancellationToken ct);
+    Task<PaneMessages> ListRecentAsync(CancellationToken ct);
 
     /// <summary>
     /// Reads the listed conversations, for digest threads that aren't among the recent ones listed (a digest covers more
     /// threads than the list shows). Keys that aren't the owner's synced conversations are left out.
     /// </summary>
-    Task<IReadOnlyList<PaneMessageThread>> ReadThreadsAsync(Guid ownerId, IReadOnlyCollection<string> keys, CancellationToken ct);
+    Task<IReadOnlyList<PaneMessageThread>> ReadThreadsAsync(IReadOnlyCollection<string> keys, CancellationToken ct);
 }
 
 /// <summary>A generated summary of one conversation. Subject and summary are untrusted and shown apart from messages.</summary>
@@ -63,11 +63,11 @@ public sealed record PaneActionItem(string Key, string ThreadKey, string ThreadS
 public interface IMessagesPaneDigest
 {
     /// <summary>The last good digest, or null when none has been made.</summary>
-    Task<PaneMessageDigest?> ReadAsync(Guid ownerId, CancellationToken ct);
+    Task<PaneMessageDigest?> ReadAsync(CancellationToken ct);
 
     /// <summary>
     /// Marks one of the owner's action items done, dismissed or open again. It changes only Taylor OS state: nothing is
     /// sent and no provider, calendar or task data is written. False when the item is no longer in the digest.
     /// </summary>
-    Task<bool> SetActionItemStateAsync(Guid ownerId, string itemKey, PaneActionItemState state, CancellationToken ct);
+    Task<bool> SetActionItemStateAsync(string itemKey, PaneActionItemState state, CancellationToken ct);
 }

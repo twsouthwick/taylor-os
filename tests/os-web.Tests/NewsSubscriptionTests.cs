@@ -78,6 +78,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         context.Services.AddSingleton(fetcher);
         context.Services.AddPaneViews();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        context.Services.GetRequiredService<CurrentUserScope>().Bind(new TestCurrentUser(owner).User);
         var panes = context.Services.GetRequiredService<PaneViewManager>();
         var tab = context.Render<DashboardShell>(parameters => parameters
             .Add(p => p.Tabs, panes.Compose(new PaneViewContext([], null, default, default)))

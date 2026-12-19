@@ -10,22 +10,22 @@ internal static class TodayPaneInputs
 {
     internal static IServiceCollection AddTodayPaneInputs(this IServiceCollection services)
     {
-        services.TryAddSingleton<ITodayPaneInbox, TodayPaneInbox>();
+        services.TryAddScoped<ITodayPaneInbox, TodayPaneInbox>();
         return services;
     }
 
     private sealed class TodayPaneInbox(InboxStore store, InboxBriefingStore briefings, ILogger<TodayPaneInbox> logger) : ITodayPaneInbox
     {
-        public async Task<PaneInboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct)
+        public async Task<PaneInboxToday> GetTodayAsync(CancellationToken ct)
         {
-            var result = await store.GetTodayAsync(ownerId, ct);
+            var result = await store.GetTodayAsync(ct);
             var page = ToPanePage(result.NeedsYou, PaneInboxGroup.NeedsYou);
             var messages = page.Messages.Take(PaneInboxToday.DisplayLimit).ToArray();
             foreach (var group in messages.Select((message, index) => (message, index)).GroupBy(row => row.message.MailboxAlias))
             {
                 try
                 {
-                    var briefing = await briefings.ReadAsync(ownerId, group.Key, ct);
+                    var briefing = await briefings.ReadAsync(group.Key, ct);
                     if (briefing is null) continue;
                     var entries = briefing.Messages.Where(m => m.Section == BriefingSection.NeedsYou)
                         .ToDictionary(m => (m.Id, m.ContentVersion));
@@ -45,7 +45,7 @@ internal static class TodayPaneInputs
             return new(result.Mailboxes.Select(ToPaneMailbox).ToArray(), page with { Messages = messages });
         }
 
-        public async Task<Func<CancellationToken, Task<bool>>?> DismissAsync(Guid ownerId, PaneInboxMessage message,
+        public async Task<Func<CancellationToken, Task<bool>>?> DismissAsync(PaneInboxMessage message,
             PaneInboxDismissal action, CancellationToken ct)
         {
             var disposition = action switch
@@ -54,8 +54,8 @@ internal static class TodayPaneInputs
                 PaneInboxDismissal.NotForMe => InboxDisposition.NotForMe,
                 _ => throw new ArgumentOutOfRangeException(nameof(action))
             };
-            var undo = await store.DismissAsync(ownerId, message.MailboxAlias, message.MessageId, message.ContentVersion, disposition, ct);
-            return undo is not null ? token => store.UndoDismissalAsync(ownerId, undo, token) : null;
+            var undo = await store.DismissAsync(message.MailboxAlias, message.MessageId, message.ContentVersion, disposition, ct);
+            return undo is not null ? token => store.UndoDismissalAsync(undo, token) : null;
         }
     }
 }

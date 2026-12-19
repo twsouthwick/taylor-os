@@ -899,9 +899,9 @@ public sealed class NewsTabTests
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
         public Exception? QueueError { get; init; }
 
-        public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
+        public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
         {
-            Requests.Add((ownerId, request));
+            Requests.Add((OwnerId, request));
             if (QueueError is not null)
             {
                 return Task.FromException<WorkItemProgress>(QueueError);
@@ -910,16 +910,16 @@ public sealed class NewsTabTests
                 "Queued", Now, [], [], request.Kind));
         }
 
-        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default) =>
+        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<WorkItemProgress>>([]);
 
-        public Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult<WorkItemProgress?>(null);
 
-        public Task<bool> CancelAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<bool> CancelAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
-        public Task<WorkItemProgress?> RetryAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> RetryAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult<WorkItemProgress?>(null);
     }
 

@@ -11,13 +11,14 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
 {
     // Changes whenever the selected mailbox changes, so a slow action can't report into a newer selection.
     private int _version;
+    private bool _updatingSelection;
 
     public MailboxSelection? Mailbox { get; private set; }
     public string SelectedAlias { get; private set; } = "Not selected";
     public string StatusMessage { get; private set; } = string.Empty;
     public string? JobMessage { get; private set; }
     public bool Submitting { get; private set; }
-    public bool CanSelect => session.OwnerId is not null;
+    public bool CanSelect => session.SignedIn && !_updatingSelection;
 
     public IReadOnlyList<RecommendationItem> Recommendations => session.WorkItems
         .Where(item => item.ConnectionAlias == SelectedAlias)
@@ -25,44 +26,68 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         .Take(3).ToList();
 
     /// <summary>Restores the owner's previous explicit selection, persisted across restarts, without defaulting silently.</summary>
-    public void Load()
+    public async Task LoadAsync()
     {
-        if (session.OwnerId is not Guid ownerId)
+        if (!session.SignedIn)
         {
             StatusMessage = "Sign in with an owner identity to load saved mailbox state.";
             return;
         }
-        Mailbox = store.Load(ownerId);
-        SelectedAlias = Mailbox?.Alias ?? "Not selected";
-        StatusMessage = Mailbox?.Status ?? "Choose a mailbox to continue.";
+        if (!CanSelect)
+        {
+            return;
+        }
+
+        _updatingSelection = true;
+        try
+        {
+            Mailbox = await store.LoadAsync(default);
+            SelectedAlias = Mailbox?.Alias ?? "Not selected";
+            StatusMessage = Mailbox?.Status ?? "Choose a mailbox to continue.";
+        }
+        finally
+        {
+            _updatingSelection = false;
+        }
     }
 
     public async Task SelectAsync(string alias)
     {
-        var ownerId = await session.RequireOwnerAsync();
-        Mailbox = store.Select(ownerId, alias, session.Time.GetUtcNow());
-        SelectedAlias = Mailbox.Alias;
-        _version++;
-        JobMessage = null;
-        StatusMessage = Mailbox.Status;
+        if (!CanSelect)
+        {
+            return;
+        }
+
+        _updatingSelection = true;
+        try
+        {
+            Mailbox = await store.SelectAsync(alias, session.Time.GetUtcNow(), default);
+            SelectedAlias = Mailbox.Alias;
+            _version++;
+            JobMessage = null;
+            StatusMessage = Mailbox.Status;
+        }
+        finally
+        {
+            _updatingSelection = false;
+        }
         await session.RenderAsync();
     }
 
     public async Task QueueAsync(JobKind kind, string title)
     {
-        if (Mailbox is null || Submitting)
+        if (!CanSelect || Mailbox is null || Submitting)
         {
             return;
         }
 
-        var ownerId = await session.RequireOwnerAsync();
         var alias = SelectedAlias;
         var version = _version;
         string message;
         Submitting = true;
         try
         {
-            var job = await session.Orchestrator.QueueAsync(ownerId, new TabWorkRequest(
+            var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(
                 Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias));
             message = $"{job.Title}: {job.StatusLabel}. See Workstreams for details.";
         }

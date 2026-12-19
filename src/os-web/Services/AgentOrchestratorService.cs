@@ -10,7 +10,7 @@ internal sealed class PostgresAgentOrchestrator(
 {
     private readonly IReadOnlyDictionary<JobKind, JobHandlerRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
 
-    public async Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
+    public async Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Id);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Source);
@@ -20,27 +20,27 @@ internal sealed class PostgresAgentOrchestrator(
             throw new ArgumentException("Queue a registered job kind with a request ID of at most 120 characters.", nameof(request));
         }
 
-        return ToProgress(await queue.EnqueueAsync(ownerId, request, handler.ReplaySafe, cancellationToken));
+        return ToProgress(await queue.EnqueueAsync(request, handler.ReplaySafe, cancellationToken));
     }
 
-    public async Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        return (await queue.ListAsync(ownerId, cancellationToken)).Select(ToProgress).ToList();
+        return (await queue.ListAsync(cancellationToken)).Select(ToProgress).ToList();
     }
 
-    public async Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default)
+    public async Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default)
     {
         var id = Guid.Parse(workItemId);
-        var job = await queue.GetAsync(ownerId, id, cancellationToken);
+        var job = await queue.GetAsync(id, cancellationToken);
         return job is null ? null : ToProgress(job);
     }
 
-    public Task<bool> CancelAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
-        queue.CancelAsync(ownerId, Guid.Parse(workItemId), cancellationToken);
+    public Task<bool> CancelAsync(string workItemId, CancellationToken cancellationToken = default) =>
+        queue.CancelAsync(Guid.Parse(workItemId), cancellationToken);
 
-    public async Task<WorkItemProgress?> RetryAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default)
+    public async Task<WorkItemProgress?> RetryAsync(string workItemId, CancellationToken cancellationToken = default)
     {
-        var job = await queue.RetryAsync(ownerId, Guid.Parse(workItemId), cancellationToken);
+        var job = await queue.RetryAsync(Guid.Parse(workItemId), cancellationToken);
         return job is null ? null : ToProgress(job);
     }
 

@@ -120,7 +120,7 @@ internal sealed class DashboardJobWatcher(
         var ct = owner.Token;
         try
         {
-            var items = await orchestrator.GetAllAsync(owner.Id, ct);
+            var items = await orchestrator.GetAllAsync(ct);
             if (!ct.IsCancellationRequested && version == _refreshVersion)
             {
                 WorkItems = items;

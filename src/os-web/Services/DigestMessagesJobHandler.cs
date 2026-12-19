@@ -14,13 +14,13 @@ internal sealed class DigestMessagesJobHandler(IAgentFactory agents, MessageDige
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken)
     {
-        var ownerId = execution.OwnerId;
+        var ownerId = execution.User.Id;
         var model = options.Value.Model is { Length: > 0 } configured ? configured : DefaultModel;
-        var previous = await store.ReadAsync(ownerId, cancellationToken);
+        var previous = await store.ReadAsync(cancellationToken);
         (MessageDigest Digest, string Message) result;
         try
         {
-            result = await workflow.RefreshAsync(ownerId, execution.Id, model, previous, GenerateReplyAsync, cancellationToken);
+            result = await workflow.RefreshAsync(execution.Id, model, previous, GenerateReplyAsync, cancellationToken);
         }
         catch (InvalidDigestReplyException)
         {

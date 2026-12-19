@@ -15,17 +15,18 @@ internal sealed record SimilarMessage(string MessageId, string Sender, string Su
 
 internal interface IMessageEmbeddingStore
 {
-    Task<EmbeddingPage?> ReadPageAsync(Guid ownerId, string alias, string? after, string model, int? dimensions, CancellationToken ct);
+    Task<EmbeddingPage?> ReadPageAsync(string alias, string? after, string model, int? dimensions, CancellationToken ct);
     Task<int> SavePageAsync(JobLease lease, string alias, string model, int? dimensions,
         IReadOnlyList<EmbeddingMessage> pending, IReadOnlyList<ReadOnlyMemory<float>> vectors, CancellationToken ct);
-    Task<IReadOnlyList<SimilarMessage>> FindSimilarMessagesAsync(Guid ownerId, string alias, string messageId, int limit, CancellationToken ct);
+    Task<IReadOnlyList<SimilarMessage>> FindSimilarMessagesAsync(string alias, string messageId, int limit, CancellationToken ct);
 }
 
-internal sealed class MessageEmbeddingStore(OwnerDatabase contexts, ProtectedCache cache) : IMessageEmbeddingStore
+internal sealed class MessageEmbeddingStore(IUserDbContextFactory contexts, ProtectedCache cache) : IMessageEmbeddingStore
 {
-    public async Task<EmbeddingPage?> ReadPageAsync(Guid ownerId, string alias, string? after, string model, int? dimensions, CancellationToken ct)
+    public async Task<EmbeddingPage?> ReadPageAsync(string alias, string? after, string model, int? dimensions, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
         var page = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias
                 && (after == null || string.Compare(m.ProviderMessageId, after) > 0))
             .OrderBy(m => m.ProviderMessageId).Take(32)
@@ -78,7 +79,7 @@ internal sealed class MessageEmbeddingStore(OwnerDatabase contexts, ProtectedCac
     {
         var validated = ValidateVectors(pending.Count, vectors, dimensions);
         var count = 0;
-        await using var db = await contexts.CreateDbContextAsync(lease.OwnerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
@@ -118,15 +119,15 @@ internal sealed class MessageEmbeddingStore(OwnerDatabase contexts, ProtectedCac
     /// The closest messages to one message in the same owner's mailbox, nearest first, with their cosine similarity.
     /// Only vectors of the source's model and size, and of each message's current content, are compared.
     /// </summary>
-    public async Task<IReadOnlyList<SimilarMessage>> FindSimilarMessagesAsync(Guid ownerId, string alias, string messageId, int limit,
+    public async Task<IReadOnlyList<SimilarMessage>> FindSimilarMessagesAsync(string alias, string messageId, int limit,
         CancellationToken ct)
     {
-        var ids = await FindSimilarAsync(ownerId, alias, messageId, limit, ct);
+        var ids = await FindSimilarAsync(alias, messageId, limit, ct);
         if (ids.Count == 0)
         {
             return [];
         }
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var source = await Current(db, alias).SingleOrDefaultAsync(e => e.ProviderMessageId == messageId, ct);
         if (source is null)
         {
@@ -154,7 +155,7 @@ internal sealed class MessageEmbeddingStore(OwnerDatabase contexts, ProtectedCac
                 && m.ContentVersion == e.ContentVersion));
     }
 
-    public async Task<IReadOnlyList<string>> FindSimilarAsync(Guid ownerId, string alias, string messageId, int limit,
+    public async Task<IReadOnlyList<string>> FindSimilarAsync(string alias, string messageId, int limit,
         CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(alias);
@@ -163,7 +164,8 @@ internal sealed class MessageEmbeddingStore(OwnerDatabase contexts, ProtectedCac
         {
             throw new ArgumentOutOfRangeException(nameof(limit));
         }
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ownerId = db.RequiredOwnerId;
         // Only vectors of each message's current content are compared, so a sync never leaves stale matches.
         var source = await Current(db, alias).SingleOrDefaultAsync(e => e.ProviderMessageId == messageId, ct);
         if (source is null)

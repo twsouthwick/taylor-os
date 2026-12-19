@@ -80,12 +80,12 @@ public sealed class DigestMessagesJobHandlerTests
     {
         public FakeAIAgent Agent { get; } = agent;
         public FakeAgentFactory Agents { get; } = new(agent);
-        public FakeThreadSource Source { get; } = new FakeThreadSource().Add(Owner, Budget).Add(OtherOwner, Other);
+        public FakeThreadSource Source { get; } = new FakeThreadSource(new TayOs.Tests.Infrastructure.TestCurrentUser(Owner)).Add(Owner, Budget).Add(OtherOwner, Other);
         public FakeDigestStore Store { get; } = new();
         public JobExecution Execution { get; } = new(new JobSnapshot
         {
-            Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.DigestMessages, LeaseToken = Guid.NewGuid()
-        }, queue: null!);
+            Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TayOsUser.ForTest(Owner), Kind = JobKind.DigestMessages, LeaseToken = Guid.NewGuid()
+        }, leases: null!);
 
         public async Task<JobOutcome> RunAsync()
         {
@@ -114,9 +114,9 @@ public sealed class DigestMessagesJobHandlerTests
         public List<(JobLease Lease, MessageDigest Digest)> Saves { get; } = [];
         public List<Guid> Reads { get; } = [];
 
-        public Task<MessageDigest?> ReadAsync(Guid ownerId, CancellationToken ct)
+        public Task<MessageDigest?> ReadAsync(CancellationToken ct)
         {
-            Reads.Add(ownerId);
+            Reads.Add(Owner);
             return Task.FromResult<MessageDigest?>(null);
         }
 
@@ -126,10 +126,10 @@ public sealed class DigestMessagesJobHandlerTests
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyDictionary<string, ActionItemState>> ReadActionItemStatesAsync(Guid ownerId, CancellationToken ct) =>
+        public Task<IReadOnlyDictionary<string, ActionItemState>> ReadActionItemStatesAsync(CancellationToken ct) =>
             throw new NotSupportedException("The digest job never reads done or dismissed marks.");
 
-        public Task<bool> SetActionItemStateAsync(Guid ownerId, string itemKey, ActionItemState state, DateTimeOffset at,
+        public Task<bool> SetActionItemStateAsync(string itemKey, ActionItemState state, DateTimeOffset at,
             CancellationToken ct) => throw new NotSupportedException("The digest job never marks action items.");
     }
 }

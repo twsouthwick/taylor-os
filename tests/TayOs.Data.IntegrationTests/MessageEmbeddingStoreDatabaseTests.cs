@@ -25,25 +25,25 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
         Assert.Equal(2, await EmbedAsync(test, test.OwnerId, alias, "model-1", 8));
         Assert.Equal(1, await EmbedAsync(test, test.OtherOwnerId, otherAlias, "model-1", 8));
         Assert.Equal(0, await EmbedAsync(test, test.OwnerId, alias, "model-1", 8));
-        Assert.Equal(["b"], await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
-        Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, otherAlias, "a", 10, default));
-        Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OtherOwnerId, alias, "a", 10, default));
-        var similar = Assert.Single(await test.Embeddings.FindSimilarMessagesAsync(test.OwnerId, alias, "a", 10, default));
+        Assert.Equal(["b"], await test.Embeddings.FindSimilarAsync(alias, "a", 10, default));
+        Assert.Empty(await test.Embeddings.FindSimilarAsync(otherAlias, "a", 10, default));
+        Assert.Empty(await test.EmbeddingsFor(test.OtherOwnerId).FindSimilarAsync(alias, "a", 10, default));
+        var similar = Assert.Single(await test.Embeddings.FindSimilarMessagesAsync(alias, "a", 10, default));
         Assert.Equal(("b", "Invoice copy"), (similar.MessageId, similar.Subject));
         Assert.InRange(similar.Similarity, 0, 1);
-        Assert.Empty(await test.Embeddings.FindSimilarMessagesAsync(test.OtherOwnerId, alias, "a", 10, default));
+        Assert.Empty(await test.EmbeddingsFor(test.OtherOwnerId).FindSimilarMessagesAsync(alias, "a", 10, default));
 
         // A new model or size replaces every vector; the indexed 1536-dimension path searches only matching vectors.
         Assert.Equal(2, await EmbedAsync(test, test.OwnerId, alias, "model-2", 1536));
-        Assert.Equal(["b"], await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
+        Assert.Equal(["b"], await test.Embeddings.FindSimilarAsync(alias, "a", 10, default));
         Assert.All(await ReadAsync(test, test.OwnerId), e => Assert.Equal(("model-2", 1536, 0), (e.Model, e.Dimensions, e.ContentVersion)));
 
         // Only changed content is embedded again.
         await test.ApplyAsync(test.OwnerId, alias, new([Message("a", "Revised invoice")], [], false, "cursor-2", false));
         // Until it's embedded again, a's old vector neither searches nor matches.
-        Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
-        Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "b", 10, default));
-        Assert.Empty(await test.Embeddings.FindSimilarMessagesAsync(test.OwnerId, alias, "b", 10, default));
+        Assert.Empty(await test.Embeddings.FindSimilarAsync(alias, "a", 10, default));
+        Assert.Empty(await test.Embeddings.FindSimilarAsync(alias, "b", 10, default));
+        Assert.Empty(await test.Embeddings.FindSimilarMessagesAsync(alias, "b", 10, default));
         Assert.Equal(1, await EmbedAsync(test, test.OwnerId, alias, "model-2", 1536));
         Assert.Equal(1, (await ReadAsync(test, test.OwnerId)).Single(e => e.ProviderMessageId == "a").ContentVersion);
 
@@ -52,7 +52,7 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
 
         await test.Accounts.RemoveAsync(test.OwnerId, alias, default);
         Assert.Empty(await ReadAsync(test, test.OwnerId));
-        Assert.Empty(await test.Embeddings.FindSimilarAsync(test.OwnerId, alias, "a", 10, default));
+        Assert.Empty(await test.Embeddings.FindSimilarAsync(alias, "a", 10, default));
         Assert.Single(await ReadAsync(test, test.OtherOwnerId));
     }
 
@@ -62,7 +62,7 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
         await using var test = await CreateAsync(postgres);
         var alias = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Invoice"));
-        var page = (await test.Embeddings.ReadPageAsync(test.OwnerId, alias, null, "model", 2, default))!;
+        var page = (await test.Embeddings.ReadPageAsync(alias, null, "model", 2, default))!;
         var pending = Assert.Single(page.Pending);
         Assert.Equal("Preview of Invoice", pending.Preview);
         ReadOnlyMemory<float>[] vectors = [new float[] { 1, 0 }];
@@ -72,9 +72,9 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
         Assert.Equal(0, await test.WithLeaseAsync(test.OwnerId, alias, (_, lease) =>
             test.Embeddings.SavePageAsync(lease, alias, "model", 2, page.Pending, vectors, default)));
 
-        var current = (await test.Embeddings.ReadPageAsync(test.OwnerId, alias, null, "model", 2, default))!.Pending;
+        var current = (await test.Embeddings.ReadPageAsync(alias, null, "model", 2, default))!.Pending;
         var (job, lease) = await test.ClaimAsync(test.OwnerId, alias);
-        Assert.True(await test.Queue.CancelAsync(test.OwnerId, job.Id, default));
+        Assert.True(await test.Queue.CancelAsync(job.Id, default));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             test.Embeddings.SavePageAsync(lease, alias, "model", 2, current, vectors, default));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -88,13 +88,14 @@ public sealed class MessageEmbeddingStoreDatabaseTests(PostgresFixture postgres)
     private static Task<int> EmbedAsync(InboxDataTest test, Guid ownerId, string alias, string model, int dimensions) =>
         test.WithLeaseAsync(ownerId, alias, async (_, lease) =>
         {
+            var embeddings = test.EmbeddingsFor(ownerId);
             var count = 0;
             string? after = null;
-            while (await test.Embeddings.ReadPageAsync(ownerId, alias, after, model, dimensions, default) is { } page)
+            while (await embeddings.ReadPageAsync(alias, after, model, dimensions, default) is { } page)
             {
                 after = page.LastMessageId;
                 var vectors = page.Pending.Select(m => (ReadOnlyMemory<float>)Vector(m.Subject, dimensions)).ToArray();
-                count += await test.Embeddings.SavePageAsync(lease, alias, model, dimensions, page.Pending, vectors, default);
+                count += await embeddings.SavePageAsync(lease, alias, model, dimensions, page.Pending, vectors, default);
             }
             return count;
         });

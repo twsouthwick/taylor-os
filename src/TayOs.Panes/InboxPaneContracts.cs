@@ -26,14 +26,14 @@ public sealed record PaneInboxToday(IReadOnlyList<PaneInboxMailbox> Mailboxes, P
 
 public interface IPaneInboxActions
 {
-    Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct);
+    Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct);
 }
 
 public enum PaneInboxDismissal { Handled, NotForMe }
 
 public interface ITodayPaneInbox
 {
-    Task<PaneInboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct);
-    Task<Func<CancellationToken, Task<bool>>?> DismissAsync(Guid ownerId, PaneInboxMessage message, PaneInboxDismissal action,
+    Task<PaneInboxToday> GetTodayAsync(CancellationToken ct);
+    Task<Func<CancellationToken, Task<bool>>?> DismissAsync(PaneInboxMessage message, PaneInboxDismissal action,
         CancellationToken ct);
 }

@@ -105,8 +105,8 @@
         return true;
     }
 
-    private Task CancelAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async (ownerId, ct) =>
-        await Orchestrator.CancelAsync(ownerId, item.Id, ct) ? "Cancellation requested." : "This job is no longer cancellable.");
+    private Task CancelAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async ct =>
+        await Orchestrator.CancelAsync(item.Id, ct) ? "Cancellation requested." : "This job is no longer cancellable.");
 
     private async Task<IReadOnlyList<JobLogEntry>?> ReadJobLogAsync(DashboardJobWatcher.OwnerScope owner, string id, CancellationToken ct)
     {
@@ -118,7 +118,7 @@
         using var read = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
         try
         {
-            var entries = await JobLogs.ReadAsync(owner.Id, id, read.Token);
+            var entries = await JobLogs.ReadAsync(id, read.Token);
             return read.IsCancellationRequested ? null : entries;
         }
         catch (OperationCanceledException) when (owner.Token.IsCancellationRequested)
@@ -132,10 +132,10 @@
         }
     }
 
-    private Task RetryAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async (ownerId, ct) =>
-        await Orchestrator.RetryAsync(ownerId, item.Id, ct) is not null ? "Retry is recorded in Workstreams." : "This job cannot be retried.");
+    private Task RetryAsync(DashboardJobWatcher.OwnerScope? owner, WorkItemProgress item) => RunJobActionAsync(owner, async ct =>
+        await Orchestrator.RetryAsync(item.Id, ct) is not null ? "Retry is recorded in Workstreams." : "This job cannot be retried.");
 
-    private async Task RunJobActionAsync(DashboardJobWatcher.OwnerScope? owner, Func<Guid, CancellationToken, Task<string>> action)
+    private async Task RunJobActionAsync(DashboardJobWatcher.OwnerScope? owner, Func<CancellationToken, Task<string>> action)
     {
         if (owner is null || owner.Token.IsCancellationRequested)
         {
@@ -144,7 +144,7 @@
 
         try
         {
-            var message = await action(owner.Id, owner.Token);
+            var message = await action(owner.Token);
             if (!owner.Token.IsCancellationRequested)
             {
                 _actionMessage = message;

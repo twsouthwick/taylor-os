@@ -15,6 +15,11 @@ internal static class JobLeaseLock
     /// </summary>
     internal static async Task<JobLeaseState> LockAsync(this JobLease lease, TayOsDbContext db, CancellationToken cancellationToken)
     {
+        if (db.CurrentOwnerId != lease.OwnerId)
+        {
+            return JobLeaseState.Lost;
+        }
+
         var rows = await db.Database.SqlQuery<bool>($"""
             SELECT "CancelRequested" AS "Value" FROM jobs
             WHERE "OwnerId" = {lease.OwnerId} AND "Id" = {lease.JobId} AND "Status" = 'Running'

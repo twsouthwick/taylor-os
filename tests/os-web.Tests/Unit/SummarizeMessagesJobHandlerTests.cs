@@ -16,7 +16,7 @@ public sealed class SummarizeMessagesJobHandlerTests
     [Fact]
     public async Task RecommendationsBecomeSuggestedNextStepsWithTheirRationale()
     {
-        var mail = new FakeMailContentSource().Add(Owner, new MailContent("a", "a@example.test", "Invoice", "Pay by Friday."));
+        var mail = new FakeMailContentSource(Owner).Add(Owner, new MailContent("a", "a@example.test", "Invoice", "Pay by Friday."));
         var agent = new FakeAIAgent("""
             {"summary":"One invoice.","recommendations":[{"action":"Pay invoice","rationale":"Due Friday."},{"action":"Reply to Sam","rationale":"Sam asked for a receipt."}]}
             """);
@@ -34,7 +34,7 @@ public sealed class SummarizeMessagesJobHandlerTests
     [Fact]
     public async Task ASelectedThreadIsReadFromThePayload()
     {
-        var mail = new FakeMailContentSource().Add(Owner,
+        var mail = new FakeMailContentSource(Owner).Add(Owner,
                 new MailContent("a", "a@example.test", "Plan", "First."), new MailContent("b", "b@example.test", "Re: Plan", "Second."))
             .Thread("plan", "a", "b");
         var agent = new FakeAIAgent("""{"summary":"Plan agreed.","recommendations":[]}""");
@@ -50,7 +50,7 @@ public sealed class SummarizeMessagesJobHandlerTests
     {
         var agent = new FakeAIAgent();
 
-        var outcome = await Handler(agent, new FakeMailContentSource()).RunAsync(Payload, Execution(), default);
+        var outcome = await Handler(agent, new FakeMailContentSource(Owner)).RunAsync(Payload, Execution(), default);
 
         Assert.Equal("No messages to summarize.", outcome.Message);
         Assert.Null(Assert.Single(outcome.Result.Summaries).Description);
@@ -58,8 +58,8 @@ public sealed class SummarizeMessagesJobHandlerTests
     }
 
     private static SummarizeMessagesJobHandler Handler(FakeAIAgent agent, FakeMailContentSource mail) =>
-        new(new MailAgentRunner(new FakeAgentFactory(agent), mail, Options.Create(new CopilotOptions()), TimeProvider.System));
+        new(new MailAgentRunner(new FakeAgentFactory(agent), mail, new TayOs.Tests.Infrastructure.TestCurrentUser(Owner), Options.Create(new CopilotOptions()), TimeProvider.System));
 
     private static JobExecution Execution() =>
-        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.SummarizeMessages, ConnectionAlias = "personal" }, queue: null!);
+        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TayOsUser.ForTest(Owner), Kind = JobKind.SummarizeMessages, ConnectionAlias = "personal" }, leases: null!);
 }

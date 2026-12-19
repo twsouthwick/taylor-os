@@ -87,7 +87,7 @@ public sealed class CopilotLiveTests
     private static CopilotAgentFactory Factory() => new(Options(), TimeProvider.System);
 
     private static MailAgentRunner Runner(CopilotAgentFactory factory) =>
-        new(factory, new FakeMailContentSource().Add(Owner, Messages), Options(), TimeProvider.System);
+        new(factory, new FakeMailContentSource(Owner).Add(Owner, Messages), new TayOs.Tests.Infrastructure.TestCurrentUser(Owner), Options(), TimeProvider.System);
 
     private static IOptions<CopilotOptions> Options() => Microsoft.Extensions.Options.Options.Create(new CopilotOptions
     {
@@ -96,13 +96,13 @@ public sealed class CopilotLiveTests
     });
 
     private static JobExecution Execution(JobKind kind) =>
-        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = kind, ConnectionAlias = "personal" }, queue: null!);
+        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
 
     private sealed class CapturingStore : IMailClassificationStore
     {
         public List<IReadOnlyList<MailClassification>> Saved { get; } = [];
 
-        public Task SaveAsync(Guid ownerId, string? connectionAlias, IReadOnlyList<MailClassification> classifications,
+        public Task SaveAsync(string? connectionAlias, IReadOnlyList<MailClassification> classifications,
             CancellationToken cancellationToken)
         {
             Saved.Add(classifications);

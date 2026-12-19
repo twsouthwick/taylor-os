@@ -13,21 +13,22 @@ internal sealed record BriefingSnapshot(Guid GrantRevision, IReadOnlyList<Briefi
 
 internal interface IInboxBriefingSource
 {
-    Task<BriefingSnapshot?> ReadInputsAsync(Guid owner, string alias, int limit, CancellationToken ct);
+    Task<BriefingSnapshot?> ReadInputsAsync(string alias, int limit, CancellationToken ct);
 }
 
-internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache cache, TimeProvider clock) : IInboxBriefingSource
+internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, ProtectedCache cache, TimeProvider clock) : IInboxBriefingSource
 {
-    public async Task<IReadOnlyList<InboxMailboxView>> MailboxesAsync(Guid owner, CancellationToken ct)
+    public async Task<IReadOnlyList<InboxMailboxView>> MailboxesAsync(CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         return await InboxQueries.ReadMailboxesAsync(db, ct, requireMail: true);
     }
 
-    public async Task<BriefingSnapshot?> ReadInputsAsync(Guid owner, string alias, int limit, CancellationToken ct)
+    public async Task<BriefingSnapshot?> ReadInputsAsync(string alias, int limit, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var owner = db.RequiredOwnerId;
+        await ReconcileLegacyCorrectionsAsync(db, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var grant = await ReadGrantAsync(db, alias, ct);
         if (grant is null)
@@ -78,10 +79,10 @@ internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache 
             m.Eligible && m.Suggestion is MailSuggestion.Archive or MailSuggestion.Delete)).ToArray(), corrections);
     }
 
-    public async Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct)
+    public async Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        await ReconcileLegacyCorrectionsAsync(db, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var briefing = await AutomaticStateAsync(db, alias, ct) is { } automatic
             ? await ReadAutomaticAsync(db, cache, automatic, ct) : await ReadManualAsync(db, alias, ct);
@@ -89,9 +90,9 @@ internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache 
         return briefing;
     }
 
-    public async Task<InboxDigestSummary?> ReadDigestAsync(Guid owner, string alias, CancellationToken ct)
+    public async Task<InboxDigestSummary?> ReadDigestAsync(string alias, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         var messages = AutomaticMessages(db);
         var total = await InboxTriageStore.CurrentReports(db).Where(s => s.MailboxAlias == alias)
             .Select(s => (int?)messages.Count(m => m.MailboxAlias == s.MailboxAlias)).SingleOrDefaultAsync(ct);
@@ -100,7 +101,7 @@ internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache 
             return new(true, triaged);
         }
 
-        await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
+        await ReconcileLegacyCorrectionsAsync(db, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var manual = await ReadManualAsync(db, alias, ct);
         await transaction.CommitAsync(ct);
@@ -108,9 +109,9 @@ internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache 
             manual.Messages.Count(m => m.Section == BriefingSection.Fyi), manual.Messages.Count(m => m.Section == BriefingSection.Junk));
     }
 
-    public async Task<InboxBriefing?> ReadAutomaticPageAsync(Guid owner, string alias, int offset, int count, CancellationToken ct)
+    public async Task<InboxBriefing?> ReadAutomaticPageAsync(string alias, int offset, int count, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var page = await AutomaticStateAsync(db, alias, ct) is { } automatic
             ? await ReadAutomaticAsync(db, cache, automatic, ct, offset, count) : null;
@@ -143,11 +144,12 @@ internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache 
         };
     }
 
-    public async Task<bool> UpdateAsync(Guid owner, string alias, Guid revision,
+    public async Task<bool> UpdateAsync(string alias, Guid revision,
         Func<InboxBriefing, InboxBriefing?> update, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(owner, ct);
-        await ReconcileLegacyCorrectionsAsync(db, owner, cache, clock, alias, ct);
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var owner = db.RequiredOwnerId;
+        await ReconcileLegacyCorrectionsAsync(db, cache, clock, alias, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
         if (await AutomaticStateAsync(db, alias, ct) is { } automatic)
@@ -187,7 +189,7 @@ internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache 
         var corrections = new Dictionary<string, BriefingCorrection>(current.Corrections, StringComparer.Ordinal);
         var messages = current.Messages.ToDictionary(m => m.Id, StringComparer.Ordinal);
         SaveEdits(corrections, visible, changed, rows, messages);
-        job.Result = cache.SealJobResult(owner, job.ExecutionId,
+        job.Result = cache.SealJobResult(db.RequiredOwnerId, job.ExecutionId,
             JsonSerializer.Serialize(result with { InboxBriefing = current with
             {
                 Messages = current.Messages.Select(m => messages[m.Id]).ToArray(),
@@ -318,7 +320,7 @@ internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache 
 
     // Older briefings stored dispositions only in the protected job result. Copy the current corrections once, before
     // Inbox reads and cleanup rely on the shared row. Sync and interactive writes serialize on the same owner lock.
-    internal static async Task ReconcileLegacyCorrectionsAsync(TayOsDbContext db, Guid owner, ProtectedCache cache,
+    internal static async Task ReconcileLegacyCorrectionsAsync(TayOsDbContext db, ProtectedCache cache,
         TimeProvider clock, string? alias, CancellationToken ct)
     {
         var jobs = await LatestForConnectedMailboxes(db, alias).AsNoTracking().ToArrayAsync(ct);
@@ -329,11 +331,11 @@ internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache 
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
-        await ReconcileLegacyCorrectionsLockedAsync(db, owner, cache, clock, alias, ct);
+        await ReconcileLegacyCorrectionsLockedAsync(db, cache, clock, alias, ct);
         await transaction.CommitAsync(ct);
     }
 
-    internal static async Task ReconcileLegacyCorrectionsLockedAsync(TayOsDbContext db, Guid owner, ProtectedCache cache,
+    internal static async Task ReconcileLegacyCorrectionsLockedAsync(TayOsDbContext db, ProtectedCache cache,
         TimeProvider clock, string? alias, CancellationToken ct)
     {
         var updated = false;
@@ -368,7 +370,7 @@ internal sealed class InboxBriefingStore(OwnerDatabase contexts, ProtectedCache 
                     }
                 }
             }
-            job.Result = cache.SealJobResult(owner, job.ExecutionId,
+            job.Result = cache.SealJobResult(db.RequiredOwnerId, job.ExecutionId,
                 JsonSerializer.Serialize(result with { InboxBriefing = briefing with { UsesSavedDispositions = true } }));
             updated = true;
         }

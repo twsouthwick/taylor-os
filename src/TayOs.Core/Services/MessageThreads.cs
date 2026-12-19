@@ -59,7 +59,7 @@ public static class MessageThreadLimits
 
 /// <summary>
 /// Reads the owner's conversation threads from data Taylor OS already holds. Implementations scope every read to
-/// <c>ownerId</c>, never contact or write to a provider, and treat a key from another owner or connection as not found.
+/// the current user, never contact or write to a provider, and treat a key from another owner or connection as not found.
 /// </summary>
 public interface IMessageThreadSource
 {
@@ -67,8 +67,8 @@ public interface IMessageThreadSource
     /// Lists threads with activity inside the query window, including single-message threads. Threads that need the
     /// owner come first, then the most recently active, then by key.
     /// </summary>
-    Task<MessageThreadList> ListRecentThreadsAsync(Guid ownerId, MessageThreadQuery query, CancellationToken cancellationToken);
+    Task<MessageThreadList> ListRecentThreadsAsync(MessageThreadQuery query, CancellationToken cancellationToken);
 
     /// <summary>Reads one thread by its key, or null when the owner has no such thread.</summary>
-    Task<MessageThread?> ReadThreadAsync(Guid ownerId, string threadKey, CancellationToken cancellationToken);
+    Task<MessageThread?> ReadThreadAsync(string threadKey, CancellationToken cancellationToken);
 }

@@ -24,7 +24,7 @@ public sealed class PostgresAgentOrchestratorTests
     {
         var unreadable = Job("Broken") with { Progress = 50, Message = "Saved partial progress." };
         var healthy = Job("Healthy") with { Status = WorkItemStatus.Completed };
-        _queue.ListAsync(_owner, default).Returns(new[] { unreadable, healthy });
+        _queue.ListAsync(default).Returns(new[] { unreadable, healthy });
         var result = new JobResult([new("sample", "Read", "Synthetic summary")], [], 1, 0);
         _queue.TryReadResult(healthy, out Arg.Any<JobResult?>()).Returns(call =>
         {
@@ -32,7 +32,7 @@ public sealed class PostgresAgentOrchestratorTests
             return true;
         });
 
-        var listed = await Orchestrator.GetAllAsync(_owner);
+        var listed = await Orchestrator.GetAllAsync();
 
         Assert.Collection(listed, broken =>
         {
@@ -51,18 +51,16 @@ public sealed class PostgresAgentOrchestratorTests
     [Fact]
     public async Task ConfirmationUsesTheOwnersPreviewAndReturnsTheQueueAcknowledgement()
     {
-        var other = Guid.NewGuid();
         var request = new TabWorkRequest("confirm", "mail", "Simulate cleanup", Kind: JobKind.ApplyCleanupPlan,
             ConnectionAlias: "workiq", PreviewJobId: Guid.NewGuid());
         var job = Job(request.Title) with { ConnectionAlias = "personal", ReplaySafe = true, Kind = request.Kind };
         var rejected = new InvalidOperationException("Confirm a completed cleanup preview before queueing cleanup.");
-        _queue.EnqueueAsync(_owner, request, true, default).Returns(job);
-        _queue.EnqueueAsync(_owner, request with { Id = "repeat" }, true, default).Returns(job);
-        _queue.EnqueueAsync(other, request, true, default).ThrowsAsync(rejected);
+        _queue.EnqueueAsync(request with { Id = "repeat" }, true, default).Returns(job);
+        _queue.EnqueueAsync(request, true, default).Returns(_ => throw rejected, _ => job);
 
-        Assert.Same(rejected, await Assert.ThrowsAsync<InvalidOperationException>(() => Orchestrator.QueueAsync(other, request)));
-        var queued = await Orchestrator.QueueAsync(_owner, request);
-        var repeated = await Orchestrator.QueueAsync(_owner, request with { Id = "repeat" });
+        Assert.Same(rejected, await Assert.ThrowsAsync<InvalidOperationException>(() => Orchestrator.QueueAsync(request)));
+        var queued = await Orchestrator.QueueAsync(request);
+        var repeated = await Orchestrator.QueueAsync(request with { Id = "repeat" });
 
         Assert.Equal((job.Id.ToString(), "personal", WorkItemStatus.Queued), (queued.Id, queued.ConnectionAlias, queued.Status));
         Assert.Equal(queued.Id, repeated.Id);

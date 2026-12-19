@@ -26,15 +26,25 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public FaultInterceptor Faults { get; } = new();
     public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
     public OwnerDatabase Scoped => new(Factory);
-    public InboxStore Inbox => new(Scoped, TimeProvider.System, _cache, _changes);
-    public MessageEmbeddingStore Embeddings => new(Scoped, _cache);
-    public MessageDigestStore Digests => new(Scoped, _cache);
-    public InboxBriefingStore Briefings => new(Scoped, _cache, TimeProvider.System);
-    public CleanupPlanStore BriefingCleanup => new(Scoped, TimeProvider.System, _cache);
+    public IUserDbContextFactory ContextsFor(Guid ownerId) => new UserDbContextFactory(new TestCurrentUser(ownerId), Scoped);
+    public InboxStore Inbox => InboxFor(OwnerId);
+    public InboxStore InboxFor(Guid ownerId) => new(ContextsFor(ownerId), TimeProvider.System, _cache, _changes, new TestCurrentUser(ownerId));
+    public MessageEmbeddingStore Embeddings => EmbeddingsFor(OwnerId);
+    public MessageEmbeddingStore EmbeddingsFor(Guid ownerId) => new(ContextsFor(ownerId), _cache);
+    public MessageDigestStore Digests => DigestsFor(OwnerId);
+    public MessageDigestStore DigestsFor(Guid ownerId) => new(ContextsFor(ownerId), _cache);
+    public InboxBriefingStore Briefings => BriefingsFor(OwnerId);
+    public InboxBriefingStore BriefingsFor(Guid ownerId) => new(ContextsFor(ownerId), _cache, TimeProvider.System);
+    public CleanupPlanStore BriefingCleanup => new(ContextsFor(OwnerId), TimeProvider.System, _cache);
     public ConnectedAccountStore Accounts => new(Scoped, _tokens, TimeProvider.System, _changes);
     private static IOptions<JobRunnerOptions> QueueOptions => Options.Create(new JobRunnerOptions { MaxConcurrency = 8 });
-    public PostgresJobQueue Queue => new(Scoped, QueueOptions, _signals, _cache, _changes);
-    public PostgresJobSystemStore SystemJobs => new(Factory, QueueOptions, _changes);
+    public PostgresJobQueue Queue => QueueFor(OwnerId);
+    public PostgresJobQueue QueueFor(Guid ownerId)
+    {
+        var user = new TestCurrentUser(ownerId);
+        return new(new UserDbContextFactory(user, Scoped), user, _signals, _cache, _changes);
+    }
+    public PostgresJobSystemStore SystemJobs => new(Factory, QueueOptions, _changes, _signals, _cache);
 
     public static InboxMessage Message(string id, string subject, bool isRead = false) =>
         new(id, $"Sender {id} <{id}@example.test>", subject, Received.AddMinutes(id[0]), isRead, $"Preview of {subject}");
@@ -76,7 +86,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     /// <summary>Queues and claims a real sync job, returning its lease.</summary>
     public async Task<(JobSnapshot Job, JobLease Lease)> ClaimAsync(Guid ownerId, string alias)
     {
-        var queued = await Queue.EnqueueAsync(ownerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Sync",
+        var queued = await QueueFor(ownerId).EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Sync",
             Kind: JobKind.SyncInbox, ConnectionAlias: alias), replaySafe: true, default);
         var claimed = Assert.IsType<JobSnapshot>(await SystemJobs.ClaimAsync(default));
         Assert.Equal(queued.Id, claimed.Id);
@@ -96,20 +106,21 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
         }
         finally
         {
-            await Queue.FinishAsync(job, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default);
+            await SystemJobs.FinishAsync(job, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default);
         }
     }
 
     public Task<InboxApplyResult> ApplyAsync(Guid ownerId, string alias, InboxSyncBatch batch) =>
-        WithLeaseAsync(ownerId, alias, (fence, _) => Inbox.ApplyAsync(ownerId, alias, batch, fence, default));
+        WithLeaseAsync(ownerId, alias, (fence, _) => InboxFor(ownerId).ApplyAsync(alias, batch, fence, default));
 
     public async Task SeedAsync(Guid ownerId, string alias, params InboxMessage[] messages) =>
         Assert.Equal(InboxWriteResult.Saved, (await ApplyAsync(ownerId, alias, new InboxSyncBatch(messages, [], true, "cursor", false))).Result);
 
     public async Task ClassifyAsync(Guid ownerId, string alias, params (string Id, MailCategory Category, MailSuggestion Suggestion)[] results)
     {
-        var read = await Inbox.ReadMessagesAsync(ownerId, alias, 50, default);
-        await Inbox.SaveAsync(ownerId, alias, results.Select(result =>
+        var inbox = InboxFor(ownerId);
+        var read = await inbox.ReadMessagesAsync(alias, 50, default);
+        await inbox.SaveAsync(alias, results.Select(result =>
         {
             var message = read.Single(m => m.Id.EndsWith(":" + result.Id, StringComparison.Ordinal));
             return new MailClassification(message.Id, message.Subject, result.Category, "Reason.", result.Suggestion);

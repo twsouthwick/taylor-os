@@ -13,3 +13,9 @@ internal sealed class UserDbContextFactory(ICurrentUser currentUser, OwnerDataba
     public Task<TayOsDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
         database.CreateDbContextAsync(currentUser.User.Id, cancellationToken);
 }
+
+internal static class UserDbContextFactoryExtensions
+{
+    internal static Task<OwnerLockedDbContext> CreateOwnerLockedAsync(this IUserDbContextFactory contexts, CancellationToken ct) =>
+        OwnerLockedDbContext.OpenAsync(contexts.CreateDbContextAsync(ct), ct);
+}

@@ -1,4 +1,3 @@
-@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
 @inherits PaneComponent
 @inject IInboxBriefingInputs Inputs
@@ -193,7 +192,6 @@
 </section>
 
 @code {
-    [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
     [Parameter] public string? InitialMailbox { get; set; }
     [Parameter] public EventCallback AttentionChanged { get; set; }
 
@@ -202,19 +200,7 @@
 
     protected override void OnInitialized() => _state = new(Inputs, Jobs, Failures, Logger);
 
-    protected override async Task OnParametersSetAsync()
-    {
-        var authentication = Authentication;
-        if (!authentication.IsCompletedSuccessfully)
-        {
-            await _state.SetInputsAsync(null, InitialMailbox, []);
-        }
-        var owner = OwnerIdentity.GetOwnerId((await authentication).User);
-        if (ReferenceEquals(authentication, Authentication))
-        {
-            await _state.SetInputsAsync(owner, InitialMailbox, Context.WorkItems);
-        }
-    }
+    protected override Task OnParametersSetAsync() => _state.SetInputsAsync(Context.OwnerId, InitialMailbox, Context.WorkItems);
 
     private Task RefreshAsync() => _state.RefreshAsync(() => Context.JobsChanged.InvokeAsync());
     private Task EditAsync(BriefingEditKind kind, string[] ids, int? index = null) =>

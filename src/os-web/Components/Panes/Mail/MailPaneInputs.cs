@@ -10,32 +10,34 @@ internal static class MailPaneInputs
 {
     internal static IServiceCollection AddMailPaneInputs(this IServiceCollection services)
     {
-        services.TryAddSingleton<IMailPaneInbox, MailPaneInbox>();
-        services.TryAddSingleton<CleanupPlanStore>();
-        services.TryAddSingleton<CleanupInstructionStore>();
-        services.TryAddSingleton<IMailPaneCleanup, MailPaneCleanup>();
-        services.TryAddSingleton<IMailboxSelection, MailboxSelectionInput>();
+        services.TryAddScoped<IMailPaneInbox, MailPaneInbox>();
+        services.TryAddScoped<CleanupPlanStore>();
+        services.TryAddScoped<CleanupInstructionStore>();
+        services.TryAddScoped<IMailPaneCleanup, MailPaneCleanup>();
+        services.TryAddScoped<IMailboxSelection, MailboxSelectionInput>();
         services.TryAddSingleton<IMailboxOperationStore, MailboxOperationService>();
-        services.TryAddSingleton<IMailboxSelectionStore, MailboxSelectionStore>();
+        services.TryAddScoped<IMailboxSelectionStore, MailboxSelectionStore>();
         services.TryAddSingleton<MailboxToolsFactory>();
-        services.TryAddSingleton<InboxBriefingStore>();
-        services.TryAddSingleton<IInboxBriefingSource>(services => services.GetRequiredService<InboxBriefingStore>());
-        services.TryAddSingleton<IInboxBriefingInputs, InboxBriefingPaneInputs>();
+        services.TryAddScoped<InboxBriefingStore>();
+        services.TryAddScoped<IInboxBriefingSource>(services => services.GetRequiredService<InboxBriefingStore>());
+        services.TryAddScoped<IInboxBriefingInputs, InboxBriefingPaneInputs>();
         return services;
     }
 
-    private sealed class MailboxSelectionInput(IMailboxSelectionStore selections, MailboxToolsFactory factory) : IMailboxSelection
+    private sealed class MailboxSelectionInput(IMailboxSelectionStore selections, MailboxToolsFactory factory,
+        ICurrentUser currentUser) : IMailboxSelection
     {
-        public MailboxSelection? Load(Guid ownerId) => selections.Load(ownerId).SelectedAlias is { Length: > 0 } alias
-            && !string.IsNullOrWhiteSpace(alias) ? Describe(ownerId, alias) : null;
+        public async Task<MailboxSelection?> LoadAsync(CancellationToken ct) =>
+            (await selections.LoadAsync(ct)).SelectedAlias is { Length: > 0 } alias
+                && !string.IsNullOrWhiteSpace(alias) ? Describe(alias) : null;
 
-        public MailboxSelection Select(Guid ownerId, string alias, DateTimeOffset selectedAtUtc)
+        public async Task<MailboxSelection> SelectAsync(string alias, DateTimeOffset selectedAtUtc, CancellationToken ct)
         {
-            selections.Save(ownerId, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = selectedAtUtc });
-            return Describe(ownerId, alias);
+            await selections.SaveAsync(new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = selectedAtUtc }, ct);
+            return Describe(alias);
         }
 
-        private MailboxSelection Describe(Guid ownerId, string alias) => new(alias, factory.Create(ownerId, alias).MailboxStatus());
+        private MailboxSelection Describe(string alias) => new(alias, factory.Create(currentUser.User.Id, alias).MailboxStatus());
     }
 
     private sealed class MailPaneInbox(IInboxStore store, IMessageEmbeddingStore? embeddings = null, EmbeddingSettings? settings = null)
@@ -47,12 +49,12 @@ internal static class MailPaneInputs
 
         public bool SimilarityEnabled => embeddings is not null && settings is not null;
 
-        public async Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(Guid ownerId, string alias, string messageId, CancellationToken ct) =>
+        public async Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(string alias, string messageId, CancellationToken ct) =>
             !SimilarityEnabled ? []
-            : (await embeddings!.FindSimilarMessagesAsync(ownerId, alias, messageId, SimilarLimit, ct))
+            : (await embeddings!.FindSimilarMessagesAsync(alias, messageId, SimilarLimit, ct))
                 .Select(m => new PaneSimilarMessage(m.MessageId, m.Sender, m.Subject, m.ReceivedAtUtc, m.Similarity)).ToArray();
 
-        public async Task<PaneInboxOverview> GetOverviewAsync(Guid ownerId, PaneInboxQuery query, CancellationToken ct)
+        public async Task<PaneInboxOverview> GetOverviewAsync(PaneInboxQuery query, CancellationToken ct)
         {
             var sort = query.Sort switch
             {
@@ -62,7 +64,7 @@ internal static class MailPaneInputs
                 PaneInboxSort.Subject => InboxSort.Subject,
                 _ => throw new ArgumentOutOfRangeException(nameof(query), query.Sort, "Unknown Inbox sort.")
             };
-            var result = await store.GetOverviewAsync(ownerId, new InboxQuery(query.Mailbox, query.Search, query.UnreadOnly,
+            var result = await store.GetOverviewAsync(new InboxQuery(query.Mailbox, query.Search, query.UnreadOnly,
                 sort, query.Limits.ToDictionary(pair => ToStoreGroup(pair.Key), pair => pair.Value)), ct);
             return new(result.Mailboxes.Select(ToPaneMailbox).ToArray(), result.Groups.Select(page => ToPanePage(page, page.Group switch
             {
@@ -73,8 +75,8 @@ internal static class MailPaneInputs
             })).ToArray(), result.NeedsYouTotal);
         }
 
-        public Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct) =>
-            store.SetHandledAsync(ownerId, alias, messageId, handled, ct);
+        public Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct) =>
+            store.SetHandledAsync(alias, messageId, handled, ct);
 
         private static InboxGroup ToStoreGroup(PaneInboxGroup group) => group switch
         {
@@ -87,11 +89,11 @@ internal static class MailPaneInputs
 
     private sealed class MailPaneCleanup(CleanupPlanStore store, CleanupInstructionStore instructions) : IMailPaneCleanup
     {
-        public async Task<IReadOnlyList<PaneCleanupInstruction>> ListInstructionsAsync(Guid ownerId, string alias, CancellationToken ct) =>
-            (await instructions.ListAsync(ownerId, alias, ct)).Select(i => new PaneCleanupInstruction(i.Id, i.MailboxAlias, i.Name, i.Text)).ToArray();
+        public async Task<IReadOnlyList<PaneCleanupInstruction>> ListInstructionsAsync(string alias, CancellationToken ct) =>
+            (await instructions.ListAsync(alias, ct)).Select(i => new PaneCleanupInstruction(i.Id, i.MailboxAlias, i.Name, i.Text)).ToArray();
 
-        public async Task<PaneCleanupInstructionResult> SaveInstructionAsync(Guid ownerId, string? alias, string name, string text,
-            CancellationToken ct) => (await instructions.SaveAsync(ownerId, alias, name, text, ct)).Result switch
+        public async Task<PaneCleanupInstructionResult> SaveInstructionAsync(string? alias, string name, string text,
+            CancellationToken ct) => (await instructions.SaveAsync(alias, name, text, ct)).Result switch
             {
                 CleanupInstructionSaveResult.Saved => PaneCleanupInstructionResult.Saved,
                 CleanupInstructionSaveResult.MailboxNotFound => PaneCleanupInstructionResult.MailboxNotFound,
@@ -99,26 +101,26 @@ internal static class MailPaneInputs
                 _ => PaneCleanupInstructionResult.Invalid
             };
 
-        public Task<bool> DeleteInstructionAsync(Guid ownerId, Guid id, CancellationToken ct) => instructions.DeleteAsync(ownerId, id, ct);
+        public Task<bool> DeleteInstructionAsync(Guid id, CancellationToken ct) => instructions.DeleteAsync(id, ct);
 
-        public async Task<PaneCleanupPlan?> GetLatestPlanAsync(Guid ownerId, string alias, CancellationToken ct) =>
-            ToPanePlan(await store.GetLatestAsync(ownerId, alias, ct));
+        public async Task<PaneCleanupPlan?> GetLatestPlanAsync(string alias, CancellationToken ct) =>
+            ToPanePlan(await store.GetLatestAsync(alias, ct));
 
-        public async Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid ownerId, Guid planId, string groupKey, bool keepSender, CancellationToken ct) =>
-            ToPanePlan(await store.ExcludeGroupAsync(ownerId, planId, groupKey, keepSender, ct));
+        public async Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid planId, string groupKey, bool keepSender, CancellationToken ct) =>
+            ToPanePlan(await store.ExcludeGroupAsync(planId, groupKey, keepSender, ct));
 
-        public Task<bool> KeepSenderAsync(Guid ownerId, string alias, string messageId, CancellationToken ct) =>
-            store.KeepSenderAsync(ownerId, alias, messageId, ct);
+        public Task<bool> KeepSenderAsync(string alias, string messageId, CancellationToken ct) =>
+            store.KeepSenderAsync(alias, messageId, ct);
 
-        public async Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(Guid ownerId, string alias, CancellationToken ct) =>
-            (await store.ListPreferencesAsync(ownerId, alias, ct))
+        public async Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(string alias, CancellationToken ct) =>
+            (await store.ListPreferencesAsync(alias, ct))
                 .Select(p => new PaneSenderPreference(p.SenderKey, p.KeepAlways, p.Learned, p.Approved, p.Declined)).ToArray();
 
-        public Task<bool> ForgetSenderAsync(Guid ownerId, string alias, string sender, CancellationToken ct) =>
-            store.ForgetSenderAsync(ownerId, alias, sender, ct);
+        public Task<bool> ForgetSenderAsync(string alias, string sender, CancellationToken ct) =>
+            store.ForgetSenderAsync(alias, sender, ct);
 
-        public Task<int> ResetPreferencesAsync(Guid ownerId, string alias, CancellationToken ct) =>
-            store.ResetPreferencesAsync(ownerId, alias, ct);
+        public Task<int> ResetPreferencesAsync(string alias, CancellationToken ct) =>
+            store.ResetPreferencesAsync(alias, ct);
 
         internal static PaneCleanupPlan? ToPanePlan(CleanupPlanView? plan) => plan is null ? null
             : new(plan.Id, plan.MailboxAlias, plan.Status switch
@@ -134,41 +136,41 @@ internal static class MailPaneInputs
     }
 
     private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
-        CleanupPlanStore plans, InboxTriageStore triage, IServiceScopeFactory scopes) : IInboxBriefingInputs
+        CleanupPlanStore plans, InboxTriageStore triage, IServiceScopeFactory scopes, ICurrentUser currentUser) : IInboxBriefingInputs
     {
-        public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
-            (await briefings.MailboxesAsync(owner, ct)).Select(ToPaneMailbox).ToArray();
+        public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(CancellationToken ct) =>
+            (await briefings.MailboxesAsync(ct)).Select(ToPaneMailbox).ToArray();
 
-        public Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct) =>
-            briefings.ReadAsync(owner, alias, ct);
+        public Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct) =>
+            briefings.ReadAsync(alias, ct);
 
-        public Task<InboxDigestSummary?> ReadDigestAsync(Guid owner, string alias, CancellationToken ct) =>
-            briefings.ReadDigestAsync(owner, alias, ct);
+        public Task<InboxDigestSummary?> ReadDigestAsync(string alias, CancellationToken ct) =>
+            briefings.ReadDigestAsync(alias, ct);
 
-        public Task<InboxBriefing?> ReadAutomaticPageAsync(Guid owner, string alias, int offset, int count, CancellationToken ct) =>
-            briefings.ReadAutomaticPageAsync(owner, alias, offset, count, ct);
+        public Task<InboxBriefing?> ReadAutomaticPageAsync(string alias, int offset, int count, CancellationToken ct) =>
+            briefings.ReadAutomaticPageAsync(alias, offset, count, ct);
 
-        public Task<InboxTriageStatus?> TriageStatusAsync(Guid owner, string alias, CancellationToken ct) =>
-            triage.StatusAsync(owner, alias, ct);
+        public Task<InboxTriageStatus?> TriageStatusAsync(string alias, CancellationToken ct) =>
+            triage.StatusAsync(alias, ct);
 
-        public Task<bool> SetTriageConsentAsync(Guid owner, string alias, Guid disclosedGrant, bool enabled, CancellationToken ct) =>
-            triage.SetConsentAsync(owner, alias, disclosedGrant, enabled, ct);
+        public Task<bool> SetTriageConsentAsync(string alias, Guid disclosedGrant, bool enabled, CancellationToken ct) =>
+            triage.SetConsentAsync(alias, disclosedGrant, enabled, ct);
 
-        public async Task<BriefingOriginal?> ReadOriginalAsync(Guid owner, string alias, BriefingMessage message, CancellationToken ct)
+        public async Task<BriefingOriginal?> ReadOriginalAsync(string alias, BriefingMessage message, CancellationToken ct)
         {
-            var cached = await mail.ReadMessageAsync(owner, alias, message.Id, ct);
+            var cached = await mail.ReadMessageAsync(alias, message.Id, ct);
             if (cached?.Id != InboxStore.ContentId(alias, message.ContentVersion, message.Id))
             {
                 return null;
             }
-            // The account resolver is per request, so bind the owner's account in its own scope.
-            await using var scope = scopes.CreateAsyncScope();
-            var account = await scope.ServiceProvider.GetRequiredService<IConnectedAccountResolver>().GetAsync(owner, alias, ct);
+            var user = currentUser.User;
+            await using var scope = await scopes.CreateUserScopeAsync(user);
+            var account = await scope.ServiceProvider.GetRequiredService<IConnectedAccountResolver>().GetAsync(user.Id, alias, ct);
             return new(cached.Body, account?.Get<IMessageLinkFeature>()?.WebLink(message.Id));
         }
 
-        public Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct) =>
-            briefings.UpdateAsync(owner, alias, revision, briefing =>
+        public Task<bool> UpdateAsync(string alias, Guid revision, BriefingEdit edit, CancellationToken ct) =>
+            briefings.UpdateAsync(alias, revision, briefing =>
             {
                 var ids = edit.Ids.ToHashSet(StringComparer.Ordinal);
                 var targets = briefing.Messages.Where(m => ids.Contains(m.Id)).ToArray();
@@ -204,11 +206,11 @@ internal static class MailPaneInputs
             _ => throw new ArgumentOutOfRangeException(nameof(edit))
         };
 
-        public async Task<PaneCleanupPlan?> ReadPlanAsync(Guid owner, string alias, Guid planId, CancellationToken ct) =>
-            await plans.GetAsync(owner, planId, ct) is { } plan && plan.MailboxAlias == alias && plan.Source == CleanupPlanSource.Briefing
+        public async Task<PaneCleanupPlan?> ReadPlanAsync(string alias, Guid planId, CancellationToken ct) =>
+            await plans.GetAsync(planId, ct) is { } plan && plan.MailboxAlias == alias && plan.Source == CleanupPlanSource.Briefing
                 ? MailPaneCleanup.ToPanePlan(plan) : null;
 
-        public async Task<PaneCleanupPlan?> SelectAsync(Guid owner, string alias, Guid planId, string key, bool selected, CancellationToken ct) =>
-            MailPaneCleanup.ToPanePlan(await plans.SetBriefingGroupSelectedAsync(owner, alias, planId, key, selected, ct));
+        public async Task<PaneCleanupPlan?> SelectAsync(string alias, Guid planId, string key, bool selected, CancellationToken ct) =>
+            MailPaneCleanup.ToPanePlan(await plans.SetBriefingGroupSelectedAsync(alias, planId, key, selected, ct));
     }
 }

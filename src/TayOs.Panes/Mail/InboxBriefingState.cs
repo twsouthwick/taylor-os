@@ -75,28 +75,28 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
             JobKind.SyncInbox or JobKind.TriageInbox or JobKind.DigestInboxBriefing or JobKind.ApplyCleanupPlan))
         .Select(job => (job.Id, job.Kind, job.Status, job.Message, job.UpdatedAt));
 
-    public Task ChangeMailboxAsync(string? alias) => RunAsync((owner, ct) =>
+    public Task ChangeMailboxAsync(string? alias) => RunAsync(ct =>
     {
         ResetMailbox(alias);
-        return LoadAsync(owner, ct);
+        return LoadAsync(ct);
     });
 
-    public Task RefreshAsync(Func<Task> jobsChanged) => RunAsync(async (owner, ct) =>
+    public Task RefreshAsync(Func<Task> jobsChanged) => RunAsync(async ct =>
     {
         var kind = Triage?.Enabled == true ? JobKind.SyncInbox : JobKind.DigestInboxBriefing;
         if (Alias is not { } alias || Active(kind)) return;
         CloseReview();
-        var job = await jobs.QueueAsync(owner, new(Guid.NewGuid().ToString("N"), "mail",
+        var job = await jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "mail",
             kind == JobKind.SyncInbox ? "Refresh Inbox" : "Refresh Inbox briefing", Kind: kind, ConnectionAlias: alias), ct);
         ct.ThrowIfCancellationRequested();
         RefreshStatus = job.Message;
         await jobsChanged();
     });
 
-    public Task EditAsync(BriefingEdit edit, Func<Task> attentionChanged) => RunAsync(async (owner, ct) =>
+    public Task EditAsync(BriefingEdit edit, Func<Task> attentionChanged) => RunAsync(async ct =>
     {
         if (Alias is not { } alias || Briefing is not { } briefing) return;
-        var updated = await inputs.UpdateAsync(owner, alias, briefing.Revision, edit, ct);
+        var updated = await inputs.UpdateAsync(alias, briefing.Revision, edit, ct);
         ct.ThrowIfCancellationRequested();
         if (!updated)
         {
@@ -107,37 +107,37 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
             await attentionChanged();
         }
         ct.ThrowIfCancellationRequested();
-        await LoadAsync(owner, ct);
+        await LoadAsync(ct);
     });
 
-    public Task ReviewAsync(BriefingCleanupScope scope, bool deleteFyi, Func<Task> jobsChanged) => RunAsync(async (owner, ct) =>
+    public Task ReviewAsync(BriefingCleanupScope scope, bool deleteFyi, Func<Task> jobsChanged) => RunAsync(async ct =>
     {
         if (Alias is not { } alias || Briefing is not { } briefing || ReviewOpen || Mailbox?.CleanupEnabled != true) return;
-        var job = await jobs.QueueAsync(owner, new(Guid.NewGuid().ToString("N"), "mail", "Prepare Inbox briefing cleanup",
+        var job = await jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Prepare Inbox briefing cleanup",
             Kind: JobKind.PrepareBriefingCleanup, ConnectionAlias: alias)
         {
             BriefingCleanup = new(briefing.JobId, briefing.Revision, scope, deleteFyi)
         }, ct);
         ct.ThrowIfCancellationRequested();
         _previewId = job.Id;
-        await LoadAsync(owner, ct);
+        await LoadAsync(ct);
         ct.ThrowIfCancellationRequested();
         await jobsChanged();
     });
 
-    public Task SelectAsync(string key, bool selected) => RunAsync(async (owner, ct) =>
+    public Task SelectAsync(string key, bool selected) => RunAsync(async ct =>
     {
         if (Alias is not { } alias || Plan is not { } plan) return;
-        var updated = await inputs.SelectAsync(owner, alias, plan.Id, key, selected, ct);
+        var updated = await inputs.SelectAsync(alias, plan.Id, key, selected, ct);
         ct.ThrowIfCancellationRequested();
         Plan = updated;
         if (Plan is null) ReviewStatus = "The preview changed or expired. Open a new review.";
     });
 
-    public Task ApplyAsync(Func<Task> jobsChanged) => RunAsync(async (owner, ct) =>
+    public Task ApplyAsync(Func<Task> jobsChanged) => RunAsync(async ct =>
     {
         if (Alias is not { } alias || Plan is not { Status: PaneCleanupStatus.Prepared, Included: > 0 } plan) return;
-        var job = await jobs.QueueAsync(owner, new($"apply:{plan.Id:N}", "mail", "Apply Inbox briefing cleanup",
+        var job = await jobs.QueueAsync(new($"apply:{plan.Id:N}", "mail", "Apply Inbox briefing cleanup",
             Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: alias, PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest), ct);
         ct.ThrowIfCancellationRequested();
         CloseReview();
@@ -151,17 +151,17 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
         Plan = null;
     }
 
-    public Task ToggleOriginalAsync(BriefingMessage message) => RunAsync(async (owner, ct) =>
+    public Task ToggleOriginalAsync(BriefingMessage message) => RunAsync(async ct =>
     {
         if (Alias is not { } alias || _originals.Remove(message.Id)) return;
-        var original = await inputs.ReadOriginalAsync(owner, alias, message, ct);
+        var original = await inputs.ReadOriginalAsync(alias, message, ct);
         ct.ThrowIfCancellationRequested();
         _originals[message.Id] = original;
     });
 
-    private async Task LoadAsync(Guid owner, CancellationToken ct)
+    private async Task LoadAsync(CancellationToken ct)
     {
-        var mailboxes = await inputs.MailboxesAsync(owner, ct);
+        var mailboxes = await inputs.MailboxesAsync(ct);
         ct.ThrowIfCancellationRequested();
         Mailboxes = mailboxes;
         if (Mailbox is null)
@@ -169,9 +169,9 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
             ResetMailbox(mailboxes.FirstOrDefault()?.Alias);
         }
         var alias = Alias;
-        var briefing = alias is null ? null : await inputs.ReadAsync(owner, alias, ct);
+        var briefing = alias is null ? null : await inputs.ReadAsync(alias, ct);
         ct.ThrowIfCancellationRequested();
-        var triage = alias is null ? null : await inputs.TriageStatusAsync(owner, alias, ct);
+        var triage = alias is null ? null : await inputs.TriageStatusAsync(alias, ct);
         ct.ThrowIfCancellationRequested();
         if (briefing?.Revision != Briefing?.Revision)
         {
@@ -185,10 +185,10 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
         Triage = triage;
         if (_previewId is { } id && alias is not null)
         {
-            var job = _workItems.FirstOrDefault(job => job.Id == id) ?? await jobs.GetByIdAsync(owner, id, ct);
+            var job = _workItems.FirstOrDefault(job => job.Id == id) ?? await jobs.GetByIdAsync(id, ct);
             ct.ThrowIfCancellationRequested();
             var plan = job?.Status == WorkItemStatus.Completed && Guid.TryParse(id, out var planId)
-                ? await inputs.ReadPlanAsync(owner, alias, planId, ct) : null;
+                ? await inputs.ReadPlanAsync(alias, planId, ct) : null;
             ct.ThrowIfCancellationRequested();
             Plan = plan;
             ReviewStatus = plan is { Status: not PaneCleanupStatus.Prepared }
@@ -214,9 +214,9 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
         CloseReview();
     }
 
-    private async Task RunAsync(Func<Guid, CancellationToken, Task> action, bool clearNotice = true)
+    private async Task RunAsync(Func<CancellationToken, Task> action, bool clearNotice = true)
     {
-        if (_disposed || Busy || _owner is not Guid owner) return;
+        if (_disposed || Busy || _owner is null) return;
         using var operation = new CancellationTokenSource();
         _operation = operation;
         var ct = operation.Token;
@@ -227,11 +227,11 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
         }
         try
         {
-            await action(owner, ct);
+            await action(ct);
             while (_reloadRequested && !ct.IsCancellationRequested)
             {
                 _reloadRequested = false;
-                await LoadAsync(owner, ct);
+                await LoadAsync(ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace TayOs.Panes.Tests.Mail;
 
-internal sealed class FakeBriefing : IInboxBriefingInputs
+internal sealed class FakeBriefing(Guid ownerId = default) : IInboxBriefingInputs
 {
     private static readonly DateTimeOffset Now = new(2026, 3, 9, 8, 0, 0, TimeSpan.Zero);
     public List<(Guid, string, string)> Originals { get; } = [];
@@ -28,55 +28,55 @@ internal sealed class FakeBriefing : IInboxBriefingInputs
             new("j", "Deals", "Promo", "Move to Deleted Items", 1, false, 0, 0, 0, 0)
         ]);
 
-    public Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
+    public Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<PaneInboxMailbox>>([
             new("outlook-1", "Work", "Outlook", Now, null, false, false, true),
             new("gmail-1", "Personal", "Gmail", Now, null, false, false)
         ]);
 
-    public Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct)
+    public Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct)
     {
-        Reads.Add((owner, alias));
+        Reads.Add((ownerId, alias));
         return Task.FromResult<InboxBriefing?>(alias == "outlook-1" ? Briefing : null);
     }
 
-    public Task<InboxTriageStatus?> TriageStatusAsync(Guid owner, string alias, CancellationToken ct) => Task.FromResult(Triage);
+    public Task<InboxTriageStatus?> TriageStatusAsync(string alias, CancellationToken ct) => Task.FromResult(Triage);
 
-    public Task<InboxDigestSummary?> ReadDigestAsync(Guid owner, string alias, CancellationToken ct) =>
+    public Task<InboxDigestSummary?> ReadDigestAsync(string alias, CancellationToken ct) =>
         Task.FromResult<InboxDigestSummary?>(alias == "outlook-1"
             ? new(Briefing.Automatic, Briefing.Messages.Count, Briefing.Messages.Count(m => m.Section == BriefingSection.Fyi),
                 Briefing.Messages.Count(m => m.Section == BriefingSection.Junk)) : null);
 
-    public Task<InboxBriefing?> ReadAutomaticPageAsync(Guid owner, string alias, int offset, int count, CancellationToken ct)
+    public Task<InboxBriefing?> ReadAutomaticPageAsync(string alias, int offset, int count, CancellationToken ct)
     {
         PageReads.Add((offset, count));
         return Task.FromResult<InboxBriefing?>(alias == "outlook-1"
             ? Briefing with { Messages = Briefing.Messages.Skip(offset).Take(count).ToArray() } : null);
     }
 
-    public Task<bool> SetTriageConsentAsync(Guid owner, string alias, Guid disclosedGrant, bool enabled, CancellationToken ct)
+    public Task<bool> SetTriageConsentAsync(string alias, Guid disclosedGrant, bool enabled, CancellationToken ct)
     {
         if (Triage?.GrantRevision != disclosedGrant) return Task.FromResult(false);
         Triage = Triage with { Enabled = enabled, WaitingForSync = enabled };
         return Task.FromResult(true);
     }
 
-    public Task<BriefingOriginal?> ReadOriginalAsync(Guid owner, string alias, BriefingMessage message, CancellationToken ct)
+    public Task<BriefingOriginal?> ReadOriginalAsync(string alias, BriefingMessage message, CancellationToken ct)
     {
-        Originals.Add((owner, alias, message.Id));
+        Originals.Add((ownerId, alias, message.Id));
         return Task.FromResult<BriefingOriginal?>(new("Synthetic <preview>", "https://outlook.office.com/mail/inbox/id/test"));
     }
 
-    public Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct)
+    public Task<bool> UpdateAsync(string alias, Guid revision, BriefingEdit edit, CancellationToken ct)
     {
         Edits.Add(edit);
         return Task.FromResult(true);
     }
 
-    public Task<PaneCleanupPlan?> ReadPlanAsync(Guid owner, string alias, Guid planId, CancellationToken ct) =>
+    public Task<PaneCleanupPlan?> ReadPlanAsync(string alias, Guid planId, CancellationToken ct) =>
         Task.FromResult<PaneCleanupPlan?>(alias == Plan.MailboxAlias && planId == Plan.Id ? Plan : null);
 
-    public Task<PaneCleanupPlan?> SelectAsync(Guid owner, string alias, Guid planId, string key, bool selected, CancellationToken ct)
+    public Task<PaneCleanupPlan?> SelectAsync(string alias, Guid planId, string key, bool selected, CancellationToken ct)
     {
         Assert.Equal(("outlook-1", Plan.Id, "j", false), (alias, planId, key, selected));
         Plan = Plan with { Digest = "updated-digest", Groups = [Plan.Groups[0], Plan.Groups[1] with { Excluded = true }] };
