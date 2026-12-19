@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using TayOs.ServiceDefaults;
 using TayOs.Services.News;
 using Xunit;
 
@@ -162,6 +163,22 @@ public sealed class NewsBrowserEndpointTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/sign-in", ValidRequest())).StatusCode);
     }
 
+    [Theory]
+    [InlineData(null, HttpStatusCode.ServiceUnavailable, "Unhealthy")]
+    [InlineData(Key, HttpStatusCode.OK, "Healthy")]
+    public async Task AnonymousProbesCheckConfigurationWithoutOpeningAWindow(string? key, HttpStatusCode ready, string status)
+    {
+        await using var app = await StartAsync(key);
+        using var client = Client(app, key: null);
+        using var live = await client.GetAsync("/alive");
+        using var health = await client.GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal(ready, health.StatusCode);
+        Assert.Equal(status, await health.Content.ReadAsStringAsync());
+        Assert.Empty(app.Services.GetRequiredService<SignInWindowsTests.FakeHost>().Opened);
+    }
+
     [Fact]
     public async Task StartFinishAndCancelUseTheAttemptId()
     {
@@ -200,12 +217,15 @@ public sealed class NewsBrowserEndpointTests
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
         builder.WebHost.UseTestServer();
+        builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = null;
+        builder.AddServiceDefaults();
         builder.Configuration["NewsBrowser:Key"] = key;
         builder.Services.AddSingleton<SignInWindowsTests.FakeHost>();
         builder.Services.AddSingleton<IBrowserHost>(services => services.GetRequiredService<SignInWindowsTests.FakeHost>());
         builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider());
         builder.Services.AddNewsBrowserWorker();
         var app = builder.Build();
+        app.MapDefaultEndpoints();
         app.MapNewsBrowserSignIn();
         await app.StartAsync();
         return app;

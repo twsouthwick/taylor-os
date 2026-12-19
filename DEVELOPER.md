@@ -18,8 +18,9 @@ For installing and running Taylor OS, see [README.md](README.md).
 | `src/TayOs.Panes/Messages` | The Messages pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Messages` namespace. It lists the owner's recent conversations (source, subject, participant and message counts, latest activity and Needs you) with each connection's last Inbox sync through `IMessagesPaneSource`, which carries no message text. The host adapter reads Core's `IMessageThreadSource` and the Inbox sync state; the pane generates no content. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Today` | The Today pane (components, descriptor and scoped styles) in the shared Razor Class Library, with its `today.js` time-zone module in the library's `wwwroot`. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. Outlook and Inbox sync, persistence and job execution stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues Outlook import and clear jobs through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
-| `src/TayOs.NewsBrowser` | The separate publisher sign-in worker. It opens isolated Playwright browser windows, routes every request through `BrowserRequestPolicy` and its own hardened HTTP client, and returns the publisher's cookies to the web host, which encrypts and stores them. A build check allows only the Core project reference. See [its README](src/TayOs.NewsBrowser/README.md). |
+| `src/TayOs.NewsBrowser` | The separate publisher sign-in worker. It opens isolated Playwright browser windows, routes every request through `BrowserRequestPolicy` and its own hardened HTTP client, and returns the publisher's cookies to the web host, which encrypts and stores them. A build check allows only Core and ServiceDefaults project references. See [its README](src/TayOs.NewsBrowser/README.md). |
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, plus the News sign-in worker for local runs, and passes resource references and connection settings to the host. |
+| `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web` and `news-browser`. |
 | `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
@@ -134,6 +135,29 @@ and temporary HTTP errors use the durable job retry policy; cancelling a job doe
 The PostgreSQL image must include pgvector;
 the migration creates its extension and an HNSW index for 1536-dimensional embeddings.
 Other dimensions are supported with exact nearest-neighbor search.
+
+### Health, telemetry, and HTTP policy
+
+Both executables expose anonymous, status-only `/alive` and `/health` endpoints. `/alive` only
+checks the process. `/health` checks that the web host can connect to PostgreSQL (after startup
+migrations) or, for `news-browser`, that the worker has its shared key and valid options. It doesn't
+launch Chromium, call identity or data providers, or depend on the optional Redis cache. The AppHost
+uses `/health` for resource readiness; it supplies the News worker's endpoint through service
+discovery. The worker remains optional for web startup.
+
+The Aspire dashboard receives inbound HTTP traces and HTTP-duration and .NET runtime metrics when
+`OTEL_EXPORTER_OTLP_ENDPOINT` is set. Request telemetry includes only the method, static route
+template and response status, not actual URLs, route values, headers, exceptions or bodies.
+The exporter does not collect outbound HTTP, database, or Redis traces, or application logs. Logs
+still go to the normal process output. See [Monitoring](deploy/OPERATIONS.md#monitoring) for self-hosting.
+
+Standard HTTP resilience is opt-in, not a factory default. Only the dedicated Graph and Google
+calendar read clients use it: one retry for transient GET/HEAD failures, leaving HTTP 429 to
+the existing job policy. Calendar refresh exchanges use a separate client without resilience.
+Mailbox and calendar writes, OAuth backchannels and refreshes, and embedding POSTs don't use the
+standard handler. Neither do the News clients: publisher sign-in requests aren't replayed, and feed
+and browser fetches keep their own SSRF checks, manual redirects, per-origin pacing, Retry-After and
+deadlines.
 
 ## Build and test
 

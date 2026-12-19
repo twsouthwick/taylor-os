@@ -1,4 +1,6 @@
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -13,6 +15,47 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class SyncCalendarJobHandlerTests
 {
+    [Theory]
+    [InlineData(nameof(IOutlookCalendarProvider), "GET", HttpStatusCode.ServiceUnavailable, 2)]
+    [InlineData(nameof(IGoogleCalendarProvider), "GET", HttpStatusCode.ServiceUnavailable, 2)]
+    [InlineData(nameof(IOutlookCalendarProvider), "GET", HttpStatusCode.TooManyRequests, 1)]
+    [InlineData(nameof(IOutlookCalendarProvider), "POST", HttpStatusCode.ServiceUnavailable, 1)]
+    [InlineData(SyncCalendarJobHandler.GrantRefreshClientName, "POST", HttpStatusCode.ServiceUnavailable, 1)]
+    public async Task OnlySafeCalendarReadsRetryTransientFailures(string name, string method, HttpStatusCode status, int attempts)
+    {
+        var calls = 0;
+        var services = new ServiceCollection();
+        SyncCalendarJobHandler.Register(services);
+        services.AddSingleton(new ConnectedAccountSettings(_ => null));
+        services.AddSingleton(Substitute.For<IDelegatedTokenRefresher>());
+        services.AddSingleton(TimeProvider.System);
+        services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => new ScriptedTransport(
+            () => Interlocked.Increment(ref calls) == 1 ? status : HttpStatusCode.OK));
+        services.PostConfigureAll<HttpStandardResilienceOptions>(options =>
+        {
+            options.Retry.Delay = TimeSpan.Zero;
+            options.Retry.UseJitter = false;
+        });
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        _ = scope.ServiceProvider.GetRequiredService<IOutlookCalendarProvider>();
+        _ = scope.ServiceProvider.GetRequiredService<IGoogleCalendarProvider>();
+        using var client = name == SyncCalendarJobHandler.GrantRefreshClientName
+            ? scope.ServiceProvider.GetRequiredKeyedService<HttpClient>(name)
+            : provider.GetRequiredService<IHttpClientFactory>().CreateClient(name);
+        using var request = new HttpRequestMessage(new HttpMethod(method), "https://calendar.example.test/");
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(attempts, calls);
+        Assert.Equal(attempts == 1 ? status : HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private sealed class ScriptedTransport(Func<HttpStatusCode> status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status()) { RequestMessage = request });
+    }
+
     [Fact]
     public async Task RefreshesAnExpiringGrantAndSavesTheSnapshotForTheSameOwnerAndLease()
     {
@@ -281,7 +324,7 @@ public sealed class SyncCalendarJobHandlerTests
         public Harness(string provider = ConnectedAccountSettings.Graph, HttpClient? graphClient = null)
         {
             Outlook = graphClient is null ? Substitute.For<IOutlookCalendarProvider>() :
-                new GraphCalendarProvider(graphClient, new ConnectedAccountSettings(key => key switch
+                new GraphCalendarProvider(graphClient, graphClient, new ConnectedAccountSettings(key => key switch
                 {
                     "GRAPH_CLIENT_ID" => GraphClientId,
                     "GRAPH_CLIENT_SECRET" => "synthetic-secret",

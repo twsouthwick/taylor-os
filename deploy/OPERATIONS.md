@@ -191,8 +191,19 @@ image tag; older images can't read a newer schema.
 ## Monitoring
 
 Taylor OS writes structured application logs to standard output (`docker compose logs taylor-os`).
-There is no health endpoint or telemetry exporter yet. Application logs and the per-attempt job logs
-are designed to be safe to collect; saved job results are not:
+The Compose stack still uses PostgreSQL's `pg_isready` before starting the web container. It does not
+require an app-level probe, Aspire dashboard, or collector. For an external monitor, `GET /alive`
+checks the web process and `GET /health` checks its PostgreSQL connection. The optional Redis cache
+does not affect readiness. The endpoints return plain `Healthy` (200) or `Unhealthy` (503), with no
+dependency details or credentials. Probes can use the same HTTPS hostname as the dashboard, or the
+container's internal port with an allowed `Host` header.
+
+To opt in to OpenTelemetry, pass `OTEL_EXPORTER_OTLP_ENDPOINT` and any required OTLP protocol or
+authentication settings to the `taylor-os` container environment (for example, via a Compose override).
+Leave the endpoint unset to disable export. Only inbound request timing, method, route template and
+status, plus .NET runtime metrics, are exported. Do not put secrets in telemetry resource attributes.
+
+Application logs and the per-attempt job logs are designed to be safe to collect; saved job results are not:
 
 - Application logs and per-attempt job logs never contain tokens, client secrets, authorization
   headers, cookies, prompts or message text (subjects, previews and bodies). Provider failures are
