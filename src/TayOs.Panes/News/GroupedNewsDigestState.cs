@@ -10,6 +10,7 @@ public sealed class GroupedNewsDigestState(
     ILogger logger) : IDisposable
 {
     private CancellationTokenSource? _ownerLifetime;
+    private readonly HashSet<Guid> _savingOwners = [];
     private Guid _owner;
     private string? _completion;
     private int _loadVersion;
@@ -20,7 +21,7 @@ public sealed class GroupedNewsDigestState(
     public IReadOnlyList<NewsPreference>? Preferences { get; private set; }
     public NewsRanking? Ranking { get; private set; }
     public PreferenceFailure? PreferenceError { get; private set; }
-    public bool Saving { get; private set; }
+    public bool Saving => _savingOwners.Contains(_owner);
     public bool Loading { get; private set; }
     public bool LoadFailed { get; private set; }
 
@@ -43,7 +44,6 @@ public sealed class GroupedNewsDigestState(
             Preferences = null;
             Ranking = null;
             PreferenceError = null;
-            Saving = false;
             CancelAndDispose(previous);
         }
         else if (completion is null || completion == _completion)
@@ -76,7 +76,17 @@ public sealed class GroupedNewsDigestState(
             }
 
             var version = _preferenceVersion;
-            var preferences = await preferenceSettings.ListAsync(owner, ct);
+            IReadOnlyList<NewsPreference> preferences;
+            try
+            {
+                preferences = await preferenceSettings.ListAsync(owner, ct);
+            }
+            catch (Exception ex) when (IsCurrent() && version != _preferenceVersion && Preferences is { } refreshed
+                && failures.IsSavedDataUnavailable(ex))
+            {
+                logger.LogWarning(ex, "Unable to reload News preferences; using the list refreshed by a save.");
+                preferences = refreshed;
+            }
             if (IsCurrent())
             {
                 Digest = digest;
@@ -154,8 +164,7 @@ public sealed class GroupedNewsDigestState(
 
         var owner = _owner;
         var ct = _ownerLifetime.Token;
-        Saving = true;
-        ++_preferenceVersion;
+        _savingOwners.Add(owner);
         PreferenceError = null;
         try
         {
@@ -187,10 +196,7 @@ public sealed class GroupedNewsDigestState(
         }
         finally
         {
-            if (!ct.IsCancellationRequested)
-            {
-                Saving = false;
-            }
+            _savingOwners.Remove(owner);
         }
     }
 

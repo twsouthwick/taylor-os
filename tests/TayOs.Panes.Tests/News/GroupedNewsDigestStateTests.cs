@@ -112,9 +112,13 @@ public sealed class GroupedNewsDigestStateTests
         Assert.False(state.Saving);
 
         await state.UpdateAsync(Owner, null);
+        Assert.True(state.Saving);
+        await state.ChangeAsync(Boost, () => added = true);
+        Assert.Equal(1, store.Sets);
         oldRead.SetResult(DigestAt(Now.AddDays(-1)));
         oldSave.SetResult(false);
         await Task.WhenAll(oldLoad, saving);
+        Assert.False(state.Saving);
         Assert.Same(current, state.Digest);
         Assert.Equal(Preference, Assert.Single(state.Preferences!));
         Assert.Null(state.PreferenceError);
@@ -186,8 +190,10 @@ public sealed class GroupedNewsDigestStateTests
         Assert.Equal(Preference, Assert.Single(state.Preferences!));
     }
 
-    [Fact]
-    public async Task RefreshThatReadPreferencesDuringASaveCannotReplaceTheSavedList()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshThatReadPreferencesDuringASaveUsesTheSavedList(bool readFails)
     {
         var pendingSave = new TaskCompletionSource<bool>();
         var stalePreferences = new TaskCompletionSource<IReadOnlyList<NewsPreference>>();
@@ -195,14 +201,25 @@ public sealed class GroupedNewsDigestStateTests
         using var state = CreateState(store);
         await state.UpdateAsync(Owner, null);
         var save = state.ChangeAsync(Boost, () => { });
+        var digest = DigestAt(Now);
+        store.Read = (_, _) => Task.FromResult<NewsGroupedDigest?>(digest);
         store.List = (_, _) => stalePreferences.Task;
         var refresh = state.UpdateAsync(Owner, Job("new"));
 
         store.List = (_, _) => Task.FromResult<IReadOnlyList<NewsPreference>>([Preference]);
         pendingSave.SetResult(true);
         await save;
-        stalePreferences.SetResult([]);
+        if (readFails)
+        {
+            stalePreferences.SetException(new UnavailableException());
+        }
+        else
+        {
+            stalePreferences.SetResult([]);
+        }
         await refresh;
+        Assert.False(state.LoadFailed);
+        Assert.Same(digest, state.Digest);
         Assert.Equal(Preference, Assert.Single(state.Preferences!));
     }
 
