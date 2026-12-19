@@ -83,6 +83,29 @@ public sealed class CalendarTabTests
     }
 
     [Fact]
+    public async Task RefreshCalendarsQueuesTheRemainingAccountsAndReportsOnesThatCannotBeQueued()
+    {
+        var owner = Guid.NewGuid();
+        var source = Substitute.For<ICalendarPaneSource>();
+        source.ReadAsync(owner, Arg.Any<CancellationToken>()).Returns(
+            [new CalendarAccount("outlook", "Work", null, [], null), new CalendarAccount("gmail", "Personal", null, [], null)]);
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.QueueAsync(owner, Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "outlook"), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<WorkItemProgress>(new InvalidOperationException("Disconnected.")));
+        var jobsChanged = 0;
+        await using var ui = CreateContext(owner, source, orchestrator, TimeProvider.System);
+        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
+            new PaneViewContext([], null, default, default, EventCallback.Factory.Create(this, () => jobsChanged++))));
+        tab.WaitForAssertion(() => Assert.False(RefreshButton(tab).HasAttribute("disabled")));
+
+        await tab.InvokeAsync(() => RefreshButton(tab).Click());
+
+        Assert.Equal(1, jobsChanged);
+        await orchestrator.Received(1).QueueAsync(owner, Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "gmail"), Arg.Any<CancellationToken>());
+        Assert.Equal("Work couldn't be refreshed. Check Accounts, then try again.", tab.Find("[role=alert]").TextContent);
+    }
+
+    [Fact]
     public async Task EmptyStateOffersRefreshHereWhenNoCalendarsAreSaved()
     {
         var owner = Guid.NewGuid();

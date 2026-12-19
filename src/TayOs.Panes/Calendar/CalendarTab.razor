@@ -190,8 +190,18 @@
     };
 
     // Refreshes every connected calendar, including read-only ones shown in Today, with the same jobs Today queues.
-    private Task RefreshAsync() => QueueAsync(owner =>
-        SourceRefresh.QueueAsync(Orchestrator, owner, "Calendar", RefreshSources, Context.WorkItems, CancellationToken.None));
+    private Task RefreshAsync() => QueueAsync(async owner =>
+    {
+        var result = await SourceRefresh.QueueAsync(Orchestrator, Failures, owner, "Calendar", RefreshSources, Context.WorkItems, CancellationToken.None);
+        foreach (var (_, error) in result.Failed)
+        {
+            Logger.LogWarning("Cannot queue a calendar refresh ({FailureType}).", error.GetType().Name);
+        }
+        if (result.Failed.Count > 0)
+        {
+            _error = $"{string.Join(", ", result.Failed.Select(failure => failure.Source.Name))} couldn't be refreshed. Check Accounts, then try again.";
+        }
+    });
 
     private async Task QueueAsync(Func<Guid, Task> queue)
     {

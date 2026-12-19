@@ -228,6 +228,22 @@ public sealed class TodayTabTests
     }
 
     [Fact]
+    public async Task RefreshQueuesTheRemainingSourcesWhenOneCannotBeQueued()
+    {
+        var orchestrator = new FakeOrchestrator { Failure = new InvalidOperationException("Disconnected.") };
+        var jobsChanged = 0;
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox, orchestrator);
+        var tab = Render(context, new PaneViewContext([], null, default, default, EventCallback.Factory.Create(this, () => jobsChanged++)));
+
+        await tab.InvokeAsync(() => tab.Find(".today-refresh").Click());
+
+        Assert.Equal(1, jobsChanged);
+        Assert.Equal((JobKind.SyncInbox, "gmail-1"), (Assert.Single(orchestrator.Requests).Request.Kind, orchestrator.Requests[0].Request.ConnectionAlias));
+        Assert.Equal("Refreshing 1 source. 1 source couldn't be refreshed. Check Accounts, then try again.", tab.Find(".today-notice").TextContent);
+    }
+
+    [Fact]
     public async Task RefreshAllSkipsSourcesThatAreAlreadyRefreshing()
     {
         var orchestrator = new FakeOrchestrator();
