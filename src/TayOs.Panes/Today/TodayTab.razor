@@ -10,6 +10,7 @@
 @inject TimeProvider Clock
 @inject IJSRuntime JS
 @inject ILogger<TodayTab> Logger
+@inject PaneViewManager Panes
 
 <PaneLayout Label="Today" class="today-pane">
     <CommandBar>
@@ -32,14 +33,22 @@
         }
         else
         {
-            <div class="today-dashboard">
-                <TodayAgenda Agenda="@(State.AgendaPlaceholder(Context.WorkItems) is null ? State.CreateAgenda() : null)"
-                             Placeholder="@State.AgendaPlaceholder(Context.WorkItems)" Time="State.Time" />
-                <div class="today-dashboard__side">
-                    <TodayNeedsYou Inbox="State.Inbox" Busy="State.Working" Time="State.Time" OnMarkHandled="State.MarkHandledAsync" />
-                    <TodayActiveJobs Jobs="Context.WorkItems" />
+            <CascadingValue Value="_host" IsFixed="true">
+                <div class="today-dashboard">
+                    <div class="today-dashboard__main">
+                        @foreach (var item in _items.Where(item => item.Placement == TodayItemPlacement.Main))
+                        {
+                            @RenderItem(item)
+                        }
+                    </div>
+                    <div class="today-dashboard__side">
+                        @foreach (var item in _items.Where(item => item.Placement == TodayItemPlacement.Side))
+                        {
+                            @RenderItem(item)
+                        }
+                    </div>
                 </div>
-            </div>
+            </CascadingValue>
         }
     </ChildContent>
 </PaneLayout>
@@ -49,9 +58,15 @@
 
     private TodayPaneState State { get; set; } = default!;
     private bool _showSources;
+    private IReadOnlyList<TodayItem> _items = [];
+    private TodayItemHost _host = default!;
 
-    protected override void OnInitialized() =>
+    protected override void OnInitialized()
+    {
+        _items = Panes.TodayItems();
         State = new TodayPaneState(CalendarStore, Inbox, Orchestrator, Failures, Clock, Logger, AuthenticationStateTask);
+        _host = new TodayItemHost(State, this);
+    }
 
     protected override Task OnParametersSetAsync() => State.LoadAsync(Context.WorkItems, JobsChangedAsync);
 
@@ -94,6 +109,15 @@
 
     private RenderFragment CommandActions => @<button type="button" class="today-sources-toggle" aria-pressed="@(_showSources ? "true" : "false")"
                                                       @onclick="() => _showSources = !_showSources">@(_showSources ? "Back to Today" : "Sources")</button>;
+
+    // Isolates each card so one that fails to render doesn't take down the rest of Today.
+    private RenderFragment RenderItem(TodayItem item) =>
+        @<ErrorBoundary @key="item.Id">
+            <ChildContent>@item.Render(Context)</ChildContent>
+            <ErrorContent>
+                <PaneState Kind="PaneStateKind.Error" State="today-item-error">This card couldn't be shown.</PaneState>
+            </ErrorContent>
+        </ErrorBoundary>;
 
     public ValueTask DisposeAsync() => State?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

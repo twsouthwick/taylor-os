@@ -48,6 +48,8 @@ All dashboard panes live in the `TayOs.Panes` Razor Class Library, with one fold
 3. Add `.AddPaneView<YourPaneView>()` to `AddPaneViews` in `src/os-web/Components/Panes/PaneViewExtensions.cs`. Registration order is tab order. If production input adapters are needed, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. No route, `Home.razor`, project, solution or container changes are needed just to add a pane.
 4. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Update the pane list and colocation theory in `tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs`, and update the host's `PaneViewRegistrationTests` for tab registration and order.
 
+To show a card on Today, return `TodayItem.For<YourCard>(id, placement)` from the descriptor's `IPaneView.TodayItems`. Today renders the registered items and doesn't reference other panes.
+
 `IPaneView.RegisterServices` is for services that `TayOs.Panes` can construct itself. Use `TryAddSingleton`, `TryAddScoped` or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections. Register host-owned services and persistence in `os-web` and runtime resources in `src/TayOs.AppHost`.
 
 Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and run the pane's tests with `dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.<Pane>' --nologo` (replace `<Pane>` with the pane's namespace segment). For changes to pane registration or tab order, run `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Today;
 using TayOs.Models;
@@ -43,6 +44,32 @@ public sealed class TodayTabTests
         Assert.Equal(["Overlap", "Overlap", null], today.QuerySelectorAll(".agenda-event")
             .Select(item => item.QuerySelector(".status-chip")?.TextContent));
         Assert.Empty(tab.FindAll("label.calendar-inclusion"));
+    }
+
+    [Fact]
+    public async Task RendersTodayItemsRegisteredByEveryPaneInRegistrationOrder()
+    {
+        await using var context = CreateContext();
+        context.Services.AddSingleton(new PaneViewManager([new ContributingPane(), new TodayPaneView()]));
+
+        var tab = Render(context);
+
+        Assert.Equal(["today-agenda-heading"], tab.FindAll(".today-dashboard__main h3").Select(heading => heading.Id));
+        Assert.Equal(["contributed-item", "today-needs-you-heading", "today-jobs-heading"],
+            tab.FindAll(".today-dashboard__side h3").Select(heading => heading.Id));
+    }
+
+    [Fact]
+    public async Task ATodayItemThatFailsToRenderDoesNotHideTheOthers()
+    {
+        await using var context = CreateContext();
+        context.Services.AddSingleton(new PaneViewManager([new FailingPane(), new TodayPaneView()]));
+
+        var tab = Render(context);
+
+        Assert.Contains("This card couldn't be shown.", tab.Find(".today-dashboard__side").TextContent);
+        Assert.Equal(["today-needs-you-heading", "today-jobs-heading"], tab.FindAll(".today-dashboard__side h3").Select(heading => heading.Id));
+        Assert.Single(tab.FindAll(".today-dashboard__main h3"));
     }
 
     [Fact]
@@ -208,6 +235,7 @@ public sealed class TodayTabTests
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
         context.Services.AddSingleton<TimeProvider>(new FixedTime());
         context.Services.AddLogging();
+        context.Services.TryAddSingleton(new PaneViewManager([new TodayPaneView()]));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
         context.JSInterop.SetupModule(ModulePath).Setup<string>("getTimeZone").SetResult("UTC");
         return context;
@@ -317,5 +345,38 @@ public sealed class TodayTabTests
     private sealed class FixedTime : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class ContributingPane : IPaneView
+    {
+        public string Id => "contributing";
+        public string Title => "Contributing";
+        public string Icon => "+";
+        public RenderFragment Render(PaneViewContext context) => _ => { };
+        public IEnumerable<TodayItem> TodayItems => [TodayItem.For<ContributedItem>("contributed")];
+    }
+
+    private sealed class ContributedItem : PaneComponent
+    {
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            builder.OpenElement(0, "h3");
+            builder.AddAttribute(1, "id", "contributed-item");
+            builder.CloseElement();
+        }
+    }
+
+    private sealed class FailingPane : IPaneView
+    {
+        public string Id => "failing";
+        public string Title => "Failing";
+        public string Icon => "!";
+        public RenderFragment Render(PaneViewContext context) => _ => { };
+        public IEnumerable<TodayItem> TodayItems => [TodayItem.For<FailingItem>("failing")];
+    }
+
+    private sealed class FailingItem : PaneComponent
+    {
+        protected override void OnInitialized() => throw new InvalidOperationException("Card failed.");
     }
 }

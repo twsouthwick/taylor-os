@@ -1,0 +1,9 @@
+@inherits PaneComponent
+
+<TodayNeedsYou Inbox="State.Inbox" Busy="State.Working" Time="State.Time" OnMarkHandled="Host.Callback<PaneInboxMessage>(State.MarkHandledAsync)" />
+
+@code {
+    [CascadingParameter] public TodayItemHost Host { get; set; } = default!;
+
+    private TodayPaneState State => Host.State;
+}

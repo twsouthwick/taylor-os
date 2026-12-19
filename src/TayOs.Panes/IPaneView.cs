@@ -10,5 +10,8 @@ public interface IPaneView
     string Icon { get; }
     RenderFragment Render(PaneViewContext context);
 
+    /// <summary>Cards this pane contributes to the Today dashboard.</summary>
+    IEnumerable<TodayItem> TodayItems => [];
+
     static virtual void RegisterServices(IServiceCollection services) { }
 }

@@ -10,4 +10,6 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             Icon = pane.Icon,
             Content = pane.Render(context)
         }).ToArray();
+
+    public IReadOnlyList<TodayItem> TodayItems() => panes.SelectMany(pane => pane.TodayItems).ToArray();
 }

@@ -5,6 +5,7 @@
     align-items: start;
 }
 
+.today-dashboard__main,
 .today-dashboard__side {
     display: flex;
     flex-direction: column;
