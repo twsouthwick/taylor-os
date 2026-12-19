@@ -242,3 +242,18 @@ test("kanban uses the least advanced live PR and leaves draft PRs in progress", 
     assert.deepEqual(cards.blocked, [{ kind: "issue", item: snapshot.issuesInFlight[3] }]);
     assert.equal(snapshot.counts.readyToMerge, 2);
 });
+
+test("kanban shows a PR on every workstream whose tracking issues it closes", () => {
+    const ledger = empty();
+    upsertWorkstream(ledger, { id: "a", title: "A", status: "active", issues: [10], prs: [1] }, undefined, now);
+    upsertWorkstream(ledger, { id: "b", title: "B", status: "active", issues: [11] }, undefined, now);
+    const snapshot = buildSnapshot(repo, ledger, {
+        issues: [10, 11].map(issue),
+        pullRequests: [gate({ number: 1 }, [10, 11])],
+        merged: [],
+    });
+    const cards = buildKanban(snapshot);
+
+    assert.deepEqual(cards.readyToMerge.map(({ item }) => item.pullRequests.map((pr) => pr.number)), [[1], [1]]);
+    assert.deepEqual(cards.inProgress, []);
+});

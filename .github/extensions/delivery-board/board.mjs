@@ -361,7 +361,10 @@ export function buildSnapshot(repo, ledger, github, githubError, now = new Date(
             const found = open ?? lookedUp.find((issue) => issue.number === number);
             return { number, title: found?.title ?? "", url: found?.url ?? `${base}/issues/${number}`, state: open ? "open" : found?.state === "CLOSED" ? "closed" : "unknown" };
         }),
-        pullRequests: [...new Set([...(item.prs ?? []), ...openPrs.filter((pr) => pr.workstream === item.id).map((pr) => pr.number)])].map((number) => {
+        pullRequests: [...new Set([
+            ...(item.prs ?? []),
+            ...pullRequests.filter((pr) => pr.closes.some((number) => item.issues?.includes(number))).map((pr) => pr.number),
+        ])].map((number) => {
             const open = pullRequests.find((pr) => pr.number === number);
             if (open) return { number, title: open.title, url: open.url, state: "open", stage: open.stage, next: open.next };
             const done = merged.find((pr) => pr.number === number);
