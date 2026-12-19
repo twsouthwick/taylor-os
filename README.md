@@ -19,8 +19,10 @@ in Mail, or view the full Needs you folder there. Today's timeline and seven-day
 device's time zone, show overlaps, and show free time from included calendars during weekday
 working hours (9 AM–5 PM). Today doesn't book or change events.
 
-The freshness chip opens Sources without hiding Today. Refresh each connected calendar or Inbox,
-see its last successful sync, or change which calendars are included. Today refreshes calendars in
+Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
+highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.
+The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
+Inbox, see its last successful sync, or change which calendars are included. Today refreshes calendars in
 the background every 15 minutes and keeps the last good agenda while it is cached for up to an hour.
 When jobs are active, the **Running** pill opens Workstreams.
 
@@ -37,7 +39,8 @@ put an item in Needs you; classifying unchanged mail won't override that choice.
 one review of the selected account's archive and delete changes, with Needs you protected. Nothing moves
 until you confirm that review. Unsubscribe isn't available from the briefing or Mail cleanup yet.
 
-Open **Calendar** after refreshing Outlook in Today to preview an import or clear. The date
+Open **Calendar** to preview an import or clear. **Refresh calendars** there loads your latest
+Outlook calendars and shows when they were last synced. The date
 range is UTC, includes From, excludes Until, and defaults to 366 days when Until is blank.
 Import copies appointments, not attendees, and can include entire recurring series beyond the
 selected dates. Repeating an import reconciles its tagged copies; an optional removal setting

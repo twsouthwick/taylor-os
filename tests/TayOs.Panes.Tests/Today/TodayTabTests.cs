@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components.Panes;
@@ -191,6 +192,97 @@ public sealed class TodayTabTests
         Assert.Equal("Running · 2", tab.Find(".today-jobs-pill").TextContent.Trim());
         await tab.Find(".today-jobs-pill").ClickAsync(new());
         Assert.Equal(new PaneDestination("workstreams"), destination);
+    }
+
+    [Fact]
+    public async Task RefreshQueuesEveryCalendarAndInboxAndIsDisabledWhileRunning()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var jobsChanged = 0;
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox, orchestrator);
+        var tab = Render(context, new PaneViewContext([], null, default, default, EventCallback.Factory.Create(this, () => jobsChanged++)));
+
+        var refresh = tab.Find(".today-refresh");
+        Assert.Equal("Refresh calendars and Inbox", refresh.GetAttribute("aria-label"));
+        Assert.False(refresh.HasAttribute("disabled"));
+        Assert.Empty(tab.FindAll("#today-sources"));
+        await tab.InvokeAsync(() => refresh.Click());
+
+        Assert.Equal(1, jobsChanged);
+        Assert.Contains("Refreshing 2 sources.", tab.Find(".today-notice").TextContent);
+        Assert.Collection(orchestrator.Requests,
+            queued => Assert.Equal((OwnerId, "Today", JobKind.SyncCalendar, "outlook-1"),
+                (queued.OwnerId, queued.Request.Source, queued.Request.Kind, queued.Request.ConnectionAlias)),
+            queued => Assert.Equal((OwnerId, "Today", JobKind.SyncInbox, "gmail-1"),
+                (queued.OwnerId, queued.Request.Source, queued.Request.Kind, queued.Request.ConnectionAlias)));
+
+        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext(
+            [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Queued)], null, default, default)));
+
+        refresh = tab.Find(".today-refresh");
+        Assert.True(refresh.HasAttribute("disabled"));
+        Assert.Equal("Refreshing calendars and Inbox", refresh.GetAttribute("aria-label"));
+        Assert.Contains("Refreshing…", refresh.TextContent);
+        Assert.Equal("Refreshing 1 of 2 sources…", tab.Find(".today-refresh-progress").TextContent);
+    }
+
+    [Fact]
+    public async Task RefreshQueuesTheRemainingSourcesWhenOneCannotBeQueued()
+    {
+        var orchestrator = new FakeOrchestrator { Failure = new InvalidOperationException("Disconnected.") };
+        var jobsChanged = 0;
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox, orchestrator);
+        var tab = Render(context, new PaneViewContext([], null, default, default, EventCallback.Factory.Create(this, () => jobsChanged++)));
+
+        await tab.InvokeAsync(() => tab.Find(".today-refresh").Click());
+
+        Assert.Equal(1, jobsChanged);
+        Assert.Equal((JobKind.SyncInbox, "gmail-1"), (Assert.Single(orchestrator.Requests).Request.Kind, orchestrator.Requests[0].Request.ConnectionAlias));
+        Assert.Equal("Refreshing 1 source. 1 source couldn't be refreshed. Check Accounts, then try again.", tab.Find(".today-notice").TextContent);
+    }
+
+    [Fact]
+    public async Task RefreshAllSkipsSourcesThatAreAlreadyRefreshing()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var accounts = new[] { Account(("work", "Work", []))[0], new CalendarAccount("outlook-2", "Bob Outlook", null, [], null) };
+        await using var context = CreateContext(new FakeCalendars(accounts),
+            new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, []))), orchestrator);
+        var services = context.Services;
+        await using var state = new TodayPaneState(services.GetRequiredService<ICalendarPaneSource>(), services.GetRequiredService<ITodayPaneInbox>(),
+            orchestrator, services.GetRequiredService<IPaneFailures>(), services.GetRequiredService<TimeProvider>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, Task.FromResult(new AuthenticationState(new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, OwnerId.ToString())], "test")))));
+        await state.LoadAsync([], () => Task.CompletedTask);
+        IReadOnlyList<WorkItemProgress> jobs =
+            [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Running), Job("old", JobKind.SyncInbox, "gmail-1", WorkItemStatus.Failed)];
+
+        Assert.False(state.CanRefreshAll(jobs));
+        await state.RefreshAllAsync(jobs, () => Task.CompletedTask);
+
+        Assert.Equal([(JobKind.SyncCalendar, "outlook-2"), (JobKind.SyncInbox, "gmail-1")],
+            orchestrator.Requests.Select(r => (r.Request.Kind, r.Request.ConnectionAlias!)));
+        Assert.Equal("Refreshing 2 sources.", state.Notice);
+    }
+
+    [Fact]
+    public async Task RefreshIsHighlightedOnlyWhenSourcesAreStaleOrFailed()
+    {
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
+        await using (var fresh = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox))
+        {
+            Assert.Equal("false", Render(fresh).Find(".today-refresh").GetAttribute("data-warning"));
+        }
+
+        var failed = new FakeInbox(new PaneInboxToday([Gmail with { SyncFailed = true }], new(PaneInboxGroup.NeedsYou, 0, [])));
+        await using (var stale = CreateContext(new FakeCalendars(Account(("work", "Work", []))), failed))
+        {
+            var tab = Render(stale);
+            Assert.Equal("true", tab.Find(".today-refresh").GetAttribute("data-warning"));
+            Assert.Equal("true", tab.Find(".today-sources-toggle").GetAttribute("data-warning"));
+        }
     }
 
     [Fact]

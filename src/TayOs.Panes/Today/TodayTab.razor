@@ -28,13 +28,13 @@
                 @zoneNotice <button type="button" @onclick="State.DismissZoneNotice">Dismiss</button>
             </PaneState>
         }
+        @if (State.Notice is { } notice)
+        {
+            <p class="today-notice" role="status">@notice</p>
+        }
         @if (_showSources)
         {
             <section id="today-sources" aria-label="Sources" class="today-source-panel">
-                @if (State.Notice is { } notice)
-                {
-                    <p role="status">@notice</p>
-                }
                 <TodaySources Accounts="State.Accounts" Inbox="State.Inbox" Jobs="Context.WorkItems" Busy="State.Working" Time="State.Time"
                               CalendarError="@State.CalendarError" InboxError="@State.InboxError"
                               OnRefreshCalendar="RefreshCalendarAsync" OnRefreshInbox="RefreshInboxAsync" OnIncludeChanged="SetIncludedAsync" />
@@ -112,7 +112,22 @@
                 aria-label="@($"Sources: {freshness.Label}{(freshness.Warning ? " (refresh needed)" : "")}")"
                 aria-expanded="@(_showSources ? "true" : "false")" aria-controls="today-sources"
                 @onclick="() => _showSources = !_showSources">@freshness.Label</button>
+        @{
+            var sources = State.RefreshSources;
+            var active = SourceRefresh.ActiveCount(Context.WorkItems, sources);
+        }
+        @if (active > 0)
+        {
+            <span class="today-refresh-progress" role="status">Refreshing @active of @SourceRefresh.Count(sources.Count, "source", "sources")…</span>
+        }
+        <button type="button" class="today-refresh" data-warning="@freshness.Warning.ToString().ToLowerInvariant()"
+                aria-label="@(active > 0 ? "Refreshing calendars and Inbox" : "Refresh calendars and Inbox")"
+                disabled="@(!State.CanRefreshAll(Context.WorkItems))" @onclick="RefreshAllAsync">
+            <span aria-hidden="true">↻</span> @(active > 0 ? "Refreshing…" : "Refresh")
+        </button>
     </text>;
+
+    private Task RefreshAllAsync() => State.RefreshAllAsync(Context.WorkItems, JobsChangedAsync);
 
     private Task OpenWorkstreamsAsync() => Navigation?.Navigate.InvokeAsync(new("workstreams")) ?? Task.CompletedTask;
 

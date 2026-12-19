@@ -70,7 +70,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         _ when Time.Zone is null => "Waiting for your device's time zone.",
         var accounts when accounts.All(account => account.Snapshot is null) =>
             accounts.Select(account => MissingAgendaStatus(account, jobs)).FirstOrDefault(status => status is not null)
-                ?? "Refresh calendars in Sources to see your agenda.",
+                ?? "Choose Refresh to see your agenda.",
         _ => null,
     };
 
@@ -98,9 +98,35 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     private bool CalendarSyncFailed(IReadOnlyList<WorkItemProgress> jobs) => Accounts?.Any(a =>
         LatestSync(jobs, JobKind.SyncCalendar, a.Id) is { Status: WorkItemStatus.Failed or WorkItemStatus.Cancelled or WorkItemStatus.Reconnect }) == true;
 
-    public static WorkItemProgress? LatestSync(IReadOnlyList<WorkItemProgress> jobs, JobKind kind, string account) => jobs
-        .Where(item => item.Kind == kind && item.ConnectionAlias == account)
-        .OrderBy(item => item.IsTerminal).ThenByDescending(item => item.UpdatedAt).FirstOrDefault();
+    public static WorkItemProgress? LatestSync(IReadOnlyList<WorkItemProgress> jobs, JobKind kind, string account) =>
+        SourceRefresh.LatestSync(jobs, kind, account);
+
+    /// <summary>Every loaded calendar account and mailbox that the command bar's Refresh updates.</summary>
+    public IReadOnlyList<RefreshSource> RefreshSources =>
+        [.. (Accounts ?? []).Select(RefreshSource.Calendar), .. (Inbox?.Mailboxes ?? []).Select(RefreshSource.Mailbox)];
+
+    /// <summary>Whether Refresh can run: sources are loaded, no action is in progress and none is already refreshing.</summary>
+    public bool CanRefreshAll(IReadOnlyList<WorkItemProgress> jobs) =>
+        !Working && RefreshSources is { Count: > 0 } sources && SourceRefresh.ActiveCount(jobs, sources) == 0;
+
+    /// <summary>Queues the existing calendar and Inbox syncs for every source without one already queued or running.</summary>
+    public Task RefreshAllAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged) => RunAsync(async (owner, ct) =>
+    {
+        var result = await SourceRefresh.QueueAsync(orchestrator, failures, owner, "Today", RefreshSources, jobs, ct);
+        foreach (var (source, error) in result.Failed)
+        {
+            logger.LogWarning(error, "Could not queue a {Kind} refresh.", source.Kind);
+        }
+        if (result.Queued > 0) await jobsChanged();
+        var failed = result.Failed.Count == 0 ? ""
+            : $" {SourceRefresh.Count(result.Failed.Count, "source", "sources")} couldn't be refreshed. Check Accounts, then try again.";
+        return result switch
+        {
+            { Queued: 0, Failed.Count: 0 } => "Every source is already refreshing.",
+            { Queued: 0 } => failed.TrimStart(),
+            _ => $"Refreshing {SourceRefresh.Count(result.Queued, "source", "sources")}.{failed}",
+        };
+    });
 
     /// <summary>Why a synced account has no agenda to show, or null when it has one or was never synced.</summary>
     public static string? MissingAgendaStatus(CalendarAccount account, IReadOnlyList<WorkItemProgress> jobs) =>
