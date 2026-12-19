@@ -12,7 +12,7 @@ namespace TayOs.Tests;
 public sealed class JobHandlerRegistrationTests
 {
     private static readonly DashboardJobPayload Payload = new("mail", "Review", "Synthetic description");
-    private readonly JobExecution _execution = new(new JobSnapshot(), Substitute.For<IJobQueue>());
+    private readonly JobExecution _execution = new(new JobSnapshot { OwnerId = Guid.NewGuid() }, Substitute.For<IJobQueue>());
     private readonly IJobHandler<DashboardJobPayload> _handler = Substitute.For<IJobHandler<DashboardJobPayload>>();
 
     [Theory]

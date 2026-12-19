@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -33,8 +34,11 @@ public sealed class PersistenceBoundaryTests
         store.ListDueAsync(time.GetUtcNow() - interval, ct)
             .Returns((IReadOnlyList<(Guid, string)>)[(alice, alias), (bob, alias)]);
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        using var scheduler = new InboxSyncScheduler(store, orchestrator, Options.Create(new InboxSyncOptions { Interval = interval }),
-            time, NullLogger<InboxSyncScheduler>.Instance);
+        var registrations = new ServiceCollection().AddSingleton(store).AddSingleton(orchestrator);
+        registrations.AddTaylorOsExecutionScopes();
+        using var services = registrations.BuildServiceProvider(validateScopes: true);
+        using var scheduler = new InboxSyncScheduler(services.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new InboxSyncOptions { Interval = interval }), time, NullLogger<InboxSyncScheduler>.Instance);
 
         Assert.Equal(2, await scheduler.EnqueueDueAsync(ct));
 

@@ -21,4 +21,6 @@ internal sealed record JobSnapshot
     public DateTimeOffset UpdatedAt { get; init; }
     public Guid? LeaseToken { get; init; }
     public bool CancelRequested { get; init; }
+
+    internal TayOsUser CreateUserForExecution() => TayOsUser.FromClaimedJob(OwnerId);
 }

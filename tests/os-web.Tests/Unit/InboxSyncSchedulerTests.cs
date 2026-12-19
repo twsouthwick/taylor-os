@@ -1,9 +1,11 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
+using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using Xunit;
@@ -11,13 +13,23 @@ using Xunit;
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class InboxSyncSchedulerTests
+public sealed class InboxSyncSchedulerTests : IDisposable
 {
     private static readonly Guid Alice = Guid.NewGuid();
     private static readonly Guid Bob = Guid.NewGuid();
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 9, 7, 0, TimeSpan.Zero));
     private readonly IInboxSyncScheduleStore _schedule = Substitute.For<IInboxSyncScheduleStore>();
     private readonly IAgentOrchestratorService _orchestrator = Substitute.For<IAgentOrchestratorService>();
+    private readonly ServiceProvider _services;
+
+    public InboxSyncSchedulerTests()
+    {
+        var services = new ServiceCollection().AddSingleton(_schedule).AddSingleton(_orchestrator);
+        services.AddTaylorOsExecutionScopes();
+        _services = services.BuildServiceProvider(validateScopes: true);
+    }
+
+    public void Dispose() => _services.Dispose();
 
     [Fact]
     public async Task DueConnectionsAreQueuedOncePerIntervalSlotWithoutReadingMail()
@@ -107,5 +119,6 @@ public sealed class InboxSyncSchedulerTests
     }
 
     private InboxSyncScheduler Scheduler(InboxSyncOptions? options = null) =>
-        new(_schedule, _orchestrator, Options.Create(options ?? new InboxSyncOptions()), _time, NullLogger<InboxSyncScheduler>.Instance);
+        new(_services.GetRequiredService<IServiceScopeFactory>(), Options.Create(options ?? new InboxSyncOptions()),
+            _time, NullLogger<InboxSyncScheduler>.Instance);
 }

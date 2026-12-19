@@ -11,8 +11,7 @@ internal sealed class NewsRefreshOptions
 }
 
 internal sealed class NewsRefreshScheduler(
-    INewsRefreshScheduleStore schedules,
-    IAgentOrchestratorService orchestrator,
+    IServiceScopeFactory scopes,
     IOptions<NewsRefreshOptions> options,
     TimeProvider time,
     ILogger<NewsRefreshScheduler> logger) : BackgroundService
@@ -61,6 +60,9 @@ internal sealed class NewsRefreshScheduler(
 
     internal async Task EnqueueDueAsync(CancellationToken ct)
     {
+        await using var scope = await scopes.CreateSystemScopeAsync();
+        var schedules = scope.ServiceProvider.GetRequiredService<INewsRefreshScheduleStore>();
+        var orchestrator = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var now = time.GetUtcNow();
         var dueBefore = now - options.Value.Interval;
         var due = await schedules.ListDueOwnersAsync(dueBefore, ct);

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
@@ -23,7 +24,8 @@ public sealed class DatabaseRetentionTests
     public async Task TransientFailuresAreLoggedAndRetriedOnTheNextHourlyRun()
     {
         FailWith(() => new NpgsqlException("Connection lost.", new IOException("Connection reset.")));
-        using var retention = new DatabaseRetention(new DatabaseRetentionStore(_contexts, _time), _time, _logger);
+        using var services = Services();
+        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger);
 
         await retention.StartAsync(default);
         Assert.True(await _attempts.WaitAsync(Wait));
@@ -44,12 +46,24 @@ public sealed class DatabaseRetentionTests
     public async Task NonTransientFailuresStopRetention()
     {
         FailWith(() => new InvalidOperationException("Synthetic schema failure."));
-        using var retention = new DatabaseRetention(new DatabaseRetentionStore(_contexts, _time), _time, _logger);
+        using var services = Services();
+        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger);
 
         await retention.StartAsync(default);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => retention.ExecuteTask!.WaitAsync(Wait));
         Assert.Equal(0, Warnings());
+    }
+
+    private ServiceProvider Services()
+    {
+        var services = new ServiceCollection().AddScoped(sp =>
+        {
+            sp.GetRequiredService<CurrentUserScope>().RequireSystem();
+            return new DatabaseRetentionStore(_contexts, _time);
+        });
+        services.AddTaylorOsExecutionScopes();
+        return services.BuildServiceProvider(validateScopes: true);
     }
 
     private void FailWith(Func<Exception> failure) =>

@@ -97,6 +97,12 @@ Keep components small and single-purpose. The pane component composes the layout
 
 Stores publish through `IOwnerChangePublisher` after the write commits. Consumers use `IOwnerChanges.Watch` before reading, then get a fresh token after each invalidation. An alias-specific publish also wakes the owner's broad topic, but not another alias. Signals are local to the process; tokens also expire after five seconds so reads catch changes from other replicas. The job worker and Inbox scheduler keep separate wake-up signals.
 
+### Current user
+
+Inject scoped `ICurrentUser` and read `User` for the `TayOsUser` bound to the current request, Blazor circuit, or job. `User` throws `UnauthorizedAccessException` when there is no valid owner. In an HTTP handler you can also use `HttpContext.GetTayOsUser()` to read the authenticated claims directly. Panes can use `PaneComponent.User`; a circuit stays bound to its original owner and rejects activity if that owner changes. Job handlers can use `JobExecution.User`, the same user bound in their job scope. Keep using `.Id` when calling an existing API that takes an owner ID.
+
+Cross-owner work starts a separate, explicit system scope (for example with `IServiceScopeFactory.CreateSystemScopeAsync()` in a background service) and resolves its dependencies there. A system scope does not have a `TayOsUser`. Do not substitute an empty GUID or pass a user scope into maintenance work.
+
 `TayOs.Panes` ships the scoped CSS of the layout and pane components as static
 web assets, which the host's `TayOs.styles.css` bundle imports from `_content/`. The host still serves
 `TayOs.styles.css` (including the dashboard shell styles), and [`App.razor`](src/os-web/Components/App.razor) loads it alongside the host's `theme.js` and `themes.css`. The Today pane's `today.js` module is an RCL static web asset served at `_content/TayOs.Panes/today.js`.
