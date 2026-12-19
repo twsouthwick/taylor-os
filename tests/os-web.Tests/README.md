@@ -217,6 +217,10 @@ mail run deadline, or the shared-cache fail-open bypass window.
 Pass `TimeProvider.System` only when the test doesn't depend on time. Don't write hand-rolled
 `TimeProvider` subclasses.
 
+[`SharedCacheTests`](Unit/SharedCacheTests.cs) gates concurrent fetches with a completion signal,
+checks the exact relative TTL sent to the distributed cache, and advances fake time for the fail-open
+bypass. Run it with `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~SharedCacheTests`.
+
 Use NSubstitute for narrow interaction doubles: an interface with one or two members where the test
 only needs to return a canned value, throw, or verify a call (for example
 `Substitute.For<IMailClassificationStore>()` in `ClassifyMessagesJobHandlerTests`). Keep or extend a
