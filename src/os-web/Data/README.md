@@ -677,6 +677,41 @@ write Redis or raw string keys directly.
   never use the cache instead of PostgreSQL for jobs, sync cursors, classifications, embeddings,
   pending mailbox operations, tokens or Data Protection keys.
 
+### Copilot session journals
+
+Each Copilot session a job attempt runs is stored in PostgreSQL ([#263](https://github.com/twsouthwick/taylor-os/issues/263)).
+`JobWorker` begins an attempt around the handler run, and `AddTayOsCopilotSessions()` decorates the
+registered `IAgentFactory`, so sessions are captured at the `AIAgent` layer, never from Copilot SDK
+session types. Agents created outside a job aren't recorded.
+
+- **Tables.** `copilot_sessions` holds the owner, job, attempt, agent (the request name), model,
+  status (`Running`, `Completed`, `Failed`, `Cancelled`) and start and end times. The append-only
+  `copilot_session_events` table holds the session, a per-session sequence (its key with the session,
+  starting at 1), the event type, a timestamp and the payload.
+- **Ownership.** Background jobs use the owner from the job, never a `ClaimsPrincipal`. A composite
+  foreign key ties each session to a job of the same owner and each event to a session of the same
+  owner, and every query uses the owner filter. Creating an agent for a different owner during a job
+  attempt fails closed.
+- **Events.** The prompt (`UserMessage`), each host tool call, result or failure (`ToolCall`,
+  `ToolResult`, `ToolFailed`), the reply (`AssistantMessage`) and a failed run (`RunFailed`, with a
+  fixed error code only) are appended in order. Content the journal doesn't understand is recorded
+  as `ContentOmitted` without its data. Each type has a fixed payload shape: an unknown property or
+  value of the wrong kind is rejected before anything is saved.
+- **Redaction and protection.** Authorization headers, bearer and basic credentials, URL credentials,
+  credential-like keys and values, and known token formats are redacted, and JSON properties with
+  credential-like names are replaced. Text is trimmed to 16,000 characters and JSON to 8 levels and 100
+  entries. The redacted payload is then protected per owner and session with Data Protection. Payloads
+  are never written to logs or Activity; a failed write logs only the job ID and exception type.
+- **Lifecycle.** Events are written one at a time, each under a lock on its session row. If a write
+  fails, or is refused because the session already ended, the run stops with `copilot_session_unsaved`
+  (retried when the database failure is transient) so a journal has no gaps. `PostgresJobQueue.FinishAsync`
+  ends the attempt's running sessions in the same statement that finalizes the job, from the job's
+  final status: `Completed`, `Cancelled`, or `Failed` for anything else, including an attempt that
+  will be retried. Ended sessions accept no more events.
+- **Connections.** Removing a connection deletes its jobs and their sessions, and also the owner's
+  sessions of jobs that aren't tied to one connection (such as the Messages digest), because their
+  prompts may contain that mailbox's mail.
+
 ### Workstreams job logs
 
 Each worker attempt gets its own `JobExecution.Log` (`ILogger`). Use it only for application-authored
@@ -756,11 +791,16 @@ cannot read the protected format.
   a mailbox's own instructions are deleted with its connection.
 - Jobs retain results and checkpoints for 30 days after completion, cancellation or terminal
   failure, including when a job ends in Reconnect. Retention never deletes queued or running work.
+- Copilot sessions and their events are deleted `CopilotSessions:Retention` (default 30 days) after
+  they ended. Hourly maintenance first ends sessions whose job attempt is no longer running, for
+  example after a restart: `Cancelled` when the job was cancelled, otherwise `Failed`. Sessions are
+  also deleted with their job, so job retention caps how long they're kept, and with their owner.
 - Inbox data and suggestions remain while the local snapshot contains the message. An Inbox
   removal event or a successful replacement snapshot deletes the corresponding messages and
   their embeddings. A failed refresh leaves the last good snapshot intact.
 - Removing a web connection deletes its local credentials, Inbox and sync state, suggestions,
-  embeddings, approvals and jobs in PostgreSQL, without deleting another owner's data or changing
+  embeddings, approvals, jobs, the jobs' Copilot sessions and the owner's cross-connection Copilot
+  sessions in PostgreSQL, without deleting another owner's data or changing
   the provider mailbox. Deletion covers the live database; deployment-managed backups follow their
   own retention policy.
 

@@ -409,6 +409,41 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     private static Task ExpireAsync(TayOsDbContext db, Guid id) =>
         db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "LeaseUntil" = clock_timestamp() - interval '1 minute' WHERE "Id" = {id}""");
 
+    [PostgresTheory]
+    [InlineData(WorkItemStatus.Completed, false, false, "Completed")]
+    [InlineData(WorkItemStatus.Failed, false, false, "Failed")]
+    [InlineData(WorkItemStatus.Queued, false, false, "Failed")]
+    [InlineData(WorkItemStatus.Reconnect, false, false, "Failed")]
+    [InlineData(WorkItemStatus.Completed, true, false, "Cancelled")]
+    [InlineData(WorkItemStatus.Completed, false, true, "Running")]
+    public async Task FinishingAJobEndsItsAttemptsCopilotSessionsWithItsFinalStatus(WorkItemStatus status, bool cancel,
+        bool requireCancellation, string expected)
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        var sessions = new CopilotSessionStore(new OwnerScopedDbContextFactory(test.Factory),
+            new ProtectedCache(new EphemeralDataProtectionProvider()), TimeProvider.System);
+        await test.EnqueueAsync("Classify", "personal");
+        var claim = (await test.Queue.ClaimAsync(default))!;
+        var session = await sessions.StartAsync(test.OwnerId, claim.Id, claim.Attempts, "synthetic-agent", null, default);
+        var otherJob = await test.Queue.EnqueueAsync(test.OtherOwnerId, new TabWorkRequest("other", "mail", "Other",
+            Kind: JobKind.ClassifyMessages, ConnectionAlias: "personal"), replaySafe: true, default);
+        var other = await sessions.StartAsync(test.OtherOwnerId, otherJob.Id, 1, "synthetic-agent", null, default);
+        if (cancel)
+        {
+            Assert.True(await test.Queue.CancelAsync(test.OwnerId, claim.Id, default));
+        }
+
+        Assert.Equal(expected != "Running", await test.Queue.FinishAsync(claim, status, "Done.", null, null, TimeSpan.Zero, default,
+            requireCancellation));
+
+        var view = (await sessions.GetAsync(test.OwnerId, session, default))!;
+        Assert.Equal(expected, view.Status.ToString());
+        Assert.Equal(expected != "Running", view.EndedAtUtc is not null);
+        Assert.Equal(expected == "Running", await sessions.AppendAsync(test.OwnerId, session, 1,
+            CopilotSessionEventType.AssistantMessage, new System.Text.Json.Nodes.JsonObject { ["text"] = "Late." }, default));
+        Assert.Equal(CopilotSessionStatus.Running, (await sessions.GetAsync(test.OtherOwnerId, other, default))!.Status);
+    }
+
     private sealed class JobTest(PostgresTestDatabase database) : IAsyncDisposable
     {
         private readonly ProtectedCache _cache = new(new EphemeralDataProtectionProvider());
