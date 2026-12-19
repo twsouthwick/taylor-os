@@ -94,7 +94,20 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             async Task<DelegatedTokens> RefreshGrantAsync()
             {
                 execution.Log.LogInformation("Renewing {Provider} access.", label);
-                var refreshed = await provider.RefreshGrantAsync(mailbox, grant, ct);
+                DelegatedTokens refreshed;
+                try
+                {
+                    refreshed = await provider.RefreshGrantAsync(mailbox, grant, ct);
+                }
+                catch (JsonException) when (account.Provider == ConnectedAccountSettings.Graph)
+                {
+                    throw new OutlookCalendarPayloadException("token", "$");
+                }
+                catch (EmailProviderException ex) when (account.Provider == ConnectedAccountSettings.Graph
+                    && ex.InvalidTokenResponsePath is not null)
+                {
+                    throw new OutlookCalendarPayloadException("token", ex.InvalidTokenResponsePath);
+                }
                 EnsureSaved(await store.SaveRefreshedGrantAsync(execution.Lease, account, refreshed, ct), ct);
                 return refreshed;
             }

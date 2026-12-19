@@ -111,6 +111,9 @@ public sealed class SyncCalendarJobHandlerTests
 
     [Theory]
     [InlineData("token", """{"access_token":"private-payload-value","private-property":""", "$", 1)]
+    [InlineData("token", """{"access_token":null,"expires_in":3600,"token_type":"Bearer"}""", "$.access_token", 1)]
+    [InlineData("token", """{"access_token":"private-payload-value","expires_in":{},"token_type":"Bearer"}""", "$.expires_in", 1)]
+    [InlineData("token", """{"access_token":"private-payload-value","expires_in":3600,"token_type":null}""", "$.token_type", 1)]
     [InlineData("calendar list", """{"value":[{"id":"private-payload-value","name":null}]}""", "$.value[*].name", 1)]
     [InlineData("events", """
         {"value":[{"id":"event","subject":"private-payload-value",
@@ -158,6 +161,23 @@ public sealed class SyncCalendarJobHandlerTests
             Arg.Is<JobLogEntry[]>(entries => entries.Any(e => e.Message == $"Microsoft returned unreadable data during {stage} at {path}.")
                 && entries.All(e => !e.Message.Contains("private-payload-value") && !e.Message.Contains("private-property")
                     && !e.Message.Contains("synthetic-access") && !e.Message.Contains("synthetic-refresh"))), ct: default);
+    }
+
+    [Fact]
+    public async Task ARejectedOutlookTokenStillRequiresReconnect()
+    {
+        using var client = new HttpClient(new StubTransport(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            return """{"error":"invalid_grant"}""";
+        }, HttpStatusCode.BadRequest));
+        var test = new Harness(graphClient: client);
+        test.Time.Advance(TimeSpan.FromMinutes(1));
+
+        var error = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync());
+
+        Assert.Equal("calendar_reconnect", error.ErrorCode);
+        await test.Accounts.Received(1).BumpCacheGenerationAsync(test.Job.OwnerId, test.Grant.ConnectionId, CancellationToken.None);
     }
 
     [Fact]
@@ -288,9 +308,10 @@ public sealed class SyncCalendarJobHandlerTests
             _handler.RunAsync(new("Today", "Refresh calendar", null), execution ?? Execution, default);
     }
 
-    private sealed class StubTransport(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
+    private sealed class StubTransport(Func<HttpRequestMessage, string> respond, HttpStatusCode status = HttpStatusCode.OK)
+        : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(respond(request)) });
+            Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(respond(request)) });
     }
 }

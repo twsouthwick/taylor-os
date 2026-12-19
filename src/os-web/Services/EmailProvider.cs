@@ -25,6 +25,7 @@ internal enum EmailProviderFailure { ReconnectRequired, Throttled, Transient, Cu
 internal sealed class EmailProviderException(EmailProviderFailure failure) : Exception(failure.ToString())
 {
     public EmailProviderFailure Failure { get; } = failure;
+    public string? InvalidTokenResponsePath { get; init; }
 }
 
 internal interface IEmailProvider

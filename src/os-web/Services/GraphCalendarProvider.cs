@@ -32,7 +32,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
     private const string Events = "events";
     private const string ItemPath = "$.value[*]";
 
-    public async Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct)
+    public Task<DelegatedTokens> RefreshGrantAsync(EmailMailbox mailbox, DelegatedTokens grant, CancellationToken ct)
     {
         var registration = settings.Find(ConnectedAccountSettings.Graph);
         if (registration is null || string.IsNullOrEmpty(grant.RefreshToken))
@@ -40,14 +40,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
             throw new EmailProviderException(EmailProviderFailure.ReconnectRequired);
         }
 
-        try
-        {
-            return await tokenRefresher.RefreshAsync(client, registration, grant, clock.GetUtcNow(), ct);
-        }
-        catch (JsonException)
-        {
-            throw new OutlookCalendarPayloadException("token", "$");
-        }
+        return tokenRefresher.RefreshAsync(client, registration, grant, clock.GetUtcNow(), ct);
     }
 
     public async Task<OutlookCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
