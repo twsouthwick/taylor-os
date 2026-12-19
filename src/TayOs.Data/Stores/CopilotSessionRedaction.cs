@@ -1,0 +1,192 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using TayOs.Data;
+
+namespace TayOs.Services;
+
+/// <summary>
+/// Removes credentials, tokens and authorization headers from text before it's stored. Anything it can't scan in time
+/// is replaced entirely.
+/// </summary>
+internal static partial class CopilotSessionRedaction
+{
+    internal const string Redacted = "[REDACTED]";
+
+    private const string SecretKeys =
+        @"access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|apikey|x-api-key|password|passwd|pwd|"
+        + @"secret|token|auth[_-]?token|session[_-]?id|sessionid|cookie|set-cookie|private[_-]?key|signature";
+
+    // Normalized JSON property names whose values are always replaced, whatever they contain.
+    private static readonly string[] SecretNameParts =
+        ["authorization", "token", "secret", "password", "passwd", "apikey", "cookie", "credential", "privatekey", "sessionid",
+         "signature", "bearer"];
+
+    /// <summary>Whether a JSON property with <paramref name="name"/> holds a credential and must not be stored.</summary>
+    public static bool IsSecretName(string name)
+    {
+        var normalized = new string([.. name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant)]);
+        return SecretNameParts.Any(part => normalized.Contains(part, StringComparison.Ordinal));
+    }
+
+    public static string Redact(string value)
+    {
+        try
+        {
+            value = PrivateKey().Replace(value, Redacted);
+            value = AuthorizationHeader().Replace(value, m => $"{m.Groups["name"].Value}{m.Groups["sep"].Value}{Redacted}");
+            value = AuthorizationScheme().Replace(value, m => $"{m.Groups["scheme"].Value} {Redacted}");
+            value = UrlCredentials().Replace(value, m => $"{m.Groups["scheme"].Value}{Redacted}@");
+            value = KeyValue().Replace(value, m => $"{m.Groups["key"].Value}{m.Groups["sep"].Value}{Redacted}");
+            value = QueryCredential().Replace(value, m => $"{m.Groups["key"].Value}{Redacted}");
+            value = KnownToken().Replace(value, Redacted);
+            return value;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return Redacted;
+        }
+    }
+
+    [GeneratedRegex(@"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+        RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PrivateKey();
+
+    [GeneratedRegex(@"(?<name>\b(?:proxy-)?authorization\b)(?<sep>[""']?\s*[:=]\s*)[^\r\n]*",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex AuthorizationHeader();
+
+    // A Basic credential must look like base64 so prose such as "basic understanding" is kept.
+    [GeneratedRegex(@"\b(?:(?<scheme>bearer)\s+[A-Za-z0-9\-._~+/]{8,}=*|(?<scheme>basic)\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={0,2})",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex AuthorizationScheme();
+
+    [GeneratedRegex(@"(?<scheme>\b[a-z][a-z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex UrlCredentials();
+
+    [GeneratedRegex(@"(?<key>[""']?\b(?:" + SecretKeys + @")\b[""']?)(?<sep>\s*[:=]\s*[""']?)[^\s""'&,;}]+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex KeyValue();
+
+    [GeneratedRegex(@"(?<key>[?&](?:code|sig|signature|key|client_assertion)=)[^&\s#""']+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex QueryCredential();
+
+    // GitHub, JWT, AWS, Slack, Google and OpenAI-style token shapes.
+    [GeneratedRegex(@"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*"
+        + @"|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z_\-]{30,}|ya29\.[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{20,})",
+        RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex KnownToken();
+}
+
+/// <summary>
+/// Validates and redacts event payloads against the fixed shape of their <see cref="CopilotSessionEventType"/>. Unknown
+/// event types or properties, and values of the wrong kind, are rejected so nothing unexpected is stored.
+/// </summary>
+internal static partial class CopilotSessionPayloads
+{
+    internal const int MaxTextLength = 16_000;
+    internal const int MaxDepth = 8;
+    internal const int MaxEntries = 100;
+    internal const string Truncated = "[TRUNCATED]";
+
+    private enum Field
+    {
+        Text,
+        Tool,
+        Code,
+        Json
+    }
+
+    private static readonly Dictionary<CopilotSessionEventType, Dictionary<string, Field>> Shapes = new()
+    {
+        [CopilotSessionEventType.UserMessage] = new() { ["text"] = Field.Text },
+        [CopilotSessionEventType.AssistantMessage] = new() { ["text"] = Field.Text },
+        [CopilotSessionEventType.ToolCall] = new() { ["tool"] = Field.Tool, ["arguments"] = Field.Json },
+        [CopilotSessionEventType.ToolResult] = new() { ["tool"] = Field.Tool, ["result"] = Field.Json },
+        [CopilotSessionEventType.ToolFailed] = new() { ["tool"] = Field.Tool, ["error"] = Field.Code },
+        [CopilotSessionEventType.RunFailed] = new() { ["error"] = Field.Code },
+        [CopilotSessionEventType.ContentOmitted] = new() { ["kind"] = Field.Code },
+    };
+
+    /// <summary>Returns a redacted copy of <paramref name="payload"/>, or throws when it doesn't match its type's shape.</summary>
+    public static JsonObject Sanitize(CopilotSessionEventType type, JsonObject payload)
+    {
+        if (!Shapes.TryGetValue(type, out var shape))
+        {
+            throw new ArgumentException("Unknown Copilot session event type.", nameof(type));
+        }
+
+        var sanitized = new JsonObject();
+        foreach (var (name, value) in payload)
+        {
+            if (!shape.TryGetValue(name, out var field))
+            {
+                throw new ArgumentException("The payload has a property its event type doesn't allow.", nameof(payload));
+            }
+
+            sanitized[name] = field switch
+            {
+                Field.Text => Text(value),
+                Field.Tool => Identifier(value, ToolName()),
+                Field.Code => Identifier(value, Code()),
+                _ => Json(value, 0)
+            };
+        }
+
+        return sanitized;
+    }
+
+    private static JsonNode Text(JsonNode? value) =>
+        value is JsonValue node && node.GetValueKind() == JsonValueKind.String
+            ? Clip(CopilotSessionRedaction.Redact(JsonSerializer.Deserialize<string>(node.ToJsonString())!))
+            : throw new ArgumentException("Expected text.", nameof(value));
+
+    private static JsonNode Identifier(JsonNode? value, Regex pattern) =>
+        value is JsonValue node && node.TryGetValue<string>(out var text) && pattern.IsMatch(text)
+            ? JsonValue.Create(text)
+            : throw new ArgumentException("Expected an identifier.", nameof(value));
+
+    private static JsonNode? Json(JsonNode? value, int depth)
+    {
+        if (depth >= MaxDepth)
+        {
+            return Truncated;
+        }
+
+        switch (value)
+        {
+            case null:
+                return null;
+            case JsonObject obj:
+            {
+                var copy = new JsonObject();
+                foreach (var (name, child) in obj.Take(MaxEntries))
+                {
+                    copy[Clip(CopilotSessionRedaction.Redact(name), 128)] = CopilotSessionRedaction.IsSecretName(name)
+                        ? CopilotSessionRedaction.Redacted
+                        : Json(child, depth + 1);
+                }
+                return copy;
+            }
+            case JsonArray array:
+                return new JsonArray([.. array.Take(MaxEntries).Select(child => Json(child, depth + 1))]);
+            case JsonValue node when node.GetValueKind() == JsonValueKind.String:
+                return Clip(CopilotSessionRedaction.Redact(JsonSerializer.Deserialize<string>(node.ToJsonString())!));
+            case JsonValue node when node.GetValueKind() is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False:
+                return JsonNode.Parse(node.ToJsonString());
+            default:
+                // Anything else isn't stored.
+                return Truncated;
+        }
+    }
+
+    private static string Clip(string text, int maxLength = MaxTextLength) =>
+        text.Length <= maxLength ? text : string.Concat(text.AsSpan(0, maxLength), Truncated);
+
+    [GeneratedRegex("^[A-Za-z0-9_.-]{1,128}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ToolName();
+
+    [GeneratedRegex("^[a-z0-9_]{1,64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex Code();
+}

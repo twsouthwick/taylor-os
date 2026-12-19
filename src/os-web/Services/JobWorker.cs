@@ -12,7 +12,8 @@ internal sealed class JobWorker(
     IOptions<JobRunnerOptions> options,
     TimeProvider time,
     ILogger<JobWorker> logger,
-    JobLogStore? jobLogs = null) : BackgroundService
+    JobLogStore? jobLogs = null,
+    CopilotSessionJournal? copilotSessions = null) : BackgroundService
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly IReadOnlyDictionary<JobKind, JobHandlerRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
@@ -109,6 +110,8 @@ internal sealed class JobWorker(
             var backoff = TimeSpan.Zero;
             var requireCancellation = false;
             await using var log = jobLogs?.StartAttempt(job, stoppingToken);
+            // Copilot sessions the handler runs are journaled under the job's owner, not a request identity.
+            using var sessions = copilotSessions?.Begin(job);
 
             try
             {
@@ -193,6 +196,12 @@ internal sealed class JobWorker(
                 }
                 await log.DisposeAsync();
             }
+            if (sessions is not null)
+            {
+                await FinishSessionsAsync(sessions, requireCancellation || execution.IsCancellationRequested
+                    ? CopilotSessionStatus.Cancelled
+                    : status == WorkItemStatus.Completed ? CopilotSessionStatus.Completed : CopilotSessionStatus.Failed, stoppingToken);
+            }
             if (!await queue.FinishAsync(job, status, message, error, result, backoff, stoppingToken,
                     requireCancellation || execution.IsCancellationRequested))
             {
@@ -212,6 +221,20 @@ internal sealed class JobWorker(
             await monitor.CancelAsync();
             await heartbeat;
             signals.Worker.Pulse();
+        }
+    }
+
+    // Sessions end before their job so a finished job never shows a running session. Retention ends any that are missed.
+    private async Task FinishSessionsAsync(CopilotSessionAttempt sessions, CopilotSessionStatus status, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await sessions.FinishAsync(status, stoppingToken);
+        }
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Could not end the Copilot sessions of job {JobId} ({ExceptionType}); retention will end them.",
+                sessions.JobId, exception.GetType().Name);
         }
     }
 
