@@ -53,9 +53,8 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataP
         {
             return false;
         }
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        await using var locked = await contexts.CreateOwnerLockedAsync(ownerId, ct);
+        var db = locked.Db;
         var account = await WithCalendar(db).SingleOrDefaultAsync(a => a.ConnectionId == alias, ct);
         if (account is null)
         {
@@ -67,7 +66,7 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataP
             account.ExcludedCalendarIds = JsonSerializer.Serialize(excluded);
             await db.SaveChangesAsync(ct);
         }
-        await transaction.CommitAsync(ct);
+        await locked.CommitAsync(ct);
         return true;
     }
 
@@ -94,9 +93,9 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataP
     private async Task<CalendarWriteResult> SaveAsync(JobLease lease, MailboxGrant original,
         Func<ConnectedAccount, CalendarWriteResult> change, CancellationToken ct)
     {
-        await using var db = await contexts.CreateDbContextAsync(lease.OwnerId, ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, lease.OwnerId, ct);
+        // Owner lock first, as reconnect takes it, then this attempt's lease; nothing commits unless both still hold.
+        await using var locked = await contexts.CreateOwnerLockedAsync(lease.OwnerId, ct);
+        var db = locked.Db;
         if (await lease.LockAsync(db, ct) != JobLeaseState.Held)
         {
             return CalendarWriteResult.LeaseLost;
@@ -110,7 +109,7 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, IDataP
         if (result == CalendarWriteResult.Saved)
         {
             await db.SaveChangesAsync(ct);
-            await transaction.CommitAsync(ct);
+            await locked.CommitAsync(ct);
         }
         return result;
     }

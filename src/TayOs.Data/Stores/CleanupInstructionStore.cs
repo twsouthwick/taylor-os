@@ -39,9 +39,9 @@ internal sealed class CleanupInstructionStore(OwnerScopedDbContextFactory contex
             return (CleanupInstructionSaveResult.Invalid, null);
         }
 
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        // The owner lock makes the mailbox check and the per-scope limit hold until the insert commits.
+        await using var locked = await contexts.CreateOwnerLockedAsync(ownerId, ct);
+        var db = locked.Db;
         if (alias is not null && !await db.MailboxAccounts.AnyAsync(a => a.Alias == alias, ct))
         {
             return (CleanupInstructionSaveResult.MailboxNotFound, null);
@@ -57,7 +57,7 @@ internal sealed class CleanupInstructionStore(OwnerScopedDbContextFactory contex
         };
         db.CleanupInstructions.Add(instruction);
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        await locked.CommitAsync(ct);
         return (CleanupInstructionSaveResult.Saved,
             new CleanupInstructionView(instruction.Id, alias, instruction.Name, instruction.Text, instruction.CreatedAtUtc));
     }
