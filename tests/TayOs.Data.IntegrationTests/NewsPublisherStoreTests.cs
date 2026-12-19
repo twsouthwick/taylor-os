@@ -27,7 +27,7 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
         NewsPublisherStore store(Guid owner) => new(contexts.For(owner), time);
         var protection = new EphemeralDataProtectionProvider();
-        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection, time);
+        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, time);
         NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner), time);
         var entry = new NewsPublisherEntry("custom-one", "Custom News", Origin, Origin + "/login", ["https://id.example.test"]);
         NewsPublisherCookie[] cookies = [new("session", "synthetic-session-value", "custom.example.test", "/", null, true, true)];
@@ -92,7 +92,7 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
         NewsPublisherStore store(Guid owner) => new(contexts.For(owner), time);
         var protection = new EphemeralDataProtectionProvider();
-        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection, time);
+        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, time);
         var entry = new NewsPublisherEntry("custom-one", "Custom News", Origin, Origin + "/login", []);
         Assert.Equal(NewsPublisherChange.Saved, await store(alice).AddAsync(entry, default));
         Assert.Equal(NewsPublisherChange.Saved, await store(alice).AddAsync(            new("custom-two", "Second", "https://second.example.test", "https://second.example.test/login", []), default));

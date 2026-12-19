@@ -275,7 +275,7 @@ public sealed class SyncInboxJobHandlerTests
         var failure = await Assert.ThrowsAsync<TransientJobException>(test.RunAsync);
 
         Assert.Equal("connection_changed", failure.ErrorCode);
-        await test.Orchestrator.DidNotReceiveWithAnyArgs().QueueAsync(default, default!, default);
+        await test.Orchestrator.DidNotReceiveWithAnyArgs().QueueAsync(default!, default);
     }
 
     [Fact]
@@ -283,7 +283,7 @@ public sealed class SyncInboxJobHandlerTests
     {
         var test = new Harness();
         test.Provider.SetFailure(test.Mailbox, AccountProviderFailure.ReconnectRequired);
-        test.Inbox.RecordFailureAsync(default, default!, default, default!, default!, default).ReturnsForAnyArgs(false);
+        test.Inbox.RecordFailureAsync(default!, default, default!, default!, default).ReturnsForAnyArgs(false);
 
         await Assert.ThrowsAsync<JobReconnectException>(test.RunAsync);
 
@@ -295,7 +295,7 @@ public sealed class SyncInboxJobHandlerTests
     {
         var test = new Harness();
         test.Provider.Deliver(test.Mailbox, Message("a", "First"));
-        test.Inbox.ApplyAsync(default, default!, default!, default!, default)
+        test.Inbox.ApplyAsync(default!, default!, default!, default)
             .ThrowsAsyncForAnyArgs(new NpgsqlException("Simulated transient failure.", new TimeoutException()));
 
         var failure = await Assert.ThrowsAsync<TransientJobException>(test.RunAsync);
@@ -310,7 +310,7 @@ public sealed class SyncInboxJobHandlerTests
         var test = new Harness();
         test.Provider.Deliver(test.Mailbox, Message("a", "First"));
         var rejected = new DbUpdateException("Synthetic constraint failure.");
-        test.Inbox.ApplyAsync(default, default!, default!, default!, default).ThrowsAsyncForAnyArgs(rejected);
+        test.Inbox.ApplyAsync(default!, default!, default!, default).ThrowsAsyncForAnyArgs(rejected);
 
         Assert.Same(rejected, await Assert.ThrowsAsync<DbUpdateException>(test.RunAsync));
 
@@ -322,7 +322,7 @@ public sealed class SyncInboxJobHandlerTests
     {
         var test = new Harness();
         test.Provider.SetFailure(test.Mailbox, AccountProviderFailure.Transient);
-        test.Inbox.RecordFailureAsync(default, default!, default, default!, default!, default)
+        test.Inbox.RecordFailureAsync(default!, default, default!, default!, default)
             .ThrowsAsyncForAnyArgs(new NpgsqlException("Simulated transient failure.", new TimeoutException()));
 
         await Assert.ThrowsAsync<TransientJobException>(test.RunAsync);
@@ -356,9 +356,9 @@ public sealed class SyncInboxJobHandlerTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(test.RunAsync);
 
-        await test.Inbox.Received(recorded ? 1 : 0).RecordFailureAsync(test.Owner, Alias, InboxSyncStatus.Cancelled,
+        await test.Inbox.Received(recorded ? 1 : 0).RecordFailureAsync(Alias, InboxSyncStatus.Cancelled,
             Arg.Any<string>(), Arg.Any<InboxWriteFence>(), Arg.Any<CancellationToken>(), true);
-        await test.Orchestrator.DidNotReceiveWithAnyArgs().QueueAsync(default, default!, default);
+        await test.Orchestrator.DidNotReceiveWithAnyArgs().QueueAsync(default!, default);
     }
 
     [Fact]
@@ -366,11 +366,11 @@ public sealed class SyncInboxJobHandlerTests
     {
         var disabled = new Harness();
         await disabled.RunAsync();
-        await disabled.Orchestrator.DidNotReceiveWithAnyArgs().QueueAsync(default, default!, default);
+        await disabled.Orchestrator.DidNotReceiveWithAnyArgs().QueueAsync(default!, default);
 
         var enabled = new Harness(embeddings: true);
         await enabled.RunAsync();
-        await enabled.Orchestrator.Received(1).QueueAsync(enabled.Owner, Arg.Is<TabWorkRequest>(r =>
+        await enabled.Orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r =>
             r.Kind == JobKind.EmbedMessages && r.ConnectionAlias == Alias && r.Id == $"embed:{Alias}:{enabled.Execution.Id:N}"),
             Arg.Any<CancellationToken>());
     }
@@ -416,8 +416,8 @@ public sealed class SyncInboxJobHandlerTests
             Accounts.GetGrantAsync(Alias, Arg.Any<CancellationToken>()).Returns(_ => Grant);
             Accounts.SaveRefreshedTokensAsync(Arg.Any<AccountGrant>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>())
                 .Returns(call => Grant = call.Arg<AccountGrant>() with { Tokens = call.Arg<DelegatedTokens>() });
-            Inbox.GetCursorAsync(Owner, Alias, Arg.Any<CancellationToken>()).Returns(_ => Cursor);
-            Inbox.ApplyAsync(Owner, Alias, Arg.Any<InboxSyncBatch>(), Arg.Any<InboxWriteFence>(), Arg.Any<CancellationToken>())
+            Inbox.GetCursorAsync(Alias, Arg.Any<CancellationToken>()).Returns(_ => Cursor);
+            Inbox.ApplyAsync(Alias, Arg.Any<InboxSyncBatch>(), Arg.Any<InboxWriteFence>(), Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {
                     var batch = call.Arg<InboxSyncBatch>();
@@ -430,7 +430,7 @@ public sealed class SyncInboxJobHandlerTests
                     Cursor = batch.Cursor;
                     return new InboxApplyResult(InboxWriteResult.Saved, batch.Upserts.Count, 0, batch.Removed.Count);
                 });
-            Inbox.RecordFailureAsync(default, default!, default, default!, default!, default).ReturnsForAnyArgs(call =>
+            Inbox.RecordFailureAsync(default!, default, default!, default!, default).ReturnsForAnyArgs(call =>
             {
                 Fences.Add(call.Arg<InboxWriteFence>());
                 return true;
@@ -460,8 +460,8 @@ public sealed class SyncInboxJobHandlerTests
             Handler = new SyncInboxJobHandler(Accounts, binder, Inbox, Orchestrator, handlers, NullLogger<SyncInboxJobHandler>.Instance);
             Execution = new JobExecution(new JobSnapshot
             {
-                Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.SyncInbox, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
-            }, queue: null!);
+                Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TayOsUser.ForTest(Owner), Kind = JobKind.SyncInbox, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
+            }, leases: null!);
         }
 
         public Guid Owner { get; } = Guid.NewGuid();
@@ -485,7 +485,7 @@ public sealed class SyncInboxJobHandlerTests
         public Task<JobOutcome> RunAsync(CancellationToken ct) => Handler.RunAsync(Payload, Execution, ct);
 
         public void AssertFailureRecorded(InboxSyncStatus status, string message, bool onlyIfCancelRequested = false) =>
-            Inbox.Received(1).RecordFailureAsync(Owner, Alias, status, Arg.Is<string>(m => m.Contains(message, StringComparison.Ordinal)),
+            Inbox.Received(1).RecordFailureAsync(Alias, status, Arg.Is<string>(m => m.Contains(message, StringComparison.Ordinal)),
                 Arg.Is<InboxWriteFence>(f => f.Lease == Execution.Lease), CancellationToken.None, onlyIfCancelRequested);
     }
 }

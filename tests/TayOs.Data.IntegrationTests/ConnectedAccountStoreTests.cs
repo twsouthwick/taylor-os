@@ -32,7 +32,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var contexts = new OwnerDatabase(factory);
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var protection = new EphemeralDataProtectionProvider();
-        ConnectedAccountStore store(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes);
+        ConnectedAccountStore store(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, clock, changes);
         var operations = new MailboxOperationService(contexts, clock);
         var firstProfile = new ProviderAccount("first-subject", "same-label@example.test");
         var secondProfile = firstProfile with { Id = "second-subject" };
@@ -74,9 +74,11 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         await AssertPreviewAsync(alice, preview, exists: false);
         await AssertPreviewAsync(alice, secondPreview, exists: true);
         await AssertPreviewAsync(bob, bobsPreview, exists: true);
-        var queue = new PostgresJobQueue(contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
-            new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(alice,
+        var currentUser = new TestCurrentUser(alice);
+        var jobSignals = new JobSignals();
+        var jobCache = new ProtectedCache(new EphemeralDataProtectionProvider());
+        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts), currentUser, jobSignals, jobCache, changes);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(
             new TabWorkRequest("stale-preview", "mail", "confirm", Kind: JobKind.ApplyCleanupPlan, PreviewJobId: preview.Job),
             replaySafe: true, default));
 
@@ -203,7 +205,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
                 var factory = database.CreateContextFactory();
                 var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
                 var contexts = new OwnerDatabase(factory);
-                var store = new ConnectedAccountStore(contexts.For(owner), TestUsers.User(owner), new EphemeralDataProtectionProvider(), time,
+                var store = new ConnectedAccountStore(contexts.For(owner), new TestCurrentUser(owner), new EphemeralDataProtectionProvider(), time,
                     new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
                 var profile = new ProviderAccount("synthetic-subject", "synthetic@example.test");
                 var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", time.GetUtcNow().AddHours(1), "client");

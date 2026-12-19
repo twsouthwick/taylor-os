@@ -69,7 +69,9 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         Assert.True(await settings.SaveAsync(subscription, null, NewsCredentialUse.Article, articleOrigin,
             new(NewsCredentialScheme.Bearer, null, articleToken), default));
 
-        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
+        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
@@ -101,8 +103,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
         async Task RefreshAsync(string run)
         {
-            var job = await orchestrator.QueueAsync(owner, Request(run));
-            var outcome = await WaitAsync(orchestrator, owner, job.Id, item => item.IsTerminal);
+            var job = await orchestrator.QueueAsync(Request(run));
+            var outcome = await WaitAsync(orchestrator, job.Id, item => item.IsTerminal);
             var feed = Assert.Single(await subscriptions.ListAsync());
             Assert.True(outcome.Status == WorkItemStatus.Completed, $"{outcome.Message} {feed.RefreshError}");
             Assert.DoesNotContain(feedToken, JsonSerializer.Serialize(outcome));
@@ -165,13 +167,15 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
+        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
         {
-            var job = await orchestrator.QueueAsync(owner, Request("backfill"));
-            Assert.Equal(WorkItemStatus.Completed, (await WaitAsync(orchestrator, owner, job.Id, item => item.IsTerminal)).Status);
+            var job = await orchestrator.QueueAsync(Request("backfill"));
+            Assert.Equal(WorkItemStatus.Completed, (await WaitAsync(orchestrator, job.Id, item => item.IsTerminal)).Status);
             Assert.Equal(1, articleRequests);
             var pending = await db.NewsEntries.AsNoTracking().SingleAsync(entry => entry.Key == "pending");
             Assert.Equal(ArticleAvailability.FullArticle, pending.ArticleStatus);
@@ -214,18 +218,19 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             return Task.FromResult(response);
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
-        var queue = services.GetRequiredService<PostgresJobQueue>();
-        var work = await orchestrator.QueueAsync(owner, Request("initial"));
-        Assert.Equal(work.Id, (await orchestrator.QueueAsync(owner, Request("initial"))).Id);
+        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
+        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var work = await orchestrator.QueueAsync(Request("initial"));
+        Assert.Equal(work.Id, (await orchestrator.QueueAsync(Request("initial"))).Id);
 
         await using var claimScope = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var firstAttempt = Assert.IsType<JobSnapshot>(await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
-        await using (var scope = services.CreateUserScope(owner))
+        await using (var scope = await services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(firstAttempt.ExecutionUser!))
         {
             var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
             await handler.RunAsync(JsonSerializer.Deserialize<NewsRefreshPayload>(firstAttempt.Payload)!,
-                new JobExecution(firstAttempt, queue), default);
+                new JobExecution(firstAttempt, claimScope.ServiceProvider.GetRequiredService<IJobLeaseStore>()), default);
         }
 
         await using var db = new OwnerDatabase(factory).CreateDbContext(owner);
@@ -241,21 +246,21 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         await worker.StartAsync(default);
         try
         {
-            var replayed = await WaitAsync(orchestrator, owner, work.Id, item => item.IsTerminal);
+            var replayed = await WaitAsync(orchestrator, work.Id, item => item.IsTerminal);
             Assert.Equal(WorkItemStatus.Completed, replayed.Status);
             Assert.Equal(2, replayed.SuccessfulSteps);
             Assert.Equal(2, calls);
             Assert.Equal(2, await db.Jobs.Where(job => job.Id == firstAttempt.Id).Select(job => job.Attempts).SingleAsync());
 
-            var unchanged = await orchestrator.QueueAsync(owner, Request("unchanged"));
-            unchanged = await WaitAsync(orchestrator, owner, unchanged.Id, item => item.IsTerminal);
+            var unchanged = await orchestrator.QueueAsync(Request("unchanged"));
+            unchanged = await WaitAsync(orchestrator, unchanged.Id, item => item.IsTerminal);
             Assert.Equal("No new or updated news.", unchanged.Message);
             Assert.Equal(4, calls); // Alpha returned 304; Beta sent the same bytes again.
             Assert.Equal(originalAlpha.ContentHash, await db.NewsEntries.Where(entry => entry.SubscriptionId == alpha)
                 .Select(entry => entry.ContentHash).SingleAsync());
 
-            var changed = await orchestrator.QueueAsync(owner, Request("changed"));
-            changed = await WaitAsync(orchestrator, owner, changed.Id, item => item.IsTerminal);
+            var changed = await orchestrator.QueueAsync(Request("changed"));
+            changed = await WaitAsync(orchestrator, changed.Id, item => item.IsTerminal);
             Assert.Equal("1 new or updated news entry.", changed.Message);
             Assert.Equal(2, await db.NewsEntries.CountAsync());
             var updated = await db.NewsEntries.AsNoTracking().SingleAsync(entry => entry.SubscriptionId == alpha);
@@ -281,10 +286,11 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.TryAddSingleton(TimeProvider.System);
         services.AddOwnerChanges();
         services.AddTaylorOsExecutionScopes();
-        services.AddSingleton<PostgresJobQueue>();
-        services.AddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
+        services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
+        services.AddScoped<PostgresJobQueue>();
+        services.AddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
         PostgresJobSystemStore.Register(services);
-        services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
+        services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
         services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
         services.AddOptions<JobRunnerOptions>();
     }
@@ -325,14 +331,14 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
     internal static TabWorkRequest Request(string id) =>
         new(id, "news", "Refresh news feeds", Kind: JobKind.RefreshNews);
 
-    internal static async Task<WorkItemProgress> WaitAsync(IAgentOrchestratorService orchestrator, Guid owner, string id,
+    internal static async Task<WorkItemProgress> WaitAsync(IAgentOrchestratorService orchestrator, string id,
         Func<WorkItemProgress, bool> predicate)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         WorkItemProgress? latest = null;
         while (!timeout.IsCancellationRequested)
         {
-            latest = await orchestrator.GetByIdAsync(owner, id);
+            latest = await orchestrator.GetByIdAsync(id);
             if (latest is not null && predicate(latest))
             {
                 return latest;

@@ -26,7 +26,7 @@ public sealed class JobWorkerTests
         var kind = JobKind.AnalyzeDashboard;
         var alice = TestClaim(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = kind, Status = WorkItemStatus.Running });
         var bob = TestClaim(alice with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() });
-        var queue = Substitute.For<IJobQueue>();
+        var queue = Substitute.For<IJobLeaseStore>();
         var claims = Substitute.For<IJobClaimStore>();
         claims.ClaimAsync(default).Returns(alice, bob);
         var registrations = new ServiceCollection().AddScoped<IJobClaimStore>(sp =>
@@ -34,6 +34,11 @@ public sealed class JobWorkerTests
             sp.GetRequiredService<CurrentUserScope>().RequireSystem();
             Assert.Throws<UnauthorizedAccessException>(() => sp.GetRequiredService<ICurrentUser>().User);
             return claims;
+        });
+        registrations.AddScoped<IJobLeaseStore>(sp =>
+        {
+            sp.GetRequiredService<CurrentUserScope>().RequireSystem();
+            return queue;
         });
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
@@ -53,7 +58,7 @@ public sealed class JobWorkerTests
             Assert.Throws<UnauthorizedAccessException>(sp.GetRequiredService<CurrentUserScope>().RequireSystem);
             return new(Partial, "Done.");
         });
-        using var worker = new JobWorker(queue, new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),
+        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),
             [handler], Options.Create(new JobRunnerOptions()), new FakeTimeProvider(), NullLogger<JobWorker>.Instance);
         var first = worker.ClaimAndRunAsync(default);
         try
@@ -262,7 +267,7 @@ public sealed class JobWorkerTests
         private readonly ServiceProvider _services;
         public FakeTimeProvider Time { get; } = new();
         public JobSignals Signals { get; } = new();
-        public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
+        public IJobLeaseStore Queue { get; } = Substitute.For<IJobLeaseStore>();
         public IJobClaimStore Claims { get; } = Substitute.For<IJobClaimStore>();
         public IJobHandler<DashboardJobPayload> Handler { get; } = Substitute.For<IJobHandler<DashboardJobPayload>>();
         public JobWorker Worker { get; }
@@ -287,7 +292,7 @@ public sealed class JobWorkerTests
             var services = new ServiceCollection().AddScoped(_ => Handler).AddSingleton(Queue).AddSingleton(Claims);
             services.AddTaylorOsExecutionScopes();
             _services = services.BuildServiceProvider(validateScopes: true);
-            Worker = new JobWorker(Queue, Signals, _services.GetRequiredService<IServiceScopeFactory>(),
+            Worker = new JobWorker(Signals, _services.GetRequiredService<IServiceScopeFactory>(),
                 [JobHandlerRegistration.For<DashboardJobPayload>(Job.Kind)], Options.Create(options ?? new()),
                 Time, NullLogger<JobWorker>.Instance, copilotSessions: journal);
         }

@@ -49,7 +49,7 @@ internal sealed class CalendarStore(IUserDbContextFactory contexts, TimeProvider
         {
             return false;
         }
-        await using var locked = await contexts.CreateUserLockedAsync(ct);
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
         var account = await WithCalendar(db).SingleOrDefaultAsync(a => a.ConnectionId == alias, ct);
         if (account is null)
@@ -78,7 +78,7 @@ internal sealed class CalendarStore(IUserDbContextFactory contexts, TimeProvider
     {
         // Owner lock first, as reconnect takes it, then this attempt's lease; nothing commits unless both still hold.
         // The job's scope binds the lease owner as the current user.
-        await using var locked = await contexts.CreateUserLockedAsync(ct);
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
         LeaseOwner.Require(db, lease);
         if (await lease.LockAsync(db, ct) != JobLeaseState.Held)

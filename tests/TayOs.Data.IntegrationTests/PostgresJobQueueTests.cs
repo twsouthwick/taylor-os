@@ -30,12 +30,12 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         }, null);
 
         var request = new TabWorkRequest("first", "mail", "First", Kind: JobKind.ClassifyMessages, ConnectionAlias: "personal");
-        var job = await test.Queue.EnqueueAsync(test.OwnerId, request, replaySafe: true, default);
+        var job = await test.Queue.EnqueueAsync(request, replaySafe: true, default);
 
         Assert.True(watch.HasChanged);
         Assert.True(found);
         var fresh = test.Changes.Watch(test.OwnerId, ChangeTopic.Jobs);
-        Assert.Equal(job.Id, (await test.Queue.EnqueueAsync(test.OwnerId, request, replaySafe: true, default)).Id);
+        Assert.Equal(job.Id, (await test.Queue.EnqueueAsync(request, replaySafe: true, default)).Id);
         Assert.False(fresh.HasChanged);
     }
 
@@ -54,14 +54,13 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.Equal(1, claim.Attempts);
         Assert.Equal(test.OwnerId, claim.ExecutionUser?.Id);
 
-        var queue = test.CreateQueue(2);
         var systemJobs = test.CreateSystemJobs(2);
 
         var secondClaim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(otherLane.Id, secondClaim.Id);
         Assert.Null(await systemJobs.ClaimAsync(default));
 
-        Assert.True(await queue.FinishAsync(claim, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.True(await systemJobs.FinishAsync(claim, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
         Assert.Equal(second.Id, (await systemJobs.ClaimAsync(default))?.Id);
     }
 
@@ -69,16 +68,15 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     public async Task MessagesDigestRequestsShareOneActiveJobOnTheirOwnLane()
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var queue = test.CreateQueue(3);
+        var queue = test.Queue;
         var systemJobs = test.CreateSystemJobs(3);
         var mail = await test.EnqueueAsync("Classify", "personal");
-        var first = await queue.EnqueueAsync(test.OwnerId, Digest("first"), replaySafe: true, default);
+        var first = await queue.EnqueueAsync(Digest("first"), replaySafe: true, default);
 
-        Assert.Equal(first.Id, (await queue.EnqueueAsync(test.OwnerId, Digest("second"), replaySafe: true, default)).Id);
-        Assert.Equal(first.Id, (await queue.EnqueueAsync(test.OwnerId, Digest("second"), replaySafe: true, default)).Id);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(test.OwnerId,
-            Digest("with a connection") with { ConnectionAlias = "personal" }, replaySafe: true, default));
-        var otherOwner = await queue.EnqueueAsync(test.OtherOwnerId, Digest("other owner"), replaySafe: true, default);
+        Assert.Equal(first.Id, (await queue.EnqueueAsync(Digest("second"), replaySafe: true, default)).Id);
+        Assert.Equal(first.Id, (await queue.EnqueueAsync(Digest("second"), replaySafe: true, default)).Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(Digest("with a connection") with { ConnectionAlias = "personal" }, replaySafe: true, default));
+        var otherOwner = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(Digest("other owner"), replaySafe: true, default);
         Assert.NotEqual(first.Id, otherOwner.Id);
         Assert.Null(first.ConnectionAlias);
 
@@ -87,8 +85,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.Equal(new[] { mail.Id, first.Id, otherOwner.Id }.Order(), claims.Select(claim => claim!.Id).Order());
 
         var digest = claims.Single(claim => claim!.Id == first.Id)!;
-        Assert.True(await queue.FinishAsync(digest, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
-        Assert.NotEqual(first.Id, (await queue.EnqueueAsync(test.OwnerId, Digest("third"), replaySafe: true, default)).Id);
+        Assert.True(await systemJobs.FinishAsync(digest, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.NotEqual(first.Id, (await queue.EnqueueAsync(Digest("third"), replaySafe: true, default)).Id);
 
         static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: JobKind.DigestMessages);
     }
@@ -99,10 +97,9 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await using var test = await JobTest.CreateAsync(postgres);
         var queue = test.Queue;
         var systemJobs = test.SystemJobs;
-        var first = await queue.EnqueueAsync(test.OwnerId, Request("first"), replaySafe: true, default);
-        Assert.Equal(first.Id, (await queue.EnqueueAsync(test.OwnerId, Request("duplicate"), replaySafe: true, default)).Id);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(test.OwnerId,
-            Request("mail") with { ConnectionAlias = "personal" }, replaySafe: true, default));
+        var first = await queue.EnqueueAsync(Request("first"), replaySafe: true, default);
+        Assert.Equal(first.Id, (await queue.EnqueueAsync(Request("duplicate"), replaySafe: true, default)).Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(Request("mail") with { ConnectionAlias = "personal" }, replaySafe: true, default));
 
         var end = new DateTimeOffset(2026, 12, 18, 16, 0, 0, TimeSpan.Zero);
         var digest = new NewsGroupedDigest(end.AddDays(-1), end, "fixture", "v1",
@@ -110,11 +107,11 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
                 false, 1, end.AddHours(-1))], false);
         var claim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(first.Id, claim.Id);
-        Assert.True(await queue.FinishAsync(claim, WorkItemStatus.Completed, "Done.", null,
+        Assert.True(await systemJobs.FinishAsync(claim, WorkItemStatus.Completed, "Done.", null,
             new JobResult([], [], 1, 0) { NewsDigest = digest }, TimeSpan.Zero, default));
-        await queue.EnqueueAsync(test.OwnerId, Request("second"), replaySafe: true, default);
+        await queue.EnqueueAsync(Request("second"), replaySafe: true, default);
         var second = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
-        Assert.True(await queue.FinishAsync(second, WorkItemStatus.Failed, "Invalid citations.", "invalid_ai_output",
+        Assert.True(await systemJobs.FinishAsync(second, WorkItemStatus.Failed, "Invalid citations.", "invalid_ai_output",
             null, TimeSpan.Zero, default));
 
         var saved = Assert.IsType<NewsGroupedDigest>(await test.NewsDigests(test.OwnerId).ReadLatestAsync(default));
@@ -171,21 +168,21 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     public async Task RetryingAFailedDigestWhileAnotherIsActiveIsAcknowledgedAsThatJob()
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var queue = test.CreateQueue(3);
+        var queue = test.Queue;
         var systemJobs = test.CreateSystemJobs(3);
-        var failed = await queue.EnqueueAsync(test.OwnerId, Digest("failed"), replaySafe: true, default);
+        var failed = await queue.EnqueueAsync(Digest("failed"), replaySafe: true, default);
         var claim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(failed.Id, claim.Id);
-        Assert.True(await queue.FinishAsync(claim, WorkItemStatus.Failed, "Copilot failed.", "error", null, TimeSpan.Zero, default));
-        var active = await queue.EnqueueAsync(test.OwnerId, Digest("active"), replaySafe: true, default);
+        Assert.True(await systemJobs.FinishAsync(claim, WorkItemStatus.Failed, "Copilot failed.", "error", null, TimeSpan.Zero, default));
+        var active = await queue.EnqueueAsync(Digest("active"), replaySafe: true, default);
 
-        Assert.Equal(active.Id, (await queue.RetryAsync(test.OwnerId, failed.Id, default))?.Id);
-        Assert.Equal(active.Id, (await queue.RetryAsync(test.OwnerId, failed.Id, default))?.Id);
+        Assert.Equal(active.Id, (await queue.RetryAsync(failed.Id, default))?.Id);
+        Assert.Equal(active.Id, (await queue.RetryAsync(failed.Id, default))?.Id);
 
         // Once nothing is active, the same retry key still returns that job rather than starting another.
         var running = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
-        Assert.True(await queue.FinishAsync(running, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
-        Assert.Equal(active.Id, (await queue.RetryAsync(test.OwnerId, failed.Id, default))?.Id);
+        Assert.True(await systemJobs.FinishAsync(running, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.Equal(active.Id, (await queue.RetryAsync(failed.Id, default))?.Id);
 
         static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: JobKind.DigestMessages);
     }
@@ -209,20 +206,18 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     public async Task SameAliasAcrossOwnersRunsInSeparateLanesButJobKindsShareAnOwnersLane()
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var queue = test.CreateQueue(3);
         var systemJobs = test.CreateSystemJobs(3);
 
         var head = await test.EnqueueAsync("Classify", "personal");
         var next = await test.EnqueueAsync("Sync", "personal", JobKind.SyncInbox);
-        var otherOwner = await test.Queue.EnqueueAsync(test.OtherOwnerId,
-            new TabWorkRequest("sync", "mail", "Sync", Kind: JobKind.SyncInbox, ConnectionAlias: "personal"), replaySafe: true, default);
+        var otherOwner = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("sync", "mail", "Sync", Kind: JobKind.SyncInbox, ConnectionAlias: "personal"), replaySafe: true, default);
 
         var firstClaim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(head.Id, firstClaim.Id);
         Assert.Equal(otherOwner.Id, (await systemJobs.ClaimAsync(default))?.Id);
         Assert.Null(await systemJobs.ClaimAsync(default));
 
-        Assert.True(await queue.FinishAsync(firstClaim, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.True(await systemJobs.FinishAsync(firstClaim, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
         Assert.Equal(next.Id, (await systemJobs.ClaimAsync(default))?.Id);
     }
 
@@ -230,11 +225,10 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     public async Task QueuePersistsOnlyTheHandlerPayloadNotTheFullRequest()
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var item = await test.Queue.EnqueueAsync(test.OwnerId,
-            new TabWorkRequest("preview", "mail", "Review inbox", "Synthetic description",
+        var item = await test.Queue.EnqueueAsync(new TabWorkRequest("preview", "mail", "Review inbox", "Synthetic description",
                 Detail: "UI-only detail", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: "personal"), replaySafe: true, default);
 
-        var job = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(test.OwnerId, item.Id, default));
+        var job = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(item.Id, default));
         using var document = JsonDocument.Parse(job.Payload);
         Assert.Equal(new[] { "Description", "Source", "Title" },
             document.RootElement.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
@@ -246,7 +240,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     public async Task ExpiredUnsafeJobRequiresReconciliationAndIsNotReplayed()
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var original = await test.Queue.EnqueueAsync(test.OwnerId, new TabWorkRequest("unsafe", "mail", "Unsafe synthetic job"),
+        var original = await test.Queue.EnqueueAsync(new TabWorkRequest("unsafe", "mail", "Unsafe synthetic job"),
             replaySafe: false, default);
         Assert.Equal(original.Id, (await test.SystemJobs.ClaimAsync(default))?.Id);
         await using var db = test.Factory.CreateDbContext();
@@ -255,7 +249,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.Equal(WorkItemStatus.Failed, recovered.Status);
         Assert.Equal(1, recovered.Attempts);
         Assert.Contains("Reconcile", recovered.Message);
-        Assert.Null(await test.Queue.RetryAsync(test.OwnerId, original.Id, default));
+        Assert.Null(await test.Queue.RetryAsync(original.Id, default));
     }
 
     [PostgresFact]
@@ -264,8 +258,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await using var test = await JobTest.CreateAsync(postgres);
         var item = await test.EnqueueAsync("cancel before recovery", "personal");
         var claimed = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
-        Assert.True(await test.Queue.CheckpointAsync(claimed, 1, 50, "Saved partial progress.", Partial, default));
-        Assert.True(await test.Queue.CancelAsync(test.OwnerId, item.Id, default));
+        Assert.True(await test.SystemJobs.CheckpointAsync(claimed, 1, 50, "Saved partial progress.", Partial, default));
+        Assert.True(await test.Queue.CancelAsync(item.Id, default));
 
         await using var db = test.Factory.CreateDbContext();
         await ExpireAsync(db, claimed.Id);
@@ -281,21 +275,21 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await using var test = await JobTest.CreateAsync(postgres);
         await test.EnqueueAsync("restart", "personal");
         var old = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
-        Assert.True(await test.Queue.CheckpointAsync(old, 1, 50, "Saved partial progress.", Partial, default));
+        Assert.True(await test.SystemJobs.CheckpointAsync(old, 1, 50, "Saved partial progress.", Partial, default));
         Assert.Null(await test.SystemJobs.ClaimAsync(default));
 
         await using var db = test.Factory.CreateDbContext();
         await ExpireAsync(db, old.Id);
-        var replacement = test.CreateQueue(1);
-        var resumed = Assert.IsType<JobSnapshot>(await test.CreateSystemJobs(1).ClaimAsync(default));
+        var replacement = test.CreateSystemJobs(1);
+        var resumed = Assert.IsType<JobSnapshot>(await replacement.ClaimAsync(default));
         Assert.Equal(old.Id, resumed.Id);
         Assert.Equal(old.ExecutionId, resumed.ExecutionId);
         Assert.NotEqual(old.LeaseToken, resumed.LeaseToken);
         Assert.Equal((2, 1, 50), (resumed.Attempts, resumed.Checkpoint, resumed.Progress));
         Assert.Equal("Read sample", Assert.Single(replacement.ReadResult(resumed)!.Summaries).Value);
-        Assert.False(await test.Queue.RenewAsync(old, default));
-        Assert.False(await test.Queue.CheckpointAsync(old, 2, 80, "Stale progress", Partial, default));
-        Assert.False(await test.Queue.FinishAsync(old, WorkItemStatus.Failed, "Stale result", null, null, TimeSpan.Zero, default));
+        Assert.False(await test.SystemJobs.RenewAsync(old, default));
+        Assert.False(await test.SystemJobs.CheckpointAsync(old, 2, 80, "Stale progress", Partial, default));
+        Assert.False(await test.SystemJobs.FinishAsync(old, WorkItemStatus.Failed, "Stale result", null, null, TimeSpan.Zero, default));
         Assert.True(await replacement.FinishAsync(resumed, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
     }
 
@@ -307,21 +301,27 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         var queued = await test.EnqueueAsync("wait", "personal");
         var running = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
         Assert.Equal(item.Id, running.Id);
-        Assert.True(await test.Queue.CheckpointAsync(running, 1, 50, "Saved partial progress.", Partial, default));
-        Assert.Null(await test.Queue.GetAsync(test.OtherOwnerId, running.Id, default));
-        Assert.False(await test.Queue.CancelAsync(test.OtherOwnerId, running.Id, default));
-        Assert.False(await test.Queue.FinishAsync(running, WorkItemStatus.Failed, "Lease lost.", null, null,
+        Assert.True(await test.SystemJobs.CheckpointAsync(running, 1, 50, "Saved partial progress.", Partial, default));
+        var otherQueue = test.QueueFor(test.OtherOwnerId);
+        Assert.Null(await otherQueue.GetAsync(running.Id, default));
+        Assert.False(await otherQueue.CancelAsync(running.Id, default));
+        var checkpointed = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(running.Id, default));
+        Assert.Throws<UnauthorizedAccessException>(() => otherQueue.ReadResult(checkpointed));
+        Assert.False(await test.SystemJobs.IsCancellationRequestedAsync(running, default));
+        Assert.False(await test.SystemJobs.FinishAsync(running, WorkItemStatus.Failed, "Lease lost.", null, null,
             TimeSpan.Zero, default, requireCancellation: true));
 
-        Assert.True(await test.Queue.CancelAsync(test.OwnerId, queued.Id, default));
-        Assert.True(await test.Queue.CancelAsync(test.OwnerId, running.Id, default));
-        Assert.False(await test.Queue.RenewAsync(running, default));
-        Assert.True(await test.Queue.FinishAsync(running, WorkItemStatus.Failed, "Stopped.", null,
+        Assert.True(await test.Queue.CancelAsync(queued.Id, default));
+        Assert.True(await test.Queue.CancelAsync(running.Id, default));
+        Assert.True(await test.SystemJobs.IsCancellationRequestedAsync(running, default));
+        Assert.False(await test.SystemJobs.IsCancellationRequestedAsync(running with { LeaseToken = Guid.NewGuid() }, default));
+        Assert.False(await test.SystemJobs.RenewAsync(running, default));
+        Assert.True(await test.SystemJobs.FinishAsync(running, WorkItemStatus.Failed, "Stopped.", null,
             Partial with { SuccessfulSteps = 2 }, TimeSpan.Zero, default, requireCancellation: true));
-        var cancelled = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(test.OwnerId, running.Id, default));
+        var cancelled = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(running.Id, default));
         Assert.Equal((WorkItemStatus.Cancelled, 1, 50), (cancelled.Status, cancelled.Checkpoint, cancelled.Progress));
         Assert.Equal(1, test.Queue.ReadResult(cancelled)!.SuccessfulSteps);
-        var neverClaimed = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(test.OwnerId, queued.Id, default));
+        var neverClaimed = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(queued.Id, default));
         Assert.Equal((WorkItemStatus.Cancelled, 0), (neverClaimed.Status, neverClaimed.Attempts));
     }
 
@@ -332,8 +332,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await test.EnqueueAsync("retry", "personal");
         var behind = await test.EnqueueAsync("behind", "personal");
         var first = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
-        Assert.True(await test.Queue.CheckpointAsync(first, 1, 50, "Saved partial progress.", Partial, default));
-        Assert.True(await test.Queue.FinishAsync(first, WorkItemStatus.Queued, "Retry later.", "transient_failure",
+        Assert.True(await test.SystemJobs.CheckpointAsync(first, 1, 50, "Saved partial progress.", Partial, default));
+        Assert.True(await test.SystemJobs.FinishAsync(first, WorkItemStatus.Queued, "Retry later.", "transient_failure",
             null, TimeSpan.FromMinutes(1), default));
         Assert.Null(await test.SystemJobs.ClaimAsync(default));
 
@@ -343,14 +343,14 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await db.Database.ExecuteSqlAsync($"""UPDATE jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {first.Id}""");
         var resumed = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
         Assert.Equal((first.Id, 2, 1), (resumed.Id, resumed.Attempts, resumed.Checkpoint));
-        Assert.True(await test.Queue.FinishAsync(resumed, WorkItemStatus.Failed, "Retry limit reached.", "transient_failure",
+        Assert.True(await test.SystemJobs.FinishAsync(resumed, WorkItemStatus.Failed, "Retry limit reached.", "transient_failure",
             null, TimeSpan.Zero, default));
-        Assert.Null(await test.Queue.RetryAsync(test.OtherOwnerId, first.Id, default));
-        var retry = Assert.IsType<JobSnapshot>(await test.Queue.RetryAsync(test.OwnerId, first.Id, default));
+        Assert.Null(await test.QueueFor(test.OtherOwnerId).RetryAsync(first.Id, default));
+        var retry = Assert.IsType<JobSnapshot>(await test.Queue.RetryAsync(first.Id, default));
         Assert.NotEqual(first.Id, retry.Id);
         Assert.Equal((first.ExecutionId, 0, 1, 50), (retry.ExecutionId, retry.Attempts, retry.Checkpoint, retry.Progress));
         Assert.Equal("Read sample", Assert.Single(test.Queue.ReadResult(retry)!.Summaries).Value);
-        Assert.Equal(retry.Id, (await test.Queue.RetryAsync(test.OwnerId, first.Id, default))?.Id);
+        Assert.Equal(retry.Id, (await test.Queue.RetryAsync(first.Id, default))?.Id);
         Assert.Equal(behind.Id, (await test.SystemJobs.ClaimAsync(default))?.Id);
     }
 
@@ -361,14 +361,14 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         var preview = await test.EnqueueAsync("preview", "personal", JobKind.BuildCleanupPreview);
         var confirm = new TabWorkRequest("confirmed", "mail", "Apply cleanup", Kind: JobKind.ApplyCleanupPlan,
             ConnectionAlias: "workiq", PreviewJobId: preview.Id, ConfirmationDigest: "digest");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(test.OwnerId, confirm, false, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(confirm, false, default));
         var running = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
-        Assert.True(await test.Queue.FinishAsync(running, WorkItemStatus.Completed, "Preview saved.", null, Partial,
+        Assert.True(await test.SystemJobs.FinishAsync(running, WorkItemStatus.Completed, "Preview saved.", null, Partial,
             TimeSpan.Zero, default));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(test.OtherOwnerId, confirm, false, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.QueueFor(test.OtherOwnerId).EnqueueAsync(confirm, false, default));
 
         // A completed preview job alone isn't enough: the owner confirms its saved plan (see CleanupPlanStoreTests).
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(test.OwnerId, confirm, false, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(confirm, false, default));
         await using var db = test.Factory.CreateDbContext();
         Assert.False(await db.Jobs.IgnoreQueryFilters().AnyAsync(j => j.Kind == JobKind.ApplyCleanupPlan));
     }
@@ -399,39 +399,36 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         var queue = test.Queue;
         var systemJobs = test.SystemJobs;
         var confirmExpired = await CompletePreviewAsync(source, TimeSpan.FromMinutes(-1));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId, confirmExpired, false, default));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(confirmExpired, false, default));
         var confirm = await CompletePreviewAsync(source, TimeSpan.FromMinutes(15));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OtherOwnerId, confirm, false, default));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId,
-            confirm with { ConnectionAlias = source.Alias }, false, default));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId,
-            confirm with { CalendarChange = request with { Until = new(2026, 12, 1) } }, false, default));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => test.QueueFor(test.OtherOwnerId).EnqueueAsync(confirm, false, default));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(confirm with { ConnectionAlias = source.Alias }, false, default));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(confirm with { CalendarChange = request with { Until = new(2026, 12, 1) } }, false, default));
 
         await using (var db = await scopes.CreateDbContextAsync(test.OwnerId))
         {
             db.ConnectionCacheGenerations.Add(new ConnectionCacheGeneration { OwnerId = test.OwnerId, ConnectionId = source.Alias, Generation = 1 });
             await db.SaveChangesAsync();
         }
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId, confirm, false, default));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(confirm, false, default));
 
         var fresh = await CompletePreviewAsync(source with { Generation = 1 }, TimeSpan.FromMinutes(15));
-        var apply = await queue.EnqueueAsync(test.OwnerId, fresh, replaySafe: true, default);
+        var apply = await queue.EnqueueAsync(fresh, replaySafe: true, default);
         Assert.False(apply.ReplaySafe);
         Assert.Equal("Untouched", Assert.Single(queue.ReadResult(apply)!.Summaries).Value);
-        Assert.True(await queue.CancelAsync(test.OwnerId, apply.Id, default));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(test.OwnerId, fresh with { Id = "again" }, false, default));
-        Assert.Null(await queue.RetryAsync(test.OwnerId, apply.Id, default));
+        Assert.True(await queue.CancelAsync(apply.Id, default));
+        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => queue.EnqueueAsync(fresh with { Id = "again" }, false, default));
+        Assert.Null(await queue.RetryAsync(apply.Id, default));
 
         async Task<TabWorkRequest> CompletePreviewAsync(CalendarConnection sourceScope, TimeSpan expiration)
         {
-            var pending = await queue.EnqueueAsync(test.OwnerId,
-                new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: JobKind.PreviewCalendarChanges,
+            var pending = await queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: JobKind.PreviewCalendarChanges,
                     ConnectionAlias: destination.Alias) { CalendarChange = request }, replaySafe: true, default);
             var running = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
             Assert.Equal(pending.Id, running.Id);
             var plan = new CalendarChangePlan(test.OwnerId, pending.Id, TimeProvider.System.GetUtcNow() + expiration, request,
                 destination, sourceScope, new("Destination", "Source", [new("event", "Add", "Synthetic", "October")], []));
-            Assert.True(await queue.FinishAsync(running, WorkItemStatus.Completed, "Preview saved", null,
+            Assert.True(await systemJobs.FinishAsync(running, WorkItemStatus.Completed, "Preview saved", null,
                 Partial with { CalendarPlan = plan }, TimeSpan.Zero, default));
             return new("confirm", "Calendar", "Apply", Kind: JobKind.ApplyCalendarChanges, PreviewJobId: pending.Id);
         }
@@ -455,19 +452,19 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await using var test = await JobTest.CreateAsync(postgres);
         var cache = new ProtectedCache(new EphemeralDataProtectionProvider());
         CopilotSessionStore sessions(Guid owner) =>
-            new(new OwnerDatabase(test.Factory).For(owner), TestUsers.User(owner), cache, TimeProvider.System);
+            new(new OwnerDatabase(test.Factory).For(owner), new TestCurrentUser(owner), cache, TimeProvider.System);
         await test.EnqueueAsync("Classify", "personal");
         var claim = (await test.SystemJobs.ClaimAsync(default))!;
         var session = await sessions(test.OwnerId).StartAsync(claim.Id, claim.Attempts, "synthetic-agent", null, default);
-        var otherJob = await test.Queue.EnqueueAsync(test.OtherOwnerId, new TabWorkRequest("other", "mail", "Other",
+        var otherJob = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("other", "mail", "Other",
             Kind: JobKind.ClassifyMessages, ConnectionAlias: "personal"), replaySafe: true, default);
         var other = await sessions(test.OtherOwnerId).StartAsync(otherJob.Id, 1, "synthetic-agent", null, default);
         if (cancel)
         {
-            Assert.True(await test.Queue.CancelAsync(test.OwnerId, claim.Id, default));
+            Assert.True(await test.Queue.CancelAsync(claim.Id, default));
         }
 
-        Assert.Equal(expected != "Running", await test.Queue.FinishAsync(claim, status, "Done.", null, null, TimeSpan.Zero, default,
+        Assert.Equal(expected != "Running", await test.SystemJobs.FinishAsync(claim, status, "Done.", null, null, TimeSpan.Zero, default,
             requireCancellation));
 
         var view = (await sessions(test.OwnerId).GetAsync(session, default))!;
@@ -486,20 +483,23 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         public Guid OwnerId { get; } = Guid.NewGuid();
         public Guid OtherOwnerId { get; } = Guid.NewGuid();
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory();
-        public PostgresJobQueue Queue => CreateQueue(1);
+        public PostgresJobQueue Queue => QueueFor(OwnerId);
         public PostgresJobSystemStore SystemJobs => CreateSystemJobs(1);
         public NewsGroupedDigestStore NewsDigests(Guid owner) => new(new OwnerDatabase(Factory).For(owner), _cache);
 
-        public PostgresJobQueue CreateQueue(int capacity) =>
-            new(new OwnerDatabase(Factory), QueueOptions(capacity), _signals, _cache, Changes);
+        public PostgresJobQueue QueueFor(Guid ownerId)
+        {
+            var user = new TestCurrentUser(ownerId);
+            return new(new UserDbContextFactory(user, new OwnerDatabase(Factory)), user, _signals, _cache, Changes);
+        }
 
-        public PostgresJobSystemStore CreateSystemJobs(int capacity) => new(Factory, QueueOptions(capacity), Changes);
+        public PostgresJobSystemStore CreateSystemJobs(int capacity) => new(Factory, QueueOptions(capacity), Changes, _signals, _cache);
 
         private static IOptions<JobRunnerOptions> QueueOptions(int capacity) =>
             Options.Create(new JobRunnerOptions { MaxConcurrency = capacity });
 
         public Task<JobSnapshot> EnqueueAsync(string title, string alias, JobKind kind = JobKind.ClassifyMessages) =>
-            Queue.EnqueueAsync(OwnerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", title,
+            Queue.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", title,
                 Kind: kind, ConnectionAlias: alias), replaySafe: true, default);
 
         public static async Task<JobTest> CreateAsync(PostgresFixture postgres)

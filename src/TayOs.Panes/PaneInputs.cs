@@ -50,6 +50,6 @@ public sealed record MailboxSelection(string Alias, string Status);
 
 public interface IMailboxSelection
 {
-    MailboxSelection? Load(Guid ownerId);
-    MailboxSelection Select(Guid ownerId, string alias, DateTimeOffset selectedAtUtc);
+    Task<MailboxSelection?> LoadAsync(CancellationToken ct);
+    Task<MailboxSelection> SelectAsync(string alias, DateTimeOffset selectedAtUtc, CancellationToken ct);
 }

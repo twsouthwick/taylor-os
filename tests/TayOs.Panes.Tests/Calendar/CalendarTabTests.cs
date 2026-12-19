@@ -68,9 +68,9 @@ public sealed class CalendarTabTests
         await tab.InvokeAsync(() => RefreshButton(tab).Click());
 
         Assert.Equal(1, jobsChanged);
-        var queued = orchestrator.ReceivedCalls().Select(call => ((Guid)call.GetArguments()[0]!, (TabWorkRequest)call.GetArguments()[1]!)).ToArray();
-        Assert.Equal([(owner, "Calendar", JobKind.SyncCalendar, "outlook"), (owner, "Calendar", JobKind.SyncCalendar, "gmail")],
-            queued.Select(q => (q.Item1, q.Item2.Source, q.Item2.Kind, q.Item2.ConnectionAlias!)));
+        var queued = orchestrator.ReceivedCalls().Select(call => (TabWorkRequest)call.GetArguments()[0]!);
+        Assert.Equal([("Calendar", JobKind.SyncCalendar, "outlook"), ("Calendar", JobKind.SyncCalendar, "gmail")],
+            queued.Select(q => (q.Source, q.Kind, q.ConnectionAlias!)));
 
         tab.Render(parameters => parameters.Add(c => c.Context, new PaneViewContext(
             [new("sync", "Today", "Refresh calendars: Work", WorkItemStatus.Running, 0, "Running", clock.GetUtcNow(), [], [],
@@ -90,7 +90,7 @@ public sealed class CalendarTabTests
         source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
             [new CalendarAccount("outlook", "Work", null, [], null), new CalendarAccount("gmail", "Personal", null, [], null)]);
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        orchestrator.QueueAsync(owner, Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "outlook"), Arg.Any<CancellationToken>())
+        orchestrator.QueueAsync(Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "outlook"), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<WorkItemProgress>(new InvalidOperationException("Disconnected.")));
         var jobsChanged = 0;
         await using var ui = CreateContext(owner, source, orchestrator, TimeProvider.System);
@@ -101,7 +101,7 @@ public sealed class CalendarTabTests
         await tab.InvokeAsync(() => RefreshButton(tab).Click());
 
         Assert.Equal(1, jobsChanged);
-        await orchestrator.Received(1).QueueAsync(owner, Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "gmail"), Arg.Any<CancellationToken>());
+        await orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "gmail"), Arg.Any<CancellationToken>());
         Assert.Equal("Work couldn't be refreshed. Check Accounts, then try again.", tab.Find("[role=alert]").TextContent);
     }
 

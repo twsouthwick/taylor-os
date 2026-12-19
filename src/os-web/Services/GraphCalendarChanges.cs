@@ -271,15 +271,20 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
     private static async Task<JsonElement[]> Pages(Calendar calendar, RequestInformation first, string zone, int limit,
         CancellationToken ct, string? expectedPath = null, string? alternatePath = null)
     {
-        var path = expectedPath ?? first.URI.AbsolutePath;
+        var path = GraphSdkSession.CalendarPagingPath(expectedPath ?? first.URI.AbsolutePath);
+        var alternate = alternatePath is null ? null : GraphSdkSession.CalendarPagingPath(alternatePath);
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var rows = new List<JsonElement>();
         for (var request = first; request is not null;)
         {
             var uri = request.URI;
-            if (!GraphSdkSession.IsGraphEndpoint(uri) || uri.Fragment.Length != 0
-                || (uri.AbsolutePath != path && uri.AbsolutePath != alternatePath)
-                || visited.Count >= ScanLimit || !visited.Add(uri.AbsoluteUri))
+            if (!GraphSdkSession.IsGraphEndpoint(uri) || uri.Fragment.Length != 0)
+            {
+                throw Paging();
+            }
+            var pagePath = GraphSdkSession.CalendarPagingPath(uri.AbsolutePath);
+            if ((pagePath != path && pagePath != alternate)
+                || visited.Count >= ScanLimit || !visited.Add(pagePath + uri.Query))
             {
                 throw Paging();
             }

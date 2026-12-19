@@ -156,7 +156,7 @@ public sealed class DigestNewsJobHandlerTests
         var handler = new DigestNewsJobHandler(agents, store, internalFeeds,
             Options.Create(new CopilotOptions { Model = "fixture-model" }), new FakeTimeProvider(Now));
         var output = await handler.RunAsync(new("news", "Refresh News digest", null),
-            new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.DigestNews }, queue: null!), default);
+            new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.DigestNews }, leases: null!), default);
         return Assert.IsType<NewsGroupedDigest>(output.Result.NewsDigest);
     }
 

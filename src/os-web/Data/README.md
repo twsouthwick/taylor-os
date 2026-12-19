@@ -14,11 +14,12 @@ Call `db.LockUserAsync(ct)` inside a transaction to serialize with other changes
 owner's row lock. It throws `OwnerMissingException` if that row is gone.
 
 The raw EF factory is reserved for startup migrations, sign-in before a local owner is known, the
-shared data protection key ring, cross-owner job claims and scheduling, and system retention.
-User contexts cannot read the shared key ring or resolve the cross-owner job store.
-The internal `OwnerDatabase` bridge keeps existing explicit-owner store calls working until
-[#302](https://github.com/twsouthwick/taylor-os/issues/302) and
-[#303](https://github.com/twsouthwick/taylor-os/issues/303) move those stores to the current-user scope.
+shared data protection key ring, system job operations, and system retention.
+`IJobQueue` uses the current-user scope for admission, listing, cancellation, and retry.
+Claim, scheduling, lease renewal, checkpointing, and finalization use an explicit system scope.
+The worker opens a separate user scope bound to `JobExecution.User` for the handler.
+User stores take `IUserDbContextFactory` (and `ICurrentUser` when they need the owner ID) rather
+than an owner ID. The internal `OwnerDatabase` bridge remains only for `MailboxOperationService`.
 
 The web app applies EF Core migrations from `src/TayOs.Data/Persistence/Migrations` at
 startup under a PostgreSQL advisory lock that also

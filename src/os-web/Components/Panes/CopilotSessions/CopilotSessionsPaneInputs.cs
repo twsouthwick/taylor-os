@@ -21,7 +21,7 @@ internal static class CopilotSessionsPaneInputs
 /// Reads the current user's journaled Copilot sessions (#263) for the pane. Every read is scoped to the user, so another
 /// owner's session reads as not found.
 /// </summary>
-internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAgentOrchestratorService jobs, ICurrentUser currentUser)
+internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAgentOrchestratorService jobs)
     : ICopilotSessionsPaneSource
 {
     internal const int ListLimit = 100;
@@ -36,17 +36,16 @@ internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAge
 
     public async Task<IReadOnlyList<CopilotSessionSummary>> ListAsync(CancellationToken ct)
     {
-        var ownerId = currentUser.User.Id;
         var sessions = await store.ListAsync(ListLimit, ct);
         if (sessions.Count == 0)
         {
             return [];
         }
 
-        var known = (await jobs.GetAllAsync(ownerId, ct)).ToDictionary(job => job.Id, StringComparer.OrdinalIgnoreCase);
+        var known = (await jobs.GetAllAsync(ct)).ToDictionary(job => job.Id, StringComparer.OrdinalIgnoreCase);
         foreach (var jobId in sessions.Select(s => s.JobId.ToString()).Distinct().Where(id => !known.ContainsKey(id)))
         {
-            if (await jobs.GetByIdAsync(ownerId, jobId, ct) is { } job)
+            if (await jobs.GetByIdAsync(jobId, ct) is { } job)
             {
                 known[jobId] = job;
             }
@@ -57,7 +56,6 @@ internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAge
 
     public async Task<CopilotSessionEventPage?> ReadAsync(Guid sessionId, long afterSequence, int limit, CancellationToken ct)
     {
-        var ownerId = currentUser.User.Id;
         if (await store.GetAsync(sessionId, ct) is not { } session)
         {
             return null;
@@ -65,7 +63,7 @@ internal sealed class CopilotSessionsPaneSource(ICopilotSessionStore store, IAge
 
         limit = Math.Clamp(limit, 0, CopilotSessionStore.MaxPage - 1);
         var events = await store.ReadEventsAsync(sessionId, Math.Max(afterSequence, 0), limit + 1, ct);
-        var job = await jobs.GetByIdAsync(ownerId, session.JobId.ToString(), ct);
+        var job = await jobs.GetByIdAsync(session.JobId.ToString(), ct);
         return new CopilotSessionEventPage(Summary(session, job), [.. events.Take(limit).Select(Entry)], events.Count > limit);
     }
 

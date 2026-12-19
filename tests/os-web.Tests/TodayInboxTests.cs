@@ -1,3 +1,4 @@
+using NSubstitute;
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -33,32 +34,37 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await test.ClassifyAsync(test.OwnerId, gmail, ("shared", MailCategory.Reply, MailSuggestion.Keep));
         await test.ClassifyAsync(test.OwnerId, outlook, ("shared", MailCategory.TakeAction, MailSuggestion.Keep));
         await test.ClassifyAsync(test.OtherOwnerId, other, ("shared", MailCategory.Reply, MailSuggestion.Keep));
-        var savedToday = await test.Inbox.GetTodayAsync(test.OwnerId, default);
+        var savedToday = await test.Inbox.GetTodayAsync(default);
         Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
         var outlookMessage = Assert.Single(savedToday.NeedsYou.Messages, message => message.MailboxAlias == outlook);
-        var queue = test.Services.GetRequiredService<PostgresJobQueue>();
+        var queue = test.Alice.GetRequiredService<PostgresJobQueue>();
         var grant = await test.Services.For<ConnectedAccountStore>(test.OwnerId).GetGrantAsync(outlook, default);
-        await queue.EnqueueAsync(test.OwnerId, new("briefing", "mail", "Refresh briefing", Kind: JobKind.DigestInboxBriefing,
+        await queue.EnqueueAsync(new("briefing", "mail", "Refresh briefing", Kind: JobKind.DigestInboxBriefing,
             ConnectionAlias: outlook), replaySafe: true, default);
         await using var system = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var digestJob = Assert.IsType<JobSnapshot>(await system.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
         var briefing = new InboxBriefing(digestJob.Id, Guid.NewGuid(), grant!.Revision, outlookMessage.ReceivedAtUtc,
             [new("shared", outlookMessage.ContentVersion, outlookMessage.Sender, outlookMessage.Subject, BriefingSection.NeedsYou,
                 BriefingSection.NeedsYou, "A deadline is approaching.", "You need to approve the change.", [], false)], [], 0);
-        Assert.True(await queue.FinishAsync(digestJob, WorkItemStatus.Completed, "Done.", null,
+        Assert.True(await system.ServiceProvider.GetRequiredService<IJobLeaseStore>().FinishAsync(digestJob, WorkItemStatus.Completed, "Done.", null,
             new JobResult([], [], 1, 0) { InboxBriefing = briefing }, TimeSpan.Zero, default));
         Assert.True(await test.WithSyntheticLeaseAsync(test.OwnerId, gmail, fence =>
-            test.Inbox.RecordFailureAsync(test.OwnerId, gmail, InboxSyncStatus.Failed, "Inbox refresh failed.", fence, default)));
-        await test.Orchestrator.QueueAsync(test.OtherOwnerId, new TabWorkRequest("bob-refresh", "mail", "Private job",
+            test.Inbox.RecordFailureAsync(gmail, InboxSyncStatus.Failed, "Inbox refresh failed.", fence, default)));
+        await test.Bob.GetRequiredService<IAgentOrchestratorService>().QueueAsync(new TabWorkRequest("bob-refresh", "mail", "Private job",
             Kind: JobKind.SyncInbox, ConnectionAlias: other));
 
         await using var ui = new BunitContext();
         ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
         ui.Services.AddSingleton<IMailContentSource>(test.Inbox);
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
+        ui.Services.AddSingleton(Substitute.For<IConnectedAccountResolver>());
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<OwnerDatabase>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
-        ui.Services.AddSingleton(test.Services.GetRequiredService<InboxTriageStore>());
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxTriageStore>());
+        ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxBriefingStore>());
         ui.Services.AddSingleton(new CalendarStore(new OwnerDatabase(test.Factory).For(test.OwnerId), TimeProvider.System));
         ui.Services.AddHybridCache();
         ui.Services.AddLogging();
@@ -70,11 +76,10 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
         ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("UTC");
-        ui.BindCurrentUser(test.OwnerId);
 
         var refreshCount = 0;
         var paneContext = new PaneViewContext([], null, default, default,
-            EventCallback.Factory.Create(ui, () => { refreshCount++; }));
+            EventCallback.Factory.Create(ui, () => { refreshCount++; }), OwnerId: test.OwnerId);
         var paneViews = ui.Services.GetRequiredService<PaneViewManager>();
         var tab = ui.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, paneViews.Compose(paneContext))
@@ -106,7 +111,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         var gmailAccount = Assert.Single(tab.FindAll("fieldset"), account => account.TextContent.Contains("alice-gmail", StringComparison.Ordinal));
         await gmailAccount.QuerySelector("button")!.ClickAsync(new MouseEventArgs());
         Assert.Equal(1, refreshCount);
-        var jobs = await test.Orchestrator.GetAllAsync(test.OwnerId);
+        var jobs = await test.Orchestrator.GetAllAsync();
         var refresh = Assert.Single(jobs, job => job.Kind == JobKind.SyncInbox);
         Assert.Equal((JobKind.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
         paneContext = paneContext with { WorkItems = jobs };
@@ -120,11 +125,11 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await gmailMessage.QuerySelector(".today-row-actions button")!.ClickAsync(new MouseEventArgs());
         Assert.DoesNotContain("Gmail needs a reply", tab.Markup);
         Assert.Contains("Outlook needs action", tab.Markup);
-        var handled = Assert.Single((await test.Inbox.GetOverviewAsync(test.OwnerId, new InboxQuery(Mailbox: gmail), default)).Messages,
+        var handled = Assert.Single((await test.Inbox.GetOverviewAsync(new InboxQuery(Mailbox: gmail), default)).Messages,
             message => message.MessageId == "shared");
         Assert.NotNull(handled.HandledAtUtc);
         Assert.False(handled.IsRead);
-        Assert.Single((await test.Inbox.GetTodayAsync(test.OtherOwnerId, default)).NeedsYou.Messages);
+        Assert.Single((await test.Bob.GetRequiredService<InboxStore>().GetTodayAsync(default)).NeedsYou.Messages);
         Assert.Empty(test.Provider.InboxReads);
         Assert.Empty(test.Provider.AttemptedWrites);
     }

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Data;
@@ -15,12 +16,27 @@ public sealed class CopilotSessionsPaneSourceTests
     private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task ASessionTheUsersStoreDoesNotFindIsNotFoundAndItsEventsAreNotRead()
+    public void SourceResolvesWithTheScopedOrchestrator()
+    {
+        using var provider = new ServiceCollection()
+            .AddSingleton(Substitute.For<ICopilotSessionStore>())
+            .AddScoped(_ => Substitute.For<IAgentOrchestratorService>())
+            .AddCopilotSessionsPaneInputs()
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        using var alice = provider.CreateScope();
+        using var bob = provider.CreateScope();
+
+        Assert.NotSame(alice.ServiceProvider.GetRequiredService<ICopilotSessionsPaneSource>(),
+            bob.ServiceProvider.GetRequiredService<ICopilotSessionsPaneSource>());
+    }
+
+    [Fact]
+    public async Task AnotherOwnersSessionIsNotFoundAndItsEventsAreNotRead()
     {
         // The store is scoped to the signed-in user, so another owner's session is never found.
         var store = Substitute.For<ICopilotSessionStore>();
         var sessionId = Guid.NewGuid();
-        var source = new CopilotSessionsPaneSource(store, Substitute.For<IAgentOrchestratorService>(), CurrentUserScope.ForTest(Alice));
+        var source = new CopilotSessionsPaneSource(store, Substitute.For<IAgentOrchestratorService>());
 
         Assert.Null(await source.ReadAsync(sessionId, 0, 10, CancellationToken.None));
         await store.DidNotReceiveWithAnyArgs().ReadEventsAsync(default, default, default, default);
@@ -42,9 +58,9 @@ public sealed class CopilotSessionsPaneSourceTests
             new CopilotSessionEventView(7, CopilotSessionEventType.ToolFailed, Now, new JsonObject { ["tool"] = "search", ["error"] = "timeout" }),
             new CopilotSessionEventView(8, CopilotSessionEventType.AssistantMessage, Now, null),
         ]);
-        jobs.GetByIdAsync(Alice, jobId.ToString(), Arg.Any<CancellationToken>()).Returns(
+        jobs.GetByIdAsync(jobId.ToString(), Arg.Any<CancellationToken>()).Returns(
             new WorkItemProgress(jobId.ToString(), "mail", "Summarize Inbox", WorkItemStatus.Running, 0, "", Now, [], [], JobKind.SummarizeMessages));
-        var source = new CopilotSessionsPaneSource(store, jobs, CurrentUserScope.ForTest(Alice));
+        var source = new CopilotSessionsPaneSource(store, jobs);
 
         var page = await source.ReadAsync(sessionId, 4, 3, CancellationToken.None);
 
@@ -72,15 +88,15 @@ public sealed class CopilotSessionsPaneSourceTests
         var older = Guid.NewGuid();
         store.ListAsync(CopilotSessionsPaneSource.ListLimit, Arg.Any<CancellationToken>()).Returns(
             [View(Guid.NewGuid(), recent, CopilotSessionStatus.Completed), View(Guid.NewGuid(), older, CopilotSessionStatus.Cancelled)]);
-        jobs.GetAllAsync(Alice, Arg.Any<CancellationToken>()).Returns([Job(recent, "Recent")]);
-        jobs.GetByIdAsync(Alice, older.ToString(), Arg.Any<CancellationToken>()).Returns(Job(older, "Older"));
-        var source = new CopilotSessionsPaneSource(store, jobs, CurrentUserScope.ForTest(Alice));
+        jobs.GetAllAsync(Arg.Any<CancellationToken>()).Returns([Job(recent, "Recent")]);
+        jobs.GetByIdAsync(older.ToString(), Arg.Any<CancellationToken>()).Returns(Job(older, "Older"));
+        var source = new CopilotSessionsPaneSource(store, jobs);
 
         var sessions = await source.ListAsync(CancellationToken.None);
 
         Assert.Equal([("Recent", CopilotSessionState.Completed), ("Older", CopilotSessionState.Cancelled)],
             sessions.Select(s => (s.JobTitle, s.Status)));
-        await jobs.DidNotReceive().GetByIdAsync(Alice, recent.ToString(), Arg.Any<CancellationToken>());
+        await jobs.DidNotReceive().GetByIdAsync(recent.ToString(), Arg.Any<CancellationToken>());
     }
 
     private static CopilotSessionView View(Guid id, Guid jobId, CopilotSessionStatus status) =>

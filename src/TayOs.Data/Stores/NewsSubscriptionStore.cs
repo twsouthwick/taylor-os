@@ -100,7 +100,7 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, Time
     public Task<int> InsertAsync((ValidatedFeed Feed, string? Group)[] candidates, CancellationToken ct) =>
         candidates.Length == 0 ? Task.FromResult(0) : PersistenceAccessException.TranslateAsync(async () =>
     {
-        await using var locked = await contexts.CreateUserLockedAsync(ct);
+        await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
         var existing = await ExistingQuery(db, candidates.Select(candidate => candidate.Feed.Url).ToArray())
             .ToHashSetAsync(StringComparer.Ordinal, ct);

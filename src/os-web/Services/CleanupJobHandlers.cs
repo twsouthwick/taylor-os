@@ -22,7 +22,7 @@ internal sealed class BuildCleanupPreviewJobHandler(IConnectedAccountStore accou
             throw new JobFailedException("cleanup_not_enabled", "Enable cleanup for this account in Accounts before preparing a preview.");
         }
 
-        var (result, plan) = await plans.BuildAsync(execution.OwnerId, alias, execution.Id, grant.Revision, execution.Lease, ct,
+        var (result, plan) = await plans.BuildAsync(alias, execution.Id, grant.Revision, execution.Lease, ct,
             embeddings?.Cleanup);
         switch (result)
         {
@@ -57,9 +57,9 @@ internal sealed class ApplyCleanupPlanJobHandler(
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
-        var ownerId = execution.OwnerId;
+        var ownerId = execution.User.Id;
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Cleanup requires a connection.");
-        var start = await plans.BeginApplyAsync(ownerId, execution.Id, execution.Lease, ct);
+        var start = await plans.BeginApplyAsync(execution.Id, execution.Lease, ct);
         switch (start.Result)
         {
             case CleanupStartResult.NotConfirmed:
@@ -106,11 +106,11 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 }
                 if (outcome is not (CleanupItemOutcome.Attempting or CleanupItemOutcome.Skipped) || reason is not null)
                 {
-                    await plans.RecordOutcomeAsync(ownerId, start.PlanId, item.MessageId, outcome.Value, reason, CancellationToken.None);
+                    await plans.RecordOutcomeAsync(start.PlanId, item.MessageId, outcome.Value, reason, CancellationToken.None);
                 }
                 stop = halt;
                 // Each checkpoint carries per-group results, so Workstreams shows what moved even if the run is interrupted.
-                var progress = await plans.GetAsync(ownerId, start.PlanId, ct);
+                var progress = await plans.GetAsync(start.PlanId, ct);
                 await execution.ReportAsync(execution.Checkpoint + 1, Math.Min(95, (index + 1) * 95 / items.Count),
                     $"Moved {moved} of {items.Count}.", new JobResult(Summaries(execution, payload, progress), [], moved, failed + unknown), ct);
             }
@@ -118,12 +118,12 @@ internal sealed class ApplyCleanupPlanJobHandler(
         }
         finally
         {
-            await plans.FinishApplyAsync(ownerId, start.PlanId,
+            await plans.FinishApplyAsync(start.PlanId,
                 finished ? stop ?? "Not attempted." : "Cleanup stopped before this message.", CancellationToken.None);
         }
 
         // Totals come from the finished plan, which also records what an early stop left untouched.
-        var view = await plans.GetAsync(ownerId, start.PlanId, CancellationToken.None);
+        var view = await plans.GetAsync(start.PlanId, CancellationToken.None);
         var included = view?.Groups.Where(g => !g.Excluded).ToList() ?? [];
         moved = included.Sum(g => g.Moved);
         skipped = included.Sum(g => g.Skipped);
@@ -183,7 +183,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
     private async Task<(CleanupItemOutcome?, string?, string?)?> AuthorizeAsync(CleanupApplyStart start, CleanupApplyItem item,
         JobLease lease, bool retry, CancellationToken ct)
     {
-        switch (await plans.MarkAttemptingAsync(lease.OwnerId, start.PlanId, item.MessageId, lease, ct, retry))
+        switch (await plans.MarkAttemptingAsync(start.PlanId, item.MessageId, lease, ct, retry))
         {
             case CleanupStartResult.Started:
                 return null;

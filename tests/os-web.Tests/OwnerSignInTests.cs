@@ -35,8 +35,8 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
             await db.SaveChangesAsync();
         }
 
-        var selections = new MailboxSelectionStore(scopedFactory);
-        selections.Save(legacyOwner, new MailboxSelectionState { SelectedAlias = "legacy", UpdatedAtUtc = DateTimeOffset.UtcNow });
+        MailboxSelectionStore Selections(Guid owner) => new(new UserDbContextFactory(new TestCurrentUser(owner), scopedFactory));
+        await Selections(legacyOwner).SaveAsync(new MailboxSelectionState { SelectedAlias = "legacy", UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
         await using (var db = dbFactory.CreateDbContext())
         {
             await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, NullLogger.Instance);
@@ -54,8 +54,8 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         var differentIssuer = await users.ResolveAsync("https://login.example.test/other-tenant", subject, email, CancellationToken.None);
         Assert.Equal(4, new[] { legacyOwner, ownerA, ownerB, differentIssuer }.Distinct().Count());
         Assert.Equal(ownerA, await users.ResolveAsync(issuer, subject, "changed@example.test", CancellationToken.None));
-        Assert.Equal("legacy", selections.Load(legacyOwner).SelectedAlias);
-        Assert.Null(selections.Load(ownerA).SelectedAlias);
+        Assert.Equal("legacy", (await Selections(legacyOwner).LoadAsync(default)).SelectedAlias);
+        Assert.Null((await Selections(ownerA).LoadAsync(default)).SelectedAlias);
 
         await using var owned = scopedFactory.CreateDbContext(ownerA);
         Assert.Equal(ownerA, (await owned.AppUsers.SingleAsync()).OwnerId);
@@ -74,11 +74,11 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         var ownerA = await users.ResolveAsync(issuer, "alice", email, CancellationToken.None);
         var ownerB = await users.ResolveAsync(issuer, "bob", email, CancellationToken.None);
         var scopedFactory = new OwnerDatabase(dbFactory);
-        var selections = new MailboxSelectionStore(scopedFactory);
+        MailboxSelectionStore Selections(Guid owner) => new(new UserDbContextFactory(new TestCurrentUser(owner), scopedFactory));
         const string alias = "workiq";
-        selections.Save(ownerA, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
-        Assert.Null(selections.Load(ownerB).SelectedAlias);
-        selections.Save(ownerB, new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow });
+        await Selections(ownerA).SaveAsync(new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
+        Assert.Null((await Selections(ownerB).LoadAsync(default)).SelectedAlias);
+        await Selections(ownerB).SaveAsync(new MailboxSelectionState { SelectedAlias = alias, UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
         var operations = new MailboxOperationService(scopedFactory, TimeProvider.System);
         using var prepared = JsonDocument.Parse(operations.PrepareReview(ownerA, alias, "Inbox", 0));
         var operationId = prepared.RootElement.GetProperty("operationId").GetString()!;
@@ -96,25 +96,32 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
 
         var options = Options.Create(new JobRunnerOptions());
         var changes = new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance);
-        var queue = new PostgresJobQueue(scopedFactory, options, new JobSignals(),
-            new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
-        var systemJobs = new PostgresJobSystemStore(dbFactory, options, changes);
-        var jobs = new PostgresAgentOrchestrator(queue,
-            [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
-        var alicesJob = await jobs.QueueAsync(ownerA, new TabWorkRequest("same-request", "test", "Alice's job"));
-        Assert.Empty(await jobs.GetAllAsync(ownerB));
-        Assert.Null(await jobs.GetByIdAsync(ownerB, alicesJob.Id));
-        Assert.False(await jobs.CancelAsync(ownerB, alicesJob.Id));
-        var bobsJob = await jobs.QueueAsync(ownerB, new TabWorkRequest("same-request", "test", "Bob's job"));
+        var signals = new JobSignals();
+        var cache = new ProtectedCache(new EphemeralDataProtectionProvider());
+        var systemJobs = new PostgresJobSystemStore(dbFactory, options, changes, signals, cache);
+        var jobs = JobsFor(ownerA);
+        var otherJobs = JobsFor(ownerB);
+
+        PostgresAgentOrchestrator JobsFor(Guid owner)
+        {
+            var user = new TestCurrentUser(owner);
+            return new(new PostgresJobQueue(new UserDbContextFactory(user, scopedFactory), user, signals, cache, changes),
+                [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
+        }
+        var alicesJob = await jobs.QueueAsync(new TabWorkRequest("same-request", "test", "Alice's job"));
+        Assert.Empty(await otherJobs.GetAllAsync());
+        Assert.Null(await otherJobs.GetByIdAsync(alicesJob.Id));
+        Assert.False(await otherJobs.CancelAsync(alicesJob.Id));
+        var bobsJob = await otherJobs.QueueAsync(new TabWorkRequest("same-request", "test", "Bob's job"));
         Assert.NotEqual(alicesJob.Id, bobsJob.Id);
-        Assert.Equal("Alice's job", Assert.Single(await jobs.GetAllAsync(ownerA)).Title);
-        Assert.Equal("Bob's job", Assert.Single(await jobs.GetAllAsync(ownerB)).Title);
+        Assert.Equal("Alice's job", Assert.Single(await jobs.GetAllAsync()).Title);
+        Assert.Equal("Bob's job", Assert.Single(await otherJobs.GetAllAsync()).Title);
 
         var claim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(alicesJob.Id, claim.Id.ToString());
-        Assert.True(await queue.FinishAsync(claim, WorkItemStatus.Failed, "Synthetic failure.", null, null, TimeSpan.Zero, default));
-        Assert.Null(await jobs.RetryAsync(ownerB, alicesJob.Id));
-        Assert.NotNull(await jobs.RetryAsync(ownerA, alicesJob.Id));
+        Assert.True(await systemJobs.FinishAsync(claim, WorkItemStatus.Failed, "Synthetic failure.", null, null, TimeSpan.Zero, default));
+        Assert.Null(await otherJobs.RetryAsync(alicesJob.Id));
+        Assert.NotNull(await jobs.RetryAsync(alicesJob.Id));
     }
 
     private static string WithRedactedOperationId(string response, string operationId) =>

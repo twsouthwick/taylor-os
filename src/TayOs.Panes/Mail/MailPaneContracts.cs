@@ -17,13 +17,13 @@ public sealed record PaneSimilarMessage(string MessageId, string Sender, string 
 public interface IMailPaneInbox : IPaneInboxActions
 {
     int PageSize { get; }
-    Task<PaneInboxOverview> GetOverviewAsync(Guid ownerId, PaneInboxQuery query, CancellationToken ct);
+    Task<PaneInboxOverview> GetOverviewAsync(PaneInboxQuery query, CancellationToken ct);
 
     /// <summary>Whether the semantic Inbox index is configured, so "More like this" can be offered.</summary>
     bool SimilarityEnabled => false;
 
     /// <summary>The owner's closest messages to one message in the same mailbox, nearest first. Reads local state only.</summary>
-    Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(Guid ownerId, string alias, string messageId, CancellationToken ct) =>
+    Task<IReadOnlyList<PaneSimilarMessage>> FindSimilarAsync(string alias, string messageId, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<PaneSimilarMessage>>([]);
 }
 
@@ -56,20 +56,20 @@ public enum PaneCleanupInstructionResult { Saved, Invalid, MailboxNotFound, Limi
 /// </summary>
 public interface IMailPaneCleanup
 {
-    Task<PaneCleanupPlan?> GetLatestPlanAsync(Guid ownerId, string alias, CancellationToken ct);
-    Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid ownerId, Guid planId, string groupKey, bool keepSender, CancellationToken ct);
-    Task<bool> KeepSenderAsync(Guid ownerId, string alias, string messageId, CancellationToken ct);
-    Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(Guid ownerId, string alias, CancellationToken ct);
-    Task<bool> ForgetSenderAsync(Guid ownerId, string alias, string sender, CancellationToken ct);
-    Task<int> ResetPreferencesAsync(Guid ownerId, string alias, CancellationToken ct);
+    Task<PaneCleanupPlan?> GetLatestPlanAsync(string alias, CancellationToken ct);
+    Task<PaneCleanupPlan?> ExcludeGroupAsync(Guid planId, string groupKey, bool keepSender, CancellationToken ct);
+    Task<bool> KeepSenderAsync(string alias, string messageId, CancellationToken ct);
+    Task<IReadOnlyList<PaneSenderPreference>> ListPreferencesAsync(string alias, CancellationToken ct);
+    Task<bool> ForgetSenderAsync(string alias, string sender, CancellationToken ct);
+    Task<int> ResetPreferencesAsync(string alias, CancellationToken ct);
 
     /// <summary>The owner's instructions for every mailbox, then those for <paramref name="alias"/>.</summary>
-    Task<IReadOnlyList<PaneCleanupInstruction>> ListInstructionsAsync(Guid ownerId, string alias, CancellationToken ct) =>
+    Task<IReadOnlyList<PaneCleanupInstruction>> ListInstructionsAsync(string alias, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<PaneCleanupInstruction>>([]);
 
     /// <summary>Saves an instruction for one mailbox, or for every mailbox when <paramref name="alias"/> is null.</summary>
-    Task<PaneCleanupInstructionResult> SaveInstructionAsync(Guid ownerId, string? alias, string name, string text, CancellationToken ct) =>
+    Task<PaneCleanupInstructionResult> SaveInstructionAsync(string? alias, string name, string text, CancellationToken ct) =>
         Task.FromResult(PaneCleanupInstructionResult.Invalid);
 
-    Task<bool> DeleteInstructionAsync(Guid ownerId, Guid id, CancellationToken ct) => Task.FromResult(false);
+    Task<bool> DeleteInstructionAsync(Guid id, CancellationToken ct) => Task.FromResult(false);
 }

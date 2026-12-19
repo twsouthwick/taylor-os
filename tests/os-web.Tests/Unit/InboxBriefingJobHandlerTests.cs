@@ -74,17 +74,17 @@ public sealed class InboxBriefingJobHandlerTests
     private static Task<JobOutcome> RunAsync(FakeAIAgent agent, Source source) =>
         new DigestInboxBriefingJobHandler(new FakeAgentFactory(agent), source, Options.Create(new CopilotOptions()), TimeProvider.System)
             .RunAsync(new("mail", "Refresh Inbox briefing", null),
-                new JobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.DigestInboxBriefing,
+                new JobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TayOsUser.ForTest(Owner), Kind = JobKind.DigestInboxBriefing,
                     ConnectionAlias = Alias }, null!), default);
 
     private sealed class Source(IReadOnlyDictionary<string, BriefingCorrection>? corrections = null) : IInboxBriefingSource
     {
         public List<(Guid Owner, string Alias)> Reads { get; } = [];
 
-        public Task<BriefingSnapshot?> ReadInputsAsync(Guid owner, string alias, int limit, CancellationToken ct)
+        public Task<BriefingSnapshot?> ReadInputsAsync(string alias, int limit, CancellationToken ct)
         {
-            Reads.Add((owner, alias));
-            IReadOnlyList<BriefingInput> rows = owner != Owner ? [Other("foreign-owner-id")] : alias != Alias ? [Other("foreign-connection-id")]
+            Reads.Add((Owner, alias));
+            IReadOnlyList<BriefingInput> rows = alias != Alias ? [Other("foreign-connection-id")]
                 : [
                     new("approval-id", 2, "Finance", "Budget", "Please review the budget.", BriefingSection.NeedsYou, true),
                     new("shipping-id", 1, "Store", "Shipping", "Your order shipped.", BriefingSection.Fyi, true),

@@ -101,7 +101,58 @@ public sealed class GraphCalendarProviderTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("AAMkSynthetic%3d/calendarView")]
+    [InlineData("AAMkOther=/calendarView")]
+    [InlineData("AAMkSynthetic=/events")]
+    public async Task ReadsEveryCalendarViewPageOrRejectsAnInvalidContinuation(string? finalPath)
+    {
+        const string root = "https://graph.microsoft.com/v1.0/me/calendars/";
+        const string query = "?startDateTime=2026-03-09T00%3A00%3A00Z&endDateTime=2026-03-16T00%3A00%3A00Z&%24skip=10";
+        const string continuation = root + "AAMkSynthetic=/calendarView" + query;
+        string Page(int number, string? next)
+        {
+            var link = next is null ? "" : $",\"@odata.nextLink\":{JsonSerializer.Serialize(next)}";
+            return $$"""
+                {"value":[{"id":"event-{{number}}","isAllDay":false,"isCancelled":false,
+                "start":{"dateTime":"2026-03-09T10:00:00","timeZone":"UTC"},
+                "end":{"dateTime":"2026-03-09T11:00:00","timeZone":"UTC"} }]{{link}}
+                }
+                """;
+        }
+
+        var requests = 0;
+        using var client = new HttpClient(new StubTransport(request =>
+        {
+            var uri = request.RequestUri!;
+            Assert.Equal("outlook.timezone=\"UTC\"", Assert.Single(request.Headers.GetValues("Prefer")));
+            return ++requests switch
+            {
+                1 => """{"value":[{"id":"AAMkSynthetic=","name":"Personal"}]}""",
+                2 when uri.AbsolutePath == "/v1.0/me/calendars/AAMkSynthetic%3D/calendarView" => Page(1, continuation),
+                3 when uri.AbsoluteUri == continuation => Page(2, finalPath is null ? null : root + finalPath + query),
+                _ => throw new InvalidOperationException("Unexpected provider request.")
+            };
+        }));
+
+        if (finalPath is not null)
+        {
+            var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
+            Assert.Equal("events", error.Stage);
+            Assert.Equal("$['@odata.nextLink']", error.JsonPath);
+        }
+        else
+        {
+            var calendar = Assert.Single(await ReadAsync(client));
+            Assert.Equal(["event-1", "event-2"], calendar.Events.Select(e => e.Id));
+        }
+        Assert.Equal(3, requests);
+    }
+
+    [Theory]
     [InlineData("\"https://outside.example/v1.0/me/calendars\"")]
+    [InlineData("\"http://graph.microsoft.com/v1.0/me/calendars\"")]
+    [InlineData("\"https://user:secret@graph.microsoft.com/v1.0/me/calendars\"")]
     [InlineData("\"https://graph.microsoft.com/v1.0/me/messages\"")]
     [InlineData("{}")]
     public async Task RejectsInvalidContinuationsRatherThanReturningAPartialCalendarList(string nextLink)
@@ -150,8 +201,8 @@ public sealed class GraphCalendarProviderTests
         using var client = new HttpClient(new StubTransport(request => request.RequestUri!.PathAndQuery switch
         {
             "/v1.0/me/calendars?%24select=id,name" =>
-                """{"value":[{"id":"a","name":"A"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendars?$skiptoken=2"}""",
-            "/v1.0/me/calendars?$skiptoken=2" => """{"value":[{"id":"b","name":"B"}],"@odata.nextLink":null}""",
+                """{"value":[{"id":"a","name":"A"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendars?%24select=id,name&%24skip=10"}""",
+            "/v1.0/me/calendars?%24select=id,name&%24skip=10" => """{"value":[{"id":"b","name":"B"}],"@odata.nextLink":null}""",
             _ => """{"value":[]}"""
         }));
 

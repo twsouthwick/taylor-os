@@ -41,13 +41,15 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             }
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
-        var initial = await orchestrator.QueueAsync(owner, Request("initial"));
+        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
+        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        var initial = await orchestrator.QueueAsync(Request("initial"));
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
         {
-            await WaitAsync(orchestrator, owner, initial.Id, item => item.Status == WorkItemStatus.Completed);
+            await WaitAsync(orchestrator, initial.Id, item => item.Status == WorkItemStatus.Completed);
             NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), fetcher,
             new NewsOpmlListStore(new OwnerDatabase(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
             var savedAt = Assert.Single(await subscriptions(owner).ListAsync()).LastSuccessfulRefreshAtUtc;
@@ -62,21 +64,21 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             context.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
             context.BindCurrentUser(owner);
 
-            var pane = new PaneViewContext(await orchestrator.GetAllAsync(owner), null, default, default);
+            var pane = new PaneViewContext(await orchestrator.GetAllAsync(), null, default, default);
             var news = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, pane));
             news.WaitForAssertion(() => Assert.Contains("Saved headline", news.Markup));
             var refresh = news.FindAll("button").Single(button => button.TextContent == "Refresh feeds");
             refresh.Click();
             await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            var activeJobs = await orchestrator.GetAllAsync(owner);
+            var activeJobs = await orchestrator.GetAllAsync();
             var active = Assert.Single(activeJobs, item => item.Status == WorkItemStatus.Running);
             Assert.True(active.CanCancel, $"Expected active refresh {active.Id} to be cancellable: {active.Message}");
             var activePane = pane with
             {
                 WorkItems = activeJobs,
                 Cancel = Microsoft.AspNetCore.Components.EventCallback.Factory.Create<WorkItemProgress>(
-                    this, async item => { await orchestrator.CancelAsync(owner, item.Id); })
+                    this, async item => { await orchestrator.CancelAsync(item.Id); })
             };
             news.Render(parameters => parameters.Add(p => p.Context, activePane));
             Assert.Contains("Saved headline", news.Markup);
@@ -91,13 +93,13 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             await tasks.FindAll(".pane-detail__actions button")
                 .Single(button => button.TextContent == "Cancel")
                 .ClickAsync(new());
-            await WaitAsync(orchestrator, owner, active.Id, item => item.Status == WorkItemStatus.Cancelled);
+            await WaitAsync(orchestrator, active.Id, item => item.Status == WorkItemStatus.Cancelled);
             var saved = Assert.Single(await subscriptions(owner).ReadDigestAsync(default));
             Assert.Equal("Saved headline", saved.Title);
 
-            var failed = await orchestrator.QueueAsync(owner, Request("fails"));
-            await WaitAsync(orchestrator, owner, failed.Id, item => item.Status == WorkItemStatus.Failed);
-            var failedPane = pane with { WorkItems = await orchestrator.GetAllAsync(owner) };
+            var failed = await orchestrator.QueueAsync(Request("fails"));
+            await WaitAsync(orchestrator, failed.Id, item => item.Status == WorkItemStatus.Failed);
+            var failedPane = pane with { WorkItems = await orchestrator.GetAllAsync() };
             news.Render(parameters => parameters.Add(p => p.Context, failedPane));
             Assert.Contains("Saved headline", news.Markup);
             news.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Subscriptions")).Click();

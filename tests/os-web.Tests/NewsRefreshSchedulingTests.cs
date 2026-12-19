@@ -38,16 +38,21 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
             _ => throw new InvalidOperationException("Paused and other-owner feeds must not be fetched.")
         }));
         await using var services = JobServices(factory, fetcher, TimeSpan.FromMinutes(1)).BuildServiceProvider();
-        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
+        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        await using var otherScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(other).User);
+        var otherJobs = otherScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         using var scheduler = new NewsRefreshScheduler(services.GetRequiredService<IServiceScopeFactory>(), Options.Create(new NewsRefreshOptions()), clock,
             NullLogger<NewsRefreshScheduler>.Instance);
         await Task.WhenAll(scheduler.EnqueueDueAsync(default), scheduler.EnqueueDueAsync(default));
-        var work = Assert.Single(await orchestrator.GetAllAsync(owner));
+        var work = Assert.Single(await orchestrator.GetAllAsync());
         Assert.True(work.CanCancel);
         Assert.True(work.ReplaySafe);
-        Assert.Empty(await orchestrator.GetAllAsync(other));
-        Assert.Equal(work.Id, (await orchestrator.QueueAsync(owner, Request("manual-while-queued"))).Id);
+        Assert.Empty(await otherJobs.GetAllAsync());
+        Assert.Equal(work.Id, (await orchestrator.QueueAsync(Request("manual-while-queued"))).Id);
 
         await using var db = new OwnerDatabase(factory).CreateDbContext(owner);
         var first = await db.Jobs.AsNoTracking().SingleAsync();
@@ -64,7 +69,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         {
             for (var attempt = 1; attempt <= 2; attempt++)
             {
-                var failed = await WaitAsync(orchestrator, owner, work.Id,
+                var failed = await WaitAsync(orchestrator, work.Id,
                     item => item.Status == WorkItemStatus.Queued && item.Message.Contains("Waiting to retry")
                         && Volatile.Read(ref errorCalls) == attempt);
                 Assert.Equal((1, 1, 90), (failed.SuccessfulSteps, failed.FailedSteps, failed.PercentComplete));
@@ -77,11 +82,11 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
 
                 clock.Advance(TimeSpan.FromHours(1));
                 await scheduler.EnqueueDueAsync(default);
-                Assert.Single(await orchestrator.GetAllAsync(owner));
+                Assert.Single(await orchestrator.GetAllAsync());
                 await db.Jobs.ExecuteUpdateAsync(setters => setters.SetProperty(job => job.AvailableAt, DateTimeOffset.UtcNow));
             }
 
-            var completed = await WaitAsync(orchestrator, owner, work.Id, item => item.IsTerminal);
+            var completed = await WaitAsync(orchestrator, work.Id, item => item.IsTerminal);
             Assert.Equal(WorkItemStatus.Completed, completed.Status);
             Assert.Equal((2, 0), (completed.SuccessfulSteps, completed.FailedSteps));
             Assert.Equal(1, healthyCalls);
@@ -107,26 +112,31 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         await SeedAsync(factory, owner, "alpha");
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("No fetches in this test."));
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
+        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
+        await using var otherScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(other).User);
+        var otherJobs = otherScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         await using var db = new OwnerDatabase(factory).CreateDbContext(owner);
 
         Task Finish(string id, WorkItemStatus status) => db.Jobs.Where(job => job.Id == Guid.Parse(id))
             .ExecuteUpdateAsync(setters => setters.SetProperty(job => job.Status, status));
 
-        var failed = await orchestrator.QueueAsync(owner, Request("failed"));
+        var failed = await orchestrator.QueueAsync(Request("failed"));
         await Finish(failed.Id, WorkItemStatus.Failed);
-        var active = await orchestrator.QueueAsync(owner, Request("a"));
-        Assert.Equal(active.Id, (await orchestrator.QueueAsync(owner, Request("b"))).Id);
-        Assert.Equal(active.Id, (await orchestrator.RetryAsync(owner, failed.Id))?.Id);
+        var active = await orchestrator.QueueAsync(Request("a"));
+        Assert.Equal(active.Id, (await orchestrator.QueueAsync(Request("b"))).Id);
+        Assert.Equal(active.Id, (await orchestrator.RetryAsync(failed.Id))?.Id);
         // Another owner's identical request key is independent.
-        Assert.NotEqual(active.Id, (await orchestrator.QueueAsync(other, Request("b"))).Id);
+        Assert.NotEqual(active.Id, (await otherJobs.QueueAsync(Request("b"))).Id);
 
         await Finish(active.Id, WorkItemStatus.Completed);
-        Assert.Equal(active.Id, (await orchestrator.QueueAsync(owner, Request("b"))).Id);
-        Assert.Equal(active.Id, (await orchestrator.RetryAsync(owner, failed.Id))?.Id);
+        Assert.Equal(active.Id, (await orchestrator.QueueAsync(Request("b"))).Id);
+        Assert.Equal(active.Id, (await orchestrator.RetryAsync(failed.Id))?.Id);
         Assert.Equal(2, await db.Jobs.CountAsync());
 
-        var fresh = await orchestrator.QueueAsync(owner, Request("c"));
+        var fresh = await orchestrator.QueueAsync(Request("c"));
         Assert.NotEqual(active.Id, fresh.Id);
         Assert.Equal(3, await db.Jobs.CountAsync());
     }

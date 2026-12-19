@@ -1,4 +1,3 @@
-@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
 @inherits PaneComponent
 @inject IAgentOrchestratorService Orchestrator
@@ -28,7 +27,7 @@
             <InboxBriefingCard @key="_briefingMailbox" Context="Context" InitialMailbox="@_briefingMailbox" AttentionChanged="ReloadAsync" />
             break;
         default:
-            @if (_session.OwnerId is null)
+            @if (!_session.SignedIn)
             {
                 <PaneState State="signed-out">@_selection.StatusMessage</PaneState>
             }
@@ -54,9 +53,6 @@
     }
 </PaneLayout>
 @code {
-    [CascadingParameter]
-    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
-
     private MailPaneSession _session = default!;
     private MailInboxState _inbox = default!;
     private MailMessageActions _actions = default!;
@@ -95,9 +91,8 @@
 
     protected override async Task OnInitializedAsync()
     {
-        var authenticationState = await AuthenticationStateTask;
         _session = new MailPaneSession(Orchestrator, Inbox, Cleanup, Failures, Time, Logger,
-            OwnerIdentity.GetOwnerId(authenticationState.User), () => OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask))
+            Context.OwnerId is not null)
         {
             WorkItems = Context.WorkItems,
             ReloadAsync = ReloadAsync,
@@ -108,8 +103,8 @@
         _actions = new MailMessageActions(_session, _inbox);
         _selection = new MailProviderSelection(_session, SelectionStore);
 
-        _selection.Load();
-        if (_session.OwnerId is null)
+        await _selection.LoadAsync();
+        if (!_session.SignedIn)
         {
             _inbox.Loaded = true;
             return;
@@ -127,7 +122,7 @@
             .Where(item => item.Kind is JobKind.ClassifyMessages or JobKind.BuildCleanupPreview or JobKind.ApplyCleanupPlan
                 or JobKind.AgenticCleanupTurn)
             .Select(item => $"{item.Id}:{item.Status}:{item.UpdatedAt.UtcTicks}"));
-        if (_session.OwnerId is not null && _jobFingerprint is not null && fingerprint != _jobFingerprint)
+        if (_session.SignedIn && _jobFingerprint is not null && fingerprint != _jobFingerprint)
         {
             await ReloadAsync();
         }

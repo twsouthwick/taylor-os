@@ -101,7 +101,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
     private async Task<JobOutcome> ApplyAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
         if (payload.CalendarPreviewId is not { } previewId || execution.Checkpoint != 0
-            || await queue.GetAsync(execution.OwnerId, previewId, ct) is not
+            || await queue.GetAsync(previewId, ct) is not
                 { Kind: JobKind.PreviewCalendarChanges, Status: WorkItemStatus.Completed } preview
             || queue.ReadResult(preview)?.CalendarPlan is not { } plan || plan.Owner != execution.OwnerId
             || plan.PreviewId != previewId || plan.Destination.Alias != execution.ConnectionAlias

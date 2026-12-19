@@ -441,7 +441,7 @@ public sealed class NewsRefreshJobHandlerTests
         public ILogger<NewsRefreshJobHandler> Logger { get; } = Substitute.For<ILogger<NewsRefreshJobHandler>>();
         public INewsFetchCredentials Credentials { get; } = Substitute.For<INewsFetchCredentials>();
         public NewsFetchCancellation Cancellation { get; } = new();
-        public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
+        public IJobLeaseStore Queue { get; } = Substitute.For<IJobLeaseStore>();
         public Guid FeedId { get; } = Guid.NewGuid();
         public JobSnapshot Job { get; } = new()
         {

@@ -95,9 +95,9 @@ Keep components small and single-purpose. The pane component composes the layout
 
 `JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot. It watches only the Jobs topic and re-renders the dashboard only when the snapshot changes. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
 
-Panes reload their own saved data by watching the topics it comes from. Call `PaneComponent.Watch(topic, reload)`, or pass several topics to reload once for any of them, when the pane initializes, usually with a method on its state class. The watch uses the context's `OwnerId`, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Workstreams and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. A pane that overrides disposal overrides `Dispose(bool)` rather than implementing `IDisposable` itself.
+Panes reload their own saved data by watching the topics it comes from. Call `PaneComponent.Watch(topic, reload)`, or pass several topics to reload once for any of them, when the pane initializes, usually with a method on its state class. The watch follows the current user's changes, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Workstreams and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. A pane that overrides disposal overrides `Dispose(bool)` rather than implementing `IDisposable` itself.
 
-Stores publish through `IOwnerChangePublisher` after the write commits. Consumers use `IOwnerChanges.Watch` before reading, then get a fresh token after each invalidation. An alias-specific publish also wakes the owner's broad topic, but not another alias. Signals are local to the process; tokens also expire after five seconds so reads catch changes from other replicas. A bound `IConnectedAccount` carries its account topic's `ChangeToken`, so anything that keeps a bound account drops it when the account is reconnected, disconnected or its settings change. The job worker and Inbox scheduler keep separate wake-up signals.
+Stores publish through `IOwnerChangePublisher` after the write commits. Consumers use the scoped `IOwnerChanges.Watch(topic)`, which watches the current user's topic, before reading, then get a fresh token after each invalidation. An alias-specific publish also wakes the owner's broad topic, but not another alias. Signals are local to the process; tokens also expire after five seconds so reads catch changes from other replicas. A bound `IConnectedAccount` carries its account topic's `ChangeToken`, so anything that keeps a bound account drops it when the account is reconnected, disconnected or its settings change. The job worker and Inbox scheduler keep separate wake-up signals.
 
 ### Current user
 
@@ -252,11 +252,11 @@ its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
 `Microsoft.Extensions.Features` package for the collection (its types are in the
 `Microsoft.AspNetCore.Http.Features` namespace) and doesn't reference the ASP.NET Core framework.
 
-`IConnectedAccountResolver.GetAsync(ownerId, alias, ct)` binds an account for one job or request
-from the owner's stored grant, capabilities and settings, with a token source that refreshes itself.
-It never caches or shares accounts, so each call reads only that owner's grant. A job that has
+`IConnectedAccountResolver.GetAsync(alias, ct)` binds an account for one job or request
+from the current user's stored grant, capabilities and settings, with a token source that refreshes itself.
+It never caches or shares accounts, so each call reads only that user's grant. A job that has
 already read the grant, and fences its own writes on that grant's revision, binds it with the
-internal `IConnectedAccountBinder.Bind(ownerId, grant)` instead of reading it again. Read a feature with
+internal `IConnectedAccountBinder.Bind(grant)` instead of reading it again. Read a feature with
 `account.Get<T>()` or `account.Has<T>()`. `account.Require<T>()` throws
 `AccountFeatureUnavailableException` when it's missing: `NotAllowed` when the provider supports the
 feature but the grant or settings don't allow it, or `NotSupported` when the provider can't. The job
@@ -320,6 +320,9 @@ with `GraphSdkSession.Get` only after checking it with `IsGraphEndpoint`. `SendA
 results with the raw JSON root. `SendRawAsync` returns the response so an adapter can keep its own
 status mapping and JSON validation. SDK types stay in these adapters, out of Core, Data and Panes.
 Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
+
+Calendar paging follows the full Graph continuation URL unchanged after validating its host and
+collection path. Only calendar ID padding (`=` versus `%3D`) is normalized for path and loop checks.
 
 ## Gmail and Google Calendar requests
 

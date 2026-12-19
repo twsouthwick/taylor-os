@@ -28,8 +28,10 @@ public sealed class MailTabTests(PostgresFixture postgres)
 
         var ownerId = await new AppUserStore(dbFactory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, CancellationToken.None);
         var scopedFactory = new OwnerDatabase(dbFactory);
-        var selections = new MailboxSelectionStore(scopedFactory);
-        selections.Save(ownerId, new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow });
+        var user = new TestCurrentUser(ownerId);
+        var contexts = new UserDbContextFactory(user, scopedFactory);
+        var selections = new MailboxSelectionStore(contexts);
+        await selections.SaveAsync(new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
         var orchestrator = new BlockingOrchestrator();
 
         await using var context = new BunitContext();
@@ -37,13 +39,18 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scopedFactory, TimeProvider.System)));
         context.Services.AddSingleton(scopedFactory);
+        context.Services.AddSingleton<ICurrentUser>(user);
+        context.Services.AddSingleton<IUserDbContextFactory>(contexts);
+        var cache = new ProtectedCache(new EphemeralDataProtectionProvider());
+        var changes = new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance);
+        context.Services.AddSingleton(cache);
+        context.Services.AddSingleton<IOwnerChanges>(new CurrentUserChanges(changes, user));
         context.Services.AddSingleton<IMailboxSelectionStore>(selections);
-        context.Services.AddSingleton<IInboxStore>(new InboxStore(scopedFactory, TimeProvider.System,
-            new ProtectedCache(new EphemeralDataProtectionProvider()), new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance)));
+        context.Services.AddSingleton<IInboxStore>(new InboxStore(contexts, TimeProvider.System, cache, changes, user));
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
-        var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext()));
+        var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext() with { OwnerId = ownerId }));
         tab.WaitForAssertion(() => Assert.Empty(tab.FindAll("[data-state=loading]")));
 
         // Find and click on the renderer's dispatcher so a concurrent re-render cannot replace the handler.
@@ -90,12 +97,16 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(test.Orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
         context.Services.AddSingleton(scoped);
-        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(scoped));
+        context.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
+        context.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
+        context.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
+        context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
+        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(test.Alice.GetRequiredService<IUserDbContextFactory>()));
         context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
-        var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext()));
+        var tab = context.Render<MailTab>(parameters => parameters.Add(p => p.Context, EmptyPaneContext() with { OwnerId = test.OwnerId }));
 
         // The message list shows one folder at a time; the rail counts every folder.
         Task OpenFolder(InboxGroup group) => ClickAsync(tab, () => RailItem(tab, FolderTitle(group)));
@@ -144,7 +155,10 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(test.Orchestrator);
         context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped, TimeProvider.System)));
         context.Services.AddSingleton(scoped);
-        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(scoped));
+        context.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
+        context.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
+        context.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
+        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(test.Alice.GetRequiredService<IUserDbContextFactory>()));
         context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
@@ -172,23 +186,23 @@ public sealed class MailTabTests(PostgresFixture postgres)
         public System.Threading.Channels.Channel<PendingRequest> Requests { get; } =
             System.Threading.Channels.Channel.CreateUnbounded<PendingRequest>();
 
-        public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
+        public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
         {
             var pending = new PendingRequest(request);
             Requests.Writer.TryWrite(pending);
             return pending.Result.Task;
         }
 
-        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default) =>
+        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<WorkItemProgress>>([]);
 
-        public Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult<WorkItemProgress?>(null);
 
-        public Task<bool> CancelAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<bool> CancelAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
-        public Task<WorkItemProgress?> RetryAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> RetryAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult<WorkItemProgress?>(null);
     }
 

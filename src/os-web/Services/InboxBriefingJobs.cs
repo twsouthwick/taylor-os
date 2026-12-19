@@ -32,7 +32,7 @@ internal sealed class DigestInboxBriefingJobHandler(IAgentFactory agents, IInbox
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("An Inbox briefing requires a connection.");
-        var snapshot = await source.ReadInputsAsync(execution.OwnerId, alias, Limit + 1, ct)
+        var snapshot = await source.ReadInputsAsync(alias, Limit + 1, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before refreshing the briefing.");
         var rows = snapshot.Messages;
         var input = rows.Take(Limit).Select((message, i) => new Input($"m{i + 1}", message)).ToArray();
@@ -45,7 +45,7 @@ internal sealed class DigestInboxBriefingJobHandler(IAgentFactory agents, IInbox
         if (input.Length > 0)
         {
             var (_, reply) = await CopilotJobFailures.RunAsync(() => CopilotRuns.RunAsync(agents, options.Value, clock,
-                execution.OwnerId, Request, _ => Task.FromResult(input), items => BuildPrompt(items, groups), ct), ct);
+                execution.User.Id, Request, _ => Task.FromResult(input), items => BuildPrompt(items, groups), ct), ct);
             (messages, summaries) = Validate(reply, input, groups);
         }
 
@@ -133,7 +133,7 @@ internal sealed class PrepareBriefingCleanupJobHandler(IConnectedAccountStore ac
         var request = payload.BriefingCleanup ?? throw new InvalidOperationException("A briefing preview requires a selection.");
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
-        var (result, plan, dropped) = await plans.SaveBriefingAsync(execution.OwnerId, alias, execution.Id,
+        var (result, plan, dropped) = await plans.SaveBriefingAsync(alias, execution.Id,
             grant.Revision, execution.Lease, request, ct, embeddings?.Cleanup);
         if (result != CleanupBuildResult.Saved)
         {

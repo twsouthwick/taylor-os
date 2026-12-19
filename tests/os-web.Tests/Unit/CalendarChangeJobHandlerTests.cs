@@ -19,7 +19,7 @@ public sealed class CalendarChangeJobHandlerTests
         var test = new Harness();
 
         var result = await test.Handler.RunAsync(new("Calendar", "Preview", null) { CalendarChange = test.Request },
-            new(test.Preview, test.Queue), default);
+            new(test.Preview, test.Leases), default);
 
         var plan = Assert.IsType<CalendarChangePlan>(result.Result.CalendarPlan);
         Assert.Equal(test.Preview.OwnerId, plan.Owner);
@@ -113,7 +113,7 @@ public sealed class CalendarChangeJobHandlerTests
             providerSupportsWrites ? [typeof(ICalendarWriteFeature)] : [], feature: null);
 
         var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(
-            new("Calendar", "Preview", null) { CalendarChange = test.Request }, new(test.Preview, test.Queue), default));
+            new("Calendar", "Preview", null) { CalendarChange = test.Request }, new(test.Preview, test.Leases), default));
 
         if (providerSupportsWrites)
         {
@@ -150,6 +150,7 @@ public sealed class CalendarChangeJobHandlerTests
         public JobSnapshot Preview { get; } = new() { OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ConnectionAlias = "destination",
             Kind = JobKind.PreviewCalendarChanges, Status = WorkItemStatus.Completed };
         public CalendarChangePlan Plan { get; }
+        public IJobLeaseStore Leases { get; } = Substitute.For<IJobLeaseStore>();
         public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
         public ICalendarChangeSafety Safety { get; } = Substitute.For<ICalendarChangeSafety>();
         public SyntheticOutlook Outlook { get; } = new();
@@ -177,11 +178,11 @@ public sealed class CalendarChangeJobHandlerTests
             accounts.ListAsync(Arg.Any<CancellationToken>()).Returns(
                 [new("source", "graph", "Source account"), new("destination", "graph", "Destination account")]);
             Plan = new(Preview.OwnerId, Preview.Id, Clock.GetUtcNow().AddMinutes(15), Request, Destination, Source, Outlook.Changes);
-            Queue.GetAsync(Preview.OwnerId, Preview.Id, Arg.Any<CancellationToken>()).Returns(Preview);
+            Queue.GetAsync(Preview.Id, Arg.Any<CancellationToken>()).Returns(Preview);
             Queue.ReadResult(Preview).Returns(new JobResult([], [], 0, 0) { CalendarPlan = Plan });
-            Queue.CheckpointAsync(Arg.Any<JobSnapshot>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
+            Leases.CheckpointAsync(Arg.Any<JobSnapshot>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
                 Arg.Any<JobResult>(), Arg.Any<CancellationToken>()).Returns(true);
-            Queue.CheckpointCalendarReceiptAsync(Arg.Any<JobSnapshot>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
+            Leases.CheckpointCalendarReceiptAsync(Arg.Any<JobSnapshot>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
                 Arg.Any<JobResult>(), Arg.Any<CancellationToken>()).Returns(call =>
                 {
                     LastReceipt = call.Arg<JobResult>().Summaries.Select(summary => summary.Value).ToArray();
@@ -206,7 +207,7 @@ public sealed class CalendarChangeJobHandlerTests
 
         public Task<JobOutcome> ApplyAsync(CancellationToken ct = default) => Handler.RunAsync(
             new("Calendar", "Apply", null) { CalendarPreviewId = Preview.Id },
-            new(Preview with { Kind = JobKind.ApplyCalendarChanges, Id = Guid.NewGuid(), Status = WorkItemStatus.Running }, Queue), ct);
+            new(Preview with { Kind = JobKind.ApplyCalendarChanges, Id = Guid.NewGuid(), Status = WorkItemStatus.Running }, Leases), ct);
     }
 
     private sealed class SyntheticOutlook : ICalendarWriteFeature

@@ -33,7 +33,7 @@ internal static class PostgresPersistence
     }
 }
 
-// Bridge for stores that still take an explicit owner ID (#302 and #303). New user operations use IUserDbContextFactory.
+// Bridge for MailboxOperationService, which still takes an explicit owner ID. New user operations use IUserDbContextFactory.
 internal sealed class OwnerDatabase(IDbContextFactory<TayOsDbContext> factory)
 {
     internal TayOsDbContext CreateDbContext(Guid ownerId)
@@ -52,9 +52,24 @@ internal sealed class OwnerDatabase(IDbContextFactory<TayOsDbContext> factory)
         return db;
     }
 
-    internal async Task<OwnerLockedDbContext> CreateOwnerLockedAsync(Guid ownerId, CancellationToken ct)
+    internal Task<OwnerLockedDbContext> CreateOwnerLockedAsync(Guid ownerId, CancellationToken ct) =>
+        OwnerLockedDbContext.OpenAsync(CreateDbContextAsync(ownerId, ct), ct);
+
+    private static void RequireOwner(Guid ownerId)
     {
-        var db = await CreateDbContextAsync(ownerId, ct);
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("An owner ID is required.", nameof(ownerId));
+        }
+    }
+}
+
+/// <summary>An owner-scoped context inside a transaction that holds the owner's row lock until it commits or is disposed.</summary>
+internal sealed class OwnerLockedDbContext(TayOsDbContext db, IDbContextTransaction transaction) : IAsyncDisposable
+{
+    internal static async Task<OwnerLockedDbContext> OpenAsync(Task<TayOsDbContext> context, CancellationToken ct)
+    {
+        var db = await context;
         try
         {
             var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -76,18 +91,6 @@ internal sealed class OwnerDatabase(IDbContextFactory<TayOsDbContext> factory)
         }
     }
 
-    private static void RequireOwner(Guid ownerId)
-    {
-        if (ownerId == Guid.Empty)
-        {
-            throw new ArgumentException("An owner ID is required.", nameof(ownerId));
-        }
-    }
-}
-
-/// <summary>An owner-scoped context inside a transaction that holds the owner's row lock until it commits or is disposed.</summary>
-internal sealed class OwnerLockedDbContext(TayOsDbContext db, IDbContextTransaction transaction) : IAsyncDisposable
-{
     public TayOsDbContext Db => db;
 
     public Task CommitAsync(CancellationToken ct) => transaction.CommitAsync(ct);

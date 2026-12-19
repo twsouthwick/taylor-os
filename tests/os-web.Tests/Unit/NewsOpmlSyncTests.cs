@@ -179,7 +179,7 @@ public sealed class NewsOpmlSyncTests
 
         public Harness(Func<NewsOpmlSyncState, NewsOpmlSyncState>? configure = null)
         {
-            var queue = Substitute.For<IJobQueue>();
+            var queue = Substitute.For<IJobLeaseStore>();
             queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
             Execution = new(Job, queue);
             var state = new NewsOpmlSyncState(ListUrl, "Reading list", null, null, null, null,

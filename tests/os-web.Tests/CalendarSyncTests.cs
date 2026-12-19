@@ -36,8 +36,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
         ConnectedAccountStore connections(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes);
         var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
-        var queue = new PostgresJobQueue(contexts, options, signals, cache, changes);
-        var systemJobs = new PostgresJobSystemStore(factory, options, changes);
+        var systemJobs = new PostgresJobSystemStore(factory, options, changes, signals, cache);
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(changes);
@@ -76,9 +75,11 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             (_, _) => new FakeCalendarAccountProvider(new GoogleAccountProvider(), fake));
         ConnectedAccountResolver.Register(services);
         await using var provider = services.BuildServiceProvider();
-        var orchestrator = new PostgresAgentOrchestrator(queue, provider.GetServices<JobHandlerRegistration>());
         ICalendarPaneSource calendars(Guid owner) => provider.For<ICalendarPaneSource>(owner);
         var owner = await CreateOwnerAsync();
+        var currentUser = new TestCurrentUser(owner);
+        var currentContexts = new UserDbContextFactory(currentUser, contexts);
+        var orchestrator = JobsFor(owner);
         var other = await CreateOwnerAsync();
         var graphAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "outlook");
         var secondAlias = await ConnectAsync(owner, ConnectedAccountSettings.Graph, "second-outlook");
@@ -100,10 +101,10 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
         // A first refresh for an outdated grant revision is rejected, and refreshes of one connection share a job.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => orchestrator.QueueAsync(owner, new("stale-first-sync", "Today",
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orchestrator.QueueAsync(new("stale-first-sync", "Today",
             "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = Guid.NewGuid() }));
-        var due = Assert.Single(await systemJobs.ListFirstCalendarSyncsAsync(default), due => due.OwnerId == owner && due.Alias == graphAlias);
-        var firstRefresh = await orchestrator.QueueAsync(owner, new(JobAdmission.FirstCalendarSyncRequestId(due.Alias, due.Revision),
+        var due = Assert.Single(await systemJobs.ListFirstCalendarSyncsAsync(default), due => due.User.Id == owner && due.Alias == graphAlias);
+        var firstRefresh = await orchestrator.QueueAsync(new(JobAdmission.FirstCalendarSyncRequestId(due.Alias, due.Revision),
             "Today", "Initial calendar refresh", Kind: JobKind.SyncCalendar, ConnectionAlias: graphAlias) { FirstCalendarSyncRevision = due.Revision });
         Assert.Equal(firstRefresh.Id, (await QueueAsync(owner, graphAlias)).Id);
         await RunNextAsync();
@@ -119,7 +120,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.False(google.SupportsChanges);
         Assert.True((await ReadCalendarAccountAsync(graphAlias)).SupportsChanges);
         Assert.DoesNotContain(await systemJobs.ListFirstCalendarSyncsAsync(default),
-            due => due.OwnerId == owner || due.OwnerId == other || due.OwnerId == googleOwner);
+            due => due.User.Id == owner || due.User.Id == other || due.User.Id == googleOwner);
 
         var saved = await ReadCalendarAccountAsync(graphAlias);
         Assert.Equal(now, saved.SyncedAt);
@@ -129,9 +130,10 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await using (var ui = new BunitContext())
         {
             ui.Services.AddSingleton(calendars(owner));
+            ui.Services.AddSingleton<IOwnerChanges>(new CurrentUserChanges(changes, currentUser));
             ui.Services.AddSharedPaneInputs().AddCalendarPaneInputs().AddTodayPaneInputs().AddPaneView<TodayPaneView>();
-            ui.Services.AddSingleton(new InboxStore(contexts, clock, cache, changes));
-            ui.Services.AddSingleton(new InboxBriefingStore(contexts, cache, clock));
+            ui.Services.AddSingleton(new InboxStore(currentContexts, clock, cache, changes, currentUser));
+            ui.Services.AddSingleton(new InboxBriefingStore(currentContexts, cache, clock));
             ui.Services.AddLogging();
             ui.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
             ui.Services.AddSingleton<TimeProvider>(clock);
@@ -139,7 +141,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
             ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
             var tab = ui.Render<TodayTab>(parameters =>
-                parameters.Add(component => component.Context, new PaneViewContext([], null, default, default)));
+                parameters.Add(component => component.Context, new PaneViewContext([], null, default, default, OwnerId: owner)));
             // The zone shows in the command bar before the calendars finish loading, so wait for the agenda itself.
             tab.WaitForAssertion(() => Assert.NotEmpty(tab.FindAll(".agenda-event")));
             Assert.Contains("Time zone: America/Los_Angeles", tab.Markup);
@@ -193,7 +195,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
             capabilities: MailAndCalendar));
-        var calendarJobs = (await orchestrator.GetAllAsync(owner, default))
+        var calendarJobs = (await orchestrator.GetAllAsync(default))
             .Where(job => job.Kind == JobKind.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
         Assert.DoesNotContain(calendarJobs, job => job.Status == WorkItemStatus.Reconnect);
         Assert.Contains(calendarJobs, job => job.Status == WorkItemStatus.Failed && job.Message.StartsWith("Reconnected.", StringComparison.Ordinal));
@@ -229,8 +231,14 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
                 a => a.Provider == providerName && a.DisplayName == subject).Id;
         }
 
-        Task<WorkItemProgress> QueueAsync(Guid id, string alias) => orchestrator.QueueAsync(id,
-            new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: JobKind.SyncCalendar, ConnectionAlias: alias));
+        PostgresAgentOrchestrator JobsFor(Guid id)
+        {
+            var user = new TestCurrentUser(id);
+            return new(new PostgresJobQueue(new UserDbContextFactory(user, contexts), user, signals, cache, changes),
+                provider.GetServices<JobHandlerRegistration>());
+        }
+
+        Task<WorkItemProgress> QueueAsync(Guid id, string alias) => JobsFor(id).QueueAsync(new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: JobKind.SyncCalendar, ConnectionAlias: alias));
 
         async Task RunNextAsync()
         {
@@ -240,16 +248,16 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             JobOutcome outcome;
             try
             {
-                outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new JobExecution(job, queue), default);
+                outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new JobExecution(job, systemJobs), default);
             }
             catch (JobFailureException ex)
             {
                 // Release the lane, as JobWorker does, so later jobs can be claimed.
-                Assert.True(await queue.FinishAsync(job, ex is JobReconnectException ? WorkItemStatus.Reconnect : WorkItemStatus.Failed,
+                Assert.True(await systemJobs.FinishAsync(job, ex is JobReconnectException ? WorkItemStatus.Reconnect : WorkItemStatus.Failed,
                     ex.Message, ex.ErrorCode, null, TimeSpan.Zero, default));
                 throw;
             }
-            Assert.True(await queue.FinishAsync(job, WorkItemStatus.Completed, outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
+            Assert.True(await systemJobs.FinishAsync(job, WorkItemStatus.Completed, outcome.Message, null, outcome.Result, TimeSpan.Zero, default));
         }
     }
 

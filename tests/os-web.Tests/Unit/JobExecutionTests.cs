@@ -9,7 +9,7 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class JobExecutionTests
 {
-    private readonly IJobQueue _queue = Substitute.For<IJobQueue>();
+    private readonly IJobLeaseStore _queue = Substitute.For<IJobLeaseStore>();
     private readonly JobSnapshot _job = new()
     {
         OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), ExecutionId = Guid.NewGuid(),

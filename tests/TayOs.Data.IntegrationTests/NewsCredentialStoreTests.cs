@@ -28,7 +28,7 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var contexts = new OwnerDatabase(factory);
         var protection = new EphemeralDataProtectionProvider();
-        NewsCredentialStore credentials(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection);
+        NewsCredentialStore credentials(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection);
         NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner), TimeProvider.System);
 
         var uri = new Uri("https://feeds.example.test/fixture.xml");

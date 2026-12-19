@@ -30,7 +30,7 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
         var protection = new EphemeralDataProtectionProvider();
-        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection, time);
+        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, time);
         NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner), time);
         Assert.Equal(1, await subscriptions(alice).InsertAsync(            [(new("https://feeds.example.test/fixture.xml", new("Fixture", null)), null)], default));
         var subscription = Assert.Single(await subscriptions(alice).ListAsync()).Id;
@@ -95,7 +95,7 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         var contexts = new OwnerDatabase(factory);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
         var protection = new EphemeralDataProtectionProvider();
-        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection, time);
+        NewsPublisherSessionStore sessions(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection, time);
         NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner), time);
         var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         NewsRefreshStore refresh(Guid owner) => new(contexts.For(owner), time, changes);
@@ -118,10 +118,12 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         Assert.True(await sessions(alice).SaveAsync(publisher, origin, cookies, default));
         var second = Assert.IsType<NewsPublisherFetchSession>(await sessions(alice).ReadForFetchAsync(publisher, origin, default)).Revision;
         var options = Options.Create(new JobRunnerOptions());
-        var queue = new PostgresJobQueue(contexts, options, new JobSignals(),
-            new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
-        var systemJobs = new PostgresJobSystemStore(factory, options, changes);
-        await queue.EnqueueAsync(alice, new TabWorkRequest("refresh", "news", "Refresh", Kind: JobKind.RefreshNews), replaySafe: true, default);
+        var currentUser = new TestCurrentUser(alice);
+        var jobSignals = new JobSignals();
+        var jobCache = new ProtectedCache(new EphemeralDataProtectionProvider());
+        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts), currentUser, jobSignals, jobCache, changes);
+        var systemJobs = new PostgresJobSystemStore(factory, options, changes, jobSignals, jobCache);
+        await queue.EnqueueAsync(new TabWorkRequest("refresh", "news", "Refresh", Kind: JobKind.RefreshNews), replaySafe: true, default);
         var claimed = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         var lease = new JobLease(alice, claimed.Id, claimed.LeaseToken);
 

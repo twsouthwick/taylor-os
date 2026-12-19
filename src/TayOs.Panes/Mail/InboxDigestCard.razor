@@ -1,4 +1,3 @@
-@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.Extensions.Logging
 @inherits PaneComponent
 @inject IInboxBriefingInputs Inputs
@@ -141,7 +140,6 @@
 </section>
 
 @code {
-    [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
     private const int PageSize = 20;
     private IReadOnlyList<PaneInboxMailbox> _mailboxes = [];
     private InboxDigestSummary? _digest;
@@ -160,22 +158,22 @@
         .OrderBy(j => j.IsTerminal).ThenByDescending(j => j.UpdatedAt).FirstOrDefault();
     private bool Active => LatestRefresh is { IsTerminal: false };
 
-    protected override Task OnParametersSetAsync() => RunAsync(async owner =>
+    protected override Task OnParametersSetAsync() => RunAsync(async () =>
     {
-        _mailboxes = await Inputs.MailboxesAsync(owner, default);
+        _mailboxes = await Inputs.MailboxesAsync(default);
         if (!_mailboxes.Any(m => m.Alias == _alias))
         {
             SelectMailbox(_mailboxes.FirstOrDefault()?.Alias);
         }
-        await LoadAsync(owner);
+        await LoadAsync();
     });
 
-    private Task ChangeMailboxAsync(ChangeEventArgs args) => RunAsync(async owner =>
+    private Task ChangeMailboxAsync(ChangeEventArgs args) => RunAsync(async () =>
     {
         if (args.Value is string alias && _mailboxes.Any(m => m.Alias == alias))
         {
             SelectMailbox(alias);
-            await LoadAsync(owner);
+            await LoadAsync();
         }
     });
 
@@ -189,29 +187,29 @@
         _offset = 0;
     }
 
-    private async Task LoadAsync(Guid owner)
+    private async Task LoadAsync()
     {
-        _digest = _alias is { } alias ? await Inputs.ReadDigestAsync(owner, alias, default) : null;
-        _triage = _alias is { } mailbox ? await Inputs.TriageStatusAsync(owner, mailbox, default) : null;
-        await LoadPageAsync(owner);
+        _digest = _alias is { } alias ? await Inputs.ReadDigestAsync(alias, default) : null;
+        _triage = _alias is { } mailbox ? await Inputs.TriageStatusAsync(mailbox, default) : null;
+        await LoadPageAsync();
         _notice = _triage?.Error ?? (_triage?.Enabled != true
             && LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Reconnect } job ? job.Message : null);
     }
 
-    private Task ToggleDetailsAsync() => RunAsync(async owner =>
+    private Task ToggleDetailsAsync() => RunAsync(async () =>
     {
         _detailsOpen = !_detailsOpen;
         _offset = 0;
-        await LoadPageAsync(owner);
+        await LoadPageAsync();
     });
 
-    private Task ChangePageAsync(int delta) => RunAsync(async owner =>
+    private Task ChangePageAsync(int delta) => RunAsync(async () =>
     {
         _offset = Math.Max(0, _offset + delta);
-        await LoadPageAsync(owner);
+        await LoadPageAsync();
     });
 
-    private async Task LoadPageAsync(Guid owner)
+    private async Task LoadPageAsync()
     {
         if (!_detailsOpen || _alias is not { } alias || _digest is not { Automatic: true, Total: > 0 } digest)
         {
@@ -219,21 +217,21 @@
             return;
         }
         _offset = Math.Min(_offset, (digest.Total - 1) / PageSize * PageSize);
-        _page = await Inputs.ReadAutomaticPageAsync(owner, alias, _offset, PageSize, default);
+        _page = await Inputs.ReadAutomaticPageAsync(alias, _offset, PageSize, default);
     }
 
-    private Task SetConsentAsync(bool enabled) => RunAsync(async owner =>
+    private Task SetConsentAsync(bool enabled) => RunAsync(async () =>
     {
         if (_alias is not { } alias || _triage is not { } status) return;
-        var saved = await Inputs.SetTriageConsentAsync(owner, alias, status.GrantRevision, enabled, default);
-        await LoadAsync(owner);
+        var saved = await Inputs.SetTriageConsentAsync(alias, status.GrantRevision, enabled, default);
+        await LoadAsync();
         if (!saved) _notice = "The mailbox changed. Review the settings for the current connection.";
     });
 
-    private Task RefreshAsync() => RunAsync(async owner =>
+    private Task RefreshAsync() => RunAsync(async () =>
     {
         if (_alias is not { } alias || Active) return;
-        var job = await Jobs.QueueAsync(owner, _triage?.Enabled == true
+        var job = await Jobs.QueueAsync(_triage?.Enabled == true
             ? new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox", Kind: JobKind.SyncInbox, ConnectionAlias: alias)
             : new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing", Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias));
         _notice = job.Message;
@@ -248,13 +246,13 @@
         _ => "Handled"
     };
 
-    private async Task RunAsync(Func<Guid, Task> action)
+    private async Task RunAsync(Func<Task> action)
     {
-        if (_busy) return;
+        if (_busy || Context.OwnerId is null) return;
         _busy = true;
         try
         {
-            await action(await OwnerIdentity.RequireOwnerAsync(Authentication));
+            await action();
         }
         catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
         {

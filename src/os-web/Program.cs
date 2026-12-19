@@ -34,20 +34,20 @@ builder.Services.AddOptions<JobRunnerOptions>()
     .ValidateOnStart();
 builder.Services.AddSingleton<JobSignals>();
 builder.Services.AddOwnerChanges();
-builder.Services.TryAddSingleton<PostgresJobQueue>();
-builder.Services.TryAddSingleton<IJobQueue>(services => services.GetRequiredService<PostgresJobQueue>());
+builder.Services.TryAddScoped<PostgresJobQueue>();
+builder.Services.TryAddScoped<IJobQueue>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.TryAddScoped<INewsRefreshStore, NewsRefreshStore>();
 builder.Services.TryAddSingleton<IArticleReader, ArticleReader>();
 builder.Services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
 // Binds an owner's connected account and its features for one job or request (#290).
 ConnectedAccountResolver.Register(builder.Services);
-builder.Services.AddSingleton<IAgentOrchestratorService, PostgresAgentOrchestrator>();
+builder.Services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
 SyncInboxJobHandler.AddConnectedAccountScopes(builder.Services);
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
-builder.Services.AddSingleton<InboxTriageStore>();
+builder.Services.AddScoped<InboxTriageStore>();
 builder.Services.AddScoped<InboxTriageInference>();
 builder.Services.AddScoped<InboxTriageJob>();
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, InboxTriageJob>(JobKind.TriageInbox, replaySafe: true));
@@ -55,7 +55,7 @@ builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, In
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true));
 // Cleanup (#61): a preview reads only the synced Inbox copy, so it can be retried. Apply moves only the messages the
 // owner confirmed, after revalidating each one, and never replays: a lost attempt reports its outcome as unknown.
-builder.Services.TryAddSingleton<CleanupPlanStore>();
+builder.Services.TryAddScoped<CleanupPlanStore>();
 MailboxCleanupWriter.AddMailboxCleanupWriters(builder.Services);
 MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
 builder.Services.AddScoped<BuildCleanupPreviewJobHandler>();
@@ -72,22 +72,22 @@ CalendarChangeJobHandler.Register(builder.Services);
 // Classify and summarize run through AIAgent backed by the Copilot SDK (#79) under the server's one
 // COPILOT_GITHUB_TOKEN (#56); without it they fail with an operator-actionable "isn't configured" message.
 // They read the owner's synced Inbox copy and save classifications back to it, never to the provider.
-builder.Services.TryAddSingleton<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
-builder.Services.TryAddSingleton<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddScoped<IMailContentSource>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddScoped<IMailClassificationStore>(services => services.GetRequiredService<InboxStore>());
 builder.Services.AddTayOsCopilotJobs();
 // Agentic cleanup (#72): each chat turn is one Copilot session with read-only, owner- and connection-scoped tools. Its
 // only output is a cleanup preview the owner reviews and confirms through the #61 Apply flow.
 builder.Services.AddTayOsAgenticCleanup();
-builder.Services.AddSingleton<JobLogStore>();
+builder.Services.AddScoped<JobLogStore>();
 builder.Services.AddHostedService<JobWorker>();
-builder.Services.TryAddSingleton<InboxStore>();
-builder.Services.TryAddSingleton<IInboxStore>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddScoped<InboxStore>();
+builder.Services.TryAddScoped<IInboxStore>(services => services.GetRequiredService<InboxStore>());
 // Source-neutral read of synced Inbox threads (#164). Read-only; no new sync or provider access.
-builder.Services.TryAddSingleton<IInboxThreadIndex>(services => services.GetRequiredService<InboxStore>());
-builder.Services.TryAddSingleton<IMessageThreadSource, InboxMessageThreadSource>();
+builder.Services.TryAddScoped<IInboxThreadIndex>(services => services.GetRequiredService<InboxStore>());
+builder.Services.TryAddScoped<IMessageThreadSource, InboxMessageThreadSource>();
 // The Messages digest (#166) is saved owner-scoped, with generated text protected at rest.
-builder.Services.TryAddSingleton<IMessageDigestStore, MessageDigestStore>();
-builder.Services.TryAddSingleton<IMessageEmbeddingStore, MessageEmbeddingStore>();
+builder.Services.TryAddScoped<IMessageDigestStore, MessageDigestStore>();
+builder.Services.TryAddScoped<IMessageEmbeddingStore, MessageEmbeddingStore>();
 builder.Services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
     {
         client.Timeout = TimeSpan.FromSeconds(30);

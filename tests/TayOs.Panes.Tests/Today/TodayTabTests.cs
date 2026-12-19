@@ -69,6 +69,7 @@ public sealed class TodayTabTests
     {
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(orchestrator: orchestrator);
+        context.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         var inputs = new FakeBriefing();
         context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
         context.Services.AddSingleton(new PaneViewManager([new TodayPaneView(), new MailPaneView()]));
@@ -76,7 +77,7 @@ public sealed class TodayTabTests
         context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
             new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
 
-        var tab = Render(context);
+        var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
         Assert.Contains("1 FYI", tab.Find(".digest-counts").TextContent);
         Assert.Contains("1 junk", tab.Find(".digest-counts").TextContent);
         Assert.Empty(tab.FindAll(".inbox-briefing"));
@@ -469,16 +470,16 @@ public sealed class TodayTabTests
         public List<(Guid, string, string, PaneInboxDismissal)> Dismissed { get; } = [];
         public TaskCompletionSource? PauseDismissal { get; init; }
 
-        public Task<PaneInboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct)
+        public Task<PaneInboxToday> GetTodayAsync(CancellationToken ct)
         {
-            Reads.Add(ownerId);
+            Reads.Add(OwnerId);
             return failure is null ? Task.FromResult(_today!) : Task.FromException<PaneInboxToday>(failure);
         }
 
-        public async Task<Func<CancellationToken, Task<bool>>?> DismissAsync(Guid ownerId, PaneInboxMessage message,
+        public async Task<Func<CancellationToken, Task<bool>>?> DismissAsync(PaneInboxMessage message,
             PaneInboxDismissal action, CancellationToken ct)
         {
-            Dismissed.Add((ownerId, message.MailboxAlias, message.MessageId, action));
+            Dismissed.Add((OwnerId, message.MailboxAlias, message.MessageId, action));
             if (PauseDismissal is not null) await PauseDismissal.Task;
             var before = _today!;
             var remaining = before.NeedsYou.Messages.Where(m => m != message).ToArray();
@@ -496,28 +497,28 @@ public sealed class TodayTabTests
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
         public Exception? Failure { get; set; }
 
-        public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
+        public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
         {
             if (Failure is { } failure)
             {
                 Failure = null;
                 return Task.FromException<WorkItemProgress>(failure);
             }
-            Requests.Add((ownerId, request));
+            Requests.Add((OwnerId, request));
             return Task.FromResult(new WorkItemProgress(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind, request.ConnectionAlias));
         }
 
-        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default) =>
+        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<WorkItemProgress>>([]);
 
-        public Task<WorkItemProgress?> GetByIdAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult<WorkItemProgress?>(null);
 
-        public Task<bool> CancelAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<bool> CancelAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
-        public Task<WorkItemProgress?> RetryAsync(Guid ownerId, string workItemId, CancellationToken cancellationToken = default) =>
+        public Task<WorkItemProgress?> RetryAsync(string workItemId, CancellationToken cancellationToken = default) =>
             Task.FromResult<WorkItemProgress?>(null);
     }
 

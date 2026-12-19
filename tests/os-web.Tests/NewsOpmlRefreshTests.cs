@@ -76,7 +76,9 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
         var list = Assert.Single(await subscriptions(owner).ListOpmlAsync());
         Assert.Equal("Reading list", list.Title);
 
-        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        await using var ownerScope = await services.GetRequiredService<IServiceScopeFactory>()
+            .CreateUserScopeAsync(new TestCurrentUser(owner).User);
+        var orchestrator = ownerScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
         try
@@ -145,8 +147,8 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
 
         async Task RefreshAsync(string run)
         {
-            var job = await orchestrator.QueueAsync(owner, Request(run));
-            await WaitAsync(orchestrator, owner, job.Id, item => item.IsTerminal);
+            var job = await orchestrator.QueueAsync(Request(run));
+            await WaitAsync(orchestrator, job.Id, item => item.IsTerminal);
         }
     }
 }

@@ -19,10 +19,11 @@ public sealed class JobLogStoreTests
     public async Task SharesLiveEntriesAcrossReplicasButOnlyForTheJobOwner()
     {
         var distributed = new InMemoryDistributedCache();
-        await using var first = CreateReplica(distributed);
-        await using var second = CreateReplica(distributed, first.GetRequiredService<IDataProtectionProvider>());
         var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Attempts = 1 };
-        second.GetRequiredService<IJobQueue>().GetAsync(job.OwnerId, job.Id, default).Returns(job);
+        await using var first = CreateReplica(job.OwnerId, distributed);
+        await using var second = CreateReplica(job.OwnerId, distributed, first.GetRequiredService<IDataProtectionProvider>());
+        await using var other = CreateReplica(Guid.NewGuid(), distributed, first.GetRequiredService<IDataProtectionProvider>());
+        second.GetRequiredService<IJobQueue>().GetAsync(job.Id, default).Returns(job);
         var store = first.GetRequiredService<JobLogStore>();
         var reader = second.GetRequiredService<JobLogStore>();
         var changes = first.GetRequiredService<OwnerChanges>();
@@ -30,14 +31,14 @@ public sealed class JobLogStoreTests
         await using var attempt = store.StartAttempt(job, timeout.Token);
 
         await LogAsync(() => attempt.LogInformation("Started."));
-        Assert.Equal("Started.", Assert.Single(await reader.ReadAsync(job.OwnerId, job.Id.ToString(), default)).Message);
+        Assert.Equal("Started.", Assert.Single(await reader.ReadAsync(job.Id.ToString(), default)).Message);
 
         await LogAsync(() => attempt.LogWarning(new InvalidOperationException("private diagnostic"), "HTTP {StatusCode}.", 503));
-        var lines = await reader.ReadAsync(job.OwnerId, job.Id.ToString(), default);
+        var lines = await reader.ReadAsync(job.Id.ToString(), default);
         Assert.Equal(["Started.", "HTTP 503."], lines.Select(line => line.Message));
         Assert.Equal("Warning", lines[1].Level);
         Assert.Equal(TimeSpan.FromHours(1), Assert.Single(distributed.Entries).Value.Options.AbsoluteExpirationRelativeToNow);
-        Assert.Empty(await reader.ReadAsync(Guid.NewGuid(), job.Id.ToString(), default));
+        Assert.Empty(await other.GetRequiredService<JobLogStore>().ReadAsync(job.Id.ToString(), default));
 
         async Task LogAsync(Action log)
         {
@@ -51,10 +52,10 @@ public sealed class JobLogStoreTests
     [Fact]
     public async Task RetainsOnlyTheLatestEntriesAndAttempts()
     {
-        await using var services = CreateReplica();
-        var store = services.GetRequiredService<JobLogStore>();
         var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Attempts = 4 };
-        services.GetRequiredService<IJobQueue>().GetAsync(job.OwnerId, job.Id, default).Returns(job);
+        await using var services = CreateReplica(job.OwnerId);
+        var store = services.GetRequiredService<JobLogStore>();
+        services.GetRequiredService<IJobQueue>().GetAsync(job.Id, default).Returns(job);
         for (var i = 1; i <= job.Attempts; i++)
         {
             await using var attempt = store.StartAttempt(job with { Attempts = i }, default);
@@ -64,20 +65,21 @@ public sealed class JobLogStoreTests
             }
         }
 
-        var lines = await store.ReadAsync(job.OwnerId, job.Id.ToString(), default);
+        var lines = await store.ReadAsync(job.Id.ToString(), default);
         Assert.Equal(120, lines.Count);
         Assert.Equal([2, 3, 4], lines.Select(line => line.Attempt).Distinct());
         Assert.Equal(Enumerable.Range(3, 40).Select(i => $"Entry {i}"),
             lines.Where(line => line.Attempt == 4).Select(line => line.Message));
     }
 
-    private static ServiceProvider CreateReplica(IDistributedCache? distributed = null, IDataProtectionProvider? protection = null)
+    private static ServiceProvider CreateReplica(Guid owner, IDistributedCache? distributed = null, IDataProtectionProvider? protection = null)
     {
         var services = new ServiceCollection()
             .AddLogging()
             .AddSingleton<TimeProvider>(new FakeTimeProvider())
             .AddSingleton(protection ?? new EphemeralDataProtectionProvider())
             .AddSingleton(Substitute.For<IJobQueue>())
+            .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(owner))
             .AddOwnerChanges()
             .AddSingleton<ISharedCache, SharedCache>()
             .AddSingleton<JobLogStore>();
