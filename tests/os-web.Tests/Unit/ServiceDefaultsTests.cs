@@ -93,7 +93,10 @@ public sealed class ServiceDefaultsTests
         ConfigureSyntheticTelemetry(builder, trace, redisSpan);
         builder.Configuration["ConnectionStrings:cache"] = "127.0.0.1:1";
         Assert.True(builder.AddTayOsSharedCache());
-        builder.Services.AddSingleton(Substitute.For<IConnectionMultiplexer>());
+        var cache = Substitute.For<IConnectionMultiplexer>();
+        cache.GetEndPoints(configuredOnly: true).Returns(_ =>
+            throw new RedisConnectionException(ConnectionFailureType.UnableToConnect, "Synthetic Redis outage."));
+        builder.Services.AddSingleton(cache);
 
         await using var app = builder.Build();
         app.MapDefaultEndpoints();
