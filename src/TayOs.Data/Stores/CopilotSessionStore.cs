@@ -25,7 +25,8 @@ internal sealed record CopilotSessionEventView(long Sequence, CopilotSessionEven
 
 /// <summary>
 /// Owner-scoped Copilot session journals (#263). Background jobs pass the owner from the job, never a request identity.
-/// Payloads are validated, redacted and protected before they're saved, and are never logged.
+/// Payloads are validated, redacted and protected before they're saved, and are never logged. Sessions end with their job
+/// attempt in <see cref="PostgresJobQueue.FinishAsync"/>, from the job's final status.
 /// </summary>
 internal interface ICopilotSessionStore
 {
@@ -39,9 +40,6 @@ internal interface ICopilotSessionStore
     /// </summary>
     Task<bool> AppendAsync(Guid ownerId, Guid sessionId, long sequence, CopilotSessionEventType type, JsonObject payload,
         CancellationToken ct);
-
-    /// <summary>Ends the attempt's sessions that are still running. Ended sessions keep their status.</summary>
-    Task<int> FinishAttemptAsync(Guid ownerId, Guid jobId, int attempt, CopilotSessionStatus status, CancellationToken ct);
 
     Task<IReadOnlyList<CopilotSessionView>> ListAsync(Guid ownerId, int limit, CancellationToken ct);
 
@@ -83,7 +81,14 @@ internal sealed class CopilotSessionStore(OwnerScopedDbContextFactory contexts, 
         ArgumentOutOfRangeException.ThrowIfLessThan(sequence, 1);
         var json = CopilotSessionPayloads.Sanitize(type, payload).ToJsonString();
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        if (!await db.CopilotSessions.AnyAsync(s => s.Id == sessionId && s.Status == CopilotSessionStatus.Running, ct))
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // The row lock serializes the append with the job finishing or retention ending the session.
+        var running = await db.Database.SqlQuery<Guid>($"""
+            SELECT "Id" AS "Value" FROM copilot_sessions
+            WHERE "Id" = {sessionId} AND "OwnerId" = {ownerId} AND "Status" = 'Running'
+            FOR UPDATE
+            """).ToListAsync(ct);
+        if (running.Count == 0)
         {
             return false;
         }
@@ -94,22 +99,8 @@ internal sealed class CopilotSessionStore(OwnerScopedDbContextFactory contexts, 
             Payload = protection.ForCopilotSession(ownerId, sessionId).Protect(json)
         });
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return true;
-    }
-
-    public async Task<int> FinishAttemptAsync(Guid ownerId, Guid jobId, int attempt, CopilotSessionStatus status,
-        CancellationToken ct)
-    {
-        if (status == CopilotSessionStatus.Running)
-        {
-            throw new ArgumentOutOfRangeException(nameof(status), "A finished session needs a terminal status.");
-        }
-
-        var now = time.GetUtcNow();
-        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        return await db.CopilotSessions
-            .Where(s => s.JobId == jobId && s.Attempt == attempt && s.Status == CopilotSessionStatus.Running)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Status, status).SetProperty(s => s.EndedAtUtc, now), ct);
     }
 
     public async Task<IReadOnlyList<CopilotSessionView>> ListAsync(Guid ownerId, int limit, CancellationToken ct)
@@ -158,6 +149,13 @@ internal sealed class CopilotSessionStore(OwnerScopedDbContextFactory contexts, 
         var clean = value is null ? null : new string([.. value.Where(c => !char.IsControl(c)).Take(MaxNameLength)]).Trim();
         return string.IsNullOrEmpty(clean) ? null : clean;
     }
+
+    /// <summary>
+    /// Deletes the owner's sessions of jobs that aren't tied to one connection, such as digests that read every mailbox.
+    /// Called when a connection is removed, because their prompts may hold that mailbox's mail.
+    /// </summary>
+    internal static Task<int> DeleteCrossConnectionAsync(TayOsDbContext db, CancellationToken ct) =>
+        db.CopilotSessions.Where(s => db.Jobs.Any(j => j.Id == s.JobId && j.ConnectionAlias == null)).ExecuteDeleteAsync(ct);
 
     /// <summary>
     /// System-wide retention: ends sessions whose job attempt is no longer running (for example after a restart), then

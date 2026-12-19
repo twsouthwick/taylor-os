@@ -67,14 +67,8 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
             });
         }
 
-        // Ending the attempt is terminal: later events are refused and the status is kept.
-        Assert.Equal(1, await store.FinishAttemptAsync(alice, aliceJob, 1, CopilotSessionStatus.Completed, default));
-        Assert.Equal(0, await store.FinishAttemptAsync(alice, aliceJob, 1, CopilotSessionStatus.Failed, default));
-        Assert.Equal(0, await store.FinishAttemptAsync(bob, aliceJob, 1, CopilotSessionStatus.Failed, default));
-        Assert.False(await store.AppendAsync(alice, session, 4, CopilotSessionEventType.AssistantMessage,
-            new JsonObject { ["text"] = "Late." }, default));
         var view = await store.GetAsync(alice, session, default);
-        Assert.Equal((CopilotSessionStatus.Completed, Now.AddSeconds(1), "synthetic-model"), (view!.Status, view.EndedAtUtc, view.Model));
+        Assert.Equal((CopilotSessionStatus.Running, "synthetic-model", aliceJob), (view!.Status, view.Model, view.JobId));
         Assert.Equal(CopilotSessionStatus.Running, (await store.GetAsync(bob, bobSession, default))!.Status);
     }
 
@@ -127,7 +121,41 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         Assert.Equal([bobSession], await all.CopilotSessionEvents.IgnoreQueryFilters().Select(e => e.SessionId).ToListAsync());
     }
 
-    private static async Task<Guid> AddJobAsync(OwnerScopedDbContextFactory contexts, Guid owner, WorkItemStatus status, int attempts)
+    [PostgresFact]
+    public async Task RemovingAConnectionDeletesItsSessionsAndTheOwnersCrossConnectionSessions()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var contexts = new OwnerScopedDbContextFactory(factory);
+        var clock = new FakeTimeProvider(Now);
+        var users = new AppUserStore(factory, clock);
+        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+        var accounts = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock, new JobSignals());
+        var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
+        await accounts.SaveAsync(alice, "graph", null, new ProviderAccount("first", "first@example.test"), tokens, default);
+        await accounts.SaveAsync(alice, "graph", null, new ProviderAccount("second", "second@example.test"), tokens, default);
+        var connections = (await accounts.ListAsync(alice, default)).Select(a => a.Id).ToList();
+        var removed = await AddSessionAsync(contexts, alice,
+            await AddJobAsync(contexts, alice, WorkItemStatus.Completed, 1, connections[0]), 1, CopilotSessionStatus.Completed, Now);
+        var kept = await AddSessionAsync(contexts, alice,
+            await AddJobAsync(contexts, alice, WorkItemStatus.Completed, 1, connections[1]), 1, CopilotSessionStatus.Completed, Now);
+        var digest = await AddSessionAsync(contexts, alice,
+            await AddJobAsync(contexts, alice, WorkItemStatus.Completed, 1), 1, CopilotSessionStatus.Completed, Now);
+        var bobDigest = await AddSessionAsync(contexts, bob,
+            await AddJobAsync(contexts, bob, WorkItemStatus.Completed, 1), 1, CopilotSessionStatus.Completed, Now);
+
+        Assert.Equal("graph", await accounts.RemoveAsync(alice, connections[0], default));
+
+        await using var all = await factory.CreateDbContextAsync();
+        var remaining = await all.CopilotSessions.IgnoreQueryFilters().Select(s => s.Id).ToListAsync();
+        Assert.Equal(new[] { kept, bobDigest }.Order(), remaining.Order());
+        Assert.DoesNotContain(removed, remaining);
+        Assert.DoesNotContain(digest, remaining);
+    }
+
+    private static async Task<Guid> AddJobAsync(OwnerScopedDbContextFactory contexts, Guid owner, WorkItemStatus status, int attempts,
+        string? alias = null)
     {
         await using var db = contexts.CreateDbContext(owner);
         if (!await db.Owners.AnyAsync())
@@ -138,7 +166,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var id = Guid.NewGuid();
         db.Jobs.Add(new Job
         {
-            Id = id, ExecutionId = id, OwnerId = owner, Lane = "", IdempotencyKey = id.ToString("N"), Payload = "{}",
+            Id = id, ExecutionId = id, OwnerId = owner, Lane = "", IdempotencyKey = id.ToString("N"), Payload = "{}", ConnectionAlias = alias,
             Status = status, Attempts = attempts, CreatedAt = Now, UpdatedAt = Now, AvailableAt = Now,
             CompletedAt = status is WorkItemStatus.Running ? null : Now
         });

@@ -702,11 +702,15 @@ session types. Agents created outside a job aren't recorded.
   credential-like names are replaced. Text is trimmed to 16,000 characters and JSON to 8 levels and 100
   entries. The redacted payload is then protected per owner and session with Data Protection. Payloads
   are never written to logs or Activity; a failed write logs only the job ID and exception type.
-- **Lifecycle.** Events are written one at a time. If a write fails, the run stops with
-  `copilot_session_unsaved` (retried when the database failure is transient) so a journal has no gaps.
-  When the attempt ends, its running sessions become `Completed` when the job completed, `Cancelled`
-  when execution was cancelled or stopped, and `Failed` otherwise, including an attempt that will be
-  retried. Ended sessions accept no more events.
+- **Lifecycle.** Events are written one at a time, each under a lock on its session row. If a write
+  fails, or is refused because the session already ended, the run stops with `copilot_session_unsaved`
+  (retried when the database failure is transient) so a journal has no gaps. `PostgresJobQueue.FinishAsync`
+  ends the attempt's running sessions in the same statement that finalizes the job, from the job's
+  final status: `Completed`, `Cancelled`, or `Failed` for anything else, including an attempt that
+  will be retried. Ended sessions accept no more events.
+- **Connections.** Removing a connection deletes its jobs and their sessions, and also the owner's
+  sessions of jobs that aren't tied to one connection (such as the Messages digest), because their
+  prompts may contain that mailbox's mail.
 
 ### Workstreams job logs
 
@@ -795,7 +799,8 @@ cannot read the protected format.
   removal event or a successful replacement snapshot deletes the corresponding messages and
   their embeddings. A failed refresh leaves the last good snapshot intact.
 - Removing a web connection deletes its local credentials, Inbox and sync state, suggestions,
-  embeddings, approvals, jobs and the jobs' Copilot sessions in PostgreSQL, without deleting another owner's data or changing
+  embeddings, approvals, jobs, the jobs' Copilot sessions and the owner's cross-connection Copilot
+  sessions in PostgreSQL, without deleting another owner's data or changing
   the provider mailbox. Deletion covers the live database; deployment-managed backups follow their
   own retention policy.
 

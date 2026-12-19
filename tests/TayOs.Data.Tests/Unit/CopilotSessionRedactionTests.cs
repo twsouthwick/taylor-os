@@ -20,6 +20,10 @@ public sealed class CopilotSessionRedactionTests
     [InlineData("https://user:synthetic-pass@example.test/path", "synthetic-pass")]
     [InlineData("https://login.example.test/cb?state=x&code=synthetic-auth-code", "synthetic-auth-code")]
     [InlineData("AKIAABCDEFGHIJKLMNOP is a key", "AKIAABCDEFGHIJKLMNOP")]
+    [InlineData("password=\"correct horse battery staple\" next", "horse battery")]
+    [InlineData("{'secret': 'synthetic \\' quoted value'}", "quoted value")]
+    [InlineData("Cookie: a=synthetic-one; b=synthetic-two", "synthetic-two")]
+    [InlineData("send Basic dXNlcjpwYXNz to the server", "dXNlcjpwYXNz")]
     [InlineData("-----BEGIN RSA PRIVATE KEY-----\nMIIsynthetic\n-----END RSA PRIVATE KEY-----", "MIIsynthetic")]
     public void CredentialsAreRemovedFromText(string text, string secret)
     {
@@ -31,6 +35,7 @@ public sealed class CopilotSessionRedactionTests
 
     [Theory]
     [InlineData("Archive the basic newsletters from example.test.")]
+    [InlineData("A basic news digest.")]
     [InlineData("The Messages digest lists three threads; status code: 200.")]
     public void OrdinaryTextIsKept(string text) => Assert.Equal(text, CopilotSessionRedaction.Redact(text));
 
@@ -45,13 +50,15 @@ public sealed class CopilotSessionRedactionTests
                 ["sender"] = "news@example.test",
                 ["headers"] = new JsonObject { ["X-Api-Key"] = "synthetic-key-1", ["Accept"] = "text/plain" },
                 ["notes"] = new JsonArray("Bearer SyntheticOpaqueToken456", 3, true),
-                ["clientSecret"] = new JsonObject { ["nested"] = "synthetic-secret-2" }
+                ["clientSecret"] = new JsonObject { ["nested"] = "synthetic-secret-2" },
+                ["pwd"] = "synthetic-password-3"
             }
         });
 
         var json = payload.ToJsonString();
         Assert.DoesNotContain("synthetic-key-1", json, StringComparison.Ordinal);
         Assert.DoesNotContain("synthetic-secret-2", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("synthetic-password-3", json, StringComparison.Ordinal);
         Assert.DoesNotContain("SyntheticOpaqueToken456", json, StringComparison.Ordinal);
         Assert.Equal("news@example.test", (string?)payload["arguments"]!["sender"]);
         Assert.Equal("text/plain", (string?)payload["arguments"]!["headers"]!["Accept"]);

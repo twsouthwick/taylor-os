@@ -50,10 +50,6 @@ internal sealed class CopilotSessionAttempt(CopilotSessionJournal journal, Guid 
     public int Attempt => attempt;
     internal CopilotSessionJournal Journal => journal;
 
-    /// <summary>Ends the attempt's running sessions with the job's outcome.</summary>
-    public Task FinishAsync(CopilotSessionStatus status, CancellationToken ct) =>
-        journal.Store.FinishAttemptAsync(ownerId, jobId, attempt, status, ct);
-
     public void Dispose() => CopilotSessionJournal.End(this);
 }
 
@@ -223,7 +219,8 @@ internal sealed class CopilotSessionRecordingAgentFactory(IAgentFactory inner, b
 
 /// <summary>
 /// Journals one agent's session. Events are appended one at a time in the order they're recorded; the session row is
-/// created with the first event. After a failed write the recorder stops and the run fails, so a journal never has gaps.
+/// created with the first event. After a failed or refused write the recorder stops and the run fails, so a journal never
+/// has gaps.
 /// </summary>
 internal sealed class CopilotSessionRecorder(CopilotSessionAttempt attempt, string agent)
 {
@@ -242,10 +239,13 @@ internal sealed class CopilotSessionRecorder(CopilotSessionAttempt attempt, stri
             try
             {
                 _sessionId ??= await store.StartAsync(attempt.OwnerId, attempt.JobId, attempt.Attempt, agent, attempt.Journal.Model, ct);
-                if (await store.AppendAsync(attempt.OwnerId, _sessionId.Value, _sequence + 1, type, payload, ct))
+                // A refused append (the session ended or was deleted) is a failed write: the run must not go on unrecorded.
+                if (!await store.AppendAsync(attempt.OwnerId, _sessionId.Value, _sequence + 1, type, payload, ct))
                 {
-                    _sequence++;
+                    throw new InvalidOperationException("The Copilot session is no longer running.");
                 }
+
+                _sequence++;
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
             {

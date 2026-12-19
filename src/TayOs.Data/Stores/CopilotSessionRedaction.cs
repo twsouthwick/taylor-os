@@ -19,8 +19,8 @@ internal static partial class CopilotSessionRedaction
 
     // Normalized JSON property names whose values are always replaced, whatever they contain.
     private static readonly string[] SecretNameParts =
-        ["authorization", "token", "secret", "password", "passwd", "apikey", "cookie", "credential", "privatekey", "sessionid",
-         "signature", "bearer"];
+        ["authorization", "token", "secret", "password", "passwd", "pwd", "passphrase", "apikey", "cookie", "credential",
+         "privatekey", "sessionid", "signature", "bearer"];
 
     /// <summary>Whether a JSON property with <paramref name="name"/> holds a credential and must not be stored.</summary>
     public static bool IsSecretName(string name)
@@ -35,9 +35,15 @@ internal static partial class CopilotSessionRedaction
         {
             value = PrivateKey().Replace(value, Redacted);
             value = AuthorizationHeader().Replace(value, m => $"{m.Groups["name"].Value}{m.Groups["sep"].Value}{Redacted}");
-            value = AuthorizationScheme().Replace(value, m => $"{m.Groups["scheme"].Value} {Redacted}");
+            value = BearerCredential().Replace(value, m => $"{m.Groups["scheme"].Value} {Redacted}");
+            value = BasicCredential().Replace(value, m => IsBasicCredential(m.Groups["value"].Value)
+                ? $"{m.Groups["scheme"].Value} {Redacted}" : m.Value);
             value = UrlCredentials().Replace(value, m => $"{m.Groups["scheme"].Value}{Redacted}@");
-            value = KeyValue().Replace(value, m => $"{m.Groups["key"].Value}{m.Groups["sep"].Value}{Redacted}");
+            value = KeyValue().Replace(value, m =>
+            {
+                var quote = m.Groups["value"].Value[0] is '"' or '\'' ? m.Groups["value"].Value[..1] : "";
+                return $"{m.Groups["key"].Value}{m.Groups["sep"].Value}{quote}{Redacted}{quote}";
+            });
             value = QueryCredential().Replace(value, m => $"{m.Groups["key"].Value}{Redacted}");
             value = KnownToken().Replace(value, Redacted);
             return value;
@@ -52,19 +58,29 @@ internal static partial class CopilotSessionRedaction
         RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PrivateKey();
 
-    [GeneratedRegex(@"(?<name>\b(?:proxy-)?authorization\b)(?<sep>[""']?\s*[:=]\s*)[^\r\n]*",
+    // Header-style credentials are redacted to the end of the line, so every cookie in a Cookie header goes.
+    [GeneratedRegex(@"(?<name>\b(?:(?:proxy-)?authorization|set-cookie|cookie|x-api-key)\b)(?<sep>[""']?\s*[:=]\s*)[^\r\n]*",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AuthorizationHeader();
 
-    // A Basic credential must look like base64 so prose such as "basic understanding" is kept.
-    [GeneratedRegex(@"\b(?:(?<scheme>bearer)\s+[A-Za-z0-9\-._~+/]{8,}=*|(?<scheme>basic)\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={0,2})",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex AuthorizationScheme();
+    [GeneratedRegex(@"\b(?<scheme>bearer)\s+[A-Za-z0-9\-._~+/]{8,}=*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex BearerCredential();
+
+    [GeneratedRegex(@"\b(?<scheme>basic)\s+(?<value>[A-Za-z0-9+/]{4,}={0,2})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex BasicCredential();
+
+    // Prose such as "basic understanding" isn't base64 for "user:password", so it's kept.
+    private static bool IsBasicCredential(string value)
+    {
+        var bytes = new byte[value.Length];
+        return Convert.TryFromBase64String(value, bytes, out var written) && Array.IndexOf(bytes, (byte)':', 0, written) >= 0;
+    }
 
     [GeneratedRegex(@"(?<scheme>\b[a-z][a-z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex UrlCredentials();
 
-    [GeneratedRegex(@"(?<key>[""']?\b(?:" + SecretKeys + @")\b[""']?)(?<sep>\s*[:=]\s*[""']?)[^\s""'&,;}]+",
+    // A quoted value is consumed whole, including escaped quotes; an unterminated one runs to the end of the text.
+    [GeneratedRegex(@"(?<key>[""']?\b(?:" + SecretKeys + @")\b[""']?)(?<sep>\s*[:=]\s*)(?<value>""(?:[^""\\]|\\.)*""?|'(?:[^'\\]|\\.)*'?|[^\s""'&,;}]+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex KeyValue();
 

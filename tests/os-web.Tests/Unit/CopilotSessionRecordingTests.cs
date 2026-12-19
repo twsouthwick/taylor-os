@@ -107,14 +107,25 @@ public sealed class CopilotSessionRecordingTests
         Assert.DoesNotContain(logged, text => text.Contains(Secret, StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData("completed", nameof(CopilotSessionStatus.Completed))]
-    [InlineData("failed", nameof(CopilotSessionStatus.Failed))]
-    [InlineData("retry", nameof(CopilotSessionStatus.Failed))]
-    [InlineData("cancelled", nameof(CopilotSessionStatus.Cancelled))]
-    public async Task TheWorkerEndsTheAttemptsSessionsWithTheJob(string outcome, string status)
+    [Fact]
+    public async Task ARefusedAppendStopsTheRun()
     {
-        var expected = Enum.Parse<CopilotSessionStatus>(status);
+        await using var test = new Harness();
+        test.Store.RefuseAppends = true;
+        var job = test.Job();
+        using (test.Journal.Begin(job))
+        {
+            var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
+            var failure = await Assert.ThrowsAsync<JobFailedException>(() => agent.RunAsync("Synthetic prompt."));
+            Assert.Equal("copilot_session_unsaved", failure.ErrorCode);
+        }
+
+        Assert.Equal(0, test.Runs);
+    }
+
+    [Fact]
+    public async Task TheWorkerJournalsTheHandlersSessionsUnderTheJobAttempt()
+    {
         await using var test = new Harness();
         var job = test.Job();
         var queue = Substitute.For<IJobQueue>();
@@ -126,13 +137,7 @@ public sealed class CopilotSessionRecordingTests
                 var execution = call.ArgAt<JobExecution>(1);
                 var agent = await test.Agents.CreateAsync(execution.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
                 await agent.RunAsync("Synthetic prompt.");
-                return outcome switch
-                {
-                    "completed" => new JobOutcome(Done, "Done."),
-                    "failed" => throw new JobFailedException("synthetic_failure", "Synthetic failure."),
-                    "retry" => throw new TransientJobException("Synthetic outage.", "synthetic_outage"),
-                    _ => throw new OperationCanceledException()
-                };
+                return new JobOutcome(Done, "Done.");
             });
         await using var services = new ServiceCollection().AddScoped(_ => handler).BuildServiceProvider(validateScopes: true);
         using var worker = new JobWorker(queue, new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),
@@ -142,8 +147,8 @@ public sealed class CopilotSessionRecordingTests
         Assert.True(await worker.ClaimAndRunAsync(default));
 
         var session = Assert.Single(test.Store.Sessions);
-        Assert.Equal((job.Id, job.Attempts), (session.JobId, session.Attempt));
-        Assert.Equal([(job.OwnerId, job.Id, job.Attempts, expected)], test.Store.Finished);
+        Assert.Equal((job.OwnerId, job.Id, job.Attempts), (session.OwnerId, session.JobId, session.Attempt));
+        Assert.Equal(2, test.Store.Events.Count);
         Assert.Null(CopilotSessionJournal.Active);
     }
 
@@ -205,8 +210,8 @@ public sealed class CopilotSessionRecordingTests
     {
         public List<CopilotSession> Sessions { get; } = [];
         public List<(Guid OwnerId, Guid SessionId, long Sequence, CopilotSessionEventType Type, JsonObject Payload)> Events { get; } = [];
-        public List<(Guid OwnerId, Guid JobId, int Attempt, CopilotSessionStatus Status)> Finished { get; } = [];
         public bool FailAppends { get; set; }
+        public bool RefuseAppends { get; set; }
 
         public Task<Guid> StartAsync(Guid ownerId, Guid jobId, int attempt, string agent, string? model, CancellationToken ct)
         {
@@ -226,14 +231,13 @@ public sealed class CopilotSessionRecordingTests
                 throw new InvalidOperationException("Synthetic schema failure.");
             }
 
+            if (RefuseAppends)
+            {
+                return Task.FromResult(false);
+            }
+
             Events.Add((ownerId, sessionId, sequence, type, CopilotSessionPayloads.Sanitize(type, payload)));
             return Task.FromResult(true);
-        }
-
-        public Task<int> FinishAttemptAsync(Guid ownerId, Guid jobId, int attempt, CopilotSessionStatus status, CancellationToken ct)
-        {
-            Finished.Add((ownerId, jobId, attempt, status));
-            return Task.FromResult(1);
         }
 
         public Task<IReadOnlyList<CopilotSessionView>> ListAsync(Guid ownerId, int limit, CancellationToken ct) =>
