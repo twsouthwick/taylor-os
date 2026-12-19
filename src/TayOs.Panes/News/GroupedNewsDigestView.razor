@@ -26,13 +26,13 @@
             Couldn't load the saved News digest or your News preferences.
         </PaneState>
     }
-    @if (_preferenceError is not null)
-    {
-        <p role="alert">@_preferenceError</p>
-    }
     else if (_digest is null)
     {
         <PaneState State="no-digest">Refresh the digest to group recent stories from your saved feeds.</PaneState>
+    }
+    @if (_preferenceError is not null)
+    {
+        <p role="alert">@_preferenceError</p>
     }
     @if (_digest is { } digest && _ranking is { } ranking)
     {
@@ -122,6 +122,8 @@
     private string? _preferenceError;
     private bool _saving;
     private int _formKey;
+    // Bumped by each save so a load that read preferences before the save can't replace the newer list.
+    private int _preferenceVersion;
     private (Guid Owner, string? Completion)? _loaded;
     private bool _loading;
     private bool _failed;
@@ -148,11 +150,15 @@
         try
         {
             var digest = await Reader.ReadLatestAsync(key.Owner, ct);
+            var version = _preferenceVersion;
             var preferences = await PreferenceSettings.ListAsync(key.Owner, ct);
             if (_loaded == key && !ct.IsCancellationRequested)
             {
                 _digest = digest;
-                _preferences = preferences;
+                if (version == _preferenceVersion || _preferences is null)
+                {
+                    _preferences = preferences;
+                }
                 Rerank();
             }
         }
@@ -210,6 +216,7 @@
         var owner = Owner;
         var ct = _lifetime.Token;
         _saving = true;
+        var version = ++_preferenceVersion;
         _preferenceError = null;
         try
         {
@@ -218,7 +225,7 @@
                 _formKey++;
             }
             var preferences = await PreferenceSettings.ListAsync(owner, ct);
-            if (_loaded?.Owner == owner && !ct.IsCancellationRequested)
+            if (_loaded?.Owner == owner && version == _preferenceVersion && !ct.IsCancellationRequested)
             {
                 _preferences = preferences;
                 Rerank();

@@ -197,6 +197,34 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task DigestReloadThatReadPreferencesBeforeASaveKeepsTheSavedPreferences()
+    {
+        var preferences = new FakePreferences();
+        var reader = new FakeGroupedDigest { Gate = new() };
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        context.Services.AddSingleton<INewsGroupedDigestReader>(reader);
+        context.Services.AddSingleton<INewsPreferenceSettings>(preferences);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+        Assert.Contains("Loading digest", Text(tab));
+        Assert.DoesNotContain("Refresh the digest", Text(tab));
+        await tab.InvokeAsync(() => reader.Gate.SetResult());
+        tab.WaitForAssertion(() => Assert.Contains("Refresh the digest", Text(tab)));
+
+        var staleRead = preferences.ListGate = new();
+        var completed = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Completed, 100,
+            "Done.", Now, [], [], JobKind.DigestNews);
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(completed)));
+        tab.Find("#news-preference-value").Change("transit");
+        await tab.InvokeAsync(() => tab.Find(".news-preferences-form").Submit());
+        Assert.Equal(["Boosted topic “transit”"], tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
+
+        await tab.InvokeAsync(() => staleRead.SetResult());
+        tab.WaitForAssertion(() => Assert.DoesNotContain("Loading digest", Text(tab)));
+        Assert.Equal(["Boosted topic “transit”"], tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
+    }
+
+    [Fact]
     public async Task PreferenceValidationAndSaveFailuresShowAlerts()
     {
         var preferences = new FakePreferences();
@@ -545,11 +573,16 @@ public sealed class NewsTabTests
     {
         public NewsGroupedDigest? Digest { get; set; }
         public List<Guid> Owners { get; } = [];
+        public TaskCompletionSource? Gate { get; set; }
 
-        public Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct)
+        public async Task<NewsGroupedDigest?> ReadLatestAsync(Guid owner, CancellationToken ct)
         {
             Owners.Add(owner);
-            return Task.FromResult(Digest);
+            if (Gate is { } gate)
+            {
+                await gate.Task;
+            }
+            return Digest;
         }
     }
 
@@ -795,9 +828,20 @@ public sealed class NewsTabTests
         public List<Guid> Resets { get; } = [];
         public Exception? SaveError { get; set; }
 
-        public Task<IReadOnlyList<NewsPreference>> ListAsync(Guid owner, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<NewsPreference>>(_saved.OrderBy(item => item.Key)
-                .Select(item => new NewsPreference(item.Key.Item1, item.Key.Item2, item.Value)).ToArray());
+        /// <summary>Holds the next list read after taking its snapshot, to simulate a slow read.</summary>
+        public TaskCompletionSource? ListGate { get; set; }
+
+        public async Task<IReadOnlyList<NewsPreference>> ListAsync(Guid owner, CancellationToken ct)
+        {
+            var snapshot = _saved.OrderBy(item => item.Key)
+                .Select(item => new NewsPreference(item.Key.Item1, item.Key.Item2, item.Value)).ToArray();
+            if (ListGate is { } gate)
+            {
+                ListGate = null;
+                await gate.Task;
+            }
+            return snapshot;
+        }
 
         public Task<bool> SetAsync(Guid owner, NewsPreferenceKind kind, string value, NewsPreferenceWeight? weight, CancellationToken ct)
         {
