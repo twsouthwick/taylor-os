@@ -16,7 +16,7 @@ internal sealed record CalendarSettings(string Id, string Name, HashSet<string> 
 
 internal interface ICalendarSyncStore
 {
-    Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, MailboxGrant original, CancellationToken ct);
+    Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, AccountGrant original, CancellationToken ct);
 }
 
 internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, TimeProvider clock)
@@ -66,14 +66,14 @@ internal sealed class CalendarStore(OwnerScopedDbContextFactory contexts, TimePr
         return true;
     }
 
-    public Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, MailboxGrant original, CancellationToken ct) =>
+    public Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, AccountGrant original, CancellationToken ct) =>
         SaveAsync(lease, original, current =>
         {
             current.CalendarSyncedAt = clock.GetUtcNow();
             return CalendarWriteResult.Saved;
         }, ct);
 
-    private async Task<CalendarWriteResult> SaveAsync(JobLease lease, MailboxGrant original,
+    private async Task<CalendarWriteResult> SaveAsync(JobLease lease, AccountGrant original,
         Func<ConnectedAccount, CalendarWriteResult> change, CancellationToken ct)
     {
         // Owner lock first, as reconnect takes it, then this attempt's lease; nothing commits unless both still hold.

@@ -4,13 +4,37 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 // Account features. Each is bound to one owner's account and owns auth through the binding's token source.
-// Mail callers move to these features in a follow-up story (#292).
 
-/// <summary>Reads Inbox changes from a cursor, like <see cref="IEmailProvider.ReadInboxChangesAsync"/>. It only issues provider reads.</summary>
+/// <summary>
+/// Reads Inbox changes from a cursor: Graph delta or Gmail history, or a full snapshot without one. It only issues provider
+/// reads. A rejected token is refreshed once and the page read again.
+/// </summary>
 internal interface IInboxChangesFeature
 {
     Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct);
 }
+
+/// <summary>Reads a whole conversation for Inbox triage with read-only requests.</summary>
+internal interface IConversationFeature
+{
+    /// <summary>
+    /// Reads <paramref name="thread"/>'s conversation. <paramref name="authorize"/> runs before and after each access token is
+    /// obtained, so the caller can recheck its attempt before every request. A rejected token is refreshed once, after
+    /// <paramref name="authorize"/> runs again, and the conversation read again.
+    /// </summary>
+    /// <exception cref="JobFailedException">The conversation couldn't be read in full.</exception>
+    Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, Func<CancellationToken, Task> authorize, CancellationToken ct);
+}
+
+/// <summary>Links to one message in the provider's web mail. Bound only where the provider has a stable link.</summary>
+internal interface IMessageLinkFeature
+{
+    /// <summary>The web mail address for <paramref name="messageId"/>, a provider message ID from Inbox sync.</summary>
+    string WebLink(string messageId);
+}
+
+/// <summary>A provider's Inbox read with the account's current access token.</summary>
+internal delegate Task<InboxChanges> InboxRead(HttpClient client, InboxReadRequest request, CancellationToken ct);
 
 /// <summary>
 /// Reads the account's calendars and their events in a window with read-only requests. A rejected token is refreshed once
@@ -63,12 +87,36 @@ internal interface IMailMoveFeature
         CancellationToken ct);
 }
 
-internal sealed class InboxChangesFeature(AccountBinding binding,
-    Func<HttpClient, InboxReadRequest, CancellationToken, Task<InboxChanges>> read) : IInboxChangesFeature
+internal sealed class InboxChangesFeature(AccountBinding binding, InboxRead read) : IInboxChangesFeature
 {
     public Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>
-        binding.Tokens.ReadWithRetryAsync(token => read(binding.MailClient,
-            new InboxReadRequest(binding.Mailbox, binding.Grant.Provider, token, cursor, entireInbox), ct), ct);
+        binding.Tokens.ReadWithRetryAsync(token => read(binding.MailClient, new InboxReadRequest(token, cursor, entireInbox), ct), ct);
+}
+
+internal sealed class ConversationFeature(AccountBinding binding, ConversationRead read) : IConversationFeature
+{
+    public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, Func<CancellationToken, Task> authorize,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await InboxConversationReader.ReadAsync(read, binding.MailClient, thread, TokenAsync, ct);
+        }
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired && binding.Tokens.CanRetryRejected)
+        {
+            await authorize(ct);
+            await binding.Tokens.RefreshAsync(ct);
+            return await InboxConversationReader.ReadAsync(read, binding.MailClient, thread, TokenAsync, ct);
+        }
+
+        async Task<string> TokenAsync(CancellationToken token)
+        {
+            await authorize(token);
+            var access = await binding.Tokens.GetAsync(token);
+            await authorize(token);
+            return access;
+        }
+    }
 }
 
 internal sealed class CalendarReadFeature(AccountBinding binding, CalendarRead read) : ICalendarReadFeature
@@ -112,7 +160,7 @@ internal sealed class MailMoveFeature(AccountBinding binding, IMailboxCleanupWri
         {
             return null;
         }
-        var result = await writer.MoveAsync(binding.MailClient, binding.Grant.Provider, token, messageId, destinationId, ct);
+        var result = await writer.MoveAsync(binding.MailClient, token, messageId, destinationId, ct);
         if (result == CleanupWriteResult.ReconnectRequired && binding.Tokens.CanRetryRejected)
         {
             // A rejected token made no change, so one retry with a refreshed token is safe once the caller rechecks.
@@ -121,7 +169,7 @@ internal sealed class MailMoveFeature(AccountBinding binding, IMailboxCleanupWri
             {
                 return null;
             }
-            result = await writer.MoveAsync(binding.MailClient, binding.Grant.Provider, token, messageId, destinationId, ct);
+            result = await writer.MoveAsync(binding.MailClient, token, messageId, destinationId, ct);
         }
         return result;
     }

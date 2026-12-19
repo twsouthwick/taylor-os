@@ -48,7 +48,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         Assert.NotEqual(first.ConnectionId, second.ConnectionId);
         Assert.NotEqual(first.ConnectionId, bobs.Id);
         Assert.DoesNotContain(initial.AccessToken, Encoding.UTF8.GetString(first.ProtectedTokens), StringComparison.Ordinal);
-        var grant = Assert.IsType<MailboxGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default));
+        var grant = Assert.IsType<AccountGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default));
         Assert.Equal(initial, grant.Tokens);
         Assert.Equal(firstProfile.DisplayName, grant.DisplayName);
         Assert.Throws<CryptographicException>(() => store.TokenProtector(bob, provider, firstProfile.Id).Unprotect(first.ProtectedTokens));
@@ -64,12 +64,12 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var bobsPreview = await SeedPreviewAsync(bob, bobs.Id);
         var target = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(alice, provider, first.ConnectionId, default));
         Assert.Equal("account-mismatch", await store.SaveAsync(alice, provider, target, secondProfile, updated, default));
-        Assert.Equal(initial, Assert.IsType<MailboxGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
+        Assert.Equal(initial, Assert.IsType<AccountGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
         await AssertPreviewAsync(alice, preview, exists: true);
 
         Assert.Equal("reconnected", await store.SaveAsync(alice, provider, target, firstProfile, updated, default));
         Assert.Equal("connection-changed", await store.SaveAsync(alice, provider, target, firstProfile, initial, default));
-        Assert.Equal(updated, Assert.IsType<MailboxGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
+        Assert.Equal(updated, Assert.IsType<AccountGrant>(await store.GetGrantAsync(alice, first.ConnectionId, default)).Tokens);
         await AssertPreviewAsync(alice, preview, exists: false);
         await AssertPreviewAsync(alice, secondPreview, exists: true);
         await AssertPreviewAsync(bob, bobsPreview, exists: true);

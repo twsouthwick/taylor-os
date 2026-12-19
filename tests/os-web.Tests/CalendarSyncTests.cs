@@ -29,7 +29,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory();
         var contexts = new OwnerScopedDbContextFactory(factory);
         var signals = new JobSignals();
-        var fake = new FakeEmailProvider();
+        var fake = new FakeMailProvider();
         var clock = new TestClock();
         var protection = new EphemeralDataProtectionProvider();
         var cache = new ProtectedCache(protection);

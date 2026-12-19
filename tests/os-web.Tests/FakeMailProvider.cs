@@ -4,19 +4,35 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using TayOs.Services;
 
 namespace TayOs.Tests;
 
-internal sealed class FakeEmailProvider : IEmailProvider
+/// <summary>One owner's synthetic provider account in <see cref="FakeMailProvider"/>.</summary>
+internal sealed record ProviderAccountKey(Guid OwnerId, string ProviderAccountId)
 {
-    private readonly Dictionary<EmailMailbox, Mailbox> _mailboxes = [];
+    public static ProviderAccountKey For(AccountBinding binding) => new(binding.OwnerId, binding.Grant.ProviderAccountId);
+}
+
+// From and Body are untrusted synthetic text, read only by owner-scoped jobs such as Copilot mail work (#79).
+internal sealed record EmailMessage(string Id, string Subject, string Folder, string From = "", string Body = "");
+
+/// <summary>
+/// Synthetic mail and calendar accounts. Connected accounts reach it through the same features the hosted providers bind:
+/// see <see cref="FakeAccountProvider"/> and <see cref="BindMailFeatures"/>.
+/// </summary>
+internal sealed class FakeMailProvider
+{
+    private readonly Dictionary<ProviderAccountKey, Mailbox> _mailboxes = [];
     private readonly Dictionary<(Guid OwnerId, string Code), AuthCode> _codes = [];
-    private readonly Dictionary<(Guid OwnerId, string Token), EmailMailbox> _grants = [];
+    private readonly Dictionary<(Guid OwnerId, string Token), ProviderAccountKey> _grants = [];
 
     public int ExchangeAttempts { get; private set; }
-    public List<(EmailMailbox Mailbox, string MessageId, string Destination)> AttemptedWrites { get; } = [];
-    public List<(EmailMailbox Mailbox, string? Cursor, string AccessToken)> InboxReads { get; } = [];
+    public List<(ProviderAccountKey Mailbox, string MessageId, string Destination)> AttemptedWrites { get; } = [];
+    public List<(ProviderAccountKey Mailbox, string? Cursor, string AccessToken)> InboxReads { get; } = [];
     public int InboxPageSize { get; set; } = 50;
 
     /// <summary>Access tokens the fake rejects as expired, like a provider's 401.</summary>
@@ -25,23 +41,23 @@ internal sealed class FakeEmailProvider : IEmailProvider
     /// <summary>Runs before each Inbox read so a test can act while a sync is in progress.</summary>
     public Func<InboxReadRequest, CancellationToken, Task>? BeforeInboxRead { get; set; }
 
-    public EmailMailbox Seed(Guid owner, string subject, string displayName, params EmailMessage[] messages)
+    public ProviderAccountKey Seed(Guid owner, string subject, string displayName, params EmailMessage[] messages)
     {
-        var mailbox = new EmailMailbox(owner, subject);
+        var mailbox = new ProviderAccountKey(owner, subject);
         _mailboxes.Add(mailbox, new Mailbox(new ProviderAccount(subject, displayName), messages.ToList()));
         return mailbox;
     }
 
-    public void Authorize(string code, EmailMailbox mailbox, string challenge, string? scope = null) =>
+    public void Authorize(string code, ProviderAccountKey mailbox, string challenge, string? scope = null) =>
         _codes.Add((mailbox.OwnerId, code), new AuthCode(mailbox, challenge, scope));
 
-    public void SetFailure(EmailMailbox mailbox, AccountProviderFailure? failure) => _mailboxes[mailbox].Failure = failure;
+    public void SetFailure(ProviderAccountKey mailbox, AccountProviderFailure? failure) => _mailboxes[mailbox].Failure = failure;
 
-    public void SeedCalendars(EmailMailbox mailbox, params ProviderCalendar[] calendars) => _mailboxes[mailbox].Calendars = calendars;
+    public void SeedCalendars(ProviderAccountKey mailbox, params ProviderCalendar[] calendars) => _mailboxes[mailbox].Calendars = calendars;
 
-    public void SetCalendarFailure(EmailMailbox mailbox, AccountProviderFailure? failure) => _mailboxes[mailbox].CalendarFailure = failure;
+    public void SetCalendarFailure(ProviderAccountKey mailbox, AccountProviderFailure? failure) => _mailboxes[mailbox].CalendarFailure = failure;
 
-    public Task<ProviderCalendar[]> ReadCalendarsAsync(EmailMailbox mailbox, DelegatedTokens grant,
+    public Task<ProviderCalendar[]> ReadCalendarsAsync(ProviderAccountKey mailbox, DelegatedTokens grant,
         DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -57,7 +73,7 @@ internal sealed class FakeEmailProvider : IEmailProvider
     }
 
     /// <summary>Adds or replaces Inbox messages and records the change for incremental reads.</summary>
-    public void Deliver(EmailMailbox mailbox, params InboxMessage[] messages)
+    public void Deliver(ProviderAccountKey mailbox, params InboxMessage[] messages)
     {
         var state = _mailboxes[mailbox];
         foreach (var message in messages)
@@ -67,7 +83,7 @@ internal sealed class FakeEmailProvider : IEmailProvider
         }
     }
 
-    public void RemoveFromInbox(EmailMailbox mailbox, string id)
+    public void RemoveFromInbox(ProviderAccountKey mailbox, string id)
     {
         var state = _mailboxes[mailbox];
         state.Inbox.Remove(id);
@@ -75,10 +91,10 @@ internal sealed class FakeEmailProvider : IEmailProvider
     }
 
     /// <summary>Makes every saved cursor for the mailbox invalid, like an expired delta or history ID.</summary>
-    public void ExpireCursors(EmailMailbox mailbox) => _mailboxes[mailbox].Epoch++;
+    public void ExpireCursors(ProviderAccountKey mailbox) => _mailboxes[mailbox].Epoch++;
 
     /// <summary>Lets <paramref name="pages"/> more Inbox reads succeed, then fails once with <paramref name="failure"/>.</summary>
-    public void FailInboxReadAfter(EmailMailbox mailbox, int pages, AccountProviderFailure failure) =>
+    public void FailInboxReadAfter(ProviderAccountKey mailbox, int pages, AccountProviderFailure failure) =>
         _mailboxes[mailbox].PendingFailure = (pages, failure);
 
     public Task<OAuthTokenResponse> ExchangeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
@@ -114,16 +130,34 @@ internal sealed class FakeEmailProvider : IEmailProvider
         return Task.FromResult(_grants.TryGetValue((ownerId, accessToken), out var mailbox) ? GetMailbox(mailbox).Profile : null);
     }
 
-    public Task<IReadOnlyList<EmailMessage>> ListMessagesAsync(EmailMailbox mailbox, CancellationToken ct)
+    public Task<IReadOnlyList<EmailMessage>> ListMessagesAsync(ProviderAccountKey mailbox, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         return Task.FromResult<IReadOnlyList<EmailMessage>>(GetMailbox(mailbox).Messages.ToArray());
     }
 
-    public async Task<InboxChanges> ReadInboxChangesAsync(HttpClient client, InboxReadRequest request, CancellationToken ct)
+    /// <summary>
+    /// Binds Inbox reads and, when cleanup is allowed, moves for <paramref name="binding"/>'s account through the real
+    /// features, so the account's token source and the move authorization run as they do for a hosted provider.
+    /// </summary>
+    public void BindMailFeatures(AccountBinding binding, IFeatureCollection features)
+    {
+        var account = ProviderAccountKey.For(binding);
+        if (binding.Grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Mail))
+        {
+            features.Set<IInboxChangesFeature>(new InboxChangesFeature(binding,
+                (_, request, ct) => ReadInboxChangesAsync(account, request, ct)));
+        }
+        if (binding.Grant.CleanupEnabled && binding.Grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Mail))
+        {
+            features.Set<IMailMoveFeature>(new MailMoveFeature(binding, new Writer(this, account)));
+        }
+    }
+
+    public async Task<InboxChanges> ReadInboxChangesAsync(ProviderAccountKey account, InboxReadRequest request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        InboxReads.Add((request.Mailbox, request.Cursor, request.AccessToken));
+        InboxReads.Add((account, request.Cursor, request.AccessToken));
         if (BeforeInboxRead is { } before)
         {
             await before(request, ct);
@@ -132,7 +166,7 @@ internal sealed class FakeEmailProvider : IEmailProvider
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
-        var state = GetMailbox(request.Mailbox);
+        var state = GetMailbox(account);
         if (state.PendingFailure is { } pending)
         {
             state.PendingFailure = pending.Pages == 0 ? null : (pending.Pages - 1, pending.Failure);
@@ -174,7 +208,7 @@ internal sealed class FakeEmailProvider : IEmailProvider
         return new InboxChanges(upserts, removed, next, more, full);
     }
 
-    public Task MoveMessageAsync(EmailMailbox mailbox, string messageId, string destinationFolder, CancellationToken ct)
+    public Task MoveMessageAsync(ProviderAccountKey mailbox, string messageId, string destinationFolder, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         AttemptedWrites.Add((mailbox, messageId, destinationFolder));
@@ -188,7 +222,17 @@ internal sealed class FakeEmailProvider : IEmailProvider
         return Task.CompletedTask;
     }
 
-    private Mailbox GetMailbox(EmailMailbox key)
+    private sealed class Writer(FakeMailProvider provider, ProviderAccountKey account) : IMailboxCleanupWriter
+    {
+        public async Task<CleanupWriteResult> MoveAsync(HttpClient client, string accessToken, string messageId, string destinationId,
+            CancellationToken ct)
+        {
+            await provider.MoveMessageAsync(account, messageId, destinationId, ct);
+            return CleanupWriteResult.Moved;
+        }
+    }
+
+    private Mailbox GetMailbox(ProviderAccountKey key)
     {
         var mailbox = _mailboxes[key];
         if (mailbox.Failure is { } failure)
@@ -198,7 +242,7 @@ internal sealed class FakeEmailProvider : IEmailProvider
         return mailbox;
     }
 
-    private sealed record AuthCode(EmailMailbox Mailbox, string Challenge, string? Scope);
+    private sealed record AuthCode(ProviderAccountKey Mailbox, string Challenge, string? Scope);
     private sealed record Mailbox(ProviderAccount Profile, List<EmailMessage> Messages)
     {
         public AccountProviderFailure? Failure { get; set; }
@@ -213,7 +257,7 @@ internal sealed class FakeEmailProvider : IEmailProvider
 }
 
 /// <summary>Sends the connect flow's code exchange and user info to the fake mailbox provider.</summary>
-internal sealed class FakeAccountProvider(FakeEmailProvider provider) : IAccountProvider
+internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountProvider
 {
     public AccountProviderKind Kind { get; } = new("fake", "Fake");
     public IReadOnlyList<string> SignInScopes => [];
@@ -225,16 +269,14 @@ internal sealed class FakeAccountProvider(FakeEmailProvider provider) : IAccount
     public Task<ProviderAccount?> GetUserInfoAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
         provider.GetAccountAsync(ownerId, client, endpoint, accessToken, ct);
 
-    public void BindFeatures(AccountBinding binding, Microsoft.AspNetCore.Http.Features.IFeatureCollection features)
-    {
-    }
+    public void BindFeatures(AccountBinding binding, IFeatureCollection features) => provider.BindMailFeatures(binding, features);
 }
 
 /// <summary>
 /// A provider with <paramref name="real"/>'s kind, scopes and supported features whose accounts read their calendars from
 /// <paramref name="fake"/> through the real <see cref="CalendarReadFeature"/>.
 /// </summary>
-internal sealed class FakeCalendarAccountProvider(IAccountProvider real, FakeEmailProvider fake) : IAccountProvider
+internal sealed class FakeCalendarAccountProvider(IAccountProvider real, FakeMailProvider fake) : IAccountProvider
 {
     public AccountProviderKind Kind => real.Kind;
     public IReadOnlyList<string> SignInScopes => real.SignInScopes;
@@ -251,7 +293,44 @@ internal sealed class FakeCalendarAccountProvider(IAccountProvider real, FakeEma
         if (binding.Allows(ConnectedAccountCapabilities.Calendar))
         {
             features.Set<ICalendarReadFeature>(new CalendarReadFeature(binding,
-                (grant, from, until, ct) => fake.ReadCalendarsAsync(binding.Mailbox, grant, from, until, ct)));
+                (grant, from, until, ct) => fake.ReadCalendarsAsync(ProviderAccountKey.For(binding), grant, from, until, ct)));
         }
+    }
+}
+
+/// <summary>An account provider whose accounts get the features <paramref name="bind"/> sets.</summary>
+internal sealed class TestAccountProvider(Action<AccountBinding, IFeatureCollection> bind) : IAccountProvider
+{
+    public AccountProviderKind Kind { get; } = new("test", "Test");
+    public IReadOnlyList<string> SignInScopes => [];
+    public IReadOnlyCollection<Type> SupportedFeatures => [];
+
+    public Task<OAuthTokenResponse> ExchangeCodeAsync(Guid ownerId, HttpClient client, OAuthOptions options,
+        OAuthCodeExchangeContext exchange, CancellationToken ct) => throw new NotSupportedException();
+
+    public Task<ProviderAccount?> GetUserInfoAsync(Guid ownerId, HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
+        throw new NotSupportedException();
+
+    public void BindFeatures(AccountBinding binding, IFeatureCollection features) => bind(binding, features);
+}
+
+internal static class TestAccountResolver
+{
+    /// <summary>
+    /// A real resolver whose Graph and Google accounts get the features <paramref name="bind"/> sets, with the real token
+    /// source. Tokens can't be refreshed, so a test that needs a refresh fails.
+    /// </summary>
+    public static ConnectedAccountResolver Create(IConnectedAccountStore accounts, Action<AccountBinding, IFeatureCollection> bind)
+    {
+        var services = new ServiceCollection().AddOptions().AddSingleton<ConnectedAccountScopes>();
+        foreach (var provider in new[] { ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google })
+        {
+            services.AddKeyedSingleton<IAccountProvider>(provider, new TestAccountProvider(bind));
+        }
+        var built = services.BuildServiceProvider();
+        var http = Substitute.For<IHttpClientFactory>();
+        http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
+        return new ConnectedAccountResolver(accounts, new ConnectedAccountSettings(_ => null), built.GetRequiredService<ConnectedAccountScopes>(),
+            Substitute.For<IDelegatedTokenRefresher>(), http, built, TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance);
     }
 }

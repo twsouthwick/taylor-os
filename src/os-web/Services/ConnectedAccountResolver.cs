@@ -23,7 +23,7 @@ internal sealed class ConnectedAccountResolver(
         return grant is null || grant.ConnectionId != alias ? null : Bind(ownerId, grant);
     }
 
-    public IConnectedAccount? Bind(Guid ownerId, MailboxGrant grant)
+    public IConnectedAccount? Bind(Guid ownerId, AccountGrant grant)
     {
         if (services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
         {
@@ -57,7 +57,7 @@ internal sealed class ConnectedAccountResolver(
 internal interface IConnectedAccountBinder
 {
     /// <summary>Returns the bound account, or null when no provider is registered for the grant.</summary>
-    IConnectedAccount? Bind(Guid ownerId, MailboxGrant grant);
+    IConnectedAccount? Bind(Guid ownerId, AccountGrant grant);
 }
 
 internal sealed record ConnectedAccount(Guid OwnerId, string Alias, AccountProviderKind Provider, string DisplayName,

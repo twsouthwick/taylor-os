@@ -224,15 +224,23 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     private static ConversationMessage Message(string id, string body, int minute = 0) =>
         new(id, DateTimeOffset.UnixEpoch.AddMinutes(minute), "", "Report", body);
 
+    // Binds as each account's conversation feature and reads with the account's own token source.
     private sealed class Reader(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize = null)
-        : IInboxConversationReader
     {
-        public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(HttpClient client, string provider, TriageThread thread,
-            Func<CancellationToken, Task<string>> authorize, CancellationToken ct)
+        public IConversationFeature Bind(AccountBinding binding) => new Feature(messages, afterAuthorize, binding);
+
+        private sealed class Feature(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize,
+            AccountBinding binding) : IConversationFeature
         {
-            Assert.StartsWith("synthetic-access-", await authorize(ct));
-            if (afterAuthorize is not null) await afterAuthorize();
-            return messages(thread);
+            public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, Func<CancellationToken, Task> authorize,
+                CancellationToken ct)
+            {
+                await authorize(ct);
+                Assert.StartsWith("synthetic-access-", await binding.Tokens.GetAsync(ct));
+                await authorize(ct);
+                if (afterAuthorize is not null) await afterAuthorize();
+                return messages(thread);
+            }
         }
     }
 
@@ -263,11 +271,9 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
 
         public Task<JobOutcome> RunAsync(JobSnapshot job, Reader reader, FakeAIAgent agent)
         {
-            var http = Substitute.For<IHttpClientFactory>();
-            http.CreateClient(SyncInboxJobHandler.HttpClientName).Returns(_ => new HttpClient());
             var inference = new InboxTriageInference(new FakeAgentFactory(agent), Options.Create(new CopilotOptions()), TimeProvider.System);
-            var handler = new InboxTriageJob(Store, reader, inference, Accounts, new ConnectedAccountSettings(_ => null), http,
-                Substitute.For<IDelegatedTokenRefresher>(), TimeProvider.System, NullLogger<InboxTriageJob>.Instance);
+            var binder = TestAccountResolver.Create(Accounts, (binding, features) => features.Set(reader.Bind(binding)));
+            var handler = new InboxTriageJob(Store, inference, Accounts, binder, TimeProvider.System);
             return handler.RunAsync(JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)!, new(job, Queue), default);
         }
 
