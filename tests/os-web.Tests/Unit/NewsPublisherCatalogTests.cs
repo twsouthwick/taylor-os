@@ -74,5 +74,22 @@ public sealed class NewsPublisherCatalogTests
         Assert.True(set.FindForUrl("https://custom.example.test/story")?.IsCustom);
         Assert.Null((await catalog.ForOwnerAsync(Guid.NewGuid(), default)).FindForUrl("https://custom.example.test/story"));
         Assert.Null(catalog.FindForUrl("https://custom.example.test/story"));
+        // Hidden entries are retired, which deletes their session and consent and returns their articles to excerpts.
+        await entries.Received(1).RemoveAsync(owner, "custom-two", Arg.Any<CancellationToken>());
+        await entries.Received(1).RemoveAsync(owner, "configured", Arg.Any<CancellationToken>());
+        await entries.Received(1).RemoveAsync(owner, "custom-bad", Arg.Any<CancellationToken>());
+        await entries.DidNotReceive().RemoveAsync(Arg.Any<Guid>(), "custom-one", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void OwnerAddedPublishersFitTheWorkersSignInOriginLimit()
+    {
+        string[] Others(int count) => [.. Enumerable.Range(1, count).Select(index => $"https://id{index}.example.test")];
+        NewsPublisherInput Input(string[] others) =>
+            new("Custom", "https://custom.example.test", "https://custom.example.test/login", [.. others, "https://custom.example.test", others[0]]);
+
+        Assert.Equal(7, NewsPublisherCatalog.ValidateEntry("custom-one", Input(Others(7))).NavigationOrigins.Count);
+        var error = Assert.Throws<FormatException>(() => NewsPublisherCatalog.ValidateEntry("custom-one", Input(Others(8))));
+        Assert.Contains("up to 7 other sign-in origins", error.Message);
     }
 }

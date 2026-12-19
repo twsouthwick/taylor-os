@@ -361,6 +361,31 @@ public sealed class NewsRefreshJobHandlerTests
     }
 
     [Fact]
+    public async Task EachFeedSeesPublishersAddedEarlierInTheSameRun()
+    {
+        var test = new Harness();
+        var later = Guid.NewGuid();
+        var entries = Substitute.For<INewsPublisherEntries>();
+        // The owner adds the publisher while the first feed is refreshing.
+        entries.ListAsync(test.Job.OwnerId, Arg.Any<CancellationToken>()).Returns(
+            [], [new NewsPublisherEntry("custom-fixture", "Fixture News", PublisherOrigin, PublisherOrigin + "/sign-in", [])]);
+        test.Publishers = new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions()), entries);
+        var candidate = new ArticleCandidate("story", PublisherOrigin + "/story", "Excerpt");
+        test.Store.ReadAsync(test.Job.OwnerId, later, Arg.Any<CancellationToken>()).Returns(Feed);
+        test.Store.ReadCandidatesAsync(test.Job.OwnerId, later, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+            .Returns(new[] { candidate });
+        test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>())
+            .Returns(new SourceArticle(ArticleAvailability.FeedExcerptOnly, "Public", null));
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => Rss());
+
+        await test.RunAsync(fetcher, test.FeedId, later);
+
+        await entries.Received(2).ListAsync(test.Job.OwnerId, Arg.Any<CancellationToken>());
+        await test.PublisherSessions.Received(1).ReadForFetchAsync(test.Job.OwnerId, "custom-fixture", PublisherOrigin,
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task EveryRunExpiresLapsedSessionsEvenWithoutArticlesToRead()
     {
         var test = new Harness();

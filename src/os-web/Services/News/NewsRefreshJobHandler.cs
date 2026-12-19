@@ -19,8 +19,6 @@ internal sealed class NewsRefreshJobHandler(
 {
     internal const int RetainedArticlesPerOwner = NewsRefreshStore.RetainedArticlesPerOwner;
 
-    private NewsPublisherSet _publishers = publishers.Configured;
-
     /// <summary>
     /// Registers the handler with the publisher dependencies it needs, so any host that runs news jobs can resolve it,
     /// whether or not it also hosts the News pane.
@@ -48,7 +46,6 @@ internal sealed class NewsRefreshJobHandler(
         {
             // Expire lapsed sessions even when no article needs them, so consent and saved text don't outlive them.
             await publisherSessions.ExpireDueAsync(execution.OwnerId, ct);
-            _publishers = await publishers.ForOwnerAsync(execution.OwnerId, ct);
             var ids = payload.SubscriptionIds;
             var lists = opmlSync is null ? [] : payload.OpmlListIds ?? [];
             if (lists.Length != 0)
@@ -191,9 +188,12 @@ internal sealed class NewsRefreshJobHandler(
             error = ex;
         }
 
-        var signedIn = new PublisherReads(_publishers, publisherSessions, articleReader, execution.OwnerId);
+        // Resolve publishers per feed, inside its tracked scope: a sign-in or publisher change cancels the tracked
+        // fetch, and the next feed then sees the change instead of a set read once for the whole job.
+        var supported = await publishers.ForOwnerAsync(execution.OwnerId, ct);
+        var signedIn = new PublisherReads(supported, publisherSessions, articleReader, execution.OwnerId);
         var (articles, expiredOrigin) = error is null
-            ? await ReadArticlesAsync(execution.OwnerId, id, items, previous, signedIn, ct) : (null, null);
+            ? await ReadArticlesAsync(execution.OwnerId, id, items, previous, supported, signedIn, ct) : (null, null);
         var fromInternalFeed = response?.FromInternalFeed == true;
         var access = previous.CredentialRevision != Guid.Empty || feedSignInRequired || fromInternalFeed
             ? new NewsRefreshAccess(previous.CredentialRevision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
@@ -202,8 +202,8 @@ internal sealed class NewsRefreshJobHandler(
     }
 
     private async Task<(IReadOnlyDictionary<string, SourceArticle> Articles, string? ExpiredOrigin)> ReadArticlesAsync(Guid owner,
-        Guid subscription, IReadOnlyCollection<FeedItem>? items, NewsRefreshState state, PublisherReads signedIn,
-        CancellationToken ct)
+        Guid subscription, IReadOnlyCollection<FeedItem>? items, NewsRefreshState state, NewsPublisherSet supported,
+        PublisherReads signedIn, CancellationToken ct)
     {
         var candidates = await store.ReadCandidatesAsync(owner, subscription, items, ct);
         if (state.ArticleAccess is { } access)
@@ -243,11 +243,11 @@ internal sealed class NewsRefreshJobHandler(
 
         var articles = new ConcurrentDictionary<string, SourceArticle>();
         // Signed-in publisher reads run one at a time so a sign-in failure stops further use of that session.
-        foreach (var candidate in candidates.Where(candidate => _publishers.FindForUrl(candidate.Url) is not null))
+        foreach (var candidate in candidates.Where(candidate => supported.FindForUrl(candidate.Url) is not null))
         {
             articles[candidate.Key] = await signedIn.ReadAsync(candidate, ct);
         }
-        await Parallel.ForEachAsync(candidates.Where(candidate => _publishers.FindForUrl(candidate.Url) is null), new ParallelOptions
+        await Parallel.ForEachAsync(candidates.Where(candidate => supported.FindForUrl(candidate.Url) is null), new ParallelOptions
         {
             MaxDegreeOfParallelism = PublicHttpFetcher.MaxConcurrent,
             CancellationToken = ct

@@ -63,7 +63,11 @@ internal sealed class NewsPublisherSet
 /// </summary>
 internal sealed partial class NewsPublisherCatalog
 {
-    internal const int MaxNavigationOrigins = 10;
+    /// <summary>
+    /// The browser worker accepts at most eight sign-in origins per request, and that includes the publisher's own
+    /// origin, so an owner-added publisher can list seven others.
+    /// </summary>
+    internal const int MaxNavigationOrigins = 7;
 
     private readonly INewsPublisherEntries? _entries;
 
@@ -83,8 +87,9 @@ internal sealed partial class NewsPublisherCatalog
     internal NewsPublisher? FindForUrl(string? url) => Configured.FindForUrl(url);
 
     /// <summary>
-    /// The owner's supported publishers. Owner-added entries are revalidated on every read, and any that are no
-    /// longer valid or that collide with a configured publisher are left out.
+    /// The owner's supported publishers. Owner-added entries are revalidated on every read. Any that are no longer
+    /// valid or that a configured publisher now covers are removed, which deletes their saved session and consent and
+    /// returns their articles to the feed excerpt, so nothing outlives the controls that manage it.
     /// </summary>
     internal async Task<NewsPublisherSet> ForOwnerAsync(Guid owner, CancellationToken ct)
     {
@@ -98,6 +103,7 @@ internal sealed partial class NewsPublisherCatalog
             if (Configured.Find(entry.Id) is not null || TryParse(entry) is not { } publisher
                 || Configured.ContainsOrigin(publisher.Origin) || added.Any(other => other.Origin == publisher.Origin))
             {
+                await _entries.RemoveAsync(owner, entry.Id, ct);
                 continue;
             }
             added.Add(publisher);
@@ -117,15 +123,15 @@ internal sealed partial class NewsPublisherCatalog
             throw new FormatException("Enter the HTTPS page where you start signing in to this publisher.");
         }
         var origins = input.NavigationOrigins.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim()).ToList();
-        if (origins.Count > MaxNavigationOrigins)
-        {
-            throw new FormatException($"A publisher can allow up to {MaxNavigationOrigins} other sign-in origins.");
-        }
         var publisher = Parse(new NewsPublisherOptions
         {
             Id = id, Name = input.Name ?? "", Origin = input.Origin?.Trim() ?? "", SignInUrl = input.SignInUrl.Trim(),
             NavigationOrigins = origins
         }, "This publisher");
+        if (publisher.NavigationOrigins.Count > MaxNavigationOrigins + 1)
+        {
+            throw new FormatException($"A publisher can allow up to {MaxNavigationOrigins} other sign-in origins.");
+        }
         return new NewsPublisherEntry(publisher.Id, publisher.Name, publisher.Origin, publisher.SignInUrl!,
             [.. publisher.NavigationOrigins.Skip(1)]);
     }
