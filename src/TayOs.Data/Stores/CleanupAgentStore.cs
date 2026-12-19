@@ -50,7 +50,7 @@ internal sealed class CleanupAgentStore(OwnerScopedDbContextFactory contexts, Pr
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         // One row per sender, with its latest subject picked in PostgreSQL so only the overview rows are read.
-        var senders = await CleanupPlanStore.Eligible(db, alias, semantic)
+        var senders = await CleanupEligibility.Eligible(db, alias, semantic)
             .GroupBy(m => m.SenderKey)
             .Select(g => new
             {
@@ -67,7 +67,7 @@ internal sealed class CleanupAgentStore(OwnerScopedDbContextFactory contexts, Pr
         CleanupAgentFilter filter, int limit, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var messages = CleanupPlanStore.Eligible(db, alias, semantic);
+        var messages = CleanupEligibility.Eligible(db, alias, semantic);
         if (filter.Sender?.Trim().ToLowerInvariant() is { Length: > 0 } sender)
         {
             messages = sender.StartsWith('@') ? messages.Where(m => m.SenderKey.EndsWith(sender)) : messages.Where(m => m.SenderKey == sender);
@@ -107,7 +107,7 @@ internal sealed class CleanupAgentStore(OwnerScopedDbContextFactory contexts, Pr
         var rows = await db.MessageEmbeddings.AsNoTracking()
             .Where(e => e.MailboxAlias == alias && e.ProviderMessageId != messageId && e.Model == source.Model
                 && e.Dimensions == source.Dimensions)
-            .Join(CleanupPlanStore.Eligible(db, alias, semantic),
+            .Join(CleanupEligibility.Eligible(db, alias, semantic),
                 e => new { e.MailboxAlias, e.ProviderMessageId, e.ContentVersion },
                 m => new { m.MailboxAlias, m.ProviderMessageId, m.ContentVersion },
                 (e, m) => new { Distance = e.Vector.CosineDistance(source.Vector), m.ProviderMessageId, m.Sender, m.Subject,
