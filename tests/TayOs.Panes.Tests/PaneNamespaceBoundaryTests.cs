@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components.Rendering;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Calendar;
+using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
@@ -26,7 +27,7 @@ public sealed class PaneNamespaceBoundaryTests
     // Concrete panes. Other TayOs.Components.Panes namespaces, such as the root contracts and Layout, are shared.
     private static readonly IReadOnlySet<string> Panes = new HashSet<string>(StringComparer.Ordinal)
     {
-        "Today", "Calendar", "Overview", "Mail", "News", "Messages", "Workstreams", "Accounts",
+        "Today", "Calendar", "Overview", "Mail", "News", "Messages", "Workstreams", "CopilotSessions", "Accounts",
     };
 
     private static readonly IReadOnlySet<string> FixturePanes = new HashSet<string>(StringComparer.Ordinal) { "Alpha", "Beta" };
@@ -62,6 +63,7 @@ public sealed class PaneNamespaceBoundaryTests
     [Theory]
     [InlineData("Accounts", typeof(AccountsPaneView), typeof(AccountsTab))]
     [InlineData("Calendar", typeof(CalendarPaneView), typeof(CalendarTab))]
+    [InlineData("CopilotSessions", typeof(CopilotSessionsPaneView), typeof(CopilotSessionsTab))]
     [InlineData("Mail", typeof(MailPaneView), typeof(MailTab))]
     [InlineData("Messages", typeof(MessagesPaneView), typeof(MessagesTab))]
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
