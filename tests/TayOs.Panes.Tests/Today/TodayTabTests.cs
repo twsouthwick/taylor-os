@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
 using TayOs.Models;
 using TayOs.Services;
@@ -57,6 +58,51 @@ public sealed class TodayTabTests
         Assert.Equal(["today-agenda-heading"], tab.FindAll(".today-dashboard__main h3").Select(heading => heading.Id));
         Assert.Equal(["contributed-item", "today-needs-you-heading", "today-jobs-heading"],
             tab.FindAll(".today-dashboard__side h3").Select(heading => heading.Id));
+    }
+
+    [Fact]
+    public async Task MailContributionDrillsIntoSyncedMailAndQueuesOnlyReviewedCleanup()
+    {
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(orchestrator: orchestrator);
+        var inputs = new FakeOrchestrator.FakeBriefing();
+        context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
+        context.Services.AddSingleton(new PaneViewManager([new TodayPaneView(), new MailPaneView()]));
+        orchestrator.QueueResult = request => request.Kind == JobKind.PrepareBriefingCleanup ? inputs.Plan.Id.ToString() : request.Id;
+
+        var tab = Render(context);
+        Assert.Equal(["today-agenda-heading", "inbox-briefing-title"], tab.FindAll(".today-dashboard__main h3").Select(h => h.Id));
+        var card = tab.Find(".inbox-briefing");
+        Assert.Contains("Why it needs you: You were asked to sign.", card.TextContent);
+        Assert.Contains("Just so you know", card.TextContent);
+        Assert.Contains("Junk to approve", card.TextContent);
+        Assert.DoesNotContain("Synthetic <preview>", card.TextContent);
+
+        await tab.InvokeAsync(() => tab.Find(".inbox-briefing details button").Click());
+        Assert.Contains("Synthetic &lt;preview&gt;", tab.Markup);
+        Assert.Equal((OwnerId, "outlook-1", "needs"), Assert.Single(inputs.Originals));
+
+        await tab.InvokeAsync(() => Button(tab, "Apply all").Click());
+        var prepare = Assert.Single(orchestrator.Requests);
+        Assert.Equal(OwnerId, prepare.OwnerId);
+        Assert.Equal(JobKind.PrepareBriefingCleanup, prepare.Request.Kind);
+        Assert.Equal(new BriefingCleanupRequest(inputs.Briefing.JobId, inputs.Briefing.Revision, BriefingCleanupScope.All, false), prepare.Request.BriefingCleanup);
+        Assert.Contains("Preparing the review", tab.Markup);
+
+        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext(
+            [Job(inputs.Plan.Id.ToString(), JobKind.PrepareBriefingCleanup, "outlook-1", WorkItemStatus.Completed)], null, default, default)));
+        var review = tab.Find(".briefing-review");
+        Assert.Contains("Move to Archive", review.TextContent);
+        Assert.Contains("Move to Deleted Items", review.TextContent);
+        Assert.DoesNotContain("Budget", review.TextContent);
+        await tab.InvokeAsync(() => review.QuerySelectorAll("input")[1].Change(false));
+
+        await tab.InvokeAsync(() => Button(tab, "Apply").Click());
+        var apply = orchestrator.Requests[1].Request;
+        Assert.Equal(JobKind.ApplyCleanupPlan, apply.Kind);
+        Assert.Equal("outlook-1", apply.ConnectionAlias);
+        Assert.Equal(inputs.Plan.Id, apply.PreviewJobId);
+        Assert.Equal("updated-digest", apply.ConfirmationDigest);
     }
 
     [Fact]
@@ -310,6 +356,7 @@ public sealed class TodayTabTests
     {
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
         public Exception? Failure { get; set; }
+        public Func<TabWorkRequest, string>? QueueResult { get; set; }
 
         public Task<WorkItemProgress> QueueAsync(Guid ownerId, TabWorkRequest request, CancellationToken cancellationToken = default)
         {
@@ -319,8 +366,51 @@ public sealed class TodayTabTests
                 return Task.FromException<WorkItemProgress>(failure);
             }
             Requests.Add((ownerId, request));
-            return Task.FromResult(new WorkItemProgress(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
+            return Task.FromResult(new WorkItemProgress(QueueResult?.Invoke(request) ?? request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind, request.ConnectionAlias));
+        }
+
+        public sealed class FakeBriefing : IInboxBriefingInputs
+        {
+            public List<(Guid, string, string)> Originals { get; } = [];
+
+            public InboxBriefing Briefing { get; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Now,
+                [
+                    new("needs", 1, "Finance", "Budget", BriefingSection.NeedsYou, BriefingSection.NeedsYou, "Sign budget.",
+                        "You were asked to sign.", [new("Review budget")], false),
+                    new("fyi", 1, "Store", "Order", BriefingSection.Fyi, BriefingSection.Fyi, "Shipped.", "", [], true),
+                    new("junk", 1, "Deals", "Promo", BriefingSection.Junk, BriefingSection.Junk, "Sale.", "", [], true)
+                ], [new("Shipping", "The order is on its way.", ["fyi"])], 0);
+
+            public PaneCleanupPlan Plan { get; private set; } = new(Guid.NewGuid(), "outlook-1", PaneCleanupStatus.Prepared, Now.AddMinutes(10),
+                "digest", 0, [
+                    new("f", "Store", "Order", "Move to Archive", 1, false, 0, 0, 0, 0),
+                    new("j", "Deals", "Promo", "Move to Deleted Items", 1, false, 0, 0, 0, 0)
+                ]);
+
+            public Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
+                Task.FromResult<IReadOnlyList<PaneInboxMailbox>>([new("outlook-1", "Work", "Outlook", Now, null, false, false, true)]);
+
+            public Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct) => Task.FromResult<InboxBriefing?>(Briefing);
+
+            public Task<BriefingOriginal?> ReadOriginalAsync(Guid owner, string alias, BriefingMessage message, CancellationToken ct)
+            {
+                Originals.Add((owner, alias, message.Id));
+                return Task.FromResult<BriefingOriginal?>(new("Synthetic <preview>", "https://outlook.office.com/mail/inbox/id/test"));
+            }
+
+            public Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct) =>
+                throw new NotSupportedException();
+
+            public Task<PaneCleanupPlan?> ReadPlanAsync(Guid owner, string alias, Guid planId, CancellationToken ct) =>
+                Task.FromResult<PaneCleanupPlan?>(Plan);
+
+            public Task<PaneCleanupPlan?> SelectAsync(Guid owner, string alias, Guid planId, string key, bool selected, CancellationToken ct)
+            {
+                Assert.Equal((OwnerId, "outlook-1", Plan.Id, "j", false), (owner, alias, planId, key, selected));
+                Plan = Plan with { Digest = "updated-digest", Groups = [Plan.Groups[0], Plan.Groups[1] with { Excluded = true }] };
+                return Task.FromResult<PaneCleanupPlan?>(Plan);
+            }
         }
 
         public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(Guid ownerId, CancellationToken cancellationToken = default) =>

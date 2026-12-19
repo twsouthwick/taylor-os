@@ -27,7 +27,9 @@ public enum JobKind
     ApplyCalendarChanges,
     DigestMessages,
     AgenticCleanupTurn,
-    DigestNews
+    DigestNews,
+    DigestInboxBriefing,
+    PrepareBriefingCleanup
 }
 
 /// <summary>
@@ -83,6 +85,7 @@ public sealed record TabWorkRequest(
     internal Guid? FirstCalendarSyncRevision { get; init; }
     public CalendarChangeRequest? CalendarChange { get; init; }
     public CleanupChatTurn? CleanupChat { get; init; }
+    public BriefingCleanupRequest? BriefingCleanup { get; init; }
 }
 
 // A dashboard projection of a persisted Job; it is not stored itself.

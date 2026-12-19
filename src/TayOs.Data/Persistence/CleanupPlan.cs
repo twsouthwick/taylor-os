@@ -13,7 +13,10 @@ internal enum CleanupPlanSource
     Suggestions,
 
     /// <summary>A plan the owner steered by chatting with an agent (AgenticCleanupTurn).</summary>
-    Agent
+    Agent,
+
+    /// <summary>A preview of the user's selection from an Inbox briefing.</summary>
+    Briefing
 }
 
 /// <summary>

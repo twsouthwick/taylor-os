@@ -51,6 +51,9 @@ builder.Services.TryAddSingleton<IMailboxCleanupWriter, MailboxCleanupWriter>();
 MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
 builder.Services.AddScoped<BuildCleanupPreviewJobHandler>();
 builder.Services.AddScoped<ApplyCleanupPlanJobHandler>();
+builder.Services.AddScoped<PrepareBriefingCleanupJobHandler>();
+builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, PrepareBriefingCleanupJobHandler>(
+    JobKind.PrepareBriefingCleanup, replaySafe: true));
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, BuildCleanupPreviewJobHandler>(
     JobKind.BuildCleanupPreview, replaySafe: true));
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, ApplyCleanupPlanJobHandler>(

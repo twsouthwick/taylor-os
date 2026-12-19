@@ -19,6 +19,123 @@ namespace TayOs.Tests;
 public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 {
     [PostgresFact]
+    public async Task BriefingRetainsCorrectionsOutsideTheWindowAndHandledMailDoesNotTakeASlot()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var data = test.Data;
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        var handled = Message("a", "Review budget");
+        var kept = Message("b", "Delivery update");
+        var newcomer = Message("c", "New request");
+        await data.SeedAsync(data.OwnerId, alias, handled, kept);
+        await data.ClassifyAsync(data.OwnerId, alias, ("a", MailCategory.Reply, MailSuggestion.Keep),
+            ("b", MailCategory.None, MailSuggestion.Archive));
+
+        var first = await SaveBriefingAsync(2);
+        Assert.True(await data.Briefings.UpdateAsync(data.OwnerId, alias, first.Revision, current =>
+            current with { Messages = current.Messages.Select(m => m.Id == "a"
+                ? m with { Section = BriefingSection.Handled } : m with { Keep = true }).ToArray() }, default));
+
+        await data.SeedAsync(data.OwnerId, alias, handled, kept, newcomer);
+        await data.ClassifyAsync(data.OwnerId, alias, ("c", MailCategory.Reply, MailSuggestion.Keep));
+        var second = await SaveBriefingAsync(1);
+        Assert.Equal("c", Assert.Single(second.Messages).Id);
+        Assert.True(second.Corrections["b"].Keep);
+
+        await data.SeedAsync(data.OwnerId, alias, handled, kept);
+        var next = Assert.IsType<BriefingSnapshot>(await data.Briefings.ReadInputsAsync(data.OwnerId, alias, 1, default));
+        Assert.Equal("b", Assert.Single(next.Messages).Id);
+        Assert.True(next.Corrections["b"].Keep);
+        Assert.Equal(BriefingSection.Handled, next.Corrections["a"].Section);
+
+        await data.SeedAsync(data.OwnerId, alias, handled, kept with { Preview = "Delivery update changed." });
+        var changed = Assert.IsType<BriefingSnapshot>(await data.Briefings.ReadInputsAsync(data.OwnerId, alias, 1, default));
+        Assert.DoesNotContain("b", changed.Corrections.Keys);
+
+        async Task<InboxBriefing> SaveBriefingAsync(int limit)
+        {
+            var queue = data.Queue;
+            var queued = await queue.EnqueueAsync(data.OwnerId, new(Guid.NewGuid().ToString("N"), "mail", "Refresh",
+                Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias), true, default);
+            var running = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+            Assert.Equal(queued.Id, running.Id);
+            var snapshot = Assert.IsType<BriefingSnapshot>(await data.Briefings.ReadInputsAsync(data.OwnerId, alias, limit, default));
+            var briefing = new InboxBriefing(running.Id, Guid.NewGuid(), snapshot.GrantRevision, test.Clock.GetUtcNow(),
+                snapshot.Messages.Select(m => new BriefingMessage(m.Id, m.ContentVersion, m.Sender, m.Subject, m.Section, m.Section,
+                    m.Subject, "", [], m.CanCleanUp)).ToArray(), [], 0) { Corrections = snapshot.Corrections };
+            Assert.True(await queue.FinishAsync(running, WorkItemStatus.Completed, "Done.", null,
+                new JobResult([], [], 1, 0) { InboxBriefing = briefing }, TimeSpan.Zero, default));
+            return briefing;
+        }
+    }
+
+    [PostgresFact]
+    public async Task BriefingCleanupBindsAccountRevisionAndNeverIncludesNeedsYou()
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var data = test.Data;
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        var otherAlias = await test.ConnectAsync("graph", cleanup: true);
+        await test.SeedStandardInboxAsync(alias);
+        await data.SeedAsync(data.OwnerId, otherAlias, Message("elsewhere", "Different connection"));
+        var queue = data.Queue;
+        var store = data.Briefings;
+        var plans = data.BriefingCleanup;
+        var snapshot = Assert.IsType<BriefingSnapshot>(await store.ReadInputsAsync(data.OwnerId, alias, 40, default));
+        Assert.Equal(BriefingSection.NeedsYou, snapshot.Messages[0].Section);
+        Assert.DoesNotContain(snapshot.Messages, m => m.Id is "elsewhere" or "h1");
+
+        var digestJob = await QueueAndClaimAsync(new("brief", "mail", "Briefing", Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias));
+        var briefing = new InboxBriefing(digestJob.Id, Guid.NewGuid(), snapshot.GrantRevision, test.Clock.GetUtcNow(),
+            snapshot.Messages.Select(m => new BriefingMessage(m.Id, m.ContentVersion, m.Sender, m.Subject, m.Section, m.Section,
+                m.Subject, "", [], m.CanCleanUp)).ToArray(), [], 0);
+        var result = new JobResult([], [], 1, 0) { InboxBriefing = briefing };
+        Assert.True(await queue.FinishAsync(digestJob, WorkItemStatus.Completed, "Done.", null, result, TimeSpan.Zero, default));
+        Assert.Null(await store.ReadAsync(data.OtherOwnerId, alias, default));
+        Assert.Null(await store.ReadAsync(data.OwnerId, otherAlias, default));
+
+        var prepare = new TabWorkRequest("preview", "mail", "Prepare", Kind: JobKind.PrepareBriefingCleanup, ConnectionAlias: alias)
+        {
+            BriefingCleanup = new(briefing.JobId, briefing.Revision, BriefingCleanupScope.All, false)
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            queue.EnqueueAsync(data.OwnerId, prepare with { ConnectionAlias = otherAlias }, true, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(data.OtherOwnerId, prepare, true, default));
+        var previewJob = await QueueAndClaimAsync(prepare);
+        var (status, plan, dropped) = await plans.SaveBriefingAsync(data.OwnerId, alias, previewJob.Id, snapshot.GrantRevision,
+            Lease(previewJob), prepare.BriefingCleanup!, default);
+        Assert.Equal(CleanupBuildResult.Saved, status);
+        Assert.Equal(0, dropped);
+        Assert.Equal(["n1", "n2", "p1"], await test.IncludedAsync(plan!));
+        Assert.True(await queue.FinishAsync(previewJob, WorkItemStatus.Completed, "Ready.", null, null, TimeSpan.Zero, default));
+
+        var excluded = Assert.IsType<CleanupPlanView>(await plans.SetBriefingGroupSelectedAsync(data.OwnerId, alias,
+            previewJob.Id, plan!.Groups.Single(g => g.DestinationId == CleanupGrouping.GmailTrash).Key, false, default));
+        var confirm = new TabWorkRequest("apply", "mail", "Apply", Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: alias,
+            PreviewJobId: previewJob.Id, ConfirmationDigest: excluded.Digest);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            queue.EnqueueAsync(data.OwnerId, confirm with { ConfirmationDigest = plan.Digest }, false, default));
+        var applyJob = await QueueAndClaimAsync(confirm);
+
+        Assert.True(await store.UpdateAsync(data.OwnerId, alias, briefing.Revision, current =>
+            current with { Messages = current.Messages.Select(m => m.Id == "n1" ? m with { Section = BriefingSection.NeedsYou } : m).ToArray() }, default));
+        var started = await plans.BeginApplyAsync(data.OwnerId, applyJob.Id, Lease(applyJob), default);
+        Assert.Equal(CleanupStartResult.Started, started.Result);
+        Assert.Equal(2, started.Skipped);
+        Assert.Empty(started.Items!);
+
+        async Task<JobSnapshot> QueueAndClaimAsync(TabWorkRequest request)
+        {
+            var queued = await queue.EnqueueAsync(data.OwnerId, request, request.Kind != JobKind.ApplyCleanupPlan, default);
+            var running = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+            Assert.Equal(queued.Id, running.Id);
+            return running;
+        }
+
+        JobLease Lease(JobSnapshot job) => new(data.OwnerId, job.Id, job.LeaseToken);
+    }
+
+    [PostgresFact]
     public async Task APreviewGroupsSuggestedCleanupAndNeverIncludesNeedsYouHandledOrKeptMail()
     {
         await using var test = await CleanupTest.CreateAsync(postgres);

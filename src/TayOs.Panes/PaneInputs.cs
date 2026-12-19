@@ -33,6 +33,11 @@ public static class CopilotDisclosure
         + "never sent. Copilot can't use tools or change your mailbox. The same request suggests action items, which "
         + "are only suggestions.";
 
+    public const string InboxBriefing = "Refresh briefing sends GitHub Copilot, under this Taylor OS server's GitHub account, up to 200 "
+        + "characters of the subject and 700 of the synced preview for up to 40 messages in this Inbox, plus their Taylor OS sections "
+        + "and groupings. It does not send provider message IDs, sender fields, attachments or full message bodies. Copilot can't "
+        + "use tools or change your mailbox.";
+
     public const string CleanupChat = "Ask Copilot sends GitHub Copilot, under this Taylor OS server's GitHub account, your request, "
         + "your earlier requests in this chat and your saved cleanup instructions. While it works, Copilot can use only three "
         + "read-only Taylor OS tools to look up mail in this mailbox that needs nothing from you: the sender's address, up to 200 "
