@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Primitives;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -5,9 +6,8 @@ using TayOs.Services;
 namespace TayOs.Components.Pages;
 
 internal sealed class DashboardJobWatcher(
-    IAgentOrchestratorService orchestrator, JobSignals signals, TimeProvider clock, ILogger logger) : IAsyncDisposable
+    IAgentOrchestratorService orchestrator, IOwnerChanges changes, ILogger logger) : IAsyncDisposable
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private readonly List<Task> _watches = [];
     private Task<bool> _initialRead = Task.FromResult(true);
     private long _refreshVersion;
@@ -67,7 +67,6 @@ internal sealed class DashboardJobWatcher(
 
     private async Task WatchAsync(OwnerScope owner, Task<bool> initialRead, Func<Task> changed, Func<Exception, Task> dispatchError)
     {
-        using var subscription = signals.Subscribe(owner.Id);
         var ct = owner.Token;
         try
         {
@@ -78,6 +77,14 @@ internal sealed class DashboardJobWatcher(
 
             while (!ct.IsCancellationRequested)
             {
+                var token = new CompositeChangeToken([
+                    changes.Watch(owner.Id, ChangeTopic.Jobs),
+                    changes.Watch(owner.Id, ChangeTopic.Account()),
+                    changes.Watch(owner.Id, ChangeTopic.Inbox()),
+                ]);
+                var wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var registration = token.RegisterChangeCallback(static state => ((TaskCompletionSource)state!).TrySetResult(), wake);
+
                 await RefreshAsync(owner);
                 if (ct.IsCancellationRequested)
                 {
@@ -86,7 +93,7 @@ internal sealed class DashboardJobWatcher(
 
                 // Other panes use these renders to refresh their own data even if the jobs haven't changed.
                 await changed();
-                await subscription.Signal.WaitAsync(PollInterval, clock, ct);
+                await wake.Task.WaitAsync(ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

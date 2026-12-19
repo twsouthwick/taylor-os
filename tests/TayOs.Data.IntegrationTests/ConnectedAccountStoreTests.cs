@@ -30,7 +30,8 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var contexts = new OwnerScopedDbContextFactory(factory);
-        var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock, new JobSignals());
+        var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock, changes);
         var operations = new MailboxOperationService(contexts, clock);
         var firstProfile = new ProviderAccount("first-subject", "same-label@example.test");
         var secondProfile = firstProfile with { Id = "second-subject" };
@@ -71,7 +72,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         await AssertPreviewAsync(alice, secondPreview, exists: true);
         await AssertPreviewAsync(bob, bobsPreview, exists: true);
         var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()), new JobSignals(),
-            new ProtectedCache(new EphemeralDataProtectionProvider()));
+            new ProtectedCache(new EphemeralDataProtectionProvider()), changes);
         await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(alice,
             new TabWorkRequest("stale-preview", "mail", "confirm", Kind: JobKind.ApplyCleanupPlan, PreviewJobId: preview.Job),
             replaySafe: true, default));
@@ -199,7 +200,8 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
                 var factory = database.CreateContextFactory();
                 var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
                 var contexts = new OwnerScopedDbContextFactory(factory);
-                var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), time, new JobSignals());
+                var store = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), time,
+                    new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
                 var profile = new ProviderAccount("synthetic-subject", "synthetic@example.test");
                 var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", time.GetUtcNow().AddHours(1), "client");
                 Assert.Equal("connected", await store.SaveAsync(owner, "google", null, profile, tokens, default));

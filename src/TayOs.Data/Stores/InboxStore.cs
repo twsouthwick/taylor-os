@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
+using TayOs.Models;
 
 namespace TayOs.Services;
 
@@ -41,7 +42,8 @@ internal interface IInboxStore
 /// stores its results (<see cref="IMailClassificationStore"/>); neither reaches the provider.
 /// Sync, failure, disposition and classification writes live here; reads are in InboxStore.Queries.cs.
 /// </summary>
-internal sealed partial class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvider time, ProtectedCache cache)
+internal sealed partial class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvider time, ProtectedCache cache,
+    IOwnerChangePublisher ownerChanges)
     : IInboxStore, IMailContentSource, IMailClassificationStore, IInboxThreadIndex
 {
     /// <summary>
@@ -124,6 +126,7 @@ internal sealed partial class InboxStore(OwnerScopedDbContextFactory contexts, T
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        ownerChanges.Publish(ownerId, ChangeTopic.Inbox(alias));
         return new InboxApplyResult(InboxWriteResult.Saved, changes.Added.Count, changes.Updated, changes.Removed.Count);
     }
 
@@ -154,6 +157,7 @@ internal sealed partial class InboxStore(OwnerScopedDbContextFactory contexts, T
         state.LastError = error.Length > 256 ? error[..256] : error;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        ownerChanges.Publish(ownerId, ChangeTopic.Inbox(alias));
         return true;
     }
 

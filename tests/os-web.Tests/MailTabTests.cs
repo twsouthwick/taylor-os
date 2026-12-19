@@ -38,7 +38,7 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSingleton(scopedFactory);
         context.Services.AddSingleton<IMailboxSelectionStore>(selections);
         context.Services.AddSingleton<IInboxStore>(new InboxStore(scopedFactory, TimeProvider.System,
-            new ProtectedCache(new EphemeralDataProtectionProvider())));
+            new ProtectedCache(new EphemeralDataProtectionProvider()), new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance)));
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));

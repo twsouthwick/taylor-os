@@ -7,7 +7,7 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed class JobLogStore(ISharedCache cache, IJobQueue queue, JobSignals signals, TimeProvider time,
+internal sealed class JobLogStore(ISharedCache cache, IJobQueue queue, IOwnerChangePublisher changes, TimeProvider time,
     ILogger<JobLogStore> logger)
 {
     private const int RetainedAttempts = 3;
@@ -42,7 +42,7 @@ internal sealed class JobLogStore(ISharedCache cache, IJobQueue queue, JobSignal
         try
         {
             await cache.SetAsync(CacheFeature.JobLog, CacheScope.Owner(job.OwnerId), Key(job.Id, job.Attempts), entries, ct: ct);
-            signals.Publish(job.OwnerId);
+            changes.Publish(job.OwnerId, ChangeTopic.Jobs);
         }
         catch (Exception ex) when (ex is InvalidOperationException or CryptographicException or JsonException)
         {

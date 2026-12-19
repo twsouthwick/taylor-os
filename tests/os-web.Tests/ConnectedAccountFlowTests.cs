@@ -27,7 +27,8 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory();
         var ownerId = await new AppUserStore(factory, clock).ResolveAsync("https://login.example.test", "alice", null, default);
         var store = new ConnectedAccountStore(new OwnerScopedDbContextFactory(factory),
-            new EphemeralDataProtectionProvider(), clock, new JobSignals());
+            new EphemeralDataProtectionProvider(), clock,
+            new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
         await using var host = await ConnectedAccountTestHost.StartAsync(store, clock, inMemory: false);
         using var browser = await host.SignInAsync(ownerId);
         var mailbox = host.Provider.Seed(ownerId, "provider-subject", "synthetic@example.test");

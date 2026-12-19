@@ -29,6 +29,7 @@ builder.Services.AddOptions<JobRunnerOptions>()
         "Jobs require positive concurrency, attempts and retry delay, a poll interval of at least 10 ms and a lease at least three times that interval.")
     .ValidateOnStart();
 builder.Services.AddSingleton<JobSignals>();
+builder.Services.AddOwnerChanges();
 builder.Services.TryAddSingleton<PostgresJobQueue>();
 builder.Services.TryAddSingleton<IJobQueue>(services => services.GetRequiredService<PostgresJobQueue>());
 builder.Services.TryAddSingleton<IInboxSyncScheduleStore>(services => services.GetRequiredService<PostgresJobQueue>());

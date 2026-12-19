@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -14,6 +16,29 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class PostgresJobQueueTests(PostgresFixture postgres)
 {
+    [PostgresFact]
+    public async Task EnqueuePublishesOnlyAfterTheJobIsVisibleToAnotherConnection()
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        var found = false;
+        var watch = test.Changes.Watch(test.OwnerId, ChangeTopic.Jobs);
+        using var registration = watch.RegisterChangeCallback(_ =>
+        {
+            using var db = test.Factory.CreateDbContext();
+            db.SetOwner(test.OwnerId);
+            found = db.Jobs.Any(job => job.OwnerId == test.OwnerId);
+        }, null);
+
+        var request = new TabWorkRequest("first", "mail", "First", Kind: JobKind.ClassifyMessages, ConnectionAlias: "personal");
+        var job = await test.Queue.EnqueueAsync(test.OwnerId, request, replaySafe: true, default);
+
+        Assert.True(watch.HasChanged);
+        Assert.True(found);
+        var fresh = test.Changes.Watch(test.OwnerId, ChangeTopic.Jobs);
+        Assert.Equal(job.Id, (await test.Queue.EnqueueAsync(test.OwnerId, request, replaySafe: true, default)).Id);
+        Assert.False(fresh.HasChanged);
+    }
+
     [PostgresFact]
     public async Task CompetingClaimsRespectGlobalCapacityAndLaneOrder()
     {
@@ -448,6 +473,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     {
         private readonly ProtectedCache _cache = new(new EphemeralDataProtectionProvider());
         private readonly JobSignals _signals = new();
+        public OwnerChanges Changes { get; } = new(new FakeTimeProvider(), NullLogger<OwnerChanges>.Instance);
         public Guid OwnerId { get; } = Guid.NewGuid();
         public Guid OtherOwnerId { get; } = Guid.NewGuid();
         public IDbContextFactory<TayOsDbContext> Factory { get; } = database.CreateContextFactory();
@@ -455,7 +481,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         public NewsGroupedDigestStore NewsDigests => new(new OwnerScopedDbContextFactory(Factory), _cache);
 
         public PostgresJobQueue CreateQueue(int capacity) => new(Factory, new OwnerScopedDbContextFactory(Factory),
-            Options.Create(new JobRunnerOptions { MaxConcurrency = capacity }), _signals, _cache);
+            Options.Create(new JobRunnerOptions { MaxConcurrency = capacity }), _signals, _cache, Changes);
 
         public Task<JobSnapshot> EnqueueAsync(string title, string alias, JobKind kind = JobKind.ClassifyMessages) =>
             Queue.EnqueueAsync(OwnerId, new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", title,

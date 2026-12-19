@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
 using Xunit;
@@ -24,21 +25,27 @@ public sealed class JobLogStoreTests
         second.GetRequiredService<IJobQueue>().GetAsync(job.OwnerId, job.Id, default).Returns(job);
         var store = first.GetRequiredService<JobLogStore>();
         var reader = second.GetRequiredService<JobLogStore>();
-        using var watch = first.GetRequiredService<JobSignals>().Subscribe(job.OwnerId);
+        var changes = first.GetRequiredService<IOwnerChanges>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var attempt = store.StartAttempt(job, timeout.Token);
 
-        attempt.LogInformation("Started.");
-        await watch.Signal.WaitAsync(Timeout.InfiniteTimeSpan, TimeProvider.System, timeout.Token);
+        await LogAsync(() => attempt.LogInformation("Started."));
         Assert.Equal("Started.", Assert.Single(await reader.ReadAsync(job.OwnerId, job.Id.ToString(), default)).Message);
 
-        attempt.LogWarning(new InvalidOperationException("private diagnostic"), "HTTP {StatusCode}.", 503);
-        await watch.Signal.WaitAsync(Timeout.InfiniteTimeSpan, TimeProvider.System, timeout.Token);
+        await LogAsync(() => attempt.LogWarning(new InvalidOperationException("private diagnostic"), "HTTP {StatusCode}.", 503));
         var lines = await reader.ReadAsync(job.OwnerId, job.Id.ToString(), default);
         Assert.Equal(["Started.", "HTTP 503."], lines.Select(line => line.Message));
         Assert.Equal("Warning", lines[1].Level);
         Assert.Equal(TimeSpan.FromHours(1), Assert.Single(distributed.Entries).Value.Options.AbsoluteExpirationRelativeToNow);
         Assert.Empty(await reader.ReadAsync(Guid.NewGuid(), job.Id.ToString(), default));
+
+        async Task LogAsync(Action log)
+        {
+            var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = changes.Watch(job.OwnerId, ChangeTopic.Jobs).RegisterChangeCallback(_ => changed.SetResult(), null);
+            log();
+            await changed.Task.WaitAsync(timeout.Token);
+        }
     }
 
     [Fact]
@@ -71,7 +78,7 @@ public sealed class JobLogStoreTests
             .AddSingleton<TimeProvider>(new FakeTimeProvider())
             .AddSingleton(protection ?? new EphemeralDataProtectionProvider())
             .AddSingleton(Substitute.For<IJobQueue>())
-            .AddSingleton<JobSignals>()
+            .AddOwnerChanges()
             .AddSingleton<ISharedCache, SharedCache>()
             .AddSingleton<JobLogStore>();
         if (distributed is not null)

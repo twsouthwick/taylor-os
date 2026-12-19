@@ -96,7 +96,7 @@ public sealed class HomeTests
     {
         ui.Services.AddSingleton(orchestrator);
         ui.Services.AddSingleton<TimeProvider>(time);
-        ui.Services.AddSingleton<JobSignals>();
+        ui.Services.AddOwnerChanges();
         ui.Services.AddSingleton(Substitute.For<ISharedCache>());
         ui.Services.AddSingleton(Substitute.For<IJobQueue>());
         ui.Services.AddSingleton<JobLogStore>();
