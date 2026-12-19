@@ -180,10 +180,23 @@ internal sealed class PostgresJobQueue(
         if (request.Kind == JobKind.ApplyCleanupPlan)
         {
             var preview = await db.Jobs.SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
-                && (j.Kind == JobKind.BuildCleanupPreview || j.Kind == JobKind.AgenticCleanupTurn) && j.Status == WorkItemStatus.Completed, ct)
+                && (j.Kind == JobKind.BuildCleanupPreview || j.Kind == JobKind.AgenticCleanupTurn
+                    || j.Kind == JobKind.PrepareBriefingCleanup) && j.Status == WorkItemStatus.Completed, ct)
                 ?? throw new InvalidOperationException("Confirm a completed cleanup preview before queueing cleanup.");
             alias = preview.ConnectionAlias;
+            if (preview.Kind == JobKind.PrepareBriefingCleanup && (alias != request.ConnectionAlias
+                || !await InboxBriefingStore.IsCurrentPreviewAsync(db, cache, preview, ct)))
+            {
+                throw new InvalidOperationException("The Inbox briefing changed. Prepare a new review.");
+            }
             key = $"confirm:{preview.Id:N}";
+        }
+
+        if ((request.Kind == JobKind.PrepareBriefingCleanup) != (request.BriefingCleanup is not null)
+            || request.BriefingCleanup is { } briefingRequest && (alias is null || !Enum.IsDefined(briefingRequest.Scope)
+                || await InboxBriefingStore.ReadCurrentAsync(db, cache, alias, briefingRequest, ct) is null))
+        {
+            throw new InvalidOperationException("Select cleanup from the current Inbox briefing.");
         }
 
         if ((request.Kind == JobKind.AgenticCleanupTurn) != (request.CleanupChat is not null)
@@ -315,7 +328,8 @@ internal sealed class PostgresJobQueue(
             {
                 CalendarChange = request.Kind == JobKind.PreviewCalendarChanges ? request.CalendarChange : null,
                 CalendarPreviewId = calendarPlan?.PreviewId,
-                CleanupChat = request.CleanupChat
+                CleanupChat = request.CleanupChat,
+                BriefingCleanup = request.BriefingCleanup
             });
         }
 

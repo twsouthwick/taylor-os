@@ -406,6 +406,9 @@ public static class CopilotJobServiceCollectionExtensions
         services.AddScoped<DigestMessagesJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, DigestMessagesJobHandler>(
             JobKind.DigestMessages, replaySafe: true));
+        services.AddScoped<DigestInboxBriefingJobHandler>();
+        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, DigestInboxBriefingJobHandler>(
+            JobKind.DigestInboxBriefing, replaySafe: true));
         return services;
     }
 }

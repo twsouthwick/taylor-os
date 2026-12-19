@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Services;
 using static TayOs.Components.Panes.InboxPaneMapping;
 
@@ -17,6 +18,9 @@ internal static class MailPaneInputs
         services.TryAddSingleton<IMailboxOperationStore, MailboxOperationService>();
         services.TryAddSingleton<IMailboxSelectionStore, MailboxSelectionStore>();
         services.TryAddSingleton<MailboxToolsFactory>();
+        services.TryAddSingleton<InboxBriefingStore>();
+        services.TryAddSingleton<IInboxBriefingSource>(services => services.GetRequiredService<InboxBriefingStore>());
+        services.TryAddSingleton<IInboxBriefingInputs, InboxBriefingPaneInputs>();
         return services;
     }
 
@@ -116,7 +120,7 @@ internal static class MailPaneInputs
         public Task<int> ResetPreferencesAsync(Guid ownerId, string alias, CancellationToken ct) =>
             store.ResetPreferencesAsync(ownerId, alias, ct);
 
-        private static PaneCleanupPlan? ToPanePlan(CleanupPlanView? plan) => plan is null ? null
+        internal static PaneCleanupPlan? ToPanePlan(CleanupPlanView? plan) => plan is null ? null
             : new(plan.Id, plan.MailboxAlias, plan.Status switch
             {
                 CleanupPlanStatus.Prepared => PaneCleanupStatus.Prepared,
@@ -127,5 +131,72 @@ internal static class MailPaneInputs
             }, plan.ExpiresAtUtc, plan.Digest, plan.Omitted, plan.Groups.Select(group => new PaneCleanupGroup(group.Key, group.Sender,
                 group.Subject, CleanupGrouping.DestinationLabel(group.DestinationId), group.Count, group.Excluded, group.Moved,
                 group.Skipped, group.Failed, group.Unknown, group.MatchReason)).ToArray(), plan.Source == CleanupPlanSource.Agent);
+    }
+
+    private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
+        CleanupPlanStore plans) : IInboxBriefingInputs
+    {
+        public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(Guid owner, CancellationToken ct) =>
+            (await briefings.MailboxesAsync(owner, ct)).Select(ToPaneMailbox).ToArray();
+
+        public Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct) =>
+            briefings.ReadAsync(owner, alias, ct);
+
+        public async Task<BriefingOriginal?> ReadOriginalAsync(Guid owner, string alias, BriefingMessage message, CancellationToken ct)
+        {
+            var cached = await mail.ReadMessageAsync(owner, alias, message.Id, ct);
+            if (cached?.Id != InboxStore.ContentId(alias, message.ContentVersion, message.Id))
+            {
+                return null;
+            }
+            var mailbox = (await MailboxesAsync(owner, ct)).SingleOrDefault(m => m.Alias == alias);
+            var outlookUrl = mailbox?.ProviderLabel == "Outlook"
+                ? $"https://outlook.office.com/mail/inbox/id/{Uri.EscapeDataString(message.Id)}" : null;
+            return new(cached.Body, outlookUrl);
+        }
+
+        public Task<bool> UpdateAsync(Guid owner, string alias, Guid revision, BriefingEdit edit, CancellationToken ct) =>
+            briefings.UpdateAsync(owner, alias, revision, briefing =>
+            {
+                var ids = edit.Ids.ToHashSet(StringComparer.Ordinal);
+                var targets = briefing.Messages.Where(m => ids.Contains(m.Id)).ToArray();
+                if (targets.Length == 0 || targets.Length != ids.Count || targets.Any(m => !CanEdit(m, edit)))
+                {
+                    return null;
+                }
+                return briefing with { Messages = briefing.Messages.Select(m => ids.Contains(m.Id) ? Edit(m, edit) : m).ToArray() };
+            }, ct);
+
+        private static bool CanEdit(BriefingMessage m, BriefingEdit edit) => edit.Kind switch
+        {
+            BriefingEditKind.Handled or BriefingEditKind.NotForMe => m.Section == BriefingSection.NeedsYou,
+            BriefingEditKind.NeedsMe => m.Section == BriefingSection.Fyi,
+            BriefingEditKind.Keep or BriefingEditKind.Include => m.Section is BriefingSection.Fyi or BriefingSection.Junk,
+            BriefingEditKind.CompleteAction or BriefingEditKind.ReopenAction =>
+                m.Section == BriefingSection.NeedsYou && edit.ActionIndex is int i && i >= 0 && i < m.Actions.Count,
+            _ => false
+        };
+
+        private static BriefingMessage Edit(BriefingMessage m, BriefingEdit edit) => edit.Kind switch
+        {
+            BriefingEditKind.Handled => m with { Section = BriefingSection.Handled },
+            BriefingEditKind.NotForMe => m with { Section = BriefingSection.Fyi, Keep = true, Why = "You marked this as not for you." },
+            BriefingEditKind.NeedsMe => m with { Section = BriefingSection.NeedsYou, Why = "You marked this as needing you." },
+            BriefingEditKind.Keep => m with { Keep = true },
+            BriefingEditKind.Include => m with { Keep = false },
+            BriefingEditKind.CompleteAction or BriefingEditKind.ReopenAction => m with
+            {
+                Actions = m.Actions.Select((a, i) => i == edit.ActionIndex
+                    ? a with { Done = edit.Kind == BriefingEditKind.CompleteAction } : a).ToArray()
+            },
+            _ => throw new ArgumentOutOfRangeException(nameof(edit))
+        };
+
+        public async Task<PaneCleanupPlan?> ReadPlanAsync(Guid owner, string alias, Guid planId, CancellationToken ct) =>
+            await plans.GetAsync(owner, planId, ct) is { } plan && plan.MailboxAlias == alias && plan.Source == CleanupPlanSource.Briefing
+                ? MailPaneCleanup.ToPanePlan(plan) : null;
+
+        public async Task<PaneCleanupPlan?> SelectAsync(Guid owner, string alias, Guid planId, string key, bool selected, CancellationToken ct) =>
+            MailPaneCleanup.ToPanePlan(await plans.SetBriefingGroupSelectedAsync(owner, alias, planId, key, selected, ct));
     }
 }

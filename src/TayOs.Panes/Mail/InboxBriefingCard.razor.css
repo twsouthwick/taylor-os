@@ -1,0 +1,42 @@
+.inbox-briefing {
+    min-width: 0;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    overflow-wrap: anywhere;
+}
+
+.inbox-briefing header, .briefing-controls, .briefing-apply {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.inbox-briefing h3 { font-size: 1rem; margin: 0 auto 0 0; }
+.inbox-briefing h4 { font-size: 0.9rem; margin: 1rem 0 0.35rem; }
+.inbox-briefing p { margin: 0.5rem 0; }
+.inbox-briefing details { border-top: 1px solid var(--line); }
+.inbox-briefing summary { padding: 0.45rem 0; cursor: pointer; }
+.briefing-details { padding: 0 0 0.5rem 1rem; }
+.briefing-action { display: block; margin: 0.35rem 0; }
+.briefing-original { margin: 0.5rem 0; }
+.briefing-body { white-space: pre-wrap; }
+
+.briefing-apply {
+    position: sticky;
+    bottom: 0;
+    justify-content: space-between;
+    padding-top: 0.5rem;
+    margin-top: 0.6rem;
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+}
+
+.briefing-review {
+    padding: 0 0.75rem 0.75rem;
+    margin-top: 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+}

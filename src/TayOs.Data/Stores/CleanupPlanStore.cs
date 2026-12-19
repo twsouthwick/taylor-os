@@ -30,7 +30,7 @@ internal sealed record SenderPreferenceView(string SenderKey, bool KeepAlways, b
 /// <summary>One group of an agent's cleanup proposal: what to do with which of the owner's messages, and why.</summary>
 internal sealed record CleanupProposalGroup(MailSuggestion Action, string Reason, IReadOnlyList<string> MessageIds);
 
-internal enum CleanupBuildResult { Saved, ConnectionChanged, CleanupNotEnabled, CancelRequested, LeaseLost }
+internal enum CleanupBuildResult { Saved, ConnectionChanged, CleanupNotEnabled, CancelRequested, LeaseLost, BriefingChanged }
 
 internal enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, CancelRequested, LeaseLost, Skipped }
 
@@ -45,7 +45,7 @@ internal sealed record CleanupApplyStart(CleanupStartResult Result, Guid PlanId 
 /// <see cref="BeginApplyAsync"/>, <see cref="MarkAttemptingAsync"/> and <see cref="RecordOutcomeAsync"/> sit on the path
 /// to a provider write, and each one rechecks the plan, its confirming job and the connection's grant.
 /// </summary>
-internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, TimeProvider time)
+internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, TimeProvider time, ProtectedCache? cache = null)
 {
     internal static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(10);
     internal const int MaxItems = 200;
@@ -110,9 +110,19 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
     /// <see cref="MaxItems"/> in all; anything else the agent named is dropped and counted. Actions are limited to archive
     /// and delete, which map to the same allowlisted destinations. Nothing is written to the provider.
     /// </summary>
-    public async Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveProposalAsync(Guid ownerId, string alias,
+    public Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveProposalAsync(Guid ownerId, string alias,
         Guid planId, Guid grantRevision, JobLease lease, IReadOnlyList<CleanupProposalGroup> groups, CancellationToken ct,
-        SemanticCleanupOptions? semantic = null)
+        SemanticCleanupOptions? semantic = null) =>
+        SaveSelectedAsync(ownerId, alias, planId, grantRevision, lease, groups, ct, semantic, null);
+
+    public Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveBriefingAsync(Guid ownerId, string alias,
+        Guid planId, Guid grantRevision, JobLease lease, BriefingCleanupRequest request, CancellationToken ct,
+        SemanticCleanupOptions? semantic = null) =>
+        SaveSelectedAsync(ownerId, alias, planId, grantRevision, lease, [], ct, semantic, request);
+
+    private async Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveSelectedAsync(Guid ownerId, string alias,
+        Guid planId, Guid grantRevision, JobLease lease, IReadOnlyList<CleanupProposalGroup> groups, CancellationToken ct,
+        SemanticCleanupOptions? semantic, BriefingCleanupRequest? briefingRequest)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -123,11 +133,27 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             return (stop.Value, existing, 0);
         }
 
+        Dictionary<string, int>? versions = null;
+        if (briefingRequest is not null)
+        {
+            var briefing = cache is null ? null : await InboxBriefingStore.ReadCurrentAsync(db, cache, alias, briefingRequest, ct);
+            if (briefing is null)
+            {
+                return (CleanupBuildResult.BriefingChanged, null, 0);
+            }
+            var selected = InboxBriefingStore.Selected(briefing, briefingRequest.Scope).ToArray();
+            versions = selected.ToDictionary(m => m.Id, m => m.ContentVersion, StringComparer.Ordinal);
+            groups = selected.Select(m => new CleanupProposalGroup(
+                m.Section == BriefingSection.Junk || briefingRequest.DeleteFyi ? MailSuggestion.Delete : MailSuggestion.Archive,
+                "", [m.Id])).ToArray();
+        }
+
         var requested = groups.SelectMany(g => g.MessageIds).Distinct(StringComparer.Ordinal).ToList();
         var eligible = await Eligible(db, alias, semantic).Where(m => requested.Contains(m.ProviderMessageId))
             .Select(m => new { m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc })
             .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
-        var plan = NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic, CleanupPlanSource.Agent);
+        var plan = NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic,
+            briefingRequest is null ? CleanupPlanSource.Agent : CleanupPlanSource.Briefing);
         var named = 0;
         for (var index = 0; index < groups.Count; index++)
         {
@@ -137,7 +163,8 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             foreach (var id in group.MessageIds)
             {
                 named++;
-                if (destination is null || plan.Items.Count >= MaxItems || !eligible.Remove(id, out var message))
+                if (destination is null || plan.Items.Count >= MaxItems || !eligible.Remove(id, out var message)
+                    || versions is not null && versions[id] != message.ContentVersion)
                 {
                     continue;
                 }
@@ -270,6 +297,32 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             return await FinalizeOrphanedAsync(ownerId, plan.Id, ct);
         }
         return plan is null ? null : View(plan, time.GetUtcNow());
+    }
+
+    public async Task<CleanupPlanView?> SetBriefingGroupSelectedAsync(Guid owner, string alias, Guid planId,
+        string groupKey, bool selected, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(owner, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, owner, ct);
+        var now = time.GetUtcNow();
+        var plan = await db.CleanupPlans.Include(p => p.Items).SingleOrDefaultAsync(p => p.Id == planId
+            && p.MailboxAlias == alias && p.Source == CleanupPlanSource.Briefing, ct);
+        if (plan is null || plan.Status != CleanupPlanStatus.Prepared || plan.ExpiresAtUtc <= now
+            || !await InboxBriefingStore.IsCurrentPlanAsync(db, cache, planId, ct))
+        {
+            return null;
+        }
+        var item = plan.Items.SingleOrDefault(i => i.GroupKey == groupKey && !i.Declined);
+        if (item is null)
+        {
+            return null;
+        }
+        item.Excluded = !selected;
+        plan.Digest = CleanupGrouping.Digest(plan.Id, plan.GrantRevision, plan.Items);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return View(plan, now);
     }
 
     // A confirmed or applying plan whose apply job was cancelled, recovered after losing its worker, or removed.
@@ -547,6 +600,8 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             return new(CleanupStartResult.ConnectionChanged, plan.Id);
         }
 
+        var briefingCurrent = plan.Source != CleanupPlanSource.Briefing
+            || await InboxBriefingStore.IsCurrentPlanAsync(db, cache, plan.Id, ct);
         plan.Status = CleanupPlanStatus.Applying;
         var included = plan.Items.Where(i => !i.Excluded).ToList();
         var ids = included.Select(i => i.ProviderMessageId).ToList();
@@ -566,7 +621,8 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         foreach (var item in included)
         {
             current.TryGetValue(item.ProviderMessageId, out var message);
-            var reason = message is null ? IneligibleReason(plan, item, null)
+            var reason = !briefingCurrent ? "The Inbox briefing changed after confirmation."
+                : message is null ? IneligibleReason(plan, item, null)
                 : IneligibleReason(plan, item, new(message.ContentVersion, message.HandledAtUtc, message.Attention, message.Suggestion, message.Kept,
                     nearKept.Contains(item.ProviderMessageId)));
             if (reason is null)
@@ -630,7 +686,9 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         {
             current = current with { NearKept = true };
         }
-        if (IneligibleReason(plan, item, current) is { } reason)
+        var reason = (plan.Source != CleanupPlanSource.Briefing || await InboxBriefingStore.IsCurrentPlanAsync(db, cache, plan.Id, ct))
+            ? IneligibleReason(plan, item, current) : "The Inbox briefing changed after confirmation.";
+        if (reason is not null)
         {
             // A retry already sent a rejected request; that attempt made no change, so it's skipped as well.
             item.Outcome = CleanupItemOutcome.Skipped;
@@ -667,8 +725,8 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         : message.ContentVersion != item.ContentVersion ? "Changed since the preview."
         : message.HandledAtUtc is not null ? "Marked handled after the preview."
         : message.Attention != MailCategory.None ? "Now needs you."
-        // An agent plan chose its own action; it still maps only to the allowlisted destination for that action.
-        : plan.Source == CleanupPlanSource.Agent
+        // Agent and briefing plans may choose an action other than the suggestion, but never another destination.
+        : plan.Source is CleanupPlanSource.Agent or CleanupPlanSource.Briefing
             ? CleanupGrouping.Destination(plan.Provider, item.Action) != item.DestinationId ? "The destination isn't allowed." : KeptReason(message)
         : message.Suggestion is not { } suggestion || CleanupGrouping.Destination(plan.Provider, suggestion) != item.DestinationId
             ? "The suggestion changed since the preview."

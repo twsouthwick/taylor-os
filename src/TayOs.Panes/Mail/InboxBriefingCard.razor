@@ -1,0 +1,359 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.Logging
+@inherits PaneComponent
+@inject IInboxBriefingInputs Inputs
+@inject IAgentOrchestratorService Jobs
+@inject IPaneFailures Failures
+@inject ILogger<InboxBriefingCard> Logger
+
+<section class="inbox-briefing" aria-labelledby="inbox-briefing-title">
+    <header>
+        <h3 id="inbox-briefing-title">Inbox briefing</h3>
+        @if (_mailboxes.Count > 0)
+        {
+            <select aria-label="Briefing mailbox" value="@_alias" @onchange="ChangeMailboxAsync" disabled="@_busy">
+                @foreach (var mailbox in _mailboxes)
+                {
+                    <option value="@mailbox.Alias">@mailbox.DisplayName (@mailbox.ProviderLabel)</option>
+                }
+            </select>
+            <button type="button" @onclick="RefreshAsync" disabled="@(_busy || Active(JobKind.DigestInboxBriefing))">Refresh briefing</button>
+        }
+    </header>
+    @if (_mailboxes.Count > 0)
+    {
+        <details class="briefing-disclosure">
+            <summary>What Copilot sees</summary>
+            <p>@CopilotDisclosure.InboxBriefing</p>
+        </details>
+    }
+    @if (_notice is not null)
+    {
+        <p role="status">@_notice</p>
+    }
+    @if (_refreshStatus is not null && _refreshStatus != _notice)
+    {
+        <p role="status">@_refreshStatus</p>
+    }
+    @if (_mailboxes.Count == 0)
+    {
+        <p>Connect and sync an Inbox to get a briefing.</p>
+    }
+    else if (_briefing is null)
+    {
+        <p>Refresh the briefing to summarize your synced Inbox.</p>
+    }
+    else
+    {
+        var needs = _briefing.Messages.Where(m => m.Section == BriefingSection.NeedsYou).ToArray();
+        var fyi = _briefing.Messages.Where(m => m.Section == BriefingSection.Fyi).ToArray();
+        var junk = _briefing.Messages.Where(m => m.Section == BriefingSection.Junk).ToArray();
+        <p>@needs.Length need you, @fyi.Length are just so you know, and @junk.Length look like junk.</p>
+        @if (_briefing.Omitted > 0)
+        {
+            <p>This briefing covers only the first 40 synced messages, with Needs you first.</p>
+        }
+        <h4>Needs you</h4>
+        @if (needs.Length == 0)
+        {
+            <p>Nothing needs you.</p>
+        }
+        @foreach (var message in needs)
+        {
+            <details @key="message.Id">
+                <summary><strong>@MailFormat.Sender(message.Sender)</strong> · @message.Summary</summary>
+                <div class="briefing-details">
+                    <p><strong>@MailFormat.Subject(message.Subject)</strong></p>
+                    <p>Why it needs you: @message.Why</p>
+                    @for (var i = 0; i < message.Actions.Count; i++)
+                    {
+                        var index = i;
+                        var action = message.Actions[index];
+                        <label class="briefing-action"><input type="checkbox" checked="@action.Done" disabled="@_busy"
+                            @onchange="e => EditAsync(e.Value is true ? BriefingEditKind.CompleteAction : BriefingEditKind.ReopenAction, [message.Id], index)" /> @action.Text</label>
+                    }
+                    @Original(message)
+                    <div class="briefing-controls">
+                        <button type="button" disabled="@_busy" @onclick="() => EditAsync(BriefingEditKind.Handled, [message.Id])">Handled</button>
+                        <button type="button" disabled="@_busy" @onclick="() => EditAsync(BriefingEditKind.NotForMe, [message.Id])">Not for me</button>
+                    </div>
+                </div>
+            </details>
+        }
+
+        <h4>Just so you know</h4>
+        @if (fyi.Length == 0)
+        {
+            <p>No updates.</p>
+        }
+        @foreach (var group in Groups(fyi))
+        {
+            var kept = group.Messages.All(m => m.Keep);
+            <details @key="group.Messages[0].Id">
+                <summary><strong>@group.Title</strong> · @group.Summary (@group.Messages.Length)@(kept ? " · Kept in Inbox" : "")</summary>
+                <div class="briefing-details">
+                    @foreach (var message in group.Messages)
+                    {
+                        <details @key="message.Id">
+                            <summary>@MailFormat.Sender(message.Sender) · @MailFormat.Subject(message.Subject)</summary>
+                            <p>@message.Summary</p>
+                            @Original(message)
+                            <button type="button" disabled="@_busy" @onclick="() => EditAsync(BriefingEditKind.NeedsMe, [message.Id])">Needs me</button>
+                        </details>
+                    }
+                    <button type="button" disabled="@_busy" @onclick="() => EditAsync(kept ? BriefingEditKind.Include : BriefingEditKind.Keep,
+                        group.Messages.Select(m => m.Id).ToArray())">@(kept ? "Include again" : "Keep these in Inbox")</button>
+                </div>
+            </details>
+        }
+        @if (fyi.Any(m => m.CanMove))
+        {
+            <div class="briefing-controls">
+                <label>For these updates
+                    <select @bind="_fyiAction" disabled="@ReviewOpen">
+                        <option>Archive</option>
+                        <option>Delete</option>
+                    </select>
+                </label>
+                <button type="button" disabled="@(!CanReview)" @onclick="() => ReviewAsync(BriefingCleanupScope.Fyi)">Review @_fyiAction</button>
+            </div>
+        }
+        @if (junk.Length > 0)
+        {
+            <h4>Junk to approve</h4>
+            @foreach (var message in junk)
+            {
+                <details @key="message.Id">
+                    <summary><strong>@MailFormat.Sender(message.Sender)</strong> · @message.Summary@(message.Keep ? " · Kept in Inbox" : "")</summary>
+                    <div class="briefing-details">
+                        <p>@MailFormat.Subject(message.Subject)</p>
+                        @Original(message)
+                        <button type="button" disabled="@_busy" @onclick="() => EditAsync(message.Keep ? BriefingEditKind.Include : BriefingEditKind.Keep, [message.Id])">
+                            @(message.Keep ? "Include again" : "Keep in Inbox")
+                        </button>
+                    </div>
+                </details>
+            }
+            <p>Unsubscribe is not available yet.</p>
+            <button type="button" disabled="@(!CanReview || !junk.Any(m => m.CanMove))" @onclick="() => ReviewAsync(BriefingCleanupScope.Junk)">Review junk deletion</button>
+        }
+        <footer class="briefing-apply">
+            <span>@(Mailbox?.CleanupEnabled == true ? "Nothing changes in your mailbox until you apply a review."
+                : "Enable cleanup for this mailbox in Accounts to review changes.")</span>
+            <button type="button" disabled="@(!CanReview || !_briefing.Messages.Any(m => m.CanMove))"
+                @onclick="() => ReviewAsync(BriefingCleanupScope.All)">Apply all</button>
+        </footer>
+        @if (ReviewOpen)
+        {
+            <section class="briefing-review" aria-labelledby="briefing-review-title">
+                <h4 id="briefing-review-title">Review mailbox changes</h4>
+                <p>Account: @Mailbox?.DisplayName. Needs you stays in your Inbox.</p>
+                @if (_plan is { Status: PaneCleanupStatus.Prepared } plan)
+                {
+                    @foreach (var group in plan.Groups)
+                    {
+                        <label class="briefing-action" @key="group.Key">
+                            <input type="checkbox" checked="@(!group.Excluded)" disabled="@_busy"
+                                @onchange="e => SelectAsync(group.Key, e.Value is true)" />
+                            @group.Destination · @MailFormat.Sender(group.Sender) · @MailFormat.Subject(group.Subject)
+                        </label>
+                    }
+                    @if (plan.Groups.Count == 0)
+                    {
+                        <p>None of these messages are still eligible for cleanup.</p>
+                    }
+                    <button type="button" disabled="@(_busy || plan.Included == 0)" @onclick="ApplyAsync">Apply</button>
+                }
+                else
+                {
+                    <p role="status">@(_reviewStatus ?? "Preparing the review…")</p>
+                }
+                <button type="button" disabled="@_busy" @onclick="CloseReview">Cancel review</button>
+            </section>
+        }
+    }
+</section>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
+
+    private IReadOnlyList<PaneInboxMailbox> _mailboxes = [];
+    private InboxBriefing? _briefing;
+    private string? _alias, _notice, _previewId, _reviewStatus, _refreshStatus;
+    private string _fyiAction = "Archive";
+    private PaneCleanupPlan? _plan;
+    private bool _busy;
+    private readonly Dictionary<string, BriefingOriginal?> _originals = new(StringComparer.Ordinal);
+
+    private PaneInboxMailbox? Mailbox => _mailboxes.FirstOrDefault(m => m.Alias == _alias);
+    private bool ReviewOpen => _previewId is not null;
+    private bool CanReview => !_busy && !ReviewOpen && Mailbox?.CleanupEnabled == true;
+    private bool Active(JobKind kind) => Context.WorkItems.Any(j => j.Kind == kind && j.ConnectionAlias == _alias && !j.IsTerminal);
+
+    protected override Task OnParametersSetAsync() => _busy ? Task.CompletedTask : RunAsync(LoadAsync, clearNotice: false);
+
+    private async Task LoadAsync(Guid owner)
+    {
+        _mailboxes = await Inputs.MailboxesAsync(owner, default);
+        if (Mailbox is null)
+        {
+            Reset(_mailboxes.FirstOrDefault()?.Alias);
+        }
+        var briefing = _alias is null ? null : await Inputs.ReadAsync(owner, _alias, default);
+        if (briefing?.Revision != _briefing?.Revision)
+        {
+            CloseReview();
+        }
+        if (briefing?.JobId != _briefing?.JobId)
+        {
+            _originals.Clear();
+        }
+        _briefing = briefing;
+        if (_previewId is { } id && _alias is { } alias)
+        {
+            var job = Context.WorkItems.FirstOrDefault(j => j.Id == id) ?? await Jobs.GetByIdAsync(owner, id);
+            _plan = job?.Status == WorkItemStatus.Completed && Guid.TryParse(id, out var planId)
+                ? await Inputs.ReadPlanAsync(owner, alias, planId, default) : null;
+            _reviewStatus = _plan is { Status: not PaneCleanupStatus.Prepared } ? "The preview is no longer available. Open a new review."
+                : job?.Message;
+        }
+        var refresh = Context.WorkItems.FirstOrDefault(j => j.Kind == JobKind.DigestInboxBriefing && j.ConnectionAlias == _alias);
+        _refreshStatus = refresh is not null && refresh.Status != WorkItemStatus.Completed ? refresh.Message : null;
+    }
+
+    private Task ChangeMailboxAsync(ChangeEventArgs e) => RunAsync(async owner =>
+    {
+        Reset(e.Value?.ToString());
+        await LoadAsync(owner);
+    });
+
+    private void Reset(string? alias)
+    {
+        _alias = alias;
+        _briefing = null;
+        _refreshStatus = null;
+        _originals.Clear();
+        CloseReview();
+    }
+
+    private Task RefreshAsync() => RunAsync(async owner =>
+    {
+        if (_alias is null || Active(JobKind.DigestInboxBriefing)) return;
+        CloseReview();
+        _refreshStatus = (await Jobs.QueueAsync(owner, new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing",
+            Kind: JobKind.DigestInboxBriefing, ConnectionAlias: _alias))).Message;
+        await Context.JobsChanged.InvokeAsync();
+    });
+
+    private Task EditAsync(BriefingEditKind kind, string[] ids, int? index = null) => RunAsync(async owner =>
+    {
+        if (_alias is null || _briefing is null) return;
+        if (!await Inputs.UpdateAsync(owner, _alias, _briefing.Revision, new(kind, ids, index), default))
+        {
+            _notice = "The briefing changed or is refreshing. Review the latest version and try again.";
+        }
+        await LoadAsync(owner);
+    });
+
+    private Task ReviewAsync(BriefingCleanupScope scope) => RunAsync(async owner =>
+    {
+        if (_alias is null || _briefing is null || ReviewOpen || Mailbox?.CleanupEnabled != true) return;
+        var job = await Jobs.QueueAsync(owner, new(Guid.NewGuid().ToString("N"), "mail", "Prepare Inbox briefing cleanup",
+            Kind: JobKind.PrepareBriefingCleanup, ConnectionAlias: _alias)
+        {
+            BriefingCleanup = new(_briefing.JobId, _briefing.Revision, scope, _fyiAction == "Delete")
+        });
+        _previewId = job.Id;
+        await LoadAsync(owner);
+        await Context.JobsChanged.InvokeAsync();
+    });
+
+    private Task SelectAsync(string key, bool selected) => RunAsync(async owner =>
+    {
+        if (_alias is null || _plan is not { } plan) return;
+        _plan = await Inputs.SelectAsync(owner, _alias, plan.Id, key, selected, default);
+        if (_plan is null) _reviewStatus = "The preview changed or expired. Open a new review.";
+    });
+
+    private Task ApplyAsync() => RunAsync(async owner =>
+    {
+        if (_alias is null || _plan is not { Status: PaneCleanupStatus.Prepared, Included: > 0 } plan) return;
+        var job = await Jobs.QueueAsync(owner, new($"apply:{plan.Id:N}", "mail", "Apply Inbox briefing cleanup",
+            Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: _alias, PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest));
+        CloseReview();
+        _notice = $"Cleanup {job.StatusLabel.ToLowerInvariant()}. See Workstreams for progress.";
+        await Context.JobsChanged.InvokeAsync();
+    });
+
+    private void CloseReview()
+    {
+        _previewId = _reviewStatus = null;
+        _plan = null;
+    }
+
+    private Task ToggleOriginalAsync(BriefingMessage message) => RunAsync(async owner =>
+    {
+        if (_alias is not null && !_originals.Remove(message.Id))
+        {
+            _originals[message.Id] = await Inputs.ReadOriginalAsync(owner, _alias, message, default);
+        }
+    });
+
+    private RenderFragment Original(BriefingMessage message) => @<div class="briefing-original">
+        <button type="button" disabled="@_busy" @onclick="() => ToggleOriginalAsync(message)">
+            @(_originals.ContainsKey(message.Id) ? "Hide email" : "Show email")
+        </button>
+        @if (_originals.TryGetValue(message.Id, out var original))
+        {
+            @if (original is not null)
+            {
+                <p class="briefing-body">@(string.IsNullOrWhiteSpace(original.Preview) ? "No synced preview is available." : original.Preview)</p>
+                @if (original.OutlookUrl is { } url)
+                {
+                    <a href="@url" target="_blank" rel="noopener noreferrer">Open in Outlook</a>
+                }
+            }
+            else
+            {
+                <p>This email is no longer available in the synced Inbox.</p>
+            }
+        }
+    </div>;
+
+    private IEnumerable<(string Title, string Summary, BriefingMessage[] Messages)> Groups(BriefingMessage[] fyi)
+    {
+        var remaining = fyi.ToDictionary(m => m.Id, StringComparer.Ordinal);
+        foreach (var group in _briefing!.Groups)
+        {
+            var messages = group.Ids.Select(id => remaining.Remove(id, out var m) ? m : null).OfType<BriefingMessage>().ToArray();
+            if (messages.Length > 0)
+            {
+                yield return (group.Title, messages.Length == group.Ids.Count ? group.Summary : messages[0].Summary, messages);
+            }
+        }
+        foreach (var message in remaining.Values)
+        {
+            yield return (MailFormat.Subject(message.Subject), message.Summary, [message]);
+        }
+    }
+
+    private async Task RunAsync(Func<Guid, Task> action, bool clearNotice = true)
+    {
+        if (_busy) return;
+        _busy = true;
+        if (clearNotice) _notice = null;
+        try
+        {
+            await action(await OwnerIdentity.RequireOwnerAsync(Authentication));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
+        {
+            Logger.LogWarning("Inbox briefing operation failed ({FailureType}).", ex.GetType().Name);
+            _notice = "The briefing action could not be confirmed. Check Workstreams before trying again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

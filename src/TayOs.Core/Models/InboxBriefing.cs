@@ -1,0 +1,20 @@
+namespace TayOs.Models;
+
+public enum BriefingSection { NeedsYou, Fyi, Junk, Handled }
+public enum BriefingCleanupScope { All, Fyi, Junk }
+
+public sealed record BriefingAction(string Text, bool Done = false);
+
+public sealed record BriefingMessage(string Id, int ContentVersion, string Sender, string Subject,
+    BriefingSection OriginalSection, BriefingSection Section, string Summary, string Why,
+    IReadOnlyList<BriefingAction> Actions, bool CanCleanUp, bool Keep = false)
+{
+    public bool CanMove => CanCleanUp && !Keep && Section is BriefingSection.Fyi or BriefingSection.Junk;
+}
+
+public sealed record BriefingGroup(string Title, string Summary, IReadOnlyList<string> Ids);
+
+public sealed record InboxBriefing(Guid JobId, Guid Revision, Guid GrantRevision, DateTimeOffset GeneratedAtUtc,
+    IReadOnlyList<BriefingMessage> Messages, IReadOnlyList<BriefingGroup> Groups, int Omitted);
+
+public sealed record BriefingCleanupRequest(Guid BriefingId, Guid Revision, BriefingCleanupScope Scope, bool DeleteFyi);

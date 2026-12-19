@@ -174,9 +174,11 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         return new InboxToday(mailboxes, needsYou);
     }
 
-    private static async Task<IReadOnlyList<InboxMailboxView>> ReadMailboxesAsync(TayOsDbContext db, CancellationToken ct)
+    internal static async Task<IReadOnlyList<InboxMailboxView>> ReadMailboxesAsync(TayOsDbContext db, CancellationToken ct,
+        bool requireMail = false)
     {
         var mailboxes = await db.ConnectedAccounts.AsNoTracking()
+            .Where(a => !requireMail || (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
             .OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName).ThenBy(a => a.ConnectionId)
             .Select(a => new { a.ConnectionId, a.Provider, a.Mailbox.DisplayName, a.CleanupEnabled })
             .ToListAsync(ct);
