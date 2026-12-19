@@ -147,7 +147,7 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
             _limits[group] = (needed + pageSize - 1) / pageSize * pageSize;
             await LoadAsync(request.CancellationToken);
             page = Overview.Group(group);
-            session.NotifyChanged();
+            await session.RenderAsync();
         }
         return new(page.Messages.Skip(request.StartIndex).Take(request.Count).ToArray(), page.Total);
     }
@@ -178,7 +178,7 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
         finally
         {
             session.Busy.Remove(mailbox.Alias);
-            session.NotifyChanged();
+            await session.RenderAsync();
         }
     }
 }

@@ -24,10 +24,11 @@ public sealed class MailPaneSession(IAgentOrchestratorService orchestrator, IMai
     /// <summary>Reloads the saved Inbox and anything shown from it; set by the pane.</summary>
     public Func<Task> ReloadAsync { get; set; } = () => Task.CompletedTask;
 
-    /// <summary>Raised when state changes that the whole pane shows, such as counts and status messages.</summary>
-    public event Action? Changed;
-
-    public void NotifyChanged() => Changed?.Invoke();
+    /// <summary>
+    /// Re-renders the whole pane after an action changes what it shows, such as counts and status messages; set by the
+    /// pane. Saved data the pane shows reloads through the pane's owner change watches instead.
+    /// </summary>
+    public Func<Task> RenderAsync { get; set; } = () => Task.CompletedTask;
 
     /// <summary>The signed-in owner, rejecting a circuit whose owner changed since the pane loaded.</summary>
     public async Task<Guid> RequireOwnerAsync()

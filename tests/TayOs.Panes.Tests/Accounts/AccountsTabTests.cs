@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
+using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
@@ -159,6 +160,24 @@ public sealed class AccountsTabTests
 
     private static string[] Chips(AngleSharp.Dom.IElement card) =>
         [.. card.QuerySelectorAll(".account-card__chips > *").Select(chip => chip.TextContent.Trim())];
+
+    [Fact]
+    public async Task ReloadsWhenTheOwnersAccountsChange()
+    {
+        var source = new FakeAccounts([], []);
+        var changes = new FakeOwnerChanges();
+        await using var component = CreateContext(source);
+        component.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox("personal")));
+        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Account("personal")));
+        Assert.Single(source.RequestedOwners);
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("personal")));
+        Assert.Equal([OwnerId, OwnerId], source.RequestedOwners);
+    }
 
     internal static BunitContext CreateContext(FakeAccounts source)
     {

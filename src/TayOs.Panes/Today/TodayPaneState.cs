@@ -56,6 +56,13 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         await Task.WhenAll(LoadCalendarsAsync(owner, jobs, jobsChanged), LoadInboxAsync(owner));
     }
 
+    /// <summary>Reloads the saved calendars after they change, queueing any refresh that's now due.</summary>
+    public async Task LoadCalendarsAsync(IReadOnlyList<WorkItemProgress> jobs, Func<Task> jobsChanged) =>
+        await LoadCalendarsAsync(await OwnerIdentity.RequireOwnerAsync(authentication), jobs, jobsChanged);
+
+    /// <summary>Reloads the saved Inbox after it changes.</summary>
+    public async Task LoadInboxAsync() => await LoadInboxAsync(await OwnerIdentity.RequireOwnerAsync(authentication));
+
     /// <summary>The seven-day agenda of included calendars, once the time zone is known.</summary>
     public CalendarAgenda? CreateAgenda(DateTimeOffset now) => Accounts is { Length: > 0 } accounts && Time.Zone is { } zone
         && accounts.Any(account => account.Snapshot is not null)

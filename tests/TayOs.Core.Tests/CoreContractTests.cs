@@ -199,5 +199,6 @@ public sealed class ConnectedAccountFeatureTests
         public string Alias => "alias";
         public AccountProviderKind Provider => Kind;
         public string DisplayName => "Synthetic";
+        public Microsoft.Extensions.Primitives.IChangeToken ChangeToken => new Microsoft.Extensions.Primitives.CancellationChangeToken(CancellationToken.None);
     }
 }

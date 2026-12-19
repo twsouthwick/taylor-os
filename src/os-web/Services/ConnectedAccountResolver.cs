@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Primitives;
+using TayOs.Models;
 
 namespace TayOs.Services;
 
@@ -15,6 +17,7 @@ internal sealed class ConnectedAccountResolver(
     IHttpClientFactory http,
     IServiceProvider services,
     TimeProvider time,
+    IOwnerChanges changes,
     ILogger<ConnectedAccountResolver> logger) : IConnectedAccountResolver, IConnectedAccountBinder
 {
     public async Task<IConnectedAccount?> GetAsync(Guid ownerId, string alias, CancellationToken ct)
@@ -30,6 +33,8 @@ internal sealed class ConnectedAccountResolver(
             return null;
         }
 
+        // Watch before binding, so a reconnect or setting change while binding still fires the token.
+        var changed = changes.Watch(ownerId, ChangeTopic.Account(grant.ConnectionId));
         var client = http.CreateClient(SyncInboxJobHandler.HttpClientName);
         var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, ownerId, grant, client);
         var features = new FeatureCollection();
@@ -37,7 +42,7 @@ internal sealed class ConnectedAccountResolver(
         provider.BindFeatures(
             new AccountBinding(ownerId, grant, tokens, client, scopes, services, settings.Find(grant.Provider)), features);
         return new ConnectedAccount(ownerId, grant.ConnectionId, provider.Kind,
-            string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features));
+            string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features), changed);
     }
 
     /// <summary>Registers the resolver for both the public lookup and grant-based binding.</summary>
@@ -61,7 +66,7 @@ internal interface IConnectedAccountBinder
 }
 
 internal sealed record ConnectedAccount(Guid OwnerId, string Alias, AccountProviderKind Provider, string DisplayName,
-    IFeatureCollection Features) : IConnectedAccount
+    IFeatureCollection Features, IChangeToken ChangeToken) : IConnectedAccount
 {
     public override string ToString() => $"{nameof(ConnectedAccount)} {{ {Provider} }}";
 }

@@ -45,7 +45,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         _version++;
         JobMessage = null;
         StatusMessage = Mailbox.Status;
-        session.NotifyChanged();
+        await session.RenderAsync();
     }
 
     public async Task QueueAsync(JobKind kind, string title)
@@ -87,6 +87,6 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         {
             JobMessage = message;
         }
-        session.NotifyChanged();
+        await session.RenderAsync();
     }
 }

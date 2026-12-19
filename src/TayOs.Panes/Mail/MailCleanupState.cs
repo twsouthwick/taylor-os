@@ -109,7 +109,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         finally
         {
             session.Busy.Remove(mailbox.Alias);
-            session.NotifyChanged();
+            await session.RenderAsync();
         }
     }
 
@@ -129,7 +129,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         {
             session.Logger.LogWarning(exception, "Could not update the cleanup preview.");
             Message = "The change could not be saved. Try again.";
-            session.NotifyChanged();
+            await session.RenderAsync();
         }
     }
 
@@ -235,7 +235,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         finally
         {
             session.Busy.Remove(mailbox.Alias);
-            session.NotifyChanged();
+            await session.RenderAsync();
         }
     }
 

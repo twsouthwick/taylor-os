@@ -637,6 +637,24 @@ public sealed class NewsTabTests
         }
     }
 
+    [Fact]
+    public async Task ReloadsWhenTheOwnersNewsChanges()
+    {
+        var store = new FakeSubscriptions([Daily], []);
+        var changes = new FakeOwnerChanges();
+        await using var context = CreateContext(store);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context,
+            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
+        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.News));
+        Assert.Single(store.Listed);
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
+        Assert.Equal([OwnerId, OwnerId], store.Listed);
+    }
+
     private static BunitContext CreateContext(FakeSubscriptions store, FakeOrchestrator? orchestrator = null,
         bool owner = true, FakeCredentials? credentials = null, FakePublishers? publishers = null)
     {

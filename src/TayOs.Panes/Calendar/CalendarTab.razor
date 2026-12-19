@@ -137,9 +137,15 @@
     private bool _busy;
     private string? _error;
 
-    protected override void OnInitialized() => _from = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
+    protected override async Task OnInitializedAsync()
+    {
+        _from = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
+        // Calendar syncs and account changes publish these; job progress still arrives with the context.
+        Watch([ChangeTopic.Calendar(), ChangeTopic.Account()], LoadAsync);
+        await LoadAsync();
+    }
 
-    protected override async Task OnParametersSetAsync()
+    private async Task LoadAsync()
     {
         var owner = await OwnerIdentity.RequireOwnerAsync(AuthenticationStateTask);
         try

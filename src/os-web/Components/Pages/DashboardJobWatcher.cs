@@ -75,13 +75,10 @@ internal sealed class DashboardJobWatcher(
                 return;
             }
 
+            (IReadOnlyList<WorkItemProgress> Items, string? Error)? rendered = null;
             while (!ct.IsCancellationRequested)
             {
-                var token = new CompositeChangeToken([
-                    changes.Watch(owner.Id, ChangeTopic.Jobs),
-                    changes.Watch(owner.Id, ChangeTopic.Account()),
-                    changes.Watch(owner.Id, ChangeTopic.Inbox()),
-                ]);
+                var token = changes.Watch(owner.Id, ChangeTopic.Jobs);
                 var wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var registration = token.RegisterChangeCallback(static state => ((TaskCompletionSource)state!).TrySetResult(), wake);
 
@@ -91,8 +88,13 @@ internal sealed class DashboardJobWatcher(
                     break;
                 }
 
-                // Other panes use these renders to refresh their own data even if the jobs haven't changed.
-                await changed();
+                // Panes watch their own topics, so render only when the jobs or their status message changed. The
+                // poll fallback re-reads the jobs too, which catches changes made outside this process.
+                if (rendered is not { } last || last.Error != Error || !SameJobs(last.Items, WorkItems))
+                {
+                    rendered = (WorkItems, Error);
+                    await changed();
+                }
                 await wake.Task.WaitAsync(ct);
             }
         }
@@ -104,6 +106,13 @@ internal sealed class DashboardJobWatcher(
             await dispatchError(exception);
         }
     }
+
+    private static bool SameJobs(IReadOnlyList<WorkItemProgress> left, IReadOnlyList<WorkItemProgress> right) =>
+        ReferenceEquals(left, right) || left.Count == right.Count && left.Zip(right).All(pair =>
+            // Summaries and recommendations are lists, so compare them by content.
+            pair.First with { Summaries = pair.Second.Summaries, Recommendations = pair.Second.Recommendations } == pair.Second
+            && pair.First.Summaries.SequenceEqual(pair.Second.Summaries)
+            && pair.First.Recommendations.SequenceEqual(pair.Second.Recommendations));
 
     private async Task RefreshAsync(OwnerScope owner)
     {

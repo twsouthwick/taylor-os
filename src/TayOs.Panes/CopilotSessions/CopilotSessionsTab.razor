@@ -2,7 +2,6 @@
 @using Microsoft.Extensions.Logging
 @using TayOs.Services
 @inherits PaneComponent
-@implements IDisposable
 @inject ICopilotSessionsPaneSource Sessions
 @inject IPaneFailures Failures
 @inject TimeProvider Clock
@@ -164,7 +163,7 @@
         }
     }
 
-    public void Dispose()
+    protected override void Dispose(bool disposing)
     {
         _lifetime.Cancel();
         _lifetime.Dispose();
