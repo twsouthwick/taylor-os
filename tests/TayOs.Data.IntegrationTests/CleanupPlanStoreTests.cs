@@ -32,9 +32,19 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             ("b", MailCategory.None, MailSuggestion.Archive));
 
         var first = await SaveBriefingAsync(2);
+        var revision = Assert.Single(first.Messages, m => m.Id == "a").ContentVersion;
+        var undo = Assert.IsType<InboxAttentionUndo>(await data.Inbox.DismissAsync(data.OwnerId, alias, "a", revision,
+            InboxDisposition.NotForMe, default));
+        var dismissed = Assert.Single((await data.Briefings.ReadAsync(data.OwnerId, alias, default))!.Messages, m => m.Id == "a");
+        Assert.Equal(BriefingSection.Fyi, dismissed.Section);
+        Assert.False(dismissed.CanMove);
+        Assert.True(await data.Inbox.UndoDismissalAsync(data.OwnerId, undo, default));
+        Assert.Equal(BriefingSection.NeedsYou, Assert.Single((await data.Briefings.ReadAsync(data.OwnerId, alias, default))!.Messages,
+            m => m.Id == "a").Section);
         Assert.True(await data.Briefings.UpdateAsync(data.OwnerId, alias, first.Revision, current =>
             current with { Messages = current.Messages.Select(m => m.Id == "a"
                 ? m with { Section = BriefingSection.Handled } : m with { Keep = true }).ToArray() }, default));
+        Assert.Empty((await data.Inbox.GetTodayAsync(data.OwnerId, default)).NeedsYou.Messages);
 
         await data.SeedAsync(data.OwnerId, alias, handled, kept, newcomer);
         await data.ClassifyAsync(data.OwnerId, alias, ("c", MailCategory.Reply, MailSuggestion.Keep));
@@ -51,6 +61,9 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         await data.SeedAsync(data.OwnerId, alias, handled, kept with { Preview = "Delivery update changed." });
         var changed = Assert.IsType<BriefingSnapshot>(await data.Briefings.ReadInputsAsync(data.OwnerId, alias, 1, default));
         Assert.DoesNotContain("b", changed.Corrections.Keys);
+        Assert.True(await data.Briefings.UpdateAsync(data.OwnerId, alias, second.Revision, current =>
+            current with { Messages = current.Messages.Select(m => m with { Section = BriefingSection.Fyi, Keep = true }).ToArray() }, default));
+        Assert.Empty((await data.Inbox.GetTodayAsync(data.OwnerId, default)).NeedsYou.Messages);
 
         async Task<InboxBriefing> SaveBriefingAsync(int limit)
         {
@@ -62,11 +75,80 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             var snapshot = Assert.IsType<BriefingSnapshot>(await data.Briefings.ReadInputsAsync(data.OwnerId, alias, limit, default));
             var briefing = new InboxBriefing(running.Id, Guid.NewGuid(), snapshot.GrantRevision, test.Clock.GetUtcNow(),
                 snapshot.Messages.Select(m => new BriefingMessage(m.Id, m.ContentVersion, m.Sender, m.Subject, m.Section, m.Section,
-                    m.Subject, "", [], m.CanCleanUp)).ToArray(), [], 0) { Corrections = snapshot.Corrections };
+                    m.Subject, "", [], m.CanCleanUp)).ToArray(), [], 0)
+            {
+                Corrections = snapshot.Corrections,
+                UsesSavedDispositions = true
+            };
             Assert.True(await queue.FinishAsync(running, WorkItemStatus.Completed, "Done.", null,
                 new JobResult([], [], 1, 0) { InboxBriefing = briefing }, TimeSpan.Zero, default));
             return briefing;
         }
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LegacyBriefingCorrectionsAreReconciledBeforeInboxReadsOrCleanup(bool cleanupFirst)
+    {
+        await using var test = await CleanupTest.CreateAsync(postgres);
+        var data = test.Data;
+        var alias = await test.ConnectAsync("google", cleanup: true);
+        var owner = data.OwnerId;
+        var inbox = data.Inbox;
+        var briefings = data.Briefings;
+        var queue = data.Queue;
+        var handled = Message("handled", "Old request");
+        var dismissed = Message("dismissed", "Someone else's request");
+        var promoted = Message("promoted", "Please review");
+        var stale = Message("stale", "Previous request");
+        await data.SeedAsync(owner, alias, handled, dismissed, promoted, stale);
+        await data.ClassifyAsync(owner, alias, ("handled", MailCategory.Reply, MailSuggestion.Archive),
+            ("dismissed", MailCategory.Reply, MailSuggestion.Archive), ("promoted", MailCategory.None, MailSuggestion.Archive),
+            ("stale", MailCategory.Reply, MailSuggestion.Archive));
+        var input = Assert.IsType<BriefingSnapshot>(await briefings.ReadInputsAsync(owner, alias, 10, default));
+        var sections = new Dictionary<string, BriefingSection>
+        {
+            ["handled"] = BriefingSection.Handled,
+            ["dismissed"] = BriefingSection.Fyi,
+            ["promoted"] = BriefingSection.NeedsYou,
+            ["stale"] = BriefingSection.Handled
+        };
+        var queued = await queue.EnqueueAsync(owner, new("legacy", "mail", "Refresh",
+            Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias), true, default);
+        var job = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        Assert.Equal(queued.Id, job.Id);
+        var legacy = new InboxBriefing(job.Id, Guid.NewGuid(), input.GrantRevision, test.Clock.GetUtcNow(),
+            input.Messages.Where(m => m.Id != "promoted").Select(m => new BriefingMessage(m.Id, m.ContentVersion, m.Sender,
+                m.Subject, m.Section, sections[m.Id], m.Subject, "", [], m.CanCleanUp, m.Id == "dismissed")).ToArray(), [], 0)
+        {
+            Corrections = input.Messages.ToDictionary(m => m.Id,
+                m => new BriefingCorrection(m.ContentVersion, sections[m.Id], m.Id == "dismissed", []))
+        };
+        Assert.True(await queue.FinishAsync(job, WorkItemStatus.Completed, "Done.", null,
+            new JobResult([], [], 1, 0) { InboxBriefing = legacy }, TimeSpan.Zero, default));
+        await data.SeedAsync(owner, alias, handled, dismissed, promoted, stale with { Preview = "Different content." });
+        await data.ClassifyAsync(owner, alias, ("stale", MailCategory.None, MailSuggestion.Archive));
+
+        if (cleanupFirst)
+        {
+            var preview = await queue.EnqueueAsync(owner, new("preview", "mail", "Review",
+                Kind: JobKind.BuildCleanupPreview, ConnectionAlias: alias), true, default);
+            var running = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+            Assert.Equal(preview.Id, running.Id);
+            var (result, plan) = await data.BriefingCleanup.BuildAsync(owner, alias, running.Id, input.GrantRevision,
+                new(owner, running.Id, running.LeaseToken), default);
+            Assert.Equal(CleanupBuildResult.Saved, result);
+            Assert.Equal(["stale"], await test.IncludedAsync(Assert.IsType<CleanupPlanView>(plan)));
+        }
+
+        var today = await inbox.GetTodayAsync(owner, default);
+        Assert.Equal("promoted", Assert.Single(today.NeedsYou.Messages).MessageId);
+        var briefing = Assert.IsType<InboxBriefing>(await briefings.ReadAsync(owner, alias, default));
+        var kept = Assert.Single(briefing.Messages);
+        Assert.Equal(("dismissed", BriefingSection.Fyi, true), (kept.Id, kept.Section, kept.KeepLocked));
+        Assert.True(await inbox.SetHandledAsync(owner, alias, "handled", false, default));
+        Assert.Contains((await inbox.GetTodayAsync(owner, default)).NeedsYou.Messages, m => m.MessageId == "handled");
     }
 
     [PostgresFact]
@@ -119,10 +201,23 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
         Assert.True(await store.UpdateAsync(data.OwnerId, alias, briefing.Revision, current =>
             current with { Messages = current.Messages.Select(m => m.Id == "n1" ? m with { Section = BriefingSection.NeedsYou } : m).ToArray() }, default));
+        await data.ClassifyAsync(data.OwnerId, alias, ("n1", MailCategory.None, MailSuggestion.Delete));
+        Assert.Contains((await data.Inbox.GetTodayAsync(data.OwnerId, default)).NeedsYou.Messages, m => m.MessageId == "n1");
+        var refreshed = Assert.IsType<BriefingSnapshot>(await store.ReadInputsAsync(data.OwnerId, alias, 40, default));
+        var promoted = Assert.Single(refreshed.Messages, m => m.Id == "n1");
+        Assert.Equal(BriefingSection.NeedsYou, promoted.Section);
+        Assert.False(promoted.CanCleanUp);
         var started = await plans.BeginApplyAsync(data.OwnerId, applyJob.Id, Lease(applyJob), default);
         Assert.Equal(CleanupStartResult.Started, started.Result);
         Assert.Equal(2, started.Skipped);
         Assert.Empty(started.Items!);
+        await plans.FinishApplyAsync(data.OwnerId, started.PlanId, "No eligible items.", default);
+        Assert.True(await queue.FinishAsync(applyJob, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+
+        Assert.Equal(InboxWriteResult.Saved, (await data.ApplyAsync(data.OwnerId, alias,
+            new([Message("n1", "New content")], [], false, "changed", false))).Result);
+        await data.ClassifyAsync(data.OwnerId, alias, ("n1", MailCategory.None, MailSuggestion.Archive));
+        Assert.DoesNotContain((await data.Inbox.GetTodayAsync(data.OwnerId, default)).NeedsYou.Messages, m => m.MessageId == "n1");
 
         async Task<JobSnapshot> QueueAndClaimAsync(TabWorkRequest request)
         {

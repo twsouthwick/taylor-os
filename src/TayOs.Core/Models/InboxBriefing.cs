@@ -9,7 +9,9 @@ public sealed record BriefingMessage(string Id, int ContentVersion, string Sende
     BriefingSection OriginalSection, BriefingSection Section, string Summary, string Why,
     IReadOnlyList<BriefingAction> Actions, bool CanCleanUp, bool Keep = false)
 {
-    public bool CanMove => CanCleanUp && !Keep && OriginalSection != BriefingSection.NeedsYou
+    public bool KeepLocked { get; init; }
+
+    public bool CanMove => CanCleanUp && !Keep && !KeepLocked && OriginalSection != BriefingSection.NeedsYou
         && Section is BriefingSection.Fyi or BriefingSection.Junk;
 }
 
@@ -20,6 +22,8 @@ public sealed record BriefingCorrection(int ContentVersion, BriefingSection? Sec
 public sealed record InboxBriefing(Guid JobId, Guid Revision, Guid GrantRevision, DateTimeOffset GeneratedAtUtc,
     IReadOnlyList<BriefingMessage> Messages, IReadOnlyList<BriefingGroup> Groups, int Omitted)
 {
+    public bool UsesSavedDispositions { get; init; }
+
     // Corrections include current-version messages outside the bounded briefing window.
     public IReadOnlyDictionary<string, BriefingCorrection> Corrections { get; init; } =
         new Dictionary<string, BriefingCorrection>(StringComparer.Ordinal);

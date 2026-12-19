@@ -8,8 +8,8 @@ public sealed class TodayPaneView : PaneView<TodayTab>, IPaneView
 
     public IEnumerable<TodayItem> TodayItems =>
     [
-        TodayItem.For<TodayAgendaItem>("today-agenda", TodayItemPlacement.Main),
-        TodayItem.For<TodayNeedsYouItem>("today-needs-you"),
-        TodayItem.For<TodayActiveJobsItem>("today-active-jobs")
+        TodayItem.For<TodayNowNextItem>("today-now-next", TodayItemPlacement.Top),
+        TodayItem.For<TodayNeedsYouItem>("today-needs-you", TodayItemPlacement.Primary),
+        TodayItem.For<TodayAgendaItem>("today-agenda", TodayItemPlacement.Main)
     ];
 }

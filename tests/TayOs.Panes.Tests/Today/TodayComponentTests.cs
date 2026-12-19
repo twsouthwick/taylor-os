@@ -15,20 +15,31 @@ public sealed class TodayComponentTests
     private static readonly PaneInboxMailbox Gmail = new("gmail-1", "Alice Gmail", "Gmail", Now.AddMinutes(-5), null, false, false);
 
     [Fact]
-    public async Task AgendaExpandsTodayAndTomorrowAndFoldsTheRestOfTheWeek()
+    public async Task WeekMarksBusyTimeAndConflictsAndExpandsOnlySelectedDay()
     {
         await using var ui = new BunitContext();
         var standup = Event("Standup", 10, 11);
+        var tomorrow = Event("Planning", 10, 11) with { Start = Now.AddDays(1).AddHours(2), End = Now.AddDays(1).AddHours(3) };
         var agenda = CalendarAgenda.Create([new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
-            [new OutlookCalendar("work", "Work", [standup, Event("Design", 10.5, 11.5)])])], Now, TimeZoneInfo.Utc);
+            [new OutlookCalendar("work", "Work", [standup, Event("Design", 10.5, 11.5), tomorrow])])], Now, TimeZoneInfo.Utc);
+        var opened = false;
+        var card = ui.Render<TodayWeek>(parameters => parameters.Add(a => a.Agenda, agenda).Add(a => a.Time, Utc)
+            .Add(a => a.OnCalendar, () => opened = true));
 
-        var card = ui.Render<TodayAgenda>(parameters => parameters.Add(a => a.Agenda, agenda).Add(a => a.Time, Utc));
+        Assert.Equal(7, card.FindAll(".week-strip button").Count);
+        Assert.Equal("6", card.Find("meter").GetAttribute("value"));
+        Assert.Contains("2 events", card.Find(".week-strip button").TextContent);
+        Assert.Single(card.FindAll(".week-conflict"));
+        Assert.Empty(card.FindAll(".agenda-day"));
+        await card.FindAll(".week-strip button")[1].ClickAsync(new());
+        Assert.Contains("Planning", card.Find("#today-week-detail").TextContent);
+        Assert.DoesNotContain("Standup", card.Find("#today-week-detail").TextContent);
+        await card.FindAll("button").Last().ClickAsync(new());
+        Assert.True(opened);
 
-        Assert.Equal("Agenda", card.Find("h3").TextContent.Trim());
-        Assert.Equal(2, card.FindAll(".today-agenda > .agenda-day, section > .agenda-day").Count);
-        Assert.Equal($"Next {agenda.Days.Length - 2} days", card.Find("details.today-agenda__later summary").TextContent);
-        Assert.Equal(agenda.Days.Length - 2, card.FindAll("details .agenda-day").Count);
-        Assert.Contains("Standup overlaps Design", card.Find(".today-agenda__conflicts").TextContent);
+        var timeline = ui.Render<TodayAgenda>(parameters => parameters.Add(a => a.Agenda, agenda).Add(a => a.Time, Utc).Add(a => a.Now, Now));
+        Assert.Single(timeline.FindAll(".agenda-day"));
+        Assert.Contains("Tomorrow · 1 event · First: Planning", timeline.Find(".today-agenda__tomorrow").TextContent);
     }
 
     [Fact]
@@ -46,59 +57,45 @@ public sealed class TodayComponentTests
     public async Task AgendaDayFlagsConflictsDeclinesAndFreeTime()
     {
         await using var ui = new BunitContext();
-        var standup = Event("Standup", 10, 11);
-        var declined = Event("Lunch", 12, 13) with { Response = "declined" };
-        var day = new AgendaDay(DateOnly.FromDateTime(Now.UtcDateTime), [standup, declined],
-            [new CalendarSlot(Now.AddHours(5), Now.AddHours(9))]);
+        var declined = Event("Lunch", 10, 11) with { Response = "declined" };
+        var agenda = CalendarAgenda.Create([new CalendarSnapshot(Now.AddDays(-1), Now.AddDays(8),
+            [new OutlookCalendar("work", "Work", [Event("Standup", 10, 11), Event("Design", 10.5, 11.5),
+                Event("Retro", 11.25, 12), Event("Touching event", 12, 12.5), declined])])], Now, TimeZoneInfo.Utc);
+        var day = agenda.Days[0];
 
         var view = ui.Render<AgendaDayView>(parameters => parameters
-            .Add(d => d.Day, day).Add(d => d.Label, "Today").Add(d => d.Time, Utc)
-            .Add(d => d.Conflicted, new HashSet<CalendarEvent> { standup }).Add(d => d.ShowFreeTime, true));
+            .Add(d => d.Day, day).Add(d => d.Time, Utc).Add(d => d.Now, Now));
 
-        Assert.StartsWith("Today: ", view.Find("h4").TextContent);
-        var events = view.FindAll(".agenda-event");
-        Assert.Equal("Overlap", events[0].QuerySelector(".status-chip")?.TextContent);
-        Assert.Equal("true", events[1].GetAttribute("data-declined"));
-        Assert.Equal("Declined", events[1].QuerySelector(".status-chip")?.TextContent);
-        Assert.StartsWith("Free: ", view.Find(".agenda-day__free").TextContent);
-
-        view.Render(parameters => parameters.Add(d => d.Day, day with { Events = [] }).Add(d => d.ShowFreeTime, false));
-        Assert.Equal("No saved events.", view.Find(".agenda-day__empty").TextContent);
-        Assert.Empty(view.FindAll(".agenda-day__free"));
+        var overlap = Assert.Single(view.FindAll(".agenda-overlap"));
+        Assert.Equal(3, overlap.QuerySelectorAll(".agenda-event").Length);
+        Assert.Equal("Overlap", overlap.QuerySelector(".status-chip")?.TextContent);
+        var declinedRow = view.Find(".agenda-event[data-declined]");
+        Assert.Equal("Declined", declinedRow.QuerySelector(".status-chip")?.TextContent);
+        Assert.Contains("Free", view.Find(".agenda-free").TextContent);
+        Assert.StartsWith("Now", view.Find("ol > li").TextContent);
     }
 
     [Fact]
-    public async Task NeedsYouCountsMessagesAndReportsMarkHandled()
+    public async Task NeedsYouShowsSixRowsAndLinksToASelectedMessageOrAll()
     {
         await using var ui = new BunitContext();
-        PaneInboxMessage? handled = null;
+        PaneDestination? destination = null;
         var message = new PaneInboxMessage(Gmail.Alias, "a", "sender@example.test", "", Now, false, null, null, "Reply");
+        var messages = Enumerable.Range(0, 9).Select(i => message with { MessageId = i.ToString() }).ToArray();
 
         var card = ui.Render<TodayNeedsYou>(parameters => parameters
-            .Add(c => c.Inbox, new PaneInboxToday([Gmail with { LastError = "Sync failed." }], new(PaneInboxGroup.NeedsYou, 3, [message])))
-            .Add(c => c.Time, Utc).Add(c => c.OnMarkHandled, value => handled = value));
+            .Add(c => c.Inbox, new PaneInboxToday([Gmail with { LastError = "Sync failed." }], new(PaneInboxGroup.NeedsYou, 9, messages)))
+            .Add(c => c.Now, Now).Add(c => c.OnMail, value => destination = value));
 
-        Assert.Equal("3", card.Find(".today-card__count").TextContent);
+        Assert.Equal(6, card.FindAll(".today-message").Count);
+        Assert.Equal("9", card.Find(".today-card__count").TextContent);
         Assert.Equal("(No subject)", card.Find(".today-message strong").TextContent);
-        Assert.Equal("Showing 1 of 3. See the rest in Mail.", card.Find(".today-card__more").TextContent);
+        Assert.Equal("View all 9 in Mail", card.Find(".today-mail-link").TextContent);
         Assert.Contains("See Sources", card.Find(".today-card__warning").TextContent);
-        await card.InvokeAsync(() => card.Find("button").Click());
-        Assert.Same(message, handled);
-    }
-
-    [Fact]
-    public async Task ActiveJobsListOnlyUnfinishedJobs()
-    {
-        await using var ui = new BunitContext();
-
-        var card = ui.Render<TodayActiveJobs>(parameters => parameters.Add(c => c.Jobs,
-            [Job("a", WorkItemStatus.Running), Job("b", WorkItemStatus.Completed)]));
-
-        Assert.Equal("a — Running: Running", Assert.Single(card.FindAll("li")).TextContent);
-        Assert.Equal("1", card.Find(".today-card__count").TextContent);
-        card.Render(parameters => parameters.Add(c => c.Jobs, []));
-        Assert.Equal("No active jobs.", card.Find(".today-card__empty").TextContent);
-        Assert.Empty(card.FindAll(".today-card__count"));
+        await card.FindAll(".today-row-menu button").First(button => button.TextContent.Trim() == "Open in Mail").ClickAsync(new());
+        Assert.Equal(PaneDestination.MailNeedsYou(Gmail.Alias, "0"), destination);
+        await card.Find(".today-mail-link").ClickAsync(new());
+        Assert.Equal(PaneDestination.MailNeedsYou(), destination);
     }
 
     [Fact]

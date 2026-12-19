@@ -110,6 +110,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             ui.Services.AddSingleton(calendars);
             ui.Services.AddSharedPaneInputs().AddCalendarPaneInputs().AddTodayPaneInputs().AddPaneView<TodayPaneView>();
             ui.Services.AddSingleton(new InboxStore(contexts, clock, cache));
+            ui.Services.AddSingleton(new InboxBriefingStore(contexts, cache, clock));
+            ui.Services.AddLogging();
             ui.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
             ui.Services.AddSingleton<TimeProvider>(clock);
             ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);

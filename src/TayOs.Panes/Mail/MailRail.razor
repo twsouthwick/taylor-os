@@ -14,6 +14,7 @@
         <PaneRailSection Title="Tools">
             @if (ShowFolders)
             {
+                <PaneRailItem Text="Briefing" Selected="@(View == MailView.Briefing)" OnSelected="() => OnShowView.InvokeAsync(MailView.Briefing)" />
                 <PaneRailItem Text="Cleanup" Selected="@(View == MailView.Cleanup)" OnSelected="() => OnShowView.InvokeAsync(MailView.Cleanup)" />
             }
             <PaneRailItem Text="Settings" Selected="@(View == MailView.Settings)" OnSelected="() => OnShowView.InvokeAsync(MailView.Settings)" />

@@ -66,6 +66,10 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         {
             return (stop.Value, existing);
         }
+        if (cache is not null)
+        {
+            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, ownerId, cache, time, alias, ct);
+        }
 
         var candidates = Candidates(db, alias, semantic);
         var total = await candidates.CountAsync(ct);
@@ -131,6 +135,10 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         if (stop is not null)
         {
             return (stop.Value, existing, 0);
+        }
+        if (cache is not null)
+        {
+            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, ownerId, cache, time, alias, ct);
         }
 
         Dictionary<string, int>? versions = null;
@@ -599,6 +607,10 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
             await transaction.CommitAsync(ct);
             return new(CleanupStartResult.ConnectionChanged, plan.Id);
         }
+        if (cache is not null)
+        {
+            await InboxBriefingStore.ReconcileLegacyCorrectionsLockedAsync(db, ownerId, cache, time, plan.MailboxAlias, ct);
+        }
 
         var briefingCurrent = plan.Source != CleanupPlanSource.Briefing
             || await InboxBriefingStore.IsCurrentPlanAsync(db, cache, plan.Id, ct);
@@ -724,6 +736,7 @@ internal sealed class CleanupPlanStore(OwnerScopedDbContextFactory contexts, Tim
         message is null ? "No longer in the synced Inbox."
         : message.ContentVersion != item.ContentVersion ? "Changed since the preview."
         : message.HandledAtUtc is not null ? "Marked handled after the preview."
+        : message.Attention == MailCategory.NotForMe ? "Marked as not for you after the preview."
         : message.Attention != MailCategory.None ? "Now needs you."
         // Agent and briefing plans may choose an action other than the suggestion, but never another destination.
         : plan.Source is CleanupPlanSource.Agent or CleanupPlanSource.Briefing

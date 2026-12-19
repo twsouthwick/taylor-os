@@ -15,13 +15,17 @@ internal sealed record InboxMessageView(
     DateTimeOffset? HandledAtUtc, MailCategory? Attention, MailSuggestion? Suggestion, string? Rationale, int ThreadCount = 1,
     SenderKeep SenderKeep = SenderKeep.None)
 {
+    public int ContentVersion { get; init; }
+
     public InboxGroup Group => HandledAtUtc is not null ? InboxGroup.LeftAlone
-        : Attention is { } attention && attention != MailCategory.None ? InboxGroup.NeedsYou
+        : NeedsAttention(Attention) ? InboxGroup.NeedsYou
+        : Attention == MailCategory.NotForMe ? InboxGroup.LeftAlone
         : SenderKeep != SenderKeep.None ? InboxGroup.LeftAlone
         : Suggestion is MailSuggestion.Archive or MailSuggestion.Delete ? InboxGroup.SuggestedCleanup
         : InboxGroup.LeftAlone;
 
     public string StatusLabel => HandledAtUtc is not null ? "Handled"
+        : Attention == MailCategory.NotForMe ? "Not for me"
         : Attention is null ? "Not classified yet"
         : Group switch
         {
@@ -30,6 +34,7 @@ internal sealed record InboxMessageView(
                 MailCategory.Reply => "Reply",
                 MailCategory.TakeAction => "Take action",
                 MailCategory.Verify => "Verify",
+                MailCategory.NeedsMe => "Needs me",
                 _ => "Read"
             },
             InboxGroup.SuggestedCleanup => Suggestion == MailSuggestion.Delete ? "Suggested: delete" : "Suggested: archive",
@@ -39,10 +44,13 @@ internal sealed record InboxMessageView(
     /// <summary>Why a message in Left alone isn't suggested for cleanup; null in the other groups.</summary>
     public string? LeftAloneReason => Group != InboxGroup.LeftAlone ? null
         : HandledAtUtc is not null ? "You marked this handled in Taylor OS."
+        : Attention == MailCategory.NotForMe ? "You marked this as not for you."
         : Attention is null ? "Not classified yet. Classify with Copilot to get suggestions."
         : SenderKeep == SenderKeep.Always ? "You chose to always keep mail from this sender in this mailbox."
         : SenderKeep == SenderKeep.Learned ? "Taylor OS learned to keep this sender because you declined its cleanup before."
         : "Copilot suggested keeping it.";
+
+    internal static bool NeedsAttention(MailCategory? attention) => attention is not (null or MailCategory.None or MailCategory.NotForMe);
 }
 
 /// <summary>Whether a keep rule protects the sender's mail in its mailbox.</summary>
@@ -68,6 +76,11 @@ internal sealed record InboxGroupPage(InboxGroup Group, int Total, IReadOnlyList
 }
 
 internal sealed record InboxToday(IReadOnlyList<InboxMailboxView> Mailboxes, InboxGroupPage NeedsYou);
+
+internal enum InboxDisposition { Handled, NotForMe, NeedsMe }
+
+internal sealed record InboxAttentionUndo(string Alias, string MessageId, int ContentVersion, Guid GrantRevision,
+    InboxDisposition Disposition, DateTimeOffset ChangedAt, MailCategory? Attention, DateTimeOffset? ClassifiedAt);
 
 internal sealed record InboxOverview(IReadOnlyList<InboxMailboxView> Mailboxes, IReadOnlyList<InboxGroupPage> Groups, int NeedsYouTotal)
 {
@@ -141,6 +154,7 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     public async Task<InboxOverview> GetOverviewAsync(Guid ownerId, InboxQuery query, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, ownerId, cache, time, null, ct);
         var mailboxes = await ReadMailboxesAsync(db, ct);
         var filtered = db.InboxMessages.AsNoTracking();
         if (!string.IsNullOrEmpty(query.Mailbox))
@@ -169,8 +183,13 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     public async Task<InboxToday> GetTodayAsync(Guid ownerId, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
-        var mailboxes = await ReadMailboxesAsync(db, ct);
-        var needsYou = await ReadGroupAsync(ownerId, db, db.InboxMessages.AsNoTracking(), InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
+        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, ownerId, cache, time, null, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        var mailboxes = await ReadMailboxesAsync(db, ct, requireMail: true);
+        var aliases = mailboxes.Select(mailbox => mailbox.Alias).ToArray();
+        var messages = db.InboxMessages.AsNoTracking().Where(message => aliases.Contains(message.MailboxAlias));
+        var needsYou = await ReadGroupAsync(ownerId, db, messages, InboxGroup.NeedsYou, InboxSort.Newest, InboxQuery.PageSize, ct);
+        await transaction.CommitAsync(ct);
         return new InboxToday(mailboxes, needsYou);
     }
 
@@ -207,9 +226,11 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
                 m.ConversationId == null ? 1 : all.Count(o => o.MailboxAlias == m.MailboxAlias && o.ConversationId == m.ConversationId),
                 keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey && p.KeepAlways) ? SenderKeep.Always
                     : keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey) ? SenderKeep.Learned
-                    : SenderKeep.None))
+                    : SenderKeep.None) { ContentVersion = m.ContentVersion })
             .ToListAsync(ct);
-        var page = storedPage.Select(m => m.Rationale is null ? m : m with
+        var page = storedPage.Select(m => m.Attention == MailCategory.NeedsMe
+            ? m with { Rationale = "You marked this as needing you." }
+            : m.Rationale is null ? m : m with
         {
             // An unreadable explanation affects only this message; its suggestion is still shown.
             Rationale = ProtectedCache.TryUnprotect(cache.ForMailbox(ownerId, m.MailboxAlias, "rationale", m.MessageId),
@@ -225,12 +246,13 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         var keeping = InboxSenderPreference.Keeping(db.InboxSenderPreferences);
         return group switch
         {
-            InboxGroup.NeedsYou => messages.Where(m => m.HandledAtUtc == null && m.Attention != null && m.Attention != MailCategory.None),
+            InboxGroup.NeedsYou => messages.Where(m => m.HandledAtUtc == null && m.Attention != null
+                && m.Attention != MailCategory.None && m.Attention != MailCategory.NotForMe),
             InboxGroup.SuggestedCleanup => messages.Where(m => m.HandledAtUtc == null
                 && (m.Attention == null || m.Attention == MailCategory.None)
                 && (m.Suggestion == MailSuggestion.Archive || m.Suggestion == MailSuggestion.Delete)
                 && !keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey)),
-            _ => messages.Where(m => m.HandledAtUtc != null
+            _ => messages.Where(m => m.HandledAtUtc != null || m.Attention == MailCategory.NotForMe
                 || ((m.Attention == null || m.Attention == MailCategory.None)
                     && (m.Suggestion == null || (m.Suggestion != MailSuggestion.Archive && m.Suggestion != MailSuggestion.Delete)
                         || keeping.Any(p => p.MailboxAlias == m.MailboxAlias && p.SenderKey == m.SenderKey))))
@@ -393,9 +415,79 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
     public async Task<bool> SetHandledAsync(Guid ownerId, string alias, string messageId, bool handled, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await InboxBriefingStore.ReconcileLegacyCorrectionsAsync(db, ownerId, cache, time, alias, ct);
         DateTimeOffset? value = handled ? time.GetUtcNow() : null;
         return await db.InboxMessages.Where(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId)
             .ExecuteUpdateAsync(s => s.SetProperty(m => m.HandledAtUtc, value), ct) == 1;
+    }
+
+    public async Task<InboxAttentionUndo?> DismissAsync(Guid ownerId, string alias, string messageId, int contentVersion,
+        InboxDisposition disposition, CancellationToken ct)
+    {
+        if (disposition is not (InboxDisposition.Handled or InboxDisposition.NotForMe))
+        {
+            throw new ArgumentOutOfRangeException(nameof(disposition));
+        }
+
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await OwnerScopedDbContextFactory.LockOwnerAsync(db, ownerId, ct);
+        var grant = await db.ConnectedAccounts.Where(a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
+            .Select(a => (Guid?)a.Revision).SingleOrDefaultAsync(ct);
+        var message = await db.InboxMessages.SingleOrDefaultAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId
+            && m.ContentVersion == contentVersion && m.HandledAtUtc == null, ct);
+        if (grant is null || message is null || !InboxMessageView.NeedsAttention(message.Attention))
+        {
+            return null;
+        }
+
+        // PostgreSQL timestamps have microsecond precision; undo compares the exact stored stamp.
+        var now = time.GetUtcNow();
+        var at = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+        var undo = new InboxAttentionUndo(alias, messageId, contentVersion, grant.Value, disposition, at,
+            message.Attention, message.ClassifiedAtUtc);
+        SetDisposition(message, disposition, at);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return undo;
+    }
+
+    public async Task<bool> UndoDismissalAsync(Guid ownerId, InboxAttentionUndo undo, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ownerId, ct);
+        var message = db.InboxMessages.Where(m => m.MailboxAlias == undo.Alias && m.ProviderMessageId == undo.MessageId
+            && m.ContentVersion == undo.ContentVersion && db.ConnectedAccounts.Any(a => a.ConnectionId == undo.Alias
+                && a.Revision == undo.GrantRevision && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0));
+        return undo.Disposition switch
+        {
+            InboxDisposition.Handled => await message.Where(m => m.HandledAtUtc == undo.ChangedAt)
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.HandledAtUtc, (DateTimeOffset?)null), ct) == 1,
+            InboxDisposition.NotForMe => await message.Where(m => m.HandledAtUtc == null && m.Attention == MailCategory.NotForMe
+                    && m.ClassifiedAtUtc == undo.ChangedAt)
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.Attention, undo.Attention)
+                    .SetProperty(m => m.ClassifiedAtUtc, undo.ClassifiedAt), ct) == 1,
+            _ => throw new ArgumentOutOfRangeException(nameof(undo))
+        };
+    }
+
+    internal static void SetDisposition(InboxMessageRecord message, InboxDisposition disposition, DateTimeOffset at)
+    {
+        switch (disposition)
+        {
+            case InboxDisposition.Handled:
+                message.HandledAtUtc = at;
+                break;
+            case InboxDisposition.NotForMe:
+                message.Attention = MailCategory.NotForMe;
+                message.ClassifiedAtUtc = at;
+                break;
+            case InboxDisposition.NeedsMe:
+                message.Attention = MailCategory.NeedsMe;
+                message.ClassifiedAtUtc = at;
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(disposition));
+        }
     }
 
     /// <summary>
@@ -490,7 +582,8 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
         }
         return await messages
             .Select(m => new InboxThreadMessage(m.MailboxAlias, m.ConversationId, m.ProviderMessageId, m.Sender, m.Subject,
-                m.ReceivedAtUtc, m.HandledAtUtc == null && m.Attention != null && m.Attention != MailCategory.None))
+                m.ReceivedAtUtc, m.HandledAtUtc == null && m.Attention != null
+                    && m.Attention != MailCategory.None && m.Attention != MailCategory.NotForMe))
             .ToListAsync(ct);
     }
 
@@ -562,7 +655,8 @@ internal sealed class InboxStore(OwnerScopedDbContextFactory contexts, TimeProvi
 
             var rationale = cache.ForMailbox(ownerId, alias, "rationale", id).Protect(CleanRationale(classification.Reason));
             await db.InboxMessages
-                .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == id && m.ContentVersion == version)
+                .Where(m => m.MailboxAlias == alias && m.ProviderMessageId == id && m.ContentVersion == version
+                    && m.Attention != MailCategory.NotForMe && m.Attention != MailCategory.NeedsMe)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(m => m.Attention, classification.Category)
                     .SetProperty(m => m.Suggestion, classification.Suggestion)

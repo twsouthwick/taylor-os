@@ -1,5 +1,9 @@
 <div class="today-sources">
     <TodayCard Title="Calendars" HeadingId="today-calendars-heading">
+        @if (CalendarError is not null)
+        {
+            <p role="status">@CalendarError</p>
+        }
         @if (Accounts is { } accounts)
         {
             @if (accounts.Length == 0)
@@ -15,8 +19,16 @@
                                 OnIncludeChanged="change => OnIncludeChanged.InvokeAsync((account.Id, change.Calendar, change.Included))" />
             }
         }
+        else if (CalendarError is null)
+        {
+            <TodaySkeleton Label="Loading calendar sources" />
+        }
     </TodayCard>
     <TodayCard Title="Inbox refresh" HeadingId="today-inbox-heading">
+        @if (InboxError is not null)
+        {
+            <p role="status">@InboxError</p>
+        }
         @if (Inbox is { } inbox)
         {
             @if (inbox.Mailboxes.Count == 0)
@@ -30,6 +42,10 @@
                              OnRefresh="() => OnRefreshInbox.InvokeAsync(mailbox)" />
             }
         }
+        else if (InboxError is null)
+        {
+            <TodaySkeleton Label="Loading Inbox sources" />
+        }
     </TodayCard>
 </div>
 
@@ -37,6 +53,8 @@
     [Parameter] public CalendarAccount[]? Accounts { get; set; }
 
     [Parameter] public PaneInboxToday? Inbox { get; set; }
+    [Parameter] public string? CalendarError { get; set; }
+    [Parameter] public string? InboxError { get; set; }
 
     [Parameter] public IReadOnlyList<WorkItemProgress> Jobs { get; set; } = [];
 

@@ -312,6 +312,9 @@ public sealed class SyncCalendarJobHandlerTests
         : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(respond(request)) });
+            Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StringContent(respond(request), System.Text.Encoding.UTF8, "application/json")
+            });
     }
 }

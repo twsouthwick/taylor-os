@@ -1,10 +1,16 @@
 @inherits PaneComponent
 
-<TodayAgenda Agenda="@(State.AgendaPlaceholder(Context.WorkItems) is null ? State.CreateAgenda() : null)"
-             Placeholder="@State.AgendaPlaceholder(Context.WorkItems)" Time="State.Time" />
+<TodayAgenda Agenda="Host.Agenda" Now="Host.Now" Placeholder="@State.AgendaPlaceholder(Context.WorkItems)"
+             Warning="@State.CalendarWarning(Context.WorkItems)" Time="State.Time"
+             Loading="Loading" />
+<TodayWeek Agenda="Host.Agenda" Time="State.Time" Loading="Loading" OnCalendar="OpenCalendarAsync" />
 
 @code {
     [CascadingParameter] public TodayItemHost Host { get; set; } = default!;
 
     private TodayPaneState State => Host.State;
+    private bool Loading => State.Accounts is null && State.CalendarError is null
+        || State.Accounts is { Length: > 0 } && State.Time.Zone is null;
+
+    private Task OpenCalendarAsync() => Navigation?.Navigate.InvokeAsync(new("calendar")) ?? Task.CompletedTask;
 }

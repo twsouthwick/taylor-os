@@ -1,0 +1,118 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.Logging
+@inherits PaneComponent
+@inject IInboxBriefingInputs Inputs
+@inject IAgentOrchestratorService Jobs
+@inject IPaneFailures Failures
+@inject ILogger<InboxDigestCard> Logger
+
+<section class="inbox-digest" aria-labelledby="inbox-digest-title">
+    <h3 id="inbox-digest-title">Inbox digest</h3>
+    @if (_loading)
+    {
+        <TodaySkeleton Label="Loading Inbox digest" />
+    }
+    else
+    {
+        @if (_mailboxes.Count > 1)
+        {
+            <select aria-label="Digest mailbox" value="@_alias" disabled="@_busy" @onchange="ChangeMailboxAsync">
+                @foreach (var mailbox in _mailboxes)
+                {
+                    <option value="@mailbox.Alias">@mailbox.DisplayName</option>
+                }
+            </select>
+        }
+        @if (_notice is not null)
+        {
+            <p class="digest-notice" role="status">@_notice</p>
+        }
+        @if (_briefing is { } briefing)
+        {
+            <p class="digest-counts"><strong>@briefing.Messages.Count(m => m.Section == BriefingSection.Fyi)</strong> FYI
+                <span aria-hidden="true">·</span> <strong>@briefing.Messages.Count(m => m.Section == BriefingSection.Junk)</strong> junk</p>
+        }
+        else if (_notice is null)
+        {
+            <p>@(_alias is null ? "Connect a mailbox to get an Inbox digest." : "No saved briefing yet.")</p>
+        }
+        @if (_alias is { } alias)
+        {
+            <div class="digest-actions">
+                <button type="button" @onclick="() => Navigation?.Navigate.InvokeAsync(PaneDestination.MailBriefing(alias)) ?? Task.CompletedTask">Review cleanup</button>
+                <button type="button" disabled="@(_busy || Active)" @onclick="RefreshAsync">@(Active ? "Refreshing briefing…" : "Refresh briefing")</button>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
+    private IReadOnlyList<PaneInboxMailbox> _mailboxes = [];
+    private InboxBriefing? _briefing;
+    private string? _alias;
+    private string? _notice;
+    private bool _loading = true;
+    private bool _busy;
+
+    private WorkItemProgress? LatestRefresh => Context.WorkItems.Where(j => j.Kind == JobKind.DigestInboxBriefing && j.ConnectionAlias == _alias)
+        .OrderBy(j => j.IsTerminal).ThenByDescending(j => j.UpdatedAt).FirstOrDefault();
+    private bool Active => LatestRefresh is { IsTerminal: false };
+
+    protected override Task OnParametersSetAsync() => RunAsync(async owner =>
+    {
+        _mailboxes = await Inputs.MailboxesAsync(owner, default);
+        if (!_mailboxes.Any(m => m.Alias == _alias))
+        {
+            _alias = _mailboxes.FirstOrDefault()?.Alias;
+            _briefing = null;
+        }
+        await LoadAsync(owner);
+    });
+
+    private Task ChangeMailboxAsync(ChangeEventArgs args) => RunAsync(async owner =>
+    {
+        if (args.Value is string alias && _mailboxes.Any(m => m.Alias == alias))
+        {
+            _alias = alias;
+            _briefing = null;
+            await LoadAsync(owner);
+        }
+    });
+
+    private async Task LoadAsync(Guid owner)
+    {
+        _briefing = _alias is { } alias ? await Inputs.ReadAsync(owner, alias, default) : null;
+        _notice = LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Cancelled or WorkItemStatus.Reconnect } job
+            ? job.Message : null;
+    }
+
+    private Task RefreshAsync() => RunAsync(async owner =>
+    {
+        if (_alias is not { } alias || Active) return;
+        var job = await Jobs.QueueAsync(owner, new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing",
+            Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias));
+        _notice = job.Message;
+        await Context.JobsChanged.InvokeAsync();
+    });
+
+    private async Task RunAsync(Func<Guid, Task> action)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            await action(await OwnerIdentity.RequireOwnerAsync(Authentication));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
+        {
+            Logger.LogWarning("Inbox digest operation failed ({FailureType}).", ex.GetType().Name);
+            _notice = "The Inbox digest could not be updated. See Workstreams for refresh status.";
+        }
+        finally
+        {
+            _busy = false;
+            _loading = false;
+        }
+    }
+}

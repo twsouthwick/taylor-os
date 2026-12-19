@@ -1,15 +1,20 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
+using Microsoft.Graph.Models;
+using Microsoft.Kiota.Abstractions;
 using TayOs.Models;
 
 namespace TayOs.Services;
 
+/// <summary>
+/// Outlook calendar preview and changes. Every request is built with the Microsoft Graph SDK's request builders and sent
+/// through its request adapter; responses are read as JSON so preview, version and recurrence checks see exactly what
+/// Graph returned. Writes are sent once and never re-sent by the SDK.
+/// </summary>
 internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlookCalendarChanges
 {
-    private const string Root = "https://graph.microsoft.com/v1.0/me";
     private const int EventLimit = 500;
     private const int ScanLimit = 5000;
     private const string SourceProperty = "String {6d3f2a8e-5b7c-4e19-9a42-1c8b7e0f3d55} Name CalendarUtilitiesSource";
@@ -59,7 +64,6 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
 
         var id = change.EventId;
         var isCreate = change.Body is not null && id is null && change.Slot is null;
-        var endpoint = calendar.Path + "/events";
         string? etag = null;
         if (!isCreate)
         {
@@ -127,34 +131,37 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
             {
                 throw Stale();
             }
-            endpoint += "/" + Segment(id);
+            Segment(id);
         }
         else if (masterId is not null || change.ExpectedTag is not null || change.ETag is not null)
         {
             throw Stale();
         }
 
-        var method = isCreate ? HttpMethod.Post : change.Body is null ? HttpMethod.Delete : HttpMethod.Patch;
-        using var message = CreateRequest(calendar.Grant, method, new Uri(endpoint), "UTC");
+        var events = Events(calendar);
+        var isDelete = change.Body is null;
+        var message = Prepare(isCreate ? events.ToPostRequestInformation(new Event())
+            : isDelete ? events[id].ToDeleteRequestInformation() : events[id].ToPatchRequestInformation(new Event()), "UTC");
         if (etag is not null)
         {
-            message.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+            message.Headers.Add("If-Match", EntityTagHeaderValue.Parse(etag).ToString());
         }
         if (change.Body is { } body)
         {
             ValidateWriteBody(body, isCreate, change.Series, masterId is not null);
-            message.Content = new StringContent(body.GetRawText(), Encoding.UTF8, "application/json");
+            // The approved JSON is sent byte for byte rather than re-serialized from an SDK model.
+            message.SetStreamContent(new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(body)), "application/json");
         }
 
         await using var guard = await beforeWrite(ct);
         ct.ThrowIfCancellationRequested();
-        using var response = await client.SendAsync(message, CancellationToken.None);
+        using var response = await calendar.Graph.SendRawAsync(message, CancellationToken.None);
         EnsureSuccess(response, write: true);
         if (response.StatusCode == HttpStatusCode.NoContent && !isCreate)
         {
             return null;
         }
-        if (method == HttpMethod.Delete)
+        if (isDelete)
         {
             throw new JsonException("Microsoft did not confirm the calendar event deletion.");
         }
@@ -170,8 +177,9 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
         CancellationToken ct)
     {
         ValidateGrant(selection, grant);
-        var path = Root + "/calendars/" + Segment(selection.CalendarId);
-        var data = await Get(grant, path + "?$select=id,name,canEdit", "UTC", ct);
+        var graph = new GraphSdkSession(client, grant.Tokens.AccessToken);
+        var data = await Get(graph, graph.Client.Me.Calendars[Segment(selection.CalendarId)]
+            .ToGetRequestInformation(config => config.QueryParameters.Select = ["id", "name", "canEdit"]), "UTC", ct);
         if (Text(data, "id") != selection.CalendarId)
         {
             throw Stale();
@@ -180,7 +188,7 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
         {
             throw new JobFailedException("calendar_read_only", "The destination Outlook calendar is not writable.");
         }
-        return new(path, selection.CalendarId, Text(data, "name") ?? "Unnamed calendar", grant);
+        return new(graph, selection.CalendarId, Text(data, "name") ?? "Unnamed calendar", grant);
     }
 
     private static void ValidateGrant(CalendarSelection selection, MailboxGrant grant)
@@ -204,53 +212,76 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
         }
     }
 
+    // The SDK escapes path segments; this rejects IDs that are not a single, plain segment.
     private static string Segment(string id) =>
-        string.IsNullOrEmpty(id) || id is "." or ".." || id.Any(char.IsControl)
-            ? throw Stale() : Uri.EscapeDataString(id);
+        string.IsNullOrEmpty(id) || id is "." or ".." || id.Any(char.IsControl) ? throw Stale() : id;
 
     private static string Format(DateTimeOffset time) =>
         time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
 
-    private static string Range(DateTimeOffset from, DateTimeOffset until) =>
-        $"startDateTime={Uri.EscapeDataString(Format(from))}&endDateTime={Uri.EscapeDataString(Format(until))}";
+    private static string[] Select(string fields) => fields.Split(',');
 
-    private static string Query(string select, string? expand = null) =>
-        "$select=" + Uri.EscapeDataString(select) + (expand is null ? "" : "&$expand=" + Uri.EscapeDataString(expand));
+    private static string[]? Expand(string? expand) => expand is null ? null : [expand];
 
-    private static string View(Calendar calendar, DateTimeOffset from, DateTimeOffset until, string? expand = null) =>
-        calendar.Path + "/calendarView?" + Range(from, until) + "&$top=100&" + Query(Fields, expand);
+    private static Microsoft.Graph.Me.Calendars.Item.Events.EventsRequestBuilder Events(Calendar calendar) =>
+        calendar.Graph.Client.Me.Calendars[calendar.Id].Events;
+
+    private static RequestInformation View(Calendar calendar, DateTimeOffset from, DateTimeOffset until, string? expand = null) =>
+        calendar.Graph.Client.Me.Calendars[calendar.Id].CalendarView.ToGetRequestInformation(config =>
+        {
+            config.QueryParameters.StartDateTime = Format(from);
+            config.QueryParameters.EndDateTime = Format(until);
+            config.QueryParameters.Top = 100;
+            config.QueryParameters.Select = Select(Fields);
+            config.QueryParameters.Expand = Expand(expand);
+        });
+
+    private static RequestInformation EventList(Calendar calendar, string fields, string? expand = null) =>
+        Events(calendar).ToGetRequestInformation(config =>
+        {
+            config.QueryParameters.Top = 100;
+            config.QueryParameters.Select = Select(fields);
+            config.QueryParameters.Expand = Expand(expand);
+        });
+
+    private static RequestInformation EventRead(Calendar calendar, string id, string fields, string? expand = null) =>
+        Events(calendar)[Segment(id)].ToGetRequestInformation(config =>
+        {
+            config.QueryParameters.Select = Select(fields);
+            config.QueryParameters.Expand = Expand(expand);
+        });
 
     private async Task<JsonElement> ReadEvent(Calendar calendar, string id, string fields, CancellationToken ct,
         string zone = "UTC", string? expand = null)
     {
-        var data = await Get(calendar.Grant, calendar.Path + "/events/" + Segment(id) + "?" + Query(fields, expand), zone, ct);
+        var data = await Get(calendar.Graph, EventRead(calendar, id, fields, expand), zone, ct);
         return Text(data, "id") == id ? data : throw Stale();
     }
 
-    private async Task<JsonElement> Get(MailboxGrant grant, string path, string zone, CancellationToken ct)
+    private static async Task<JsonElement> Get(GraphSdkSession graph, RequestInformation request, string zone, CancellationToken ct)
     {
-        using var request = CreateRequest(grant, HttpMethod.Get, new Uri(path), zone);
-        using var response = await client.SendAsync(request, ct);
+        using var response = await graph.SendRawAsync(Prepare(request, zone), ct);
         EnsureSuccess(response, write: false);
         return await ReadJson(response, ct);
     }
 
-    private async Task<JsonElement[]> Pages(Calendar calendar, string first, string zone, int limit, CancellationToken ct,
-        string? expectedPath = null, string? alternatePath = null)
+    // Follows @odata.nextLink only to the first request's endpoint (or an allowed alternate), once per link.
+    private static async Task<JsonElement[]> Pages(Calendar calendar, RequestInformation first, string zone, int limit,
+        CancellationToken ct, string? expectedPath = null, string? alternatePath = null)
     {
-        var path = expectedPath ?? new Uri(first).AbsolutePath;
+        var path = expectedPath ?? first.URI.AbsolutePath;
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var rows = new List<JsonElement>();
-        for (string? next = first; next is not null;)
+        for (var request = first; request is not null;)
         {
-            if (!Uri.TryCreate(next, UriKind.Absolute, out var uri) || uri.Scheme != "https"
-                || uri.IdnHost != "graph.microsoft.com" || !uri.IsDefaultPort || uri.UserInfo.Length != 0
-                || uri.Fragment.Length != 0 || (uri.AbsolutePath != path && uri.AbsolutePath != alternatePath)
+            var uri = request.URI;
+            if (!GraphSdkSession.IsGraphEndpoint(uri) || uri.Fragment.Length != 0
+                || (uri.AbsolutePath != path && uri.AbsolutePath != alternatePath)
                 || visited.Count >= ScanLimit || !visited.Add(uri.AbsoluteUri))
             {
-                throw new JobFailedException("calendar_paging", "Microsoft returned an invalid calendar continuation.");
+                throw Paging();
             }
-            var page = await Get(calendar.Grant, uri.AbsoluteUri, zone, ct);
+            var page = await Get(calendar.Graph, request, zone, ct);
             if (Value(page, "value").ValueKind != JsonValueKind.Array)
             {
                 throw Unsupported();
@@ -264,22 +295,23 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
                 rows.Add(row);
             }
             var link = Value(page, "@odata.nextLink");
-            next = link.ValueKind switch
+            request = link.ValueKind switch
             {
                 JsonValueKind.Undefined or JsonValueKind.Null => null,
-                JsonValueKind.String => link.GetString(),
+                JsonValueKind.String => Continuation(link.GetString()!),
                 _ => throw Unsupported(),
             };
         }
         return [.. rows];
     }
 
-    private static HttpRequestMessage CreateRequest(MailboxGrant grant, HttpMethod method, Uri url, string zone)
+    private static RequestInformation Continuation(string link) =>
+        Uri.TryCreate(link, UriKind.Absolute, out var uri) && GraphSdkSession.IsGraphEndpoint(uri)
+            ? GraphSdkSession.Get(uri) : throw Paging();
+
+    private static RequestInformation Prepare(RequestInformation request, string zone)
     {
         ValidateZone(zone);
-        var request = new HttpRequestMessage(method, url);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", grant.Tokens.AccessToken);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.Add("Prefer", $"outlook.timezone=\"{zone}\", IdType=\"ImmutableId\"");
         return request;
     }
@@ -350,7 +382,9 @@ internal sealed partial class GraphCalendarChanges(HttpClient client) : IOutlook
         "The Outlook calendar or an appointment changed after review. Create a fresh preview.");
     private static JobFailedException Unsupported() => new("calendar_unsupported",
         "Microsoft did not return supported event or recurrence data. These changes cannot be made safely.");
+    private static JobFailedException Paging() =>
+        new("calendar_paging", "Microsoft returned an invalid calendar continuation.");
     private static JobFailedException Limit() => new("calendar_limit", "Too many Outlook events matched. Choose a smaller date range.");
 
-    private sealed record Calendar(string Path, string Id, string Name, MailboxGrant Grant);
+    private sealed record Calendar(GraphSdkSession Graph, string Id, string Name, MailboxGrant Grant);
 }

@@ -67,6 +67,59 @@ public sealed class GraphCalendarChangesTests
         Assert.Equal(1, deletes);
     }
 
+    [Fact]
+    public async Task SendsPreviewQueriesThroughTheSdkWithTheExistingFieldsBoundsAndPreferences()
+    {
+        var queries = new List<string>();
+        using var client = Client(request =>
+        {
+            Assert.Equal("outlook.timezone=\"UTC\", IdType=\"ImmutableId\"", string.Join(", ", request.Headers.GetValues("Prefer")));
+            queries.Add(Uri.UnescapeDataString(request.RequestUri!.PathAndQuery));
+            return request.RequestUri.AbsolutePath == "/v1.0/me/calendars/dest" ? Calendar("dest", true) : Page();
+        });
+
+        await new GraphCalendarChanges(client).PreviewAsync(Clear, DestinationGrant, null, default);
+
+        Assert.Equal("/v1.0/me/calendars/dest?$select=id,name,canEdit", queries[0]);
+        var view = queries[1];
+        Assert.StartsWith("/v1.0/me/calendars/dest/calendarView?", view);
+        Assert.Contains("startDateTime=2026-03-08T00:00:00Z", view);
+        Assert.Contains("endDateTime=2026-03-09T00:00:00Z", view);
+        Assert.Contains("$top=100", view);
+        Assert.Contains("$select=id,type,subject,start,end,isAllDay,isCancelled,originalStartTimeZone,location,showAs,"
+            + "sensitivity,attendees,isOrganizer,changeKey,seriesMasterId,originalStart,occurrenceId,recurrence", view);
+    }
+
+    [Fact]
+    public async Task AClaimsChallengedDeleteIsSentOnceAndRequiresReconnect()
+    {
+        var active = Event("active", Time);
+        var deletes = 0;
+        using var client = Client(request =>
+        {
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case "/v1.0/me/calendars/dest": return Calendar("dest", true);
+                case "/v1.0/me/calendars/dest/calendarView": return Page(active);
+                case "/v1.0/me/calendars/dest/events/active" when request.Method == HttpMethod.Get: return active;
+                case "/v1.0/me/calendars/dest/events/active":
+                    deletes++;
+                    var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                    challenge.Headers.WwwAuthenticate.ParseAdd(
+                        "Bearer realm=\"\", error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
+                    return challenge;
+                default: throw new InvalidOperationException("Unexpected fake request.");
+            }
+        });
+        var provider = new GraphCalendarChanges(client);
+        var change = Assert.Single((await provider.PreviewAsync(Clear, DestinationGrant, null, default)).Actions);
+
+        await Assert.ThrowsAsync<JobReconnectException>(() =>
+            provider.ApplyAsync(Destination, DestinationGrant, change, new Dictionary<string, string>(), Guard, default));
+
+        Assert.Equal(1, deletes);
+    }
+
     [Theory]
     [InlineData("attendees")]
     [InlineData("version")]

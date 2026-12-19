@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
+using Microsoft.Kiota.Serialization.Json;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using TayOs.Services;
@@ -26,7 +27,8 @@ public sealed class GraphCalendarProviderTests
             "end":{"dateTime":"2026-03-09T11:00:00.0000000","timeZone":"UTC"},
             "responseStatus":{"response":"{{{own}}}"},"attendees":[{"status":{"response":"{{{other}}}"}}]}
             """);
-        var entry = GraphCalendarProvider.ParseEvent(doc.RootElement);
+        var entry = GraphCalendarProvider.ParseEvent(new JsonParseNode(doc.RootElement)
+            .GetObjectValue(Microsoft.Graph.Models.Event.CreateFromDiscriminatorValue));
         Assert.Equal(blocksTime, entry.BlocksTime);
         Assert.Equal(Start.AddHours(10), entry.Start);
     }
@@ -59,9 +61,12 @@ public sealed class GraphCalendarProviderTests
         }));
         var calendar = Assert.Single(await ReadAsync(client));
         Assert.Equal("Personal", calendar.Name);
-        Assert.StartsWith("/v1.0/me/calendars?", paths[0]);
-        Assert.StartsWith("/v1.0/me/calendars/cal/calendarView?startDateTime=", paths[1]);
-        Assert.Contains("&endDateTime=", paths[1]);
+        Assert.Equal("/v1.0/me/calendars?%24select=id,name", paths[0]);
+        Assert.StartsWith("/v1.0/me/calendars/cal/calendarView?", paths[1]);
+        Assert.Contains("startDateTime=2026-03-09T00%3A00%3A00.0000000%2B00%3A00", paths[1]);
+        Assert.Contains("endDateTime=2026-03-16T00%3A00%3A00.0000000%2B00%3A00", paths[1]);
+        Assert.Contains("%24select=id,iCalUId,subject,start,end,originalStartTimeZone,isAllDay,isCancelled,showAs,responseStatus",
+            paths[1]);
         Assert.Equal("/v1.0/me/calendars/cal/calendarView?$skiptoken=page2", paths[2]);
         var entry = Assert.Single(calendar.Events);
         Assert.Equal(new DateOnly(2026, 3, 8), entry.AllDayStart);
@@ -117,6 +122,119 @@ public sealed class GraphCalendarProviderTests
     }
 
     [Fact]
+    public async Task FollowsCalendarListPagesAndRejectsARepeatedContinuation()
+    {
+        const string page2 = "https://graph.microsoft.com/v1.0/me/calendars?$skiptoken=2";
+        var calendarRequests = new List<string>();
+        using var client = new HttpClient(new StubTransport(request =>
+        {
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            Assert.Equal("outlook.timezone=\"UTC\"", Assert.Single(request.Headers.GetValues("Prefer")));
+            if (request.RequestUri!.AbsolutePath != "/v1.0/me/calendars")
+            {
+                return """{"value":[]}""";
+            }
+            calendarRequests.Add(request.RequestUri.PathAndQuery);
+            return calendarRequests.Count == 1
+                ? $$"""{"value":[{"id":"a","name":"A"}],"@odata.nextLink":"{{page2}}"}"""
+                : $$"""{"value":[{"id":"b","name":"B"}],"@odata.nextLink":"{{page2}}"}""";
+        }));
+
+        var error = await Assert.ThrowsAsync<OutlookCalendarPayloadException>(() => ReadAsync(client));
+
+        Assert.Equal("calendar list", error.Stage);
+        Assert.Equal("$['@odata.nextLink']", error.JsonPath);
+        Assert.Equal(["/v1.0/me/calendars?%24select=id,name", "/v1.0/me/calendars?$skiptoken=2"], calendarRequests);
+    }
+
+    [Fact]
+    public async Task ReadsEveryCalendarListPage()
+    {
+        using var client = new HttpClient(new StubTransport(request => request.RequestUri!.PathAndQuery switch
+        {
+            "/v1.0/me/calendars?%24select=id,name" =>
+                """{"value":[{"id":"a","name":"A"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendars?$skiptoken=2"}""",
+            "/v1.0/me/calendars?$skiptoken=2" => """{"value":[{"id":"b","name":"B"}],"@odata.nextLink":null}""",
+            _ => """{"value":[]}"""
+        }));
+
+        var calendars = await ReadAsync(client);
+
+        Assert.Equal(["A", "B"], calendars.Select(c => c.Name));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "ReconnectRequired")]
+    [InlineData(HttpStatusCode.Forbidden, "ReconnectRequired")]
+    [InlineData(HttpStatusCode.TooManyRequests, "Throttled")]
+    public async Task MapsGraphFailuresWithoutRetrying(HttpStatusCode status, string failure)
+    {
+        var requests = 0;
+        using var client = new HttpClient(new StubTransport(_ =>
+        {
+            requests++;
+            return """{"error":{"code":"private-payload-value","message":"private-payload-value"}}""";
+        }, status));
+
+        var error = await Assert.ThrowsAsync<EmailProviderException>(() => ReadAsync(client));
+
+        Assert.Equal(failure, error.Failure.ToString());
+        Assert.Equal(1, requests);
+    }
+
+    [Theory]
+    [InlineData("""{"error":{"code":"private-payload-value"}}""", "application/json")]
+    [InlineData("<html>private-payload-value</html>", "text/html")]
+    public async Task AServerErrorKeepsOnlyItsStatusAndIsNotRetried(string body, string contentType)
+    {
+        var requests = 0;
+        using var client = new HttpClient(new StubTransport(_ =>
+        {
+            requests++;
+            return body;
+        }, HttpStatusCode.ServiceUnavailable, contentType));
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => ReadAsync(client));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+        Assert.DoesNotContain("private-payload-value", error.Message);
+        Assert.Equal(1, requests);
+    }
+
+    [Theory]
+    [InlineData("""{"value":[{"id":"cal","name":"private-payload-value"}""", "application/json", "$")]
+    [InlineData("""{"value":[]}""", "text/plain", "$")]
+    [InlineData("""[]""", "application/json", "$")]
+    [InlineData("""{"value":{}}""", "application/json", "$.value")]
+    public async Task UnreadableCalendarListsFailAtAParserOwnedPath(string body, string contentType, string path)
+    {
+        using var client = new HttpClient(new StubTransport(_ => body, HttpStatusCode.OK, contentType));
+
+        var error = await Assert.ThrowsAsync<OutlookCalendarPayloadException>(() => ReadAsync(client));
+
+        Assert.Equal("calendar list", error.Stage);
+        Assert.Equal(path, error.JsonPath);
+    }
+
+    [Fact]
+    public async Task CancellationIsNotMappedToAProviderFailure()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var client = new HttpClient(new StubTransport(_ =>
+        {
+            cancellation.Cancel();
+            cancellation.Token.ThrowIfCancellationRequested();
+            return "{}";
+        }));
+        var provider = new GraphCalendarProvider(client, Settings(), Substitute.For<IDelegatedTokenRefresher>(),
+            new FakeTimeProvider(Start));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.ReadCalendarsAsync(
+            new(Guid.NewGuid(), "synthetic-account"), new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId),
+            Start, Start.AddDays(7), cancellation.Token));
+    }
+
+    [Fact]
     public async Task RefreshPassesTheConfiguredGrantAndClockToTheRefresherAndPropagatesFailure()
     {
         using var client = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
@@ -151,9 +269,13 @@ public sealed class GraphCalendarProviderTests
         _ => null
     });
 
-    private sealed class StubTransport(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
+    private sealed class StubTransport(Func<HttpRequestMessage, string> respond, HttpStatusCode status = HttpStatusCode.OK,
+        string contentType = "application/json") : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(respond(request)) });
+            Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StringContent(respond(request), System.Text.Encoding.UTF8, contentType)
+            });
     }
 }
