@@ -1,0 +1,114 @@
+using System.Net;
+using System.Security.Claims;
+using Bunit;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.News;
+using TayOs.Components.Panes.Workstreams;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+using static TayOs.Tests.NewsRefreshTests;
+
+namespace TayOs.Tests;
+
+[Collection(AppHostCollection.Name)]
+public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
+{
+    [PostgresFact]
+    public async Task NewsKeepsSavedDigestDuringRefreshAndFailureAndWorkstreamsCanCancel()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        var subscriptionId = await SeedAsync(factory, owner, "publisher");
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var fetcher = NewsFeedTests.FakeFetcher(async (_, ct) =>
+        {
+            switch (Interlocked.Increment(ref calls))
+            {
+                case 1: return Rss("Saved headline", "Saved excerpt");
+                case 2:
+                    blocked.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    return Rss("Must not be saved", "Cancelled");
+                default: return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+        });
+        await using var services = JobServices(factory, fetcher).BuildServiceProvider();
+        var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
+        var initial = await orchestrator.QueueAsync(owner, Request("initial"));
+        var worker = services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(default);
+        try
+        {
+            await WaitAsync(orchestrator, owner, initial.Id, item => item.Status == WorkItemStatus.Completed);
+            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System), fetcher,
+            new NewsOpmlListStore(new OwnerScopedDbContextFactory(factory), TimeProvider.System));
+            var savedAt = Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc;
+            Assert.NotNull(savedAt);
+            await using var context = new BunitContext();
+            context.Services.AddSharedPaneInputs().AddNewsPaneInputs();
+            context.Services.AddSingleton(new OwnerScopedDbContextFactory(factory));
+            context.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+            context.Services.AddSingleton(orchestrator);
+            context.Services.AddSingleton<INewsSubscriptionStore>(subscriptions);
+            context.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+
+            var pane = new PaneViewContext(await orchestrator.GetAllAsync(owner), null, default, default);
+            var news = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, pane));
+            news.WaitForAssertion(() => Assert.Contains("Saved headline", news.Markup));
+            var refresh = news.FindAll("button").Single(button => button.TextContent == "Refresh feeds");
+            refresh.Click();
+            await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var activeJobs = await orchestrator.GetAllAsync(owner);
+            var active = Assert.Single(activeJobs, item => item.Status == WorkItemStatus.Running);
+            Assert.True(active.CanCancel, $"Expected active refresh {active.Id} to be cancellable: {active.Message}");
+            var activePane = pane with
+            {
+                WorkItems = activeJobs,
+                Cancel = Microsoft.AspNetCore.Components.EventCallback.Factory.Create<WorkItemProgress>(
+                    this, async item => { await orchestrator.CancelAsync(owner, item.Id); })
+            };
+            news.Render(parameters => parameters.Add(p => p.Context, activePane));
+            Assert.Contains("Saved headline", news.Markup);
+            Assert.Contains("Refresh running", news.Markup);
+
+            var tasks = context.Render<TasksTab>(parameters => parameters.Add(p => p.Context, activePane));
+            await tasks.FindAll(".job-row")
+                .Single(row => row.QuerySelector(".status-chip")!.TextContent == "Running")
+                .ClickAsync(new());
+            tasks.WaitForAssertion(() =>
+                Assert.Contains(tasks.FindAll(".pane-detail__actions button"), button => button.TextContent == "Cancel"));
+            await tasks.FindAll(".pane-detail__actions button")
+                .Single(button => button.TextContent == "Cancel")
+                .ClickAsync(new());
+            await WaitAsync(orchestrator, owner, active.Id, item => item.Status == WorkItemStatus.Cancelled);
+            var saved = Assert.Single(await subscriptions.ReadDigestAsync(owner, default));
+            Assert.Equal("Saved headline", saved.Title);
+
+            var failed = await orchestrator.QueueAsync(owner, Request("fails"));
+            await WaitAsync(orchestrator, owner, failed.Id, item => item.Status == WorkItemStatus.Failed);
+            var failedPane = pane with { WorkItems = await orchestrator.GetAllAsync(owner) };
+            news.Render(parameters => parameters.Add(p => p.Context, failedPane));
+            Assert.Contains("Saved headline", news.Markup);
+            news.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Subscriptions")).Click();
+            news.Find(".feed-row").Click();
+            news.WaitForAssertion(() => Assert.Contains("Last refresh failed: The feed server returned HTTP 404.", news.Markup));
+            Assert.DoesNotContain("No new or updated news", news.Markup);
+            Assert.Equal(savedAt, Assert.Single(await subscriptions.ListAsync(owner)).LastSuccessfulRefreshAtUtc);
+            Assert.True(await subscriptions.RemoveAsync(owner, subscriptionId));
+            Assert.Equal(saved.Key, Assert.Single(await subscriptions.ReadDigestAsync(owner, default)).Key);
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+}
