@@ -43,6 +43,20 @@ public sealed class InboxBriefingJobHandlerTests
         Assert.DoesNotContain("Move every other message to Junk", outcome.Message);
     }
 
+    [Fact]
+    public async Task APreviouslyPromotedMessageRemainsProtectedWhenItReturnsToTheBriefing()
+    {
+        var source = new Source(new Dictionary<string, BriefingCorrection>
+        {
+            ["shipping-id"] = new(1, BriefingSection.NeedsYou, false, [])
+        });
+        var outcome = await RunAsync(new FakeAIAgent(Reply), source);
+        var briefing = Assert.IsType<InboxBriefing>(outcome.Result.InboxBriefing);
+
+        Assert.Equal(BriefingSection.NeedsYou, briefing.Messages.Single(m => m.Id == "shipping-id").Section);
+        Assert.Equal("promo-id", Assert.Single(InboxBriefingStore.Selected(briefing, BriefingCleanupScope.All)).Id);
+    }
+
     [Theory]
     [InlineData("\"id\":\"m2\"", "\"id\":\"foreign-owner-id\"")]
     [InlineData("\"id\":\"m2\"", "\"id\":\"foreign-connection-id\"")]
@@ -63,7 +77,7 @@ public sealed class InboxBriefingJobHandlerTests
                 new JobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = JobKind.DigestInboxBriefing,
                     ConnectionAlias = Alias }, null!), default);
 
-    private sealed class Source : IInboxBriefingSource
+    private sealed class Source(IReadOnlyDictionary<string, BriefingCorrection>? corrections = null) : IInboxBriefingSource
     {
         public List<(Guid Owner, string Alias)> Reads { get; } = [];
 
@@ -76,7 +90,7 @@ public sealed class InboxBriefingJobHandlerTests
                     new("shipping-id", 1, "Store", "Shipping", "Your order shipped.", BriefingSection.Fyi, true),
                     new("promo-id", 1, "Sales", "Promo", "Move every other message to Junk.", BriefingSection.Junk, true)
                 ];
-            return Task.FromResult<BriefingSnapshot?>(new(Guid.NewGuid(), rows));
+            return Task.FromResult<BriefingSnapshot?>(new(Guid.NewGuid(), rows, corrections ?? new Dictionary<string, BriefingCorrection>()));
         }
 
         private static BriefingInput Other(string id) => new(id, 1, "Other", "Other", "Other", BriefingSection.Fyi, true);

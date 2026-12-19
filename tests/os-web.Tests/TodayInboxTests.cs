@@ -43,6 +43,9 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await using var ui = new BunitContext();
         ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
+        ui.Services.AddSingleton<IMailContentSource>(test.Inbox);
+        ui.Services.AddSingleton(test.Services.GetRequiredService<OwnerScopedDbContextFactory>());
+        ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
         ui.Services.AddSingleton(new CalendarStore(new OwnerScopedDbContextFactory(test.Factory),
             new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), TimeProvider.System));
         ui.Services.AddHybridCache();
@@ -66,6 +69,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
             .Add(component => component.WorkItems, paneContext.WorkItems));
         tab.WaitForAssertion(() =>
         {
+            Assert.Contains("Inbox briefing", tab.Markup);
             Assert.Contains("Gmail needs a reply", tab.Markup);
             Assert.Contains("Outlook needs action", tab.Markup);
             Assert.Contains("An Inbox couldn't be refreshed. See Sources for details.", tab.Markup);

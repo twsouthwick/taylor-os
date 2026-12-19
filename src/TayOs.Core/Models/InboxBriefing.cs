@@ -9,12 +9,20 @@ public sealed record BriefingMessage(string Id, int ContentVersion, string Sende
     BriefingSection OriginalSection, BriefingSection Section, string Summary, string Why,
     IReadOnlyList<BriefingAction> Actions, bool CanCleanUp, bool Keep = false)
 {
-    public bool CanMove => CanCleanUp && !Keep && Section is BriefingSection.Fyi or BriefingSection.Junk;
+    public bool CanMove => CanCleanUp && !Keep && OriginalSection != BriefingSection.NeedsYou
+        && Section is BriefingSection.Fyi or BriefingSection.Junk;
 }
 
 public sealed record BriefingGroup(string Title, string Summary, IReadOnlyList<string> Ids);
 
+public sealed record BriefingCorrection(int ContentVersion, BriefingSection? Section, bool Keep, IReadOnlyList<string> DoneActions);
+
 public sealed record InboxBriefing(Guid JobId, Guid Revision, Guid GrantRevision, DateTimeOffset GeneratedAtUtc,
-    IReadOnlyList<BriefingMessage> Messages, IReadOnlyList<BriefingGroup> Groups, int Omitted);
+    IReadOnlyList<BriefingMessage> Messages, IReadOnlyList<BriefingGroup> Groups, int Omitted)
+{
+    // Corrections include current-version messages outside the bounded briefing window.
+    public IReadOnlyDictionary<string, BriefingCorrection> Corrections { get; init; } =
+        new Dictionary<string, BriefingCorrection>(StringComparer.Ordinal);
+}
 
 public sealed record BriefingCleanupRequest(Guid BriefingId, Guid Revision, BriefingCleanupScope Scope, bool DeleteFyi);

@@ -49,22 +49,21 @@ internal sealed class DigestInboxBriefingJobHandler(IAgentFactory agents, IInbox
             (messages, summaries) = Validate(reply, input, groups);
         }
 
-        if (snapshot.Previous is { } previous)
-        {
-            var old = previous.Messages.ToDictionary(m => m.Id, StringComparer.Ordinal);
-            messages = messages.Select(m => old.TryGetValue(m.Id, out var saved) && m.ContentVersion == saved.ContentVersion
-                && m.OriginalSection == saved.OriginalSection
-                ? m with
-                {
-                    Section = saved.Section, Keep = saved.Keep, Why = saved.Section == saved.OriginalSection ? m.Why : saved.Why,
-                    Actions = m.Actions.Select(a => a with { Done = saved.Actions.Any(prior => prior.Done && prior.Text == a.Text) }).ToArray()
-                } : m).ToArray();
-        }
+        messages = messages.Select(m => snapshot.Corrections.TryGetValue(m.Id, out var correction) && m.ContentVersion == correction.ContentVersion
+            ? m with
+            {
+                Section = correction.Section ?? m.Section, Keep = correction.Keep,
+                Why = correction.Section == BriefingSection.NeedsYou ? "You marked this as needing you." : m.Why,
+                Actions = m.Actions.Select(a => a with { Done = correction.DoneActions.Contains(a.Text, StringComparer.Ordinal) }).ToArray()
+            } : m).ToArray();
 
         var messageText = messages.Count == 0 ? "No synced Inbox messages to brief." : $"Briefing ready for {messages.Count} Inbox messages.";
         return new(new JobResult([], [], 1, 0)
         {
             InboxBriefing = new(execution.Id, Guid.NewGuid(), snapshot.GrantRevision, clock.GetUtcNow(), messages, summaries, rows.Count - input.Length)
+            {
+                Corrections = snapshot.Corrections
+            }
         }, messageText);
     }
 

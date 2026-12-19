@@ -8,7 +8,8 @@ namespace TayOs.Services;
 internal sealed record BriefingInput(string Id, int ContentVersion, string Sender, string Subject, string Preview,
     BriefingSection Section, bool CanCleanUp);
 
-internal sealed record BriefingSnapshot(Guid GrantRevision, IReadOnlyList<BriefingInput> Messages, InboxBriefing? Previous = null);
+internal sealed record BriefingSnapshot(Guid GrantRevision, IReadOnlyList<BriefingInput> Messages,
+    IReadOnlyDictionary<string, BriefingCorrection> Corrections);
 
 internal interface IInboxBriefingSource
 {
@@ -32,24 +33,42 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         {
             return null;
         }
+        var job = await Latest(db, alias).AsNoTracking().FirstOrDefaultAsync(ct);
+        var corrections = new Dictionary<string, BriefingCorrection>(StringComparer.Ordinal);
+        if (job is not null && cache.TryReadJobResult(job.ToSnapshot(), out var result)
+            && result?.InboxBriefing is { } saved && saved.GrantRevision == grant && saved.Corrections.Count > 0)
+        {
+            var ids = saved.Corrections.Keys.ToArray();
+            var versions = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias && ids.Contains(m.ProviderMessageId))
+                .Select(m => new { m.ProviderMessageId, m.ContentVersion }).ToListAsync(ct);
+            foreach (var message in versions)
+            {
+                var correction = saved.Corrections[message.ProviderMessageId];
+                if (correction.ContentVersion == message.ContentVersion)
+                {
+                    corrections[message.ProviderMessageId] = correction;
+                }
+            }
+        }
+
+        var handled = corrections.Where(p => p.Value.Section == BriefingSection.Handled).Select(p => p.Key).ToArray();
+        var promoted = corrections.Where(p => p.Value.Section == BriefingSection.NeedsYou).Select(p => p.Key).ToArray();
         var eligible = CleanupPlanStore.Eligible(db, alias, null);
-        var rows = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias && m.HandledAtUtc == null)
-            .OrderByDescending(m => m.Attention != null && m.Attention != MailCategory.None)
+        var rows = await db.InboxMessages.AsNoTracking().Where(m => m.MailboxAlias == alias && m.HandledAtUtc == null
+            && !handled.Contains(m.ProviderMessageId))
+            .OrderByDescending(m => promoted.Contains(m.ProviderMessageId) || (m.Attention != null && m.Attention != MailCategory.None))
             .ThenByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Take(limit)
             .Select(m => new
             {
                 m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject, m.Preview, m.Attention, m.Suggestion,
                 Eligible = eligible.Any(e => e.ProviderMessageId == m.ProviderMessageId)
             }).ToListAsync(ct);
-        var job = await Latest(db, alias).AsNoTracking().FirstOrDefaultAsync(ct);
-        var previous = job is not null && cache.TryReadJobResult(job.ToSnapshot(), out var result)
-            && result?.InboxBriefing is { } saved && saved.GrantRevision == grant ? saved : null;
         await transaction.CommitAsync(ct);
         return new(grant.Value, rows.Select(m => new BriefingInput(m.ProviderMessageId, m.ContentVersion, m.Sender, m.Subject,
             InboxStore.ReadPreview(cache, owner, alias, m.ProviderMessageId, m.Preview),
             m.Attention is not (null or MailCategory.None) ? BriefingSection.NeedsYou
                 : m.Eligible && m.Suggestion == MailSuggestion.Delete ? BriefingSection.Junk : BriefingSection.Fyi,
-            m.Eligible && m.Suggestion is MailSuggestion.Archive or MailSuggestion.Delete)).ToArray(), previous);
+            m.Eligible && m.Suggestion is MailSuggestion.Archive or MailSuggestion.Delete)).ToArray(), corrections);
     }
 
     public async Task<InboxBriefing?> ReadAsync(Guid owner, string alias, CancellationToken ct)
@@ -96,8 +115,28 @@ internal sealed class InboxBriefingStore(OwnerScopedDbContextFactory contexts, P
         {
             return false;
         }
+        var corrections = new Dictionary<string, BriefingCorrection>(current.Corrections, StringComparer.Ordinal);
+        foreach (var (before, after) in current.Messages.Zip(changed.Messages).Where(pair => pair.First != pair.Second))
+        {
+            var existing = corrections.GetValueOrDefault(after.Id);
+            var section = before.Section != after.Section ? after.Section : existing?.Section;
+            var done = new HashSet<string>(existing?.DoneActions ?? [], StringComparer.Ordinal);
+            foreach (var (prior, next) in before.Actions.Zip(after.Actions).Where(pair => pair.First.Done != pair.Second.Done))
+            {
+                if (next.Done) done.Add(next.Text);
+                else done.Remove(prior.Text);
+            }
+            if (section is null && !after.Keep && done.Count == 0)
+            {
+                corrections.Remove(after.Id);
+            }
+            else
+            {
+                corrections[after.Id] = new(after.ContentVersion, section, after.Keep, done.ToArray());
+            }
+        }
         job.Result = cache.SealJobResult(owner, job.ExecutionId,
-            JsonSerializer.Serialize(result with { InboxBriefing = changed with { Revision = Guid.NewGuid() } }));
+            JsonSerializer.Serialize(result with { InboxBriefing = changed with { Revision = Guid.NewGuid(), Corrections = corrections } }));
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return true;
