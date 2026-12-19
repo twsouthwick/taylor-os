@@ -93,6 +93,8 @@ builder.Services.AddSingleton<InboxSyncScheduler>();
 builder.Services.AddHostedService(services => services.GetRequiredService<InboxSyncScheduler>());
 // Embeddings stay behind IEmbeddingGenerator and fail closed until a provider is configured.
 builder.Services.AddTayOsAiProviders();
+// Copilot sessions run by jobs are journaled owner-scoped in PostgreSQL (#263); call after the agent factory is registered.
+builder.Services.AddTayOsCopilotSessions();
 var embeddingDiagnostic = builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
 builder.Services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());

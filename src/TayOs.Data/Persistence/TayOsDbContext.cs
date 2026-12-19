@@ -41,6 +41,10 @@ public sealed class TayOsDbContext : DbContext
 
     internal DbSet<JobRequestAlias> JobRequestAliases => Set<JobRequestAlias>();
 
+    internal DbSet<CopilotSession> CopilotSessions => Set<CopilotSession>();
+
+    internal DbSet<CopilotSessionEvent> CopilotSessionEvents => Set<CopilotSessionEvent>();
+
     internal DbSet<InboxMessageRecord> InboxMessages => Set<InboxMessageRecord>();
 
     internal DbSet<InboxSyncState> InboxSyncStates => Set<InboxSyncState>();
@@ -106,6 +110,8 @@ public sealed class TayOsDbContext : DbContext
 
         modelBuilder.ApplyConfiguration(new JobConfiguration(this));
         modelBuilder.ApplyConfiguration(new JobRequestAliasConfiguration(this));
+        modelBuilder.ApplyConfiguration(new CopilotSessionConfiguration(this));
+        modelBuilder.ApplyConfiguration(new CopilotSessionEventConfiguration(this));
 
         modelBuilder.ApplyConfiguration(new InboxSyncStateConfiguration(this));
         modelBuilder.ApplyConfiguration(new InboxMessageConfiguration(this));

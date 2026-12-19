@@ -162,6 +162,8 @@ internal sealed class ConnectedAccountStore(
 
         // The generation outlives the connection, so entries cached for it stay unreachable.
         await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
+        // The connection's own jobs and their Copilot sessions cascade; cross-connection sessions may hold its mail too.
+        await CopilotSessionStore.DeleteCrossConnectionAsync(db, ct);
         db.MailboxAccounts.Remove(account.Mailbox);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
