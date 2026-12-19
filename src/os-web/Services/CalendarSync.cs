@@ -7,7 +7,7 @@ namespace TayOs.Services;
 
 internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnectedAccountStore accounts,
     IOutlookCalendarProvider outlook, IGoogleCalendarProvider google, CalendarAgendaCache agenda, TimeProvider clock,
-    ILogger<SyncCalendarJobHandler> logger)
+    ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes)
     : IJobHandler<DashboardJobPayload>
 {
     internal const string GrantRefreshClientName = "TaylorOS.CalendarGrantRefresh";
@@ -117,6 +117,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             execution.Log.LogInformation("Saving the refreshed agenda.");
             EnsureSaved(await store.MarkSyncedAsync(execution.Lease, account, ct), ct);
             await agenda.SaveAsync(scope, new CalendarSnapshot(from, until, calendars), ct);
+            changes.Publish(execution.OwnerId, ChangeTopic.Calendar(account.ConnectionId));
             return new(new([], [], 1, 0), $"{label} calendars refreshed.");
 
             async Task<DelegatedTokens> RefreshGrantAsync()

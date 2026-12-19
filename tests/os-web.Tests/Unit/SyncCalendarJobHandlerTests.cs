@@ -82,7 +82,36 @@ public sealed class SyncCalendarJobHandlerTests
             _ = test.Cache.SetAsync(CacheFeature.Agenda, test.Scope, Arg.Any<string>(),
                 Arg.Is<CalendarSnapshot>(s => s.From == test.From && s.Until == test.Until && s.Calendars.SequenceEqual(calendars)),
                 CalendarAgendaCache.TimeToLive, default);
+            test.Changes.Publish(test.Job.OwnerId, ChangeTopic.Calendar(test.Grant.ConnectionId));
         });
+    }
+
+    [Fact]
+    public async Task CalendarChangeWaitsForTheSyncCommitAndCachedSnapshot()
+    {
+        var test = new Harness();
+        var commit = new TaskCompletionSource<CalendarWriteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheSaved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var watchdog = TimeSpan.FromSeconds(5);
+        test.Provider.ReadCalendarsAsync(test.Mailbox, test.Grant.Tokens, test.From, test.Until, default)
+            .Returns(Array.Empty<OutlookCalendar>());
+        test.Store.MarkSyncedAsync(test.Execution.Lease, test.Grant, default).Returns(commit.Task);
+        test.Cache.SetAsync(CacheFeature.Agenda, test.Scope, Arg.Any<string>(), Arg.Any<CalendarSnapshot>(),
+            CalendarAgendaCache.TimeToLive, default).Returns(_ =>
+            {
+                cacheStarted.SetResult();
+                return new ValueTask(cacheSaved.Task);
+            });
+
+        var run = test.RunAsync();
+        test.Changes.DidNotReceiveWithAnyArgs().Publish(default, default!);
+        commit.SetResult(CalendarWriteResult.Saved);
+        await cacheStarted.Task.WaitAsync(watchdog);
+        test.Changes.DidNotReceiveWithAnyArgs().Publish(default, default!);
+        cacheSaved.SetResult();
+        await run.WaitAsync(watchdog);
+        test.Changes.Received(1).Publish(test.Job.OwnerId, ChangeTopic.Calendar(test.Grant.ConnectionId));
     }
 
     [Fact]
@@ -142,7 +171,7 @@ public sealed class SyncCalendarJobHandlerTests
         var test = new Harness();
         test.Provider.ReadCalendarsAsync(test.Mailbox, test.Grant.Tokens, test.From, test.Until, default)
             .ThrowsAsync(new HttpRequestException("Private provider diagnostics.", null, HttpStatusCode.BadGateway));
-        var logs = new JobLogStore(test.Cache, test.Queue, new JobSignals(), test.Time, NullLogger<JobLogStore>.Instance);
+        var logs = new JobLogStore(test.Cache, test.Queue, test.Changes, test.Time, NullLogger<JobLogStore>.Instance);
         var job = test.Job with { Attempts = 1 };
 
         await using (var attempt = logs.StartAttempt(job, default))
@@ -189,7 +218,7 @@ public sealed class SyncCalendarJobHandlerTests
         {
             test.Time.Advance(TimeSpan.FromMinutes(1));
         }
-        var logs = new JobLogStore(test.Cache, test.Queue, new JobSignals(), test.Time, NullLogger<JobLogStore>.Instance);
+        var logs = new JobLogStore(test.Cache, test.Queue, test.Changes, test.Time, NullLogger<JobLogStore>.Instance);
         var job = test.Job with { Attempts = 1 };
 
         await using (var attempt = logs.StartAttempt(job, default))
@@ -324,6 +353,7 @@ public sealed class SyncCalendarJobHandlerTests
         public DateTimeOffset From { get; } = new(2026, 12, 15, 0, 0, 0, TimeSpan.Zero);
         public DateTimeOffset Until { get; } = new(2026, 12, 26, 0, 0, 0, TimeSpan.Zero);
         public EmailMailbox Mailbox => new(Job.OwnerId, Grant.ProviderAccountId);
+        public IOwnerChangePublisher Changes { get; } = Substitute.For<IOwnerChangePublisher>();
 
         public Harness(string provider = ConnectedAccountSettings.Graph, HttpClient? graphClient = null)
         {
@@ -348,7 +378,7 @@ public sealed class SyncCalendarJobHandlerTests
             Accounts.GetCacheScopeAsync(Job.OwnerId, Grant.ConnectionId, default).Returns(Scope);
             Store.MarkSyncedAsync(Execution.Lease, Grant, default).Returns(CalendarWriteResult.Saved);
             Store.SaveRefreshedGrantAsync(Execution.Lease, Grant, Refreshed, default).Returns(CalendarWriteResult.Saved);
-            _handler = new(Store, Accounts, Outlook, Google, new CalendarAgendaCache(Cache), Time, NullLogger<SyncCalendarJobHandler>.Instance);
+            _handler = new(Store, Accounts, Outlook, Google, new CalendarAgendaCache(Cache), Time, NullLogger<SyncCalendarJobHandler>.Instance, Changes);
         }
 
         public Task<JobOutcome> RunAsync(JobExecution? execution = null) =>

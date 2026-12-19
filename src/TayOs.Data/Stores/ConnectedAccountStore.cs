@@ -45,7 +45,7 @@ internal interface IConnectedAccountStore
 }
 
 internal sealed class ConnectedAccountStore(
-    OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection, TimeProvider time, JobSignals signals) : IConnectedAccountStore
+    OwnerScopedDbContextFactory contexts, IDataProtectionProvider protection, TimeProvider time, IOwnerChangePublisher changes) : IConnectedAccountStore
 {
     public async Task<ConnectedAccountInfo[]> ListAsync(Guid ownerId, CancellationToken ct)
     {
@@ -95,9 +95,9 @@ internal sealed class ConnectedAccountStore(
         }
 
         var ciphertext = TokenProtector(ownerId, provider, profile.Id).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
+        var connectionId = account?.ConnectionId ?? Guid.NewGuid().ToString("N");
         if (account is null)
         {
-            var connectionId = Guid.NewGuid().ToString("N");
             db.ConnectedAccounts.Add(new ConnectedAccount
             {
                 OwnerId = ownerId, Provider = provider, ProviderAccountId = profile.Id, ConnectionId = connectionId,
@@ -142,10 +142,7 @@ internal sealed class ConnectedAccountStore(
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        if (target is not null)
-        {
-            signals.Publish(ownerId, wakeWorker: false);
-        }
+        changes.Publish(ownerId, ChangeTopic.Account(connectionId));
         return target is null ? "connected" : "reconnected";
     }
 
@@ -167,7 +164,7 @@ internal sealed class ConnectedAccountStore(
         db.MailboxAccounts.Remove(account.Mailbox);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        signals.Publish(ownerId, wakeWorker: false);
+        changes.Publish(ownerId, ChangeTopic.Account(account.ConnectionId));
         return account.Provider;
     }
 

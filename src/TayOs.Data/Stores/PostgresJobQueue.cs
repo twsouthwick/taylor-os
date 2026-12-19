@@ -56,6 +56,7 @@ internal sealed class PostgresJobQueue(
     IOptions<JobRunnerOptions> options,
     JobSignals signals,
     ProtectedCache cache,
+    IOwnerChangePublisher changes,
     TimeProvider? time = null) : IJobQueue, IInboxSyncScheduleStore, INewsRefreshScheduleStore
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -361,7 +362,8 @@ internal sealed class PostgresJobQueue(
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        signals.Publish(ownerId, wakeWorker: true);
+        signals.Worker.Pulse();
+        changes.Publish(ownerId, ChangeTopic.Jobs);
         return job;
     }
 
@@ -436,7 +438,8 @@ internal sealed class PostgresJobQueue(
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        signals.Publish(ownerId, wakeWorker: true);
+        signals.Worker.Pulse();
+        changes.Publish(ownerId, ChangeTopic.Jobs);
         return job.ToSnapshot();
     }
 
@@ -454,7 +457,8 @@ internal sealed class PostgresJobQueue(
             """, ct);
         if (updated != 0)
         {
-            signals.Publish(ownerId, wakeWorker: true);
+            signals.Worker.Pulse();
+            changes.Publish(ownerId, ChangeTopic.Jobs);
         }
 
         return updated != 0;
@@ -514,7 +518,7 @@ internal sealed class PostgresJobQueue(
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        signals.Publish(job.OwnerId);
+        changes.Publish(job.OwnerId, ChangeTopic.Jobs);
         return job.ToSnapshot();
     }
 
@@ -554,7 +558,7 @@ internal sealed class PostgresJobQueue(
             """, ct);
         if (updated != 0)
         {
-            signals.Publish(job.OwnerId);
+            changes.Publish(job.OwnerId, ChangeTopic.Jobs);
         }
 
         return updated != 0;
@@ -592,9 +596,10 @@ internal sealed class PostgresJobQueue(
             """).ToListAsync(ct)).Single();
         if (updated != 0)
         {
-            signals.Publish(job.OwnerId, wakeWorker: true);
+            signals.Worker.Pulse();
             if (status == WorkItemStatus.Completed && job.Kind is JobKind.SyncInbox or JobKind.TriageInbox)
                 signals.InboxSchedule.Pulse();
+            changes.Publish(job.OwnerId, ChangeTopic.Jobs);
         }
 
         return updated != 0;

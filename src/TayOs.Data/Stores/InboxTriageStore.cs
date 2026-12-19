@@ -17,7 +17,7 @@ internal sealed class InboxTriageChangedException() : InvalidOperationException(
 internal sealed class InboxTriageReconnectException() : InvalidOperationException("Reconnect the mailbox in Accounts before triaging it.");
 
 internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbContextFactory<TayOsDbContext> contexts,
-    ProtectedCache cache, TimeProvider clock, JobSignals signals)
+    ProtectedCache cache, TimeProvider clock, JobSignals signals, IOwnerChangePublisher changes)
 {
     public async Task<InboxTriageStatus?> StatusAsync(Guid owner, string alias, CancellationToken ct)
     {
@@ -80,8 +80,8 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
         }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        signals.Publish(owner);
         if (enabled) signals.InboxSchedule.Pulse();
+        changes.Publish(owner, ChangeTopic.Inbox(alias));
         return true;
     }
 
@@ -221,7 +221,7 @@ internal sealed class InboxTriageStore(OwnerScopedDbContextFactory owners, IDbCo
         }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        signals.Publish(owner);
+        changes.Publish(owner, ChangeTopic.Inbox(alias));
     }
 
     private async Task StampReportAsync(TayOsDbContext db, InboxTriageState state, Guid jobId, DateTimeOffset now, CancellationToken ct)

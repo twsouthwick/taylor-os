@@ -18,6 +18,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     private readonly ProtectedCache _cache = new(new EphemeralDataProtectionProvider());
     private readonly IDataProtectionProvider _tokens = new EphemeralDataProtectionProvider();
     private readonly JobSignals _signals = new();
+    private readonly OwnerChanges _changes = new(TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
     private IDbContextFactory<TayOsDbContext>? _factory;
 
     public Guid OwnerId { get; private set; }
@@ -25,13 +26,13 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public FaultInterceptor Faults { get; } = new();
     public IDbContextFactory<TayOsDbContext> Factory => _factory ??= database.CreateContextFactory(Faults);
     public OwnerScopedDbContextFactory Scoped => new(Factory);
-    public InboxStore Inbox => new(Scoped, TimeProvider.System, _cache);
+    public InboxStore Inbox => new(Scoped, TimeProvider.System, _cache, _changes);
     public MessageEmbeddingStore Embeddings => new(Scoped, _cache);
     public MessageDigestStore Digests => new(Scoped, _cache);
     public InboxBriefingStore Briefings => new(Scoped, _cache, TimeProvider.System);
     public CleanupPlanStore BriefingCleanup => new(Scoped, TimeProvider.System, _cache);
-    public ConnectedAccountStore Accounts => new(Scoped, _tokens, TimeProvider.System, _signals);
-    public PostgresJobQueue Queue => new(Factory, Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }), _signals, _cache);
+    public ConnectedAccountStore Accounts => new(Scoped, _tokens, TimeProvider.System, _changes);
+    public PostgresJobQueue Queue => new(Factory, Scoped, Options.Create(new JobRunnerOptions { MaxConcurrency = 8 }), _signals, _cache, _changes);
 
     public static InboxMessage Message(string id, string subject, bool isRead = false) =>
         new(id, $"Sender {id} <{id}@example.test>", subject, Received.AddMinutes(id[0]), isRead, $"Preview of {subject}");

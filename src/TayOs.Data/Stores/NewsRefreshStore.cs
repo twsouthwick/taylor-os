@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
+using TayOs.Models;
 
 namespace TayOs.Services.News;
 
@@ -25,7 +26,7 @@ internal interface INewsRefreshStore
         IReadOnlyCollection<FeedItem>? items, CancellationToken ct);
 }
 
-internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, TimeProvider time) : INewsRefreshStore
+internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, TimeProvider time, IOwnerChangePublisher changes) : INewsRefreshStore
 {
     internal const int RetainedArticlesPerOwner = 100;
     private const int ArticlesPerFeedRefresh = 12;
@@ -64,6 +65,7 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
             if (await ExpireSessionsAsync(db, expiredSessions, ct))
             {
                 await tx.CommitAsync(ct);
+                changes.Publish(lease.OwnerId, ChangeTopic.News);
             }
             return null;
         }
@@ -115,6 +117,7 @@ internal sealed class NewsRefreshStore(OwnerScopedDbContextFactory contexts, Tim
             await TrimArticlesAsync(db, ct);
         }
         await tx.CommitAsync(ct);
+        changes.Publish(lease.OwnerId, ChangeTopic.News);
         return new NewsRefreshOutcome(changed, feed.RefreshError, feed.RefreshErrorIsTransient);
     }
 

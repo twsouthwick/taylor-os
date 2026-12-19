@@ -43,7 +43,9 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         await using var db = contexts.CreateDbContext(alice);
         var stored = await db.NewsCredentials.AsNoTracking().SingleAsync();
         Assert.DoesNotContain(token, Encoding.UTF8.GetString(stored.ProtectedCredential!));
-        var revision = Assert.IsType<NewsRefreshState>(await new NewsRefreshStore(contexts, new FakeTimeProvider())
+        var time = new FakeTimeProvider();
+        var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        var revision = Assert.IsType<NewsRefreshState>(await new NewsRefreshStore(contexts, time, changes)
             .ReadAsync(alice, subscription, default)).CredentialRevision;
         Assert.Equal(input, await credentials.ReadForFetchAsync(alice, subscription, revision, NewsCredentialUse.Article, origin, default));
         Assert.Null(await credentials.ReadForFetchAsync(bob, subscription, revision, NewsCredentialUse.Article, origin, default));

@@ -22,9 +22,10 @@ public sealed class CalendarSyncEligibilityTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, time);
         var protection = new EphemeralDataProtectionProvider();
         var signals = new JobSignals();
-        var accounts = new ConnectedAccountStore(contexts, protection, time, signals);
+        var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
+        var accounts = new ConnectedAccountStore(contexts, protection, time, changes);
         var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()), signals,
-            new ProtectedCache(protection), time);
+            new ProtectedCache(protection), changes, time);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         const ConnectedAccountCapabilities calendar = ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar;

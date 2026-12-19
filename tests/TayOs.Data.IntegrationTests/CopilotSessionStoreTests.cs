@@ -142,7 +142,8 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, clock);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var accounts = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock, new JobSignals());
+        var accounts = new ConnectedAccountStore(contexts, new EphemeralDataProtectionProvider(), clock,
+            new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance));
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
         await accounts.SaveAsync(alice, "graph", null, new ProviderAccount("first", "first@example.test"), tokens, default);
         await accounts.SaveAsync(alice, "graph", null, new ProviderAccount("second", "second@example.test"), tokens, default);
