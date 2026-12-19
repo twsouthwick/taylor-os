@@ -1,0 +1,78 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using TayOs.Data;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
+using Xunit;
+
+namespace TayOs.Data.IntegrationTests;
+
+[Collection(AppHostCollection.Name)]
+public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
+{
+    [PostgresFact]
+    public async Task SavingAnArticleTrimsOnlyTheOldestFullTextForItsOwner()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var contexts = new OwnerScopedDbContextFactory(factory);
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero));
+        var now = time.GetUtcNow();
+        var users = new AppUserStore(factory, time);
+        var reader = await users.ResolveAsync("https://login.example.test", "reader", null, default);
+        var other = await users.ResolveAsync("https://login.example.test", "other", null, default);
+        var subscriptions = new NewsSubscriptionStore(contexts, time);
+        const string feedUrl = "https://reader.example/feed";
+        var feed = new ValidatedFeed(feedUrl, new("Fixture feed", null));
+        Assert.Equal(1, await subscriptions.InsertAsync(reader, [(feed, null)], default));
+        Assert.Equal(1, await subscriptions.InsertAsync(other, [(feed, null)], default));
+        var readerFeed = Assert.Single(await subscriptions.ListAsync(reader)).Id;
+        var otherFeed = Assert.Single(await subscriptions.ListAsync(other)).Id;
+
+        var limit = NewsRefreshStore.RetainedArticlesPerOwner;
+        await using var readerDb = contexts.CreateDbContext(reader);
+        await using var otherDb = contexts.CreateDbContext(other);
+        readerDb.NewsEntries.AddRange(Enumerable.Range(1, limit)
+            .Select(index => StoredEntry(reader, readerFeed, $"old-{index}", now.AddMinutes(-index))));
+        const string articleUrl = "https://reader.example/story";
+        var pending = StoredEntry(reader, readerFeed, "pending", now);
+        pending.ArticleText = null;
+        pending.ArticleStatus = ArticleAvailability.FeedExcerptOnly;
+        pending.Url = articleUrl;
+        readerDb.NewsEntries.Add(pending);
+        otherDb.NewsEntries.Add(StoredEntry(other, otherFeed, "other", now.AddYears(-1)));
+        await readerDb.SaveChangesAsync();
+        await otherDb.SaveChangesAsync();
+
+        var queue = new PostgresJobQueue(factory, contexts, Options.Create(new JobRunnerOptions()),
+            new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()), time);
+        var enqueued = await queue.EnqueueAsync(reader,
+            new("refresh", "news", "Refresh news feeds", Kind: JobKind.RefreshNews), replaySafe: true, default);
+        var job = Assert.IsType<JobSnapshot>(await queue.ClaimAsync(default));
+        Assert.Equal(enqueued.Id, job.Id);
+        var store = new NewsRefreshStore(contexts, time);
+        var article = new SourceArticle(ArticleAvailability.FullArticle, "Fixture article",
+            new("Publisher title", "New article text", null, null));
+        await store.SaveAsync(new(reader, job.Id, job.LeaseToken), job.ExecutionId, readerFeed,
+            new(feedUrl, null, null), null, null, new Dictionary<string, SourceArticle> { ["pending"] = article },
+            null, false, default);
+
+        var entries = await readerDb.NewsEntries.AsNoTracking().ToDictionaryAsync(entry => entry.Key);
+        Assert.Equal(limit + 1, entries.Count);
+        Assert.Equal(limit, entries.Values.Count(entry => entry.ArticleText is not null));
+        Assert.Equal("New article text", entries["pending"].ArticleText);
+        Assert.Null(entries[$"old-{limit}"].ArticleText);
+        Assert.Equal("Previously fetched text", await otherDb.NewsEntries.Select(entry => entry.ArticleText).SingleAsync());
+    }
+
+    private static NewsEntry StoredEntry(Guid owner, Guid subscription, string key, DateTimeOffset firstSeen) => new()
+    {
+        OwnerId = owner, SubscriptionId = subscription, Key = key, ContentHash = "existing",
+        Title = "Stored entry", FeedTitle = "Fixture", FirstSeenAtUtc = firstSeen,
+        ArticleText = "Previously fetched text", ArticleStatus = ArticleAvailability.FullArticle
+    };
+}
