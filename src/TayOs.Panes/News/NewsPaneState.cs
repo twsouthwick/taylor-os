@@ -8,13 +8,13 @@ using TayOs.Services.News;
 namespace TayOs.Components.Panes.News;
 
 /// <summary>
-/// The News pane's data and commands: subscriptions, the saved digest, credentials, publisher sign-in and the refresh
+/// The News pane's data and commands: subscriptions, the saved digest, credentials, supported publishers and the refresh
 /// job. Components render this state and call its commands; every command runs one at a time for the signed-in owner.
 /// </summary>
 public sealed class NewsPaneState(
     INewsSubscriptionStore subscriptions,
     INewsCredentialSettings credentials,
-    INewsPublisherSignIn publisherSignIn,
+    INewsPublisherSettings publishers,
     IAgentOrchestratorService orchestrator,
     IPaneFailures failures,
     ILogger logger) : IDisposable
@@ -41,7 +41,7 @@ public sealed class NewsPaneState(
     /// <summary>The owner-added publisher being edited or confirmed for removal.</summary>
     public string? EditingPublisher { get; private set; }
     public string? RemovingPublisher { get; private set; }
-    public bool CanAddPublishers => publisherSignIn.CanAddPublishers;
+    public bool CanAddPublishers => publishers.CanAddPublishers;
     public int PublisherFormKey { get; private set; }
 
     /// <summary>The followed OPML list awaiting unfollow confirmation.</summary>
@@ -103,39 +103,22 @@ public sealed class NewsPaneState(
     public NewsCredentialView? FindCredential(Guid subscription, NewsCredentialUse use) =>
         Credentials.FirstOrDefault(access => access.SubscriptionId == subscription && access.Use == use);
 
-    /// <summary>
-    /// The publisher whose browser sign-in would restore this entry. Refresh reads an article with the feed's article
-    /// credentials when they cover its origin, so those entries reconnect their credentials instead.
-    /// </summary>
-    public NewsPublisherView? PublisherFor(NewsDigestEntry entry) => entry.ArticlePublisherId is { } publisherId
-        ? Publishers.FirstOrDefault(publisher => publisher.AuthorizedApiUrl is null && publisher.Id == publisherId)
-        : entry.ArticleCredentialOrigin is null && entry.Url is not null
-            ? Publishers.FirstOrDefault(publisher => publisher.AuthorizedApiUrl is null
-                && entry.Url.StartsWith(publisher.Origin + "/", StringComparison.Ordinal)
-                && FindCredential(entry.SubscriptionId, NewsCredentialUse.Article)?.Origin != publisher.Origin)
-            : null;
-
-    public bool AllowsArticleText(NewsDigestEntry entry) => entry.ArticlePublisherId is { } publisherId
-        ? Publishers.Any(publisher => publisher.Id == publisherId
-            && publisher is { Status: NewsCredentialStatus.Connected, AllowRemoteArticleText: true })
-        : FindCredential(entry.SubscriptionId, NewsCredentialUse.Article) is
+    public bool AllowsArticleText(NewsDigestEntry entry) =>
+        FindCredential(entry.SubscriptionId, NewsCredentialUse.Article) is
             { Status: NewsCredentialStatus.Connected, AllowRemoteArticleText: true } access
         && access.Origin == entry.ArticleCredentialOrigin;
 
     /// <summary>How a story's article can be reconnected and whether its full text may reach AI summaries.</summary>
     public StoryAccess AccessFor(NewsDigestEntry entry)
     {
-        NewsPublisherView? publisher = null;
         NewsSubscriptionView? feed = null;
-        if (entry.ArticleStatus == ArticleAvailability.SignInRequired)
+        // Only the feed's saved article credentials can leave an article needing sign-in.
+        if (entry.ArticleStatus == ArticleAvailability.SignInRequired
+            && Feeds?.FirstOrDefault(item => item.Id == entry.SubscriptionId) is { FeedSignInRequired: false } source)
         {
-            publisher = PublisherFor(entry);
-            if (publisher is null && Feeds?.FirstOrDefault(item => item.Id == entry.SubscriptionId) is { FeedSignInRequired: false } source)
-            {
-                feed = source;
-            }
+            feed = source;
         }
-        return new(AllowsArticleText(entry), publisher is { SignInAvailable: true, SignInPending: false } ? publisher : null, feed);
+        return new(AllowsArticleText(entry), feed);
     }
 
     /// <summary>Opens the access area when it needs attention or holds the form the user just opened.</summary>
@@ -319,49 +302,12 @@ public sealed class NewsPaneState(
         await ReloadAsync(owner, ct);
     });
 
-    public Task StartPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
-    {
-        await publisherSignIn.StartAsync(publisher.Id, ct);
-        Status = $"A sign-in window for {publisher.Name} opened. Complete every step there, then choose Finish sign-in.";
-        Publishers = await publisherSignIn.ListAsync(ct);
-    });
-
-    public Task FinishPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
-    {
-        try
-        {
-            await publisherSignIn.FinishAsync(publisher.Id, ct);
-            Status = $"Signed in to {publisher.Name}. Refresh feeds to read full articles.";
-            Digest = null;
-            await ReloadAsync(owner, ct);
-        }
-        finally
-        {
-            Publishers = await publisherSignIn.ListAsync(ct);
-        }
-    });
-
-    public Task CancelPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
-    {
-        await publisherSignIn.CancelAsync(publisher.Id, ct);
-        Status = "Sign-in canceled. Nothing was saved.";
-        Publishers = await publisherSignIn.ListAsync(ct);
-    });
-
-    public Task SignOutPublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
-    {
-        var signedOut = await publisherSignIn.SignOutAsync(publisher.Id, ct);
-        Status = signedOut ? $"Signed out of {publisher.Name} and the saved session deleted." : "This sign-in has already changed.";
-        Digest = null;
-        await ReloadAsync(owner, ct);
-    });
-
     public Task AddPublisherAsync(NewsPublisherInput input) => RunAsync(async (owner, ct) =>
     {
-        await publisherSignIn.AddAsync(input, ct);
+        await publishers.AddAsync(input, ct);
         PublisherFormKey++;
-        Status = $"Added {input.Name.Trim()} to your supported publishers. Sign in to it to read full articles.";
-        Publishers = await publisherSignIn.ListAsync(ct);
+        Status = $"Added {input.Name.Trim()} to your supported publishers.";
+        Publishers = await publishers.ListAsync(ct);
     });
 
     public void StartPublisherEdit(NewsPublisherView publisher)
@@ -376,17 +322,13 @@ public sealed class NewsPaneState(
     {
         try
         {
-            await publisherSignIn.UpdateAsync(edit.Publisher.Id, edit.Input, ct);
+            await publishers.UpdateAsync(edit.Publisher.Id, edit.Input, ct);
             EditingPublisher = null;
-            Status = edit.Input.Origin.Trim().TrimEnd('/') == edit.Publisher.Origin
-                ? $"Saved {edit.Input.Name.Trim()}."
-                : $"Saved {edit.Input.Name.Trim()}. Its origin changed, so its saved sign-in was deleted; sign in again.";
-            Digest = null;
-            await ReloadAsync(owner, ct);
+            Status = $"Saved {edit.Input.Name.Trim()}.";
         }
         finally
         {
-            Publishers = await publisherSignIn.ListAsync(ct);
+            Publishers = await publishers.ListAsync(ct);
         }
     });
 
@@ -400,22 +342,12 @@ public sealed class NewsPaneState(
 
     public Task RemovePublisherAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
     {
-        var removed = await publisherSignIn.RemoveAsync(publisher.Id, ct);
+        var removed = await publishers.RemoveAsync(publisher.Id, ct);
         RemovingPublisher = null;
         Status = removed
-            ? $"Removed {publisher.Name}. Its saved sign-in was deleted and its articles show feed excerpts."
+            ? $"Removed {publisher.Name}."
             : "This publisher was already removed.";
-        Digest = null;
-        await ReloadAsync(owner, ct);
-    });
-
-    public Task SetPublisherConsentAsync(NewsPublisherView publisher) => RunAsync(async (owner, ct) =>
-    {
-        var allow = !publisher.AllowRemoteArticleText;
-        var saved = await publisherSignIn.SetConsentAsync(publisher.Id, allow, ct);
-        Status = !saved ? "This sign-in has already changed." : allow
-            ? "Full article text is allowed for AI summaries." : "AI summaries will use excerpts only.";
-        await ReloadAsync(owner, ct);
+        Publishers = await publishers.ListAsync(ct);
     });
 
     private string RefreshFingerprint() =>
@@ -426,7 +358,7 @@ public sealed class NewsPaneState(
         var fingerprint = RefreshFingerprint();
         var feeds = await subscriptions.ListAsync(ct);
         Credentials = await credentials.ListAsync(ct);
-        Publishers = await publisherSignIn.ListAsync(ct);
+        Publishers = await publishers.ListAsync(ct);
         OpmlLists = await subscriptions.ListOpmlAsync(ct);
         if (Digest is null || ActiveRefresh is null)
         {
@@ -489,9 +421,8 @@ public sealed class NewsPaneState(
 }
 
 /// <summary>A story's reconnect action, if any, and whether its full article text may reach AI summaries.</summary>
-/// <param name="Publisher">Set when browser sign-in to this publisher would restore the article.</param>
-/// <param name="ReconnectFeed">Set when the feed's article credentials should be reconnected instead.</param>
-public sealed record StoryAccess(bool AllowsArticleText, NewsPublisherView? Publisher, NewsSubscriptionView? ReconnectFeed);
+/// <param name="ReconnectFeed">Set when the feed's article credentials should be reconnected.</param>
+public sealed record StoryAccess(bool AllowsArticleText, NewsSubscriptionView? ReconnectFeed);
 
 /// <summary>Edited subscription fields and the version they were opened at, which detects edits from another tab.</summary>
 public sealed record FeedEdit(uint Version, string Title, string? Group, bool Paused);

@@ -42,9 +42,8 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Panes/Messages` | The Messages pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Messages` namespace. It lists the owner's recent conversations (source, subject, participant and message counts, latest activity and Needs you) with each connection's last Inbox sync through `IMessagesPaneSource`, which carries no message text. The host adapter reads Core's `IMessageThreadSource` and the Inbox sync state; the pane generates no content. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Today` | The Today pane (components, descriptor and scoped styles) in the shared Razor Class Library, with its `today.js` time-zone module in the library's `wwwroot`. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. Outlook and Inbox sync, persistence and job execution stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues import and clear jobs, for accounts whose provider supports calendar changes (Outlook today), through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
-| `src/TayOs.NewsBrowser` | The separate publisher sign-in worker. It opens isolated Playwright browser windows, routes every request through `BrowserRequestPolicy` and its own hardened HTTP client, and returns the publisher's cookies to the web host, which encrypts and stores them. A build check allows only Core and ServiceDefaults project references. See [its README](src/TayOs.NewsBrowser/README.md). |
-| `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, plus the News sign-in worker for local runs, and passes resource references and connection settings to the host. |
-| `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web` and `news-browser`. |
+| `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, and passes resource references and connection settings to the host. |
+| `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web`. |
 | `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
 | `tests/TayOs.Application.Tests` | Workflow unit tests with fake model replies, owner-scoped thread sources, and time. Does not reference the web host, Data, Panes or Aspire. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
@@ -61,7 +60,6 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Panes.Tests/Messages` | bUnit tests for the thread list and its order, sync freshness, and the no-account, reconnect-needed, no-recent-conversations and load-failure states using fake pane inputs and `FakeTimeProvider`. No Aspire, database, credentials or mailbox account. |
 | `tests/TayOs.Panes.Tests/Today` | bUnit tests for the agenda, conflicts and free time, calendar inclusion, Needs you and mark handled, refresh queueing, Refresh all with its stale highlighting and active jobs using fake pane inputs. No Aspire, database, Outlook or mailbox account, or network requests. |
 | `tests/TayOs.Panes.Tests/Calendar` | bUnit tests using fake calendar inputs to verify that only calendars that support changes are offered, and that Refresh calendars queues calendar syncs, shows the last sync and is disabled while one runs. No Aspire, database or credentials. |
-| `tests/TayOs.NewsBrowser.Tests` | Unit tests for the sign-in worker's request policy, upstream client, windows and keyed endpoints, plus one `Integration` test that drives headless Chromium against a synthetic publisher (needs `playwright.ps1 install chromium`). |
 | `tests/TayOs.Data.IntegrationTests` | PostgreSQL tests for migrations, owner isolation, persistence and queue leases. |
 | `tests/TayOs.Testing.AppHost` | Test-only support library. Both integration suites use its Aspire fixture, which starts only the production AppHost's PostgreSQL resource and creates a database per test. |
 | `Dockerfile` | Production image for `src/os-web`. |
@@ -222,7 +220,7 @@ unconfigured, also leave its explicit token environment variable and secret para
 For Visual Studio debugging, select `TayOs.AppHost` and its `https` launch profile. It loads
 the AppHost's Development user secrets and opens the Aspire dashboard at `https://localhost:17097`.
 
-Aspire starts PostgreSQL, Redis (`cache`), Authelia, the News browser worker and the web app,
+Aspire starts PostgreSQL, Redis (`cache`), Authelia and the web app,
 and prints the dashboard URL. In Aspire's dashboard, open the **HTTPS** `os-web` endpoint
 and sign in as `developer`. To set a known local password for either start mode, supply
 `Parameters__authelia-password` in the AppHost environment before starting. Otherwise Aspire
@@ -268,9 +266,8 @@ hardcoding URLs or connection strings in the app.
   `COPILOT_GITHUB_TOKEN`. It's one server credential with Copilot access, not the dashboard
   user's OIDC identity or connected-account grant. Unconfigured Copilot jobs fail with an
   actionable message. See the [SDK and token policy](src/os-web/Data/README.md#copilot-job-handlers).
-- **News:** Public RSS and Atom feeds don't require a provider token. For private feeds or
-  the local browser worker, see [News data sources](src/os-web/Data/README.md#news-subscriptions)
-  and [publisher sign-in](src/TayOs.NewsBrowser/README.md).
+- **News:** Public RSS and Atom feeds don't require a provider token. For private feeds, see
+  [News data sources](src/os-web/Data/README.md#news-subscriptions).
 
 The Inbox semantic index is off by default. To enable it, supply `EMBEDDINGS_ENDPOINT`
 (the complete HTTPS OpenAI-compatible embeddings API URL, or loopback HTTP for local
@@ -289,12 +286,10 @@ Other dimensions are supported with exact nearest-neighbor search.
 
 ### Health, telemetry, and HTTP policy
 
-Both executables expose anonymous, status-only `/alive` and `/health` endpoints. `/alive` only
+The web host exposes anonymous, status-only `/alive` and `/health` endpoints. `/alive` only
 checks the process. `/health` checks that the web host can connect to PostgreSQL (after startup
-migrations) or, for `news-browser`, that the worker has its shared key and valid options. It doesn't
-launch Chromium, call identity or data providers, or depend on the optional Redis cache. The AppHost
-uses `/health` for resource readiness; it supplies the News worker's endpoint through service
-discovery. The worker remains optional for web startup.
+migrations). It doesn't call identity or data providers or depend on the optional Redis cache. The
+AppHost uses `/health` for resource readiness.
 
 The Aspire dashboard receives inbound HTTP traces and HTTP-duration and .NET runtime metrics when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Request telemetry includes only the method, static route
@@ -316,8 +311,7 @@ and its sockets recycle after two minutes. Configured internal feeds instead kee
 handler and socket pool per owner and exact allowlisted URL, pinned to its configured LAN address
 without DNS or redirects. Neither feed transport uses standard resilience: the fetcher owns
 redirect validation, per-origin pacing and Retry-After, its end-to-end deadline, and deciding
-when to attach credentials. The separate News browser client uses service discovery but no
-standard resilience, so publisher sign-in requests aren't replayed.
+when to attach credentials.
 
 ## Build and test
 
@@ -605,8 +599,8 @@ visibility in the package settings on GitHub.
 ### Hosted container platforms
 
 The AppHost describes how the web project references PostgreSQL (`taylordb`) and Redis (`cache`).
-Development Authelia and the News browser worker are run-mode resources, not production
-dependencies provisioned by the image. The repository ships a Compose stack, not a ready-made
+Development Authelia is a run-mode resource, not a production dependency
+provisioned by the image. The repository ships a Compose stack, not a ready-made
 Kubernetes or managed-cloud deployment. For an existing container platform, run the published web
 image and supply the equivalent runtime configuration:
 
@@ -620,9 +614,8 @@ image and supply the equivalent runtime configuration:
 - Supply optional credentials only for integrations you enable. Follow the
   [operations guide](deploy/OPERATIONS.md) for configuration, migration and backup procedures.
 
-Hosted publisher sign-in ([#240](https://github.com/twsouthwick/taylor-os/issues/240)) and
 DKIM verification for one-click unsubscribe ([#260](https://github.com/twsouthwick/taylor-os/issues/260))
-are not implemented.
+is not implemented. Taylor OS doesn't sign in to News publishers.
 
 ### Self-hosting stack
 

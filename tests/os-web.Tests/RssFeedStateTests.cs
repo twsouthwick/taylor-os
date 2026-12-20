@@ -64,7 +64,7 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
                 new(source.Url.AbsoluteUri, response.Headers.ETag?.Tag, response.Content.Headers.LastModified));
         }), otherFeatures);
         Assert.False((await otherFeatures.Get<IFeedEntriesFeature>()!.ReadAsync(default)).NotModified);
-        var subscriptions = new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System,
+        var subscriptions = new NewsSubscriptionStore(contexts.For(owner),
             services.GetRequiredService<IOwnerChangePublisher>());
         Assert.True(await subscriptions.RemoveAsync(id));
         Assert.Empty(await ReadRssStatesAsync(db));
@@ -118,7 +118,7 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         Assert.Equal(initial.CanonicalUrl, unchanged.CanonicalUrl);
         Assert.NotNull(unchanged.StateUpdate);
 
-        var subscriptions = new NewsSubscriptionStore(contexts.For(owner), clock, services.GetRequiredService<IOwnerChangePublisher>());
+        var subscriptions = new NewsSubscriptionStore(contexts.For(owner), services.GetRequiredService<IOwnerChangePublisher>());
         var feed = Assert.Single(await subscriptions.ListAsync());
         Assert.Equal(NewsEditResult.Updated, await subscriptions.EditAsync(id, feed.Version, "Renamed", null, false));
         Assert.True(source.ChangeToken.HasChanged);

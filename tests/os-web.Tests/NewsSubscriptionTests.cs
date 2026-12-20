@@ -33,7 +33,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
         using var services = TestFeedSources.Services();
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner), TimeProvider.System),
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner)),
             TestFeedSources.Binder(owner, fetcher, services),
             new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
         var owners = new AppUserStore(factory, TimeProvider.System);
@@ -72,7 +72,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         using var fetcher = CreateFetcher();
         var factory = database.CreateContextFactory();
         using var services = TestFeedSources.Services();
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner), TimeProvider.System),
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner)),
             TestFeedSources.Binder(owner, fetcher, services),
             new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
@@ -119,7 +119,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RssFixture) });
         var factory = database.CreateContextFactory();
         using var services = TestFeedSources.Services();
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner), TimeProvider.System),
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner)),
             TestFeedSources.Binder(owner, fetcher, services),
             new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
         var owners = new AppUserStore(factory, TimeProvider.System);

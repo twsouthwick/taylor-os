@@ -25,7 +25,7 @@ public sealed class NewsSubscriptionUnitTests
         using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Confirming a preview must not fetch feeds."));
         var user = Guid.NewGuid();
         using var services = TestFeedSources.Services();
-        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(user), TimeProvider.System),
+        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(user)),
             TestFeedSources.Binder(user, fetcher, services),
             new NewsOpmlListStore(contexts.For(user), TimeProvider.System), TestUsers.User(user));
         var preview = new NewsImportPreview(Guid.NewGuid(),

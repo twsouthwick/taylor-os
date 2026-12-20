@@ -22,8 +22,7 @@ internal interface INewsRefreshStore
     Task<NewsRefreshState?> ReadAsync(Guid id, CancellationToken ct);
     Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, IFeedStateUpdate? stateUpdate,
         IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
-        string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null,
-        IReadOnlyCollection<PublisherSessionFence>? expiredSessions = null);
+        string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null);
     Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,
         IReadOnlyCollection<FeedItem>? items, CancellationToken ct);
 }
@@ -49,8 +48,7 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
 
     public async Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, IFeedStateUpdate? stateUpdate,
         IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
-        string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null,
-        IReadOnlyCollection<PublisherSessionFence>? expiredSessions = null)
+        string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null)
     {
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         LeaseOwner.Require(db, lease);
@@ -63,12 +61,6 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
         if (rows.SingleOrDefault() is not { IsPaused: false, FeedSignInRequired: false } feed
             || feed.CredentialRevision != (access?.Revision ?? Guid.Empty))
         {
-            // The publisher rejected these sessions even though this feed's results are discarded.
-            if (await ExpireSessionsAsync(db, expiredSessions, ct))
-            {
-                await tx.CommitAsync(ct);
-                changes.Publish(lease.OwnerId, ChangeTopic.News);
-            }
             return null;
         }
 
@@ -87,7 +79,7 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
                 await db.NewsEntries.Where(entry => entry.SubscriptionId == id && !entry.FromPrivateFeed)
                     .ExecuteUpdateAsync(update => update.SetProperty(entry => entry.FromPrivateFeed, true), ct);
             }
-            changed = await SaveEntriesAsync(db, feed, items ?? [], await CurrentSessionResultsAsync(db, articles!, ct), now,
+            changed = await SaveEntriesAsync(db, feed, items ?? [], articles!, now,
                 access is { FeedOrigin: not null } or { FromInternalFeed: true }, ct);
             await db.ApplyFeedStateAsync(stateUpdate, complete: true, ct);
             feed.LastSuccessfulRefreshAtUtc = now;
@@ -108,9 +100,6 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
         {
             await NewsCredentialStore.ExpireAsync(db, id, NewsCredentialUse.Article, expiredOrigin, ct);
         }
-        // Expire in the same transaction as the results, so a committed run never leaves a rejected session connected,
-        // and after them, so this run's results for the publisher return to sign-in required too.
-        await ExpireSessionsAsync(db, expiredSessions, ct);
         if (articles?.Values.Any(result => result.Article is not null) == true)
         {
             await TrimArticlesAsync(db, ct);
@@ -122,41 +111,6 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
             changes.Publish(lease.OwnerId, ChangeTopic.FeedSources);
         }
         return new NewsRefreshOutcome(changed, feed.RefreshError, feed.RefreshErrorIsTransient);
-    }
-
-    private static async Task<bool> ExpireSessionsAsync(TayOsDbContext db, IReadOnlyCollection<PublisherSessionFence>? sessions,
-        CancellationToken ct)
-    {
-        var expired = false;
-        foreach (var session in sessions ?? [])
-        {
-            if (session.Revision is { } revision)
-            {
-                expired |= await NewsPublisherSessionStore.ExpireAsync(db, session.PublisherId, revision,
-                    NewsPublisherSessionStore.SignInReason, ct);
-            }
-        }
-        return expired;
-    }
-
-    /// <summary>
-    /// Drops supported-publisher results read under a session that has since changed, such as by sign-out or signing in
-    /// again, so a slow fetch can't overwrite that change. The owner lock is held, so sessions can't change until commit.
-    /// </summary>
-    private static async Task<IReadOnlyDictionary<string, SourceArticle>> CurrentSessionResultsAsync(TayOsDbContext db,
-        IReadOnlyDictionary<string, SourceArticle> articles, CancellationToken ct)
-    {
-        if (!articles.Values.Any(article => article.Fence is not null))
-        {
-            return articles;
-        }
-        var current = await db.NewsPublisherSessions
-            .Where(row => row.Status == NewsCredentialStatus.Connected && row.ProtectedState != null)
-            .Select(row => new { row.PublisherId, row.Revision })
-            .ToDictionaryAsync(row => row.PublisherId, row => (Guid?)row.Revision, StringComparer.Ordinal, ct);
-        return articles.Where(pair => pair.Value.Fence is not { } fence
-                || current.GetValueOrDefault(fence.PublisherId) == fence.Revision)
-            .ToDictionary(pair => pair.Key, pair => pair.Value);
     }
 
     public async Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,
@@ -265,7 +219,6 @@ internal sealed class NewsRefreshStore(IUserDbContextFactory contexts, TimeProvi
         entry.ArticlePublishedAtUtc = result?.Article?.PublishedAtUtc;
         entry.ArticleRetryAtUtc = null;
         entry.ArticleCredentialOrigin = result?.CredentialOrigin;
-        entry.ArticlePublisherId = result?.PublisherId;
     }
 
 }

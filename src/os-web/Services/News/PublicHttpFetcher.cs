@@ -11,13 +11,10 @@ namespace TayOs.Services.News;
 internal sealed class NewsRequestCredential : IFeedCredential
 {
     internal const string ReflectedResponse = "The publisher reflected credential data in the response.";
-    // Shorter cookie values (flags such as "1") are too common to treat as secrets.
-    private const int MinimumSessionSecret = 8;
 
     private readonly string _origin;
-    private readonly NewsCredentialInput? _input;
-    private readonly string? _parameter;
-    private readonly IReadOnlyList<NewsPublisherCookie>? _cookies;
+    private readonly NewsCredentialInput _input;
+    private readonly string _parameter;
     private readonly Func<CancellationToken, Task<bool>>? _isCurrent;
 
     internal NewsRequestCredential(string origin, NewsCredentialInput input, Func<CancellationToken, Task<bool>>? isCurrent = null)
@@ -28,18 +25,6 @@ internal sealed class NewsRequestCredential : IFeedCredential
             ? Convert.ToBase64String(Encoding.UTF8.GetBytes($"{input.Username}:{input.Secret}")) : input.Secret;
         _isCurrent = isCurrent;
     }
-
-    private NewsRequestCredential(string origin, IReadOnlyList<NewsPublisherCookie> cookies,
-        Func<CancellationToken, Task<bool>>? isCurrent)
-    {
-        _origin = origin;
-        _cookies = cookies;
-        _isCurrent = isCurrent;
-    }
-
-    /// <summary>A signed-in publisher session: its cookies are sent only to the publisher's exact HTTPS origin.</summary>
-    internal static NewsRequestCredential ForSession(string origin, IReadOnlyList<NewsPublisherCookie> cookies,
-        Func<CancellationToken, Task<bool>>? isCurrent = null) => new(origin, cookies, isCurrent);
 
     internal string Origin => _origin;
 
@@ -54,29 +39,14 @@ internal sealed class NewsRequestCredential : IFeedCredential
         {
             return false;
         }
-        if (_input is not null)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue(_input.Scheme.ToString(), _parameter);
-            return true;
-        }
-        var cookies = _cookies!.Where(cookie => cookie.DomainMatches(uri.IdnHost) && cookie.PathMatches(uri.AbsolutePath))
-            .Select(cookie => $"{cookie.Name}={cookie.Value}").ToArray();
-        if (cookies.Length == 0)
-        {
-            return false;
-        }
-        request.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", cookies));
+        request.Headers.Authorization = new AuthenticationHeaderValue(_input.Scheme.ToString(), _parameter);
         return true;
     }
 
-    private IEnumerable<string> Secrets => _input is not null
-        ? [_parameter!, _input.Secret]
-        : _cookies!.Select(cookie => cookie.Value).Where(value => value.Length >= MinimumSessionSecret);
+    private IEnumerable<string> Secrets => [_parameter, _input.Secret];
 
-    private bool IsReflected(string value) => _input is not null
-        ? value.Contains(_parameter!, StringComparison.Ordinal)
-            || (_input.Secret.Length >= 8 && value.Contains(_input.Secret, StringComparison.Ordinal))
-        : Secrets.Any(secret => value.Contains(secret, StringComparison.Ordinal));
+    private bool IsReflected(string value) => value.Contains(_parameter, StringComparison.Ordinal)
+        || (_input.Secret.Length >= 8 && value.Contains(_input.Secret, StringComparison.Ordinal));
 
     internal bool IsInUrl(Uri uri)
     {
@@ -89,7 +59,7 @@ internal sealed class NewsRequestCredential : IFeedCredential
 
     internal void CheckParsedText(string text)
     {
-        if (IsReflected(text) || (_input is not null && text.Equals(_input.Secret, StringComparison.Ordinal)))
+        if (IsReflected(text) || text.Equals(_input.Secret, StringComparison.Ordinal))
         {
             throw new FeedInputException(ReflectedResponse);
         }
@@ -97,9 +67,7 @@ internal sealed class NewsRequestCredential : IFeedCredential
 
     internal void CheckRawBody(string body)
     {
-        // Pages routinely embed session-bound values such as CSRF tokens, so a signed-in session checks only
-        // the text it extracts (CheckParsedText), not the raw page.
-        if (_input is not null && IsReflected(body))
+        if (IsReflected(body))
         {
             throw new FeedInputException(ReflectedResponse);
         }
