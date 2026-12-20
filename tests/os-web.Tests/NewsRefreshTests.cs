@@ -304,7 +304,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddScoped<PostgresJobQueue>();
         services.AddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
-        PostgresJobSystemStore.Register(services);
+        services.AddPostgresJobSystemStore();
         services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
         services.AddSingleton(JobRegistration.For<NewsRefreshPayload>(NewsJobKinds.RefreshNews, replaySafe: true)
             with { Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue, Connection = JobConnection.None });

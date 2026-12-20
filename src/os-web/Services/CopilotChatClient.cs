@@ -69,5 +69,16 @@ internal sealed class CopilotChatClient(IAgentFactory agents, IOptions<CopilotOp
     {
     }
 
-    internal static void Register(IServiceCollection services) => services.TryAddScoped<IChatClient, CopilotChatClient>();
+}
+
+internal static class CopilotChatClientExtensions
+{
+    extension(IServiceCollection services)
+    {
+        internal IServiceCollection AddCopilotChatClient()
+        {
+            services.TryAddScoped<IChatClient, CopilotChatClient>();
+            return services;
+        }
+    }
 }
