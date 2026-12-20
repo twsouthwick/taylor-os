@@ -30,7 +30,7 @@ internal static class MailAdmission
 }
 
 /// <summary>Only a message from the owner's synced Inbox on that connection can be summarized on its own.</summary>
-internal sealed class SummarizeMessagesAdmission : IJobAdmissionPolicy
+internal sealed class SummarizeMessagesAdmission(MailPlatform platform) : IJobAdmissionPolicy
 {
     public JobKind Kind => MailJobKinds.SummarizeMessages;
 
@@ -39,7 +39,8 @@ internal sealed class SummarizeMessagesAdmission : IJobAdmissionPolicy
         MailAdmission.Require(request, message: true);
         var alias = request.ConnectionAlias;
         if (request.MessageId is { } messageId && (messageId.Length is 0 or > MailAdmission.MaxMessageIdLength
-            || !await db.InboxMessages.AnyAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId, ct)))
+            || !await InboxQueries.ReadableMessages(db, platform)
+                .AnyAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId, ct)))
         {
             throw new InvalidOperationException("Select a message from this owner's synced Inbox to summarize.");
         }

@@ -7,7 +7,7 @@ using TayOs.Models;
 namespace TayOs.Services;
 
 internal sealed record ConnectedAccountInfo(string Id, string Provider, string DisplayName,
-    ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail);
+    ConnectedAccountAccess Access = ConnectedAccountAccess.MailRead);
 
 internal sealed record ReconnectTarget(string Id, Guid Revision);
 
@@ -20,10 +20,10 @@ internal interface IConnectedAccountStore
     Task<ReconnectTarget?> GetReconnectTargetAsync(string provider, string id, CancellationToken ct);
     Task<string> SaveAsync(string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
-        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail);
+        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead);
     Task<ConnectedAccountSave> SaveGrantAsync(string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
-        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail);
+        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead);
     Task<string?> RemoveAsync(string id, CancellationToken ct);
     Task BumpCacheGenerationAsync(string connectionId, CancellationToken ct);
     Task<CacheScope?> GetCacheScopeAsync(string connectionId, CancellationToken ct);
@@ -40,7 +40,7 @@ internal sealed class ConnectedAccountStore(
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
         return await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Provider).ThenBy(a => a.Mailbox.DisplayName)
             .ThenBy(a => a.ConnectionId)
-            .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!, a.Capabilities))
+            .Select(a => new ConnectedAccountInfo(a.ConnectionId, a.Provider, a.Mailbox.DisplayName!, a.Access))
             .ToArrayAsync(ct);
     }
 
@@ -52,19 +52,19 @@ internal sealed class ConnectedAccountStore(
     }
 
     /// <summary>
-    /// Saves a new or renewed grant. <paramref name="capabilities"/> records what the grant can read, replacing what an
+    /// Saves a new or renewed grant. <paramref name="access"/> records what the grant allows, replacing what an
     /// earlier grant allowed. A reconnect drops the connection's jobs as their registrations ask and lets each
     /// <see cref="IAccountReconnectObserver"/> reset its own state in the same transaction.
     /// </summary>
     public async Task<string> SaveAsync(string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
-        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail) =>
-        (await SaveGrantAsync(provider, target, profile, tokens, ct, capabilities)).Outcome;
+        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead) =>
+        (await SaveGrantAsync(provider, target, profile, tokens, ct, access)).Outcome;
 
     /// <inheritdoc cref="SaveAsync"/>
     public async Task<ConnectedAccountSave> SaveGrantAsync(string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
-        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail)
+        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead)
     {
         var ownerId = currentUser.User.Id;
         await using var db = await contexts.CreatePlatformDbContextAsync(ct);
@@ -94,22 +94,23 @@ internal sealed class ConnectedAccountStore(
         var revision = Guid.NewGuid();
         if (account is null)
         {
-            db.ConnectedAccounts.Add(new ConnectedAccount
+            account = new ConnectedAccount
             {
                 OwnerId = ownerId, Provider = provider, ProviderAccountId = profile.Id, ConnectionId = connectionId,
-                Revision = revision, ProtectedTokens = ciphertext, Capabilities = capabilities,
+                Revision = revision, ProtectedTokens = ciphertext, Access = access.IncludingReads(),
                 Mailbox = new AccountConnection
                 {
                     OwnerId = ownerId, Provider = provider, Alias = connectionId, DisplayName = profile.DisplayName,
                     CreatedAtUtc = time.GetUtcNow()
                 }
-            });
+            };
+            db.ConnectedAccounts.Add(account);
         }
         else
         {
             account.Revision = revision;
             account.ProtectedTokens = ciphertext;
-            account.Capabilities = capabilities;
+            account.Access = access.IncludingReads();
             await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
             account.Mailbox.DisplayName = profile.DisplayName;
 
@@ -135,6 +136,8 @@ internal sealed class ConnectedAccountStore(
                     .SetProperty(x => x.Message, "Reconnected. Waiting for the next sync."), ct);
         }
 
+        // Older code must not interpret a replaced grant using stale legacy settings.
+        db.Entry(account).Property<int>("Capabilities").CurrentValue = 0;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         changes.Publish(ownerId, ChangeTopic.Account(connectionId));
@@ -225,7 +228,7 @@ internal sealed class ConnectedAccountStore(
                 TokenProtector(ownerId, account.Provider, account.ProviderAccountId).Unprotect(account.ProtectedTokens));
             return tokens is null ? null
                 : new AccountGrant(account.ConnectionId, account.Provider, account.ProviderAccountId, account.Revision, tokens,
-                    account.ProtectedTokens, account.Capabilities, account.Mailbox.DisplayName);
+                    account.ProtectedTokens, account.Access, account.Mailbox.DisplayName);
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {

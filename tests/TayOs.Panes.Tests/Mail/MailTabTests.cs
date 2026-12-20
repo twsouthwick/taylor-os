@@ -17,7 +17,20 @@ public sealed class MailTabTests
     private static readonly Guid OwnerId = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
     private static readonly PaneInboxMailbox Gmail = new("gmail-1", "Alice Gmail", "Gmail", Now.AddMinutes(-5), null, false, false);
-    private static readonly PaneInboxMailbox CleanupGmail = Gmail with { CleanupEnabled = true };
+    private static readonly PaneInboxMailbox CleanupGmail = Gmail with { CanMoveMail = true };
+
+    [Fact]
+    public async Task CalendarOnlyAccountOffersReadMailAccessInsteadOfMailboxActions()
+    {
+        var overview = Overview() with { Mailboxes = [Gmail with { CanReadMail = false }] };
+        await using var context = CreateContext(new FakeInbox(overview));
+        var tab = Render(context);
+
+        var mailbox = tab.Find(".inbox-mailbox");
+        Assert.Contains("can't read mail", mailbox.TextContent);
+        Assert.Equal("/?accounts=change&account=gmail-1&addAccess=1", mailbox.QuerySelector("a")?.GetAttribute("href"));
+        Assert.Empty(mailbox.QuerySelectorAll("button"));
+    }
 
     [Fact]
     public async Task DigestKeepsRefreshAndCleanupReviewScopedToTheSelectedMailbox()
@@ -609,7 +622,7 @@ public sealed class MailTabTests
         var tab = Render(context);
         ShowView(tab, "Cleanup");
 
-        Assert.Contains("Cleanup is off", tab.Find(".cleanup-mailbox").TextContent);
+        Assert.Equal("Add move mail access", tab.Find(".cleanup-mailbox a").TextContent);
         Assert.Empty(tab.FindAll("button.prepare-cleanup"));
         Assert.Empty(tab.FindAll("button.review-cleanup"));
         // Keep rules are Taylor OS state, so they can still be forgotten or reset while cleanup is off.

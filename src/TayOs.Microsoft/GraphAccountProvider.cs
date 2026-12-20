@@ -17,6 +17,8 @@ internal sealed class GraphAccountProvider : AccountProviderBase
     private static readonly string[] Scopes = ["openid", "profile", "email", "offline_access"];
     private const string EntraHost = "https://login.microsoftonline.com";
 
+    private const string PersonalPermissions = "https://account.live.com/consent/Manage";
+
     public override AccountProviderKind Kind => ProviderKind;
 
     /// <summary>Reads the <c>GRAPH_*</c> settings. Not configured when none of them is set.</summary>
@@ -50,7 +52,11 @@ internal sealed class GraphAccountProvider : AccountProviderBase
         var endpoint = $"{EntraHost}/{tenantId}/oauth2/v2.0";
         return AccountProviderConfiguration.Valid(new(ProviderKind, graphClientId.ToString("D"), secret!,
             endpoint + "/authorize", endpoint + "/token", "https://graph.microsoft.com/oidc/userinfo", Scopes,
-            new Dictionary<string, string> { ["prompt"] = "select_account" }));
+            new Dictionary<string, string> { ["prompt"] = "select_account" })
+        {
+            PermissionsUrl = tenantId == "consumers" ? PersonalPermissions : "https://myapplications.microsoft.com/",
+            PersonalPermissionsUrl = tenantId == "common" ? PersonalPermissions : null,
+        });
     }
 
     public override void BindFeatures(AccountBinding binding, IFeatureCollection features)

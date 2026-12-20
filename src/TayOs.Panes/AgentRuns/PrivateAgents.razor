@@ -58,7 +58,7 @@
                                             }
                                             @foreach (var option in tool.Options)
                                             {
-                                                <option value="@option.Value">@option.Label</option>
+                                                <option value="@option.Value" disabled="@option.Disabled">@option.Label</option>
                                             }
                                         </select>
                                     }

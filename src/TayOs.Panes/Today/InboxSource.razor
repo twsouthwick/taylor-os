@@ -1,11 +1,20 @@
 <fieldset class="today-source">
     <legend>@Mailbox.DisplayName (@Mailbox.ProviderLabel)</legend>
+    @if (!Mailbox.CanReadMail)
+    {
+        <p>Taylor OS can't read mail for this account.
+            <MissingAccountAccess Alias="@Mailbox.Alias" Access="TayOs.Accounts.ConnectedAccountAccess.MailRead" />
+        </p>
+    }
+    else
+    {
     <p>@(Mailbox.LastSuccessAtUtc is { } synced ? $"Last successful Inbox refresh: {Time.Format(synced, "g")}" : "Inbox not yet synced.")</p>
     @if (Mailbox.LastError is { } error)
     {
         <p>@error @(Mailbox.LastSuccessAtUtc is null ? "" : "Showing the last successful sync.")</p>
     }
     <button type="button" disabled="@(Busy || Active)" @onclick="OnRefresh">@(Active ? "Refreshing Inbox…" : "Refresh Inbox")</button>
+    }
 </fieldset>
 
 @code {

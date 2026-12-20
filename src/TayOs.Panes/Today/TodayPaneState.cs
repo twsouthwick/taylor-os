@@ -20,6 +20,7 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
     private (PaneInboxDismissal Action, Func<CancellationToken, Task<bool>> Apply)? _undo;
 
     public CalendarAccount[]? Accounts { get; private set; }
+    public IReadOnlyList<PaneAccessGap> MissingCalendarAccess { get; private set; } = [];
 
     public PaneInboxToday? Inbox { get; private set; }
 
@@ -91,7 +92,7 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
     {
         var now = Now;
         var accounts = Accounts ?? [];
-        var mailboxes = Inbox?.Mailboxes ?? [];
+        var mailboxes = Inbox?.Mailboxes.Where(mailbox => mailbox.CanReadMail).ToArray() ?? [];
         var stamps = accounts.Select(a => a.SyncedAt).Concat(mailboxes.Select(m => m.LastSuccessAtUtc)).ToArray();
         var warning = CalendarWarning(jobs) is not null || InboxError is not null
             || accounts.Any(a => a.Snapshot is null || a.RefreshKey is not null || now - a.SyncedAt >= TimeSpan.FromMinutes(15))
@@ -112,7 +113,8 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
 
     /// <summary>Every loaded calendar account and mailbox that the command bar's Refresh updates.</summary>
     public IReadOnlyList<RefreshSource> RefreshSources =>
-        [.. (Accounts ?? []).Select(RefreshSource.Calendar), .. (Inbox?.Mailboxes ?? []).Select(RefreshSource.Mailbox)];
+        [.. (Accounts ?? []).Select(RefreshSource.Calendar),
+            .. (Inbox?.Mailboxes ?? []).Where(mailbox => mailbox.CanReadMail).Select(RefreshSource.Mailbox)];
 
     /// <summary>Whether Refresh can run: sources are loaded, no action is in progress and none is already refreshing.</summary>
     public bool CanRefreshAll(IReadOnlyList<WorkItemProgress> jobs) =>
@@ -238,9 +240,11 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
         try
         {
             var accounts = await calendars.ReadAsync(_lifetime.Token);
+            var missingAccess = await calendars.ReadMissingReadAccessAsync(_lifetime.Token);
             if (version == _calendarLoadVersion)
             {
                 Accounts = accounts;
+                MissingCalendarAccess = missingAccess;
                 CalendarError = null;
                 await QueueDueRefreshesAsync(accounts, jobs, jobsChanged);
             }

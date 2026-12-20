@@ -3,6 +3,12 @@
     {
         <p class="today-agenda__warning" role="status">@Warning</p>
     }
+    @foreach (var missing in MissingAccess)
+    {
+        <p @key="missing.Alias">Taylor OS can't read calendars for @missing.DisplayName.
+            <MissingAccountAccess Alias="@missing.Alias" Access="missing.Access" />
+        </p>
+    }
     @if (Loading)
     {
         <TodaySkeleton Label="Loading calendar timeline" />
@@ -32,6 +38,7 @@
 
 @code {
     [Parameter] public CalendarAgenda? Agenda { get; set; }
+    [Parameter] public IReadOnlyList<PaneAccessGap> MissingAccess { get; set; } = [];
     [Parameter] public DateTimeOffset Now { get; set; }
     [Parameter] public string? Placeholder { get; set; }
     [Parameter] public string? Warning { get; set; }

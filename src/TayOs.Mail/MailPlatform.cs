@@ -13,22 +13,18 @@ internal sealed class MailPlatform(IJobStateStore jobs, IConnectedAccountState a
 
     /// <summary>The owner's connections that can read mail.</summary>
     public IQueryable<ConnectedAccountState> Mailboxes(TayOsDbContextBase db) =>
-        accounts.Query(db).Where(a => (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0);
+        accounts.Query(db).Where(a => (a.Access & ConnectedAccountAccess.MailRead) != 0);
 
-    /// <summary>The owner's connections with their mail settings.</summary>
-    public IQueryable<MailGrant> Grants(TayOsDbContextBase db)
-    {
-        var settings = db.MailSettings;
-        return accounts.Query(db).Select(account => new MailGrant
+    public IQueryable<MailGrant> Grants(TayOsDbContextBase db) =>
+        accounts.Query(db).Select(account => new MailGrant
         {
             Alias = account.Alias,
             Provider = account.Provider,
             Revision = account.Revision,
             CacheGeneration = account.CacheGeneration,
-            Capabilities = account.Capabilities,
-            CleanupEnabled = settings.Any(row => row.ConnectionAlias == account.Alias && row.CleanupEnabled)
+            Access = account.Access,
+            CanMoveMail = (account.Access & ConnectedAccountAccess.MailWrite) != 0
         });
-    }
 
     public Task<JobLeaseState> LockAsync(JobLease lease, TayOsDbContextBase db, CancellationToken ct) =>
         jobs.LockLeaseAsync(db, lease, ct);

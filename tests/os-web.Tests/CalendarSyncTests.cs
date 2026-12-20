@@ -23,7 +23,7 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class CalendarSyncTests(PostgresFixture postgres)
 {
-    private const ConnectedAccountCapabilities MailAndCalendar = ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar;
+    private const ConnectedAccountAccess MailAndCalendar = ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead;
     [PostgresFact]
     public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
     {
@@ -207,7 +207,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var target = await connections(owner).GetReconnectTargetAsync(ConnectedAccountSettings.Graph, graphAlias, default);
         Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, target, new("outlook", "outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            capabilities: MailAndCalendar));
+            access: MailAndCalendar));
         var reconnected = await ReadCalendarAccountAsync(graphAlias);
         Assert.Null(reconnected.Snapshot);
         Assert.Equal(now, reconnected.SyncedAt);
@@ -225,7 +225,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, secondTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            capabilities: MailAndCalendar));
+            access: MailAndCalendar));
         var calendarJobs = (await orchestrator.GetAllAsync(default))
             .Where(job => job.Kind == CalendarJobKinds.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
         Assert.DoesNotContain(calendarJobs, job => job.Status == WorkItemStatus.Reconnect);
@@ -236,8 +236,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("reconnected", await connections(owner).SaveAsync(ConnectedAccountSettings.Graph, mailOnlyTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
-        Assert.Equal(ConnectedAccountCapabilities.Mail,
-            Assert.Single(await connections(owner).ListAsync(default), a => a.Id == secondAlias).Capabilities);
+        Assert.Equal(ConnectedAccountAccess.MailRead,
+            Assert.Single(await connections(owner).ListAsync(default), a => a.Id == secondAlias).Access);
         Assert.DoesNotContain(await calendars(owner).ReadAsync(default), account => account.Id == secondAlias);
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, secondAlias));
 
@@ -253,11 +253,11 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             return id;
         }
 
-        async Task<string> ConnectAsync(Guid id, string providerName, string subject, ConnectedAccountCapabilities? capabilities = null)
+        async Task<string> ConnectAsync(Guid id, string providerName, string subject, ConnectedAccountAccess? capabilities = null)
         {
             Assert.Equal("connected", await connections(id).SaveAsync(providerName, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-            capabilities: capabilities ?? (providerName == ConnectedAccountSettings.Graph ? MailAndCalendar : ConnectedAccountCapabilities.Mail)));
+            access: capabilities ?? (providerName == ConnectedAccountSettings.Graph ? MailAndCalendar : ConnectedAccountAccess.MailRead)));
             return Assert.Single(await connections(id).ListAsync(default),
                 a => a.Provider == providerName && a.DisplayName == subject).Id;
         }

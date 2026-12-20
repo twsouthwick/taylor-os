@@ -357,9 +357,9 @@ internal sealed class AgenticCleanupTurnJobHandler(MailAccounts accounts, Cleanu
         var chat = payload.CleanupChat ?? throw new JobFailedException("invalid_request", "Ask Copilot how to clean up this mailbox.");
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before cleaning up with Copilot.");
-        if (!grant.CleanupEnabled)
+        if (!grant.CanMoveMail)
         {
-            throw new JobFailedException("cleanup_not_enabled", "Enable cleanup for this account in Accounts before asking Copilot to clean up.");
+            throw new JobFailedException("cleanup_not_enabled", "Add move mail access for this account in Accounts before asking Copilot to clean up.");
         }
 
         // A retry after the preview was saved returns that preview rather than asking Copilot again, so the reply and
@@ -397,7 +397,7 @@ internal sealed class AgenticCleanupTurnJobHandler(MailAccounts accounts, Cleanu
             case CleanupBuildResult.ConnectionChanged:
                 throw new TransientJobException("The account was reconnected while Copilot prepared cleanup.", "connection_changed");
             case CleanupBuildResult.CleanupNotEnabled:
-                throw new JobFailedException("cleanup_not_enabled", "Enable cleanup for this account in Accounts before asking Copilot to clean up.");
+                throw new JobFailedException("cleanup_not_enabled", "Add move mail access for this account in Accounts before asking Copilot to clean up.");
             case CleanupBuildResult.CancelRequested or CleanupBuildResult.LeaseLost:
                 throw new OperationCanceledException("The cleanup turn was cancelled or lost its lease.");
         }

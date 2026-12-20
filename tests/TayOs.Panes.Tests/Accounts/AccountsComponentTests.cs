@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Accounts;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Services;
@@ -32,25 +33,29 @@ public sealed class AccountsComponentTests
         await using var context = CreateContext();
 
         var card = context.Render<AccountCard>(parameters => parameters.Add(c => c.Account,
-            new PaneAccount("Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work", "/fake/enable-cleanup/work")));
+            new PaneAccount("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
+                ConnectedAccountAccess.CalendarRead, AccountsTabTests.Outlook)));
 
-        Assert.Equal("Remove", card.Find(".account-card__remove button.account-action__danger").TextContent);
+        Assert.Equal("Remove", card.Find("button.account-action__danger").TextContent);
         Assert.Single(card.FindAll(".account-action__danger"));
-        Assert.Equal("Enable cleanup", Assert.Single(card.FindAll("button.button-primary")).TextContent);
+        Assert.Equal("Continue to Outlook", Assert.Single(card.FindAll("button.button-primary")).TextContent);
         Assert.Empty(card.FindAll("[role=status]"));
     }
 
     [Fact]
-    public async Task CardMakesEnablingCalendarThePrimaryActionWhenCalendarIsOff()
+    public async Task TurningOffReadAlsoClearsWriteAndTurningWriteOnRestoresRead()
     {
         await using var context = CreateContext();
 
-        var card = context.Render<AccountCard>(parameters => parameters.Add(c => c.Account,
-            new PaneAccount("Personal mail", "Gmail", "/fake/reconnect/personal", "/fake/remove/personal", "/fake/enable-cleanup/personal",
-                EnableCalendarAction: "/fake/enable-calendar/personal")));
+        var chooser = context.Render<AccountAccessChooser>(parameters => parameters.Add(c => c.Provider, AccountsTabTests.Gmail)
+            .Add(c => c.Initial, ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite));
 
-        Assert.Equal("Reconnect to enable calendar", Assert.Single(card.FindAll("button.button-primary")).TextContent);
-        Assert.Null(card.Find("form[action='/fake/enable-cleanup/personal'] button").GetAttribute("class"));
+        chooser.Find("input[value='1']").Change(false);
+        Assert.Empty(chooser.FindAll("input[name='access'][checked]"));
+        Assert.True(chooser.Find("button").HasAttribute("disabled"));
+        chooser.Find("input[value='4']").Change(true);
+        Assert.Equal(["1", "4"], chooser.FindAll("input[name='access'][checked]").Select(input => input.GetAttribute("value")));
+        Assert.False(chooser.Find("button").HasAttribute("disabled"));
     }
 
     [Fact]
@@ -72,7 +77,7 @@ public sealed class AccountsComponentTests
         var about = context.Render<AccountsAbout>();
 
         Assert.False(about.Find("details").HasAttribute("open"));
-        Assert.Contains("gmail.modify", about.Find(".cleanup-scope").TextContent);
+        Assert.Contains("never sends or permanently deletes", about.Markup);
     }
 
     [Fact]
@@ -87,8 +92,9 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task TabShowsTheConnectedCountInTheCommandBarAndConnectActionsBesideIt()
     {
-        await using var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([new("Gmail", "/fake/connect/gmail")],
-            [new("Personal mail", "Gmail", null, "/fake/remove/personal"), new("Work mail", "Outlook", null, "/fake/remove/work")]));
+        await using var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([AccountsTabTests.Gmail],
+            [new("personal", "Personal mail", "Gmail", null, "/fake/remove/personal", ConnectedAccountAccess.MailRead),
+             new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.MailRead)]));
 
         var tab = AccountsTabTests.Render(context, "connected");
 

@@ -47,7 +47,7 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
     public PaneInboxGroup Folder { get; private set; } = PaneInboxGroup.NeedsYou;
     public (string Alias, string MessageId)? SelectedKey { get; private set; }
 
-    public bool HasMailboxes => Loaded && !Unavailable && Overview.Mailboxes.Count > 0;
+    public bool HasMailboxes => Loaded && !Unavailable && Overview.Mailboxes.Any(mailbox => mailbox.CanReadMail);
 
     public static string FolderTitle(PaneInboxGroup group) => Folders.First(folder => folder.Group == group).Title;
 
@@ -104,7 +104,7 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
             }
             Unavailable = false;
             LoadFailed = false;
-            await loadDependents(overview.Mailboxes);
+            await loadDependents(overview.Mailboxes.Where(mailbox => mailbox.CanReadMail).ToArray());
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

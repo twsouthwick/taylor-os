@@ -3,7 +3,10 @@ namespace TayOs.Components.Panes;
 public enum PaneInboxGroup { NeedsYou, SuggestedCleanup, LeftAlone }
 
 public sealed record PaneInboxMailbox(string Alias, string DisplayName, string ProviderLabel,
-    DateTimeOffset? LastSuccessAtUtc, string? LastError, bool NeverSynced, bool SyncFailed, bool CleanupEnabled = false);
+    DateTimeOffset? LastSuccessAtUtc, string? LastError, bool NeverSynced, bool SyncFailed, bool CanMoveMail = false)
+{
+    public bool CanReadMail { get; init; } = true;
+}
 
 public sealed record PaneInboxMessage(string MailboxAlias, string MessageId, string Sender, string Subject,
     DateTimeOffset ReceivedAtUtc, bool IsRead, DateTimeOffset? HandledAtUtc, string? Rationale, string StatusLabel,

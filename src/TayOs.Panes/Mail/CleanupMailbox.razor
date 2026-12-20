@@ -1,10 +1,12 @@
 @inherits PaneControlComponent<CleanupMailboxData>
+@using TayOs.Accounts
 
 <div class="detail-card cleanup-mailbox" data-mailbox="@Mailbox.Alias">
     <strong>@Mailbox.DisplayName</strong>
-    @if (!Mailbox.CleanupEnabled)
+    @if (!Mailbox.CanMoveMail)
     {
-        <span>Cleanup is off. Enable cleanup for this account in Accounts to move mail you confirm.</span>
+        <span>This account doesn't allow Taylor OS to move mail. You'll still confirm a preview before anything moves.</span>
+        <MissingAccountAccess Alias="@Mailbox.Alias" Access="ConnectedAccountAccess.MailWrite" />
     }
     else
     {
@@ -19,7 +21,7 @@
     {
         <CleanupPreview Mailbox="Mailbox" Plan="plan" State="State" OnReview="Model.OnReview" OnApply="Model.OnApply" />
     }
-    @if (Mailbox.CleanupEnabled)
+    @if (Mailbox.CanMoveMail)
     {
         <CleanupChat Mailbox="Mailbox" State="State" />
     }

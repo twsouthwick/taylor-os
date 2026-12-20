@@ -685,7 +685,7 @@ provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProvider
 references Core; neither the host nor tests need access to a provider's internals.
 
 `user.Accounts.GetAsync(alias, ct)` binds an account
-from the current user's stored grant, capabilities and settings, with a token source that refreshes itself.
+from the current user's stored read/write access, with a token source that refreshes itself.
 It never caches or shares accounts, so each call reads only that user's grant. A job that has
 already read the grant, and fences its own writes on that grant's revision, binds it with the
 internal `IConnectedAccountBinder.BindAsync(grant, ct)` instead of reading it again. Both apply the
@@ -694,10 +694,17 @@ registered [feature policies](#module-primitives). Read a feature with
 `account.CalendarWrites` or `account.Cleanup`, which return null when the account doesn't have it,
 and `account.Features.Get<T>()` for others. Use `GetRequiredFeature<T>()` only where a missing
 feature is a bug. Where it's expected, check for null and explain the failure from the state that
-decides it. For example, `CalendarChangeJobHandler` asks for a reconnect when a component
+decides it. For example, `CalendarChangeJobHandler` asks the owner to add calendar write access when a component
 registered calendar write scopes that the grant doesn't allow, and otherwise reports that the
 provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
-check: keep the commit-time checks, such as the Mail module's check of the grant revision and the mailbox's cleanup setting before a move.
+check: keep the commit-time checks, such as the Mail module's check of the grant revision, write access and confirmed preview before a move.
+
+The **Accounts** chooser lists the exact scopes per access area before an antiforgery POST starts OAuth.
+New connections start with all registered areas selected; **Change access** starts with the stored grant.
+The callback records only the selected access that the token response grants. If `scope` is omitted,
+the OAuth request stands in for the response. A write scope includes read in its own area. Earlier
+provider consent never expands a narrower selection. Replacing a grant invalidates previews and prepared
+operations bound to its previous revision. The provider's app permissions page handles revoking its consent separately.
 
 Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
 while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label and
@@ -732,17 +739,16 @@ Calendar code uses two features.
 bind it when the grant includes calendar access. It renews an expiring token, refreshes a rejected one
 once and reads again, and reports an unreadable token response as `CalendarPayloadException`.
 `ICalendarWriteFeature` previews and applies reviewed calendar changes. Only Outlook binds it
-(`GraphCalendarWriteFeature`), when the account has the Calendar capability and `AddMicrosoft`
-registered `Calendars.ReadWrite` as part of it; the Calendar
-pane offers changes for accounts that have it bound. Provider failures throw
+(`GraphCalendarWriteFeature`), when the stored account access includes the registered `Calendars.ReadWrite`
+scope. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
 Mail code uses four features. Both providers bind `IInboxChangesFeature` (Graph
 delta or Gmail history from a cursor, read by `SyncInboxJobHandler`) and `IConversationFeature`
 (whole conversations for Inbox triage) when the grant includes mail. A conversation that can't be read
 in full throws `AccountProviderException` with `Incomplete`, which triage records as that thread's error. `IMailMoveFeature` moves one
-confirmed message for cleanup. It's bound only when the owner enabled cleanup, a component
-registered the cleanup scopes and the provider's `IMailboxCleanupWriter` is registered under its
+confirmed message for cleanup. It's bound only when the account has move mail access and the
+provider's `IMailboxCleanupWriter` is registered under its
 provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`
 callback, so the plan, lease and grant are rechecked before every send. Both providers bind
 `IMessageLinkFeature`, which the Mail pane uses to link to the original message.
@@ -752,7 +758,7 @@ Provider extensions compose at three levels:
 1. **App:** Expose an extension block on `ITayOsBuilder` and call it at startup, for example
    `builder.TayOs.AddMicrosoft().AddGoogle().AddRss()`. `builder.TayOs` wraps the `IHostApplicationBuilder` and
    doesn't register services on read. Inside the extension, use `AddAccountProvider<T>` with the kind
-   and configuration reader, `AddAccountScopes` for each capability or feature's consent scopes, and
+   and configuration reader, `AddAccountScopes` to register each read or write area's scopes and the features that use them, and
    `AddProviderHttpClient` to have the host apply its outbound read policy to a named client.
    Feed providers use `AddFeedProvider` and can register their own database model plugins.
 2. **User:** The platform builds an `ITayOsUser` from the current owner in each request, circuit or
@@ -770,7 +776,7 @@ To add a feature:
 
 1. Define its public interface in Core (`TayOs.Mail`, `TayOs.Calendar` or a new area). Its methods
    take no `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
-2. Register the feature's consent requirements with `AddAccountScopes(..., typeof(TFeature), ...)`.
+2. Register the feature's consent requirements with `AddAccountScopes(provider, access, scopes, typeof(TFeature))`.
 3. In each provider that supports it, set it in `BindFeatures` only when `binding.Allows(typeof(TFeature))`
    (or use `AccountProviderBase.Bind`).
 4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an

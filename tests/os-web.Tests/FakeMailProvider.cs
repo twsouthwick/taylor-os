@@ -190,11 +190,11 @@ internal sealed class FakeMailProvider
     public void BindMailFeatures(AccountBinding binding, IFeatureCollection features)
     {
         var account = ProviderAccountKey.For(binding);
-        if (binding.Grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Mail))
+        if (binding.Grant.Access.HasFlag(ConnectedAccountAccess.MailRead))
         {
             features.Set<IInboxChangesFeature>(new Inbox(binding, this, account));
         }
-        if (BindsMoves && binding.Grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Mail))
+        if (BindsMoves && binding.Grant.Access.HasFlag(ConnectedAccountAccess.MailWrite))
         {
             features.Set<IMailMoveFeature>(new MailMoveFeature(binding, new Writer(this, account)));
         }

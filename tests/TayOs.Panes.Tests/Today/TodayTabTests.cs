@@ -3,6 +3,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Accounts;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
@@ -127,6 +128,26 @@ public sealed class TodayTabTests
         tab.Render(parameters => parameters.Add(p => p.Context, paneContext));
         Assert.Empty(tab.FindAll("#today-job-attention-heading, #today-recommendations-heading"));
         Assert.Single(tab.FindAll("[data-state=today-empty]"));
+    }
+
+    [Fact]
+    public async Task MissingAccessLinksTargetTheAffectedAccountAndRefreshSkipsIt()
+    {
+        var orchestrator = new FakeOrchestrator();
+        var calendars = new FakeCalendars([])
+        {
+            MissingRead = [new("mail-only", "Mail only", ConnectedAccountAccess.CalendarRead)]
+        };
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail with { CanReadMail = false }], new(PaneInboxGroup.NeedsYou, 0, [])));
+        await using var context = CreateContext(calendars, inbox, orchestrator);
+        var tab = Render(context);
+
+        Assert.Equal("/?accounts=change&account=mail-only&addAccess=2",
+            tab.FindAll("a").Single(link => link.TextContent == "Add read calendar access").GetAttribute("href"));
+        Assert.Equal("/?accounts=change&account=gmail-1&addAccess=1",
+            tab.FindAll("a").Single(link => link.TextContent == "Add read mail access").GetAttribute("href"));
+        Assert.True(tab.Find(".today-refresh").HasAttribute("disabled"));
+        Assert.Empty(orchestrator.Requests);
     }
 
     [Fact]
@@ -570,6 +591,7 @@ public sealed class TodayTabTests
     private sealed class FakeCalendars(CalendarAccount[]? accounts, Exception? failure = null) : ICalendarPaneSource
     {
         public CalendarAccount[]? Accounts { get; set; } = accounts;
+        public IReadOnlyList<PaneAccessGap> MissingRead { get; init; } = [];
         public List<DateTimeOffset> Reads { get; } = [];
         public List<(string, string, bool)> Inclusions { get; } = [];
 
@@ -578,6 +600,8 @@ public sealed class TodayTabTests
             Reads.Add(default);
             return failure is null ? Task.FromResult(Accounts!) : Task.FromException<CalendarAccount[]>(failure);
         }
+
+        public Task<IReadOnlyList<PaneAccessGap>> ReadMissingReadAccessAsync(CancellationToken ct) => Task.FromResult(MissingRead);
 
         public Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct)
         {

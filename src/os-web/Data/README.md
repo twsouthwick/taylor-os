@@ -264,12 +264,10 @@ Google. Calendar sync also requests `calendar.readonly`, a **sensitive** scope: 
 screen, and complete Google's sensitive-scope verification for public production use. Taylor OS only reads
 Google calendars; it never imports into or clears them.
 
-Cleanup needs one more delegated scope, requested only when the owner chooses **Enable cleanup**
-for an account in Accounts: Outlook `Mail.ReadWrite`, Gmail `gmail.modify` (also restricted).
-Declare both in the registration and consent screen. Connecting or reconnecting asks only for the
-read scopes and turns cleanup off for that connection; the enable-cleanup callback must return the
-extra scope or nothing is saved. `gmail.modify` can't permanently delete mail, and Taylor OS never
-sends a DELETE or send request with either grant (see [Inbox cleanup](#inbox-cleanup)).
+The **Move mail** option requires Outlook `Mail.ReadWrite` or Gmail `gmail.modify` (also restricted).
+Declare the scope in the provider registration and consent screen. It allows preparation of cleanup
+previews, not unreviewed moves. `gmail.modify` can't permanently delete mail, and Taylor OS never
+sends or permanently deletes mail with either grant (see [Inbox cleanup](#inbox-cleanup)).
 
 Consent uses authorization code + S256 PKCE, protected short-lived state, a correlation cookie,
 and the same Taylor OS session on return. A stable subject from the provider's UserInfo API,
@@ -284,29 +282,21 @@ Remove deletes the local connection and associated state without updating mail o
 objects or revoking the grant remotely. The Accounts tab links to the provider's consent
 settings if the user wants to revoke access there too.
 
-Delegated scopes aren't fixed in the provider configuration. Each provider declares what its features
-need with `AddAccountScopes` when it is added to the builder: Inbox sync requires
-`Mail.Read` / `gmail.readonly`, calendar sync and calendar changes add optional `Calendars.Read` and
-`Calendars.ReadWrite` (Outlook) and `calendar.readonly` (Google), and cleanup adds `Mail.ReadWrite` / `gmail.modify` for its explicit enable flow.
-`ConnectedAccountScopes` combines them, so connecting an account requests every registered feature's
-scopes in one consent and a single connection enables mail and calendar. Required scopes must be
-granted; optional ones are not. Each connection records what its latest grant allows
-(`connected_accounts.Capabilities`: mail, calendar or both), and every reconnect replaces it. A grant
-without a capability's scopes (for example, a consent where the user unchecked calendar access, or a
-connection made before a component requested them) still connects mail, and Accounts shows
-**Reconnect to enable calendar** for it. Some consent prompts, such as Microsoft Entra's, can't be
-partly declined: declining returns no grant at all. For owners who can't grant calendar access,
-Accounts also offers **Connect Outlook (mail only)** / **Connect Gmail (mail only)** and, on a connection without calendar,
-**Reconnect mail only**. These request only the sign-in and required scopes and never enable calendar.
-When the upgrade adds capabilities, existing connections keep calendar only if their calendars had
-refreshed successfully (Outlook connections with a recorded calendar refresh); every other connection
-starts mail-only and shows the reconnect.
+Each provider declares the read and write scopes its features need with `AddAccountScopes`.
+**Accounts** shows the exact scopes and starts with all supported areas selected. At least one area
+must be selected; write includes read for that area. Google supports mail read and move, and
+calendar read only. Outlook also supports calendar changes. A calendar-only grant doesn't sync mail.
+Taylor OS records the selected access that the token response grants. Some providers let the owner
+decline individual scopes; the connection is saved if any usable access remains.
+**Change access** starts with the stored grant. Unticking an area stops Taylor OS from using it even
+if the provider retains past consent. To revoke consent there too, follow the provider permissions
+link. Existing grants keep their prior access without reconnecting, including move access for
+accounts that previously had cleanup enabled.
 Mail sync starts with the next [Inbox sync](#inbox-sync) schedule pass. The account sync scheduler
 also queues a `SyncCalendar` job for each connection whose bound features include calendar reads, at
 the agenda refresh interval, so a new connection or a reconnect that newly grants calendar gets its
 refresh within a minute. A calendar refresh for a connection that already has one queued or running
-returns that job instead of adding another. Today also refreshes the agenda when it's shown. Outlook and Gmail connections both get calendar access; only
-Outlook calendars can be changed from the Calendar pane.
+returns that job instead of adding another. Today also refreshes the agenda when it's shown.
 If Outlook returns a shifted all-day event with an unrecognized original time zone, the agenda
 uses the event's supplied start and end instants rather than guessing the original dates. It still
 doesn't block free time.
@@ -410,8 +400,8 @@ suggestions are never applied.
 
 ## Inbox cleanup
 
-Cleanup is off for a connection until the owner chooses **Enable cleanup** in Accounts, which
-reconnects it with the extra write scope (see [Connected Outlook and Gmail accounts](#connected-outlook-and-gmail-accounts)).
+Cleanup is available for a mailbox with **Move mail** access. If it's missing, **Add move mail access**
+opens that account's chooser with the access preselected. Granting it does not move any mail.
 In Mail, **Prepare cleanup preview** queues `BuildCleanupPreview` for one mailbox. It saves a
 `cleanup_plans` row (the plan id is the preview job's id) with up to 200 of the oldest unhandled
 messages Copilot suggested archiving or deleting, in `cleanup_plan_items`. Needs you, handled mail

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
+using TayOs.Accounts;
 using TayOs.Models;
 using TayOs.Services;
 
@@ -14,7 +15,11 @@ public sealed record PaneViewContext(
     EventCallback<WorkItemProgress> Retry,
     EventCallback JobsChanged = default,
     Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? ReadJobLog = null,
-    Guid? OwnerId = null);
+    Guid? OwnerId = null)
+{
+    public string? ChangeAccessAlias { get; init; }
+    public ConnectedAccountAccess? AddAccess { get; init; }
+}
 
 public abstract class PaneComponent : ComponentBase, IDisposable
 {

@@ -10,7 +10,7 @@ internal sealed class MailboxSelectionRow : IOwnedEntity
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
 
-/// <summary>Per-account mail settings that only Taylor OS keeps, such as whether the owner enabled cleanup moves.</summary>
+/// <summary>Legacy settings retained for the connected-account access backfill.</summary>
 internal sealed class MailSettingsRow : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
@@ -105,7 +105,6 @@ internal static class MailModelRegistration
         internal DbSet<InboxKeepVector> InboxKeepVectors => db.Set<InboxKeepVector>();
         internal DbSet<CleanupInstruction> CleanupInstructions => db.Set<CleanupInstruction>();
         internal DbSet<PreparedMailboxOperationRecord> PreparedMailboxOperations => db.Set<PreparedMailboxOperationRecord>();
-        internal DbSet<MailSettingsRow> MailSettings => db.Set<MailSettingsRow>();
         internal DbSet<MailboxSelectionRow> MailboxSelections => db.Set<MailboxSelectionRow>();
         internal DbSet<AccountConnection> AccountConnections => db.Set<AccountConnection>();
     }

@@ -46,11 +46,11 @@ public sealed class MailTab : ControlPane
             new(_inbox.Overview, _inbox.HasMailboxes, _view, _inbox.Folder,
                 Handle<PaneInboxGroup>(folder => Run(() => OpenFolder(folder))),
                 Handle<MailView>(view => Run(() => _view = view)),
-                _inbox.HasMailboxes ? mailboxes.Select(mailbox => new MailboxCardData(mailbox,
+                mailboxes.Select(mailbox => new MailboxCardData(mailbox,
                     MailFormat.Freshness(mailbox, Time.GetUtcNow()), _session.IsActive(mailbox.Alias, MailJobKinds.SyncInbox),
                     _session.IsActive(mailbox.Alias, MailJobKinds.ClassifyMessages), _session.Busy.Contains(mailbox.Alias),
                     Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.SyncInbox)),
-                    Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.ClassifyMessages)))).ToArray() : []));
+                    Handle(() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.ClassifyMessages)))).ToArray()));
 
         if (_inbox.Message is { } message)
         {
@@ -61,7 +61,7 @@ public sealed class MailTab : ControlPane
         {
             case MailView.Cleanup:
                 yield return PaneControl.For<CleanupIntro, bool>("cleanup-intro", PaneRegion.Main, Inbox.SimilarityEnabled);
-                foreach (var mailbox in mailboxes)
+                foreach (var mailbox in mailboxes.Where(mailbox => mailbox.CanReadMail))
                 {
                     yield return PaneControl.For<CleanupMailbox, CleanupMailboxData>($"cleanup-{mailbox.Alias}", PaneRegion.Main,
                         new(mailbox, _cleanup, Handle<Guid?>(planId => Run(() => _cleanup.Confirming = planId)),
@@ -112,7 +112,8 @@ public sealed class MailTab : ControlPane
         if (!_inbox.HasMailboxes)
         {
             return new PaneStateControl("no-mailboxes", PaneRegion.Main, PaneStateKind.Empty,
-                "Connect an Outlook or Gmail account in Accounts to sync your Inbox.");
+                _inbox.Overview.Mailboxes.Count > 0 ? "Your connected accounts don't have read mail access."
+                    : "Connect an Outlook or Gmail account in Accounts to sync your Inbox.");
         }
 
         var folder = _inbox.Folder;

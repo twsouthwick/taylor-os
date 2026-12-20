@@ -25,7 +25,7 @@ public sealed class MessagesTab : ControlPane
     protected override async Task OnInitializedAsync()
     {
         _state = new MessagesPaneState(Source, DigestSource, Orchestrator, Failures, Logger);
-        Watch(MailChangeTopics.Inbox(), _state.ReloadAsync);
+        Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], _state.ReloadAsync);
         Watch(ChangeTopic.Jobs, _state.RetryFailedDigestAsync);
         await _state.InitializeAsync(Context.WorkItems);
     }

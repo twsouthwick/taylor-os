@@ -103,7 +103,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         IQueryable<ConnectedAccountState> accounts, IQueryable<JobState> jobs) =>
         states.Where(s => s.ConsentId != null && s.SyncId != null && s.CompletedSyncId != s.SyncId
             && accounts.Any(a => a.OwnerId == s.OwnerId && a.Alias == s.MailboxAlias && a.Revision == s.GrantRevision
-                && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
+                && (a.Access & ConnectedAccountAccess.MailRead) != 0)
             && syncs.Any(sync => sync.OwnerId == s.OwnerId && sync.MailboxAlias == s.MailboxAlias
                 && sync.Status == InboxSyncStatus.Succeeded
                 && !jobs.Any(j => j.OwnerId == s.OwnerId && j.ConnectionAlias == s.MailboxAlias && j.Kind == MailJobKinds.TriageInbox

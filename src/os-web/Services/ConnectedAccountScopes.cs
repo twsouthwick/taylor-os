@@ -3,122 +3,48 @@ using Microsoft.Extensions.Options;
 
 namespace TayOs.Services;
 
-/// <summary>Answers scope questions for the connect flow and feature binding from the scopes components registered.</summary>
 internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptions> options)
 {
-    /// <summary>The capability each account feature reads with. Other features are never bound.</summary>
-    private static readonly Dictionary<Type, ConnectedAccountCapabilities> FeatureCapabilities = new()
-    {
-        [typeof(IInboxChangesFeature)] = ConnectedAccountCapabilities.Mail,
-        [typeof(IConversationFeature)] = ConnectedAccountCapabilities.Mail,
-        [typeof(IMessageLinkFeature)] = ConnectedAccountCapabilities.Mail,
-        [typeof(ICalendarReadFeature)] = ConnectedAccountCapabilities.Calendar,
-        [typeof(ICalendarWriteFeature)] = ConnectedAccountCapabilities.Calendar,
-    };
-
-    /// <summary>Features that need scopes a component registered for them, not only their capability's.</summary>
-    private static readonly HashSet<Type> FeaturesWithOwnScopes = [typeof(ICalendarWriteFeature)];
-
     private readonly ConnectedAccountScopeRequest[] _requests = [.. options.Value.Requests];
 
-    /// <summary>
-    /// True when <paramref name="grant"/> may have <paramref name="feature"/>: the grant includes the feature's capability, a
-    /// registered component uses it, and any scopes registered for the feature itself are part of that capability. Cleanup
-    /// moves also need a component to have registered their scope; the mail module's policy checks the owner enabled them. Stored grants don't
-    /// keep their scope list, so this relies on a capability having been recorded only when all of its registered scopes
-    /// were granted; a grant from before a component was registered fails at the provider and needs a reconnect.
-    /// </summary>
-    public bool Allows(AccountGrant grant, Type feature)
-    {
-        if (feature == typeof(IMailMoveFeature))
-        {
-            return Allows(grant, ConnectedAccountCapabilities.Mail) && Cleanup(grant.Provider).Length > 0;
-        }
+    public IEnumerable<(ConnectedAccountAccess Access, string[] Scopes)> Areas(string provider) =>
+        _requests.Where(request => request.Provider == provider)
+            .GroupBy(request => request.Access)
+            .Select(group => (group.Key, group.SelectMany(request => request.Scopes).Distinct(StringComparer.Ordinal).ToArray()));
 
-        if (FeatureCapabilities.TryGetValue(feature, out var capability))
-        {
-            return Allows(grant, capability) && (!FeaturesWithOwnScopes.Contains(feature)
-                || _requests.Any(request => request.Provider == grant.Provider && request.Feature == feature
-                    && request.Capability == capability && request.Use != ConnectedAccountScopeUse.Cleanup));
-        }
+    public ConnectedAccountAccess Supported(string provider) =>
+        Areas(provider).Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
 
-        return _requests.Any(request => request.Provider == grant.Provider && request.Feature == feature
-            && request.Use != ConnectedAccountScopeUse.Cleanup && Allows(grant, request.Capability));
-    }
-
-    private bool Allows(AccountGrant grant, ConnectedAccountCapabilities capability) =>
-        grant.Capabilities.HasFlag(capability) && Supports(grant.Provider, capability);
-
-    /// <summary>Everything an ordinary connect or reconnect asks for: the sign-in scopes and every required and optional scope.</summary>
-    public string[] Requested(ConnectedAccountRegistration registration) =>
-        [.. registration.Provider.SignInScopes.Concat(Select(registration.ProviderId, use: u => u != ConnectedAccountScopeUse.Cleanup)).Distinct(StringComparer.Ordinal)];
-
-    /// <summary>
-    /// What a mail-only connect or reconnect asks for: the sign-in and required scopes, for owners who can't or won't
-    /// grant the optional ones (a declined combined consent returns no grant at all).
-    /// </summary>
-    public string[] RequiredOnly(ConnectedAccountRegistration registration) =>
-        [.. registration.Provider.SignInScopes.Concat(Select(registration.ProviderId, use: u => u == ConnectedAccountScopeUse.Required)).Distinct(StringComparer.Ordinal)];
-
-    /// <summary>True when a mail-only connect would ask for less than an ordinary one.</summary>
-    public bool HasOptional(string provider) => Select(provider, use: u => u == ConnectedAccountScopeUse.Optional).Length > 0;
-
-    /// <summary>The extra scopes the explicit enable-cleanup flow asks for. Empty when no component needs them.</summary>
-    public string[] Cleanup(string provider) => Select(provider, use: u => u == ConnectedAccountScopeUse.Cleanup);
+    public bool Allows(AccountGrant grant, Type feature) =>
+        _requests.Any(request => request.Provider == grant.Provider && grant.Access.HasFlag(request.Access)
+            && request.Features.Contains(feature));
 
     public HashSet<Type> MissingGrants(AccountGrant grant) =>
-        _requests.Where(request => request.Provider == grant.Provider && request.Use != ConnectedAccountScopeUse.Cleanup)
-            .Select(request => request.Feature).OfType<Type>().Where(feature => !Allows(grant, feature)).ToHashSet();
+        _requests.Where(request => request.Provider == grant.Provider).SelectMany(request => request.Features)
+            .Where(feature => !Allows(grant, feature)).ToHashSet();
 
-    /// <summary>True when a registered component needs <paramref name="capability"/> from this provider.</summary>
-    public bool Supports(string provider, ConnectedAccountCapabilities capability) =>
-        Select(provider, capability, u => u != ConnectedAccountScopeUse.Cleanup).Length > 0;
+    public string[] Requested(ConnectedAccountRegistration registration, ConnectedAccountAccess selected) =>
+        [.. registration.Provider.SignInScopes
+            .Concat(Areas(registration.ProviderId).Where(area => selected.HasFlag(area.Access)).SelectMany(area => area.Scopes))
+            .Distinct(StringComparer.Ordinal)];
 
-    public bool HasRequiredScopes(JsonElement response, ConnectedAccountRegistration registration, bool cleanup)
+    public ConnectedAccountAccess Granted(JsonElement response, string provider, ConnectedAccountAccess selected)
     {
-        var required = Select(registration.ProviderId, use: u => u == ConnectedAccountScopeUse.Required
-            || (cleanup && u == ConnectedAccountScopeUse.Cleanup));
-        if (!response.TryGetProperty("scope", out _))
+        if (!response.TryGetProperty("scope", out var scope))
         {
-            // OAuth allows omitting scope only when it matches the request, but the cleanup upgrade must show its write scope.
-            return !cleanup;
+            return selected;
         }
-        return Grants(response, registration.ProviderId, required);
-    }
-
-    /// <summary>
-    /// What the grant lets Taylor OS read: each capability whose required and optional scopes were all granted. A grant
-    /// that omits its scope list was granted as requested, so <paramref name="requested"/> stands in for it.
-    /// </summary>
-    public ConnectedAccountCapabilities GetCapabilities(JsonElement response, string provider, IReadOnlyCollection<string> requested)
-    {
-        var capabilities = ConnectedAccountCapabilities.None;
-        foreach (var capability in new[] { ConnectedAccountCapabilities.Mail, ConnectedAccountCapabilities.Calendar })
+        if (scope.ValueKind != JsonValueKind.String)
         {
-            var scopes = Select(provider, capability, u => u != ConnectedAccountScopeUse.Cleanup);
-            if (scopes.Length > 0 && (response.TryGetProperty("scope", out _)
-                ? Grants(response, provider, scopes) : scopes.All(scope => requested.Contains(scope))))
-            {
-                capabilities |= capability;
-            }
+            return ConnectedAccountAccess.None;
         }
-        return capabilities;
-    }
 
-    private string[] Select(string provider, ConnectedAccountCapabilities? capability = null,
-        Func<ConnectedAccountScopeUse, bool>? use = null) =>
-        [.. _requests.Where(r => r.Provider == provider && (capability is null || r.Capability == capability) && (use?.Invoke(r.Use) ?? true))
-            .SelectMany(r => r.Scopes).Distinct(StringComparer.Ordinal)];
-
-    private static bool Grants(JsonElement response, string provider, string[] required)
-    {
-        if (!response.TryGetProperty("scope", out var value) || value.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-        var granted = value.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return required.All(scope => granted.Contains(scope, StringComparer.Ordinal)
-            || (provider == ConnectedAccountSettings.Graph
-                && granted.Contains($"https://graph.microsoft.com/{scope}", StringComparer.Ordinal)));
+        var returned = scope.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        var granted = Areas(provider)
+            .Where(area => area.Scopes.All(s => returned.Contains(s)
+                || (provider == ConnectedAccountSettings.Graph && returned.Contains($"https://graph.microsoft.com/{s}"))))
+            .Aggregate(ConnectedAccountAccess.None, (access, area) => access | area.Access);
+        // Providers may return earlier consent alongside the current request. Honor it only within the current selection.
+        return granted.IncludingReads() & selected;
     }
 }

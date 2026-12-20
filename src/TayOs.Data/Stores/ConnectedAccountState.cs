@@ -22,7 +22,7 @@ internal sealed class PostgresConnectedAccountState : IConnectedAccountState
             CacheGeneration = db.Set<ConnectionCacheGeneration>()
                 .Where(row => row.OwnerId == account.OwnerId && row.ConnectionId == account.ConnectionId)
                 .Select(row => (long?)row.Generation).SingleOrDefault() ?? 0,
-            Capabilities = account.Capabilities
+            Access = account.Access
         });
     }
 

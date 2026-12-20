@@ -29,7 +29,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
     public ConnectedAccountRegistration Registration { get; } = Assert.Single(settings.Enabled);
     public ConnectedAccountSettings Settings => settings;
     public ConnectedAccountScopes Scopes => app.Services.GetRequiredService<ConnectedAccountScopes>();
-    public string[] RequestedScopes => Scopes.Requested(Registration);
+    public ConnectedAccountAccess SupportedAccess => Scopes.Supported(Registration.ProviderId);
     public OwnerSessions Sessions => app.Services.GetRequiredService<OwnerSessions>();
     public FakeMailProvider Provider => app.Services.GetRequiredService<FakeMailProvider>();
 
@@ -70,10 +70,6 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddSingleton<OwnerSessions>();
         builder.Services.AddTaylorOsExecutionScopes();
         builder.Services.AddScoped(sp => stores(sp.GetRequiredService<ICurrentUser>().User.Id));
-        if (stores.Target is OwnerStores owners)
-        {
-            builder.Services.AddScoped(sp => owners.Mail(sp.GetRequiredService<ICurrentUser>().User.Id));
-        }
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.Services.AddSingleton<FakeMailProvider>();
         builder.AddConnectedAccounts(variables.GetValueOrDefault);
@@ -158,9 +154,10 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         }
     }
 
-    public async Task<Challenge> BeginAsync(Browser browser, string path, IEnumerable<string>? scopes = null)
+    public async Task<Challenge> BeginAsync(Browser browser, string path, ConnectedAccountAccess? access = null,
+        IEnumerable<string>? expectedScopes = null)
     {
-        using var result = await browser.PostAsync(path);
+        using var result = await browser.PostAsync(path, access: access ?? SupportedAccess);
         Assert.Equal(HttpStatusCode.Redirect, result.StatusCode);
         var correlation = Assert.Single(result.Headers.GetValues(HeaderNames.SetCookie).Select(value => SetCookieHeaderValue.Parse(value)),
             cookie => cookie.Name.StartsWith("__Secure-TaylorOs-account-", StringComparison.Ordinal));
@@ -174,7 +171,8 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         Assert.Equal(Registration.CallbackUrl, query["redirect_uri"].ToString());
         Assert.Equal("S256", query["code_challenge_method"].ToString());
         Assert.Equal("code", query["response_type"].ToString());
-        Assert.Equal((scopes ?? RequestedScopes).Order(), query["scope"].ToString().Split(' ').Order());
+        Assert.Equal((expectedScopes ?? Scopes.Requested(Registration, access ?? SupportedAccess)).Order(),
+            query["scope"].ToString().Split(' ').Order());
         // The host sends each provider registration's extra authorization parameters.
         if (Registration.ProviderId == "google")
         {
@@ -219,9 +217,13 @@ internal sealed class Browser(HttpClient client) : IDisposable
             await response.Content.ReadFromJsonAsync<ConnectedAccountTestHost.BrowserSession>());
     }
 
-    public Task<HttpResponseMessage> PostAsync(string path, bool includeAntiforgery = true, string host = "accounts.example.test") =>
+    public Task<HttpResponseMessage> PostAsync(string path, bool includeAntiforgery = true, string host = "accounts.example.test",
+        ConnectedAccountAccess access = ConnectedAccountAccess.None) =>
         SendAsync(HttpMethod.Post, path, includeAntiforgery
-            ? new FormUrlEncodedContent([new("__RequestVerificationToken", Session.AntiforgeryToken)]) : null, host);
+            ? new FormUrlEncodedContent([new("__RequestVerificationToken", Session.AntiforgeryToken),
+                .. new[] { ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, ConnectedAccountAccess.CalendarRead,
+                    ConnectedAccountAccess.CalendarWrite }.Where(area => access.HasFlag(area))
+                    .Select(area => KeyValuePair.Create("access", ((int)area).ToString()))]) : null, host);
 
     public async Task<string?> CallbackAsync(string path, string host = "accounts.example.test", bool includeCorrelation = true)
     {
@@ -273,17 +275,7 @@ internal sealed class OwnerStores
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, IConnectedAccountStore> _stores = new();
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, IMailSettings> _mail = new();
-
     public IConnectedAccountStore this[Guid owner] => _stores.GetOrAdd(owner, _ => Substitute.For<IConnectedAccountStore>());
-
-    /// <summary>The owner's mail settings, which turn cleanup on for an account; it's always connected.</summary>
-    public IMailSettings Mail(Guid owner) => _mail.GetOrAdd(owner, _ =>
-    {
-        var settings = Substitute.For<IMailSettings>();
-        settings.SetCleanupEnabledAsync(default!, default, default, default).ReturnsForAnyArgs(true);
-        return settings;
-    });
 
     public IEnumerable<NSubstitute.Core.ICall> ReceivedCalls() => _stores.Values.SelectMany(store => store.ReceivedCalls());
 

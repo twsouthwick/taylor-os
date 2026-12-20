@@ -56,16 +56,32 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task TodayOnlyTracksSourcesThatHaveMailAccess()
+    public async Task NarrowingToCalendarOnlyHidesCachedMailAndRejectsMessageJobs()
     {
         await using var test = await CreateAsync(postgres);
         var (mailbox, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "mail");
-        Assert.Equal("connected", await test.Alice.GetRequiredService<ConnectedAccountStore>().SaveAsync(ConnectedAccountSettings.Graph, null,
-            new ProviderAccount("calendar", "Calendar only"),
-            new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId),
-            default, capabilities: ConnectedAccountCapabilities.Calendar));
+        var (calendarOnly, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "narrow");
+        await test.SeedAsync(test.OwnerId, mailbox, Message("a", "Keep visible"));
+        await test.SeedAsync(test.OwnerId, calendarOnly, Message("b", "Hide after narrowing"));
+        Assert.Equal(2, (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.Count);
 
-        Assert.Equal(mailbox, Assert.Single((await test.Inbox.GetTodayAsync(default)).Mailboxes).Alias);
+        var store = test.Alice.GetRequiredService<ConnectedAccountStore>();
+        var target = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountSettings.Google, calendarOnly, default));
+        Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountSettings.Google, target,
+            new ProviderAccount("narrow", "Calendar only"),
+            new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
+            access: ConnectedAccountAccess.CalendarRead));
+
+        var today = await test.Inbox.GetTodayAsync(default);
+        Assert.Equal(mailbox, Assert.Single(today.Mailboxes, account => account.CanReadMail).Alias);
+        Assert.Equal("Calendar only", Assert.Single(today.Mailboxes, account => !account.CanReadMail).DisplayName);
+        Assert.Equal("Keep visible", Assert.Single((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages).Subject);
+        var content = test.Alice.GetRequiredService<IMailContentSource>();
+        Assert.Empty(await content.ReadMessagesAsync(calendarOnly, 10, default));
+        Assert.Null(await content.ReadMessageAsync(calendarOnly, "b", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(new TabWorkRequest("narrow", "mail",
+            "Summarize message", Kind: MailJobKinds.SummarizeMessages, ConnectionAlias: calendarOnly, MessageId: "b")));
+        Assert.Empty(test.Provider.AttemptedWrites);
     }
 
     [PostgresTheory]

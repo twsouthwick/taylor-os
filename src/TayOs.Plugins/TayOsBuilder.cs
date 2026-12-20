@@ -79,10 +79,10 @@ public static class TayOsBuilderExtensions
             .Select(service => service.ImplementationInstance)
             .OfType<AccountProviderDefinition>();
 
-        public ITayOsBuilder AddAccountScopes(string provider, ConnectedAccountCapabilities capability,
-            ConnectedAccountScopeUse use, Type? feature, params string[] scopes)
+        public ITayOsBuilder AddAccountScopes(string provider, ConnectedAccountAccess access,
+            IReadOnlyList<string> scopes, params Type[] features)
         {
-            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.Add(provider, capability, use, feature, scopes));
+            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.Add(provider, access, scopes, features));
             return tayOs;
         }
 

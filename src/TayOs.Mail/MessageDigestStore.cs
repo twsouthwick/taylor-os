@@ -27,7 +27,10 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
             return null;
         }
 
-        var rows = await db.MessageDigestThreads.AsNoTracking().OrderBy(t => t.ThreadKey).ToListAsync(ct);
+        var readableMailboxes = platform.Mailboxes(db);
+        var rows = await db.MessageDigestThreads.AsNoTracking()
+            .Where(thread => readableMailboxes.Any(mailbox => mailbox.Alias == thread.ConnectionAlias))
+            .OrderBy(t => t.ThreadKey).ToListAsync(ct);
         var itemRows = await db.MessageActionItems.AsNoTracking().OrderBy(i => i.ThreadKey).ThenBy(i => i.Ordinal).ToListAsync(ct);
         await transaction.CommitAsync(ct);
 
@@ -79,9 +82,9 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
             throw new OperationCanceledException("The digest job lost its lease or was cancelled.");
         }
 
-        // A connection removed while Copilot ran takes its threads with it.
+        // A connection removed or narrowed while Copilot ran takes its threads with it.
         var aliases = digest.Threads.Select(t => t.ConnectionAlias).Distinct(StringComparer.Ordinal).ToArray();
-        var connected = (await db.AccountConnections.Where(a => aliases.Contains(a.Alias)).Select(a => a.Alias).ToListAsync(ct))
+        var connected = (await platform.Mailboxes(db).Where(a => aliases.Contains(a.Alias)).Select(a => a.Alias).ToListAsync(ct))
             .ToHashSet(StringComparer.Ordinal);
         var threads = digest.Threads.Where(t => connected.Contains(t.ConnectionAlias))
             .ToDictionary(t => t.Key, StringComparer.Ordinal);
