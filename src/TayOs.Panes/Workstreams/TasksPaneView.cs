@@ -1,6 +1,6 @@
 namespace TayOs.Components.Panes.Workstreams;
 
-public sealed class TasksPaneView : PaneView<TasksTab>, IPaneView
+public sealed class TasksPaneView : ControlPaneView<TasksTab>, IPaneView
 {
     public override string Id => "workstreams";
     public override string Title => "Queue";

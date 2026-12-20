@@ -168,8 +168,8 @@ public sealed class AccountsTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         await using var component = CreateContext(source);
         component.Services.AddSingleton<IOwnerChanges>(changes);
-        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context,
-            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        var tab = Render(component, owner: OwnerId);
+        var about = tab.FindComponent<AccountsAbout>().Instance;
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox("personal")));
         await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Account("personal")));
@@ -177,12 +177,13 @@ public sealed class AccountsTabTests
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("personal")));
         Assert.Equal(2, source.Requests);
+        Assert.Same(about, tab.FindComponent<AccountsAbout>().Instance);
     }
 
     [Fact]
     public async Task AnOlderReadFinishingLastDoesNotReplaceANewerOne()
     {
-        var initial = new TaskCompletionSource<PaneAccount[]>();
+        var initial = new TaskCompletionSource<PaneAccount[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var source = new QueuedAccounts(initial.Task, Task.FromResult<PaneAccount[]>([new("Work", "Outlook", null, "/remove")]));
         var changes = new FakeOwnerChanges(OwnerId);
         await using var component = new BunitContext();
@@ -192,17 +193,30 @@ public sealed class AccountsTabTests
         component.Services.AddSingleton<IOwnerChanges>(changes);
         component.Services.AddLogging();
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
-        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context,
-            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        var tab = Render(component, owner: OwnerId);
+        Assert.Equal("Loading connected accounts…", tab.Find("[data-state=loading-accounts][role=status]").TextContent.Trim());
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("work")));
         tab.WaitForAssertion(() => Assert.Contains("Work", tab.Find(".account-card").TextContent));
+        Assert.Empty(tab.FindAll("[data-state=loading-accounts]"));
         await tab.InvokeAsync(() => initial.SetResult([]));
 
         Assert.Single(tab.FindAll(".account-card"));
     }
 
-    internal static BunitContext CreateContext(FakeAccounts source)
+    [Fact]
+    public async Task DisposingThePaneCancelsItsPendingAccountRead()
+    {
+        var source = new PendingAccounts();
+        await using var component = CreateContext(source);
+        Render(component);
+
+        Assert.False(source.Token.IsCancellationRequested);
+        await component.DisposeComponentsAsync();
+        Assert.True(source.Token.IsCancellationRequested);
+    }
+
+    internal static BunitContext CreateContext(IAccountsPaneSource source)
     {
         var component = new BunitContext();
         component.Services.AddSingleton<IAccountsPaneSource>(source);
@@ -213,8 +227,9 @@ public sealed class AccountsTabTests
         return component;
     }
 
-    private static IRenderedComponent<AccountsTab> Render(BunitContext component, string? outcome = null) =>
-        component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], outcome, default, default)));
+    internal static IRenderedComponent<AccountsTab> Render(BunitContext component, string? outcome = null, Guid? owner = null) =>
+        component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts")
+            .Add(t => t.Context, new PaneViewContext([], outcome, default, default, OwnerId: owner)));
 
     internal static void AssertPost<T>(IRenderedComponent<T> tab, string action, string label) where T : Microsoft.AspNetCore.Components.IComponent
     {
@@ -243,6 +258,19 @@ public sealed class AccountsTabTests
         private readonly Queue<Task<PaneAccount[]>> _reads = new(reads);
         public IReadOnlyList<AccountProvider> EnabledProviders => [];
         public Task<PaneAccount[]> ListAsync(CancellationToken ct) => _reads.Dequeue();
+    }
+
+    private sealed class PendingAccounts : IAccountsPaneSource
+    {
+        public IReadOnlyList<AccountProvider> EnabledProviders => [];
+        public CancellationToken Token { get; private set; }
+
+        public async Task<PaneAccount[]> ListAsync(CancellationToken ct)
+        {
+            Token = ct;
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return [];
+        }
     }
 
     internal sealed class FakeFailures : IPaneFailures

@@ -20,9 +20,10 @@ public sealed class TasksTabTests
         var rendered = Render(ui, [Job("queued", WorkItemStatus.Queued), Job("done", WorkItemStatus.Completed)]);
 
         Assert.Equal("1 in flight", rendered.Find("[role=toolbar] .pane-command-bar__badge").TextContent);
-        Assert.Equal("Job filters", rendered.Find("nav.pane-rail").GetAttribute("aria-label"));
+        Assert.Equal("Job filters", rendered.Find("[aria-label='Views and filters'] nav.pane-rail").GetAttribute("aria-label"));
+        Assert.NotNull(rendered.Find("[aria-label='Main content'] [aria-label=Jobs]"));
         Assert.Equal(["Job queued", "Job done"], Titles(rendered));
-        Assert.NotNull(rendered.Find(".pane-layout__detail [data-state=no-selection]"));
+        Assert.NotNull(rendered.Find("[aria-label=Details] [data-state=no-selection]"));
         Assert.Empty(rendered.FindAll(".pane-layout__main button:not(.job-row)"));
     }
 
@@ -111,7 +112,7 @@ public sealed class TasksTabTests
             reads.Add(id);
             return Task.FromResult<IReadOnlyList<JobLogEntry>?>(id == running.Id ? entries.ToArray() : []);
         });
-        var rendered = ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Context, context));
+        var rendered = Render(ui, context);
 
         Assert.Empty(reads);
         await rendered.FindAll(".job-row")[0].ClickAsync(new());
@@ -139,7 +140,7 @@ public sealed class TasksTabTests
         var entries = new List<JobLogEntry> { new(running.UpdatedAt, 1, "Information", "Started.") };
         var context = new PaneViewContext([running], null, default, default,
             ReadJobLog: (_, _) => Task.FromResult<IReadOnlyList<JobLogEntry>?>(entries.ToArray()), OwnerId: owner);
-        var rendered = ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Context, context));
+        var rendered = Render(ui, context);
         await rendered.FindAll(".job-row")[0].ClickAsync(new());
 
         // A new log entry doesn't change the job's progress, so the dashboard doesn't re-render; the jobs topic still fires.
@@ -182,7 +183,7 @@ public sealed class TasksTabTests
             null,
             EventCallback.Factory.Create<WorkItemProgress>(receiver, item => cancelled.Add(item.Id)),
             EventCallback.Factory.Create<WorkItemProgress>(receiver, item => retried.Add(item.Id)));
-        var rendered = ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Context, context));
+        var rendered = Render(ui, context);
 
         await rendered.FindAll(".job-row")[0].ClickAsync(new());
         await rendered.Find(".pane-detail__actions button").ClickAsync(new());
@@ -235,7 +236,7 @@ public sealed class TasksTabTests
     }
 
     [Fact]
-    public async Task DescriptorKeepsTheLegacyPaneIdAndRendersQueueThroughTheSharedManager()
+    public async Task DescriptorKeepsTheLegacyPaneIdAndComposesQueueAsAControlPage()
     {
         await using var ui = new BunitContext();
         ui.Services.AddPaneView<TasksPaneView>();
@@ -244,12 +245,16 @@ public sealed class TasksTabTests
             .Compose(new PaneViewContext([Job("r1", WorkItemStatus.Running)], null, default, default)));
 
         Assert.Equal(("workstreams", "Queue", "✓"), (tab.Id, tab.Title, tab.Icon));
-        var rendered = ui.Render(Assert.IsType<RenderFragment>(tab.Content));
-        Assert.Equal("Job r1", rendered.Find(".job-row__title").TextContent);
+        Assert.Equal("Queue", tab.SettingsSection);
+        Assert.Null(tab.Content);
+        Assert.Equal(typeof(TasksTab), Assert.IsType<PaneControlPage>(tab.ControlPage).ControllerType);
     }
 
     private static IRenderedComponent<TasksTab> Render(BunitContext ui, WorkItemProgress[] items) =>
-        ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Context, new PaneViewContext(items, null, default, default)));
+        Render(ui, new PaneViewContext(items, null, default, default));
+
+    private static IRenderedComponent<TasksTab> Render(BunitContext ui, PaneViewContext context) =>
+        ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Title, "Queue").Add(tab => tab.Context, context));
 
     private static string[] Titles(IRenderedComponent<TasksTab> rendered) =>
         rendered.FindAll(".job-row__title").Select(title => title.TextContent).ToArray();

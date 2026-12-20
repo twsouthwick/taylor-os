@@ -1,6 +1,8 @@
-<PaneDetail Title="@Item?.Title" EmptyText="Select a job to see its progress and outcome." ActionsLabel="Job actions"
-            Meta="@Meta" Actions="@(Item is { CanCancel: true } or { CanRetry: true } ? Actions : null)">
-    @if (Item is { } item)
+@inherits PaneControlComponent<JobDetailData>
+
+<PaneDetail Title="@Model.Item?.Title" EmptyText="Select a job to see its progress and outcome." ActionsLabel="Job actions"
+            Meta="@Meta" Actions="@(Model.Item is { CanCancel: true } or { CanRetry: true } ? Actions : null)">
+    @if (Model.Item is { } item)
     {
         <p class="job-detail__message">@item.Message</p>
         @if (item.SuccessfulSteps + item.FailedSteps > 0)
@@ -31,37 +33,31 @@
                 </ul>
             </section>
         }
-        @if (ReadJobLog is not null)
+        @if (Model.ReadJobLog is { } read)
         {
-            <JobLog @key="item.Id" Item="item" Read="ReadJobLog" />
+            <JobLog @key="item.Id" Item="item" Read="read" />
         }
     }
 </PaneDetail>
 
 @code {
-    [Parameter] public WorkItemProgress? Item { get; set; }
-
-    [Parameter] public EventCallback<WorkItemProgress> OnCancel { get; set; }
-
-    [Parameter] public EventCallback<WorkItemProgress> OnRetry { get; set; }
-
-    [Parameter] public Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? ReadJobLog { get; set; }
-
     private RenderFragment Meta => __builder =>
     {
-        <span>@Item!.Source · @Item.PercentComplete% complete</span>
-        <StatusChip Tone="@StatusTones.For(Item.Status)">@Item.StatusLabel</StatusChip>
+        var item = Model.Item!;
+        <span>@item.Source · @item.PercentComplete% complete</span>
+        <StatusChip Tone="@StatusTones.For(item.Status)">@item.StatusLabel</StatusChip>
     };
 
     private RenderFragment Actions => __builder =>
     {
-        @if (Item!.CanCancel)
+        var item = Model.Item!;
+        @if (item.CanCancel)
         {
-            <button type="button" @onclick="() => OnCancel.InvokeAsync(Item)">Cancel</button>
+            <button type="button" @onclick="() => Model.OnCancel.InvokeAsync(item)">Cancel</button>
         }
-        @if (Item.CanRetry)
+        @if (item.CanRetry)
         {
-            <button type="button" @onclick="() => OnRetry.InvokeAsync(Item)">Retry</button>
+            <button type="button" @onclick="() => Model.OnRetry.InvokeAsync(item)">Retry</button>
         }
     };
 }

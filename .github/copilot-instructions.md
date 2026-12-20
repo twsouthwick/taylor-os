@@ -50,6 +50,8 @@ All dashboard panes live in the `TayOs.Panes` Razor Class Library, with one fold
 
 Use the built-in text, state, button and list controls where possible. For a specialized control, pair `PaneControl.For<YourRenderer, YourModel>` with a narrow `PaneControlComponent<YourModel>` renderer. To contribute to Today, return controls from the descriptor's `IPaneView.TodayControls`. Today doesn't reference other panes.
 
+For Settings examples, see Queue's separate filter, virtualized list and detail controls and Accounts' form controls. Keep existing antiforgery POSTs in narrow renderers, with authorization and approvals enforced by the host endpoints.
+
 `IPaneView.RegisterServices` is for services that `TayOs.Panes` can construct itself. Use `TryAddSingleton`, `TryAddScoped` or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections. Register host-owned services and persistence in `os-web` and runtime resources in `src/TayOs.AppHost`.
 
 Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and run the pane's tests with `dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.<Pane>' --nologo` (replace `<Pane>` with the pane's namespace segment). For changes to pane registration or tab order, run `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
