@@ -115,12 +115,14 @@ still requires an account-scoped preview and explicit Apply.
 ### Hosted on-demand agent runs
 
 `AgentRuns__AllowHostedInference` is off by default. Enabling it allows the run worker to use the host's
-configured Copilot backend only for starts that explicitly authorize hosted inference. Authorization
-to connect a source account is not authorization to send its data to Copilot. A run can send its
-configured instructions and data returned by its selected tools to Copilot. The host does not keep a
-Copilot session journal for these runs. The configuration snapshot and bounded final result are
-protected at rest and follow normal job retention. Disabling the setting blocks dispatch and suppresses
-results not yet published when the worker rechecks authorization.
+configured Copilot backend only for explicitly authorized starts by owners who opted in under
+**Agent data settings**. Connecting a source is not consent to send it to Copilot. A run can send
+its configured instructions and bounded excerpts, timestamps and references from its selected tools to
+hosted GitHub Copilot. Copilot handles that data under its service terms. Taylor OS does not keep a
+session journal or raw tool payloads. The encrypted configuration snapshot and bounded final result
+follow normal job retention. Disabling the operator setting or revoking owner consent blocks new
+tool disclosures and final results at the next authorization check; it cannot recall data already sent.
+Re-enabling owner consent does not reauthorize older runs or schedules.
 
 ## Data retention
 

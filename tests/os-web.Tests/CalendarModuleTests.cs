@@ -59,7 +59,11 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         var synced = await observed.Task;
         Assert.NotNull(synced.SyncedAt);
         Assert.Equal("Primary", Assert.Single(synced.Included!.Calendars).Name);
+        Assert.Equal("Primary", (await agenda.ReadIncludedCalendarAsync(alias, "primary", default))?.Name);
+        Assert.Null(await agenda.ReadIncludedCalendarAsync(alias, "unknown", default));
+        Assert.Null(await bob.GetRequiredService<ICalendarAgenda>().ReadIncludedCalendarAsync(alias, "primary", default));
         Assert.True(await agenda.SetIncludedAsync(alias, "primary", included: false, default));
+        Assert.Null(await agenda.ReadIncludedCalendarAsync(alias, "primary", default));
         var excluded = Assert.Single(await agenda.ReadAsync(default), account => account.Id == alias);
         Assert.Single(excluded.Snapshot!.Calendars);
         Assert.Empty(excluded.Included!.Calendars);

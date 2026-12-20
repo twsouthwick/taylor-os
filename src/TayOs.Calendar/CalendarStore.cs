@@ -18,7 +18,19 @@ internal sealed class CalendarStore(IUserDbContextFactory contexts, IConnectedAc
     internal async Task<CalendarSettings[]> ReadAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        var rows = await WithCalendar(db)
+        return await ReadSettingsAsync(db, WithCalendar(db), ct);
+    }
+
+    internal async Task<CalendarSettings?> ReadAsync(string alias, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return (await ReadSettingsAsync(db, WithCalendar(db).Where(account => account.Alias == alias), ct)).SingleOrDefault();
+    }
+
+    private static async Task<CalendarSettings[]> ReadSettingsAsync(TayOsDbContextBase db,
+        IQueryable<ConnectedAccountState> accounts, CancellationToken ct)
+    {
+        var rows = await accounts
             .OrderBy(account => account.DisplayName).ThenBy(account => account.Alias)
             .LeftJoin(db.CalendarSettings.AsNoTracking(), account => account.Alias, settings => settings.ConnectionAlias,
                 (account, settings) => new { Account = account, Settings = settings })

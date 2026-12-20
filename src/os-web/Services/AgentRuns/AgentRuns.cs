@@ -19,18 +19,22 @@ internal enum AgentRunTrigger
 [JsonDerivedType(typeof(AgentAccountTarget), "account")]
 [JsonDerivedType(typeof(AgentCalendarTarget), "calendar")]
 [JsonDerivedType(typeof(AgentFeedTarget), "feed")]
+[JsonDerivedType(typeof(AgentOwnerTarget), "owner")]
+[JsonDerivedType(typeof(AgentNamedTarget), "named")]
 internal abstract record AgentRunTarget;
 
+internal sealed record AgentOwnerTarget : AgentRunTarget;
 internal sealed record AgentAccountTarget(string Alias) : AgentRunTarget;
 internal sealed record AgentCalendarTarget(string AccountAlias, string CalendarId) : AgentRunTarget;
 internal sealed record AgentFeedTarget(Guid FeedId) : AgentRunTarget;
+internal sealed record AgentNamedTarget(string Key) : AgentRunTarget;
 
 internal sealed record AgentRunToolSelection(string Id, AgentRunTarget Target);
 
 internal sealed record AgentDefinitionSnapshot(string Id, string Revision, string Instructions, AgentRunToolSelection[] Tools);
 
 internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot Definition, AgentRunTrigger Trigger,
-    bool HostedInferenceApproved)
+    bool HostedInferenceApproved, AgentRunAuthorization? Authorization = null)
 {
     internal bool IsValid => SnapshotId != Guid.Empty && Enum.IsDefined(Trigger)
         && Definition is not null && IsReference(Definition.Id, 128) && IsReference(Definition.Revision, 128)
@@ -41,9 +45,12 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
                 AgentAccountTarget account => IsReference(account.Alias, 64),
                 AgentCalendarTarget calendar => IsReference(calendar.AccountAlias, 64) && IsReference(calendar.CalendarId, 512),
                 AgentFeedTarget feed => feed.FeedId != Guid.Empty,
+                AgentOwnerTarget => true,
+                AgentNamedTarget named => IsReference(named.Key, 512),
                 _ => false
             })
-        && Definition.Tools.Select(selection => selection.Id).Distinct(StringComparer.Ordinal).Count() == Definition.Tools.Length;
+        && Definition.Tools.Select(selection => selection.Id).Distinct(StringComparer.Ordinal).Count() == Definition.Tools.Length
+        && (Authorization is null || Authorization.Matches(Definition.Tools));
 
     private static bool IsReference(string? value, int maxLength) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Any(char.IsControl);
@@ -56,19 +63,19 @@ internal sealed record AgentRunState(Guid Id, string DefinitionId, string Revisi
     DateTimeOffset? CompletedAt, string Message, string? Error);
 
 /// <summary>One owner-scoped start path for all triggers. Callers must obtain explicit hosted inference authorization.</summary>
-internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunStore store)
+internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunStore store, AgentRunToolBindings tools)
 {
     internal static readonly JobKind Kind = new("RunAgent");
 
     public async Task<Guid> StartAsync(string requestId, AgentDefinitionSnapshot definition, AgentRunTrigger trigger,
-        bool allowHostedInference, CancellationToken ct)
+        bool allowHostedInference, CancellationToken ct, AgentRunAuthorization? authorization = null)
     {
         if (!allowHostedInference)
         {
             throw new InvalidOperationException("Authorize sending the selected inputs to hosted Copilot before starting an agent.");
         }
 
-        var input = new AgentRunInput(Guid.NewGuid(), definition, trigger, allowHostedInference);
+        var input = new AgentRunInput(Guid.NewGuid(), definition, trigger, allowHostedInference, authorization);
         if (!input.IsValid)
         {
             throw new ArgumentException("The agent definition revision or run configuration is invalid.", nameof(definition));
@@ -79,6 +86,12 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
         return Guid.Parse(work.Id);
     }
 
+    // A scheduler must save this approval with the owner's schedule, not mint a new approval when a slot fires.
+    public Task<AgentRunAuthorization> AuthorizeAsync(AgentDefinitionSnapshot definition, CancellationToken ct) =>
+        new AgentRunInput(Guid.NewGuid(), definition, AgentRunTrigger.Cron, true).IsValid
+            ? tools.AuthorizeAsync(definition.Tools, ct)
+            : throw new ArgumentException("The agent definition revision or run configuration is invalid.", nameof(definition));
+
     public async Task<AgentRunState?> GetAsync(Guid id, CancellationToken ct) =>
         await store.FindAsync(id, ct) is { } run
             ? new(run.Job.Id, run.Input.Definition.Id, run.Input.Definition.Revision, run.Input.Trigger, run.Job.Status,
@@ -86,16 +99,39 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
             : null;
 }
 
-internal sealed class AgentRunAdmission : IJobAdmissionPolicy
+internal sealed class AgentRunAdmission(AgentRunToolBindings tools) : IJobAdmissionPolicy
 {
     public JobKind Kind => AgentRunService.Kind;
 
-    public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
-        Task.FromResult(new JobAdmissionDecision(request.ConnectionAlias) { ProtectedInput = JsonSerializer.Serialize(Read(request)) });
+    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    {
+        var input = Read(request);
+        if (request.ConnectionAlias is not null)
+        {
+            throw AgentRunToolBindings.AccessChanged();
+        }
+        if (input.Authorization is { } approval)
+        {
+            await tools.BindApprovedAsync(approval, ct);
+        }
+        else if (input.Trigger == AgentRunTrigger.Cron)
+        {
+            throw AgentRunToolBindings.ConsentChanged();
+        }
+        else
+        {
+            input = input with { Authorization = await tools.AuthorizeAsync(input.Definition.Tools, ct) };
+        }
+        return new(null)
+        {
+            ProtectedInput = JsonSerializer.Serialize(input),
+            Payload = JsonSerializer.Serialize(new AgentRunPayload(input.SnapshotId))
+        };
+    }
 
     internal static AgentRunInput Read(TabWorkRequest request)
     {
-        if (request.Detail is { Length: <= 192_000 } json)
+        if (request.Detail is { Length: <= 256_000 } json)
         {
             try
             {
@@ -170,7 +206,8 @@ internal static class AgentRunRegistration
             services.TryAddScoped<IAgentRunStore, AgentRunStore>();
             services.TryAddScoped<AgentRunToolBindings>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>());
-            return builder.AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
+            return builder.AddAgentInferenceConsent().AddAgentSourceAccess()
+                .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
                 connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
         }
     }

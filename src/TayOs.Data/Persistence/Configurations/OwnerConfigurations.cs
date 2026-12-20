@@ -11,6 +11,7 @@ internal sealed class OwnerRecordConfiguration(TayOsDbContext context) : IEntity
         entity.HasKey(owner => owner.Id);
         entity.HasQueryFilter(owner => context.CurrentOwnerId == owner.Id);
         entity.Property<uint>("xmin").IsRowVersion();
+        entity.Property(owner => owner.AgentInferenceConsent);
     }
 }
 

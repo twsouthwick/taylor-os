@@ -150,19 +150,46 @@ See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue con
 ### On-demand agent runs
 
 The host's scoped `AgentRunService.StartAsync` accepts an explicitly authorized start with a caller-stable
-request ID, definition revision, instructions and typed tool targets. Manual starts, scheduler slots
-and other entry points use this same path; this service does not itself schedule work or discover
-definitions. Replaying a request ID returns the first run and never replaces its configuration.
+request ID, definition revision, instructions and typed tool targets. The owner must first opt in under
+**Agent data settings**, which explains what is sent to hosted Copilot and what Taylor OS retains.
+Manual starts, scheduler slots and other entry points use this same path; it does not itself schedule work
+or discover definitions. A replay that passes admission returns the first run without replacing its configuration.
+When an owner approves a schedule, capture `AgentRunService.AuthorizeAsync` with its selected sources and
+save that approval with the schedule. Cron starts must supply it; never recapture it when a slot fires.
 
 The job row is the run record. Its protected input holds the immutable snapshot; the dispatch
 payload has only its reference. Automatic retries and lease recovery use that same row and snapshot.
 An explicit retry of a terminal job creates a new job row with the original snapshot. The worker
 publishes the final result only through its lease- and cancellation-checked finish.
 
-The handler binds only selected tool IDs and their exact account, calendar or feed targets in the
-claimed owner's scope. It checks authorization again just before dispatch and before returning the
-result to the worker. Bindings must resolve current grants and return a new authorization revision
-when a relevant grant or consent changes. No built-in tool is implicitly available.
+The handler binds only selected tool IDs and their exact typed job targets in the claimed owner's scope.
+Each selection binds one tool to one resource. Model arguments have no authority to choose an owner,
+account, calendar or feed. The host checks current grants and the approval revision before dispatch, before
+each tool retrieval and again before disclosing a result. Reconnecting a grant or revoking and re-enabling
+inference consent cannot transfer an older run or schedule to the replacement approval. No tool is implicitly available.
+
+### Agent tools
+
+Register a trusted plugin handler with `builder.AddAgentTool<THandler, TResource, TArguments, TResult>(
+id, description, validateArguments, validateResult)` inside the module's `extension(ITayOsBuilder)` block.
+The stable ID uses lowercase namespaced segments (`example.recent-items`); duplicate IDs are rejected.
+The catalog exposes the description, resource type and JSON contracts for definition editors to present as
+declarative choices. New typed handlers need no worker, Copilot factory or dashboard code. For an example
+outside the web host, see [`TestAgentTools`](tests/TayOs.Testing.Plugin/TestAgentTools.cs).
+
+Implement `IAgentToolHandler<TResource, TArguments, TResult>` and read only `context.Resource` in the
+current user's scope. Choose `AgentOwnerResource`, `AgentAccountResource`, `AgentCalendarResource` or
+`AgentFeedResource`. Owner-wide is an explicit scope, not a fallback for a missing account, calendar or feed.
+For another resource, derive a typed record from `AgentToolResource` and supply `resolveNamedScope` in the
+same registration. It must resolve only the exact host-selected key for that owner, return null when denied
+and change its grant revision whenever authorization or the resolved resource identity changes.
+
+Arguments are JSON objects with strict member binding; supply validation for values and result shape.
+Don't accept target IDs or authorization in either contract. Return bounded excerpts, timestamps and references,
+not raw bodies. These are trusted in-process **read-only** handlers, not a sandbox for uploaded code. Don't
+register writes, shell, file access, arbitrary network or MCP, and don't log prompts, arguments or results.
+The bundled `tayos.mail`, `tayos.news` and `tayos.calendar` tools only read the chosen saved Inbox, public feed
+excerpts, or included calendar, respectively. Each returns at most ten items.
 
 ### Module primitives
 
