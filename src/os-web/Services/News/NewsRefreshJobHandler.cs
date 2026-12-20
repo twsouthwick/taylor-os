@@ -154,9 +154,8 @@ internal sealed class NewsRefreshJobHandler(
             {
                 response = await entries.ReadAsync(ct);
             }
-            else if (feedOrigin is not null)
+            else if (source.Features.Get<FeedSignInRequired>() is not null)
             {
-                // A feed that needs a credential has no entries feature until its credential can be read.
                 feedSignInRequired = true;
                 error = new FeedInputException(NewsCredentialStore.SignInReason);
             }

@@ -48,6 +48,14 @@ internal sealed class PausedFeedSource
     private PausedFeedSource() { }
 }
 
+/// <summary>Marks a source whose feed credential is required but couldn't be read, so the owner must sign in again.</summary>
+internal sealed class FeedSignInRequired
+{
+    internal static FeedSignInRequired Instance { get; } = new();
+
+    private FeedSignInRequired() { }
+}
+
 internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetcher fetcher, IServiceProvider services)
 {
     internal IFeedSource Bind(FeedSourceKind kind, Uri url, Guid? id = null, string? title = null, IChangeToken? changed = null,
@@ -74,6 +82,10 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
         if (paused)
         {
             features.Set(PausedFeedSource.Instance);
+        }
+        else if (binding.CredentialRequired && binding.Credential is null)
+        {
+            features.Set(FeedSignInRequired.Instance);
         }
         if (services.GetKeyedService<IFeedProvider>(binding.Kind.Id) is { } provider)
         {
