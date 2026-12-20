@@ -14,7 +14,7 @@ public sealed record NewsCredentialInput(NewsCredentialScheme Scheme, string? Us
     public override string ToString() => nameof(NewsCredentialInput);
 }
 
-/// <summary>A publisher on the supported list. Articles from it use the feed excerpt unless the feed has article credentials.</summary>
+/// <summary>A publisher on the supported list. Its subscriber-only articles use the feed excerpt unless the feed has article credentials.</summary>
 /// <param name="AuthorizedApiUrl">Set when the publisher offers an authorized API; use its token as article credentials.</param>
 public sealed record NewsPublisherView(string Id, string Name, string Origin, string? AuthorizedApiUrl)
 {

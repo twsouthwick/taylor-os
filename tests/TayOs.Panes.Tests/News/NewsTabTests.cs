@@ -490,7 +490,7 @@ public sealed class NewsTabTests
         var tab = Render(context);
         await Navigate(tab, "Publishers");
         Assert.Contains("Supported publishers", Text(tab));
-        Assert.Contains("The digest uses feed excerpts for Fixture News.", Text(tab));
+        Assert.Contains("Subscriber-only articles use the feed excerpt.", Text(tab));
         Assert.Contains("About the API", tab.Markup);
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Contains("Sign in", StringComparison.OrdinalIgnoreCase));
 

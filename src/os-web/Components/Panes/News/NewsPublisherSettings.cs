@@ -1,20 +1,14 @@
-using TayOs.Services;
 using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
 
 /// <summary>
 /// Lists the owner's supported publishers and manages the ones they add, which pass the same validation as configured
-/// ones. Taylor OS doesn't sign in to publishers, so their articles use the feed excerpt.
+/// ones. Taylor OS doesn't sign in to publishers, so the list doesn't change how News refresh reads articles.
 /// </summary>
-internal sealed class NewsPublisherSettings(
-    NewsPublisherCatalog catalog,
-    NewsFetchCancellation fetches,
-    ICurrentUser currentUser,
-    INewsPublisherEntries? entries = null) : INewsPublisherSettings
+internal sealed class NewsPublisherSettings(NewsPublisherCatalog catalog, INewsPublisherEntries? entries = null)
+    : INewsPublisherSettings
 {
-    private Guid Owner => currentUser.User.Id;
-
     public bool CanAddPublishers => entries is not null;
 
     public async Task<List<NewsPublisherView>> ListAsync(CancellationToken ct) =>
@@ -44,7 +38,6 @@ internal sealed class NewsPublisherSettings(
         var entry = Validate(publisherId, input);
         EnsureNotConfigured(entry);
         EnsureSaved(await store.UpdateAsync(entry, ct), entry);
-        fetches.CancelOwner(Owner);
     }
 
     public async Task<bool> RemoveAsync(string publisherId, CancellationToken ct)
@@ -54,12 +47,7 @@ internal sealed class NewsPublisherSettings(
         {
             throw new FeedInputException("Configured publishers can't be removed here. Update News:Publishers instead.");
         }
-        var removed = await store.RemoveAsync(publisherId, ct);
-        if (removed)
-        {
-            fetches.CancelOwner(Owner);
-        }
-        return removed;
+        return await store.RemoveAsync(publisherId, ct);
     }
 
     private INewsPublisherEntries Entries() =>

@@ -168,8 +168,8 @@ default. The grouped digest never sends text retrieved with credentials; it uses
 excerpts instead. Content from private and configured internal feeds stays local.
 
 Taylor OS doesn't sign in to publishers. The **Publishers** list in the pane shows configured
-publishers and the ones you add, and the digest uses feed excerpts for their articles. For a
-publisher with an authorized API, add its token as article credentials on the subscription.
+publishers and the ones you add. Public articles are read normally; subscriber-only articles use
+the feed excerpt. For a publisher with an authorized API, add its token as article credentials on the subscription.
 
 ### Back up
 

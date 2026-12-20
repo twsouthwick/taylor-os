@@ -56,8 +56,8 @@ internal sealed class NewsPublisherSet
 
 /// <summary>
 /// The supported-publisher list. It is empty unless configured or added by the owner: no publisher is built in or
-/// advertised as validated. Taylor OS doesn't sign in to publishers, so every article uses the feed excerpt unless the
-/// feed has saved article credentials. Configured <c>News:Publishers</c> entries apply to every owner and can't be
+/// advertised as validated. Taylor OS doesn't sign in to publishers, so a subscriber-only article uses the feed excerpt
+/// unless the feed has saved article credentials. Configured <c>News:Publishers</c> entries apply to every owner and can't be
 /// changed at runtime; owner-added entries pass the same validation.
 /// </summary>
 internal sealed partial class NewsPublisherCatalog

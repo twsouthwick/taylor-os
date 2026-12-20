@@ -191,7 +191,7 @@ public sealed class NewsComponentTests
         var card = ui.Render<PublisherCard>(parameters => parameters.Add(c => c.Publisher, publisher)
             .Add(c => c.OnStartRemove, () => removing++));
 
-        Assert.Contains("The digest uses feed excerpts for Fixture News.", card.Markup);
+        Assert.Contains("Public Fixture News articles are read normally.", card.Markup);
         Assert.Equal(["Edit Fixture News", "Remove Fixture News"], card.FindAll("button").Select(button => button.TextContent));
         await card.InvokeAsync(() => card.FindAll("button")[1].Click());
         Assert.Equal(1, removing);
