@@ -7,7 +7,7 @@ using Pgvector;
 namespace TayOs.Mail.Migrations;
 
 /// <inheritdoc />
-public partial class _20261220074716_InitialCreate : Migration
+internal partial class _20261220074716_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

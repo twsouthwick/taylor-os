@@ -18,7 +18,8 @@ For self-hosting, see [README.md](README.md).
 4. Use the [architecture decisions](#architecture-decisions) to choose the right project and the
    [test guide](tests/os-web.Tests/README.md) to select targeted checks. The extension points are
    [panes and Today cards](#dashboard-panes), [durable jobs](#durable-jobs), and
-   [connected-account providers and features](#connected-accounts-and-features).
+   [connected-account providers and features](#connected-accounts-and-features), and
+   [modules](#adding-a-module).
 
 ## Repository layout
 
@@ -27,7 +28,7 @@ For self-hosting, see [README.md](README.md).
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache and Copilot/AIAgent adapters. |
 | `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
 | `src/TayOs.Mail` | The Inbox: sync and its schedule, automatic triage and briefings, classification and summaries, cleanup previews and apply, the Messages digest, the semantic index, mailbox tools and the `mail` schema. Only references Core, `TayOs.Plugins` and the packages it needs (such as Pgvector); it registers through `builder.TayOs.AddMail()` and exposes only Core interfaces. |
-| `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
+| `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. Well-known mail and calendar job kinds and change topics live in their feature contract namespaces. Core must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. |
 | `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
@@ -190,6 +191,33 @@ not raw bodies. These are trusted in-process **read-only** handlers, not a sandb
 register writes, shell, file access, arbitrary network or MCP, and don't log prompts, arguments or results.
 The bundled `tayos.mail`, `tayos.news` and `tayos.calendar` tools only read the chosen saved Inbox, public feed
 excerpts, or included calendar, respectively. Each returns at most ten items.
+
+### Adding a module
+
+A provider binds capabilities to a connected account and handles its external API and authentication.
+A module uses those typed features regardless of which provider binds them. It owns the workflow:
+jobs, settings, saved data, retention, and notifications. Adding or omitting a module does not
+require a provider change, and a module never assumes that a provider is configured.
+
+1. Create a module project that references only Core and `TayOs.Plugins` plus its own allowlisted
+   packages. Expose a public `AddX()` extension on `ITayOsBuilder` and compose the module from
+   internal registrations next to the classes they configure. The host calls `AddX()`; Core,
+   Plugins, Data, Panes, providers and other modules must not reference the assembly. Do not
+   grant friend access, including to tests. The standard dashboard composes both modules;
+   a dashboard host omitting one also excludes its dependent panes via `AddDashboard()`.
+2. For persisted state, give the module its own schema, internal entities and
+   [model plugin and migrations](#database-model-plugins). Keep settings out of platform
+   entities. `DatabaseMigrator` applies the platform first, then the module's migrations;
+   include the module's migrations context in the pending-model check. Keep generated migration
+   classes internal.
+3. Define job kinds and change topics with the feature's contracts, not in the platform
+   catalogs. Register the module's jobs, account sync, feature policies and retention with the
+   primitives below. Publish the owner's change topic only after saving data.
+4. Expose narrow, owner-scoped read APIs. Put contracts panes consume in Core so Panes can
+   use them without referencing the module. Keep stores, job handlers, entities and payload
+   implementation details internal. Review any new public module type (options or read APIs)
+   explicitly in the architecture check. Test through `AddX()` in a host with fake provider
+   features and verify it also starts without a provider.
 
 ### Module primitives
 
@@ -473,7 +501,7 @@ and then the registered plugins in dependency order.
 
 ### Database model plugins
 
-A provider that needs its own tables uses the `TayOs.Plugins` SDK:
+A provider or module that needs its own tables uses the `TayOs.Plugins` SDK:
 
 1. Implement `IDbModelBuilderPlugin` with a stable `Name`, an optional `Schema`, any plugins it
    `DependsOn`, and `Configure(ModelBuilder)` for its entities. Entities with an `OwnerId` implement
@@ -485,7 +513,7 @@ A provider that needs its own tables uses the `TayOs.Plugins` SDK:
 2. Expose entities as C# extension properties on `TayOsDbContextBase`, for example
    `extension(TayOsDbContextBase db) { public DbSet<Note> Notes => db.Set<Note>(); }`. Don't add
    `DbSet` properties to `TayOsDbContext`.
-3. Register it with `tayOs.AddDbModelPlugin<TPlugin>()` in the provider's builder extension. That adds the plugin to the user contexts'
+3. Register it with `tayOs.AddDbModelPlugin<TPlugin>()` in the provider or module's builder extension. That adds the plugin to the user contexts'
    model and registers an `IDatabaseMigration` that supplies its context to `DatabaseMigrator`.
    The runner applies it after the platform migrations and the plugins it depends on.
 4. Add a design-time factory deriving from `PluginMigrationsDesignFactory<TPlugin>` and generate its

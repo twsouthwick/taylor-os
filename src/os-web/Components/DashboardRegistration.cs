@@ -10,7 +10,7 @@ internal static class DashboardRegistration
     extension(WebApplicationBuilder builder)
     {
         /// <summary>Registers the interactive dashboard, owner sign-in, circuits and the registered panes.</summary>
-        public WebApplicationBuilder AddDashboard()
+        public WebApplicationBuilder AddDashboard(bool includeMail = true, bool includeCalendar = true)
         {
             if (builder.Services.Any(d => d.ServiceType == typeof(DashboardMarker)))
             {
@@ -25,7 +25,7 @@ internal static class DashboardRegistration
                 .AddCircuitCurrentUser()
                 .AddOwnerCircuitFilter()
                 .AddDashboardOrigins()
-                .AddPaneViews();
+                .AddPaneViews(includeMail, includeCalendar);
             return builder;
         }
     }

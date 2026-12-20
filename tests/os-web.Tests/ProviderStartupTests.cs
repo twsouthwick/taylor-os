@@ -8,18 +8,23 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
+using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Google;
 using TayOs.Models;
 using TayOs.Providers.Microsoft;
 using TayOs.Rss;
+using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
@@ -28,7 +33,7 @@ using Xunit;
 namespace TayOs.Tests;
 
 [Collection(AppHostCollection.Name)]
-public sealed class ProviderStartupTests
+public sealed class ProviderStartupTests(PostgresFixture fixture)
 {
     private const string TestScheme = "ProviderStartup";
     private const string OwnerHeader = "X-Test-Owner";
@@ -52,21 +57,7 @@ public sealed class ProviderStartupTests
             Database = "postgres"
         };
 
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
-        {
-            ApplicationName = typeof(DashboardHost).Assembly.GetName().Name,
-            EnvironmentName = Environments.Development
-        });
-        builder.Configuration.Sources.Clear();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["ConnectionStrings:taylordb"] = connection.ConnectionString,
-            ["JobRunner:PollInterval"] = "00:00:00.050"
-        });
-        builder.WebHost.UseTestServer();
-        builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
-        builder.Services.AddAuthentication(options => options.DefaultAuthenticateScheme = TestScheme)
-            .AddScheme<AuthenticationSchemeOptions, TestAuthentication>(TestScheme, _ => { });
+        var builder = NewBuilder(connection.ConnectionString);
         var settings = new Dictionary<string, string?>
         {
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test",
@@ -117,6 +108,200 @@ public sealed class ProviderStartupTests
 
         Assert.Equal(WorkItemStatus.Completed, job?.Status);
         await app.StopAsync(ct);
+    }
+
+    [PostgresTheory]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task DashboardStartsAndOnlyTheInstalledModulesSync(bool mail, bool calendar, bool provider)
+    {
+        await using var database = await fixture.CreateEmptyAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        var builder = NewBuilder(database.ConnectionString);
+        // Keep the change tokens' five-second fallback poll from counting as a sync notification.
+        var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        builder.Services.AddSingleton(services => new SeedBeforeWorkers(services, provider, clock));
+        builder.Services.AddHostedService(services => services.GetRequiredService<SeedBeforeWorkers>());
+
+        builder.AddServiceDefaults();
+        builder.AddDashboard(includeMail: mail, includeCalendar: calendar);
+        builder.AddConnectedAccounts(name => provider && name == "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" ? "https://dashboard.example.test" : null);
+        var tayOs = builder.TayOs.AddPlatform().AddNews();
+        if (provider)
+        {
+            var kind = SyncProvider.ProviderKind;
+            tayOs.AddAccountProvider<SyncProvider>(kind, _ => AccountProviderConfiguration.Valid(new(
+                    kind, SyncProvider.ClientId, "synthetic", "https://provider.example.test/authorize",
+                    "https://provider.example.test/token", "https://provider.example.test/userinfo", ["openid"], new Dictionary<string, string>())))
+                .AddAccountScopes(kind.Id, ConnectedAccountCapabilities.Mail, ConnectedAccountScopeUse.Required, typeof(IInboxChangesFeature), "mail.read")
+                .AddAccountScopes(kind.Id, ConnectedAccountCapabilities.Calendar, ConnectedAccountScopeUse.Optional, typeof(ICalendarReadFeature), "calendar.read");
+        }
+        if (mail)
+            tayOs.AddMail();
+        if (calendar)
+            tayOs.AddCalendar();
+
+        await using var app = builder.Build();
+        app.UseDashboard();
+        app.MapDashboard();
+        await app.StartAsync(ct);
+
+        var seed = app.Services.GetRequiredService<SeedBeforeWorkers>();
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add(OwnerHeader, seed.Owner.ToString());
+        Assert.Contains("<title>Dashboard</title>", await client.GetStringAsync("/", ct), StringComparison.Ordinal);
+
+        await using var user = app.Services.CreateUserScope(seed.Owner);
+        var services = user.ServiceProvider;
+        var panes = services.GetServices<IPaneView>().Select(pane => pane.Id).ToArray();
+        Assert.Equal(mail, panes.Contains("mail"));
+        Assert.Equal(mail, panes.Contains("messages"));
+        Assert.Equal(calendar, panes.Contains("calendar"));
+        Assert.Equal(mail && calendar, panes.Contains("today"));
+        Assert.Contains("workstreams", panes);
+
+        // Both module migrations have foreign keys to platform tables. Applying them on this empty database
+        // verifies the startup migrator brings the platform up first, without any other migration runner.
+        await using var system = await app.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+        var migrations = system.ServiceProvider.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
+        Assert.Equal(new[] { (Enabled: mail, Name: "mail"), (Enabled: calendar, Name: "calendar") }
+            .Where(module => module.Enabled).Select(module => module.Name).Order(), migrations.Keys.Order());
+        foreach (var migration in migrations.Values)
+        {
+            await using var context = await migration.CreateContextAsync(ct);
+            Assert.NotEmpty(await context.Database.GetAppliedMigrationsAsync(ct));
+            Assert.Empty(await context.Database.GetPendingMigrationsAsync(ct));
+        }
+
+        var queue = services.GetRequiredService<IJobQueue>();
+        List<JobKind> expected = [];
+        if (provider)
+        {
+            if (mail)
+                expected.Add(MailJobKinds.SyncInbox);
+            if (calendar)
+                expected.Add(CalendarJobKinds.SyncCalendar);
+        }
+        else
+        {
+            Assert.Empty(services.GetRequiredService<ConnectedAccountSettings>().Enabled);
+            Assert.Empty(await queue.ListAsync(ct));
+            await services.GetRequiredService<IAgentOrchestratorService>()
+                .QueueAsync(new("startup-probe", "dashboard", "Module startup test"), ct);
+            expected.Add(JobKind.AnalyzeDashboard);
+        }
+
+        IReadOnlyList<JobSnapshot> jobs;
+        do
+        {
+            jobs = await queue.ListAsync(ct);
+            if (jobs.Count >= expected.Count && jobs.All(job => job.Status is not (WorkItemStatus.Queued or WorkItemStatus.Running)))
+                break;
+            await Task.Delay(TimeSpan.FromMilliseconds(50), TimeProvider.System, ct);
+        } while (true);
+        Assert.Equal(expected.Select(kind => kind.Name).Order(), jobs.Select(job => job.Kind.Name).Order());
+        Assert.All(jobs, job =>
+        {
+            Assert.Equal(seed.Alias, job.ConnectionAlias);
+            Assert.Equal(WorkItemStatus.Completed, job.Status);
+        });
+
+        if (provider)
+        {
+            Assert.Equal(mail, seed.InboxChanged!.HasChanged);
+            Assert.Equal(calendar, seed.CalendarChanged!.HasChanged);
+            if (mail)
+            {
+                var inbox = await services.GetRequiredService<IMailInbox>().GetOverviewAsync(new(Mailbox: seed.Alias), ct);
+                Assert.Equal(SyncProvider.Subject, Assert.Single(inbox.Messages).Subject);
+            }
+            else
+                Assert.Null(services.GetService<IMailInbox>());
+
+            if (calendar)
+            {
+                var agenda = Assert.Single(await services.GetRequiredService<ICalendarAgenda>().ReadAsync(ct));
+                Assert.Equal(seed.Alias, agenda.Id);
+                Assert.NotNull(agenda.SyncedAt);
+                Assert.Equal(SyncProvider.CalendarName, Assert.Single(Assert.IsType<CalendarSnapshot>(agenda.Snapshot).Calendars).Name);
+            }
+            else
+                Assert.Null(services.GetService<ICalendarAgenda>());
+        }
+        await app.StopAsync(ct);
+    }
+
+    private static WebApplicationBuilder NewBuilder(string connectionString)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ApplicationName = typeof(DashboardHost).Assembly.GetName().Name,
+            EnvironmentName = Environments.Development
+        });
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:taylordb"] = connectionString,
+            ["JobRunner:PollInterval"] = "00:00:00.050"
+        });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        builder.Services.AddAuthentication(options => options.DefaultAuthenticateScheme = TestScheme)
+            .AddScheme<AuthenticationSchemeOptions, TestAuthentication>(TestScheme, _ => { });
+        return builder;
+    }
+
+    private sealed class SeedBeforeWorkers(IServiceProvider services, bool provider, TimeProvider clock) : IHostedService
+    {
+        public Guid Owner { get; private set; }
+        public string? Alias { get; private set; }
+        public IChangeToken? InboxChanged { get; private set; }
+        public IChangeToken? CalendarChanged { get; private set; }
+
+        public async Task StartAsync(CancellationToken ct)
+        {
+            Owner = await services.GetRequiredService<AppUserStore>().ResolveAsync("https://issuer.example.test", "module-owner", null, ct);
+            if (!provider)
+                return;
+            await using var scope = services.CreateUserScope(Owner);
+            var accounts = scope.ServiceProvider.GetRequiredService<IConnectedAccountStore>();
+            Assert.Equal("connected", await accounts.SaveAsync(SyncProvider.ProviderKind.Id, null,
+                new("synthetic-subject", "Synthetic connection"), new("synthetic-access", "synthetic-refresh",
+                    clock.GetUtcNow().AddHours(1), SyncProvider.ClientId), ct,
+                ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar));
+            Alias = Assert.Single(await accounts.ListAsync(ct)).Id;
+            var changes = scope.ServiceProvider.GetRequiredService<IOwnerChanges>();
+            InboxChanged = changes.Watch(MailChangeTopics.Inbox(Alias));
+            CalendarChanged = changes.Watch(CalendarChangeTopics.Calendar(Alias));
+        }
+
+        public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
+    }
+
+    private sealed class SyncProvider(TimeProvider clock) : AccountProviderBase, IInboxChangesFeature, ICalendarReadFeature
+    {
+        public const string ClientId = "synthetic-module-client";
+        public const string Subject = "Synthetic Inbox message";
+        public const string CalendarName = "Synthetic primary calendar";
+        public static readonly AccountProviderKind ProviderKind = new("synthetic", "Synthetic");
+        public override AccountProviderKind Kind => ProviderKind;
+
+        public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
+        {
+            Bind<IInboxChangesFeature>(binding, features, () => this);
+            Bind<ICalendarReadFeature>(binding, features, () => this);
+        }
+
+        public Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>
+            Task.FromResult(new InboxChanges([new("message-1", "Sender <sender@example.test>", Subject, clock.GetUtcNow(), false, null)],
+                [], "synthetic-cursor", HasMore: false, IsFullSnapshot: true));
+
+        public Task<ProviderCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>
+            Task.FromResult<ProviderCalendar[]>([new("primary", CalendarName, [])]);
     }
 
     private sealed class TestAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger,
