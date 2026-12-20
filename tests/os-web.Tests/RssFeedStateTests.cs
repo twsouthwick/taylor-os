@@ -30,7 +30,7 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         var resolver = user.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
         var source = Assert.IsAssignableFrom<IFeedSource>(await resolver.GetAsync(id, default));
         Assert.Equal((id, FeedSourceKind.Feed, "reader"), (source.Id, source.Kind, source.Title));
-        var read = await source.Require<IFeedEntriesFeature>().ReadAsync(default);
+        var read = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         var entry = Assert.Single(read.Entries!);
         Assert.NotNull(read.StateUpdate);
         await using var db = contexts.CreateDbContext(owner);
@@ -104,7 +104,7 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         await using var user = await services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(TestUsers.User(owner).User);
         var resolver = user.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
         var source = await ResolveAsync();
-        var initial = await source.Require<IFeedEntriesFeature>().ReadAsync(default);
+        var initial = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         Assert.False(initial.NotModified);
         await using var db = contexts.CreateDbContext(owner);
         await using (var tx = await db.Database.BeginTransactionAsync())
@@ -113,7 +113,7 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
             await db.SaveChangesAsync();
             await tx.CommitAsync();
         }
-        var unchanged = await source.Require<IFeedEntriesFeature>().ReadAsync(default);
+        var unchanged = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         Assert.True(unchanged.NotModified);
         Assert.Equal(initial.CanonicalUrl, unchanged.CanonicalUrl);
         Assert.NotNull(unchanged.StateUpdate);
@@ -131,20 +131,18 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
             new(NewsCredentialScheme.Bearer, null, "test-article-token"), default));
         Assert.True(source.ChangeToken.HasChanged);
         Assert.Equal(Guid.Empty, Assert.Single(await ReadRssStatesAsync(db)).CredentialRevision);
-        var full = await (await ResolveAsync()).Require<IFeedEntriesFeature>().ReadAsync(default);
+        var full = await (await ResolveAsync()).Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         Assert.Equal(initial.Entries, full.Entries);
         Assert.False(full.NotModified);
 
         Assert.True(await credentials.SaveAsync(id, null, NewsCredentialUse.Feed, origin,
             new(NewsCredentialScheme.Bearer, null, "test-feed-token"), default));
         var connected = await ResolveAsync();
-        Assert.Single((await connected.Require<IFeedEntriesFeature>().ReadAsync(default)).Entries!);
+        Assert.Single((await connected.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default)).Entries!);
         Assert.True(await credentials.RevokeAsync(id, NewsCredentialUse.Feed, default));
         Assert.True(connected.ChangeToken.HasChanged);
         var blocked = await ResolveAsync();
-        Assert.False(blocked.Has<IFeedEntriesFeature>());
-        Assert.Equal(FeatureUnavailableReason.NotAllowed,
-            Assert.Throws<FeatureUnavailableException>(() => blocked.Require<IFeedEntriesFeature>()).Reason);
+        Assert.Null(blocked.Features.Get<IFeedEntriesFeature>());
         Assert.Equal(4, calls);
 
         async Task<IFeedSource> ResolveAsync() => Assert.IsAssignableFrom<IFeedSource>(await resolver.GetAsync(id, default));

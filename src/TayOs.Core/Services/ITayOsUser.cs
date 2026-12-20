@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using TayOs.Accounts;
 using TayOs.Feeds;
 
@@ -35,7 +36,7 @@ public static class TayOsUserExtensions
 {
     extension(ITayOsUser user)
     {
-        public IUserAccounts Accounts => user.Require<IUserAccounts>();
-        public IUserFeeds Feeds => user.Require<IUserFeeds>();
+        public IUserAccounts Accounts => user.Features.GetRequiredFeature<IUserAccounts>();
+        public IUserFeeds Feeds => user.Features.GetRequiredFeature<IUserFeeds>();
     }
 }

@@ -54,7 +54,6 @@ public interface IFeedStateUpdate { }
 public interface IFeedProvider
 {
     FeedSourceKind Kind { get; }
-    IReadOnlyCollection<Type> SupportedFeatures { get; }
     bool CanRead(FeedBinding binding);
     void BindFeatures(FeedBinding binding, IFeatureCollection features);
 }

@@ -77,7 +77,6 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
         }
         if (services.GetKeyedService<IFeedProvider>(binding.Kind.Id) is { } provider)
         {
-            features.Set(new FeatureSupport(binding.Kind.Label, provider.SupportedFeatures));
             if (!paused && provider.CanRead(binding))
             {
                 provider.BindFeatures(binding, features);
@@ -97,12 +96,12 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
                 token.ThrowIfCancellationRequested();
                 return Task.FromResult(new FeedResponse(url, url, document, null, new(url.AbsoluteUri, null, null)));
             });
-        return Bind(binding).Require<IFeedListFeature>().ReadAsync(ct);
+        return Bind(binding).Features.GetRequiredFeature<IFeedListFeature>().ReadAsync(ct);
     }
 
     internal async Task<ValidatedFeed> ValidateFeedAsync(Uri url, CancellationToken ct)
     {
-        var result = await Bind(FeedSourceKind.Feed, url).Require<IFeedEntriesFeature>().ReadAsync(ct);
+        var result = await Bind(FeedSourceKind.Feed, url).Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(ct);
         return new(result.CanonicalUrl.AbsoluteUri, result.Metadata
             ?? throw new FeedInputException("The feed returned no metadata."));
     }

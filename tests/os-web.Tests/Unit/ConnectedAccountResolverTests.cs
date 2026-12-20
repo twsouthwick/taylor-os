@@ -57,14 +57,14 @@ public sealed class ConnectedAccountResolverTests
         Assert.Equal(provider, account.Provider.Id);
         Assert.Equal(provider == ConnectedAccountProviders.Graph ? "Outlook" : "Gmail", account.Provider.Label);
         Assert.Equal("synthetic@example.test", account.DisplayName);
-        Assert.Equal(inbox, account.Has<IInboxChangesFeature>());
-        Assert.Equal(calendar, account.Has<ICalendarReadFeature>());
-        Assert.Equal(calendarWrite, account.Has<ICalendarWriteFeature>());
-        Assert.Equal(move, account.Has<IMailMoveFeature>());
-        Assert.Equal(inbox, account.Has<IConversationFeature>());
-        Assert.Equal(inbox, account.Has<IMessageLinkFeature>());
+        Assert.Equal(inbox, account.Features.Get<IInboxChangesFeature>() is not null);
+        Assert.Equal(calendar, account.Features.Get<ICalendarReadFeature>() is not null);
+        Assert.Equal(calendarWrite, account.Features.Get<ICalendarWriteFeature>() is not null);
+        Assert.Equal(move, account.Features.Get<IMailMoveFeature>() is not null);
+        Assert.Equal(inbox, account.Features.Get<IConversationFeature>() is not null);
+        Assert.Equal(inbox, account.Features.Get<IMessageLinkFeature>() is not null);
         if (inbox && provider == ConnectedAccountProviders.Google)
-            Assert.Equal("https://mail.google.com/mail/#all/id%2F1", account.Require<IMessageLinkFeature>().WebLink("id/1"));
+            Assert.Equal("https://mail.google.com/mail/#all/id%2F1", account.Features.GetRequiredFeature<IMessageLinkFeature>().WebLink("id/1"));
     }
 
     [Fact]
@@ -104,10 +104,10 @@ public sealed class ConnectedAccountResolverTests
         // Only Inbox sync registered its scopes, and no calendar reader or cleanup writer is available.
         var account = (await CreateResolver(registerCalendar: false, registerCleanup: false).GetAsync("alias-1", default))!;
 
-        Assert.True(account.Has<IInboxChangesFeature>());
-        Assert.False(account.Has<ICalendarReadFeature>());
-        Assert.False(account.Has<ICalendarWriteFeature>());
-        Assert.False(account.Has<IMailMoveFeature>());
+        Assert.NotNull(account.Features.Get<IInboxChangesFeature>());
+        Assert.Null(account.Features.Get<ICalendarReadFeature>());
+        Assert.Null(account.Features.Get<ICalendarWriteFeature>());
+        Assert.Null(account.Features.Get<IMailMoveFeature>());
     }
 
     [Fact]
@@ -118,9 +118,8 @@ public sealed class ConnectedAccountResolverTests
         // Calendar sync is registered, but calendar changes and their write scope aren't.
         var account = (await CreateResolver(registerCalendarChanges: false).GetAsync("alias-1", default))!;
 
-        Assert.True(account.Has<ICalendarReadFeature>());
-        var missing = Assert.Throws<FeatureUnavailableException>(() => account.Require<ICalendarWriteFeature>());
-        Assert.Equal(FeatureUnavailableReason.NotAllowed, missing.Reason);
+        Assert.NotNull(account.Calendar);
+        Assert.Null(account.CalendarWrites);
     }
 
     [Fact]
@@ -129,9 +128,7 @@ public sealed class ConnectedAccountResolverTests
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail | Calendar, cleanupEnabled: false);
         var account = (await CreateResolver().GetAsync("alias-1", default))!;
 
-        var missing = Assert.Throws<FeatureUnavailableException>(() => account.Require<ICalendarWriteFeature>());
-
-        Assert.Equal(FeatureUnavailableReason.NotSupported, missing.Reason);
+        Assert.Null(account.CalendarWrites);
         Assert.Equal("Google", account.Provider.CalendarLabel);
     }
 
@@ -148,31 +145,16 @@ public sealed class ConnectedAccountResolverTests
     }
 
     [Fact]
-    public async Task AFeatureTheSettingsDontAllowNeedsAReconnect()
+    public async Task AMissingFeatureIsNullAndARequiredOneThrows()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail, cleanupEnabled: false);
         var account = (await CreateResolver().GetAsync("alias-1", default))!;
 
-        var missing = Assert.Throws<FeatureUnavailableException>(() => account.Require<IMailMoveFeature>());
-
-        Assert.Equal(FeatureUnavailableReason.NotAllowed, missing.Reason);
-        Assert.Equal(typeof(IMailMoveFeature), missing.Feature);
-        var failure = Assert.IsType<JobReconnectException>(missing.ToJobFailure());
-        Assert.Equal("feature_not_allowed", failure.ErrorCode);
-    }
-
-    [Fact]
-    public async Task AFeatureTheProviderDoesntSupportFailsPermanently()
-    {
-        Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail | Calendar, cleanupEnabled: true);
-        var account = (await CreateResolver().GetAsync("alias-1", default))!;
-
-        var missing = Assert.Throws<FeatureUnavailableException>(() => account.Require<IUnsupportedFeature>());
-
-        Assert.Equal(FeatureUnavailableReason.NotSupported, missing.Reason);
-        var failure = Assert.IsType<JobFailedException>(missing.ToJobFailure());
-        Assert.Equal("feature_not_supported", failure.ErrorCode);
-        Assert.Equal("Gmail accounts don't support this.", failure.UserMessage);
+        // Cleanup isn't enabled, so the provider's move feature isn't bound.
+        Assert.Null(account.Cleanup);
+        Assert.Null(account.Features.Get<IUnsupportedFeature>());
+        Assert.Throws<InvalidOperationException>(() => account.Features.GetRequiredFeature<IMailMoveFeature>());
+        Assert.NotNull(account.Features.GetRequiredFeature<IInboxChangesFeature>());
     }
 
     [Fact]
@@ -188,7 +170,7 @@ public sealed class ConnectedAccountResolverTests
         // Another user's scope reads only that user's store.
         Assert.Null(await CreateResolver(owner: other).GetAsync("alias-1", default));
         Assert.NotSame(first, second);
-        Assert.NotSame(first.Require<IMailMoveFeature>(), second.Require<IMailMoveFeature>());
+        Assert.NotSame(first.Features.GetRequiredFeature<IMailMoveFeature>(), second.Features.GetRequiredFeature<IMailMoveFeature>());
         await _accounts[Owner].Received(2).GetGrantAsync("alias-1", Arg.Any<CancellationToken>());
         await _accounts[other].Received(1).GetGrantAsync("alias-1", Arg.Any<CancellationToken>());
     }
@@ -209,7 +191,7 @@ public sealed class ConnectedAccountResolverTests
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: true);
         _writer.MoveAsync(default!, default!, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Moved);
-        var move = (await CreateResolver().GetAsync("alias-1", default))!.Require<IMailMoveFeature>();
+        var move = (await CreateResolver().GetAsync("alias-1", default))!.Features.GetRequiredFeature<IMailMoveFeature>();
         List<bool> checks = [];
 
         Assert.Equal(CleanupWriteResult.Moved, await move.MoveAsync("message-1", CleanupGrouping.GmailArchive,
@@ -233,7 +215,7 @@ public sealed class ConnectedAccountResolverTests
             Arg.Any<CancellationToken>()).Returns(CleanupWriteResult.ReconnectRequired);
         _writer.MoveAsync(Arg.Any<HttpClient>(), "synthetic-refreshed", Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<CancellationToken>()).Returns(CleanupWriteResult.Moved);
-        var move = (await CreateResolver(refresher: Refresher()).GetAsync("alias-1", default))!.Require<IMailMoveFeature>();
+        var move = (await CreateResolver(refresher: Refresher()).GetAsync("alias-1", default))!.Features.GetRequiredFeature<IMailMoveFeature>();
         List<bool> checks = [];
 
         var result = await move.MoveAsync("message-1", CleanupGrouping.GmailArchive,
@@ -251,7 +233,7 @@ public sealed class ConnectedAccountResolverTests
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail, cleanupEnabled: true);
         _writer.MoveAsync(default!, default!, default!, default!, default).ReturnsForAnyArgs(CleanupWriteResult.Unknown);
         var refresher = Refresher();
-        var move = (await CreateResolver(refresher: refresher).GetAsync("alias-1", default))!.Require<IMailMoveFeature>();
+        var move = (await CreateResolver(refresher: refresher).GetAsync("alias-1", default))!.Features.GetRequiredFeature<IMailMoveFeature>();
 
         Assert.Equal(CleanupWriteResult.Unknown,
             await move.MoveAsync("message-1", CleanupGrouping.GmailArchive, (_, _) => Task.FromResult(true), default));
@@ -280,7 +262,7 @@ public sealed class ConnectedAccountResolverTests
                 };
         });
         var conversations = (await CreateResolver(refresher: Refresher(), mail: mail).GetAsync("alias-1", default))!
-            .Require<IConversationFeature>();
+            .Features.GetRequiredFeature<IConversationFeature>();
         var checks = 0;
 
         var messages = await conversations.ReadAsync(new TriageThread("t:thread-1", "thread-1", [new("message-1", 0, null)]),
@@ -308,7 +290,7 @@ public sealed class ConnectedAccountResolverTests
         }));
         var account = (await CreateResolver(refresher: Refresher(), googleCalendar: google).GetAsync("alias-1", default))!;
 
-        Assert.Empty(await account.Require<ICalendarReadFeature>().ReadCalendarsAsync(_time.GetUtcNow(), _time.GetUtcNow().AddDays(1), default));
+        Assert.Empty(await account.Features.GetRequiredFeature<ICalendarReadFeature>().ReadCalendarsAsync(_time.GetUtcNow(), _time.GetUtcNow().AddDays(1), default));
 
         Assert.Equal(["synthetic-access", "synthetic-refreshed"], tokens);
     }
@@ -324,7 +306,7 @@ public sealed class ConnectedAccountResolverTests
                 InvalidTokenResponsePath = "$.expires_in"
             }));
         _time.Advance(TimeSpan.FromMinutes(59));
-        var calendar = (await CreateResolver(refresher: refresher).GetAsync("alias-1", default))!.Require<ICalendarReadFeature>();
+        var calendar = (await CreateResolver(refresher: refresher).GetAsync("alias-1", default))!.Features.GetRequiredFeature<ICalendarReadFeature>();
 
         var error = await Assert.ThrowsAsync<CalendarPayloadException>(() =>
             calendar.ReadCalendarsAsync(_time.GetUtcNow(), _time.GetUtcNow().AddDays(1), default));
