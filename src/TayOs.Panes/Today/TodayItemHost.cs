@@ -12,6 +12,7 @@ public sealed class TodayItemHost(TodayPaneState state, IHandleEvent tab)
     public TodayPaneState State => state;
     public DateTimeOffset Now { get; } = state.Now;
     public CalendarAgenda? Agenda => _agenda ??= State.CreateAgenda(Now);
+    internal TodayJobSummary Jobs { get; init; } = TodayJobSummary.Empty;
     private CalendarAgenda? _agenda;
 
     public EventCallback<T> Callback<T>(Func<T, Task> callback) => EventCallback.Factory.Create(tab, callback);

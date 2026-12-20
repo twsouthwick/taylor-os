@@ -1,9 +1,0 @@
-<div class="backlog" role="meter" aria-label="Queue backlog" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@Percent">
-    <span class="backlog-label">Queue backlog</span>
-    <span class="backlog-bar" aria-hidden="true"><span style="width: @(Percent)%"></span></span>
-    <strong class="backlog-value">@Percent%</strong>
-</div>
-
-@code {
-    [Parameter] public int Percent { get; set; }
-}

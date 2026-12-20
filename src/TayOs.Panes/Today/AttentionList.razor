@@ -1,0 +1,34 @@
+@inherits PaneComponent
+
+@if (Host.Jobs.Attention is { Count: > 0 } items)
+{
+    <TodayCard Title="Jobs need attention" HeadingId="today-job-attention-heading">
+        <ul class="attention-list">
+            @foreach (var item in items)
+            {
+                <li class="attention-item" @key="item.Id">
+                    <span class="attention-heading">
+                        <strong>@item.Title</strong>
+                        <StatusChip Tone="@StatusTones.For(item.Status)">@item.StatusLabel</StatusChip>
+                    </span>
+                    <span class="attention-message">@item.Source · @item.Message</span>
+                    <div class="attention-actions">
+                        <button type="button" aria-label="@($"View {item.Title} in Workstreams")"
+                                @onclick="() => OpenJobAsync(item.Id)">View job</button>
+                        @if (item.CanRetry)
+                        {
+                            <button type="button" @onclick="() => Context.Retry.InvokeAsync(item)">Retry</button>
+                        }
+                    </div>
+                </li>
+            }
+        </ul>
+    </TodayCard>
+}
+
+@code {
+    [CascadingParameter] public TodayItemHost Host { get; set; } = default!;
+
+    private Task OpenJobAsync(string jobId) =>
+        Navigation?.Navigate.InvokeAsync(PaneDestination.WorkstreamJob(jobId)) ?? Task.CompletedTask;
+}

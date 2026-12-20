@@ -6,7 +6,6 @@ using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
-using TayOs.Components.Panes.Overview;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Workstreams;
 
@@ -17,11 +16,9 @@ internal static class PaneViewExtensions
     public static IServiceCollection AddPaneViews(this IServiceCollection services, bool includeMail = true, bool includeCalendar = true)
     {
         services.AddSharedPaneInputs();
-        if (includeMail && includeCalendar)
-            services.AddTodayPaneInputs().AddPaneView<TodayPaneView>();
+        services.AddTodayPaneInputs(includeMail, includeCalendar).AddPaneView<TodayPaneView>();
         if (includeCalendar)
             services.AddCalendarPaneInputs().AddPaneView<CalendarPaneView>();
-        services.AddPaneView<OverviewPaneView>();
         if (includeMail)
             services.AddMailPaneInputs().AddPaneView<MailPaneView>();
         services.AddNewsPaneInputs().AddPaneView<NewsPaneView>();

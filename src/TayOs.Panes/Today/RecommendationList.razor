@@ -1,0 +1,24 @@
+@inherits PaneComponent
+
+@if (Host.Jobs.Recommendations is { Count: > 0 } items)
+{
+    <TodayCard Title="Recommended actions" HeadingId="today-recommendations-heading">
+        <ul class="action-list">
+            @foreach (var entry in items)
+            {
+                <li @key="(entry.Source.Id, entry.Item.Id)">
+                    <strong class="action-title">@entry.Item.Title</strong>
+                    @if (!string.IsNullOrWhiteSpace(entry.Item.Description))
+                    {
+                        <span class="action-description">@entry.Item.Description</span>
+                    }
+                    <span class="action-source">From @entry.Source.Title</span>
+                </li>
+            }
+        </ul>
+    </TodayCard>
+}
+
+@code {
+    [CascadingParameter] public TodayItemHost Host { get; set; } = default!;
+}

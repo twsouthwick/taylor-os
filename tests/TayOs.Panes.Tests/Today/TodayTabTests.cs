@@ -22,6 +22,110 @@ public sealed class TodayTabTests
     // Monday 8:00 UTC, before working hours.
     private static readonly DateTimeOffset Now = new(2026, 3, 9, 8, 0, 0, TimeSpan.Zero);
     private static readonly PaneInboxMailbox Gmail = new("gmail-1", "Alice Gmail", "Gmail", Now.AddMinutes(-5), null, false, false);
+    private static readonly TodayPaneFeatures BothSources = new(Mail: true, Calendar: true);
+
+    [Theory]
+    [InlineData(true, true, "Refresh calendars and Inbox", "Synced 10 min ago")]
+    [InlineData(true, false, "Refresh Inbox", "Synced 5 min ago")]
+    [InlineData(false, true, "Refresh calendars", "Synced 10 min ago")]
+    [InlineData(false, false, null, null)]
+    public async Task ShowsAndRefreshesOnlyEnabledSources(bool mail, bool calendar, string? refreshLabel, string? freshness)
+    {
+        var features = new TodayPaneFeatures(mail, calendar);
+        var orchestrator = new FakeOrchestrator();
+        var calendars = new FakeCalendars(Account(("work", "Work", [])));
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
+        await using var context = CreateContext(calendars, inbox, orchestrator, features: features);
+        context.Services.AddSingleton<IInboxBriefingInputs>(_ => mail ? new FakeBriefing() : throw new InvalidOperationException("Mail is disabled."));
+        context.Services.AddSingleton(new PaneViewManager(mail ? [new TodayPaneView(features), new MailPaneView()] : [new TodayPaneView(features)]));
+        var tab = Render(context);
+
+        Assert.Equal(calendar, tab.FindAll("#today-now-next-heading").Count > 0);
+        Assert.Equal(calendar, tab.FindAll("#today-agenda-heading").Count > 0);
+        Assert.Equal(calendar, tab.FindAll("#today-week-heading").Count > 0);
+        Assert.Equal(mail, tab.FindAll("#today-needs-you-heading").Count > 0);
+        Assert.Equal(mail, tab.FindAll("#inbox-digest-title").Count > 0);
+        Assert.Equal(mail && calendar, tab.FindAll("a[href='#today-needs-you-heading']").Count > 0);
+        Assert.Equal(calendar ? 1 : 0, calendars.Reads.Count);
+        Assert.Equal(mail ? 1 : 0, inbox.Reads.Count);
+
+        if (features.HasSources)
+        {
+            Assert.Equal(freshness, tab.Find(".today-sources-toggle").TextContent);
+            Assert.Equal(refreshLabel, tab.Find(".today-refresh").GetAttribute("aria-label"));
+            Assert.Empty(tab.FindAll("[data-state=today-empty]"));
+            await ToggleSources(tab);
+            Assert.Equal(calendar, tab.FindAll("#today-calendars-heading").Count > 0);
+            Assert.Equal(mail, tab.FindAll("#today-inbox-heading").Count > 0);
+            await tab.Find(".today-refresh").ClickAsync(new());
+        }
+        else
+        {
+            Assert.Empty(tab.FindAll(".today-sources-toggle, .today-refresh, #today-sources"));
+            Assert.Equal("No jobs need attention and there are no recommendations.", tab.Find("[data-state=today-empty]").TextContent.Trim());
+        }
+
+        List<JobKind> expected = [];
+        if (calendar) expected.Add(CalendarJobKinds.SyncCalendar);
+        if (mail) expected.Add(MailJobKinds.SyncInbox);
+        Assert.Equal(expected, orchestrator.Requests.Select(queued => queued.Request.Kind));
+    }
+
+    [Fact]
+    public async Task JobCardsUpdateFromJobProgressEvenWithoutSources()
+    {
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        var failed = Job("failed", default, "", WorkItemStatus.Failed) with
+        {
+            Title = "Build daily brief",
+            Source = "Agent runs",
+            Message = "The run exceeded its deadline.",
+            ReplaySafe = true,
+        };
+        var reconnect = Job("reconnect", default, "", WorkItemStatus.Reconnect) with { Title = "Sync status" };
+        var done = Job("done", default, "", WorkItemStatus.Completed) with
+        {
+            Title = "Review the inbox",
+            Recommendations = [new("rec", "Reply", "Confirm the date."), new("rec2", "Archive", "")],
+        };
+        var running = Job("running", default, "", WorkItemStatus.Running) with
+        {
+            Title = "Review the calendar",
+            Recommendations = [new("rec", "Reschedule", "Move the overlap."), new("rec3", "Decline", "Not needed.")],
+        };
+        WorkItemProgress? retried = null;
+        var paneContext = new PaneViewContext([], null, default,
+            EventCallback.Factory.Create<WorkItemProgress>(this, job => retried = job));
+        var tab = Render(context, paneContext);
+
+        Assert.Empty(tab.FindAll(".attention-list, .action-list"));
+        Assert.Single(tab.FindAll("[data-state=today-empty]"));
+
+        tab.Render(parameters => parameters.Add(p => p.Context, paneContext with { WorkItems = [failed, reconnect, done, running] }));
+
+        Assert.Empty(tab.FindAll("[data-state=today-empty], .summary-card, [role=meter]"));
+        Assert.Equal(["today-job-attention-heading", "today-recommendations-heading"],
+            tab.FindAll(".today-dashboard__side h3").Select(heading => heading.Id));
+        Assert.Equal(["Build daily brief", "Sync status"], tab.FindAll(".attention-heading strong").Select(title => title.TextContent));
+        Assert.Equal(["Failed", "Reconnect"], tab.FindAll(".attention-list .status-chip").Select(chip => chip.TextContent));
+        Assert.Contains("Agent runs · The run exceeded its deadline.", tab.Find(".attention-message").TextContent);
+        await Button(tab, "Retry").ClickAsync(new());
+        Assert.Same(failed, retried);
+        Assert.Equal(["Reply", "Archive", "Reschedule"], tab.FindAll(".action-title").Select(title => title.TextContent));
+        Assert.Equal(["Confirm the date.", "Move the overlap."], tab.FindAll(".action-description").Select(description => description.TextContent));
+        Assert.Equal(["From Review the inbox", "From Review the inbox", "From Review the calendar"],
+            tab.FindAll(".action-source").Select(source => source.TextContent));
+
+        tab.Render(parameters => parameters.Add(p => p.Context, paneContext with { WorkItems = [done] }));
+        Assert.Empty(tab.FindAll("#today-job-attention-heading, [data-state=today-empty]"));
+        Assert.Single(tab.FindAll("#today-recommendations-heading"));
+        tab.Render(parameters => parameters.Add(p => p.Context, paneContext with { WorkItems = [failed] }));
+        Assert.Single(tab.FindAll("#today-job-attention-heading"));
+        Assert.Empty(tab.FindAll("#today-recommendations-heading, [data-state=today-empty]"));
+        tab.Render(parameters => parameters.Add(p => p.Context, paneContext));
+        Assert.Empty(tab.FindAll("#today-job-attention-heading, #today-recommendations-heading"));
+        Assert.Single(tab.FindAll("[data-state=today-empty]"));
+    }
 
     [Fact]
     public async Task AgendaShowsOwnedEventsConflictsAndFreeTimeInTheDeviceTimeZone()
@@ -56,7 +160,7 @@ public sealed class TodayTabTests
     public async Task RendersTodayItemsRegisteredByEveryPaneInRegistrationOrder()
     {
         await using var context = CreateContext();
-        context.Services.AddSingleton(new PaneViewManager([new ContributingPane(), new TodayPaneView()]));
+        context.Services.AddSingleton(new PaneViewManager([new ContributingPane(), new TodayPaneView(BothSources)]));
 
         var tab = Render(context);
 
@@ -72,7 +176,7 @@ public sealed class TodayTabTests
         context.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         var inputs = new FakeBriefing();
         context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
-        context.Services.AddSingleton(new PaneViewManager([new TodayPaneView(), new MailPaneView()]));
+        context.Services.AddSingleton(new PaneViewManager([new TodayPaneView(BothSources), new MailPaneView()]));
         PaneDestination? destination = null;
         context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
             new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
@@ -96,7 +200,7 @@ public sealed class TodayTabTests
     public async Task ATodayItemThatFailsToRenderDoesNotHideTheOthers()
     {
         await using var context = CreateContext();
-        context.Services.AddSingleton(new PaneViewManager([new FailingPane(), new TodayPaneView()]));
+        context.Services.AddSingleton(new PaneViewManager([new FailingPane(), new TodayPaneView(BothSources)]));
 
         var tab = Render(context);
 
@@ -404,16 +508,21 @@ public sealed class TodayTabTests
     }
 
     private static BunitContext CreateContext(FakeCalendars? calendars = null, FakeInbox? inbox = null,
-        FakeOrchestrator? orchestrator = null, string zone = "UTC")
+        FakeOrchestrator? orchestrator = null, string zone = "UTC", TodayPaneFeatures? features = null)
     {
+        features ??= BothSources;
         var context = new BunitContext();
-        context.Services.AddSingleton<ICalendarPaneSource>(calendars ?? new FakeCalendars([]));
-        context.Services.AddSingleton<ITodayPaneInbox>(inbox ?? new FakeInbox(new PaneInboxToday([], new(PaneInboxGroup.NeedsYou, 0, []))));
+        context.Services.AddSingleton(features);
+        context.Services.AddSingleton<ICalendarPaneSource>(_ => features.Calendar ? calendars ?? new FakeCalendars([])
+            : throw new InvalidOperationException("Calendar is disabled."));
+        context.Services.AddSingleton<ITodayPaneInbox>(_ => features.Mail
+            ? inbox ?? new FakeInbox(new PaneInboxToday([], new(PaneInboxGroup.NeedsYou, 0, [])))
+            : throw new InvalidOperationException("Mail is disabled."));
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
         context.Services.AddSingleton<TimeProvider>(new FixedTime());
         context.Services.AddLogging();
-        context.Services.TryAddSingleton(new PaneViewManager([new TodayPaneView()]));
+        context.Services.TryAddSingleton(new PaneViewManager([new TodayPaneView(features)]));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
         context.JSInterop.SetupModule(ModulePath).Setup<string>("getTimeZone").SetResult(zone);
         return context;

@@ -156,7 +156,8 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             ui.Services.AddSingleton(calendars(owner));
             ui.Services.AddSingleton<IOwnerChanges>(new CurrentUserChanges(changes, currentUser));
             ui.Services.AddSingleton(settings);
-            ui.Services.AddSharedPaneInputs().AddCalendarPaneInputs().AddTodayPaneInputs().AddPaneView<TodayPaneView>();
+            ui.Services.AddSharedPaneInputs().AddCalendarPaneInputs().AddTodayPaneInputs(includeMail: true, includeCalendar: true)
+                .AddPaneView<TodayPaneView>();
             // No mailbox is connected; Today shows only the agenda.
             var inbox = Substitute.For<IMailInbox>();
             inbox.GetTodayAsync(default).ReturnsForAnyArgs(new InboxToday([], new(InboxGroup.NeedsYou, 0, [])));

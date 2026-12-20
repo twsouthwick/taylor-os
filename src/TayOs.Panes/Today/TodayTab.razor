@@ -1,9 +1,10 @@
 @using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.DependencyInjection
 @using Microsoft.Extensions.Logging
 @using Microsoft.JSInterop
 @inherits PaneComponent
-@inject ICalendarPaneSource CalendarStore
-@inject ITodayPaneInbox Inbox
+@inject IServiceProvider ServiceProvider
+@inject TodayPaneFeatures Features
 @inject IPaneFailures Failures
 @inject IAgentOrchestratorService Orchestrator
 @inject TimeProvider Clock
@@ -34,12 +35,16 @@
         @if (_showSources)
         {
             <section id="today-sources" aria-label="Sources" class="today-source-panel">
-                <TodaySources Accounts="State.Accounts" Inbox="State.Inbox" Jobs="Context.WorkItems" Busy="State.Working" Time="State.Time"
+                <TodaySources Features="Features" Accounts="State.Accounts" Inbox="State.Inbox" Jobs="Context.WorkItems" Busy="State.Working" Time="State.Time"
                               CalendarError="@State.CalendarError" InboxError="@State.InboxError"
                               OnRefreshCalendar="RefreshCalendarAsync" OnRefreshInbox="RefreshInboxAsync" OnIncludeChanged="SetIncludedAsync" />
             </section>
         }
-        <CascadingValue Value="@(new TodayItemHost(State, this))">
+        @if (!Features.HasSources && !_jobs.HasContent)
+        {
+            <PaneState State="today-empty">No jobs need attention and there are no recommendations.</PaneState>
+        }
+        <CascadingValue Value="@(new TodayItemHost(State, this) { Jobs = _jobs })">
             <div class="today-dashboard">
                 @RenderPlacement(TodayItemPlacement.Top, "top")
                 @RenderPlacement(TodayItemPlacement.Primary, "primary")
@@ -57,13 +62,26 @@
     private bool _showSources;
     private IReadOnlyList<TodayItem> _items = [];
     private PaneViewContext? _loadedContext;
+    private TodayJobSummary _jobs = TodayJobSummary.Empty;
+
+    private string RefreshTarget => (Features.Calendar, Features.Mail) switch
+    {
+        (true, true) => "calendars and Inbox",
+        (true, false) => "calendars",
+        _ => "Inbox",
+    };
 
     protected override void OnInitialized()
     {
         _items = Panes.TodayItems();
-        State = new TodayPaneState(CalendarStore, Inbox, Orchestrator, Failures, Clock, Logger, AuthenticationStateTask);
-        Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], () => State.LoadCalendarsAsync(Context.WorkItems, JobsChangedAsync));
-        Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
+        State = new TodayPaneState(
+            Features.Calendar ? ServiceProvider.GetRequiredService<ICalendarPaneSource>() : null,
+            Features.Mail ? ServiceProvider.GetRequiredService<ITodayPaneInbox>() : null,
+            Orchestrator, Failures, Clock, Logger, AuthenticationStateTask);
+        if (Features.Calendar)
+            Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], () => State.LoadCalendarsAsync(Context.WorkItems, JobsChangedAsync));
+        if (Features.Mail)
+            Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
     }
 
     // The dashboard supplies a new context when the jobs change, which can change which calendar refreshes are due, so
@@ -75,12 +93,13 @@
             return Task.CompletedTask;
         }
         _loadedContext = Context;
+        _jobs = TodayJobSummary.From(Context.WorkItems);
         return State.LoadAsync(Context.WorkItems, JobsChangedAsync);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
+        if (!firstRender || !Features.HasSources) return;
         try
         {
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", State.Lifetime, "./_content/TayOs.Panes/today.js");
@@ -117,26 +136,25 @@
 
     private RenderFragment CommandActions => @<text>
         <TodayActiveJobs Jobs="Context.WorkItems" OnOpen="OpenWorkstreamsAsync" />
-        @{
+        @if (Features.HasSources)
+        {
             var freshness = State.Freshness(Context.WorkItems);
-        }
-        <button type="button" class="today-sources-toggle" data-warning="@freshness.Warning.ToString().ToLowerInvariant()"
-                aria-label="@($"Sources: {freshness.Label}{(freshness.Warning ? " (refresh needed)" : "")}")"
-                aria-expanded="@(_showSources ? "true" : "false")" aria-controls="today-sources"
-                @onclick="() => _showSources = !_showSources">@freshness.Label</button>
-        @{
             var sources = State.RefreshSources;
             var active = SourceRefresh.ActiveCount(Context.WorkItems, sources);
+            <button type="button" class="today-sources-toggle" data-warning="@freshness.Warning.ToString().ToLowerInvariant()"
+                    aria-label="@($"Sources: {freshness.Label}{(freshness.Warning ? " (refresh needed)" : "")}")"
+                    aria-expanded="@(_showSources ? "true" : "false")" aria-controls="today-sources"
+                    @onclick="() => _showSources = !_showSources">@freshness.Label</button>
+            @if (active > 0)
+            {
+                <span class="today-refresh-progress" role="status">Refreshing @active of @SourceRefresh.Count(sources.Count, "source", "sources")…</span>
+            }
+            <button type="button" class="today-refresh" data-warning="@freshness.Warning.ToString().ToLowerInvariant()"
+                    aria-label="@($"{(active > 0 ? "Refreshing" : "Refresh")} {RefreshTarget}")"
+                    disabled="@(!State.CanRefreshAll(Context.WorkItems))" @onclick="RefreshAllAsync">
+                <span aria-hidden="true">↻</span> @(active > 0 ? "Refreshing…" : "Refresh")
+            </button>
         }
-        @if (active > 0)
-        {
-            <span class="today-refresh-progress" role="status">Refreshing @active of @SourceRefresh.Count(sources.Count, "source", "sources")…</span>
-        }
-        <button type="button" class="today-refresh" data-warning="@freshness.Warning.ToString().ToLowerInvariant()"
-                aria-label="@(active > 0 ? "Refreshing calendars and Inbox" : "Refresh calendars and Inbox")"
-                disabled="@(!State.CanRefreshAll(Context.WorkItems))" @onclick="RefreshAllAsync">
-            <span aria-hidden="true">↻</span> @(active > 0 ? "Refreshing…" : "Refresh")
-        </button>
     </text>;
 
     private Task RefreshAllAsync() => State.RefreshAllAsync(Context.WorkItems, JobsChangedAsync);

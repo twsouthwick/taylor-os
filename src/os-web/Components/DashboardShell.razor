@@ -81,6 +81,8 @@ else
             _destination = new(DefaultTabId);
         }
 
+        _destination = NormalizeDestination(_destination);
+
         if (string.IsNullOrWhiteSpace(SelectedTabId) && Tabs.Count > 0)
         {
             _destination = new(Tabs[0].Id);
@@ -96,11 +98,15 @@ else
 
     private void SelectDestination(PaneDestination destination)
     {
+        destination = NormalizeDestination(destination);
         if (Tabs.Any(tab => tab.Id == destination.PaneId))
         {
             _destination = destination;
         }
     }
+
+    private static PaneDestination NormalizeDestination(PaneDestination destination) =>
+        destination.PaneId == "overview" ? destination with { PaneId = "today" } : destination;
 
     private string GetTabClass(string tabId) => tabId == SelectedTabId ? "tab-button active" : "tab-button";
 }

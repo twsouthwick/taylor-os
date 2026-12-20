@@ -3,9 +3,11 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Models;
+using TayOs.Services;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -35,7 +37,7 @@ public sealed class PaneViewCompositionTests
     }
 
     [Fact]
-    public async Task APaneCanOpenAnotherPaneAtASection()
+    public async Task PaneNavigationPreservesSectionsAndResolvesTheLegacyOverviewAlias()
     {
         await using var context = new BunitContext();
         var view = new NavigationTestPaneView();
@@ -50,6 +52,11 @@ public sealed class PaneViewCompositionTests
 
         Assert.Equal("Mail", shell.Find("nav [aria-current=true]").TextContent.Trim());
         Assert.Equal("mail:briefing:work", shell.Find("main output").TextContent);
+
+        await shell.Find("main button").ClickAsync(new MouseEventArgs());
+
+        Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
+        Assert.Equal("today:status:work", shell.Find("main output").TextContent);
     }
 
     private sealed class NavigationTestPaneView : PaneView<NavigationTestPane>
@@ -65,13 +72,42 @@ public sealed class PaneViewCompositionTests
         {
             builder.OpenElement(0, "button");
             builder.AddAttribute(1, "onclick", EventCallback.Factory.Create(this, () =>
-                Navigation!.Navigate.InvokeAsync(PaneDestination.MailBriefing("work"))));
-            builder.AddContent(2, "Open Briefing");
+                Navigation!.Navigate.InvokeAsync(Navigation.Current.PaneId == "mail"
+                    ? new PaneDestination("overview", "status", "work")
+                    : PaneDestination.MailBriefing("work"))));
+            builder.AddContent(2, "Navigate");
             builder.CloseElement();
             builder.OpenElement(3, "output");
             builder.AddContent(4, $"{Navigation?.Current.PaneId}:{Navigation?.Current.Section}:{Navigation?.Current.Account}");
             builder.CloseElement();
         }
+    }
+
+    [Fact]
+    public async Task TodayOpensTheSelectedJobInWorkstreams()
+    {
+        await using var context = new BunitContext();
+        context.Services.AddLogging().AddPaneViews(includeMail: false, includeCalendar: false);
+        context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
+        var manager = context.Services.GetRequiredService<PaneViewManager>();
+        var failed = new WorkItemProgress("job-1", "test", "Failed job", WorkItemStatus.Failed, 25,
+            "Job did not finish", DateTimeOffset.UnixEpoch, [], []);
+        var other = failed with { Id = "job-2", Title = "Other job", Status = WorkItemStatus.Completed };
+        var paneContext = new PaneViewContext([other, failed], null, default, default);
+        var shell = context.Render<DashboardShell>(parameters => parameters
+            .Add(component => component.Tabs, manager.Compose(paneContext))
+            .Add(component => component.DefaultTabId, "today"));
+
+        await shell.Find("button[aria-label='View Failed job in Workstreams']").ClickAsync(new MouseEventArgs());
+
+        Assert.Equal("Workstreams", shell.Find("nav [aria-current=true]").TextContent.Trim());
+        Assert.Equal("Failed job", shell.Find(".job-row[aria-current=true] .job-row__title").TextContent);
+        Assert.Equal("Job did not finish", shell.Find(".job-detail__message").TextContent);
+
+        await shell.FindAll(".job-row")[0].ClickAsync(new MouseEventArgs());
+        shell.Render(parameters => parameters.Add(component => component.Tabs,
+            manager.Compose(paneContext with { WorkItems = [other, failed with { Message = "New status" }] })));
+        Assert.Equal("Other job", shell.Find(".pane-detail h3").TextContent);
     }
 
     [Fact]
