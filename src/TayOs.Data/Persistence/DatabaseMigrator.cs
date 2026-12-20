@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 
 namespace TayOs.Data;
 
@@ -150,39 +152,46 @@ internal sealed class PlatformDatabaseMigration(IDbContextFactory<TayOsDbContext
 internal sealed class PostgresDatabaseMigrationLock(IDbContextFactory<TayOsDbContext> contexts) : IDatabaseMigrationLock
 {
     private const string LockKey = "pg_catalog.hashtextextended('taylor-os:database-migrator', 0)";
-    private const string Lock = "SELECT pg_catalog.pg_advisory_lock(" + LockKey + ")";
-    private const string Unlock = "SELECT pg_catalog.pg_advisory_unlock(" + LockKey + ")";
 
     public async Task<IAsyncDisposable> AcquireAsync(CancellationToken cancellationToken)
     {
-        var db = await contexts.CreateDbContextAsync(cancellationToken);
+        string? connectionString;
+        await using (var db = await contexts.CreateDbContextAsync(cancellationToken))
+        {
+            // The configured string keeps its credentials; an opened connection's string doesn't.
+            connectionString = RelationalOptionsExtension.Extract(db.GetService<IDbContextOptions>()).ConnectionString;
+        }
+
+        // A dedicated, unpooled session holds the lock so it can't take a pool slot the migrations need.
+        var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
         try
         {
-            // A session lock on a connection held for the whole run, separate from the connections that migrate.
-            await db.Database.OpenConnectionAsync(cancellationToken);
-            await db.Database.ExecuteSqlRawAsync(Lock, cancellationToken);
-            return new Held(db);
+            await connection.OpenAsync(cancellationToken);
+            // Wait as long as another instance migrates; the startup token bounds the wait.
+            await using var command = new NpgsqlCommand($"SELECT pg_catalog.pg_advisory_lock({LockKey})", connection) { CommandTimeout = 0 };
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            return new Held(connection);
         }
         catch
         {
-            await db.DisposeAsync();
+            await connection.DisposeAsync();
             throw;
         }
     }
 
-    private sealed class Held(TayOsDbContext db) : IAsyncDisposable
+    private sealed class Held(NpgsqlConnection connection) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
             try
             {
-                await db.Database.ExecuteSqlRawAsync(Unlock);
+                await using var command = new NpgsqlCommand($"SELECT pg_catalog.pg_advisory_unlock({LockKey})", connection);
+                await command.ExecuteNonQueryAsync();
             }
             finally
             {
                 // Closing the session also releases the lock if the unlock above failed.
-                await db.Database.CloseConnectionAsync();
-                await db.DisposeAsync();
+                await connection.DisposeAsync();
             }
         }
     }

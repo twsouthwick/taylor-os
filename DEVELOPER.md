@@ -331,8 +331,9 @@ The EF model and migrations live in `src/TayOs.Data/Persistence`. See the
 
 The platform schema is a single `InitialCreate` migration. Until #320 freezes that baseline, a PR
 that changes the platform model deletes `InitialCreate` and generates it again instead of adding a
-migration, and such PRs merge one at a time. Existing databases aren't migrated; delete your local
-database and let startup recreate it. From the repository root:
+migration, and such PRs merge one at a time. Existing databases aren't migrated. Stop the AppHost, then
+drop `taylordb` and create it again empty (or delete the AppHost's PostgreSQL container and its
+data) so startup creates the schema. From the repository root:
 
 ```powershell
 dotnet tool restore

@@ -164,8 +164,10 @@ the app exits without running against the old schema. There are no automatic dow
 
 The schema currently starts from a single `InitialCreate` in `src/TayOs.Data/Persistence/Migrations`.
 Until that baseline is frozen, changes regenerate it rather than adding migrations, so a database
-created by an earlier build can't be upgraded: take a backup if you need the old data, then delete
-the database and let Taylor OS create it again. Owners sign in and reconnect their accounts
+created by an earlier build can't be upgraded: take a backup if you need the old data, stop Taylor OS
+(`docker compose stop taylor-os`), drop `taylordb` and create it again empty, then start Taylor OS
+so it creates the schema. Taylor OS connects to the database before migrating, so it won't start
+if the database is missing. Owners sign in and reconnect their accounts
 afterwards. See [regenerating the platform migration](../DEVELOPER.md#regenerating-the-platform-migration).
 
 For every change to the schema:
