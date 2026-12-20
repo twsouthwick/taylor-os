@@ -68,7 +68,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
         using var previewServices = TestFeedSources.Services();
         var contexts = new OwnerContexts(factory);
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System),
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(contexts.For(owner)),
             TestFeedSources.Binder(owner, fetcher, previewServices),
             new NewsOpmlListStore(contexts.For(owner), TimeProvider.System, services.GetRequiredService<IOwnerChangePublisher>()),
             TestUsers.User(owner));

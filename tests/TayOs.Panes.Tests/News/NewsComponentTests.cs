@@ -70,24 +70,20 @@ public sealed class NewsComponentTests
     }
 
     [Fact]
-    public async Task StoryDetailOffersPublisherSignInOrArticleReconnect()
+    public async Task StoryDetailOffersArticleReconnect()
     {
         await using var ui = new BunitContext();
-        var publisher = new NewsPublisherView("p", "Fixture News", "https://publisher.example", null, null, false, false, true);
-        NewsPublisherView? signIn = null;
+        NewsSubscriptionView? reconnect = null;
 
         var detail = ui.Render<StoryDetail>(parameters => parameters
-            .Add(d => d.Entry, Story).Add(d => d.Access, new StoryAccess(false, publisher, null))
-            .Add(d => d.OnSignIn, value => signIn = value));
+            .Add(d => d.Entry, Story).Add(d => d.Access, new StoryAccess(false, Daily))
+            .Add(d => d.OnReconnectArticle, value => reconnect = value));
 
         Assert.Equal("Story", detail.Find("h3").TextContent);
-        Assert.Equal(["Open article", "Reconnect Fixture News"],
+        Assert.Equal(["Open article", "Reconnect article access"],
             detail.FindAll("[role=toolbar] a, [role=toolbar] button").Select(action => action.TextContent.Trim()));
         await detail.InvokeAsync(() => detail.Find("[role=toolbar] button").Click());
-        Assert.Same(publisher, signIn);
-
-        detail.Render(parameters => parameters.Add(d => d.Access, new StoryAccess(false, null, Daily)));
-        Assert.Equal("Reconnect article access", detail.Find("[role=toolbar] button").TextContent);
+        Assert.Same(Daily, reconnect);
 
         detail.Render(parameters => parameters.Add(d => d.Entry, null));
         Assert.Contains("Select a story to read it.", detail.Markup);
@@ -186,17 +182,18 @@ public sealed class NewsComponentTests
     }
 
     [Fact]
-    public async Task PublisherCardShowsPendingSignInSteps()
+    public async Task PublisherCardOffersNoSignIn()
     {
         await using var ui = new BunitContext();
-        var finished = 0;
-        var publisher = new NewsPublisherView("p", "Fixture News", "https://publisher.example", null, null, false, true, true);
+        var removing = 0;
+        var publisher = new NewsPublisherView("p", "Fixture News", "https://publisher.example", null) { IsCustom = true };
 
-        var card = ui.Render<PublisherCard>(parameters => parameters.Add(c => c.Publisher, publisher).Add(c => c.OnFinish, () => finished++));
+        var card = ui.Render<PublisherCard>(parameters => parameters.Add(c => c.Publisher, publisher)
+            .Add(c => c.OnStartRemove, () => removing++));
 
-        Assert.Contains("Finish signing in to Fixture News", card.Find("[role=status]").TextContent);
-        Assert.Equal(["Finish sign-in", "Cancel sign-in"], card.FindAll("button").Select(button => button.TextContent));
-        await card.InvokeAsync(() => card.Find("button").Click());
-        Assert.Equal(1, finished);
+        Assert.Contains("Public Fixture News articles are read normally.", card.Markup);
+        Assert.Equal(["Edit Fixture News", "Remove Fixture News"], card.FindAll("button").Select(button => button.TextContent));
+        await card.InvokeAsync(() => card.FindAll("button")[1].Click());
+        Assert.Equal(1, removing);
     }
 }

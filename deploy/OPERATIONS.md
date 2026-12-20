@@ -30,8 +30,6 @@ unset.
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../DEVELOPER.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
 
-News publisher sign-in needs the local Aspire AppHost and isn't available in this stack.
-
 The Compose file passes the optional Outlook, Gmail, Copilot and embedding settings through from
 `.env`, so enabling one is a matter of adding its values to `.env` and running
 `docker compose up -d taylor-os`. `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` defaults to

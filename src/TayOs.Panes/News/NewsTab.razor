@@ -4,7 +4,7 @@
 @inherits PaneComponent
 @inject INewsSubscriptionStore Subscriptions
 @inject INewsCredentialSettings Credentials
-@inject INewsPublisherSignIn PublisherSignIn
+@inject INewsPublisherSettings PublisherSettings
 @inject IAgentOrchestratorService Orchestrator
 @inject IPaneFailures Failures
 @inject ILogger<NewsTab> Logger
@@ -48,9 +48,7 @@
                         @SubscriptionsView
                         break;
                     case NewsViewKind.Publishers:
-                        <PublisherList Publishers="State.Publishers" Busy="State.Busy" OnStart="State.StartPublisherAsync"
-                                       OnFinish="State.FinishPublisherAsync" OnCancel="State.CancelPublisherAsync"
-                                       OnSignOut="State.SignOutPublisherAsync" OnConsent="State.SetPublisherConsentAsync"
+                        <PublisherList Publishers="State.Publishers" Busy="State.Busy"
                                        CanAdd="State.CanAddPublishers" FormKey="State.PublisherFormKey"
                                        Editing="@State.EditingPublisher" Removing="@State.RemovingPublisher"
                                        OnAdd="State.AddPublisherAsync" OnStartEdit="State.StartPublisherEdit"
@@ -81,8 +79,8 @@
 
     protected override async Task OnInitializedAsync()
     {
-        State = new NewsPaneState(Subscriptions, Credentials, PublisherSignIn, Orchestrator, Failures, Logger);
-        // Feed refreshes publish this when they save stories or expire a publisher sign-in.
+        State = new NewsPaneState(Subscriptions, Credentials, PublisherSettings, Orchestrator, Failures, Logger);
+        // Feed refreshes publish this when they save stories.
         Watch(ChangeTopic.News, State.ReloadChangedAsync);
         await State.InitializeAsync((await AuthenticationStateTask).User, Context.WorkItems);
     }
@@ -94,12 +92,6 @@
     private void SelectStory(NewsDigestEntry entry) => _story = (entry.SubscriptionId, entry.Key);
 
     private void SelectFeed(NewsSubscriptionView feed) => _feed = feed.Id;
-
-    private async Task SignInFromStoryAsync(NewsPublisherView publisher)
-    {
-        _view = new(NewsViewKind.Publishers);
-        await State.StartPublisherAsync(publisher);
-    }
 
     private void ReconnectArticle(NewsSubscriptionView feed)
     {
@@ -121,7 +113,7 @@
     private RenderFragment? Detail => State.Owner is null || State.Feeds is null ? null : _view.Kind switch
     {
         NewsViewKind.Stories => @<StoryDetail Entry="SelectedStory" Access="@(SelectedStory is { } story ? State.AccessFor(story) : null)"
-                                              Busy="State.Busy" OnSignIn="SignInFromStoryAsync" OnReconnectArticle="ReconnectArticle" />,
+                                              Busy="State.Busy" OnReconnectArticle="ReconnectArticle" />,
         NewsViewKind.Subscriptions => FeedDetailView,
         _ => null,
     };

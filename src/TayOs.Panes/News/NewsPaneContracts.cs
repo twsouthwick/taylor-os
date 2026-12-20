@@ -63,11 +63,10 @@ public interface INewsPreferenceSettings
 }
 
 /// <summary>
-/// Signs the owner in to a supported publisher in a separate, isolated browser window. The owner completes every
-/// step, including MFA; Taylor OS only saves the resulting session, encrypted for this owner and publisher.
-/// The owner can also add, edit and remove their own supported publishers; configured publishers are read-only.
+/// The owner's supported publishers. The owner can add, edit and remove their own; configured publishers are read-only.
+/// Taylor OS doesn't sign in to publishers, so subscriber-only articles use the feed excerpt.
 /// </summary>
-public interface INewsPublisherSignIn
+public interface INewsPublisherSettings
 {
     /// <summary>Whether the owner can add publishers to their supported list in this host.</summary>
     bool CanAddPublishers => false;
@@ -80,13 +79,7 @@ public interface INewsPublisherSignIn
     /// <exception cref="FeedInputException">The entry is invalid, configured or already removed; the message says why.</exception>
     Task UpdateAsync(string publisherId, NewsPublisherInput input, CancellationToken ct);
 
-    /// <summary>Removes an owner-added publisher and deletes the owner's saved session for it.</summary>
+    /// <summary>Removes an owner-added publisher.</summary>
     /// <returns>False when it was already removed.</returns>
     Task<bool> RemoveAsync(string publisherId, CancellationToken ct);
-
-    Task StartAsync(string publisherId, CancellationToken ct);
-    Task FinishAsync(string publisherId, CancellationToken ct);
-    Task CancelAsync(string publisherId, CancellationToken ct);
-    Task<bool> SignOutAsync(string publisherId, CancellationToken ct);
-    Task<bool> SetConsentAsync(string publisherId, bool allow, CancellationToken ct);
 }

@@ -18,7 +18,6 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
 | `TayOs.Application.Tests` | Messages digest workflow with fake thread reads, model replies and time; tests prompt minimization, validation, reuse and ranking independently of the job host. | Nothing. |
 | `TayOs.Panes.Tests` | Shared pane composition, identity and namespace boundaries, plus bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`, matching the pane folders in `src/TayOs.Panes/`. | Nothing. |
-| `TayOs.NewsBrowser.Tests` | The News sign-in worker: request policy, upstream client, sign-in windows and keyed endpoints. The `Integration` test drives headless Chromium against a synthetic publisher, with every response served by a fake upstream. | Unit tests: nothing. Integration test: Playwright Chromium (`playwright.ps1 install chromium`). |
 
 ## Conventions
 

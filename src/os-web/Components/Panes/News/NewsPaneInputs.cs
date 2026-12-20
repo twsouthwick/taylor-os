@@ -16,19 +16,11 @@ internal static class NewsPaneInputs
         services.TryAddScoped<INewsGroupedDigestStore, NewsGroupedDigestStore>();
         services.TryAddScoped<NewsOpmlListStore>();
         services.TryAddScoped<NewsPreferenceStore>();
-        services.TryAddScoped<NewsPublisherSessionStore>();
-        services.TryAddScoped<INewsPublisherSessions>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
-        services.TryAddScoped<INewsPublisherSessionSettings>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
         services.AddOptions<NewsPublishersOptions>();
         services.TryAddScoped<NewsPublisherStore>();
         services.TryAddScoped<INewsPublisherEntries>(sp => sp.GetRequiredService<NewsPublisherStore>());
         services.TryAddScoped<NewsPublisherCatalog>();
-        if (!services.Any(service => service.ServiceType == typeof(INewsBrowserWorker)))
-        {
-            NewsBrowserClient.AddNewsBrowser(services);
-        }
-        services.TryAddSingleton<NewsPublisherSignInAttempts>();
-        services.TryAddScoped<INewsPublisherSignIn, NewsPublisherSignIn>();
+        services.TryAddScoped<INewsPublisherSettings, NewsPublisherSettings>();
         services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
         services.TryAddScoped<INewsGroupedDigestReader, NewsGroupedDigestReader>();
         services.TryAddScoped<INewsPreferenceSettings, NewsPreferenceSettings>();

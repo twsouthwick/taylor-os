@@ -67,7 +67,7 @@ public sealed class NewsRefreshJobHandlerTests
         await test.Store.DidNotReceiveWithAnyArgs().ReadCandidatesAsync(default, null, default);
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, NewsRequestCredential.ReflectedResponse, false,
-            Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, false, origin, null), Arg.Any<IReadOnlyCollection<PublisherSessionFence>?>());
+            Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, false, origin, null));
     }
 
     [Theory]
@@ -112,7 +112,7 @@ public sealed class NewsRefreshJobHandlerTests
             argument => argument?.ToString()?.Contains(token, StringComparison.Ordinal) == true);
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, NewsCredentialStore.SignInReason, false,
-            Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, true, origin, null), Arg.Any<IReadOnlyCollection<PublisherSessionFence>?>());
+            Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, true, origin, null));
         test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(state with { FeedSignInRequired = true });
         await test.RunAsync(fetcher, test.FeedId);
         Assert.Equal(1, requests);
@@ -297,131 +297,7 @@ public sealed class NewsRefreshJobHandlerTests
     }
 
     [Fact]
-    public async Task ASignInFailureStopsUsingThePublisherSessionAndExpiresItWithTheSave()
-    {
-        var test = new Harness();
-        var revision = Guid.NewGuid();
-        var first = new ArticleCandidate("first", PublisherOrigin + "/one", "First excerpt");
-        var second = new ArticleCandidate("second", PublisherOrigin + "/two", "Second excerpt");
-        var other = new ArticleCandidate("other", "https://other.example.test/story", "Other excerpt");
-        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
-            .Returns(new[] { first, second, other });
-        test.PublisherSessions.ReadForFetchAsync("fixture-news", PublisherOrigin, Arg.Any<CancellationToken>())
-            .Returns(new NewsPublisherFetchSession(revision,
-                [new("session", "synthetic-session-value", "publisher.example.test", "/", null, true, true)]));
-        NewsRequestCredential? used = null;
-        test.Reader.ReadAsync(first.Url, first.Excerpt, Arg.Do<NewsRequestCredential>(credential => used = credential), Arg.Any<CancellationToken>())
-            .Returns(new SourceArticle(ArticleAvailability.SignInRequired, "The publisher requires sign-in or a subscription.", null));
-        test.Reader.ReadAsync(other.Url, other.Excerpt, Arg.Any<CancellationToken>())
-            .Returns(new SourceArticle(ArticleAvailability.FeedExcerptOnly, "Public", null));
-        IReadOnlyDictionary<string, SourceArticle>? saved = null;
-        IReadOnlyCollection<PublisherSessionFence>? expired = null;
-        test.Store.SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId, Arg.Any<IFeedStateUpdate?>(),
-                Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Do<IReadOnlyDictionary<string, SourceArticle>?>(articles => saved = articles),
-                Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>(), Arg.Any<NewsRefreshAccess?>(),
-                Arg.Do<IReadOnlyCollection<PublisherSessionFence>?>(sessions => expired = sessions))
-            .Returns(new NewsRefreshOutcome(3, null, false));
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Rss());
-
-        await test.RunAsync(fetcher, test.FeedId);
-
-        Assert.Equal(PublisherOrigin, used?.Origin);
-        await test.Reader.DidNotReceive().ReadAsync(second.Url, Arg.Any<string?>(), Arg.Any<NewsRequestCredential>(), Arg.Any<CancellationToken>());
-        await test.Reader.DidNotReceive().ReadAsync(second.Url, Arg.Any<string?>(), Arg.Any<CancellationToken>());
-        Assert.NotNull(saved);
-        foreach (var key in new[] { first.Key, second.Key })
-        {
-            Assert.Equal(ArticleAvailability.SignInRequired, saved[key].Availability);
-            Assert.Equal(NewsPublisherSessionStore.SignInReason, saved[key].Reason);
-            Assert.Equal("fixture-news", saved[key].PublisherId);
-            Assert.Equal(PublisherOrigin, saved[key].CredentialOrigin);
-            Assert.Equal(new PublisherSessionFence("fixture-news", revision), saved[key].Fence);
-        }
-        Assert.Null(saved[other.Key].PublisherId);
-        Assert.Null(saved[other.Key].Fence);
-        // The store expires the session in the transaction that saves these results, not in a separate call.
-        Assert.Equal([new PublisherSessionFence("fixture-news", revision)], expired);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WithoutASessionAPublisherArticleIsReadPubliclyAndFencedToNoSession(bool ownerAdded)
-    {
-        var test = new Harness();
-        var publisher = "fixture-news";
-        if (ownerAdded)
-        {
-            // The same publisher added by this owner at runtime is used for their refresh.
-            publisher = "custom-fixture";
-            var entries = Substitute.For<INewsPublisherEntries>();
-            entries.ListAsync(Arg.Any<CancellationToken>()).Returns(
-                [new NewsPublisherEntry(publisher, "Fixture News", PublisherOrigin, PublisherOrigin + "/sign-in", [])]);
-            test.Publishers = new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions()), entries);
-        }
-        var candidate = new ArticleCandidate("story", PublisherOrigin + "/story", "Excerpt");
-        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
-            .Returns(new[] { candidate });
-        test.PublisherSessions.ReadForFetchAsync(publisher, PublisherOrigin, Arg.Any<CancellationToken>())
-            .Returns((NewsPublisherFetchSession?)null);
-        test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>())
-            .Returns(new SourceArticle(ArticleAvailability.FeedExcerptOnly, "The page had no readable article.", null));
-        IReadOnlyDictionary<string, SourceArticle>? saved = null;
-        IReadOnlyCollection<PublisherSessionFence>? expired = null;
-        test.Store.SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId, Arg.Any<IFeedStateUpdate?>(),
-                Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Do<IReadOnlyDictionary<string, SourceArticle>?>(articles => saved = articles),
-                Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>(), Arg.Any<NewsRefreshAccess?>(),
-                Arg.Do<IReadOnlyCollection<PublisherSessionFence>?>(sessions => expired = sessions))
-            .Returns(new NewsRefreshOutcome(1, null, false));
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Rss());
-
-        await test.RunAsync(fetcher, test.FeedId);
-
-        await test.Reader.DidNotReceiveWithAnyArgs().ReadAsync(default, default, default(NewsRequestCredential)!, default);
-        // If the owner signs in before this result is saved, the store drops it so the next refresh reads it signed in.
-        Assert.Equal(new PublisherSessionFence(publisher, null), saved?[candidate.Key].Fence);
-        Assert.Null(saved?[candidate.Key].PublisherId);
-        Assert.Null(expired);
-        await test.PublisherSessions.Received(1).ReadForFetchAsync(publisher, PublisherOrigin, Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task EachFeedSeesPublishersAddedEarlierInTheSameRun()
-    {
-        var test = new Harness();
-        var later = Guid.NewGuid();
-        var entries = Substitute.For<INewsPublisherEntries>();
-        // The owner adds the publisher while the first feed is refreshing.
-        entries.ListAsync(Arg.Any<CancellationToken>()).Returns(
-            [], [new NewsPublisherEntry("custom-fixture", "Fixture News", PublisherOrigin, PublisherOrigin + "/sign-in", [])]);
-        test.Publishers = new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions()), entries);
-        var candidate = new ArticleCandidate("story", PublisherOrigin + "/story", "Excerpt");
-        test.Store.ReadAsync(later, Arg.Any<CancellationToken>()).Returns(Feed);
-        test.Store.ReadCandidatesAsync(later, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
-            .Returns(new[] { candidate });
-        test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>())
-            .Returns(new SourceArticle(ArticleAvailability.FeedExcerptOnly, "Public", null));
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Rss());
-
-        await test.RunAsync(fetcher, test.FeedId, later);
-
-        await entries.Received(2).ListAsync(Arg.Any<CancellationToken>());
-        await test.PublisherSessions.Received(1).ReadForFetchAsync("custom-fixture", PublisherOrigin,
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task EveryRunExpiresLapsedSessionsEvenWithoutArticlesToRead()
-    {
-        var test = new Harness();
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Rss());
-
-        await test.RunAsync(fetcher);
-
-        await test.PublisherSessions.Received(1).ExpireDueAsync(Arg.Any<CancellationToken>());
-    }
-    [Fact]
-    public void TheHandlerRegistersThePublisherServicesItNeeds()
+    public void TheHandlerRegistersTheServicesItNeeds()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -442,13 +318,6 @@ public sealed class NewsRefreshJobHandlerTests
         using var scope = provider.CreateScope();
         Assert.IsType<NewsRefreshJobHandler>(scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>());
     }
-
-    private const string PublisherOrigin = "https://publisher.example.test";
-
-    internal static NewsPublisherCatalog Catalog() => new(Microsoft.Extensions.Options.Options.Create(new NewsPublishersOptions
-    {
-        Publishers = [new() { Id = "fixture-news", Name = "Fixture News", Origin = PublisherOrigin, SignInUrl = PublisherOrigin + "/sign-in" }]
-    }));
 
     private static HttpResponseMessage Rss() => new(HttpStatusCode.OK)
     {
@@ -487,7 +356,7 @@ public sealed class NewsRefreshJobHandlerTests
         public Task<NewsRefreshOutcome?> Save() => Store.SaveAsync(Execution.Lease, Job.ExecutionId, FeedId,
             Arg.Any<IFeedStateUpdate?>(), Arg.Any<IReadOnlyCollection<FeedItem>?>(),
             Arg.Any<IReadOnlyDictionary<string, SourceArticle>?>(), Arg.Any<string?>(), Arg.Any<bool>(),
-            Arg.Any<CancellationToken>(), Arg.Any<NewsRefreshAccess?>(), Arg.Any<IReadOnlyCollection<PublisherSessionFence>?>());
+            Arg.Any<CancellationToken>(), Arg.Any<NewsRefreshAccess?>());
 
         public async Task<JobOutcome> RunAsync(PublicHttpFetcher fetcher, params Guid[] feeds)
         {
@@ -506,11 +375,8 @@ public sealed class NewsRefreshJobHandlerTests
                 return binder.Bind(FeedSourceKind.Feed, new Uri(FeedUrl),
                     credentialRequired: feed.FeedAccess is not null, credential: credential, paused: IsPausedDuringResolution);
             });
-            return await new NewsRefreshJobHandler(Store, sources, Reader, Logger, Credentials, Cancellation, Publishers, PublisherSessions)
+            return await new NewsRefreshJobHandler(Store, sources, Reader, Logger, Credentials, Cancellation)
                 .RunAsync(new(feeds), Execution, default);
         }
-
-        public NewsPublisherCatalog Publishers { get; set; } = Catalog();
-        public INewsPublisherSessions PublisherSessions { get; } = Substitute.For<INewsPublisherSessions>();
     }
 }

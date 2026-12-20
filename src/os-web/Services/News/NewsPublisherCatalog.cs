@@ -10,11 +10,11 @@ internal sealed class NewsPublisherOptions
     public string Name { get; set; } = "";
     /// <summary>The exact HTTPS origin that serves the publisher's articles.</summary>
     public string Origin { get; set; } = "";
-    /// <summary>The HTTPS page where the owner starts signing in. Must be on <see cref="Origin"/> or a navigation origin.</summary>
+    /// <summary>The publisher's HTTPS sign-in page. Must be on <see cref="Origin"/> or a navigation origin.</summary>
     public string? SignInUrl { get; set; }
-    /// <summary>Other HTTPS origins the sign-in window may navigate to, such as the publisher's identity provider.</summary>
+    /// <summary>Other HTTPS sign-in origins, such as the publisher's identity provider.</summary>
     public List<string> NavigationOrigins { get; set; } = [];
-    /// <summary>The publisher's authorized API. When set, the owner uses article credentials instead of browser sign-in.</summary>
+    /// <summary>The publisher's authorized API. When set, the owner uses its token as article credentials.</summary>
     public string? AuthorizedApiUrl { get; set; }
 }
 
@@ -26,8 +26,6 @@ internal sealed class NewsPublishersOptions
 internal sealed record NewsPublisher(string Id, string Name, string Origin, string? SignInUrl,
     IReadOnlyList<string> NavigationOrigins, string? AuthorizedApiUrl)
 {
-    internal bool UsesBrowserSignIn => AuthorizedApiUrl is null && SignInUrl is not null;
-
     /// <summary>True when the owner added this publisher at runtime; configured publishers can't be changed.</summary>
     internal bool IsCustom { get; init; }
 }
@@ -58,15 +56,13 @@ internal sealed class NewsPublisherSet
 
 /// <summary>
 /// The supported-publisher list. It is empty unless configured or added by the owner: no publisher is built in or
-/// advertised as validated. Publishers that aren't listed stay excerpt-only. Configured <c>News:Publishers</c> entries
-/// apply to every owner and can't be changed at runtime; owner-added entries pass the same validation.
+/// advertised as validated. Taylor OS doesn't sign in to publishers, so a subscriber-only article uses the feed excerpt
+/// unless the feed has saved article credentials. Configured <c>News:Publishers</c> entries apply to every owner and can't be
+/// changed at runtime; owner-added entries pass the same validation.
 /// </summary>
 internal sealed partial class NewsPublisherCatalog
 {
-    /// <summary>
-    /// The browser worker accepts at most eight sign-in origins per request, and that includes the publisher's own
-    /// origin, so an owner-added publisher can list seven others.
-    /// </summary>
+    /// <summary>An owner-added publisher can list up to seven sign-in origins besides its own.</summary>
     internal const int MaxNavigationOrigins = 7;
 
     private readonly INewsPublisherEntries? _entries;
@@ -88,8 +84,7 @@ internal sealed partial class NewsPublisherCatalog
 
     /// <summary>
     /// The current user's supported publishers. Owner-added entries are revalidated on every read. Any that are no longer
-    /// valid or that a configured publisher now covers are removed, which deletes their saved session and consent and
-    /// returns their articles to the feed excerpt, so nothing outlives the controls that manage it.
+    /// valid or that a configured publisher now covers are removed.
     /// </summary>
     internal async Task<NewsPublisherSet> ForCurrentUserAsync(CancellationToken ct)
     {
@@ -112,8 +107,8 @@ internal sealed partial class NewsPublisherCatalog
     }
 
     /// <summary>
-    /// Validates an owner-added publisher with the same rules as configured ones. Owner-added publishers always use
-    /// browser sign-in, so they need a sign-in URL.
+    /// Validates an owner-added publisher with the same rules as configured ones. Owner-added publishers need a
+    /// sign-in URL.
     /// </summary>
     /// <exception cref="FormatException">The entry is invalid; the message says why.</exception>
     internal static NewsPublisherEntry ValidateEntry(string id, NewsPublisherInput input)
@@ -155,13 +150,12 @@ internal sealed partial class NewsPublisherCatalog
         }
     }
 
-    /// <summary>Binds the host configuration for the supported-publisher list and the browser worker.</summary>
+    /// <summary>Binds the host configuration for the supported-publisher list.</summary>
     internal static void AddNewsPublishers(IServiceCollection services)
     {
         services.AddOptions<NewsPublishersOptions>().BindConfiguration("News")
             .Validate(options => Validate(options) is null, "News:Publishers contains an invalid entry. Check ids, origins and URLs.")
             .ValidateOnStart();
-        services.AddOptions<NewsBrowserOptions>().BindConfiguration("NewsBrowser");
     }
 
     internal static string? Validate(NewsPublishersOptions options)

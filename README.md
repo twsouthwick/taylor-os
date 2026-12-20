@@ -167,10 +167,9 @@ articles are unavailable. Authenticated article text is excluded from remote AI 
 default. The grouped digest never sends text retrieved with credentials; it uses public feed
 excerpts instead. Content from private and configured internal feeds stays local.
 
-For a supported publisher, configured or added in the pane, **Publisher sign-in** opens an isolated browser window where
-you sign in yourself; Taylor OS then reads that publisher's subscriber articles with your encrypted
-session until it expires or you sign out. No publisher is configured or validated by default, and it
-is available only when running locally with Aspire. See [News publisher sign-in](src/TayOs.NewsBrowser/README.md).
+Taylor OS doesn't sign in to publishers. The **Publishers** list in the pane shows configured
+publishers and the ones you add. Public articles are read normally; subscriber-only articles use
+the feed excerpt. For a publisher with an authorized API, add its token as article credentials on the subscription.
 
 ### Back up
 
