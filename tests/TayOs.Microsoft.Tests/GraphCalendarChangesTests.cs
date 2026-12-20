@@ -181,11 +181,12 @@ public sealed class GraphCalendarChangesTests
         Assert.Equal(2, requests);
     }
 
-    [Fact]
-    public async Task PreviewsEveryCalendarViewPageWhenGraphReturnsUnescapedCalendarIdPadding()
+    [Theory]
+    [InlineData("/v1.0/me/calendars/AAMkSynthetic=")]
+    [InlineData("/v1.0/me/calendars('AAMkSynthetic=')")]
+    public async Task PreviewsEveryCalendarViewPageWhenGraphUsesAnEquivalentCalendarPath(string path)
     {
-        const string path = "/v1.0/me/calendars/AAMkSynthetic=";
-        const string next = "https://graph.microsoft.com" + path + "/calendarView?%24skip=10";
+        var next = "https://graph.microsoft.com" + path + "/calendarView?%24skip=10";
         using var calendar = Calendars(request =>
         {
             Assert.Equal(HttpMethod.Get, request.Method);
