@@ -1,0 +1,36 @@
+@* Shows a prompt or reply with each JSON section in the tool data viewer. The text is untrusted and is only ever
+   rendered as encoded text. *@
+@foreach (var section in _sections)
+{
+    if (section.Text is { } text)
+    {
+        <pre class="copilot-message__text">@text</pre>
+    }
+    else
+    {
+        <div class="copilot-tool-data copilot-message__json">
+            <CopilotToolDataNode Value="section.Json" Label="JSON" />
+        </div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    private string? _previousText;
+    private IReadOnlyList<CopilotMessageSection> _sections = [];
+
+    protected override void OnParametersSet()
+    {
+        if (Text == _previousText)
+        {
+            return;
+        }
+
+        _previousText = Text;
+        var truncated = CopilotJsonText.IsTruncated(Text);
+        _sections = [.. CopilotJsonText.Split(Text).Select(section => section.Text is { } text
+            ? section with { Text = CopilotJsonText.WithoutPadding(text, truncated) }
+            : section)];
+    }
+}

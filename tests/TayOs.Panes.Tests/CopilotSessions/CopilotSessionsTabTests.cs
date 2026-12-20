@@ -108,6 +108,66 @@ public sealed class CopilotSessionsTabTests
     }
 
     [Fact]
+    public async Task PromptsAndRepliesShowTheirJsonInTheViewerAndKeepTheirTextReadable()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.UserMessage, """  {"task":"<b>sort</b>","ids":[1,2]}  """ + "\n"),
+            Entry(2, CopilotSessionEntryKind.AssistantMessage, """[{"done":true}]"""),
+            Entry(3, CopilotSessionEntryKind.AssistantMessage, "Here is the plan:\n```json\n{\"steps\":2}\n```\nThen <i>wait</i>."),
+            Entry(4, CopilotSessionEntryKind.UserMessage, "Use these:\n[\"a\", \"b\"]\nand\n  {\"limit\": 3}\n[1] is a note."),
+            Entry(5, CopilotSessionEntryKind.AssistantMessage, "Result: {\"a\": 1\n{\"unclosed\": <img src=x>\n```json\n{bad}\n```"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        var events = tab.FindAll(".copilot-session-event");
+        Assert.Empty(events[0].QuerySelectorAll("pre"));
+        Assert.Equal("▾ Object (2 properties)", Normalize(events[0].QuerySelector(".tool-data__toggle")!.TextContent));
+        Assert.Equal(["\"task\":", "\"ids\":"], events[0].QuerySelectorAll(".tool-data__key").Select(key => key.TextContent));
+        Assert.Equal("\"<b>sort</b>\"", events[0].QuerySelector(".tool-data__value")!.TextContent);
+
+        Assert.Empty(events[1].QuerySelectorAll("pre"));
+        Assert.Contains("Array (1 item)", events[1].TextContent);
+
+        Assert.Equal(["Here is the plan:", "Then <i>wait</i>."], events[2].QuerySelectorAll("pre").Select(text => text.TextContent));
+        Assert.Equal("\"steps\":", events[2].QuerySelector(".tool-data__key")!.TextContent);
+        Assert.Equal("2", events[2].QuerySelector(".tool-data__value")!.TextContent);
+        Assert.DoesNotContain("```", events[2].TextContent);
+
+        Assert.Equal(["Use these:", "and", "[1] is a note."], events[3].QuerySelectorAll("pre").Select(text => text.TextContent));
+        Assert.Equal(["▾ Array (2 items)", "▾ Object (1 property)"],
+            events[3].QuerySelectorAll(".copilot-tool-data > .tool-data__toggle").Select(toggle => Normalize(toggle.TextContent)));
+        Assert.Equal(["\"a\"", "\"b\"", "3"], events[3].QuerySelectorAll(".tool-data__value").Select(value => value.TextContent));
+
+        Assert.Empty(events[4].QuerySelectorAll(".copilot-tool-data"));
+        Assert.Equal("Result: {\"a\": 1\n{\"unclosed\": <img src=x>\n```json\n{bad}\n```", events[4].QuerySelector("pre")!.TextContent);
+
+        Assert.Empty(tab.Find("[role=log]").QuerySelectorAll("b, i, img"));
+        Assert.Contains("&lt;b&gt;sort&lt;/b&gt;", tab.Markup);
+    }
+
+    [Fact]
+    public async Task TruncatedRepliesHidePaddingLikeToolData()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        var escapes = string.Concat(Enumerable.Repeat(@"\u034F\u200B", 60));
+        var raw = string.Concat(Enumerable.Repeat("\u034F\u200B", 60));
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.AssistantMessage, $"Found:\n[\"Preview{escapes}[TRUNCATED]"),
+            Entry(2, CopilotSessionEntryKind.UserMessage, $"Literal {escapes} and{raw} padding"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        Assert.Equal(["Found:\n[\"Preview[TRUNCATED]", $"Literal {escapes} and padding"], tab.FindAll("pre").Select(text => text.TextContent));
+    }
+
+    [Fact]
     public async Task SerializedToolResultDecodesStringsAndRemovesInvisiblePaddingWithoutChangingPlainTextFallback()
     {
         var source = new FakeSessions();
