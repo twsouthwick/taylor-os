@@ -150,6 +150,19 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.True(await run.EnableAsync());
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
         await run.QueueAsync();
+        var duringStartup = await run.ClaimAsync();
+        test.OnAgentStart = ct => run.Store.SetConsentAsync(alias, status.GrantRevision, false, ct);
+        var startupRevoked = await Assert.ThrowsAsync<JobFailedException>(
+            () => run.RunAsync(duringStartup, new Reader(_ => [Message("a", "Review report")]), agent));
+        test.OnAgentStart = null;
+        Assert.Equal("triage_superseded", startupRevoked.ErrorCode);
+        Assert.Empty(agent.Runs);
+        Assert.Null(await run.Briefs.ReadAsync(alias, default));
+        Assert.True(await FinishAsync(test, duringStartup, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+
+        Assert.True(await run.EnableAsync());
+        await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
+        await run.QueueAsync();
         var beforeSave = await run.ClaimAsync();
         async Task<AgentResponse> RevokeDuringInference(CancellationToken ct)
         {

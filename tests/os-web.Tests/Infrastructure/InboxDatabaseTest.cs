@@ -38,6 +38,9 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     public IServiceProvider System => _system.ServiceProvider;
     /// <summary>Answers Copilot runs, unless the test registered its own agent factory.</summary>
     public AIAgent? Agent { get; set; }
+
+    /// <summary>Runs while the default agent factory starts an agent, before the prompt is sent.</summary>
+    public Func<CancellationToken, Task>? OnAgentStart { get; set; }
     public IMailInbox Inbox => Alice.GetRequiredService<IMailInbox>();
     public IAgentOrchestratorService Orchestrator => Alice.GetRequiredService<IAgentOrchestratorService>();
 
@@ -129,7 +132,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         var account = (await store.ListAsync(default)).Single(a => a.Provider == provider && a.DisplayName == $"{subject}@example.test");
         if (cleanup)
         {
-            await owner.GetRequiredService<IMailSettings>().SetCleanupEnabledAsync(account.Id, true, default);
+            await owner.GetRequiredService<IMailSettings>().SetCleanupEnabledAsync(account.Id, true, null, default);
         }
         var mailbox = Provider.Seed(ownerId, subject, $"{subject}@example.test");
         _mailboxes[(ownerId, account.Id)] = mailbox;
@@ -212,8 +215,12 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
 
     private sealed class Agents(InboxDatabaseTest test) : IAgentFactory
     {
-        public ValueTask<AIAgent> CreateAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(test.Agent ?? throw new InvalidOperationException("The test didn't set an agent."));
+        public async ValueTask<AIAgent> CreateAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken)
+        {
+            var agent = test.Agent ?? throw new InvalidOperationException("The test didn't set an agent.");
+            if (test.OnAgentStart is { } onStart) await onStart(cancellationToken);
+            return agent;
+        }
     }
 
     public async ValueTask DisposeAsync()

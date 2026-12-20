@@ -440,7 +440,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
             "Apply cleanup", Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: first, PreviewJobId: preview.Plan.Id,
             ConfirmationDigest: preview.Plan.Digest)));
 
-        await test.Alice.GetRequiredService<IMailSettings>().SetCleanupEnabledAsync(first, true, default);
+        await test.Alice.GetRequiredService<IMailSettings>().SetCleanupEnabledAsync(first, true, null, default);
         var toRemove = await PrepareAsync(test, test.OwnerId, first);
         Assert.Equal(provider, await accounts.RemoveAsync(first, default));
         Assert.DoesNotContain(await accounts.ListAsync(default), a => a.Id == first);

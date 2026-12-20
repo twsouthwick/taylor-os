@@ -23,7 +23,8 @@ internal static class AiRuns
 {
     /// <summary>
     /// Reads the job's input, then runs one turn with the prompt built from it. When <paramref name="prompt"/> returns
-    /// null there is nothing to send, and no request is made.
+    /// null there is nothing to send, and no request is made. <paramref name="beforeDispatch"/> runs before the request
+    /// and is passed to the chat client to run again right before it sends the prompt.
     /// </summary>
     public static async Task<(TInput Input, ChatResponse? Reply)> RunAsync<TInput>(IChatClient chat, AgentRequest request,
         Func<CancellationToken, Task<TInput>> read, Func<TInput, string?> prompt, CancellationToken cancellationToken,
@@ -42,6 +43,10 @@ internal static class AiRuns
             Tools = request.Tools.Count == 0 ? null : [.. request.Tools],
             AdditionalProperties = new() { [AiChatOptions.AgentName] = request.Name }
         };
+        if (beforeDispatch is not null)
+        {
+            options.AdditionalProperties[AiChatOptions.BeforeDispatch] = beforeDispatch;
+        }
         if (request.ResponseSchema is { } schema)
         {
             options.ResponseFormat = ChatResponseFormat.ForJsonSchema(schema, request.Name);

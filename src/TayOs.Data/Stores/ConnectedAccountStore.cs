@@ -11,11 +11,17 @@ internal sealed record ConnectedAccountInfo(string Id, string Provider, string D
 
 internal sealed record ReconnectTarget(string Id, Guid Revision);
 
+/// <summary>The outcome of saving a grant, and the saved grant's revision when one was saved.</summary>
+internal sealed record ConnectedAccountSave(string Outcome, Guid? Revision = null);
+
 internal interface IConnectedAccountStore
 {
     Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct);
     Task<ReconnectTarget?> GetReconnectTargetAsync(string provider, string id, CancellationToken ct);
     Task<string> SaveAsync(string provider, ReconnectTarget? target,
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
+        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail);
+    Task<ConnectedAccountSave> SaveGrantAsync(string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
         ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail);
     Task<string?> RemoveAsync(string id, CancellationToken ct);
@@ -52,6 +58,12 @@ internal sealed class ConnectedAccountStore(
     /// </summary>
     public async Task<string> SaveAsync(string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
+        ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail) =>
+        (await SaveGrantAsync(provider, target, profile, tokens, ct, capabilities)).Outcome;
+
+    /// <inheritdoc cref="SaveAsync"/>
+    public async Task<ConnectedAccountSave> SaveGrantAsync(string provider, ReconnectTarget? target,
+        ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
         ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail)
     {
         var ownerId = currentUser.User.Id;
@@ -66,25 +78,26 @@ internal sealed class ConnectedAccountStore(
 
         if (target is null && account is not null)
         {
-            return "already-connected";
+            return new("already-connected");
         }
         if (target is not null && (account is null || account.Revision != target.Revision))
         {
-            return "connection-changed";
+            return new("connection-changed");
         }
         if (account is not null && !string.Equals(account.ProviderAccountId, profile.Id, StringComparison.Ordinal))
         {
-            return "account-mismatch";
+            return new("account-mismatch");
         }
 
         var ciphertext = TokenProtector(ownerId, provider, profile.Id).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
         var connectionId = account?.ConnectionId ?? Guid.NewGuid().ToString("N");
+        var revision = Guid.NewGuid();
         if (account is null)
         {
             db.ConnectedAccounts.Add(new ConnectedAccount
             {
                 OwnerId = ownerId, Provider = provider, ProviderAccountId = profile.Id, ConnectionId = connectionId,
-                Revision = Guid.NewGuid(), ProtectedTokens = ciphertext, Capabilities = capabilities,
+                Revision = revision, ProtectedTokens = ciphertext, Capabilities = capabilities,
                 Mailbox = new AccountConnection
                 {
                     OwnerId = ownerId, Provider = provider, Alias = connectionId, DisplayName = profile.DisplayName,
@@ -94,7 +107,7 @@ internal sealed class ConnectedAccountStore(
         }
         else
         {
-            account.Revision = Guid.NewGuid();
+            account.Revision = revision;
             account.ProtectedTokens = ciphertext;
             account.Capabilities = capabilities;
             await BumpCacheGenerationAsync(db, ownerId, account.ConnectionId, ct);
@@ -125,7 +138,7 @@ internal sealed class ConnectedAccountStore(
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         changes.Publish(ownerId, ChangeTopic.Account(connectionId));
-        return target is null ? "connected" : "reconnected";
+        return new(target is null ? "connected" : "reconnected", revision);
     }
 
     public async Task<string?> RemoveAsync(string id, CancellationToken ct)

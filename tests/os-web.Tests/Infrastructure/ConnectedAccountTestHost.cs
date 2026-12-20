@@ -281,7 +281,7 @@ internal sealed class OwnerStores
     public IMailSettings Mail(Guid owner) => _mail.GetOrAdd(owner, _ =>
     {
         var settings = Substitute.For<IMailSettings>();
-        settings.SetCleanupEnabledAsync(default!, default, default).ReturnsForAnyArgs(true);
+        settings.SetCleanupEnabledAsync(default!, default, default, default).ReturnsForAnyArgs(true);
         return settings;
     });
 

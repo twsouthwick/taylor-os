@@ -63,4 +63,11 @@ public static class AiChatOptions
 {
     /// <summary>The stable name of the agent a request runs as, such as "tayos-mail-classifier".</summary>
     public const string AgentName = "tayos.agent";
+
+    /// <summary>
+    /// A <c>Func&lt;CancellationToken, Task&gt;</c> the host's chat client runs after the session has started and
+    /// immediately before it sends the prompt. It throws to stop the request, for example when consent was revoked
+    /// while the session was starting.
+    /// </summary>
+    public const string BeforeDispatch = "tayos.beforeDispatch";
 }

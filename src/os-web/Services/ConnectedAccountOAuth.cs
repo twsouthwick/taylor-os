@@ -359,13 +359,14 @@ internal sealed class ConnectedAccountOAuthHandler(
         var cleanup = properties.Items.ContainsKey(ConnectedAccountOAuth.CleanupKey);
         await using var scope = await serviceScopes.CreateUserScopeAsync(user);
         var store = scope.ServiceProvider.GetRequiredService<IConnectedAccountStore>();
-        var outcome = await store.SaveAsync(registration.ProviderId, target, profile, tokens, ct,
+        var (outcome, revision) = await store.SaveGrantAsync(registration.ProviderId, target, profile, tokens, ct,
             scopes.GetCapabilities(json.RootElement, registration.ProviderId, ConnectedAccountOAuth.Requested(scopes, registration,
                 properties.Items.ContainsKey(ConnectedAccountOAuth.MailOnlyKey))));
-        // A reconnect turns cleanup off; the enable-cleanup flow then turns it on for the new grant.
+        // A reconnect turns cleanup off; the enable-cleanup flow then turns it on, but only while the grant it validated
+        // is still current.
         if (cleanup && outcome == "reconnected"
             && scope.ServiceProvider.GetService<IMailSettings>() is { } mail
-            && await mail.SetCleanupEnabledAsync(target!.Id, true, ct))
+            && await mail.SetCleanupEnabledAsync(target!.Id, true, revision, ct))
         {
             outcome = "cleanup-enabled";
         }

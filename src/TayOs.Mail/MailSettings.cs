@@ -1,6 +1,6 @@
 namespace TayOs.Mail;
 
-internal sealed class MailSettingsStore(IUserDbContextFactory contexts, IOwnerChangePublisher changes) : IMailSettings
+internal sealed class MailSettingsStore(IUserDbContextFactory contexts, IOwnerChangePublisher changes, MailPlatform platform) : IMailSettings
 {
     public async Task<IReadOnlySet<string>> CleanupEnabledAsync(CancellationToken ct)
     {
@@ -9,12 +9,14 @@ internal sealed class MailSettingsStore(IUserDbContextFactory contexts, IOwnerCh
             .ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
     }
 
-    public async Task<bool> SetCleanupEnabledAsync(string alias, bool enabled, CancellationToken ct)
+    public async Task<bool> SetCleanupEnabledAsync(string alias, bool enabled, Guid? grantRevision, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // A reconnect takes the same lock, so the revision can't change before this commits.
         await db.LockUserAsync(ct);
-        if (!await db.AccountConnections.AnyAsync(connection => connection.Alias == alias, ct))
+        if (!await platform.Accounts(db).AnyAsync(account => account.Alias == alias
+            && (grantRevision == null || account.Revision == grantRevision), ct))
         {
             return false;
         }
