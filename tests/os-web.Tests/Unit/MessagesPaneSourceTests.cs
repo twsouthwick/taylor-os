@@ -11,6 +11,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -60,7 +61,7 @@ public sealed class MessagesPaneSourceTests
             .AddSharedPaneInputs()
             .AddMessagesPaneInputs()
             .AddTayOsCopilotJobs();
-        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Alice, ExecutionUser = TayOsUser.ForTest(Alice), Kind = JobKind.DigestMessages };
+        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Alice, ExecutionUser = TestUsers.Identity(Alice), Kind = JobKind.DigestMessages };
         await using var scope = ui.Services.CreateAsyncScope();
         var registration = ui.Services.GetServices<JobHandlerRegistration>().Single(handler => handler.Kind == job.Kind);
         await registration.RunAsync(scope.ServiceProvider, JsonSerializer.Serialize(new DashboardJobPayload("messages", "Refresh", null)),

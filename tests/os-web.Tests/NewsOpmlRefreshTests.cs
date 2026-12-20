@@ -4,7 +4,6 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Rss;
 using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
@@ -101,7 +100,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             await RefreshAsync("unchanged-content-new-etag");
             await using (var db = contexts.CreateDbContext(owner))
             {
-                Assert.Equal(listEtag, await db.RssFeedStates.Where(item => item.OpmlListId == list.Id).Select(item => item.ETag).SingleAsync());
+                Assert.Equal(listEtag, Assert.Single(await ReadRssStatesAsync(db), row => row.OpmlListId == list.Id).ETag);
             }
             sendNotModified = true;
             await RefreshAsync("not-modified-list");
@@ -130,7 +129,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             Assert.NotNull(Assert.Single(await subscriptions(owner).ListOpmlAsync()).SyncError);
             await using (var db = contexts.CreateDbContext(owner))
             {
-                Assert.False(await db.RssFeedStates.AnyAsync(row => row.OpmlListId == list.Id));
+                Assert.DoesNotContain(await ReadRssStatesAsync(db), row => row.OpmlListId == list.Id);
             }
 
             failSecondFeed = false;
@@ -154,7 +153,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             Assert.Contains(await subscriptions(owner).ReadDigestAsync(default), entry => entry.SubscriptionId == first.Id);
             await using (var db = contexts.CreateDbContext(owner))
             {
-                var state = Assert.Single(await db.RssFeedStates.ToListAsync());
+                var state = Assert.Single(await ReadRssStatesAsync(db));
                 Assert.Null(state.OpmlListId);
                 Assert.Equal(direct, state.ValidatorUrl);
             }

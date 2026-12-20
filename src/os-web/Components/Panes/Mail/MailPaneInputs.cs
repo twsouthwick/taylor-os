@@ -39,7 +39,8 @@ internal static class MailPaneInputs
         private MailboxSelection Describe(string alias) => new(alias, factory.Create(alias).MailboxStatus());
     }
 
-    private sealed class MailPaneInbox(IInboxStore store, IMessageEmbeddingStore? embeddings = null, EmbeddingSettings? settings = null)
+    private sealed class MailPaneInbox(IInboxStore store, ConnectedAccountSettings accounts,
+        IMessageEmbeddingStore? embeddings = null, EmbeddingSettings? settings = null)
         : IMailPaneInbox
     {
         private const int SimilarLimit = 10;
@@ -65,13 +66,14 @@ internal static class MailPaneInputs
             };
             var result = await store.GetOverviewAsync(new InboxQuery(query.Mailbox, query.Search, query.UnreadOnly,
                 sort, query.Limits.ToDictionary(pair => ToStoreGroup(pair.Key), pair => pair.Value)), ct);
-            return new(result.Mailboxes.Select(ToPaneMailbox).ToArray(), result.Groups.Select(page => ToPanePage(page, page.Group switch
-            {
-                InboxGroup.NeedsYou => PaneInboxGroup.NeedsYou,
-                InboxGroup.SuggestedCleanup => PaneInboxGroup.SuggestedCleanup,
-                InboxGroup.LeftAlone => PaneInboxGroup.LeftAlone,
-                _ => throw new InvalidOperationException($"Unknown Inbox group: {page.Group}.")
-            })).ToArray(), result.NeedsYouTotal);
+            return new(result.Mailboxes.Select(mailbox => ToPaneMailbox(mailbox, accounts)).ToArray(),
+                result.Groups.Select(page => ToPanePage(page, page.Group switch
+                {
+                    InboxGroup.NeedsYou => PaneInboxGroup.NeedsYou,
+                    InboxGroup.SuggestedCleanup => PaneInboxGroup.SuggestedCleanup,
+                    InboxGroup.LeftAlone => PaneInboxGroup.LeftAlone,
+                    _ => throw new InvalidOperationException($"Unknown Inbox group: {page.Group}.")
+                })).ToArray(), result.NeedsYouTotal);
         }
 
         public Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct) =>
@@ -135,10 +137,10 @@ internal static class MailPaneInputs
     }
 
     private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
-        CleanupPlanStore plans, InboxTriageStore triage, IConnectedAccountResolver accounts) : IInboxBriefingInputs
+        CleanupPlanStore plans, InboxTriageStore triage, ITayOsUser user, ConnectedAccountSettings settings) : IInboxBriefingInputs
     {
         public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(CancellationToken ct) =>
-            (await briefings.MailboxesAsync(ct)).Select(ToPaneMailbox).ToArray();
+            (await briefings.MailboxesAsync(ct)).Select(mailbox => ToPaneMailbox(mailbox, settings)).ToArray();
 
         public Task<InboxBriefing?> ReadAsync(string alias, CancellationToken ct) =>
             briefings.ReadAsync(alias, ct);
@@ -162,8 +164,8 @@ internal static class MailPaneInputs
             {
                 return null;
             }
-            var account = await accounts.GetAsync(alias, ct);
-            return new(cached.Body, account?.Get<IMessageLinkFeature>()?.WebLink(message.Id));
+            var account = await user.Accounts.GetAsync(alias, ct);
+            return new(cached.Body, account?.MessageLink?.WebLink(message.Id));
         }
 
         public Task<bool> UpdateAsync(string alias, Guid revision, BriefingEdit edit, CancellationToken ct) =>

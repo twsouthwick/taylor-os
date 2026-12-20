@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Rss.Migrations;
 
 /// <inheritdoc />
-public partial class _20261220010653_InitialCreate : Migration
+internal partial class _20261220010653_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

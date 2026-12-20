@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
@@ -222,7 +223,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<ConnectedAccountStore>();
         services.AddScoped<IConnectedAccountStore>(provider => provider.GetRequiredService<ConnectedAccountStore>());
-        services.AddSingleton(new ConnectedAccountSettings(name => name switch
+        services.AddSingleton(TestAccountProviders.Settings(name => name switch
         {
             "GOOGLE_CLIENT_ID" => InboxDatabaseTest.GoogleClientId,
             "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
@@ -246,7 +247,8 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         MailboxCleanupWriter.AddConnectedAccountScopes(services);
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Graph, (provider, _) =>
             new GraphAccountProvider(provider.GetRequiredService<TimeProvider>()));
-        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Google, (_, _) => GoogleRegistration.CreateProvider());
+        services.AddTestGoogle();
+        services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Google);
         foreach (var provider in registerWriters ? [ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google] : Array.Empty<string>())
         {
             services.AddKeyedSingleton(provider, writer.For(provider));

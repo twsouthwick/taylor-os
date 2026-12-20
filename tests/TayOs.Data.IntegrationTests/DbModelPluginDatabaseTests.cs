@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TayOs.Data;
+using TayOs.Plugins;
 using TayOs.Testing.Plugin;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -17,10 +18,11 @@ public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
     {
         await using var testDatabase = await postgres.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory([new TestPlugin()]);
-        var services = new ServiceCollection();
+        var builder = Host.CreateApplicationBuilder();
+        var services = builder.Services;
         services.AddLogging();
         services.AddSingleton(dbFactory);
-        services.AddDbModelPlugin<TestPlugin>();
+        builder.TayOs.AddDbModelPlugin<TestPlugin>();
         services.AddDatabaseMigrator();
         await using (var provider = services.BuildServiceProvider())
         {

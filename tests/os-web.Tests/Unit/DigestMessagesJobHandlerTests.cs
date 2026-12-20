@@ -8,6 +8,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -84,7 +85,7 @@ public sealed class DigestMessagesJobHandlerTests
         public FakeDigestStore Store { get; } = new();
         public JobExecution Execution { get; } = new(new JobSnapshot
         {
-            Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TayOsUser.ForTest(Owner), Kind = JobKind.DigestMessages, LeaseToken = Guid.NewGuid()
+            Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = JobKind.DigestMessages, LeaseToken = Guid.NewGuid()
         }, leases: null!);
 
         public async Task<JobOutcome> RunAsync()

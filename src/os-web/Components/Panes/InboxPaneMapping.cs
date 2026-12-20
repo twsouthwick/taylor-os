@@ -5,8 +5,8 @@ namespace TayOs.Components.Panes;
 
 internal static class InboxPaneMapping
 {
-    internal static PaneInboxMailbox ToPaneMailbox(InboxMailboxView mailbox) =>
-        new(mailbox.Alias, mailbox.DisplayName, ConnectedAccountSettings.Label(mailbox.Provider),
+    internal static PaneInboxMailbox ToPaneMailbox(InboxMailboxView mailbox, ConnectedAccountSettings accounts) =>
+        new(mailbox.Alias, mailbox.DisplayName, accounts.Label(mailbox.Provider),
             mailbox.LastSuccessAtUtc, mailbox.LastError, mailbox.Status == InboxSyncStatus.NeverSynced,
             mailbox.Status is InboxSyncStatus.Failed or InboxSyncStatus.Reconnect or InboxSyncStatus.Cancelled, mailbox.CleanupEnabled);
 

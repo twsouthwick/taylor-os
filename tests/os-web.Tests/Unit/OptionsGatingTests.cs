@@ -1,5 +1,7 @@
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -27,7 +29,7 @@ public sealed class OptionsGatingTests
             ["GRAPH_CLIENT_SECRET"] = secret,
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin
         };
-        var options = new ConnectedAccountSettings(env.GetValueOrDefault);
+        var options = TestAccountProviders.Settings(env.GetValueOrDefault);
         Assert.Equal(enabled, options.Find(ConnectedAccountSettings.Graph) is not null);
         Assert.Null(options.Find(ConnectedAccountSettings.Google));
     }
@@ -35,9 +37,9 @@ public sealed class OptionsGatingTests
     [Fact]
     public void InvalidSettingsDisableOnlyThatProviderWithoutLoggingValues()
     {
-        Assert.Empty(new ConnectedAccountSettings(_ => null).Diagnostics);
+        Assert.Empty(TestAccountProviders.Settings().Diagnostics);
         // Blank values, as an optional Compose pass-through sets them, leave both providers unconfigured without warnings.
-        var blank = new ConnectedAccountSettings(_ => "");
+        var blank = TestAccountProviders.Settings(_ => "");
         Assert.Empty(blank.Enabled);
         Assert.Empty(blank.Diagnostics);
         var env = new Dictionary<string, string?>
@@ -48,7 +50,7 @@ public sealed class OptionsGatingTests
             ["GOOGLE_CLIENT_SECRET"] = "synthetic-secret",
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin
         };
-        var mixed = new ConnectedAccountSettings(env.GetValueOrDefault);
+        var mixed = TestAccountProviders.Settings(env.GetValueOrDefault);
 
         Assert.Equal("google", Assert.Single(mixed.Enabled).ProviderId);
         var warning = Assert.Single(mixed.Diagnostics);
@@ -61,7 +63,7 @@ public sealed class OptionsGatingTests
         env.Remove("GRAPH_CLIENT_ID");
         env.Remove("GRAPH_AUTHORITY");
         env["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin + "/path";
-        var badOrigin = new ConnectedAccountSettings(env.GetValueOrDefault);
+        var badOrigin = TestAccountProviders.Settings(env.GetValueOrDefault);
         Assert.Empty(badOrigin.Enabled);
         Assert.Contains("TAYOS_CONNECTED_ACCOUNTS_ORIGIN", Assert.Single(badOrigin.Diagnostics));
     }
@@ -74,16 +76,16 @@ public sealed class OptionsGatingTests
     [InlineData("synthetic.apps.googleusercontent.com", "synthetic-secret", AccountsOrigin, true)]
     public void GoogleProviderIsRegisteredOnlyWithValidOAuthSettings(string? clientId, string? secret, string? origin, bool enabled)
     {
-        var settings = new ConnectedAccountSettings(key => key switch
+        var builder = WebApplication.CreateBuilder();
+        builder.RegisterTestAccountProviders();
+        builder.AddConnectedAccounts(key => key switch
         {
             "GOOGLE_CLIENT_ID" => clientId,
             "GOOGLE_CLIENT_SECRET" => secret,
             "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => origin,
             _ => null
         });
-        var services = new ServiceCollection();
-        services.AddTayOsGoogle(settings);
-        using var provider = services.BuildServiceProvider();
+        using var provider = builder.Services.BuildServiceProvider();
 
         Assert.Equal(enabled, provider.GetKeyedService<IAccountProvider>(ConnectedAccountProviders.Google) is not null);
     }

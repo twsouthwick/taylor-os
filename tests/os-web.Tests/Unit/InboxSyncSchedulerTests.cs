@@ -8,6 +8,7 @@ using NSubstitute.ExceptionExtensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -34,7 +35,7 @@ public sealed class InboxSyncSchedulerTests : IDisposable
     [Fact]
     public async Task DueConnectionsAreQueuedOncePerIntervalSlotWithoutReadingMail()
     {
-        _schedule.ListDueAsync(default, default).ReturnsForAnyArgs([(TayOsUser.ForTest(Alice), "alice-gmail"), (TayOsUser.ForTest(Bob), "bob-outlook")]);
+        _schedule.ListDueAsync(default, default).ReturnsForAnyArgs([(TestUsers.Identity(Alice), "alice-gmail"), (TestUsers.Identity(Bob), "bob-outlook")]);
         var scheduler = Scheduler();
 
         Assert.Equal(2, await scheduler.EnqueueDueAsync(default));
@@ -60,7 +61,7 @@ public sealed class InboxSyncSchedulerTests : IDisposable
     [Fact]
     public async Task AConnectionRemovedAfterItWasListedIsSkipped()
     {
-        _schedule.ListDueAsync(default, default).ReturnsForAnyArgs([(TayOsUser.ForTest(Alice), "removed"), (TayOsUser.ForTest(Bob), "bob-outlook")]);
+        _schedule.ListDueAsync(default, default).ReturnsForAnyArgs([(TestUsers.Identity(Alice), "removed"), (TestUsers.Identity(Bob), "bob-outlook")]);
         _orchestrator.QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "removed"), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("The selected connection does not belong to this owner."));
 
@@ -71,7 +72,7 @@ public sealed class InboxSyncSchedulerTests : IDisposable
     public async Task EachNewCalendarConnectionGetsOneFirstRefreshAndRemovedOnesAreSkipped()
     {
         var revision = Guid.NewGuid();
-        _schedule.ListFirstCalendarSyncsAsync(default).ReturnsForAnyArgs([(TayOsUser.ForTest(Alice), "removed", Guid.NewGuid()), (TayOsUser.ForTest(Bob), "bob-outlook", revision)]);
+        _schedule.ListFirstCalendarSyncsAsync(default).ReturnsForAnyArgs([(TestUsers.Identity(Alice), "removed", Guid.NewGuid()), (TestUsers.Identity(Bob), "bob-outlook", revision)]);
         _orchestrator.QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "removed"), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("The selected connection does not belong to this owner."));
 
@@ -79,7 +80,7 @@ public sealed class InboxSyncSchedulerTests : IDisposable
 
         await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.SyncCalendar
             && r.ConnectionAlias == "bob-outlook" && r.Id == $"calendar-first-sync:bob-outlook:{revision:N}"
-            && r.FirstCalendarSyncRevision == revision), Arg.Any<CancellationToken>());
+            && r == JobAdmission.FirstCalendarSync("bob-outlook", revision)), Arg.Any<CancellationToken>());
     }
 
     [Fact]

@@ -10,16 +10,13 @@ using TayOs.Services.News;
 
 namespace TayOs.Rss;
 
-public static partial class FeedXml
+internal static partial class FeedXml
 {
-    internal const int MaxOpmlEntries = 100;
+    private const int MaxOpmlEntries = 100;
     private const int MaxDepth = 32;
     // Bounds markup scanning; the plain-text excerpt is far shorter.
     private const int MaxHtmlInput = 64 * 1024;
     private static readonly XNamespace Atom = "http://www.w3.org/2005/Atom";
-
-    internal static FeedMetadata ReadFeed(byte[] xml, Uri url, string? charset = null) =>
-        ReadMetadata(ReadRoot(xml, charset), url);
 
     internal static (FeedMetadata Metadata, IReadOnlyCollection<FeedItem> Items) ReadDocument(byte[] xml, Uri url, string? charset,
         IFeedCredential? credential = null)
@@ -170,8 +167,6 @@ public static partial class FeedXml
         var value = element?.Value.Trim();
         return string.IsNullOrEmpty(value) ? throw new FeedInputException(reason) : value;
     }
-
-    public static IReadOnlyList<OpmlEntry> ReadOpml(byte[] xml) => ReadOpmlDocument(xml).Entries;
 
     /// <summary>Reads an OPML document's optional head title and its feed entries.</summary>
     internal static (string? Title, IReadOnlyList<OpmlEntry> Entries) ReadOpmlDocument(byte[] xml, string? charset = null)

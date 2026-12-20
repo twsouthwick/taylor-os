@@ -3,37 +3,6 @@ using Microsoft.Extensions.Options;
 
 namespace TayOs.Services;
 
-/// <summary>How the connect flow treats a component's delegated scopes.</summary>
-internal enum ConnectedAccountScopeUse
-{
-    /// <summary>Requested at every connect and reconnect; a grant without them is not saved.</summary>
-    Required,
-
-    /// <summary>Requested at every connect and reconnect; a grant without them still connects, without that capability.</summary>
-    Optional,
-
-    /// <summary>Requested only by the explicit per-connection enable-cleanup flow, which fails unless they are granted.</summary>
-    Cleanup,
-}
-
-/// <summary>
-/// Delegated scopes one component needs from one provider, and the capability they give a connection. When
-/// <see cref="Feature"/> is set, that feature needs these scopes on top of its capability's.
-/// </summary>
-internal sealed record ConnectedAccountScopeRequest(
-    string Provider, ConnectedAccountCapabilities Capability, ConnectedAccountScopeUse Use, IReadOnlyList<string> Scopes,
-    Type? Feature = null);
-
-/// <summary>
-/// The delegated scopes components need from connected accounts. Each component adds its own with
-/// <see cref="ConnectedAccountScopeExtensions.AddConnectedAccountScopes"/> when it is registered, so the consent asks for
-/// exactly what the registered features use.
-/// </summary>
-internal sealed class ConnectedAccountScopeOptions
-{
-    public List<ConnectedAccountScopeRequest> Requests { get; } = [];
-}
-
 internal static class ConnectedAccountScopeExtensions
 {
     public static IServiceCollection AddConnectedAccountScopes(this IServiceCollection services, string provider,
@@ -48,7 +17,7 @@ internal static class ConnectedAccountScopeExtensions
         {
             throw new ArgumentException("Register one capability with at least one scope.", nameof(scopes));
         }
-        services.Configure<ConnectedAccountScopeOptions>(options => options.Requests.Add(new(provider, capability, use, scopes, feature)));
+        services.Configure<ConnectedAccountScopeOptions>(options => options.Add(provider, capability, use, feature, scopes));
         return services;
     }
 }
@@ -85,9 +54,15 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
             return grant.CleanupEnabled && Allows(grant, ConnectedAccountCapabilities.Mail) && Cleanup(grant.Provider).Length > 0;
         }
 
-        return FeatureCapabilities.TryGetValue(feature, out var capability) && Allows(grant, capability)
-            && (!FeaturesWithOwnScopes.Contains(feature) || _requests.Any(r => r.Provider == grant.Provider
-                && r.Capability == capability && r.Feature == feature && r.Use != ConnectedAccountScopeUse.Cleanup));
+        if (FeatureCapabilities.TryGetValue(feature, out var capability))
+        {
+            return Allows(grant, capability) && (!FeaturesWithOwnScopes.Contains(feature)
+                || _requests.Any(request => request.Provider == grant.Provider && request.Feature == feature
+                    && request.Capability == capability && request.Use != ConnectedAccountScopeUse.Cleanup));
+        }
+
+        return _requests.Any(request => request.Provider == grant.Provider && request.Feature == feature
+            && request.Use != ConnectedAccountScopeUse.Cleanup && Allows(grant, request.Capability));
     }
 
     private bool Allows(AccountGrant grant, ConnectedAccountCapabilities capability) =>

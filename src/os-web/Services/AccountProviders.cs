@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Http.Features;
-using TayOs.Google;
 
 namespace TayOs.Services;
 
@@ -92,11 +91,4 @@ internal sealed class OutlookMessageLink : IMessageLinkFeature
     public static readonly OutlookMessageLink Instance = new();
 
     public string WebLink(string messageId) => $"https://outlook.office.com/mail/inbox/id/{Uri.EscapeDataString(messageId)}";
-}
-
-internal static class AccountProviderKinds
-{
-    public static readonly IReadOnlyList<AccountProviderKind> All = [GraphAccountProvider.ProviderKind, GoogleAccountProvider.ProviderKind];
-
-    public static AccountProviderKind? Find(string? id) => All.SingleOrDefault(kind => kind.Id == id);
 }

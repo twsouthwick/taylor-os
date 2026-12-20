@@ -1,4 +1,3 @@
-using NSubstitute;
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -58,7 +57,8 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(test.Inbox);
         ui.Services.AddSingleton<IMailContentSource>(test.Inbox);
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
-        ui.Services.AddSingleton(Substitute.For<IConnectedAccountResolver>());
+        ui.Services.AddSingleton(TestAccountProviders.Settings());
+        ui.Services.AddTestUserFeatures(test.OwnerId);
         ui.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
         ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());

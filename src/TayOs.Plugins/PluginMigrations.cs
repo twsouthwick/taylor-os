@@ -3,8 +3,6 @@ using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace TayOs.Data;
@@ -94,20 +92,5 @@ internal sealed class PluginDatabaseMigration<TPlugin>(IDatabaseProvider provide
             logger.LogInformation("Applying {Plugin} migration {Migration}.", Name, migration);
             await migrator.MigrateAsync(migration, cancellationToken);
         }
-    }
-}
-
-public static class DbModelPluginRegistration
-{
-    /// <summary>
-    /// Adds <typeparamref name="TPlugin"/>'s entities to the shared model and registers its migrations, which the startup
-    /// migrator applies after the platform and after any migrations the plugin depends on.
-    /// </summary>
-    public static IServiceCollection AddDbModelPlugin<TPlugin>(this IServiceCollection services)
-        where TPlugin : class, IDbModelBuilderPlugin, new()
-    {
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDbModelBuilderPlugin, TPlugin>());
-        services.TryAddEnumerable(ServiceDescriptor.Scoped<IDatabaseMigration, PluginDatabaseMigration<TPlugin>>());
-        return services;
     }
 }

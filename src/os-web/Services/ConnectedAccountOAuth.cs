@@ -26,18 +26,27 @@ internal static class ConnectedAccountOAuth
     internal const string MailOnlyKey = "mail-only";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
 
-    public static void AddConnectedAccounts(this WebApplicationBuilder builder) =>
-        AddConnectedAccounts(builder.Services, new ConnectedAccountSettings(Environment.GetEnvironmentVariable));
-
-    internal static void AddConnectedAccounts(IServiceCollection services, ConnectedAccountSettings settings)
+    public static void AddConnectedAccounts(this WebApplicationBuilder builder, Func<string, string?>? read = null)
     {
+        var services = builder.Services;
+        var definitions = builder.TayOs.AccountProviders.ToArray();
+        var settings = new ConnectedAccountSettings(definitions, read ?? Environment.GetEnvironmentVariable);
+        foreach (var provider in definitions)
+        {
+            if (settings.Find(provider.Kind.Id) is null)
+            {
+                services.RemoveAllKeyed<IAccountProvider>(provider.Kind.Id);
+            }
+        }
+        foreach (var client in builder.TayOs.ProviderHttpClients.ToArray())
+        {
+            ProviderHttpPolicy.ConfigureReadClient(services.AddHttpClient(client.Name));
+        }
         services.AddSingleton(settings);
         services.AddOptions<ConnectedAccountScopeOptions>();
         services.TryAddSingleton<ConnectedAccountScopes>();
         services.TryAddScoped<ConnectedAccountStore>();
         services.TryAddScoped<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
-        services.TryAddKeyedSingleton<IAccountProvider, GraphAccountProvider>(ConnectedAccountProviders.Graph);
-        services.AddTayOsGoogle(settings);
         var auth = services.AddAuthentication();
         foreach (var registration in settings.Enabled)
         {

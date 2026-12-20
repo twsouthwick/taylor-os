@@ -1,4 +1,6 @@
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Services;
 using Xunit;
 
 namespace TayOs.Google.Tests;
@@ -15,7 +17,7 @@ public sealed class GmailMailboxCleanupWriterTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
 
-        Assert.Equal(CleanupWriteResult.Moved, await Writer().MoveAsync(new HttpClient(transport), "synthetic-token", "id/1", destination, default));
+        Assert.Equal(CleanupWriteResult.Moved, await MoveAsync(transport, "id/1", destination));
 
         var (method, uri, auth, content) = transport.Requests[^1];
         Assert.Equal((HttpMethod.Post, url, "Bearer synthetic-token", body), (method, uri, auth, content));
@@ -30,8 +32,7 @@ public sealed class GmailMailboxCleanupWriterTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"labelIds\":[\"CATEGORY_UPDATES\"]}") });
 
-        Assert.Equal(CleanupWriteResult.NotInInbox, await Writer().MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", GmailCleanupDestination.Trash, default));
+        Assert.Equal(CleanupWriteResult.NotInInbox, await MoveAsync(transport, "id", GmailCleanupDestination.Trash));
         Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
     }
 
@@ -44,8 +45,7 @@ public sealed class GmailMailboxCleanupWriterTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK));
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Writer().MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", destination, default));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => MoveAsync(transport, "id", destination));
         Assert.Empty(transport.Requests);
     }
 
@@ -63,7 +63,7 @@ public sealed class GmailMailboxCleanupWriterTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
 
-        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await Writer().MoveAsync(new HttpClient(transport), "synthetic-token", "id", GmailCleanupDestination.Archive, default));
+        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await MoveAsync(transport, "id", GmailCleanupDestination.Archive));
     }
 
     // A Gmail write is sent once, never by the SDK's retrying transport: a server error, a transport failure or a success the
@@ -91,8 +91,7 @@ public sealed class GmailMailboxCleanupWriterTests
             };
         });
 
-        Assert.Equal(CleanupWriteResult.Unknown, await Writer().MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", destination, default));
+        Assert.Equal(CleanupWriteResult.Unknown, await MoveAsync(transport, "id", destination));
         Assert.Single(transport.Requests, r => r.Method == HttpMethod.Post);
     }
 
@@ -103,8 +102,7 @@ public sealed class GmailMailboxCleanupWriterTests
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
 
-        Assert.Equal(CleanupWriteResult.Failed, await Writer().MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", GmailCleanupDestination.Trash, default));
+        Assert.Equal(CleanupWriteResult.Failed, await MoveAsync(transport, "id", GmailCleanupDestination.Trash));
         Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
     }
 
@@ -120,5 +118,11 @@ public sealed class GmailMailboxCleanupWriterTests
         }
     }
 
-    private static GmailMailboxCleanupWriter Writer() => new();
+    private static async Task<CleanupWriteResult> MoveAsync(HttpMessageHandler transport, string id, string destination)
+    {
+        using var client = new HttpClient(transport);
+        using var host = GoogleTestServices.CreateBuilder().Build();
+        var writer = host.Services.GetRequiredKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google);
+        return await writer.MoveAsync(client, "synthetic-token", id, destination, default);
+    }
 }

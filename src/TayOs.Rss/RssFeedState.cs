@@ -4,7 +4,7 @@ using TayOs.Feeds;
 
 namespace TayOs.Rss;
 
-public sealed class RssFeedState : IOwnedEntity
+internal sealed class RssFeedState : IOwnedEntity
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid OwnerId { get; set; }
@@ -17,15 +17,15 @@ public sealed class RssFeedState : IOwnedEntity
     public Guid CredentialRevision { get; set; }
 }
 
-public static class RssFeedStateSets
+internal static class RssFeedStateSets
 {
     extension(TayOsDbContextBase db)
     {
-        public DbSet<RssFeedState> RssFeedStates => db.Set<RssFeedState>();
+        internal DbSet<RssFeedState> RssFeedStates => db.Set<RssFeedState>();
     }
 }
 
-public sealed class RssFeedStateModel : IDbModelBuilderPlugin
+internal sealed class RssFeedStateModel : IDbModelBuilderPlugin
 {
     public string Name => "rss";
     public string? Schema => "rss";
@@ -47,7 +47,7 @@ public sealed class RssFeedStateModel : IDbModelBuilderPlugin
     }
 }
 
-public sealed class RssFeedStateDesignFactory : PluginMigrationsDesignFactory<RssFeedStateModel>
+internal sealed class RssFeedStateDesignFactory : PluginMigrationsDesignFactory<RssFeedStateModel>
 {
     protected override void ConfigureProvider(DbContextOptionsBuilder options) =>
         options.UseNpgsql("Host=127.0.0.1;Database=taylordb");
