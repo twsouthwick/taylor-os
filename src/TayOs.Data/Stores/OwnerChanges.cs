@@ -4,11 +4,6 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal interface IOwnerChangePublisher
-{
-    void Publish(Guid ownerId, ChangeTopic topic);
-}
-
 internal sealed class OwnerChanges(TimeProvider time, ILogger<OwnerChanges> logger) : IOwnerChangePublisher
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);

@@ -13,17 +13,35 @@ internal sealed class DatabaseRetention(IServiceScopeFactory scopes, TimeProvide
         using var timer = new PeriodicTimer(Interval, time);
         do
         {
+            await PruneAsync(stoppingToken);
+        }
+        while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    /// <summary>Prunes the platform's expired data, then runs each module's <see cref="IRetentionPolicy"/>.</summary>
+    internal async Task PruneAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = await scopes.CreateSystemScopeAsync();
+        await RunAsync(() => scope.ServiceProvider.GetRequiredService<DatabaseRetentionStore>().PruneAsync(stoppingToken),
+            exception => logger.LogWarning(exception, "Could not prune expired dashboard data. Retention will retry on its next run."));
+        foreach (var policy in scope.ServiceProvider.GetServices<IRetentionPolicy>())
+        {
+            // One policy's transient failure doesn't stop the others.
+            await RunAsync(() => policy.PruneAsync(time.GetUtcNow(), stoppingToken), exception => logger.LogWarning(exception,
+                "Could not run retention policy {RetentionPolicy}. It will retry on its next run.", policy.GetType().Name));
+        }
+
+        async Task RunAsync(Func<Task> prune, Action<Exception> logFailure)
+        {
             try
             {
-                await using var scope = await scopes.CreateSystemScopeAsync();
-                await scope.ServiceProvider.GetRequiredService<DatabaseRetentionStore>().PruneAsync(stoppingToken);
+                await prune();
             }
             catch (Exception exception) when (TransientDatabaseFailure.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
             {
-                logger.LogWarning(exception, "Could not prune expired dashboard data. Retention will retry on its next run.");
+                logFailure(exception);
             }
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 }
 

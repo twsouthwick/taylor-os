@@ -85,12 +85,7 @@ internal static class DashboardHost
                 client.MaxResponseContentBufferSize = SyncInboxJobHandler.MaxResponseBytes;
             })
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
-        services.AddOptions<InboxSyncOptions>()
-            .BindConfiguration("InboxSync")
-            .Validate(options => options.Interval >= TimeSpan.FromMinutes(1), "Inbox sync requires an interval of at least one minute.")
-            .ValidateOnStart();
-        services.AddSingleton<InboxSyncScheduler>();
-        services.AddHostedService(provider => provider.GetRequiredService<InboxSyncScheduler>());
+        services.AddInboxSync(configuration);
         // Embeddings stay behind IEmbeddingGenerator and fail closed until a provider is configured.
         return services.AddTayOsEmbeddings(configuration);
     }

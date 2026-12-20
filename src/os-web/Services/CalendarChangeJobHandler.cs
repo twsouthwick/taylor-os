@@ -210,7 +210,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             throw Stale();
         }
         // The account has calendar changes only where its provider supports them and the grant includes calendar access.
-        var account = binder.Bind(grant) ?? throw Reconnect();
+        var account = await binder.BindAsync(grant, ct) ?? throw Reconnect();
         if (destination)
         {
             _label = account.Provider.CalendarLabel;

@@ -18,6 +18,9 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         // A manual or scheduled refresh is acknowledged as the account's active refresh.
         services.AddJob<DashboardJobPayload, SyncCalendarJobHandler>(CalendarJobKinds.SyncCalendar, replaySafe: true,
             coalescing: JobCoalescing.SameKindAndConnection);
+        // Every account with calendar reads refreshes on Today's agenda interval, including its first refresh after connecting.
+        services.AddAccountSync<ICalendarReadFeature>(CalendarJobKinds.SyncCalendar, CalendarAgendaCache.RefreshInterval,
+            "Today", "Scheduled calendar refresh");
     }
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -30,7 +33,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
             execution.Log.LogInformation("Checking the calendar connection and permissions.");
             var grant = await accounts.GetGrantAsync(alias, ct);
-            var account = grant is null ? null : binder.Bind(grant);
+            var account = grant is null ? null : await binder.BindAsync(grant, ct);
             // The account binds calendar reads only when its provider supports them and the grant includes calendar access.
             if (grant is null || account?.Calendar is not { } calendar)
             {

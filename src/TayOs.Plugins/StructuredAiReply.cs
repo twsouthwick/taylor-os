@@ -2,9 +2,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace TayOs.Application;
+namespace TayOs.Ai;
 
-internal static class StructuredAiReply
+/// <summary>Reads and cleans an AI model's structured JSON reply. Treat the reply as untrusted input.</summary>
+public static class StructuredAiReply
 {
     private static readonly JsonSerializerOptions ReplyOptions = new()
     {

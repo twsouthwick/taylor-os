@@ -298,6 +298,7 @@ internal static class JobWorkerExtensions
             tayOs.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(JobKind.AnalyzeDashboard, replaySafe: true);
             services.TryAddScoped<JobLogStore>();
             services.AddHostedService<JobWorker>();
+            services.AddAccountSyncScheduler();
             return tayOs;
         }
     }
