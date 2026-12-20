@@ -34,7 +34,7 @@ internal sealed class SyncInboxJobHandler(
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             fence = fence with { GrantRevision = grant.Revision };
             // An unknown provider, or a grant without mail, has no Inbox to read until the owner reconnects.
-            var changes = binder.Bind(grant)?.Get<IInboxChangesFeature>()
+            var changes = binder.Bind(grant)?.Inbox
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 
             var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(alias, grant.Revision, ct);

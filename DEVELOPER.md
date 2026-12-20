@@ -418,8 +418,9 @@ its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
 `Microsoft.Extensions.Features` package for the collection (its types are in the
 `Microsoft.AspNetCore.Http.Features` namespace) and doesn't reference the ASP.NET Core framework.
 
-`IConnectedAccount` derives from `IFeatureHost` (`Features` and `ChangeToken`), which has the
-`Get<T>`, `Has<T>` and `Require<T>` extensions. The public feature contracts live in Core:
+`IConnectedAccount` derives from `IFeatureHost` (`Features` and `ChangeToken`). Use the standard
+collection API: `Features.Get<T>()` returns the bound implementation or null, and
+`Features.GetRequiredFeature<T>()` throws `InvalidOperationException` when it's missing. The public feature contracts live in Core:
 `TayOs.Mail` (`IInboxChangesFeature`, `IConversationFeature`, `IMessageLinkFeature`, `IMailMoveFeature`
 and the records they use) and `TayOs.Calendar` (`ICalendarReadFeature`, `ICalendarWriteFeature`). The
 provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProviderBase`, `AccountBinding`,
@@ -432,19 +433,19 @@ from the current user's stored grant, capabilities and settings, with a token so
 It never caches or shares accounts, so each call reads only that user's grant. A job that has
 already read the grant, and fences its own writes on that grant's revision, binds it with the
 internal `IConnectedAccountBinder.Bind(grant)` instead of reading it again. Read a feature with
-`account.Inbox`, `account.Conversations`, `account.MessageLink`, `account.Calendar` or
-`account.CalendarWrites`; `account.CanCleanUp` checks for the move feature. Use `Get<T>()` and
-`Has<T>()` for other features. `account.Require<T>()` throws
-`FeatureUnavailableException` when it's missing: `NotAllowed` when the provider supports the
-feature but the grant or settings don't allow it, or `NotSupported` when the provider can't. Its
-message names only the feature and the source kind (from the `FeatureSupport` the resolver sets). The
-job worker maps these to the Reconnect status and a permanent `feature_not_supported` failure
-(`AccountFeatureFailures.ToJobFailure`). A feature's presence is a snapshot, not an authorization
+`account.Inbox`, `account.Conversations`, `account.MessageLink`, `account.Calendar`,
+`account.CalendarWrites` or `account.Cleanup`, which return null when the account doesn't have it,
+and `account.Features.Get<T>()` for others. Use `GetRequiredFeature<T>()` only where a missing
+feature is a bug. Where it's expected, check for null and explain the failure from the state that
+decides it. For example, `CalendarChangeJobHandler` asks for a reconnect when a component
+registered calendar write scopes that the grant doesn't allow, and otherwise reports that the
+provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
 check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision and `CleanupEnabled`.
 
 Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
-while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label, its `SupportedFeatures`
-and `BindFeatures`, which adds the features one account has. Its static `ReadConfiguration` builds an
+while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label and
+`BindFeatures`, which adds the features one account has. The bound collection is the only record of
+what an account can do; there's no separate list of supported features. Its static `ReadConfiguration` builds an
 `AccountProviderRegistration` (client, authorization, token and user info endpoints, sign-in scopes and
 extra authorization parameters) from its environment variables. Providers never run OAuth: the host's
 `ConnectedAccountOAuthHandler` maps the registration onto `OAuthOptions` and runs the PKCE code
@@ -476,7 +477,7 @@ once and reads again, and reports an unreadable token response as `CalendarPaylo
 `ICalendarWriteFeature` previews and applies reviewed calendar changes. Only Outlook binds it
 (`GraphCalendarWriteFeature`), when the account has the Calendar capability and `AddMicrosoft`
 registered `Calendars.ReadWrite` as part of it; the Calendar
-pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
+pane offers changes for accounts that have it bound. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
 Mail code uses four features. Both providers bind `IInboxChangesFeature` (Graph
@@ -504,7 +505,7 @@ Provider extensions compose at three levels:
    `ListAsync` and lookup by alias) and feed sources (`user.Feeds`) as read-only features. The user's
    one-shot change token observes both account and feed changes.
 3. **Account:** Implement `IAccountProvider` (usually deriving from `AccountProviderBase`) with its
-   `SupportedFeatures` and `BindFeatures`. Bind against the stored grant and the public services
+   `BindFeatures`. Bind against the stored grant and the public services
    available from `AccountBinding`, such as `IHtmlToText` for message bodies. Keep implementation
    types internal and test through the builder, provider contract and bound features.
 
@@ -514,9 +515,9 @@ To add a feature:
    take no `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
 2. Register the feature's consent requirements with `AddAccountScopes(..., typeof(TFeature), ...)`.
 3. In each provider that supports it, set it in `BindFeatures` only when `binding.Allows(typeof(TFeature))`
-   (or use `AccountProviderBase.Bind`), and add it to `SupportedFeatures`.
+   (or use `AccountProviderBase.Bind`).
 4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an
-   allowed grant and a missing scope or setting; don't treat `SupportedFeatures` as permission.
+   allowed grant and a missing scope or setting; don't treat a bound feature as permission.
 
 ## Outlook requests
 

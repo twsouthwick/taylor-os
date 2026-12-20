@@ -31,15 +31,6 @@ internal static class TestAccountProviders
 
     public static void AddTestMicrosoft(this IServiceCollection services) => services.AddPlugin(tayOs => tayOs.AddMicrosoft());
 
-    /// <summary>The Outlook provider's feature list, read through its public registration.</summary>
-    public static IReadOnlyCollection<Type> GraphFeatures()
-    {
-        var services = new ServiceCollection();
-        services.AddTestMicrosoft();
-        using var provider = services.BuildServiceProvider();
-        return provider.GetRequiredKeyedService<IAccountProvider>(ConnectedAccountProviders.Graph).SupportedFeatures;
-    }
-
     private static void AddPlugin(this IServiceCollection services, Action<ITayOsBuilder> add)
     {
         var builder = Host.CreateEmptyApplicationBuilder(null);

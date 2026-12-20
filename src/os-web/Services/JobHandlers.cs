@@ -101,18 +101,6 @@ internal sealed class TransientJobException(string? userMessage = null, string e
 internal sealed class JobReconnectException(string? userMessage = null, string errorCode = "reconnect")
     : JobFailureException(errorCode, userMessage);
 
-internal static class AccountFeatureFailures
-{
-    /// <summary>
-    /// Maps a missing account feature to a job failure: one the grant or settings don't allow needs a reconnect in Accounts,
-    /// and one the provider can't do fails permanently.
-    /// </summary>
-    public static JobFailureException ToJobFailure(this FeatureUnavailableException exception) =>
-        exception.Reason == FeatureUnavailableReason.NotAllowed
-            ? new JobReconnectException("Reconnect the account in Accounts to allow this.", "feature_not_allowed")
-            : new JobFailedException("feature_not_supported", $"{exception.SourceKind} accounts don't support this.");
-}
-
 /// <summary>A permanent, explained failure. Retrying without a change from the owner won't help.</summary>
 internal sealed class JobFailedException(string errorCode, string userMessage)
     : JobFailureException(errorCode, userMessage);

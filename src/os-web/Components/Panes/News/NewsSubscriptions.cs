@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Http.Features;
 using TayOs.Services;
 using TayOs.Services.News;
 
@@ -157,7 +158,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
             return false;
         }
 
-        var response = await binder.Bind(FeedSourceKind.Opml, uri).Require<IFeedListFeature>().ReadAsync(ct);
+        var response = await binder.Bind(FeedSourceKind.Opml, uri).Features.GetRequiredFeature<IFeedListFeature>().ReadAsync(ct);
         return await lists.InsertAsync(response.CanonicalUrl.AbsoluteUri, response.Metadata ?? response.CanonicalUrl.Host, ct);
     }
 

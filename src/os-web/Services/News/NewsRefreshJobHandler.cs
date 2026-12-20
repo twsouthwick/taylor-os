@@ -136,20 +136,23 @@ internal sealed class NewsRefreshJobHandler(
         try
         {
             var source = await sources.GetAsync(id, ct);
-            if (source is null || source.Has<PausedFeedSource>())
+            if (source is null || source.Features.Get<PausedFeedSource>() is not null)
             {
                 return null;
             }
-            response = await source.Require<IFeedEntriesFeature>().ReadAsync(ct);
-        }
-        catch (FeatureUnavailableException ex) when (ex.Reason == FeatureUnavailableReason.NotAllowed)
-        {
-            feedSignInRequired = true;
-            error = new FeedInputException(NewsCredentialStore.SignInReason);
-        }
-        catch (FeatureUnavailableException ex)
-        {
-            error = new FeedInputException(ex.Message);
+            if (source.Features.Get<IFeedEntriesFeature>() is { } entries)
+            {
+                response = await entries.ReadAsync(ct);
+            }
+            else if (source.Features.Get<FeedSignInRequired>() is not null)
+            {
+                feedSignInRequired = true;
+                error = new FeedInputException(NewsCredentialStore.SignInReason);
+            }
+            else
+            {
+                error = new FeedInputException($"{source.Kind.Label} sources can't be read.");
+            }
         }
         catch (FeedInputException ex) when (ex.Status is 401 or 403)
         {

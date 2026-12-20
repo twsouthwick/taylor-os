@@ -66,6 +66,11 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
     /// <summary>The extra scopes the explicit enable-cleanup flow asks for. Empty when no component needs them.</summary>
     public string[] Cleanup(string provider) => Select(provider, use: u => u == ConnectedAccountScopeUse.Cleanup);
 
+    /// <summary>True when a component registered scopes for <paramref name="feature"/> from this provider.</summary>
+    public bool Requests(string provider, Type feature) =>
+        _requests.Any(request => request.Provider == provider && request.Feature == feature
+            && request.Use != ConnectedAccountScopeUse.Cleanup);
+
     /// <summary>True when a registered component needs <paramref name="capability"/> from this provider.</summary>
     public bool Supports(string provider, ConnectedAccountCapabilities capability) =>
         Select(provider, capability, u => u != ConnectedAccountScopeUse.Cleanup).Length > 0;
