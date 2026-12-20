@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 
 namespace TayOs.Services;
@@ -23,5 +24,19 @@ internal sealed class DatabaseRetention(IServiceScopeFactory scopes, TimeProvide
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+}
+
+internal static class DatabaseRetentionExtensions
+{
+    extension(IServiceCollection services)
+    {
+        /// <summary>Registers the hourly retention sweep of expired owner data.</summary>
+        public IServiceCollection AddDatabaseRetention()
+        {
+            services.TryAddSingleton<DatabaseRetentionStore>();
+            services.AddHostedService<DatabaseRetention>();
+            return services;
+        }
     }
 }

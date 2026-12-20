@@ -5,7 +5,7 @@ The .NET 11 Blazor dashboard is the supported Taylor OS surface. The separate No
 Start with the [developer quick start](../DEVELOPER.md#developer-quick-start). For hosted configuration, use the [operations guide](../deploy/OPERATIONS.md).
 
 ## Architecture
-- `src/os-web` is the main application. It is a Razor Components app (`Program.cs` wires up interactive server rendering and the app-level service registrations).
+- `src/os-web` is the main application. It is a Razor Components app. `Program.cs` only composes the host (`AddDashboard()`, `builder.TayOs.AddPlatform()`, the providers and features, then `UseDashboard()` and `MapDashboard()`); each registration is an extension block in the file of the class it registers, uses `TryAdd…` and doesn't depend on call order. Don't add registrations, options binding or logging to `Program.cs`. See [service registration](../DEVELOPER.md#service-registration).
 - `src/TayOs.AppHost` is the composition root for local runtime wiring. Register dependencies here with Aspire patterns such as `builder.AddDotnetProject(...)`, `builder.AddContainer(...)`, `AddRedis(...)`, etc., rather than hard-coding local service URLs or connection strings in app code.
 - The reusable dashboard shell lives in `src/os-web/Components/DashboardShell.razor`. `Home.razor` passes live state in a `PaneViewContext` to `PaneViewManager`, which composes the registered panes into `DashboardTab` entries.
 - Dashboard tabs submit `TabWorkRequest` and display `WorkItemProgress` (`src/TayOs.Core/Models/WorkItemContracts.cs`) through `IAgentOrchestratorService`. Its `PostgresAgentOrchestrator` implementation uses `PostgresJobQueue` for durable, owner-scoped job operations; `JobWorker` executes queued jobs and records their progress and outcomes.

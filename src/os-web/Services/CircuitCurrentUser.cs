@@ -72,3 +72,23 @@ internal sealed class CircuitCurrentUser(AuthenticationStateProvider authenticat
 
     public void Dispose() => authentication.AuthenticationStateChanged -= AuthenticationChanged;
 }
+
+internal static class CircuitCurrentUserExtensions
+{
+    extension(IServiceCollection services)
+    {
+        /// <summary>Binds the signed-in owner to each Blazor circuit and cascades the current user to components.</summary>
+        public IServiceCollection AddCircuitCurrentUser()
+        {
+            if (services.Any(d => d.ServiceType == typeof(CircuitHandler) && d.ImplementationType == typeof(CircuitCurrentUser)))
+            {
+                return services;
+            }
+
+            services.AddCascadingAuthenticationState();
+            services.AddCascadingValue(provider => provider.GetRequiredService<ICurrentUser>());
+            services.AddScoped<CircuitHandler, CircuitCurrentUser>();
+            return services;
+        }
+    }
+}
