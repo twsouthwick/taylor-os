@@ -1,15 +1,15 @@
 using System.Net;
 using System.Text.Json;
+using Google.Apis.Calendar.v3.Data;
 using Microsoft.AspNetCore.WebUtilities;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Google.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class GoogleCalendarProviderTests
 {
-    private const string ClientId = "synthetic-client.apps.googleusercontent.com";
     private static readonly DateTimeOffset Start = new(2026, 3, 9, 0, 0, 0, TimeSpan.Zero);
 
     [Theory]
@@ -192,31 +192,22 @@ public sealed class GoogleCalendarProviderTests
     public async Task AGrantForAnotherClientRequiresReconnectBeforeAnyRequest()
     {
         using var client = new HttpClient(new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request.")));
-        var provider = new GoogleCalendarProvider(client, Settings());
+        var provider = new GoogleCalendarProvider(client, isCurrentClient: false);
 
         var error = await Assert.ThrowsAsync<AccountProviderException>(() => provider.ReadCalendarsAsync(
-            new("synthetic-access", "synthetic-refresh", Start.AddDays(1), "other.apps.googleusercontent.com"), Start, Start.AddDays(7), default));
+            "synthetic-access", Start, Start.AddDays(7), default));
 
         Assert.Equal(AccountProviderFailure.ReconnectRequired, error.Failure);
     }
 
     private static Task<ProviderCalendar[]> ReadAsync(HttpClient client, CancellationToken ct = default)
     {
-        var provider = new GoogleCalendarProvider(client, Settings());
-        return provider.ReadCalendarsAsync(new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId),
+        var provider = new GoogleCalendarProvider(client, isCurrentClient: true);
+        return provider.ReadCalendarsAsync("synthetic-access",
             Start, Start.AddDays(7), ct);
     }
 
-    private static Google.Apis.Calendar.v3.Data.Event Event(string json) =>
-        GoogleSdkSession.Decode<Google.Apis.Calendar.v3.Data.Event>(GoogleSdkSession.Calendar, json);
-
-    private static ConnectedAccountSettings Settings() => new(key => key switch
-    {
-        "GOOGLE_CLIENT_ID" => ClientId,
-        "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
-        "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
-        _ => null
-    });
+    private static Event Event(string json) => GoogleSdkSession.Decode<Event>(GoogleSdkSession.Calendar, json);
 
     private sealed class StubTransport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {

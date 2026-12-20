@@ -72,7 +72,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph,
             (_, _) => new FakeCalendarAccountProvider(new GraphAccountProvider(clock), fake));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Google,
-            (_, _) => new FakeCalendarAccountProvider(new GoogleAccountProvider(), fake));
+            (_, _) => new FakeCalendarAccountProvider(GoogleRegistration.CreateProvider(), fake));
         ConnectedAccountResolver.Register(services);
         await using var provider = services.BuildServiceProvider();
         ICalendarPaneSource calendars(Guid owner) => provider.For<ICalendarPaneSource>(owner);

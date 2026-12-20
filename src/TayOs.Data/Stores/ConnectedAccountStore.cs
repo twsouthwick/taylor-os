@@ -11,12 +11,6 @@ internal sealed record ConnectedAccountInfo(string Id, string Provider, string D
 
 internal sealed record ReconnectTarget(string Id, Guid Revision);
 
-internal static class ConnectedAccountProviders
-{
-    internal const string Graph = "graph";
-    internal const string Google = "google";
-}
-
 internal interface IConnectedAccountStore
 {
     Task<ConnectedAccountInfo[]> ListAsync(CancellationToken ct);

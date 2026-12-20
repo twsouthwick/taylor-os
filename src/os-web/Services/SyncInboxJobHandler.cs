@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
+using TayOs.Google;
 using TayOs.Models;
 
 namespace TayOs.Services;
@@ -27,7 +28,7 @@ internal sealed class SyncInboxJobHandler(
         .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
             ConnectedAccountScopeUse.Required, "Mail.Read")
         .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Mail,
-            ConnectedAccountScopeUse.Required, "https://www.googleapis.com/auth/gmail.readonly");
+            ConnectedAccountScopeUse.Required, GoogleAccountProvider.MailReadScope);
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {

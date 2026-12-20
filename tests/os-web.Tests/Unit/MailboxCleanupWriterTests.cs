@@ -10,69 +10,33 @@ public sealed class MailboxCleanupWriterTests
 {
     // The Graph SDK names the move action's parameter as Graph's metadata does (DestinationId); Graph matches it case-insensitively.
     [Theory]
-    [InlineData(ConnectedAccountProviders.Graph, CleanupGrouping.OutlookArchive,
+    [InlineData(CleanupGrouping.OutlookArchive,
         "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"DestinationId\":\"archive\"}")]
-    [InlineData(ConnectedAccountProviders.Graph, CleanupGrouping.OutlookDeletedItems,
+    [InlineData(CleanupGrouping.OutlookDeletedItems,
         "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"DestinationId\":\"deleteditems\"}")]
-    [InlineData(ConnectedAccountProviders.Google, CleanupGrouping.GmailArchive,
-        "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1/modify", "{\"removeLabelIds\":[\"INBOX\"]}")]
-    [InlineData(ConnectedAccountProviders.Google, CleanupGrouping.GmailTrash,
-        "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1/trash", "")]
-    public async Task EachDestinationIsASingleRecoverablePost(string provider, string destination, string url, string body)
+    public async Task EachDestinationIsASingleRecoverablePost(string destination, string url, string body)
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
 
-        Assert.Equal(CleanupWriteResult.Moved, await Writer(provider).MoveAsync(new HttpClient(transport), "synthetic-token", "id/1", destination, default));
+        Assert.Equal(CleanupWriteResult.Moved, await Writer().MoveAsync(new HttpClient(transport), "synthetic-token", "id/1", destination, default));
 
         var (method, uri, auth, content) = transport.Requests[^1];
         Assert.Equal((HttpMethod.Post, url, "Bearer synthetic-token", body), (method, uri, auth, content));
-        // Only Trash reads the message's labels first; nothing else is sent.
-        Assert.All(transport.Requests[..^1], r => Assert.Equal((HttpMethod.Get,
-            "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1?format=minimal"), (r.Method, r.Uri)));
-        Assert.Equal(destination == CleanupGrouping.GmailTrash ? 2 : 1, transport.Requests.Count);
-    }
-
-    [Fact]
-    public async Task GmailMailNoLongerInTheInboxIsNotTrashed()
-    {
-        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"labelIds\":[\"CATEGORY_UPDATES\"]}") });
-
-        Assert.Equal(CleanupWriteResult.NotInInbox, await Writer(ConnectedAccountProviders.Google).MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", CleanupGrouping.GmailTrash, default));
-        Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
+        Assert.Single(transport.Requests);
     }
 
     private const string InInbox = "{\"labelIds\":[\"INBOX\",\"UNREAD\"]}";
 
     [Theory]
-    [InlineData(ConnectedAccountProviders.Graph, CleanupGrouping.GmailTrash)]
-    [InlineData(ConnectedAccountProviders.Google, CleanupGrouping.OutlookDeletedItems)]
-    [InlineData(ConnectedAccountProviders.Graph, "recoverableitemspurges")]
-    [InlineData(ConnectedAccountProviders.Google, "SPAM")]
-    public async Task AnyOtherDestinationIsRefusedBeforeAnyRequest(string provider, string destination)
+    [InlineData(CleanupGrouping.GmailTrash)]
+    [InlineData("recoverableitemspurges")]
+    public async Task AnyOtherDestinationIsRefusedBeforeAnyRequest(string destination)
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK));
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Writer(provider).MoveAsync(new HttpClient(transport),
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Writer().MoveAsync(new HttpClient(transport),
             "synthetic-token", "id", destination, default));
         Assert.Empty(transport.Requests);
-    }
-
-    [Theory]
-    [InlineData(HttpStatusCode.NotFound, "", "NotFound")]
-    [InlineData(HttpStatusCode.Unauthorized, "", "ReconnectRequired")]
-    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"code\":403}}", "ReconnectRequired")]
-    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"rateLimitExceeded\"}]}}", "Throttled")]
-    [InlineData(HttpStatusCode.TooManyRequests, "", "Throttled")]
-    [InlineData(HttpStatusCode.GatewayTimeout, "", "Unknown")]
-    [InlineData(HttpStatusCode.InternalServerError, "", "Unknown")]
-    [InlineData(HttpStatusCode.BadGateway, "", "Unknown")]
-    [InlineData(HttpStatusCode.BadRequest, "", "Failed")]
-    public async Task ProviderResponsesMapToOutcomes(HttpStatusCode status, string body, string expected)
-    {
-        var transport = new Transport(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
-
-        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await Writer(ConnectedAccountProviders.Google).MoveAsync(new HttpClient(transport), "synthetic-token", "id", CleanupGrouping.GmailArchive, default));
     }
 
     [Theory]
@@ -92,7 +56,7 @@ public sealed class MailboxCleanupWriterTests
             return response;
         });
 
-        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await Writer(ConnectedAccountProviders.Graph).MoveAsync(new HttpClient(transport),
+        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await Writer().MoveAsync(new HttpClient(transport),
             "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
         Assert.Single(transport.Requests);
     }
@@ -108,51 +72,9 @@ public sealed class MailboxCleanupWriterTests
             return response;
         });
 
-        Assert.Equal(CleanupWriteResult.ReconnectRequired, await Writer(ConnectedAccountProviders.Graph).MoveAsync(new HttpClient(transport),
+        Assert.Equal(CleanupWriteResult.ReconnectRequired, await Writer().MoveAsync(new HttpClient(transport),
             "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
         Assert.Single(transport.Requests);
-    }
-
-    // A Gmail write is sent once, never by the SDK's retrying transport: a server error, a transport failure or a success the
-    // SDK can't read as the changed message leaves the outcome unknown rather than retrying or reporting success.
-    [Theory]
-    [InlineData(CleanupGrouping.GmailArchive, "503")]
-    [InlineData(CleanupGrouping.GmailArchive, "throw")]
-    [InlineData(CleanupGrouping.GmailArchive, "not json")]
-    [InlineData(CleanupGrouping.GmailTrash, "503")]
-    [InlineData(CleanupGrouping.GmailTrash, "throw")]
-    [InlineData(CleanupGrouping.GmailTrash, "not json")]
-    public async Task AnUnconfirmedGmailWriteIsSentOnceAndLeftUnknown(string destination, string outcome)
-    {
-        var transport = new Transport(request =>
-        {
-            if (request.Method == HttpMethod.Get)
-            {
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) };
-            }
-            return outcome switch
-            {
-                "throw" => throw new HttpRequestException("connection reset"),
-                "503" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Headers = { RetryAfter = new(TimeSpan.Zero) } },
-                _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(outcome) }
-            };
-        });
-
-        Assert.Equal(CleanupWriteResult.Unknown, await Writer(ConnectedAccountProviders.Google).MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", destination, default));
-        Assert.Single(transport.Requests, r => r.Method == HttpMethod.Post);
-    }
-
-    [Theory]
-    [InlineData("not json")]
-    [InlineData("{\"labelIds\":\"INBOX\"}")]
-    public async Task AnUnreadableGmailLabelCheckTrashesNothing(string body)
-    {
-        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
-
-        Assert.Equal(CleanupWriteResult.Failed, await Writer(ConnectedAccountProviders.Google).MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", CleanupGrouping.GmailTrash, default));
-        Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
     }
 
     [Fact]
@@ -160,7 +82,7 @@ public sealed class MailboxCleanupWriterTests
     {
         var transport = new Transport(_ => throw new HttpRequestException("connection reset"));
 
-        Assert.Equal(CleanupWriteResult.Unknown, await Writer(ConnectedAccountProviders.Graph).MoveAsync(new HttpClient(transport),
+        Assert.Equal(CleanupWriteResult.Unknown, await Writer().MoveAsync(new HttpClient(transport),
             "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
     }
 
@@ -176,6 +98,5 @@ public sealed class MailboxCleanupWriterTests
         }
     }
 
-    private static IMailboxCleanupWriter Writer(string provider) => provider == ConnectedAccountProviders.Graph
-        ? new GraphMailboxCleanupWriter() : new GmailMailboxCleanupWriter();
+    private static GraphMailboxCleanupWriter Writer() => new();
 }

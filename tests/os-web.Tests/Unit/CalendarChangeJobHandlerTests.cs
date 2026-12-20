@@ -109,7 +109,7 @@ public sealed class CalendarChangeJobHandlerTests
     {
         var test = new Harness();
         // An Outlook grant that doesn't allow writes needs a reconnect; Google accounts can't be changed at all.
-        test.Bind(test.Destination, providerSupportsWrites ? GraphAccountProvider.ProviderKind : GoogleAccountProvider.ProviderKind,
+        test.Bind(test.Destination, AccountProviderKinds.Find(providerSupportsWrites ? ConnectedAccountProviders.Graph : ConnectedAccountProviders.Google)!,
             providerSupportsWrites ? [typeof(ICalendarWriteFeature)] : [], feature: null);
 
         var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(

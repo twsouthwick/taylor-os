@@ -69,6 +69,14 @@ public sealed class PersistenceBoundaryTests
     }
 
     [Fact]
+    public void TheHostUsesGoogleThroughTheProviderAssemblyNotTheSdk()
+    {
+        var references = typeof(ConnectedAccountResolver).Assembly.GetReferencedAssemblies();
+        Assert.Contains(references, reference => reference.Name == "TayOs.Google");
+        Assert.DoesNotContain(references, reference => reference.Name?.StartsWith("Google.Apis", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
     public void OnlyDatabaseBootstrapAndSystemPathsMayBypassOwnerScoping()
     {
         string[] rawFactoryExemptions =

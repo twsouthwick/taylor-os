@@ -14,8 +14,8 @@ internal static partial class CleanupGrouping
     internal const string OutlookDeletedItems = "deleteditems";
 
     // Gmail label changes: archive removes the INBOX label, delete moves the message to Trash.
-    internal const string GmailArchive = "remove-label:INBOX";
-    internal const string GmailTrash = "TRASH";
+    internal const string GmailArchive = GmailCleanupDestination.Archive;
+    internal const string GmailTrash = GmailCleanupDestination.Trash;
 
     /// <summary>The provider destination for a suggestion, or null when the provider or suggestion can't be cleaned up.</summary>
     internal static string? Destination(string provider, MailSuggestion suggestion) => (provider, suggestion) switch

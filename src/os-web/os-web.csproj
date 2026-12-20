@@ -11,8 +11,6 @@
 
   <ItemGroup>
     <PackageReference Include="AngleSharp" Version="1.10.1" />
-    <PackageReference Include="Google.Apis.Calendar.v3" Version="1.79.0.4358" />
-    <PackageReference Include="Google.Apis.Gmail.v1" Version="1.79.0.4352" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
     <!-- Pin OIDC's transitive cryptography dependency to the patched .NET 10 release (GHSA-jhxf-6qff-p2jg). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
@@ -36,6 +34,7 @@
     <ProjectReference Include="..\TayOs.Application\TayOs.Application.csproj" />
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
+    <ProjectReference Include="..\TayOs.Google\TayOs.Google.csproj" />
     <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
     <ProjectReference Include="..\TayOs.ServiceDefaults\TayOs.ServiceDefaults.csproj" />
     <Using Include="TayOs.Accounts" />

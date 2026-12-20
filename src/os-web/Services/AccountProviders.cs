@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Features;
+using TayOs.Google;
 
 namespace TayOs.Services;
 
@@ -91,56 +92,6 @@ internal sealed class OutlookMessageLink : IMessageLinkFeature
     public static readonly OutlookMessageLink Instance = new();
 
     public string WebLink(string messageId) => $"https://outlook.office.com/mail/inbox/id/{Uri.EscapeDataString(messageId)}";
-}
-
-/// <summary>Gmail and Google Calendar accounts.</summary>
-internal sealed class GoogleAccountProvider : AccountProviderBase
-{
-    internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Google, "Gmail")
-    {
-        Service = "Google",
-        CalendarLabel = "Google"
-    };
-    internal static readonly string[] Scopes = ["openid", "profile", "email"];
-
-    public override AccountProviderKind Kind => ProviderKind;
-    public override IReadOnlyCollection<Type> SupportedFeatures => AccountProviderFeatures.Common;
-
-    /// <summary>Reads the <c>GOOGLE_*</c> settings. Not configured when neither is set.</summary>
-    public static AccountProviderConfiguration ReadConfiguration(Func<string, string?> read)
-    {
-        var clientId = read("GOOGLE_CLIENT_ID");
-        var secret = read("GOOGLE_CLIENT_SECRET");
-        if (clientId is null && secret is null)
-        {
-            return AccountProviderConfiguration.NotConfigured(ProviderKind);
-        }
-
-        List<string> invalid = [];
-        if (!AccountProviderFeatures.IsCredential(clientId) || !clientId!.EndsWith(".apps.googleusercontent.com", StringComparison.Ordinal))
-            invalid.Add("GOOGLE_CLIENT_ID");
-        if (!AccountProviderFeatures.IsCredential(secret))
-            invalid.Add("GOOGLE_CLIENT_SECRET");
-        if (invalid.Count != 0)
-        {
-            return AccountProviderConfiguration.Invalid(ProviderKind, invalid);
-        }
-
-        // Offline access and consent make Google return the refresh token that delegated access needs.
-        return AccountProviderConfiguration.Valid(new(ProviderKind, clientId!, secret!,
-            "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
-            "https://openidconnect.googleapis.com/v1/userinfo", Scopes,
-            new Dictionary<string, string> { ["access_type"] = "offline", ["prompt"] = "consent select_account" }));
-    }
-
-    public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
-    {
-        Bind<IInboxChangesFeature>(binding, features, () => new GmailInboxChangesFeature(binding));
-        Bind<IConversationFeature>(binding, features, () => new ConversationFeature(binding, InboxConversationReader.GmailAsync));
-        Bind<ICalendarReadFeature>(binding, features, () =>
-            binding.Services.GetService<GoogleCalendarProvider>() is { } reader ? new CalendarReadFeature(binding, reader) : null);
-        Bind(binding, features, () => AccountProviderFeatures.MailMove(binding, Kind.Id));
-    }
 }
 
 internal static class AccountProviderKinds
