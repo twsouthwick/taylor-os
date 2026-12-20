@@ -1,0 +1,19 @@
+button.event-card {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    gap: .2rem;
+    padding: .5rem .55rem;
+    border: 0;
+    border-inline-start: .25rem solid var(--calendar-color);
+    border-radius: .4rem;
+    color: inherit;
+    background: color-mix(in srgb, var(--calendar-color) 14%, transparent);
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+button.event-card:hover { background: color-mix(in srgb, var(--calendar-color) 24%, transparent); }
+.event-time { font-size: .75rem; color: var(--text-secondary, var(--text-muted)); }
+strong { font-size: .85rem; line-height: 1.25; }

@@ -1,0 +1,33 @@
+<div class="drawer">
+    <h3>Calendars</h3>
+    @foreach (var group in Model.Groups)
+    {
+        <fieldset>
+            <legend>@group.Name</legend>
+            @foreach (var calendar in group.Calendars)
+            {
+                <label @key="calendar.Key">
+                    <input type="checkbox" checked="@calendar.Visible" disabled="@Model.SelectionDisabled"
+                           @onchange="() => Model.Toggle.InvokeAsync(calendar.Key)" />
+                    <span class="swatch" data-color="@calendar.Color" aria-hidden="true"></span>
+                    <span>@calendar.Calendar.Name</span>
+                </label>
+            }
+        </fieldset>
+    }
+    @if (Model.Synced is { } synced)
+    {
+        <div class="sync">
+            <small>@synced</small>
+            <button type="button" disabled="@Model.RefreshDisabled" @onclick="Model.Refresh">Refresh calendars</button>
+            @if (Model.Refreshing is { } refreshing)
+            {
+                <small role="status">@refreshing</small>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CalendarDrawerData Model { get; set; } = default!;
+}

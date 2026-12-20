@@ -1,0 +1,99 @@
+@inherits PaneControlComponent<CalendarScheduleData>
+
+<div class="calendar">
+    <div class="calendar-toolbar">
+        <div role="group" aria-label="Navigate calendar">
+            <button type="button" aria-label="@(Model.Week ? "Previous week" : "Previous day")" @onclick="Model.Previous">‹</button>
+            <button type="button" @onclick="Model.Today">Today</button>
+            <button type="button" aria-label="@(Model.Week ? "Next week" : "Next day")" @onclick="Model.Next">›</button>
+        </div>
+        <h3 aria-live="polite">@(Model.Week ? $"{Model.Days[0].Date:MMM d} – {Model.Days[^1].Date:MMM d, yyyy}" : $"{Model.Days[0].Date:dddd, MMM d, yyyy}")</h3>
+        <div role="group" aria-label="Calendar view">
+            <button type="button" aria-pressed="@(!Model.Week ? "true" : "false")" @onclick="Model.ShowDay">Day</button>
+            <button type="button" aria-pressed="@(Model.Week ? "true" : "false")" @onclick="Model.ShowWeek">Week</button>
+        </div>
+        <button type="button" class="drawer-trigger" aria-haspopup="dialog" commandfor="calendar-drawer" command="show-modal">Calendars</button>
+    </div>
+    <div class="calendar-body">
+        <aside aria-label="Calendars" class="desktop-drawer">
+            <CalendarDrawer Model="Model.Drawer" />
+        </aside>
+        <div class="calendar-content">
+            @if (!Model.Drawer.Groups.Any(group => group.Calendars.Any(calendar => calendar.Visible)))
+            {
+                <PaneState Kind="PaneStateKind.Empty" State="calendars-hidden">Select a calendar to see its events.</PaneState>
+            }
+            else if (!Model.HasCoverage)
+            {
+                <PaneState Kind="PaneStateKind.Notice" State="calendar-partial">Some dates are outside the synced range.</PaneState>
+            }
+            <div class="calendar-scroll">
+                <div class="calendar-days" data-view="@(Model.Week ? "week" : "day")">
+                    @foreach (var day in Model.Days)
+                    {
+                        var isToday = day.Date == DateOnly.FromDateTime(Model.Now.DateTime);
+                        <section class="calendar-day" aria-label="@day.Date.ToString("dddd, MMMM d, yyyy")"
+                                 data-today="@(isToday ? "true" : null)" @key="day.Date">
+                            <header>
+                                @if (Model.Week)
+                                {
+                                    <button type="button" aria-label="@($"Open {day.Date:dddd, MMMM d}")"
+                                            aria-current="@(isToday ? "date" : null)" @onclick="() => Model.OpenDay.InvokeAsync(day.Date)">
+                                        <span>@day.Date.ToString("ddd")</span>
+                                        <strong>@day.Date.Day</strong>
+                                    </button>
+                                }
+                                else
+                                {
+                                    <span aria-current="@(isToday ? "date" : null)">@day.Date.ToString("dddd, MMM d")</span>
+                                }
+                            </header>
+                            <div class="all-day" role="group" aria-label="All-day and multi-day events">
+                                <span class="row-label">All day</span>
+                                @foreach (var entry in day.AllDay)
+                                {
+                                    <CalendarEventButton Entry="entry" Select="Model.Select" />
+                                }
+                            </div>
+                            <div class="timed" role="group" aria-label="Timed events">
+                                @foreach (var entry in day.Timed.Where(entry => !isToday || entry.Start <= Model.Now))
+                                {
+                                    <CalendarEventButton Entry="entry" Select="Model.Select" />
+                                }
+                                @if (isToday)
+                                {
+                                    <time class="calendar-now" datetime="@Model.Now.ToString("O")">Now · @Model.Now.ToString("t")</time>
+                                    @foreach (var entry in day.Timed.Where(entry => entry.Start > Model.Now))
+                                    {
+                                        <CalendarEventButton Entry="entry" Select="Model.Select" />
+                                    }
+                                }
+                                @if (day.AllDay.Length == 0 && day.Timed.Length == 0)
+                                {
+                                    <span class="row-label">No events</span>
+                                }
+                            </div>
+                        </section>
+                    }
+                </div>
+            </div>
+            <small class="calendar-zone">Times shown in @Model.Zone.Id</small>
+        </div>
+    </div>
+    <dialog id="calendar-drawer" class="mobile-drawer" aria-label="Calendars">
+        <button type="button" commandfor="calendar-drawer" command="close" autofocus>Close calendars</button>
+        <CalendarDrawer Model="Model.Drawer" />
+    </dialog>
+    <dialog id="calendar-event-detail" aria-label="Calendar event details">
+        <button type="button" commandfor="calendar-event-detail" command="close" autofocus>Close event details</button>
+        @if (Model.Selected is { } selected)
+        {
+            <h3>@selected.Event.Title</h3>
+            <dl aria-live="polite">
+                <dt>When</dt><dd>@selected.TimeLabel (@Model.Zone.Id)</dd>
+                <dt>Calendar</dt><dd>@selected.Source.Calendar.Name · @selected.AccountName</dd>
+                <dt>Availability</dt><dd>@selected.Event.Availability</dd>
+            </dl>
+        }
+    </dialog>
+</div>
