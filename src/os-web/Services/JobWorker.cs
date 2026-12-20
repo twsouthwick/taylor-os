@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Services.AgentRuns;
 
 namespace TayOs.Services;
 
@@ -114,8 +115,8 @@ internal sealed class JobWorker(
             var requireCancellation = false;
             await using var userScope = scopes.CreateAsyncScope();
             var services = userScope.ServiceProvider;
-            // Automatic triage sends full conversation text, which must not be kept in the session journal.
-            using var sessions = job.Kind == MailJobKinds.TriageInbox ? null : copilotSessions?.Begin(job);
+            // These jobs retain their result, not their instructions, tool inputs or retrieved source text.
+            using var sessions = job.Kind.IsAnyOf(MailJobKinds.TriageInbox, AgentRunService.Kind) ? null : copilotSessions?.Begin(job);
 
             try
             {

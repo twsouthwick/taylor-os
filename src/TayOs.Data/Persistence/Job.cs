@@ -14,6 +14,7 @@ internal sealed class Job : IOwnedEntity
     public string Lane { get; set; } = null!;
     public string IdempotencyKey { get; set; } = null!;
     public string Payload { get; set; } = null!;
+    public string? ProtectedInput { get; init; }
     public WorkItemStatus Status { get; set; }
     public int Attempts { get; set; }
     public bool ReplaySafe { get; set; }

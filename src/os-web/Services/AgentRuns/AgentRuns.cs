@@ -1,0 +1,172 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Data;
+using TayOs.Models;
+
+namespace TayOs.Services.AgentRuns;
+
+internal enum AgentRunTrigger
+{
+    Manual = 1,
+    Cron,
+    EntryPoint
+}
+
+[JsonDerivedType(typeof(AgentAccountTarget), "account")]
+[JsonDerivedType(typeof(AgentCalendarTarget), "calendar")]
+[JsonDerivedType(typeof(AgentFeedTarget), "feed")]
+internal abstract record AgentRunTarget;
+
+internal sealed record AgentAccountTarget(string Alias) : AgentRunTarget;
+internal sealed record AgentCalendarTarget(string AccountAlias, string CalendarId) : AgentRunTarget;
+internal sealed record AgentFeedTarget(Guid FeedId) : AgentRunTarget;
+
+internal sealed record AgentRunToolSelection(string Id, AgentRunTarget Target);
+
+internal sealed record AgentDefinitionSnapshot(string Id, string Revision, string Instructions, AgentRunToolSelection[] Tools);
+
+internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot Definition, AgentRunTrigger Trigger,
+    bool HostedInferenceApproved)
+{
+    internal bool IsValid => SnapshotId != Guid.Empty && Enum.IsDefined(Trigger)
+        && Definition is not null && IsReference(Definition.Id, 128) && IsReference(Definition.Revision, 128)
+        && !string.IsNullOrWhiteSpace(Definition.Instructions) && Definition.Instructions.Length <= 16_000
+        && Definition.Tools is { Length: <= 16 } && Definition.Tools.All(selection => selection is not null
+            && IsReference(selection.Id, 128) && selection.Target switch
+            {
+                AgentAccountTarget account => IsReference(account.Alias, 64),
+                AgentCalendarTarget calendar => IsReference(calendar.AccountAlias, 64) && IsReference(calendar.CalendarId, 512),
+                AgentFeedTarget feed => feed.FeedId != Guid.Empty,
+                _ => false
+            })
+        && Definition.Tools.Select(selection => selection.Id).Distinct(StringComparer.Ordinal).Count() == Definition.Tools.Length;
+
+    private static bool IsReference(string? value, int maxLength) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Any(char.IsControl);
+}
+
+internal sealed record AgentRunPayload(Guid SnapshotId);
+
+internal sealed record AgentRunState(Guid Id, string DefinitionId, string Revision, AgentRunTrigger Trigger,
+    WorkItemStatus Status, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset UpdatedAt,
+    DateTimeOffset? CompletedAt, string Message, string? Error);
+
+/// <summary>One owner-scoped start path for all triggers. Callers must obtain explicit hosted inference authorization.</summary>
+internal sealed class AgentRunService(IAgentOrchestratorService jobs, AgentRunStore store)
+{
+    internal static readonly JobKind Kind = new("RunAgent");
+
+    public async Task<Guid> StartAsync(string requestId, AgentDefinitionSnapshot definition, AgentRunTrigger trigger,
+        bool allowHostedInference, CancellationToken ct)
+    {
+        if (!allowHostedInference)
+        {
+            throw new InvalidOperationException("Authorize sending the selected inputs to hosted Copilot before starting an agent.");
+        }
+
+        var input = new AgentRunInput(Guid.NewGuid(), definition, trigger, allowHostedInference);
+        if (!input.IsValid)
+        {
+            throw new ArgumentException("The agent definition revision or run configuration is invalid.", nameof(definition));
+        }
+
+        var work = await jobs.QueueAsync(new TabWorkRequest(requestId, "agents", "Run agent",
+            Detail: JsonSerializer.Serialize(input), Kind: Kind), ct);
+        return Guid.Parse(work.Id);
+    }
+
+    public async Task<AgentRunState?> GetAsync(Guid id, CancellationToken ct) =>
+        await store.FindAsync(id, ct) is { } run
+            ? new(run.Job.Id, run.Input.Definition.Id, run.Input.Definition.Revision, run.Input.Trigger, run.Job.Status,
+                run.Job.CreatedAt, run.Job.StartedAt, run.Job.UpdatedAt, run.Job.CompletedAt, run.Job.Message, run.Job.Error)
+            : null;
+}
+
+internal sealed class AgentRunAdmission : IJobAdmissionPolicy
+{
+    public JobKind Kind => AgentRunService.Kind;
+
+    public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
+        Task.FromResult(new JobAdmissionDecision(request.ConnectionAlias) { ProtectedInput = JsonSerializer.Serialize(Read(request)) });
+
+    internal static AgentRunInput Read(TabWorkRequest request)
+    {
+        if (request.Detail is { Length: <= 192_000 } json)
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<AgentRunInput>(json) is { IsValid: true, HostedInferenceApproved: true } input)
+                {
+                    return input;
+                }
+            }
+            catch (JsonException)
+            {
+                throw new ArgumentException("Invalid agent run configuration.", nameof(request));
+            }
+        }
+
+        throw new ArgumentException("A valid agent run configuration is required.", nameof(request));
+    }
+}
+
+internal sealed class AgentRunStore(IUserDbContextFactory contexts, ProtectedCache protection)
+{
+    public async Task<(Job Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct)
+    {
+        await using var db = await contexts.CreatePlatformDbContextAsync(ct);
+        var job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(job => job.Id == id && job.Kind == AgentRunService.Kind, ct);
+        if (job is null)
+        {
+            return null;
+        }
+
+        if (job.ProtectedInput is { } ciphertext)
+        {
+            try
+            {
+                var json = protection.ForJobInput(db.RequiredOwnerId, job.ExecutionId).Unprotect(ciphertext);
+                if (JsonSerializer.Deserialize<AgentRunInput>(json) is { IsValid: true } input)
+                {
+                    return (job, input);
+                }
+            }
+            catch (Exception exception) when (exception is CryptographicException or JsonException)
+            {
+                throw UnreadableConfiguration();
+            }
+        }
+
+        throw UnreadableConfiguration();
+    }
+
+    internal static JobFailedException UnreadableConfiguration() => new("agent_run_configuration",
+        "The saved agent run configuration cannot be read. Start a new run with a configured definition.");
+}
+
+internal static class AgentRunRegistration
+{
+    extension(ITayOsBuilder builder)
+    {
+        internal ITayOsBuilder AddAgentRuns()
+        {
+            var services = builder.Builder.Services;
+            if (services.Any(service => service.ServiceType == typeof(IJobAdmissionPolicy)
+                && service.ImplementationType == typeof(AgentRunAdmission)))
+            {
+                return builder;
+            }
+            services.AddOptions<AgentRunOptions>().BindConfiguration("AgentRuns");
+            services.TryAddScoped<AgentRunService>();
+            services.TryAddScoped<AgentRunStore>();
+            services.TryAddScoped<AgentRunToolBindings>();
+            services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>());
+            return builder.AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
+                connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
+        }
+    }
+}

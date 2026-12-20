@@ -145,6 +145,23 @@ To add a job:
 See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue contract and
 [Copilot job handlers](src/os-web/Data/README.md#copilot-job-handlers) for the SDK adapter.
 
+### On-demand agent runs
+
+The host's scoped `AgentRunService.StartAsync` accepts an explicitly authorized start with a caller-stable
+request ID, definition revision, instructions and typed tool targets. Manual starts, scheduler slots
+and other entry points use this same path; this service does not itself schedule work or discover
+definitions. Replaying a request ID returns the first run and never replaces its configuration.
+
+The job row is the run record. Its protected input holds the immutable snapshot; the dispatch
+payload has only its reference. Automatic retries and lease recovery use that same row and snapshot.
+An explicit retry of a terminal job creates a new job row with the original snapshot. The worker
+publishes the final result only through its lease- and cancellation-checked finish.
+
+The handler binds only selected tool IDs and their exact account, calendar or feed targets in the
+claimed owner's scope. It checks authorization again just before dispatch and before returning the
+result to the worker. Bindings must resolve current grants and return a new authorization revision
+when a relevant grant or consent changes. No built-in tool is implicitly available.
+
 ### Module primitives
 
 A module (such as `TayOs.Mail` or `TayOs.Calendar`) references only Core and `TayOs.Plugins` and
