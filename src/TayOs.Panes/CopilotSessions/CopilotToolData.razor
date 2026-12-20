@@ -1,10 +1,15 @@
 @using System.Text.Json
+@using System.Text.RegularExpressions
 
 <div class="copilot-tool-data">
     <CopilotToolDataNode @key="_previousText" Value="_value" PlainText="@_plainText" Label="Tool data" />
 </div>
 
 @code {
+    private static readonly Regex EscapedPadding = new(
+        @"(?:\\u(?:034f|200b|00ad|feff|00a0|2007|202f)){4,}",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     [Parameter, EditorRequired] public string Text { get; set; } = "";
 
     private string? _previousText;
@@ -27,7 +32,10 @@
         catch (JsonException)
         {
             _value = default;
-            _plainText = Text;
+            var trimmed = Text.AsSpan().TrimStart();
+            _plainText = Text.EndsWith("[TRUNCATED]", StringComparison.Ordinal) && trimmed[0] is '[' or '{' or '"'
+                ? EscapedPadding.Replace(Text, "")
+                : Text;
         }
     }
 }

@@ -1,10 +1,20 @@
 @using System.Text.Json
 @using System.Text.RegularExpressions
+@using Microsoft.AspNetCore.Components.Web
+
+@if (_previewLabel != _displayLabel)
+{
+    <details class="tool-data__long-value tool-data__key-disclosure">
+        <summary><code>@_previewLabel</code><span class="tool-data__hint"> (show full key)</span></summary>
+        <pre tabindex="0" aria-label="Full key">@_displayLabel</pre>
+    </details>
+}
 
 @if (_isContainer)
 {
-    <button type="button" class="tool-data__toggle" aria-expanded="@Expanded" @onclick="Toggle">
-        @if (Depth > 0)
+    <button type="button" class="tool-data__toggle" aria-expanded="@Expanded"
+            aria-label="@(_previewLabel != _displayLabel ? $"{_previewLabel} {_description}" : null)" @onclick="Toggle">
+        @if (Depth > 0 && _previewLabel == _displayLabel)
         {
             <span class="tool-data__key">@_displayLabel:</span>
         }
@@ -14,18 +24,16 @@
     @if (_expanded && _count > 0)
     {
         <ul role="list" class="tool-data__children @(Depth >= 12 ? "tool-data__children--flat" : null)">
-            @if (Value.ValueKind == JsonValueKind.Object)
+            @{ var index = 0; }
+            @foreach (var (child, label) in Children().Take(_visible))
             {
-                @foreach (var property in Value.EnumerateObject().Take(_visible))
+                if (index++ == _focusIndex)
                 {
-                    <li><CopilotToolDataNode Value="property.Value" Label="@PropertyName(property)" Depth="@(Depth + 1)" /></li>
+                    <li tabindex="-1" @ref="_focusRow"><CopilotToolDataNode Value="child" Label="@label" Depth="@(Depth + 1)" /></li>
                 }
-            }
-            else
-            {
-                @for (var i = 0; i < Math.Min(_visible, _count); i++)
+                else
                 {
-                    <li><CopilotToolDataNode Value="Value[i]" Label="@($"[{i}]")" Depth="@(Depth + 1)" /></li>
+                    <li><CopilotToolDataNode Value="child" Label="@label" Depth="@(Depth + 1)" /></li>
                 }
             }
             @if (_visible < _count)
@@ -38,7 +46,7 @@
 else
 {
     <div class="tool-data__leaf">
-        @if (Depth > 0)
+        @if (Depth > 0 && _previewLabel == _displayLabel)
         {
             <span class="tool-data__key">@_displayLabel:</span>
         }
@@ -63,7 +71,7 @@ else
 @code {
     private const int PageSize = 25;
     private static readonly Regex Padding = new(
-        @"[\p{Cf}\u034F-[\u200C\u200D]]|[\u00A0\u2007\u202F]{4,}", RegexOptions.NonBacktracking);
+        @"[\u034F\u200B\u00AD\uFEFF\u00A0\u2007\u202F]{4,}", RegexOptions.NonBacktracking);
 
     [Parameter, EditorRequired] public JsonElement Value { get; set; }
     [Parameter, EditorRequired] public string Label { get; set; } = "";
@@ -75,7 +83,11 @@ else
     private bool _expanded;
     private int _count;
     private int _visible = PageSize;
+    private int _focusIndex = -1;
+    private bool _focusNewRow;
+    private ElementReference _focusRow;
     private string _displayLabel = "";
+    private string _previewLabel = "";
     private string _description = "";
     private string? _type;
     private string _text = "";
@@ -84,7 +96,8 @@ else
 
     protected override void OnParametersSet()
     {
-        _displayLabel = Preview(Padding.Replace(Label, ""), 120);
+        _displayLabel = Padding.Replace(Label, "");
+        _previewLabel = Preview(_displayLabel, 120);
         var kind = Value.ValueKind;
         _isContainer = kind is JsonValueKind.Object or JsonValueKind.Array;
         if (_isContainer)
@@ -120,7 +133,40 @@ else
 
     private void Toggle() => _expanded = !_expanded;
 
-    private void ShowMore() => _visible += PageSize;
+    private void ShowMore()
+    {
+        _focusIndex = _visible;
+        _focusNewRow = true;
+        _visible += PageSize;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusNewRow)
+        {
+            _focusNewRow = false;
+            await _focusRow.FocusAsync();
+        }
+    }
+
+    private IEnumerable<(JsonElement Value, string Label)> Children()
+    {
+        if (Value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in Value.EnumerateObject())
+            {
+                yield return (property.Value, PropertyName(property));
+            }
+        }
+        else
+        {
+            var index = 0;
+            foreach (var child in Value.EnumerateArray())
+            {
+                yield return (child, $"[{index++}]");
+            }
+        }
+    }
 
     private static string Preview(string text, int limit)
     {

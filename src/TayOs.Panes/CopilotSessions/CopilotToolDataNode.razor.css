@@ -1,5 +1,6 @@
 .tool-data__toggle,
-.tool-data__leaf {
+.tool-data__leaf,
+.tool-data__key-disclosure {
     font-family: ui-monospace, monospace;
     font-size: 0.8125rem;
     overflow-wrap: anywhere;

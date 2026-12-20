@@ -113,7 +113,7 @@ public sealed class CopilotSessionsTabTests
         var source = new FakeSessions();
         var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
         // The source supplies the contents of a stored string as-is, including any embedded JSON escapes.
-        var serialized = """[{"subject":"Caf\u00E9","body":"Preview""" + string.Concat(Enumerable.Repeat(@"\u034F\u200B", 60)) + "\"}]";
+        var serialized = """[{"subject":"Caf\u00E9","body":"Preview\u06DD""" + string.Concat(Enumerable.Repeat(@"\u034F\u200B", 60)) + "\"}]";
         var invalid = """{unclosed: <img src=x> **bold**""";
         source.Add(Alice, session,
             Entry(1, CopilotSessionEntryKind.ToolResult, serialized, "search"),
@@ -124,11 +124,51 @@ public sealed class CopilotSessionsTabTests
         tab.Find(".copilot-session-row").Click();
         tab.FindAll(".tool-data__toggle").Single(toggle => toggle.TextContent.Contains("[0]")).Click();
 
-        Assert.Equal(["\"Café\"", "\"Preview\"", invalid], tab.FindAll(".tool-data__value").Select(value => value.TextContent));
+        Assert.Equal(["\"Café\"", "\"Preview\u06DD\"", invalid], tab.FindAll(".tool-data__value").Select(value => value.TextContent));
         Assert.DoesNotContain(@"\u034F", tab.Markup);
         Assert.DoesNotContain("\u034F", tab.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain("\u200B", tab.Markup, StringComparison.Ordinal);
         Assert.Empty(tab.FindAll(".copilot-tool-data img, .copilot-tool-data strong"));
+    }
+
+    [Fact]
+    public async Task TruncatedJsonHidesRepeatedEscapedPaddingButLeavesOrdinaryPlainTextAlone()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        var escapes = string.Concat(Enumerable.Repeat(@"\u034F\u200B", 60));
+        var plain = $"Literal example: {escapes}";
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.ToolResult, $"[\"Preview{escapes}[TRUNCATED]", "search"),
+            Entry(2, CopilotSessionEntryKind.ToolResult, plain, "search"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        Assert.Equal("[\"Preview[TRUNCATED]", tab.Find(".tool-data__value").TextContent);
+        Assert.Equal(plain, tab.Find(".tool-data__long-value pre").TextContent);
+    }
+
+    [Fact]
+    public async Task LongKeysCanBeReadInFullWithoutInterpretingMarkup()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        var prefix = new string('a', 130);
+        source.Add(Alice, session,
+            Entry(1, CopilotSessionEntryKind.ToolCall, $$$"""{"{{{prefix}}}<em>scalar</em>":1,"{{{prefix}}}<em>object</em>":{}}""", "search"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+
+        tab.Find(".copilot-session-row").Click();
+
+        var disclosures = tab.FindAll(".tool-data__key-disclosure");
+        Assert.Equal(2, disclosures.Count);
+        Assert.All(disclosures, disclosure => Assert.False(disclosure.HasAttribute("open")));
+        Assert.Equal([$"\"{prefix}<em>scalar</em>\"", $"\"{prefix}<em>object</em>\""],
+            disclosures.Select(disclosure => disclosure.QuerySelector("pre")!.TextContent));
+        Assert.Empty(tab.FindAll(".copilot-tool-data em"));
     }
 
     [Fact]
@@ -140,6 +180,7 @@ public sealed class CopilotSessionsTabTests
         var payload = $"[\"{longValue}\",{string.Join(",", Enumerable.Range(1, 30))}]";
         source.Add(Alice, session, Entry(1, CopilotSessionEntryKind.ToolResult, payload, "search"));
         await using var ui = CreateContext(source, out _);
+        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
         var tab = Render(ui);
 
         tab.Find(".copilot-session-row").Click();
@@ -155,6 +196,8 @@ public sealed class CopilotSessionsTabTests
         Assert.Equal($"\"{longValue}\"", longText.QuerySelector("pre")!.TextContent);
         tab.FindAll(".tool-data__toggle").Single(toggle => toggle.TextContent.Contains("Show more")).Click();
         Assert.Equal(30, tab.FindAll(".tool-data__value").Count);
+        Assert.Equal("25", tab.Find(".tool-data__children > li[tabindex='-1'] .tool-data__value").TextContent);
+        ui.JSInterop.VerifyInvoke("Blazor._internal.domWrapper.focus");
     }
 
     [Fact]
