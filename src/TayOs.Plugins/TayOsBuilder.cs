@@ -42,6 +42,13 @@ public static class TayOsBuilderExtensions
 
     extension(ITayOsBuilder tayOs)
     {
+        public ITayOsBuilder AddProviders(Action<ITayOsBuilder> registerProviders)
+        {
+            ArgumentNullException.ThrowIfNull(registerProviders);
+            registerProviders(tayOs);
+            return tayOs;
+        }
+
         public ITayOsBuilder AddAccountProvider<TProvider>(AccountProviderKind kind,
             Func<Func<string, string?>, AccountProviderConfiguration> readConfiguration)
             where TProvider : class, IAccountProvider

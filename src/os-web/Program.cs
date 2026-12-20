@@ -23,9 +23,12 @@ internal static class DashboardHost
         builder.AddServiceDefaults();
         builder.AddDashboard();
         builder.AddConnectedAccounts(readAccountSetting);
-        builder.TayOs.AddPlatform();
-        registerProviders(builder.TayOs);
-        builder.TayOs.AddNews().AddCalendar().AddMail();
+        builder.TayOs
+            .AddPlatform()
+            .AddProviders(registerProviders)
+            .AddNews()
+            .AddCalendar()
+            .AddMail();
 
         var app = builder.Build();
         app.UseDashboard();
