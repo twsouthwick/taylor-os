@@ -114,8 +114,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentCli
             {
                 continue;
             }
-            var valid = Uri.TryCreate(next, UriKind.Absolute, out var uri) && GraphSdkSession.IsGraphEndpoint(uri)
-                && uri.Fragment.Length == 0;
+            var valid = Uri.TryCreate(next, UriKind.Absolute, out var uri) && GraphSdkSession.IsCalendarPagingEndpoint(uri);
             var samePath = valid && GraphSdkSession.CalendarPagingPath(uri!.AbsolutePath) == path;
             if (!samePath || !visited.Add(path + uri!.Query))
             {

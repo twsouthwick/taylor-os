@@ -69,11 +69,49 @@ internal sealed class GraphSdkSession
     public static bool IsGraphEndpoint(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps
         && uri.IdnHost == Host && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
-    // Outlook can escape an ID differently from Kiota (for example literal '=' versus %3D). Compare paths one segment
-    // at a time in a canonical escaping, so an escaped '/' can't change the segment structure. Comparison only; the
-    // URL sent to Graph is never rewritten.
-    public static string CalendarPagingPath(string path) =>
-        string.Join('/', path.Split('/').Select(segment => Uri.EscapeDataString(Uri.UnescapeDataString(segment))));
+    public static bool IsCalendarPagingEndpoint(Uri uri)
+    {
+        if (!IsGraphEndpoint(uri) || uri.Fragment.Length != 0)
+        {
+            return false;
+        }
+
+        // Uri.AbsolutePath has already collapsed dot segments. Check the original path before comparing resources.
+        var original = uri.OriginalString.Trim();
+        if (!original.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        var end = original.IndexOfAny(['?', '#']);
+        var authorityAndPath = original["https://".Length..(end < 0 ? original.Length : end)];
+        return !authorityAndPath.Contains('\\')
+            && !authorityAndPath.Split('/').Any(segment => Uri.UnescapeDataString(segment) is "." or "..");
+    }
+
+    // Split before decoding so an escaped slash stays inside the ID. Normalize only for comparison; send Graph's URL unchanged.
+    public static string CalendarPagingPath(string path)
+    {
+        var segments = path.Split('/').Select(Uri.UnescapeDataString).ToList();
+        const string keyPrefix = "calendars('";
+        const string keySuffix = "')";
+        if (segments.Count >= 3 && segments[^1] == "calendarView")
+        {
+            var segment = segments[^2];
+            if (segment.Length > keyPrefix.Length + keySuffix.Length
+                && segment.StartsWith(keyPrefix, StringComparison.Ordinal)
+                && segment.EndsWith(keySuffix, StringComparison.Ordinal))
+            {
+                var key = segment[keyPrefix.Length..^keySuffix.Length];
+                if (!key.Replace("''", "", StringComparison.Ordinal).Contains('\''))
+                {
+                    var index = segments.Count - 2;
+                    segments[index] = "calendars";
+                    segments.Insert(index + 1, key.Replace("''", "'", StringComparison.Ordinal));
+                }
+            }
+        }
+        return string.Join('/', segments.Select(Uri.EscapeDataString));
+    }
 
     /// <summary>
     /// Explains why a continuation link was rejected, including the full link and request URLs (IDs and query values
