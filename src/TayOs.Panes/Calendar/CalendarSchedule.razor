@@ -91,6 +91,10 @@
             <h3>@selected.Event.Title</h3>
             <dl aria-live="polite">
                 <dt>When</dt><dd>@selected.TimeLabel (@Model.Zone.Id)</dd>
+                @if (selected.Event.Location is { } location)
+                {
+                    <dt>Location</dt><dd>@location</dd>
+                }
                 <dt>Calendar</dt><dd>@selected.Source.Calendar.Name · @selected.AccountName</dd>
                 <dt>Availability</dt><dd>@selected.Event.Availability</dd>
             </dl>

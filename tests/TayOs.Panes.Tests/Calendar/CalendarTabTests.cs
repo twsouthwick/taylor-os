@@ -32,7 +32,7 @@ public sealed class CalendarTabTests
         };
         var overnight = Event("On call", -12, 8);
         _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {
-            Account("outlook", "Work", "primary", allDay, overnight, Event("Planning", -.5, .5),
+            Account("outlook", "Work", "primary", allDay, overnight, Event("Planning", -.5, .5) with { Location = "Room 4" },
                 Event("Pairing", -.25, 1), Event("Cancelled", 1, 2) with { IsCancelled = true })
         });
         var preview = new WorkItemProgress("preview", "Calendar", "Review Outlook calendar import",
@@ -50,6 +50,7 @@ public sealed class CalendarTabTests
         Assert.Contains(overnightTime, onCall.GetAttribute("aria-label"));
         await onCall.ClickAsync(new());
         Assert.Contains(overnightTime, tab.Find("#calendar-event-detail").TextContent);
+        Assert.DoesNotContain("Location", tab.Find("#calendar-event-detail").TextContent);
         Assert.Equal(["Planning", "Pairing"], today.QuerySelectorAll(".timed button strong").Select(e => e.TextContent));
         Assert.Contains("Now", today.QuerySelector(".calendar-now")!.TextContent);
         Assert.DoesNotContain("Cancelled", tab.Markup);
@@ -60,6 +61,7 @@ public sealed class CalendarTabTests
         Assert.Matches("Planning, .+ – .+, primary, Work", planning.GetAttribute("aria-label")!);
         await planning.ClickAsync(new());
         Assert.Contains("busy", tab.Find("#calendar-event-detail").TextContent);
+        Assert.Contains("LocationRoom 4", tab.Find("#calendar-event-detail").TextContent);
         Assert.Contains("primary · Work", tab.Find("#calendar-event-detail").TextContent);
         Assert.Empty(_orchestrator.ReceivedCalls());
     }
