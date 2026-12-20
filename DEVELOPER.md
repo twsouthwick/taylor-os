@@ -168,7 +168,8 @@ User stores inject [`IUserDbContextFactory`](src/TayOs.Plugins/TayOsDbContextBas
 and open and dispose a context per operation. The factory binds the current owner to the context;
 EF query filters restrict reads of owner-scoped entities and `SaveChanges` stamps or validates
 their owner on writes. Every entity with an `OwnerId` implements `IOwnedEntity`, which gets the named
-`owner` query filter (a test fails otherwise). The factory returns `TayOsDbContextBase`; platform
+`owner` query filter (a test fails otherwise), and its `OwnerId` is a concurrency token unless the key
+includes it, so updates and deletes match the owner too. The factory returns `TayOsDbContextBase`; platform
 stores in `TayOs.Data` use the internal `CreatePlatformDbContextAsync()` to get the same instance as
 `TayOsDbContext`. Use resource keys such as a connection alias or job ID within that scope;
 don't add an owner parameter to a normal store API or bypass those filters.
@@ -360,7 +361,8 @@ An assembly that needs its own tables references `TayOs.Plugins` (and Core) only
    `IOwnedEntity`, so they get the owner filter, owner stamping and the cross-owner write check like
    platform entities. A plugin entity may reference platform tables such as `AccountConnection`
    (`account_connections`); a platform entity can't reference a plugin entity, and a plugin can't
-   reference another plugin's entities.
+   reference or configure another plugin's entities (each plugin runs alone first to find the entities it
+   configures, and two plugins configuring one entity fails the model build).
 2. Expose entities as C# extension properties on `TayOsDbContextBase`, for example
    `extension(TayOsDbContextBase db) { public DbSet<Note> Notes => db.Set<Note>(); }`. Don't add
    `DbSet` properties to `TayOsDbContext`.
