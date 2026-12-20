@@ -1,4 +1,6 @@
 @inherits PaneControlComponent<TodayNeedsYouData>
 
-<TodayNeedsYou Inbox="Model.Inbox" Busy="Model.Busy" Now="Model.Now" Error="@Model.Error" DismissalError="@Model.DismissalError"
-               UndoLabel="@Model.UndoLabel" OnUndo="Model.Undo" OnDismiss="Model.Dismiss" OnMail="Model.OpenMail" />
+<div class="needs-you">
+    <TodayNeedsYou Inbox="Model.Inbox" Busy="Model.Busy" Now="Model.Now" Error="@Model.Error" DismissalError="@Model.DismissalError"
+                   UndoLabel="@Model.UndoLabel" OnUndo="Model.Undo" OnDismiss="Model.Dismiss" OnMail="Model.OpenMail" />
+</div>

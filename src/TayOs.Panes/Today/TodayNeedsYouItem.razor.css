@@ -1,0 +1,7 @@
+.needs-you ::deep .today-needs-you {
+    gap: 0.875rem;
+    padding: 1.125rem;
+    border-inline-start: 3px solid var(--accent);
+}
+
+.needs-you ::deep h3 { font-size: 1.25rem; }
