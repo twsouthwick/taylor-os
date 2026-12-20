@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using TayOs.Services;
 using Xunit;
 
@@ -63,6 +64,28 @@ public sealed class OptionsGatingTests
         var badOrigin = new ConnectedAccountSettings(env.GetValueOrDefault);
         Assert.Empty(badOrigin.Enabled);
         Assert.Contains("TAYOS_CONNECTED_ACCOUNTS_ORIGIN", Assert.Single(badOrigin.Diagnostics));
+    }
+
+    [Theory]
+    [InlineData(null, null, null, false)]
+    [InlineData("synthetic.apps.googleusercontent.com", null, AccountsOrigin, false)]
+    [InlineData("invalid-client", "synthetic-secret", AccountsOrigin, false)]
+    [InlineData("synthetic.apps.googleusercontent.com", "synthetic-secret", "http://accounts.example.test", false)]
+    [InlineData("synthetic.apps.googleusercontent.com", "synthetic-secret", AccountsOrigin, true)]
+    public void GoogleProviderIsRegisteredOnlyWithValidOAuthSettings(string? clientId, string? secret, string? origin, bool enabled)
+    {
+        var settings = new ConnectedAccountSettings(key => key switch
+        {
+            "GOOGLE_CLIENT_ID" => clientId,
+            "GOOGLE_CLIENT_SECRET" => secret,
+            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => origin,
+            _ => null
+        });
+        var services = new ServiceCollection();
+        services.AddTayOsGoogle(settings);
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(enabled, provider.GetKeyedService<IAccountProvider>(ConnectedAccountProviders.Google) is not null);
     }
 
     [Theory]

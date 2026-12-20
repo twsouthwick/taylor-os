@@ -7,7 +7,7 @@ using Google.Apis.Http;
 using Google.Apis.Requests;
 using Google.Apis.Services;
 
-namespace TayOs.Services;
+namespace TayOs.Google;
 
 /// <summary>A Google API response Taylor OS could not read as the SDK's typed model.</summary>
 internal sealed class GooglePayloadException() : JsonException("Google returned unreadable data.");

@@ -28,6 +28,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core and the .NET base framework. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
+| `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. References Core and the Gmail and Calendar SDKs, not the web host. |
 | `src/TayOs.Plugins` | The public EF extension point for assemblies that add tables: `TayOsDbContextBase`, `IUserDbContextFactory`, `IOwnedEntity`, `IDbModelBuilderPlugin`, `IDatabaseMigration` and the plugin migrations context. A build check allows only Core and EF Core relational. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
@@ -46,6 +47,7 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Application.Tests` | Workflow unit tests with fake model replies, owner-scoped thread sources, and time. Does not reference the web host, Data, Panes or Aspire. |
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
+| `tests/TayOs.Google.Tests` | Google configuration and Gmail and Calendar adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Tests/Overview` | bUnit tests that render the Overview pane from synthetic work items. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render the Workstreams pane from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
@@ -73,7 +75,7 @@ For self-hosting, see [README.md](README.md).
 | Bind the user at the request, circuit or job boundary. | Normal stores and topic subscribers take their owner from the scope, not from an ID supplied by UI code or a job payload. Cross-owner operations require a separate system scope. |
 | Bind provider capabilities to each connected account. | A provider can support a feature that a particular grant doesn't allow. Callers ask for the typed feature instead of branching on Outlook versus Gmail. |
 | Invalidate saved data by owner and topic. | Panes reread only their inputs when data changes; PostgreSQL records, not process-local notifications, are the source of truth. |
-| Keep runtime wiring in Aspire and provider SDKs in the web host. | Libraries can be tested without running the stack. Hosted environments supply the same web-host configuration without depending on local development resources. |
+| Keep runtime wiring in Aspire and provider SDKs behind provider features. | Libraries can be tested without running the stack. Hosted environments supply the same web-host configuration without depending on local development resources. |
 
 ### Application workflows
 
@@ -82,7 +84,7 @@ projects points inward to `TayOs.Core`, not to the host or to each other. The As
 owns runtime resources and supplies their configuration to `os-web`.
 
 Under `os-web/Services`, keep worker activation and job registration, owner/session and OAuth
-checks, provider SDK adapters, deadlines and job failure mapping in the host. Keep database stores,
+checks, deadlines and job failure mapping in the host. Keep provider API code behind the account features. Keep database stores,
 queue leases and encrypted persistence in Data. For example, the Messages job handler loads the
 current user's last digest, invokes the application workflow with a tool-free Copilot callback,
 and saves the validated digest using the original lease. Use-case and prompt policy stay out of
@@ -434,19 +436,20 @@ job worker maps these to the Reconnect status and a permanent `feature_not_suppo
 (`AccountFeatureFailures.ToJobFailure`). A feature's presence is a snapshot, not an authorization
 check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision and `CleanupEnabled`.
 
-Each provider is an `IAccountProvider` in `src/os-web/Services/AccountProviders.cs`
-(`GraphAccountProvider`, `GoogleAccountProvider`). It owns its kind and label, its `SupportedFeatures`
+Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
+while `GraphAccountProvider` lives in `src/os-web/Services`. A provider owns its kind and label, its `SupportedFeatures`
 and `BindFeatures`, which adds the features one account has. Its static `ReadConfiguration` builds an
 `AccountProviderRegistration` (client, authorization, token and user info endpoints, sign-in scopes and
 extra authorization parameters) from its environment variables. Providers never run OAuth: the host's
 `ConnectedAccountOAuthHandler` maps the registration onto `OAuthOptions` and runs the PKCE code
 exchange and user info read, and `DelegatedTokenRefresher` refreshes tokens from the same record. Only
-the host uses the ASP.NET Core OAuth types.
+the host uses the ASP.NET Core OAuth types. The host's `AddTayOsGoogle` wires the Google provider
+and its HTTP transport only when Google OAuth settings are valid.
 Messages take their names from the account's `AccountProviderKind`: `Label` for the account,
 `CalendarLabel` for its calendar and `Service` for the company behind its APIs. Don't branch on the
 provider ID.
 
-Calendar code uses two features; os-web implements them in `src/os-web/Services/AccountFeatures.cs`.
+Calendar code uses two features.
 `ICalendarReadFeature` reads the account's calendars (`ProviderCalendar`) for a window; both providers
 bind it when the grant includes calendar access. It renews an expiring token, refreshes a rejected one
 once and reads again, and reports an unreadable token response as `CalendarPayloadException`.
@@ -456,22 +459,23 @@ registered `Calendars.ReadWrite` as part of it; the Calendar
 pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
-Mail code uses four features, implemented in the same file. Both providers bind `IInboxChangesFeature` (Graph
+Mail code uses four features. Both providers bind `IInboxChangesFeature` (Graph
 delta or Gmail history from a cursor, read by `SyncInboxJobHandler`) and `IConversationFeature`
 (whole conversations for Inbox triage) when the grant includes mail. A conversation that can't be read
 in full throws `AccountProviderException` with `Incomplete`, which triage records as that thread's error. `IMailMoveFeature` moves one
 confirmed message for cleanup. It's bound only when the owner enabled cleanup, a component
 registered the cleanup scopes and the provider's `IMailboxCleanupWriter` is registered under its
 provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`
-callback (a `ProviderRequestCheck`), so the plan, lease and grant are rechecked before every send. Only Outlook binds
+callback, so the plan, lease and grant are rechecked before every send. Both providers bind
 `IMessageLinkFeature`, which the Mail pane uses to link to the original message.
 
 To add a provider:
 
-1. Add an `IAccountProvider` (usually deriving from `AccountProviderBase`) with its
+1. Add an `IAccountProvider` (usually deriving from `AccountProviderBase`) in its own assembly with its
    `AccountProviderKind`, `SupportedFeatures` and `BindFeatures`.
-2. Register it in `ConnectedAccountOAuth.AddConnectedAccounts` with
-   `TryAddKeyedSingleton<IAccountProvider, ...>(kind.Id)` and add its kind to `AccountProviderKinds`.
+2. Add a host registration method like `AddTayOsGoogle`. Register the provider keyed by its kind ID
+   when its OAuth registration is valid, call the method from `ConnectedAccountOAuth.AddConnectedAccounts`,
+   and add the kind to `AccountProviderKinds`.
 3. Add a reader that returns its `AccountProviderConfiguration` to `ConnectedAccountSettings`, and have
    each component that supports it register its delegated scopes with `AddConnectedAccountScopes`.
 
@@ -507,14 +511,15 @@ removed. Tokens are never logged.
 ## Gmail and Google Calendar requests
 
 Gmail and Google Calendar requests use the official Gmail v1 and Calendar v3 .NET clients through
-`GoogleSdkSession` (`src/os-web/Services/GoogleSdkSession.cs`). Build each request with the SDK's
+`GoogleSdkSession` in `src/TayOs.Google`. Build each request with the SDK's
 request builders and decode responses into its models, but send it with `SendRawAsync` or
 `GetAsync`, which send it once through the caller's typed `HttpClient` with one connected-account
 grant, only to `gmail.googleapis.com` or `www.googleapis.com`. The SDK's own transport, with its
 retries, back-off, redirects and credential refresh, refuses to send, so a write can't be replayed.
 `GetAsync` keeps the Inbox readers' status mapping and returns the provider's error text for the
 adapter's own failure mapping. An unreadable success throws `GooglePayloadException`. SDK types
-stay in these adapters, out of Core, Data and Panes. Token refresh and the OIDC userinfo lookup are
+stay in `TayOs.Google`, out of the host, Core, Data and Panes. The host supplies the HTTP transport
+and the shared HTML-to-text converter. Token refresh and the OIDC userinfo lookup are
 part of the OAuth flow and don't use the SDK.
 
 ## Container image

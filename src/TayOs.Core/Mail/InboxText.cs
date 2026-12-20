@@ -4,7 +4,7 @@ using System.Text;
 
 namespace TayOs.Services;
 
-internal static class InboxText
+public static class InboxText
 {
     public static string Clean(string? value, int maxLength)
     {
