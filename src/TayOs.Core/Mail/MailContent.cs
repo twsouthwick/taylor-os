@@ -24,6 +24,7 @@ public interface IMailContentSource
 public sealed record MailContent(string Id, string From, string Subject, string Body)
 {
     public DateTimeOffset? ReceivedAt { get; init; }
+    public string? ProviderMessageId { get; init; }
 }
 
 /// <summary>Saves validated classifications for the owner's own messages. Never writes to the provider.</summary>

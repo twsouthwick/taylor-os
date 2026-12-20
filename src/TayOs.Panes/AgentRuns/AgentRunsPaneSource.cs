@@ -20,4 +20,7 @@ public sealed record AgentRunSummary(Guid Id, string? Definition, string? Revisi
 
 public sealed record AgentRunDetail(AgentRunSummary Run, AgentRunResult? Result, AgentRunResult? LastSuccessful);
 
-public sealed record AgentRunResult(string Revision, DateTimeOffset? CompletedAt, string? Text, IReadOnlyList<AgentRunSource> Sources);
+public sealed record AgentRunResult(string Revision, DateTimeOffset? CompletedAt, string? Text, IReadOnlyList<AgentRunSource> Sources)
+{
+    public IReadOnlyList<string> SourceStatuses { get; init; } = [];
+}

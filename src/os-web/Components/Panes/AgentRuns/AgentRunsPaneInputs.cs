@@ -88,7 +88,8 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
     private static IQueryable<Job> Runs(TayOsDbContext db) =>
         db.Jobs.AsNoTracking().Where(job => job.Kind == AgentRunService.Kind);
 
-    private static AgentRunSummary Summarize(Job job, AgentRunInput? input) => new(job.Id, input?.Definition.Id,
+    private static AgentRunSummary Summarize(Job job, AgentRunInput? input) => new(job.Id,
+        input?.Definition.BuiltInTitle ?? input?.Definition.Id,
         input?.Definition.Revision, input?.Trigger switch
         {
             AgentRunTrigger.Manual => "Manual",
@@ -109,7 +110,10 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
                 && result?.Summaries is [ { Value: { } text } ])
             {
                 var sources = result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection) ?? [];
-                return new(revision, job.CompletedAt, CopilotReplies.Clean(text, AgentRunJobHandler.MaxOutputLength), sources);
+                return new(revision, job.CompletedAt, CopilotReplies.Clean(text, AgentRunJobHandler.MaxOutputLength), sources)
+                {
+                    SourceStatuses = result.GetSection<string[]>(AgentRunJobHandler.SourceStatusesSection) ?? []
+                };
             }
         }
         catch (JsonException)
@@ -131,7 +135,7 @@ internal static class AgentRunsPaneInputs
         internal IServiceCollection AddAgentRunsPaneInputs()
         {
             services.TryAddScoped<IAgentRunsPaneSource, AgentRunsPaneSource>();
-            return services;
+            return services.AddBuiltInAgentsPaneInputs();
         }
     }
 }

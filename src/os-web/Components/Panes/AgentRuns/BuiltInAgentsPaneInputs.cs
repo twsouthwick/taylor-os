@@ -1,0 +1,157 @@
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using TayOs.Calendar;
+using TayOs.Mail;
+using TayOs.Services;
+using TayOs.Services.AgentRuns;
+using TayOs.Services.News;
+
+namespace TayOs.Components.Panes.AgentRuns;
+
+internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, AgentRunToolBindings tools,
+    AgentRunService runs, IAgentInferenceConsent consent, IOptionsMonitor<AgentRunOptions> options,
+    IAgentSourceAccess access, NewsSubscriptionStore news, IServiceProvider services) : IBuiltInAgentsPaneSource
+{
+    public async Task<BuiltInAgentsPage> LoadAsync(CancellationToken ct)
+    {
+        var catalog = tools.Catalog().ToDictionary(tool => tool.Id, StringComparer.Ordinal);
+        var choices = new Dictionary<Type, BuiltInSourceOption[]>();
+        var cards = new List<BuiltInAgentCard>();
+        foreach (var definition in definitions.Definitions)
+        {
+            var sources = new List<BuiltInSourceChoice>();
+            foreach (var requirement in definition.Tools)
+            {
+                var tool = catalog[requirement.Id];
+                if (!choices.TryGetValue(tool.ResourceType, out var available))
+                {
+                    choices[tool.ResourceType] = available =
+                        [.. (await AvailableAsync(tool.ResourceType, ct)).Select(option => option.View)];
+                }
+                sources.Add(new(tool.Id, Label(tool), tool.Description, requirement.Required, available,
+                    available.Length == 0 && !tool.HasNamedScope ? Missing(tool.ResourceType) : null, tool.HasNamedScope));
+            }
+            cards.Add(new(definition.Id, definition.Version, definition.Title, definition.Description, sources,
+                definition.Id == DailyBriefing.Id && definition.Version == DailyBriefing.Version ? 1 : 0));
+        }
+        return new(cards, await BlockerAsync(ct));
+    }
+
+    public async Task<BuiltInAgentStart> StartAsync(string id, string version,
+        IReadOnlyDictionary<string, string> selections, bool approved, CancellationToken ct)
+    {
+        if (!approved)
+        {
+            return new(null, "Confirm what can be sent to hosted Copilot before starting.");
+        }
+        if (await BlockerAsync(ct) is { } blocked)
+        {
+            return new(null, blocked);
+        }
+        try
+        {
+            var definition = definitions.Get(id, version);
+            var catalog = tools.Catalog().ToDictionary(tool => tool.Id, StringComparer.Ordinal);
+            var targets = new List<AgentRunToolSelection>();
+            foreach (var (toolId, value) in selections)
+            {
+                if (!definition.Tools.Any(tool => tool.Id == toolId))
+                {
+                    return new(null, "Choose only sources listed for this agent version.");
+                }
+
+                var tool = catalog[toolId];
+                var target = tool.HasNamedScope
+                    ? value is { Length: > 0 and <= 512 } && !value.Any(char.IsControl) ? new AgentNamedTarget(value) : null
+                    : (await AvailableAsync(tool.ResourceType, ct)).FirstOrDefault(option => option.View.Value == value)?.Target;
+                if (target is null)
+                {
+                    return new(null, $"{Label(tool)}: this source is no longer available. {Missing(tool.ResourceType)}");
+                }
+                targets.Add(new(toolId, target));
+            }
+
+            var snapshot = definitions.Snapshot(id, version, [.. targets]);
+            return new(await runs.StartAsync(Guid.NewGuid().ToString("N"), snapshot, AgentRunTrigger.Manual, approved, ct), null);
+        }
+        catch (JobFailedException error)
+        {
+            return new(null, error.UserMessage);
+        }
+    }
+
+    private async Task<string?> BlockerAsync(CancellationToken ct) => !options.CurrentValue.AllowHostedInference
+        ? AgentRunJobHandler.InferenceDisabled().UserMessage
+        : await consent.ReadAsync(ct) is null ? "Enable hosted inference in Agent data settings before starting." : null;
+
+    private async Task<IReadOnlyList<SourceOption>> AvailableAsync(Type scope, CancellationToken ct)
+    {
+        if (scope == typeof(AgentOwnerResource))
+        {
+            return [new(new("owner", "My Taylor OS data"), new AgentOwnerTarget())];
+        }
+        if (scope == typeof(AgentFeedResource))
+        {
+            return [.. (await news.ListModelFeedsAsync(ct)).Select(feed =>
+                new SourceOption(new(feed.Id.ToString(), feed.Title), new AgentFeedTarget(feed.Id)))];
+        }
+        var choices = new List<SourceOption>();
+        if (scope == typeof(AgentAccountResource) && services.GetService<IInboxBriefings>() is { } inbox)
+        {
+            foreach (var mailbox in await inbox.MailboxesAsync(ct))
+            {
+                var target = new AgentAccountTarget(mailbox.Alias);
+                if (mailbox.LastSuccessAtUtc is not null && mailbox.Status != InboxSyncStatus.Reconnect
+                    && await access.ReadRevisionAsync(target, ct) is not null)
+                {
+                    choices.Add(new(new(mailbox.Alias, mailbox.DisplayName), target));
+                }
+            }
+        }
+        if (scope == typeof(AgentCalendarResource) && services.GetService<ICalendarAgenda>() is { } agenda)
+        {
+            foreach (var account in await agenda.ReadAsync(ct))
+            {
+                foreach (var calendar in account.Included?.Calendars ?? [])
+                {
+                    var target = new AgentCalendarTarget(account.Id, calendar.Id);
+                    if (calendar.Id is { Length: > 0 and <= 512 } && !calendar.Id.Any(char.IsControl)
+                        && await access.ReadRevisionAsync(target, ct) is not null)
+                    {
+                        choices.Add(new(new(JsonSerializer.Serialize(target), $"{account.Name} - {calendar.Name}"), target));
+                    }
+                }
+            }
+        }
+        return choices;
+    }
+
+    private static string Label(AgentToolRegistration tool) => tool.Id switch
+    {
+        AgentReadToolRegistration.Mail => "Mail",
+        AgentReadToolRegistration.News => "News",
+        AgentReadToolRegistration.Calendar => "Calendar",
+        _ => tool.Id
+    };
+
+    private static string Missing(Type scope) => scope == typeof(AgentAccountResource)
+        ? "Connect or reconnect a mailbox in Accounts, then sync it in Mail."
+        : scope == typeof(AgentFeedResource) ? "Add or resume a public feed in News, then refresh it."
+        : scope == typeof(AgentCalendarResource) ? "Connect a calendar in Accounts, then refresh and include it in Calendar."
+        : "Check the source key and its permissions.";
+
+    private sealed record SourceOption(BuiltInSourceOption View, AgentRunTarget Target);
+}
+
+internal static class BuiltInAgentsPaneInputs
+{
+    extension(IServiceCollection services)
+    {
+        internal IServiceCollection AddBuiltInAgentsPaneInputs()
+        {
+            services.TryAddScoped<IBuiltInAgentsPaneSource, BuiltInAgentsPaneSource>();
+            return services;
+        }
+    }
+}

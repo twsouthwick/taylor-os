@@ -121,7 +121,7 @@ internal sealed partial class InboxStore
             .ToListAsync(cancellationToken);
         return messages.Select(m => new MailContent(ContentId(m.MailboxAlias, m.ContentVersion, m.ProviderMessageId),
             m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))
-            { ReceivedAt = m.ReceivedAtUtc }).ToList();
+            { ReceivedAt = m.ReceivedAtUtc, ProviderMessageId = m.ProviderMessageId }).ToList();
     }
 
     public async Task<MailContent?> ReadMessageAsync(string connectionAlias, string messageId,
