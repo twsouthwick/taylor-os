@@ -93,6 +93,31 @@ current user's last digest, invokes the application workflow with a tool-free Co
 and saves the validated digest using the original lease. Use-case and prompt policy stay out of
 Core; only shared contracts cross layers.
 
+### Service registration
+
+[`Program.cs`](src/os-web/Program.cs) only composes the host: `AddServiceDefaults()`,
+`AddDashboard()`, `builder.TayOs.AddPlatform()`, the providers, `AddConnectedAccounts()`, then
+`AddNews()`, followed by `UseDashboard()` and `MapDashboard()`. Each `Add…` lives with the class
+it registers, as a C# extension block in that class's file:
+
+- Extend the narrowest builder the registration needs: `IServiceCollection` when it only adds
+  services, `IHostApplicationBuilder` or `WebApplicationBuilder` when it reads configuration or
+  the environment, and `ITayOsBuilder` for features that use the plugin APIs. Middleware and
+  endpoints use `IApplicationBuilder`, `IEndpointRouteBuilder` or `WebApplication`.
+- Use a separate `<Area>Registration.cs` only when the registration spans several classes and none
+  of them owns it, as `DashboardRegistration` and `PlatformRegistration` do.
+- Register dependencies with `TryAdd…` and `TryAddEnumerable`, so an `Add…` can be called in any
+  order or more than once. If it calls framework methods that aren't safe to repeat, return early
+  when its own registration is already present. `HostRegistrationTests` checks the composites.
+- Bind and validate options in the area's `Add…`, and log startup notices from the component,
+  not from `Program.cs`. An `Add…` returns its builder, never a value for the caller to act on.
+- Don't add registrations, options binding or log calls to `Program.cs`. The mail and calendar
+  registrations still there move into `TayOs.Mail` and `TayOs.Calendar` (#333–#335).
+
+`AddConnectedAccounts()` reads the registered account providers to enable their OAuth schemes,
+so it follows the providers. The database migrator inserts itself ahead of every hosted service,
+wherever it's registered.
+
 ### Durable jobs
 
 Panes submit a `TabWorkRequest` and render `WorkItemProgress`. `PostgresAgentOrchestrator`

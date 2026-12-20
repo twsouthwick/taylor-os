@@ -52,12 +52,20 @@ internal sealed class ConnectedAccountResolver(
             string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features), changed);
     }
 
-    /// <summary>Registers account binding for the user feature and jobs that already have a grant.</summary>
-    public static IServiceCollection Register(IServiceCollection services)
+}
+
+internal static class ConnectedAccountResolverExtensions
+{
+    extension(IServiceCollection services)
     {
-        services.TryAddScoped<ConnectedAccountResolver>();
-        services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
-        return services;
+        /// <summary>Registers account binding, and the token refresher it uses, for the user feature and for jobs that already have a grant.</summary>
+        public IServiceCollection AddConnectedAccountResolver()
+        {
+            services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
+            services.TryAddScoped<ConnectedAccountResolver>();
+            services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
+            return services;
+        }
     }
 }
 

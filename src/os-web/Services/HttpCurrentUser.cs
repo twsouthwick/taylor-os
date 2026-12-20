@@ -17,4 +17,10 @@ public static class HttpCurrentUser
 
         await next(context);
     }
+
+    extension(IApplicationBuilder app)
+    {
+        /// <summary>Binds the signed-in owner to the request's user scope. Add it after authentication.</summary>
+        public IApplicationBuilder UseHttpCurrentUser() => app.Use(BindAsync);
+    }
 }

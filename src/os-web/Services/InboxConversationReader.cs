@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 using static TayOs.Mail.ConversationContent;
@@ -24,5 +25,18 @@ internal sealed class MailHtmlToText : IHtmlToText
         foreach (var node in document.QuerySelectorAll("br, p, div, li, tr, blockquote"))
             node.After(document.CreateTextNode("\n"));
         return CheckedText(document.Body?.TextContent ?? "");
+    }
+}
+
+internal static class HtmlToTextExtensions
+{
+    extension(IServiceCollection services)
+    {
+        /// <summary>Registers the shared HTML-to-text conversion that provider features use for message bodies.</summary>
+        public IServiceCollection AddHtmlToText()
+        {
+            services.TryAddSingleton<IHtmlToText>(MailHtmlToText.Instance);
+            return services;
+        }
     }
 }

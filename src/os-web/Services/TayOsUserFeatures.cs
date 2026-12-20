@@ -9,21 +9,26 @@ namespace TayOs.Services;
 
 internal static class TayOsUserFeatures
 {
-    internal static void Register(ITayOsBuilder builder)
+    extension(ITayOsBuilder builder)
     {
-        builder.AddUserFeatureContributor<PlatformFeatures>();
-        builder.Builder.Services.TryAddScoped<ITayOsUser>(services =>
+        /// <summary>Builds each request's, circuit's or job's <see cref="ITayOsUser"/> from the registered contributors.</summary>
+        public ITayOsBuilder AddUserFeatures()
         {
-            var id = services.GetRequiredService<ICurrentUser>().User.Id;
-            var changes = services.GetRequiredService<IOwnerChanges>();
-            var changed = new CompositeChangeToken([changes.Watch(ChangeTopic.Account()), changes.Watch(ChangeTopic.FeedSources)]);
-            var features = new UserBuilder(id);
-            foreach (var contributor in services.GetServices<IUserFeatureContributor>())
+            builder.AddUserFeatureContributor<PlatformFeatures>();
+            builder.Builder.Services.TryAddScoped<ITayOsUser>(services =>
             {
-                contributor.Contribute(features);
-            }
-            return new User(id, features.Freeze(), changed);
-        });
+                var id = services.GetRequiredService<ICurrentUser>().User.Id;
+                var changes = services.GetRequiredService<IOwnerChanges>();
+                var changed = new CompositeChangeToken([changes.Watch(ChangeTopic.Account()), changes.Watch(ChangeTopic.FeedSources)]);
+                var features = new UserBuilder(id);
+                foreach (var contributor in services.GetServices<IUserFeatureContributor>())
+                {
+                    contributor.Contribute(features);
+                }
+                return new User(id, features.Freeze(), changed);
+            });
+            return builder;
+        }
     }
 
     private sealed record User(Guid Id, IFeatureCollection Features, IChangeToken ChangeToken) : ITayOsUser;

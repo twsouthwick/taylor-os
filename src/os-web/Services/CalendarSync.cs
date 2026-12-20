@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Text.Json;
 using Polly;
 using TayOs.Models;
@@ -13,7 +14,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     {
         services.AddScoped<CalendarStore>();
         services.AddScoped<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
-        services.AddSingleton<CalendarAgendaCache>();
+        services.TryAddSingleton<CalendarAgendaCache>();
         services.AddScoped<SyncCalendarJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncCalendarJobHandler>(JobKind.SyncCalendar, replaySafe: true));
     }

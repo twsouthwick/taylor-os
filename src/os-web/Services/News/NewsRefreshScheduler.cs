@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
@@ -16,20 +17,6 @@ internal sealed class NewsRefreshScheduler(
     TimeProvider time,
     ILogger<NewsRefreshScheduler> logger) : BackgroundService
 {
-    internal static void AddNewsRefresh(IServiceCollection services)
-    {
-        services.AddOptions<NewsRefreshOptions>().BindConfiguration("NewsRefresh")
-            .Validate(options => options.Interval >= TimeSpan.FromMinutes(1), "NewsRefresh interval must be at least one minute.")
-            .ValidateOnStart();
-        NewsPublisherCatalog.AddNewsPublishers(services);
-        NewsRefreshJobHandler.AddServices(services);
-        services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
-        services.AddScoped<DigestNewsJobHandler>();
-        services.AddSingleton<JobHandlerRegistration>(JobHandlerRegistration.For<DashboardJobPayload, DigestNewsJobHandler>(
-            JobKind.DigestNews, replaySafe: true));
-        services.AddHostedService<NewsRefreshScheduler>();
-    }
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!options.Value.ScheduleEnabled)
@@ -79,6 +66,36 @@ internal sealed class NewsRefreshScheduler(
             {
                 logger.LogDebug("An owner was removed before its news refresh could be queued.");
             }
+        }
+    }
+}
+
+internal static class NewsExtensions
+{
+    extension(ITayOsBuilder tayOs)
+    {
+        /// <summary>Registers news refresh and digests: their jobs, the refresh schedule, article reading and publisher sign-in.</summary>
+        public ITayOsBuilder AddNews()
+        {
+            var services = tayOs.Builder.Services;
+            if (services.Any(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(NewsRefreshScheduler)))
+            {
+                return tayOs;
+            }
+
+            services.AddOptions<NewsRefreshOptions>().BindConfiguration("NewsRefresh")
+                .Validate(options => options.Interval >= TimeSpan.FromMinutes(1), "NewsRefresh interval must be at least one minute.")
+                .ValidateOnStart();
+            services.TryAddScoped<INewsRefreshStore, NewsRefreshStore>();
+            services.TryAddSingleton<IArticleReader, ArticleReader>();
+            NewsPublisherCatalog.AddNewsPublishers(services);
+            NewsRefreshJobHandler.AddServices(services);
+            services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
+            services.AddScoped<DigestNewsJobHandler>();
+            services.AddSingleton<JobHandlerRegistration>(JobHandlerRegistration.For<DashboardJobPayload, DigestNewsJobHandler>(
+                JobKind.DigestNews, replaySafe: true));
+            services.AddHostedService<NewsRefreshScheduler>();
+            return tayOs;
         }
     }
 }

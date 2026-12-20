@@ -377,6 +377,11 @@ public static class CopilotServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddTayOsCopilot(this IServiceCollection services)
     {
+        if (services.Any(d => d.ServiceType == typeof(IValidateOptions<CopilotOptions>)))
+        {
+            return services;
+        }
+
         services.AddOptions<CopilotOptions>()
             .BindConfiguration("Copilot")
             .Configure<IConfiguration>((options, configuration) =>

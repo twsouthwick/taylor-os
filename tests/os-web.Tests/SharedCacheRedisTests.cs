@@ -36,7 +36,7 @@ public sealed class SharedCacheRedisTests
         });
         builder.Services.AddDataProtection();
         builder.Services.AddSingleton(TimeProvider.System);
-        Assert.True(builder.AddTayOsSharedCache());
+        builder.AddSharedCache();
         // If Aspire enables TLS for the local container, CI has no trusted developer certificate. Test-only: the
         // container is loopback and disposable; os-web itself uses normal certificate validation.
         builder.Services.PostConfigureAll<ConfigurationOptions>(options => options.CertificateValidation += (_, _, _, _) => true);

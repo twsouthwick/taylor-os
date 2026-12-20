@@ -77,7 +77,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
                 TestAccountProviders.GraphFeatures()));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Google,
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Google)!, fake));
-        ConnectedAccountResolver.Register(services);
+        services.AddConnectedAccountResolver();
         await using var provider = services.BuildServiceProvider();
         ICalendarPaneSource calendars(Guid owner) => provider.For<ICalendarPaneSource>(owner);
         var owner = await CreateOwnerAsync();
