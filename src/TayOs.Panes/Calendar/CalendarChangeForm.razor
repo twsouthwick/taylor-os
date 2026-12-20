@@ -1,0 +1,50 @@
+@inherits PaneControlComponent<CalendarChangeFormData>
+
+<fieldset disabled="@Model.Busy">
+    <legend>Choose calendar changes</legend>
+    <label>
+        Operation
+        <select @bind:get="Operation" @bind:set="ChangeOperationAsync">
+            <option value="import">Import events</option>
+            <option value="clear">Clear calendar</option>
+        </select>
+    </label>
+    @if (Model.Draft.Import)
+    {
+        <label>
+            Source calendar
+            <select @bind:get="Model.Draft.Source" @bind:set="value => Model.DraftChanged.InvokeAsync(Model.Draft with { Source = value })">
+                <option value="">Select a calendar</option>
+                @foreach (var item in Model.Choices)
+                {
+                    <option value="@item.Value">@item.Label</option>
+                }
+            </select>
+        </label>
+    }
+    <label>
+        @(Model.Draft.Import ? "Destination calendar" : "Calendar to clear")
+        <select @bind:get="Model.Draft.Destination" @bind:set="value => Model.DraftChanged.InvokeAsync(Model.Draft with { Destination = value })">
+            <option value="">Select a calendar</option>
+            @foreach (var item in Model.Choices)
+            {
+                <option value="@item.Value">@item.Label</option>
+            }
+        </select>
+    </label>
+    <label>From (UTC) <input type="date" @bind:get="Model.Draft.From" @bind:set="value => Model.DraftChanged.InvokeAsync(Model.Draft with { From = value })" /></label>
+    <label>Until (UTC, excluded) <input type="date" @bind:get="Model.Draft.Until" @bind:set="value => Model.DraftChanged.InvokeAsync(Model.Draft with { Until = value })" /></label>
+    <p>Leave Until blank for 366 days. Import may copy entire recurring series, including occurrences outside this range.</p>
+    @if (Model.Draft.Import)
+    {
+        <label><input type="checkbox" @bind:get="Model.Draft.RemoveMissing" @bind:set="value => Model.DraftChanged.InvokeAsync(Model.Draft with { RemoveMissing = value })" /> Remove imported copies whose source was deleted</label>
+    }
+    <button type="button" @onclick="Model.Preview">Preview changes</button>
+</fieldset>
+
+@code {
+    private string Operation => Model.Draft.Import ? "import" : "clear";
+
+    private Task ChangeOperationAsync(string value) =>
+        Model.DraftChanged.InvokeAsync(Model.Draft with { Import = value == "import" });
+}

@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,7 +35,8 @@ public sealed class CalendarTabTests
         ui.Services.AddSingleton<ILogger<CalendarTab>>(NullLogger<CalendarTab>.Instance);
         ui.AddCurrentUser(owner);
 
-        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context, new PaneViewContext([], null, default, default)));
+        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Title, "Calendar")
+            .Add(c => c.Context, new PaneViewContext([], null, default, default)));
 
         tab.WaitForAssertion(() =>
         {
@@ -63,7 +63,7 @@ public sealed class CalendarTabTests
         var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Context,
             new PaneViewContext([], null, default, default, EventCallback.Factory.Create(this, () => jobsChanged++))));
 
-        tab.WaitForAssertion(() => Assert.Equal("Calendars last synced 2 h ago.", tab.Find(".calendar-refresh__synced").TextContent));
+        tab.WaitForAssertion(() => Assert.Contains("Calendars last synced 2 h ago.", tab.Find(".pane-command-bar__filters").TextContent));
         Assert.DoesNotContain("in Today", tab.Markup);
         await tab.InvokeAsync(() => RefreshButton(tab).Click());
 
@@ -79,7 +79,7 @@ public sealed class CalendarTabTests
         var refresh = RefreshButton(tab);
         Assert.True(refresh.HasAttribute("disabled"));
         Assert.Equal("Refreshing calendars", refresh.GetAttribute("aria-label"));
-        Assert.Contains("Refreshing 1 calendar account…", tab.Find(".calendar-refresh [role=status]").TextContent);
+        Assert.Contains("Refreshing 1 calendar account…", tab.Find(".pane-command-bar [role=status]").TextContent);
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public sealed class CalendarTabTests
 
         Assert.Equal(1, jobsChanged);
         await orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "gmail"), Arg.Any<CancellationToken>());
-        Assert.Equal("Work couldn't be refreshed. Check Accounts, then try again.", tab.Find("[role=alert]").TextContent);
+        Assert.Equal("Work couldn't be refreshed. Check Accounts, then try again.", tab.Find("[role=alert]").TextContent.Trim());
     }
 
     [Fact]
@@ -118,7 +118,7 @@ public sealed class CalendarTabTests
 
         tab.WaitForAssertion(() => Assert.Contains("then use Refresh calendars", tab.Markup));
         Assert.DoesNotContain("in Today", tab.Markup);
-        Assert.Equal("Calendars aren't synced yet.", tab.Find(".calendar-refresh__synced").TextContent);
+        Assert.Contains("Calendars aren't synced yet.", tab.Find(".pane-command-bar__filters").TextContent);
         Assert.False(RefreshButton(tab).HasAttribute("disabled"));
     }
 
@@ -174,6 +174,64 @@ public sealed class CalendarTabTests
         });
     }
 
+    [Fact]
+    public async Task DraftSurvivesReloadAndApplyRequiresAnExplicitUnexpiredReview()
+    {
+        var owner = Guid.NewGuid();
+        var now = new DateTimeOffset(2026, 3, 9, 8, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(now);
+        var calendars = new CalendarSnapshot(now, now.AddDays(7), [])
+        {
+            Calendars = [new("origin", "Origin", []), new("target", "Target", [])],
+        };
+        var source = Substitute.For<ICalendarPaneSource>();
+        source.ReadAsync(Arg.Any<CancellationToken>()).Returns(
+            [new CalendarAccount("outlook", "Work", calendars, [], now) { SupportsChanges = true }]);
+        var changes = new FakeOwnerChanges(owner);
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        await using var ui = CreateContext(owner, source, orchestrator, clock);
+        ui.Services.AddSingleton<IOwnerChanges>(changes);
+        var view = new PaneViewContext([], null, default, default, OwnerId: owner);
+        var tab = ui.Render<CalendarTab>(parameters => parameters.Add(c => c.Title, "Calendar").Add(c => c.Context, view));
+
+        var form = "[aria-label='Primary actions'] fieldset";
+        Assert.Equal("Calendar", tab.Find("[role=toolbar] h2").TextContent);
+        tab.FindAll($"{form} select")[1].Change("outlook:origin");
+        tab.FindAll($"{form} select")[2].Change("outlook:target");
+        tab.Find($"{form} input[type=checkbox]").Change(true);
+        await tab.InvokeAsync(() => changes.Publish(owner, CalendarChangeTopics.Calendar("outlook")));
+        await tab.Find($"{form} button").ClickAsync(new());
+
+        var queued = orchestrator.ReceivedCalls().Select(call => (TabWorkRequest)call.GetArguments()[0]!).ToArray();
+        var previewRequest = Assert.Single(queued);
+        Assert.Equal(CalendarJobKinds.PreviewCalendarChanges, previewRequest.Kind);
+        Assert.Equal(new CalendarChangeRequest(new("outlook", "target"), new DateOnly(2026, 3, 9), null,
+            new("outlook", "origin"), true), previewRequest.CalendarChange);
+
+        var previewId = Guid.NewGuid();
+        var preview = new WorkItemProgress(previewId.ToString(), "Calendar", "Review Outlook calendar import",
+            WorkItemStatus.Completed, 100, "Ready", now, [], [], CalendarJobKinds.PreviewCalendarChanges)
+        {
+            CalendarPreviewExpires = now.AddMinutes(1),
+        };
+        tab.Render(parameters => parameters.Add(c => c.Context, view with { WorkItems = [preview] }));
+        Assert.Single(orchestrator.ReceivedCalls());
+        await tab.Find("[aria-label='Main content'] article button").ClickAsync(new());
+        var apply = (TabWorkRequest)orchestrator.ReceivedCalls().Last().GetArguments()[0]!;
+        Assert.Equal(CalendarJobKinds.ApplyCalendarChanges, apply.Kind);
+        Assert.Equal(previewId, apply.PreviewJobId);
+
+        var used = preview with { Id = "apply", Kind = CalendarJobKinds.ApplyCalendarChanges, ConfirmedCalendarPreviewId = previewId };
+        tab.Render(parameters => parameters.Add(c => c.Context, view with { WorkItems = [used, preview] }));
+        Assert.Contains("This review has been used.", tab.Markup);
+        Assert.Empty(tab.FindAll("[aria-label='Main content'] article button"));
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        tab.Render(parameters => parameters.Add(c => c.Context, view with { WorkItems = [preview] }));
+        Assert.Contains("This review expired.", tab.Markup);
+        Assert.Empty(tab.FindAll("[aria-label='Main content'] article button"));
+    }
+
     private static BunitContext CreateContext(Guid owner, ICalendarPaneSource source, IAgentOrchestratorService orchestrator, TimeProvider clock)
     {
         var ui = new BunitContext();
@@ -186,5 +244,5 @@ public sealed class CalendarTabTests
         return ui;
     }
 
-    private static AngleSharp.Dom.IElement RefreshButton(IRenderedComponent<CalendarTab> tab) => tab.Find(".calendar-refresh button");
+    private static AngleSharp.Dom.IElement RefreshButton(IRenderedComponent<CalendarTab> tab) => tab.Find(".pane-command-bar__actions button");
 }

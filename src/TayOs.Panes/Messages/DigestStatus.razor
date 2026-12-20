@@ -1,4 +1,6 @@
-@if (Job is { } job)
+@inherits PaneControlComponent<DigestStatusData>
+
+@if (Model.Job is { } job)
 {
     @switch (job.Status)
     {
@@ -16,19 +18,11 @@
             break;
     }
 }
-@if (Notice is not null)
+@if (Model.Notice is { } notice)
 {
-    <p class="digest-status" role="status" data-state="digest-notice">@Notice</p>
+    <p class="digest-status" role="status" data-state="digest-notice">@notice</p>
 }
 
 @code {
-    /// <summary>The digest refresh to report, if any.</summary>
-    [Parameter] public WorkItemProgress? Job { get; set; }
-
-    [Parameter] public string? Notice { get; set; }
-
-    /// <summary>Whether a saved digest is shown while the refresh runs or after it fails.</summary>
-    [Parameter] public bool HasDigest { get; set; }
-
-    private string KeptNote => HasDigest ? " Your last digest is still shown." : "";
+    private string KeptNote => Model.HasDigest ? " Your last digest is still shown." : "";
 }

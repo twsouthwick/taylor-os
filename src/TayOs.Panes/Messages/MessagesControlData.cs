@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Components;
+using TayOs.Models;
+
+namespace TayOs.Components.Panes.Messages;
+
+public sealed record MessagesRailData(MessagesView View, EventCallback<MessagesView> ViewChanged, int RecentCount,
+    int NeedsYouCount, int OlderCount, int? OpenActionCount, int? TopicCount,
+    IReadOnlyList<PaneMessageConnection> Connections, DateTimeOffset Now);
+
+public sealed record ThreadListData(IReadOnlyList<PaneMessageThread> Threads, IReadOnlyList<PaneMessageConnection> Connections,
+    DateTimeOffset Now, string? SelectedKey, EventCallback<PaneMessageThread> OnSelected, string Label, string? Class = null);
+
+public sealed record ThreadDetailData(PaneMessageThread? Thread, PaneMessageConnection? Connection, DateTimeOffset Now,
+    PaneDigestThread? Summary, IReadOnlyList<PaneActionItem> ActionItems, Func<PaneActionItem, bool> IsSaving,
+    EventCallback<(PaneActionItem Item, PaneActionItemState State)> OnStateChanged);
+
+public sealed record ActionItemListData(IReadOnlyList<PaneActionItem> Items, Func<PaneActionItem, bool> IsSaving,
+    Func<string, bool> CanOpen, EventCallback<string> OnOpenThread,
+    EventCallback<(PaneActionItem Item, PaneActionItemState State)> OnStateChanged);
+
+public sealed record DigestTopicsData(PaneMessageDigest Digest, DateTimeOffset Now, Func<string, bool> CanOpen,
+    EventCallback<string> OnOpenThread);
+
+public sealed record DigestStatusData(WorkItemProgress? Job, string? Notice, bool HasDigest);

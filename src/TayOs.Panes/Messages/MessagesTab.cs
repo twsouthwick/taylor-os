@@ -1,0 +1,162 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.Logging;
+using TayOs.Components.Panes.Layout;
+using TayOs.Models;
+using TayOs.Services;
+
+namespace TayOs.Components.Panes.Messages;
+
+public sealed class MessagesTab : ControlPane
+{
+    [Inject] private IMessagesPaneSource Source { get; set; } = default!;
+    [Inject] private IMessagesPaneDigest DigestSource { get; set; } = default!;
+    [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
+    [Inject] private IPaneFailures Failures { get; set; } = default!;
+    [Inject] private TimeProvider Clock { get; set; } = default!;
+    [Inject] private ILogger<MessagesTab> Logger { get; set; } = default!;
+
+    private MessagesPaneState _state = default!;
+    private MessagesView _view = MessagesView.Recent;
+    private string? _selectedKey;
+
+    protected override string? Badge =>
+        _state.Messages?.Threads.Count(thread => thread.NeedsYou) is > 0 and var count ? $"{count} need you" : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _state = new MessagesPaneState(Source, DigestSource, Orchestrator, Failures, Logger);
+        Watch(MailChangeTopics.Inbox(), _state.ReloadAsync);
+        Watch(ChangeTopic.Jobs, _state.RetryFailedDigestAsync);
+        await _state.InitializeAsync(Context.WorkItems);
+    }
+
+    protected override Task OnParametersSetAsync() => _state.SyncJobsAsync(Context.WorkItems);
+
+    protected override IEnumerable<PaneControl> DescribeControls()
+    {
+        if (_state.Failed)
+        {
+            yield return new PaneStateControl("load-failed", PaneRegion.Main, PaneStateKind.Notice,
+                "Conversations couldn't be loaded. Try again in a moment.",
+                new("Try again", Handle(_state.RetryAsync)) { Disabled = _state.Loading });
+            yield break;
+        }
+        if (_state.Messages is not { } messages)
+        {
+            yield return new PaneStateControl("loading", PaneRegion.Main, PaneStateKind.Loading, "Loading conversations…");
+            yield break;
+        }
+        if (messages.Connections.Count == 0)
+        {
+            yield return new PaneStateControl("no-account", PaneRegion.Main, PaneStateKind.Empty,
+                "Connect Outlook or Gmail in Accounts to see your recent conversations.");
+            yield break;
+        }
+
+        var now = Clock.GetUtcNow();
+        var recent = _state.Recent;
+        var digest = _state.Digest;
+        var changeAction = Handle<(PaneActionItem Item, PaneActionItemState State)>(change =>
+            _state.SetActionStateAsync(change.Item, change.State));
+        var openThread = Handle<string>(OpenThreadAsync);
+
+        yield return new PaneButtonControl("refresh-digest", PaneRegion.CommandActions,
+            new("Refresh digest", Handle(RefreshDigestAsync))
+            {
+                Class = "refresh-digest button-primary",
+                Disabled = !_state.CanRefresh(Context.WorkItems),
+            });
+        yield return PaneControl.For<MessagesRail, MessagesRailData>("message-views", PaneRegion.Rail,
+            new(_view, Handle<MessagesView>(view =>
+            {
+                _view = view;
+                return Task.CompletedTask;
+            }), recent.Count, recent.Count(thread => thread.NeedsYou), _state.DigestCards.Count,
+                digest is null ? null : _state.OpenActionCount, digest?.Topics.Count, messages.Connections, now));
+        yield return PaneControl.For<ReconnectNotices, IReadOnlyList<PaneMessageConnection>>("message-reconnect", PaneRegion.Top,
+            messages.Connections) with { Visible = messages.Connections.Any(connection => connection.State != MessageConnectionState.Connected) };
+        var job = _state.DigestJob(Context.WorkItems);
+        yield return PaneControl.For<DigestStatus, DigestStatusData>("digest-status", PaneRegion.Top,
+            new(job, _state.DigestNotice, digest is not null)) with
+        {
+            Visible = _state.DigestNotice is not null || job?.Status is WorkItemStatus.Queued or WorkItemStatus.Running
+                or WorkItemStatus.Reconnect or WorkItemStatus.Failed or WorkItemStatus.Cancelled,
+        };
+        if (_state.ActionNotice is { } actionNotice)
+        {
+            yield return new PaneStateControl("action-notice", PaneRegion.Top, PaneStateKind.Notice, actionNotice);
+        }
+
+        if (_view.IsConversations())
+        {
+            var (threads, label, emptyText, emptyState, cssClass) = _view switch
+            {
+                MessagesView.NeedsYou => (recent.Where(thread => thread.NeedsYou).ToArray(), "Conversations that need you",
+                    "Nothing needs you right now.", "needs-you-empty", (string?)null),
+                MessagesView.Older => (_state.Older, "Older conversations in your digest",
+                    "No older conversations in your digest.", "empty", "older-threads"),
+                _ => (recent, "Recent conversations", $"No conversations in the last {MessagesText.Days(_state.ActiveWithin)}.", "empty", null),
+            };
+            yield return threads.Count == 0
+                ? new PaneStateControl(emptyState, PaneRegion.Main, PaneStateKind.Empty, emptyText)
+                : PaneControl.For<ThreadList, ThreadListData>($"conversation-list-{_view}", PaneRegion.Main,
+                    new(threads, messages.Connections, now, _selectedKey, Handle<PaneMessageThread>(thread =>
+                    {
+                        _selectedKey = thread.Key;
+                        return Task.CompletedTask;
+                    }), label, cssClass));
+            var selected = _selectedKey is null ? null : _state.FindThread(_selectedKey);
+            yield return PaneControl.For<ThreadDetail, ThreadDetailData>("conversation-detail", PaneRegion.Detail,
+                new(selected, selected is null ? null : _state.ConnectionFor(selected), now,
+                    selected is null ? null : _state.SummaryFor(selected.Key),
+                    selected is null ? [] : _state.ActionItemsFor(selected.Key), _state.IsSaving, changeAction));
+        }
+        else if (_state.DigestFailed)
+        {
+            yield return new PaneStateControl("digest-load-failed", PaneRegion.Main, PaneStateKind.Notice,
+                "The saved digest couldn't be loaded. Try again in a moment.");
+        }
+        else if (digest is null)
+        {
+            yield return _state.DigestLoaded
+                ? new PaneStateControl("digest-none", PaneRegion.Main, PaneStateKind.Empty,
+                    "No digest yet. Refresh digest to have Copilot summarize your recent conversations by topic.")
+                : new PaneStateControl("digest-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading your digest…");
+        }
+        else if (digest.Topics.Count == 0)
+        {
+            yield return new PaneStateControl("digest-empty", PaneRegion.Main, PaneStateKind.Empty,
+                $"The last digest found no conversations in the last {MessagesText.Days(_state.ActiveWithin)}.");
+        }
+        else if (_view == MessagesView.ActionItems)
+        {
+            yield return digest.ActionItems.Count == 0
+                ? new PaneStateControl("action-items-none", PaneRegion.Main, PaneStateKind.Empty, "This digest has no action items.")
+                : PaneControl.For<ActionItemList, ActionItemListData>("action-items", PaneRegion.Main,
+                    new(MessagesPaneState.OrderedForDisplay(digest.ActionItems), _state.IsSaving, CanOpen, openThread, changeAction));
+        }
+        else
+        {
+            yield return PaneControl.For<DigestTopics, DigestTopicsData>("digest-topics", PaneRegion.Main, new(digest, now, CanOpen, openThread));
+        }
+    }
+
+    private bool CanOpen(string key) => _state.FindThread(key) is not null;
+
+    private Task OpenThreadAsync(string key)
+    {
+        _view = _state.Messages?.Threads.Any(thread => thread.Key == key) == true ? MessagesView.Recent : MessagesView.Older;
+        _selectedKey = key;
+        return Task.CompletedTask;
+    }
+
+    private async Task RefreshDigestAsync()
+    {
+        if (await _state.RefreshDigestAsync() && !Lifetime.IsCancellationRequested)
+        {
+            await Context.JobsChanged.InvokeAsync();
+        }
+    }
+
+    protected override void DisposeControls() => _state?.Dispose();
+}

@@ -1,5 +1,6 @@
 <div class="pane-state pane-state--@Kind.ToString().ToLowerInvariant()" role="@Role" data-state="@State">
     <p>@ChildContent</p>
+    @ActionContent
     @if (ActionText is not null)
     {
         <button type="button" disabled="@ActionDisabled" @onclick="OnAction">@ActionText</button>
@@ -13,6 +14,8 @@
     [Parameter] public string? State { get; set; }
 
     [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter] public RenderFragment? ActionContent { get; set; }
 
     /// <summary>Optional button text, such as "Try again".</summary>
     [Parameter] public string? ActionText { get; set; }

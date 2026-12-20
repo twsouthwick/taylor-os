@@ -1,22 +1,24 @@
-<PaneDetail Title="@(Thread is null ? null : MessagesText.Subject(Thread.Subject))" EmptyText="Select a conversation to see its details."
-            Meta="@(Thread is null ? null : Meta)">
-    @if (Thread is not null)
+@inherits PaneControlComponent<ThreadDetailData>
+
+<PaneDetail Title="@(Model.Thread is null ? null : MessagesText.Subject(Model.Thread.Subject))" EmptyText="Select a conversation to see its details."
+            Meta="@(Model.Thread is { } thread ? Meta(thread) : null)">
+    @if (Model.Thread is not null)
     {
-        @if (Summary is not null || ActionItems.Count > 0)
+        @if (Model.Summary is not null || Model.ActionItems.Count > 0)
         {
             <CopilotOutput>
-                @if (Summary is not null)
+                @if (Model.Summary is { } summary)
                 {
-                    <p class="digest-summary">@Summary.Summary</p>
+                    <p class="digest-summary">@summary.Summary</p>
                 }
-                @if (ActionItems.Count > 0)
+                @if (Model.ActionItems.Count > 0)
                 {
                     <h4 class="thread-detail__heading">Action items</h4>
                     <ul class="action-item-list">
-                        @foreach (var item in ActionItems)
+                        @foreach (var item in Model.ActionItems)
                         {
-                            <ActionItemRow @key="item.Key" Item="item" ShowThread="false" Saving="@IsSaving(item)"
-                                           OnStateChanged="state => OnStateChanged.InvokeAsync((item, state))" />
+                            <ActionItemRow @key="item.Key" Item="item" ShowThread="false" Saving="@Model.IsSaving(item)"
+                                           OnStateChanged="state => Model.OnStateChanged.InvokeAsync((item, state))" />
                         }
                     </ul>
                 }
@@ -31,28 +33,12 @@
 </PaneDetail>
 
 @code {
-    [Parameter] public PaneMessageThread? Thread { get; set; }
-
-    [Parameter] public PaneMessageConnection? Connection { get; set; }
-
-    [Parameter, EditorRequired] public DateTimeOffset Now { get; set; }
-
-    /// <summary>The digest's summary of this conversation, if any.</summary>
-    [Parameter] public PaneDigestThread? Summary { get; set; }
-
-    /// <summary>This conversation's open and done action items.</summary>
-    [Parameter] public IReadOnlyList<PaneActionItem> ActionItems { get; set; } = [];
-
-    [Parameter] public Func<PaneActionItem, bool> IsSaving { get; set; } = _ => false;
-
-    [Parameter] public EventCallback<(PaneActionItem Item, PaneActionItemState State)> OnStateChanged { get; set; }
-
-    private RenderFragment Meta => @<text>
-        <span class="thread-source">@MessagesText.Source(Thread!, Connection)</span>
-        @if (Thread!.NeedsYou)
+    private RenderFragment Meta(PaneMessageThread thread) => @<text>
+        <span class="thread-source">@MessagesText.Source(thread, Model.Connection)</span>
+        @if (thread.NeedsYou)
         {
             <StatusChip Tone="StatusTone.Accent">Needs you</StatusChip>
         }
-        <span class="thread-facts">@MessagesText.Facts(Thread) · <time datetime="@Thread.LatestActivity.ToString("o")">@MessagesText.Ago(Now, Thread.LatestActivity)</time></span>
+        <span class="thread-facts">@MessagesText.Facts(thread) · <time datetime="@thread.LatestActivity.ToString("o")">@MessagesText.Ago(Model.Now, thread.LatestActivity)</time></span>
     </text>;
 }

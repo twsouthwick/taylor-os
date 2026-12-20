@@ -5,11 +5,13 @@
         break;
     case PaneStateControl state:
         <PaneState Kind="state.Kind" State="@state.Id">
-            @state.Text
-            @if (state.Action is { } action)
-            {
-                <PaneControlButton Button="action" />
-            }
+            <ChildContent>@state.Text</ChildContent>
+            <ActionContent>
+                @if (state.Action is { } action)
+                {
+                    <PaneControlButton Button="action" />
+                }
+            </ActionContent>
         </PaneState>
         break;
     case PaneButtonControl action:

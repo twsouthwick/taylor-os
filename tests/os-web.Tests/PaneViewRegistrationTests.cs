@@ -95,8 +95,11 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(mail, services.Any(descriptor => descriptor.ServiceType == typeof(ITodayPaneInbox)));
         Assert.Equal(calendar, services.Any(descriptor => descriptor.ServiceType == typeof(ICalendarPaneSource)));
 
-        Assert.Equal([typeof(TodayTab), typeof(TasksTab), typeof(AccountsTab)],
-            tabs.Where(tab => tab.ControlPage is not null).Select(tab => tab.ControlPage!.ControllerType));
+        List<Type> expectedControllers = [typeof(TodayTab)];
+        if (calendar) expectedControllers.Add(typeof(CalendarTab));
+        if (mail) expectedControllers.Add(typeof(MessagesTab));
+        expectedControllers.AddRange([typeof(TasksTab), typeof(AccountsTab)]);
+        Assert.Equal(expectedControllers, tabs.Where(tab => tab.ControlPage is not null).Select(tab => tab.ControlPage!.ControllerType));
         Assert.All(tabs, tab => Assert.Equal(tab.ControlPage is null, tab.Content is not null));
         Assert.Equal(mail ? [("inbox-digest", PaneRegion.Side)] : [], manager.TodayControls().Select(item => (item.Id, item.Region)));
     }
