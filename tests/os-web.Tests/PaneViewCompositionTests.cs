@@ -23,9 +23,7 @@ public sealed class PaneViewCompositionTests
         context.Services.AddPaneView<ControlFixtureView>();
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var original = new PaneViewContext([DemoJob("Original")], null, default, default, OwnerId: Guid.NewGuid());
-        var tabs = manager.Compose(original);
-        Assert.Null(Assert.Single(tabs).Content);
-        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs));
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, manager.Compose(original)));
 
         Assert.Equal("Test section", shell.Find("nav[aria-label='Settings navigation'] [aria-current=page]").TextContent);
         var region = shell.Find("[role=region][aria-label='Main content']");
@@ -159,13 +157,8 @@ public sealed class PaneViewCompositionTests
     public async Task DashboardNavigationMarksOnlyTheDisplayedPaneCurrent()
     {
         await using var context = new BunitContext();
-        DashboardTab[] tabs =
-        [
-            new() { Id = "today", Title = "Today", Icon = "", Content = builder => builder.AddContent(0, "Agenda") },
-            new() { Id = "mail", Title = "Mail", Icon = "", Content = builder => builder.AddContent(0, "Inbox") }
-        ];
         var shell = context.Render<DashboardShell>(parameters => parameters
-            .Add(component => component.Tabs, tabs)
+            .Add(component => component.Tabs, ComposeNavigationTabs())
             .Add(component => component.DefaultTabId, "today"));
 
         Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
@@ -173,53 +166,48 @@ public sealed class PaneViewCompositionTests
         await shell.FindAll("nav button")[1].ClickAsync(new MouseEventArgs());
 
         Assert.Equal("Mail", shell.Find("nav [aria-current=true]").TextContent.Trim());
-        Assert.Equal("Inbox", shell.Find("main").TextContent.Trim());
+        Assert.Equal("mail::", shell.Find("main .control-text").TextContent);
     }
 
     [Fact]
     public async Task PaneNavigationPreservesSectionsAndResolvesTheLegacyOverviewAlias()
     {
         await using var context = new BunitContext();
-        var view = new NavigationTestPaneView();
-        DashboardTab[] tabs =
-        [
-            new() { Id = "today", Title = "Today", Icon = "", Content = view.Render(new([], null, default, default)) },
-            new() { Id = "mail", Title = "Mail", Icon = "", Content = view.Render(new([], null, default, default)) }
-        ];
-        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs).Add(c => c.DefaultTabId, "today"));
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, ComposeNavigationTabs()).Add(c => c.DefaultTabId, "today"));
 
         await shell.Find("main button").ClickAsync(new MouseEventArgs());
 
         Assert.Equal("Mail", shell.Find("nav [aria-current=true]").TextContent.Trim());
-        Assert.Equal("mail:briefing:work", shell.Find("main output").TextContent);
+        Assert.Equal("mail:briefing:work", shell.Find("main .control-text").TextContent);
 
         await shell.Find("main button").ClickAsync(new MouseEventArgs());
 
         Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
-        Assert.Equal("today:status:work", shell.Find("main output").TextContent);
+        Assert.Equal("today:status:work", shell.Find("main .control-text").TextContent);
     }
 
-    private sealed class NavigationTestPaneView : PaneView<NavigationTestPane>
+    private static IReadOnlyList<DashboardTab> ComposeNavigationTabs() =>
+        new PaneViewManager([new NavigationTestPaneView("today", "Today"), new NavigationTestPaneView("mail", "Mail")])
+            .Compose(new([], null, default, default));
+
+    private sealed class NavigationTestPaneView(string id, string title) : ControlPaneView<NavigationTestPane>, IPaneView
     {
-        public override string Id => "navigation-test";
-        public override string Title => "Navigation test";
+        public override string Id => id;
+        public override string Title => title;
         public override string Icon => "";
     }
 
-    private sealed class NavigationTestPane : PaneComponent
+    private sealed class NavigationTestPane : ControlPane
     {
-        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        protected override IEnumerable<PaneControl> DescribeControls()
         {
-            builder.OpenElement(0, "button");
-            builder.AddAttribute(1, "onclick", EventCallback.Factory.Create(this, () =>
-                Navigation!.Navigate.InvokeAsync(Navigation.Current.PaneId == "mail"
-                    ? new PaneDestination("overview", "status", "work")
-                    : PaneDestination.MailBriefing("work"))));
-            builder.AddContent(2, "Navigate");
-            builder.CloseElement();
-            builder.OpenElement(3, "output");
-            builder.AddContent(4, $"{Navigation?.Current.PaneId}:{Navigation?.Current.Section}:{Navigation?.Current.Account}");
-            builder.CloseElement();
+            var navigation = Navigation!;
+            var current = navigation.Current;
+            var destination = current.PaneId == "mail"
+                ? new PaneDestination("overview", "status", "work")
+                : PaneDestination.MailBriefing("work");
+            yield return new PaneButtonControl("navigate", PaneRegion.Main, new("Navigate", Bind(destination, navigation.Navigate.InvokeAsync)));
+            yield return new PaneTextControl("destination", PaneRegion.Main, $"{current.PaneId}:{current.Section}:{current.Account}");
         }
     }
 

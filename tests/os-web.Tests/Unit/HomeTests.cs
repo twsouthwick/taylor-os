@@ -186,7 +186,7 @@ public sealed class HomeTests
     private static WorkItemProgress Job(string id) =>
         new(id, "test", "Synthetic job", WorkItemStatus.Completed, 100, "Done.", DateTimeOffset.UnixEpoch, [], []);
 
-    private sealed class OwnerPaneView(string id, string? title = null, string? settings = null) : PaneView<OwnerPane>, IPaneView
+    private sealed class OwnerPaneView(string id, string? title = null, string? settings = null) : ControlPaneView<OwnerPane>, IPaneView
     {
         public override string Id => id;
         public override string Title => title ?? id;
@@ -194,7 +194,7 @@ public sealed class HomeTests
         public string? SettingsSection => settings;
     }
 
-    private sealed class OwnerPane : PaneComponent
+    private sealed class OwnerPane : ControlPane
     {
         [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
 
@@ -202,5 +202,7 @@ public sealed class HomeTests
         public Guid? Owner { get; private set; }
 
         protected override async Task OnInitializedAsync() => Owner = OwnerIdentity.GetOwnerId((await Authentication).User);
+
+        protected override IEnumerable<PaneControl> DescribeControls() => [];
     }
 }

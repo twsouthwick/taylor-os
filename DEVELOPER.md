@@ -344,16 +344,25 @@ Modules that own tables add an `IDbModelBuilderPlugin`, as described in
 
 ### Registering controls
 
-- Override `DescribeControls()` on the controller. Return application-authored `PaneControl` records with pane-unique, stable IDs, a `PaneRegion`, and typed data. The shared `PaneControlShell` renders the regions; within each region it uses `Order`, breaking ties by declaration order. Use `Visible` to omit a control. Stable IDs preserve mounted control state on data refresh; changing owner remounts the pane.
+- Override `DescribeControls()` on the controller. Return application-authored `PaneControl` records with pane-unique, stable IDs, a `PaneRegion`, and typed data. `DashboardShell` mounts the registered controller for either a dashboard tab or a Settings view; `PaneControlShell` renders its definitions without feature-specific branches or a whole-pane `RenderFragment`. Within each region it uses `Order`, breaking ties by declaration order. Use `Visible` to omit a control. Stable IDs preserve mounted control state on data refresh; changing owner remounts the pane.
 - Use `PaneTextControl` for text and live status, `PaneStateControl` for loading, empty, notice and error states, `PaneButtonControl` for commands and `PaneListControl` for card lists with status and actions. For behavior those don't cover, use `PaneControl.For<YourRenderer, YourModel>(id, region, model)` and inherit `PaneControlComponent<YourModel>`. Keep that renderer scoped to one control, not the pane's layout. `PaneControl.For<YourRenderer>(id, region)` is for self-contained controls with their own scoped inputs.
 - Use `Handle` for typed callbacks or `Bind(input, handler)` for a button with a typed input. Keep handlers and state in the controller or self-contained control, use the existing scoped inputs and approval paths, and pass the controller's `Lifetime` (or a shorter, linked token) to pending operations. Actions do not select an owner. To open another pane, use the cascaded `PaneNavigation` callback with a `PaneDestination`.
+
+  ```csharp
+  protected override IEnumerable<PaneControl> DescribeControls()
+  {
+      yield return new PaneButtonControl("refresh", PaneRegion.CommandActions, new("Refresh", Handle(RefreshAsync)));
+      yield return new PaneTextControl("status", PaneRegion.Main, Status);
+  }
+  ```
+
 - In Settings, Queue puts its counted filters, virtualized job list and selected job detail in the shell's `Rail`, `Main` and `Detail` regions. Accounts puts its connect forms in `CommandActions`, connection outcomes in `Intro`, and its account cards and permission disclosure in `Main`. Keep HTTP forms in narrow renderers that use the existing antiforgery token and server endpoint; don't replace them with interactive callbacks.
 - Calendar puts refresh in the command bar, its change form in `Primary`, and each job review in `Main`. Messages puts view selection in `Rail`, progress and notices in `Top`, its virtualized conversation or digest content in `Main`, and the selected conversation in `Detail`. The controllers own draft and selection state; leaf renderers dispatch typed callbacks.
 - News puts refresh in the command bar, view and feed filters in `Rail`, refresh and command notices in `Top`, and the stories, subscriptions, publishers or grouped digest in `Main`. The selected story or subscription goes in `Detail`. The controller owns selection, form keys and the grouped digest's state, which it creates when that view opens so each visit reloads the saved digest.
 - In Settings → Agent activity, Agent runs puts its view navigation in `Rail`, queued, busy and outcome notices in `Top`, and run history, built-in agents, private agents or schedules in `Main`. The selected run goes in `Detail`, only for run history. The controller owns the selected run, each view's loaded data and unsaved drafts, so switching views keeps drafts and pending actions; it loads each management view when first opened. Copilot sessions puts status filters in `Rail`, its virtualized list in `Main` and the selected session in `Detail`. That detail control is keyed by session, and it stays a narrow renderer that streams output and shows the JSON viewer.
 - Mail puts Inbox filters in `CommandInfo`, folders and mailbox commands in `Rail`, notices in `Top`, and the open view in `Main`. The Inbox list is keyed by folder and refreshes its visible rows without remounting on a data reload. Its selected message is shown in `Detail` only while browsing folders. Cleanup renders a separate control per mailbox; cleanup and briefing still require explicit approval through the existing owner-scoped job handlers.
 - To contribute a control to Today, return it from the descriptor's `IPaneView.TodayControls`, for example `PaneControl.For<YourCard>("your-card", PaneRegion.Side)`. Contributions with equal `Order` follow pane registration order and then declaration order. `Top` spans the overview, `Primary` is the action area, `Main` is the schedule column, and `Side` follows primary on wide screens and main on narrow screens. Today doesn't reference other pane namespaces.
-- Exercise the controller through the shared shell in bUnit using fake inputs. Assert the rendered regions, action outcomes and state across refresh, not the generated Blazor parameter dictionary. Existing panes still using `PaneView<TComponent>` and a Razor layout will move to controls in separate slices.
+- Exercise the controller through the shared shell in bUnit using fake inputs. Assert the rendered regions and order, drive actions through the rendered controls, and verify the relevant state across refresh. For composition, see [`PaneViewCompositionTests`](tests/os-web.Tests/PaneViewCompositionTests.cs), which registers a fake Settings view and checks its custom control, action routing, error isolation and owner remount. [`TodayTabTests`](tests/TayOs.Panes.Tests/Today/TodayTabTests.cs) shows how to register fake contributors and verify their placement and order without changes to Today.
 
 ### Pane layout components
 
@@ -374,7 +383,7 @@ Keep components small and single-purpose. The controller owns feature data and l
 
 `JobLogState` owns the selected job's log request and terminal-result cache. The dashboard's per-`Home` `DashboardJobWatcher` owns the current owner's job snapshot. It watches only the Jobs topic and re-renders the dashboard only when the snapshot changes. On an owner change, the shell keeps the selected tab but remounts the pane to clear the previous owner's state. Neither unit owns durable job state or approvals.
 
-Panes reload their own saved data by watching the topics it comes from. Call `PaneComponent.Watch(topic, reload)`, or pass several topics to reload once for any of them, when the pane initializes, usually with a method on its state class. The watch follows the current user's changes, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Queue and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. A pane that overrides disposal overrides `Dispose(bool)` rather than implementing `IDisposable` itself.
+Panes reload their own saved data by watching the topics it comes from. In the controller, call `Watch(topic, reload)` during initialization, or pass several topics to reload once for any of them. The watch follows the current user's changes, runs the reload on the renderer, re-renders afterwards and stops when the pane is disposed. Overlapping changes run one more reload. Handle expected failures inside the reload through `IPaneFailures`; anything it throws reaches the error boundary. Mail, Calendar, News, Today, Queue and Accounts watch the Inbox, Calendar, News, Jobs and Account topics they show. Override `DisposeControls()` for additional controller cleanup; `ControlPane` cancels `Lifetime` automatically.
 
 Stores publish through `IOwnerChangePublisher` after the write commits. `ChangeTopic` is a
 case-sensitive name, optionally narrowed to one connection alias. Consumers use the scoped
@@ -395,9 +404,10 @@ loads the host's `TayOs.styles.css` bundle, which imports the pane styles from `
 Inject scoped `ICurrentUser` and read `User` for the `TayOsUser` bound to the current request,
 Blazor circuit, or job. `User` throws `UnauthorizedAccessException` when there is no valid owner.
 In an HTTP handler you can also use `HttpContext.GetTayOsUser()` to read the authenticated claims
-directly. Panes can use `PaneComponent.User`; a circuit stays bound to its original owner and
-rejects activity if that owner changes. In job handlers use `JobExecution.User` when the identity
-itself is needed. Don't accept a caller-provided owner ID to select a user's data.
+directly. Controllers and specialized controls can use their inherited `User` property. A circuit
+stays bound to its original owner and rejects activity if that owner changes. In job handlers use
+`JobExecution.User` when the identity itself is needed. Don't accept a caller-provided owner ID
+to select a user's data.
 
 User stores inject [`IUserDbContextFactory`](src/TayOs.Plugins/TayOsDbContextBase.cs)
 and open and dispose a context per operation. The factory binds the current owner to the context;
