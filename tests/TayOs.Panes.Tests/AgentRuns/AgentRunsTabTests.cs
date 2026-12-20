@@ -15,6 +15,34 @@ public sealed class AgentRunsTabTests
     private static readonly DateTimeOffset Now = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task StartsInHistoryAndOnlyShowsTheSelectedViewsControls()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunsPaneSource>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        await using var ui = CreateContext(history, owner, out _);
+        var tab = Render(ui, owner);
+
+        AssertView(tab, "Run history");
+        Assert.NotNull(tab.Find("[data-state='no-runs']"));
+        Assert.Empty(tab.FindAll("[data-state='history-loading']"));
+        Assert.NotNull(tab.Find("[data-state='no-selection']"));
+        Assert.Empty(tab.FindAll(".agent-runs-view"));
+
+        foreach (var view in new[] { "Built-in agents", "My agents", "Schedules" })
+        {
+            Show(tab, view);
+            AssertView(tab, view);
+            Assert.Empty(tab.FindAll(".pane-layout__detail, .history-heading"));
+            Assert.Equal(view, tab.Find(".agent-runs-view:not([hidden]) h3").TextContent);
+        }
+
+        Show(tab, "Run history");
+        AssertView(tab, "Run history");
+        Assert.Equal(3, tab.FindAll(".agent-runs-view[hidden]").Count);
+    }
+
+    [Fact]
     public async Task ShowsFailureSeparatelyFromLastSuccessAndOnlyLinksSafeAttribution()
     {
         var latest = Run(WorkItemStatus.Failed) with { Message = "Check the source permissions." };
@@ -38,6 +66,8 @@ public sealed class AgentRunsTabTests
         Assert.Contains("Scheduled", row.TextContent);
         Assert.Contains("v2", row.TextContent);
         row.Click();
+        Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
+        ui.JSInterop.VerifyFocusAsyncInvoke();
         var detail = tab.Find(".pane-layout__detail");
         Assert.Contains("Check the source permissions.", detail.TextContent);
         Assert.Contains("Revision v1", detail.QuerySelector("section[aria-label='Last successful result']")!.TextContent);
@@ -49,9 +79,13 @@ public sealed class AgentRunsTabTests
         Assert.Contains("<img src=bad>", detail.TextContent);
         Assert.Equal(4, detail.QuerySelectorAll("dl time").Length);
 
-        tab.Find(".run-paging button").Click();
+        Button(detail, "Back to run history").Click();
+        ui.JSInterop.VerifyFocusAsyncInvoke(2);
+
+        tab.Find("[aria-label='Run history pages'] button").Click();
         Assert.Empty(tab.FindAll("[data-run-id]"));
-        tab.Find(".run-paging button").Click();
+        Assert.NotNull(tab.Find("[data-state='no-older-runs']"));
+        tab.Find("[aria-label='Run history pages'] button").Click();
         Assert.Equal(latest.Id.ToString(), tab.Find("[data-run-id]").GetAttribute("data-run-id"));
     }
 
@@ -63,13 +97,17 @@ public sealed class AgentRunsTabTests
         var id = current.Id;
         var source = Substitute.For<IAgentRunsPaneSource>();
         source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(_ => new AgentRunPage([current], null));
-        source.ReadAsync(id, Arg.Any<CancellationToken>()).Returns(_ => new AgentRunDetail(current, null, null));
+        var failRefresh = false;
+        source.ReadAsync(id, Arg.Any<CancellationToken>()).Returns(_ => failRefresh
+            ? Task.FromException<AgentRunDetail?>(new TimeoutException())
+            : Task.FromResult<AgentRunDetail?>(new AgentRunDetail(current, null, null)));
         source.CancelAsync(id, Arg.Any<CancellationToken>()).Returns(_ =>
         {
             current = current with { CancelRequested = true, Message = "Cancellation requested." };
             return true;
         });
         await using var ui = CreateContext(source, owner, out var changes);
+        ui.Services.GetRequiredService<IPaneFailures>().IsTransient(Arg.Any<TimeoutException>()).Returns(true);
         var tab = Render(ui, owner);
         tab.Find("[data-run-id]").Click();
         Assert.Equal("Queued", tab.Find(".pane-detail__meta .status-chip").TextContent);
@@ -80,6 +118,14 @@ public sealed class AgentRunsTabTests
         changes.Publish(owner, ChangeTopic.Jobs);
         tab.WaitForAssertion(() => Assert.Equal("Running", tab.Find(".pane-detail__meta .status-chip").TextContent));
 
+        failRefresh = true;
+        changes.Publish(owner, ChangeTopic.Jobs);
+        tab.WaitForAssertion(() => Assert.NotNull(tab.Find("[data-state='run-load-failed']")));
+        Assert.Equal("Running", tab.Find(".pane-detail__meta .status-chip").TextContent);
+        failRefresh = false;
+        tab.Find("[data-state='run-load-failed'] button").Click();
+        Assert.Empty(tab.FindAll("[data-state='run-load-failed']"));
+
         tab.Find(".pane-detail__actions button").Click();
         await source.Received(1).CancelAsync(id, Arg.Any<CancellationToken>());
         Assert.Equal("Cancelling", tab.Find(".pane-detail__meta .status-chip").TextContent);
@@ -89,6 +135,33 @@ public sealed class AgentRunsTabTests
         changes.Publish(owner, ChangeTopic.Jobs);
         tab.WaitForAssertion(() => Assert.Equal("Cancelled", tab.Find(".pane-detail__meta .status-chip").TextContent));
         Assert.Equal("Cancelled", tab.Find(".run-list .status-chip").TextContent);
+        Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
+        ui.JSInterop.VerifyFocusAsyncInvoke();
+    }
+
+    [Fact]
+    public async Task DistinguishesFailedLoadsFromAnExpiredRunAndCanRetryBoth()
+    {
+        var owner = Guid.NewGuid();
+        var current = Run(WorkItemStatus.Completed);
+        var list = new TaskCompletionSource<AgentRunPage>();
+        var detail = new TaskCompletionSource<AgentRunDetail?>();
+        var source = Substitute.For<IAgentRunsPaneSource>();
+        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(list.Task, Task.FromResult(new AgentRunPage([current], null)));
+        source.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(detail.Task, Task.FromResult<AgentRunDetail?>(null));
+        await using var ui = CreateContext(source, owner, out _);
+        ui.Services.GetRequiredService<IPaneFailures>().IsTransient(Arg.Any<TimeoutException>()).Returns(true);
+        var tab = Render(ui, owner);
+
+        Assert.NotNull(tab.Find("[data-state='history-loading']"));
+        list.SetException(new TimeoutException());
+        tab.WaitForAssertion(() => tab.Find("[data-state='history-load-failed'] button").Click());
+        tab.Find("[data-run-id]").Click();
+        Assert.NotNull(tab.Find("[data-state='run-loading']"));
+        detail.SetException(new TimeoutException());
+        tab.WaitForAssertion(() => tab.Find("[data-state='run-load-failed'] button").Click());
+        Assert.NotNull(tab.Find("[data-state='run-unavailable']"));
+        Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
     }
 
     [Fact]
@@ -110,6 +183,7 @@ public sealed class AgentRunsTabTests
         await using var ui = CreateContext(history, owner, out _, catalog);
         var tab = Render(ui, owner);
 
+        Show(tab, "Built-in agents");
         tab.Find("section[aria-label='Built-in agents'] select").Change("0");
         Assert.Contains("Connect and sync a mailbox", tab.Markup);
         Assert.Contains("News (required)", tab.Markup);
@@ -121,6 +195,8 @@ public sealed class AgentRunsTabTests
         tab.Find("input[type=checkbox]").Change(true);
         Assert.False(RunButton().HasAttribute("disabled"));
         RunButton().Click();
+        AssertView(tab, "Run history");
+        Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
         tab.WaitForAssertion(() => Assert.Contains("Agent run queued.", tab.Markup));
         await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
 
@@ -142,23 +218,39 @@ public sealed class AgentRunsTabTests
             [new("plugin.brief", "1", "Brief", "Summarize sources.",
                 [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")])], 1)], null));
         var agents = Substitute.For<IPrivateAgentsPaneSource>();
-        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([],
+        IReadOnlyList<BuiltInSourceOption> options = [new("feed-1", "Selected feed")];
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([],
             [new("plugin.feed", "Feed reader", "Read feed.", "Public feed",
-                [new("feed-1", "Selected feed")], false, null)], null));
+                options, false, null)], null));
         agents.PrepareCopyAsync(Arg.Is<BuiltInAgentCopy>(copy => copy.Id == "plugin.brief"
                 && copy.Version == "1" && copy.Sources["plugin.feed"] == "feed-1"), Arg.Any<CancellationToken>())
             .Returns(new PrivateAgentDraft(null, null, "Brief", "Summarize sources.", [new("plugin.feed", true, "feed-1")]));
         await using var ui = CreateContext(history, owner, out _, catalog, agents);
         var tab = Render(ui, owner);
 
+        Show(tab, "Built-in agents");
         tab.Find("section[aria-label='Built-in agents'] select").Change("0");
         tab.Find(".built-in-source select").Change("feed-1");
         tab.FindAll("button").Single(button => button.TextContent.Trim() == "Copy to my agents").Click();
+        AssertView(tab, "My agents");
         var section = tab.Find("section[aria-label='My agents']");
         Assert.Contains("Feed reader (Public feed)", section.TextContent);
         Assert.Equal("Brief", section.QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
         section.QuerySelector("input[maxlength='160']")!.Change("Private brief");
         section.QuerySelector("textarea")!.Change("Use my instructions.");
+        options = [.. options, new("feed-2", "Newly connected feed")];
+        Button(section, "Refresh my agents and sources").Click();
+        Assert.Contains("Newly connected feed", section.TextContent);
+        Assert.Equal("Private brief", section.QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+
+        Show(tab, "Built-in agents");
+        Assert.Empty(tab.FindAll(".agent-runs-view:not([hidden]) textarea"));
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == "Copy to my agents").Click();
+        AssertView(tab, "My agents");
+        Assert.Contains("Save or cancel the current draft", section.TextContent);
+        Assert.Equal("Private brief", section.QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        await agents.Received(1).PrepareCopyAsync(Arg.Any<BuiltInAgentCopy>(), Arg.Any<CancellationToken>());
+
         section.QuerySelectorAll("button").Single(button => button.TextContent.Trim() == "Save revision").Click();
 
         await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft =>
@@ -187,6 +279,7 @@ public sealed class AgentRunsTabTests
         await using var ui = CreateContext(history, owner, out _, agents: agents);
         var tab = Render(ui, owner);
 
+        Show(tab, "My agents");
         tab.Find("ul[aria-label='Private definitions'] button").Click();
         Assert.Contains("Source unavailable or access revoked", tab.Markup);
         Assert.True(tab.FindAll("button").Single(button => button.TextContent.Trim() == "Run private agent").HasAttribute("disabled"));
@@ -196,6 +289,35 @@ public sealed class AgentRunsTabTests
         await agents.Received(1).ArchiveAsync(id, 2, Arg.Any<CancellationToken>());
         Assert.Contains("Archived agents can't start new runs.", tab.Markup);
         Assert.DoesNotContain("Run private agent", tab.Markup);
+    }
+
+    [Fact]
+    public async Task PrivateLaunchReturnsFromAnOlderPageToTheNewlyQueuedRun()
+    {
+        var owner = Guid.NewGuid();
+        var run = Run(WorkItemStatus.Queued);
+        var definition = new PrivateAgentDraft(Guid.NewGuid(), 2, "Personal summary", "Summarize.", []);
+        var history = Substitute.For<IAgentRunsPaneSource>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([run], 50));
+        history.ListAsync(50, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        history.ReadAsync(run.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(run, null, null));
+        var agents = Substitute.For<IPrivateAgentsPaneSource>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([new(definition, false, [])], [], null));
+        agents.StartAsync(definition.Id!.Value, 2, true, Arg.Any<CancellationToken>()).Returns(run.Id);
+        await using var ui = CreateContext(history, owner, out _, agents: agents);
+        var tab = Render(ui, owner);
+        tab.Find("[aria-label='Run history pages'] button").Click();
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        var section = tab.Find("section[aria-label='My agents']");
+        Assert.True(Button(section, "Run private agent").HasAttribute("disabled"));
+        section.QuerySelector("input[type=checkbox]")!.Change(true);
+        Button(section, "Run private agent").Click();
+
+        AssertView(tab, "Run history");
+        Assert.Equal("true", tab.Find($"[data-run-id='{run.Id}']").GetAttribute("aria-current"));
+        Assert.Contains("Agent run queued.", tab.Find(".pane-layout__main").TextContent);
+        ui.JSInterop.VerifyFocusAsyncInvoke();
     }
 
     [Fact]
@@ -223,11 +345,16 @@ public sealed class AgentRunsTabTests
         var tab = Render(ui, owner);
         var section = () => tab.Find("section[aria-label='Schedules']");
 
+        Show(tab, "Schedules");
         Assert.Contains("Mon 2026-12-21 09:00 (UTC-08:00)", section().TextContent);
         Assert.Contains("Paused because hosted inference approval changed.", section().QuerySelector("[role=alert]")!.TextContent);
         Button("Show run").Click();
         await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
+        AssertView(tab, "Run history");
+        Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
+        Assert.DoesNotContain("Agent run queued.", tab.Find(".pane-layout__main").TextContent);
 
+        Show(tab, "Schedules");
         Button("Review and enable").Click();
         Assert.Contains("Tue 2026-12-22 09:00 (UTC-08:00)", section().QuerySelector("ul[aria-label='Upcoming times']")!.TextContent);
         Assert.True(Button("Enable schedule").HasAttribute("disabled"));
@@ -236,8 +363,15 @@ public sealed class AgentRunsTabTests
         await schedules.Received(1).EnableAsync(id, 3, true, Arg.Any<CancellationToken>());
         tab.WaitForAssertion(() => Assert.Contains("Pause schedule", section().TextContent));
 
+        Button("Edit schedule").Click();
+        ui.JSInterop.VerifyFocusAsyncInvoke(2);
+        Button("Cancel").Click();
         Button("New schedule").Click();
+        ui.JSInterop.VerifyFocusAsyncInvoke(3);
         section().QuerySelector("input[maxlength='120']")!.Change("bad");
+        Show(tab, "Built-in agents");
+        Show(tab, "Schedules");
+        Assert.Equal("bad", section().QuerySelector("input[maxlength='120']")!.GetAttribute("value"));
         Button("Preview times").Click();
         tab.WaitForAssertion(() => Assert.Contains("Enter five fields.", section().TextContent));
         await schedules.DidNotReceive().SaveAsync(Arg.Any<AgentScheduleDraft>(), Arg.Any<CancellationToken>());
@@ -276,4 +410,13 @@ public sealed class AgentRunsTabTests
 
     private static IRenderedComponent<AgentRunsTab> Render(BunitContext ui, Guid owner) =>
         ui.Render<AgentRunsTab>(parameters => parameters.Add(tab => tab.Context, new([], null, default, default, OwnerId: owner)));
+
+    private static void Show(IRenderedComponent<AgentRunsTab> tab, string view) =>
+        Button(tab.Find("nav[aria-label='Agent runs navigation']"), view).Click();
+
+    private static void AssertView(IRenderedComponent<AgentRunsTab> tab, string view) =>
+        Assert.Equal(view, tab.Find("nav[aria-label='Agent runs navigation'] [aria-current='page']").TextContent.Trim());
+
+    private static AngleSharp.Dom.IElement Button(AngleSharp.Dom.IElement parent, string text) =>
+        parent.QuerySelectorAll("button").Single(button => button.TextContent.Trim() == text);
 }
