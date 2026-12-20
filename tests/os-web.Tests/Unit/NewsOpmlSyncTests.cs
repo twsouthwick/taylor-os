@@ -134,7 +134,7 @@ public sealed class NewsOpmlSyncTests
         var resolver = test.Resolver(binder);
         var handler = new NewsRefreshJobHandler(refresh, resolver, Substitute.For<IArticleReader>(),
             Substitute.For<Microsoft.Extensions.Logging.ILogger<NewsRefreshJobHandler>>(), Substitute.For<INewsFetchCredentials>(),
-            new NewsFetchCancellation(), NewsRefreshJobHandlerTests.Catalog(), Substitute.For<INewsPublisherSessions>(),
+            new NewsFetchCancellation(),
             new NewsOpmlSync(test.Store, resolver, binder));
 
         await handler.RunAsync(new NewsRefreshPayload([], [test.ListId]), test.Execution, default);

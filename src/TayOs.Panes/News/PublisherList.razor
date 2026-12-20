@@ -1,20 +1,16 @@
 <section class="news-publishers" aria-labelledby="news-publishers-heading">
-    <h3 id="news-publishers-heading">Publisher sign-in</h3>
-    <p class="news-hint">For supported publishers only. Sign-in opens a separate, isolated browser window where you complete every
-        step yourself, including MFA. Taylor OS doesn't fill in forms, solve CAPTCHAs or get around paywalls,
-        and other publishers stay excerpt-only.</p>
+    <h3 id="news-publishers-heading">Supported publishers</h3>
+    <p class="news-hint">Taylor OS doesn't sign in to publishers, so the digest uses feed excerpts for their articles.
+        To read full articles from a publisher with an authorized API, add its token as article credentials on the feed.</p>
     @if (Publishers.Count == 0)
     {
-        <p>No publishers are on your supported sign-in list yet.</p>
+        <p>No publishers are on your supported list yet.</p>
     }
     <ul class="news-publisher-list">
         @foreach (var publisher in Publishers)
         {
             <PublisherCard @key="publisher.Id" Publisher="publisher" Busy="Busy"
                            Editing="@(Editing == publisher.Id)" Removing="@(Removing == publisher.Id)"
-                           OnStart="() => OnStart.InvokeAsync(publisher)" OnFinish="() => OnFinish.InvokeAsync(publisher)"
-                           OnCancel="() => OnCancel.InvokeAsync(publisher)" OnSignOut="() => OnSignOut.InvokeAsync(publisher)"
-                           OnConsent="() => OnConsent.InvokeAsync(publisher)"
                            OnStartEdit="() => OnStartEdit.InvokeAsync(publisher)" OnCancelEdit="OnCancelEdit"
                            OnSave="input => OnSave.InvokeAsync((publisher, input))"
                            OnStartRemove="() => OnStartRemove.InvokeAsync(publisher)" OnCancelRemove="OnCancelRemove"
@@ -25,8 +21,6 @@
     {
         <section class="news-publisher-add" aria-labelledby="news-publisher-add-heading">
             <h4 id="news-publisher-add-heading">Add a publisher</h4>
-            <p class="news-hint">Add a publisher you subscribe to so you can sign in to it. Signing in still opens the isolated
-                window where you complete every step yourself.</p>
             <PublisherForm @key="FormKey" Busy="Busy" OnSave="OnAdd" />
         </section>
     }
@@ -36,16 +30,6 @@
     [Parameter, EditorRequired] public IReadOnlyList<NewsPublisherView> Publishers { get; set; } = [];
 
     [Parameter] public bool Busy { get; set; }
-
-    [Parameter] public EventCallback<NewsPublisherView> OnStart { get; set; }
-
-    [Parameter] public EventCallback<NewsPublisherView> OnFinish { get; set; }
-
-    [Parameter] public EventCallback<NewsPublisherView> OnCancel { get; set; }
-
-    [Parameter] public EventCallback<NewsPublisherView> OnSignOut { get; set; }
-
-    [Parameter] public EventCallback<NewsPublisherView> OnConsent { get; set; }
 
     /// <summary>Whether the owner can add, edit and remove their own publishers.</summary>
     [Parameter] public bool CanAdd { get; set; }

@@ -18,19 +18,11 @@ internal static class NewsPaneInputs
         services.TryAddScoped<NewsCredentialStore>();
         services.TryAddScoped<INewsFetchCredentials>(sp => sp.GetRequiredService<NewsCredentialStore>());
         services.TryAddSingleton<NewsFetchCancellation>();
-        services.TryAddScoped<NewsPublisherSessionStore>();
-        services.TryAddScoped<INewsPublisherSessions>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
-        services.TryAddScoped<INewsPublisherSessionSettings>(sp => sp.GetRequiredService<NewsPublisherSessionStore>());
         services.AddOptions<NewsPublishersOptions>();
         services.TryAddScoped<NewsPublisherStore>();
         services.TryAddScoped<INewsPublisherEntries>(sp => sp.GetRequiredService<NewsPublisherStore>());
         services.TryAddScoped<NewsPublisherCatalog>();
-        if (!services.Any(service => service.ServiceType == typeof(INewsBrowserWorker)))
-        {
-            NewsBrowserClient.AddNewsBrowser(services);
-        }
-        services.TryAddSingleton<NewsPublisherSignInAttempts>();
-        services.TryAddScoped<INewsPublisherSignIn, NewsPublisherSignIn>();
+        services.TryAddScoped<INewsPublisherSettings, NewsPublisherSettings>();
         services.AddOptions<InternalFeedsOptions>().BindConfiguration("News")
             .Validate(InternalFeeds.IsValid, "News:InternalFeeds requires an owner ID, a unique feed hostname URL without a query, and a private LAN address.")
             .ValidateOnStart();

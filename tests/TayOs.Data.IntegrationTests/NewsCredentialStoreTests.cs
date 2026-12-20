@@ -29,7 +29,7 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         var contexts = new OwnerContexts(factory);
         var protection = new EphemeralDataProtectionProvider();
         NewsCredentialStore credentials(Guid owner) => new(contexts.For(owner), new TestCurrentUser(owner), protection);
-        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner), TimeProvider.System);
+        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner));
 
         var uri = new Uri("https://feeds.example.test/fixture.xml");
         Assert.Equal(1, await subscriptions(alice).InsertAsync([(new(uri.AbsoluteUri, new("Fixture", null)), null)], default));

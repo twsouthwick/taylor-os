@@ -53,16 +53,13 @@ public sealed class PaneViewRegistrationTests
     public void PreservesHostOverridesWhenRegisteringPaneInputs()
     {
         var clock = new FakeTimeProvider();
-        var browser = Substitute.For<INewsBrowserWorker>();
         var inbox = Substitute.For<IMailPaneInbox>();
         var services = new ServiceCollection()
             .AddSingleton<TimeProvider>(clock)
-            .AddSingleton(browser)
             .AddSingleton(inbox)
             .AddPaneViews();
 
         Assert.Same(clock, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(TimeProvider)).ImplementationInstance);
-        Assert.Same(browser, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(INewsBrowserWorker)).ImplementationInstance);
         Assert.Same(inbox, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailPaneInbox)).ImplementationInstance);
     }
 

@@ -159,11 +159,32 @@ public sealed class NewsArticleTests
     public async Task WallsAndTruncatedArticlesNeverSupplySummaryText(string html, bool signIn)
     {
         using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(html));
-        var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
-        Assert.Equal(signIn ? ArticleAvailability.SignInRequired : ArticleAvailability.FeedExcerptOnly, result.Availability);
+        var reader = new ArticleReader(fetcher);
+
+        // Without saved article credentials there is nothing to sign in to, so a sign-in wall uses the feed excerpt.
+        var result = await reader.ReadAsync(Url, Lead, default);
+        Assert.Equal(ArticleAvailability.FeedExcerptOnly, result.Availability);
         Assert.Null(result.Article);
         Assert.Equal(Lead, result.SummaryInput(Lead));
         Assert.NotEmpty(result.Reason);
+
+        var credential = new NewsRequestCredential("https://article.example", new(NewsCredentialScheme.Bearer, null, "synthetic-article-grant"));
+        var credentialed = await reader.ReadAsync(Url, Lead, credential, default);
+        Assert.Equal(signIn ? ArticleAvailability.SignInRequired : ArticleAvailability.FeedExcerptOnly, credentialed.Availability);
+        Assert.Null(credentialed.Article);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.PaymentRequired)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task AGatedArticleWithoutCredentialsUsesTheFeedExcerpt(HttpStatusCode status)
+    {
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(status));
+        var reader = new ArticleReader(fetcher);
+
+        Assert.Equal(ArticleAvailability.FeedExcerptOnly, (await reader.ReadAsync(Url, Lead, default)).Availability);
+        Assert.Equal(ArticleAvailability.Unavailable, (await reader.ReadAsync(Url, null, default)).Availability);
     }
 
     [Fact]

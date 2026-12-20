@@ -34,20 +34,26 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
             return Fallback(hasExcerpt, "The feed did not provide a usable article link.");
         }
 
+        SourceArticle article;
         try
         {
             var response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(url), ct, credential: credential);
-            return await ExtractAsync(response, excerpt, hasExcerpt, credential, ct);
+            article = await ExtractAsync(response, excerpt, hasExcerpt, credential, ct);
         }
         catch (FeedInputException ex) when (ex.Status is 401 or 402 or 403)
         {
-            return SignIn();
+            article = SignIn();
         }
         catch (FeedInputException ex)
         {
             return Fallback(hasExcerpt, ex.Message.Replace("The feed", "The article", StringComparison.Ordinal))
                 with { Retryable = ex.IsTransient };
         }
+        // Taylor OS doesn't sign in to publishers, so only saved article credentials can need sign-in. Without them, a
+        // gated article uses the feed excerpt.
+        return credential is null && article.Availability == ArticleAvailability.SignInRequired
+            ? Fallback(hasExcerpt, article.Reason)
+            : article;
     }
 
     private static async Task<SourceArticle> ExtractAsync(FeedResponse response, string? excerpt, bool hasExcerpt,

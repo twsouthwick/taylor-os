@@ -4,7 +4,7 @@ using TayOs.Data;
 namespace TayOs.Services.News;
 
 /// <summary>A publisher the owner added to their supported sign-in list. Its values are already validated.</summary>
-/// <param name="NavigationOrigins">Other HTTPS origins the sign-in window may navigate to, excluding <paramref name="Origin"/>.</param>
+/// <param name="NavigationOrigins">Other HTTPS sign-in origins, such as an identity provider, excluding <paramref name="Origin"/>.</param>
 internal sealed record NewsPublisherEntry(string Id, string Name, string Origin, string SignInUrl,
     IReadOnlyList<string> NavigationOrigins);
 
@@ -20,13 +20,11 @@ internal interface INewsPublisherEntries
 
 /// <summary>
 /// Owner-scoped publishers added at runtime. Callers validate entries with the same rules as configured publishers
-/// before saving them. Removing a publisher, or moving it to another origin, deletes the owner's saved session for it
-/// and returns its articles to the feed excerpt.
+/// before saving them.
 /// </summary>
 internal sealed class NewsPublisherStore(IUserDbContextFactory contexts, TimeProvider time) : INewsPublisherEntries
 {
     internal const int MaxPublishers = 25;
-    internal const string RemovedReason = "The publisher was removed from your supported list. Showing the feed excerpt.";
 
     public Task<List<NewsPublisherEntry>> ListAsync(CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
@@ -72,8 +70,6 @@ internal sealed class NewsPublisherStore(IUserDbContextFactory contexts, TimePro
                 {
                     return NewsPublisherChange.DuplicateOrigin;
                 }
-                // The saved session belongs to the old origin, so it can't be used for the new one.
-                await RemoveSessionAsync(db, entry.Id, ct);
             }
             Apply(record, entry);
             return NewsPublisherChange.Saved;
@@ -88,13 +84,8 @@ internal sealed class NewsPublisherStore(IUserDbContextFactory contexts, TimePro
                 return NewsPublisherChange.Missing;
             }
             db.NewsPublishers.Remove(record);
-            await RemoveSessionAsync(db, publisherId, ct);
             return NewsPublisherChange.Saved;
         }, ct) == NewsPublisherChange.Saved;
-
-    /// <summary>Whether the owner's runtime publisher still exists at this origin. Call it under the owner lock.</summary>
-    internal static Task<bool> ExistsAsync(TayOsDbContext db, string publisherId, string origin, CancellationToken ct) =>
-        db.NewsPublishers.AnyAsync(row => row.PublisherId == publisherId && row.Origin == origin, ct);
 
     private void Apply(NewsPublisherRecord record, NewsPublisherEntry entry)
     {
@@ -103,22 +94,6 @@ internal sealed class NewsPublisherStore(IUserDbContextFactory contexts, TimePro
         record.SignInUrl = entry.SignInUrl;
         record.NavigationOrigins = [.. entry.NavigationOrigins];
         record.UpdatedAtUtc = time.GetUtcNow();
-    }
-
-    /// <summary>Deletes the owner's saved session for the publisher and returns its articles to the feed excerpt.</summary>
-    private static async Task RemoveSessionAsync(TayOsDbContext db, string publisherId, CancellationToken ct)
-    {
-        await db.NewsPublisherSessions.Where(row => row.PublisherId == publisherId).ExecuteDeleteAsync(ct);
-        await db.NewsEntries.Where(row => row.ArticlePublisherId == publisherId).ExecuteUpdateAsync(setters => setters
-            .SetProperty(row => row.ArticleStatus, ArticleAvailability.FeedExcerptOnly)
-            .SetProperty(row => row.ArticleReason, RemovedReason)
-            .SetProperty(row => row.ArticleText, (string?)null)
-            .SetProperty(row => row.ArticleTitle, (string?)null)
-            .SetProperty(row => row.ArticleAuthor, (string?)null)
-            .SetProperty(row => row.ArticlePublishedAtUtc, (DateTimeOffset?)null)
-            .SetProperty(row => row.ArticleRetryAtUtc, (DateTimeOffset?)null)
-            .SetProperty(row => row.ArticleCredentialOrigin, (string?)null)
-            .SetProperty(row => row.ArticlePublisherId, (string?)null), ct);
     }
 
     private Task<NewsPublisherChange> ChangeAsync(Func<TayOsDbContext, Task<NewsPublisherChange>> change,

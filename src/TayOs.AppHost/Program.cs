@@ -54,18 +54,6 @@ if (!isSignInTest)
         .WithReference(google)
         .WithConnectedAccountOrigin(isRunMode ? web.GetEndpoint("https", KnownNetworkIdentifiers.LocalhostNetwork) : null);
 
-    if (isRunMode)
-    {
-        var key = builder.AddParameter("news-browser-key", new GenerateParameterDefault { MinLength = 32, Special = false },
-            secret: true, persist: true);
-        var browser = builder.AddDotnetProject("news-browser", "../TayOs.NewsBrowser/TayOs.NewsBrowser.csproj")
-            .WithEnvironment("NewsBrowser__Key", key)
-            .WithHttpHealthCheck("/health", endpointName: "http");
-        web.WithReference(browser)
-            .WithEnvironment("NewsBrowser__Url", $"http://{browser.Resource.Name}")
-            .WithEnvironment("NewsBrowser__Key", key);
-    }
-
     foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS", "EMBEDDINGS_SIMILARITY_THRESHOLD" })
     {
         if (Environment.GetEnvironmentVariable(name) is { } value)

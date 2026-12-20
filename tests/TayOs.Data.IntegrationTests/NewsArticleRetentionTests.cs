@@ -25,7 +25,7 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, time);
         var reader = await users.ResolveAsync("https://login.example.test", "reader", null, default);
         var other = await users.ResolveAsync("https://login.example.test", "other", null, default);
-        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner), time);
+        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.For(owner));
         const string feedUrl = "https://reader.example/feed";
         var feed = new ValidatedFeed(feedUrl, new("Fixture feed", null));
         Assert.Equal(1, await subscriptions(reader).InsertAsync([(feed, null)], default));

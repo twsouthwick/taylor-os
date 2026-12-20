@@ -55,7 +55,6 @@ internal sealed class NewsEntryConfiguration : IEntityTypeConfiguration<NewsEntr
         entity.Property(entry => entry.ArticleTitle).HasMaxLength(256);
         entity.Property(entry => entry.ArticleAuthor).HasMaxLength(256);
         entity.Property(entry => entry.ArticleCredentialOrigin).HasMaxLength(2048).UseCollation("C");
-        entity.Property(entry => entry.ArticlePublisherId).HasMaxLength(64).UseCollation("C");
         entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc }).IsDescending(false, true);
         entity.HasIndex(entry => new { entry.OwnerId, entry.FirstSeenAtUtc, entry.SubscriptionId, entry.Key })
             .IsDescending(false, true, false, false).HasFilter("\"ArticleText\" IS NOT NULL");
@@ -76,18 +75,6 @@ internal sealed class NewsCredentialConfiguration : IEntityTypeConfiguration<New
         entity.HasOne<NewsSubscription>().WithMany()
             .HasForeignKey(credential => new { credential.OwnerId, credential.SubscriptionId })
             .OnDelete(DeleteBehavior.Cascade);
-    }
-}
-
-internal sealed class NewsPublisherSessionConfiguration : IEntityTypeConfiguration<NewsPublisherSession>
-{
-    public void Configure(EntityTypeBuilder<NewsPublisherSession> entity)
-    {
-        entity.ToTable("news_publisher_sessions");
-        entity.HasKey(session => new { session.OwnerId, session.PublisherId });
-        entity.Property(session => session.PublisherId).HasMaxLength(64).UseCollation("C");
-        entity.Property(session => session.Origin).HasMaxLength(2048).UseCollation("C");
-        entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(session => session.OwnerId).OnDelete(DeleteBehavior.Cascade);
     }
 }
 

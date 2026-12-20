@@ -114,33 +114,6 @@ public sealed class ServiceDefaultsTests
     }
 
     [Fact]
-    public async Task NewsBrowserResolvesTheAspireReferenceWithoutReplayingTheWrite()
-    {
-        var builder = CreateBuilder();
-        builder.Configuration["NewsBrowser:Url"] = "http://news-browser";
-        builder.Configuration["NewsBrowser:Key"] = "synthetic";
-        builder.Configuration["services:news-browser:http:0"] = "http://127.0.0.1:12456";
-        builder.AddServiceDefaults();
-        NewsPublisherCatalog.AddNewsPublishers(builder.Services);
-        NewsBrowserClient.AddNewsBrowser(builder.Services);
-        var requests = 0;
-        builder.Services.AddHttpClient(NewsBrowserClient.HttpClientName)
-            .ConfigurePrimaryHttpMessageHandler(() => new StubTransport(request =>
-            {
-                requests++;
-                Assert.Equal(HttpMethod.Post, request.Method);
-                Assert.Equal("http://127.0.0.1:12456/sign-in", request.RequestUri!.AbsoluteUri);
-                return new(HttpStatusCode.ServiceUnavailable);
-            }));
-        await using var app = builder.Build();
-        var worker = app.Services.GetRequiredService<INewsBrowserWorker>();
-
-        await Assert.ThrowsAsync<FeedInputException>(() => worker.StartAsync(
-            new("https://publisher.example.test/sign-in", ["https://publisher.example.test"], "publisher.example.test"), default));
-        Assert.Equal(1, requests);
-    }
-
-    [Fact]
     public async Task PublicNewsUsesItsFactoryClientAndLeavesRetryAfterToTheFetcher()
     {
         var builder = CreateBuilder();

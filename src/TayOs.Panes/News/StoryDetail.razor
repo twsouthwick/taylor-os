@@ -1,5 +1,5 @@
 <PaneDetail Title="@Entry?.Title" EmptyText="Select a story to read it." ActionsLabel="Story actions" Meta="@Meta"
-            Actions="@(Entry is null || (Entry.Url is null && Access?.Publisher is null && Access?.ReconnectFeed is null) ? null : Actions)">
+            Actions="@(Entry is null || (Entry.Url is null && Access?.ReconnectFeed is null) ? null : Actions)">
     @if (Entry is { } entry)
     {
         @if (entry.Excerpt is not null)
@@ -27,8 +27,6 @@
 
     [Parameter] public bool Busy { get; set; }
 
-    [Parameter] public EventCallback<NewsPublisherView> OnSignIn { get; set; }
-
     [Parameter] public EventCallback<NewsSubscriptionView> OnReconnectArticle { get; set; }
 
     private RenderFragment Meta => __builder =>
@@ -43,11 +41,7 @@
         {
             <a class="button-primary" href="@url" rel="noreferrer" target="_blank">Open article</a>
         }
-        @if (Access?.Publisher is { } publisher)
-        {
-            <button type="button" disabled="@Busy" @onclick="() => OnSignIn.InvokeAsync(publisher)">Reconnect @publisher.Name</button>
-        }
-        else if (Access?.ReconnectFeed is { } feed)
+        @if (Access?.ReconnectFeed is { } feed)
         {
             <button type="button" disabled="@Busy" @onclick="() => OnReconnectArticle.InvokeAsync(feed)">Reconnect article access</button>
         }
