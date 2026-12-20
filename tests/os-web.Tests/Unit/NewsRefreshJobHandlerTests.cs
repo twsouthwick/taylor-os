@@ -138,8 +138,7 @@ public sealed class NewsRefreshJobHandlerTests
 
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, Arg.Is<string?>(error => error != NewsCredentialStore.SignInReason), false,
-            Arg.Any<CancellationToken>(), Arg.Is<NewsRefreshAccess?>(access => access == null || !access.FeedSignInRequired),
-            Arg.Any<IReadOnlyCollection<PublisherSessionFence>?>());
+            Arg.Any<CancellationToken>(), Arg.Is<NewsRefreshAccess?>(access => access == null || !access.FeedSignInRequired));
     }
 
     [Fact]
