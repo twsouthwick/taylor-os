@@ -1,0 +1,8 @@
+namespace TayOs.Components.Panes.AgentRuns;
+
+public sealed class AgentRunsPaneView : PaneView<AgentRunsTab>, IPaneView
+{
+    public override string Id => "agent-runs";
+    public override string Title => "Agent runs";
+    public override string Icon => "↻";
+}

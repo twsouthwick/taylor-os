@@ -130,6 +130,9 @@ Retention runs at startup and hourly. Summary of the
 - Prepared mailbox approvals expire after five minutes and cleanup previews after ten. Cleanup
   plans are deleted 30 days after they were prepared.
 - Finished jobs keep their results for 30 days. Queued and running work is never deleted.
+- Finished agent runs expire after 30 days, including their protected results and source
+  attribution. Removing an owner also removes that owner's runs. A newer failure or cancellation
+  doesn't change how long the last success is kept.
 - The Inbox copy follows the mailbox: removed messages and their embeddings are deleted on the
   next successful sync.
 - Removing a connection deletes everything saved for it.

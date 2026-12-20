@@ -22,7 +22,7 @@ internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> c
         var jobs = db.Jobs.IgnoreQueryFilters();
         await jobs
             .Where(j => j.CompletedAt <= jobCutoff && j.Status != WorkItemStatus.Queued && j.Status != WorkItemStatus.Running)
-            .Where(j => j.Status != WorkItemStatus.Reconnect
+            .Where(j => j.Status != WorkItemStatus.Reconnect || j.ConnectionAlias == null
                 || jobs.Any(later => later.OwnerId == j.OwnerId && later.ConnectionAlias == j.ConnectionAlias && later.Kind == j.Kind
                     && later.Sequence > j.Sequence))
             .ExecuteDeleteAsync(ct);

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.AgentRuns;
 using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
@@ -34,7 +35,7 @@ public sealed class PaneViewRegistrationTests
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
             [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(OverviewPaneView), typeof(MailPaneView), typeof(NewsPaneView),
-                typeof(MessagesPaneView), typeof(TasksPaneView), typeof(CopilotSessionsPaneView), typeof(AccountsPaneView)],
+                typeof(MessagesPaneView), typeof(TasksPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
@@ -71,7 +72,7 @@ public sealed class PaneViewRegistrationTests
 
         Assert.Equal(
             [("today", "Today"), ("calendar", "Calendar"), ("overview", "Overview"), ("mail", "Mail"), ("news", "News"), ("messages", "Messages"),
-                ("workstreams", "Workstreams"), ("copilot-sessions", "Copilot sessions"), ("accounts", "Accounts")],
+                ("workstreams", "Workstreams"), ("agent-runs", "Agent runs"), ("copilot-sessions", "Copilot sessions"), ("accounts", "Accounts")],
             tabs.Select(tab => (tab.Id, tab.Title)).ToArray());
 
         Assert.Equal([("today-now-next", TodayItemPlacement.Top), ("today-needs-you", TodayItemPlacement.Primary),
