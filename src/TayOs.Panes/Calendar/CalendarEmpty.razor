@@ -1,0 +1,11 @@
+@inherits PaneControlComponent<CalendarEmptyData>
+
+<PaneState Kind="PaneStateKind.Empty" State="calendar-empty" ActionText="Open Settings → Accounts" OnAction="Model.OpenAccounts">
+    <ChildContent>
+        @(Model.HasAccounts ? "No saved calendars yet. Refresh to load your connected calendars." : "Connect Outlook to see your events here.")
+    </ChildContent>
+</PaneState>
+@if (Model.HasAccounts)
+{
+    <CalendarDrawer Model="Model.Drawer" />
+}

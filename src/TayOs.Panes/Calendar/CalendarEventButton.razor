@@ -1,0 +1,10 @@
+<button type="button" class="event-card" data-color="@Entry.Source.Color" aria-label="@Entry.AccessibleName"
+        aria-haspopup="dialog" commandfor="calendar-event-detail" command="show-modal" @onclick="() => Select.InvokeAsync(Entry)">
+    <span class="event-time">@(Entry.Event.AllDayStart is not null ? "All day" : Entry.TimeLabel)</span>
+    <strong>@Entry.Event.Title</strong>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public CalendarEntry Entry { get; set; } = default!;
+    [Parameter, EditorRequired] public EventCallback<CalendarEntry> Select { get; set; }
+}

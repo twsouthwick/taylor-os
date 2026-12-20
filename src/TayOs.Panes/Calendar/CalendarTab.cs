@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
+using Microsoft.JSInterop;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
 using TayOs.Services;
@@ -12,97 +13,137 @@ public sealed class CalendarTab : ControlPane
     [Inject] private IAgentOrchestratorService Orchestrator { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
+    [Inject] private IJSRuntime JS { get; set; } = default!;
     [Inject] private ILogger<CalendarTab> Logger { get; set; } = default!;
 
+    private const string BrowserModule = "./_content/TayOs.Panes/calendar.js";
+    private readonly HashSet<CalendarKey> _hidden = [];
+    private TimeZoneInfo _zone = TimeZoneInfo.Utc;
+    private DateOnly? _date;
+    private CalendarEntry? _selected;
     private CalendarAccount[]? _accounts;
-    private CalendarChoice[]? _choices;
-    private CalendarChangeDraft _draft = new();
+    private bool _week = true;
+    private bool _browserReady;
+    private Task _pendingSave = Task.CompletedTask;
     private bool _busy;
     private bool _loadFailed;
-    private string? _error;
+    private string? _refreshError;
+    private string? _preferenceError;
     private int _loadVersion;
+
+    private List<RefreshSource> RefreshSources => [.. (_accounts ?? []).Select(RefreshSource.Calendar)];
+    private DateTimeOffset Now => TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), _zone);
+    private string? PreferenceKey => Context.OwnerId is { } owner ? $"taylor-os.calendar.hidden.{owner:N}" : null;
 
     protected override async Task OnInitializedAsync()
     {
-        _draft = _draft with { From = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime) };
         Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], LoadAsync);
         await LoadAsync();
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", Lifetime, BrowserModule);
+            var device = await module.InvokeAsync<CalendarDevice>("getDevice", Lifetime);
+            _zone = CalendarAgenda.FindZone(device.TimeZone) ?? TimeZoneInfo.Utc;
+            _week = !device.Narrow;
+            if (PreferenceKey is { } key)
+            {
+                var hidden = await module.InvokeAsync<CalendarKey[]>("readHidden", Lifetime, key);
+                _hidden.UnionWith(hidden);
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            return;
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (JSException ex) when (!Lifetime.IsCancellationRequested)
+        {
+            Logger.LogWarning(ex, "Cannot read calendar display preferences.");
+            _preferenceError = "Calendar display settings could not be restored. Check your browser settings.";
+        }
+        if (!Lifetime.IsCancellationRequested)
+        {
+            _browserReady = true;
+            StateHasChanged();
+            _ = UpdateClockAsync();
+        }
+    }
+
+    private async Task UpdateClockAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(Lifetime))
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+        }
+    }
+
     protected override IEnumerable<PaneControl> DescribeControls()
     {
-        yield return new PaneTextControl("calendar-change-scope", PaneRegion.Intro,
-            "Import or clear appointments in Outlook Calendar. Previewing never changes Outlook. Meetings will not be cancelled and no invitations will be sent.");
-
-        var sources = RefreshSources;
-        var active = SourceRefresh.ActiveCount(Context.WorkItems, sources);
-        if (SyncedLabel is { } synced)
-        {
-            yield return new PaneTextControl("calendar-sync-age", PaneRegion.CommandInfo, synced);
-        }
-        if (active > 0)
-        {
-            yield return new PaneTextControl("calendar-sync-active", PaneRegion.CommandInfo,
-                $"Refreshing {SourceRefresh.Count(active, "calendar account", "calendar accounts")}…", Announce: true);
-        }
-        yield return new PaneButtonControl("calendar-refresh", PaneRegion.CommandActions,
-            new(active > 0 ? "Refreshing calendars…" : "Refresh calendars", Handle(RefreshAsync))
-            {
-                AccessibleLabel = active > 0 ? "Refreshing calendars" : "Refresh calendars",
-                Icon = "↻",
-                Disabled = _busy || sources.Count == 0 || active > 0,
-            });
-
         if (_loadFailed)
         {
             yield return new PaneStateControl("calendar-load-failed", PaneRegion.Primary, PaneStateKind.Error,
-                "Saved Outlook calendars are temporarily unavailable.");
+                "Saved calendars are temporarily unavailable.", new("Try again", Handle(LoadAsync)));
         }
-        if (_error is { } error)
+        if (_refreshError is { } refreshError)
         {
-            yield return new PaneStateControl("calendar-action-error", PaneRegion.Primary, PaneStateKind.Error, error);
+            yield return new PaneStateControl("calendar-refresh-error", PaneRegion.Primary, PaneStateKind.Error, refreshError);
         }
-        switch (_choices)
+        if (_preferenceError is { } preferenceError)
         {
-            case null when !_loadFailed:
-                yield return new PaneStateControl("calendar-loading", PaneRegion.Primary, PaneStateKind.Loading, "Loading Outlook calendars…");
-                break;
-            case []:
-                yield return new PaneStateControl("calendar-empty", PaneRegion.Primary, PaneStateKind.Empty,
-                    "No Outlook calendars are available yet. Connect Outlook in Accounts, then use Refresh calendars to load them.");
-                break;
-            case { Length: > 0 } choices:
-                yield return PaneControl.For<CalendarChangeForm, CalendarChangeFormData>("calendar-change-form", PaneRegion.Primary,
-                    new(choices, _draft, _busy, Handle<CalendarChangeDraft>(UpdateDraftAsync), Handle(PreviewAsync)));
-                break;
+            yield return new PaneStateControl("calendar-preference-error", PaneRegion.Primary, PaneStateKind.Error, preferenceError);
+        }
+        if (_accounts is not { } accounts)
+        {
+            if (!_loadFailed)
+                yield return new PaneStateControl("calendar-loading", PaneRegion.Primary, PaneStateKind.Loading, "Loading saved calendars…");
+            yield break;
         }
 
-        var workItems = Context.WorkItems;
-        var now = Clock.GetUtcNow();
-        foreach (var job in workItems.Where(item => item.Kind.IsAnyOf(CalendarJobKinds.PreviewCalendarChanges, CalendarJobKinds.ApplyCalendarChanges)).Take(12))
+        var sources = RefreshSources;
+        var active = SourceRefresh.ActiveCount(Context.WorkItems, sources);
+        var groups = CalendarDisplay.Group(accounts, _hidden);
+        var drawer = new CalendarDrawerData(groups, SyncedLabel(accounts),
+            active > 0 ? $"Refreshing {SourceRefresh.Count(active, "calendar account", "calendar accounts")}…" : null,
+            _busy || sources.Count == 0 || active > 0, !_browserReady, Handle(RefreshAsync), Handle<CalendarKey>(ToggleAsync));
+        if (groups.Length == 0)
         {
-            string? review = null;
-            PaneButton? apply = null;
-            if (job.CalendarPreviewExpires is { } expires && Guid.TryParse(job.Id, out var id))
-            {
-                if (workItems.Any(item => item.ConfirmedCalendarPreviewId == id))
-                {
-                    review = "This review has been used.";
-                }
-                else if (expires > now)
-                {
-                    review = $"Review expires at {expires:HH:mm} UTC.";
-                    apply = new("Apply these reviewed changes", Bind(id, ApplyAsync)) { Disabled = _busy };
-                }
-                else
-                {
-                    review = "This review expired. Create a fresh preview.";
-                }
-            }
-
-            yield return PaneControl.For<CalendarJobReview, CalendarJobReviewData>($"calendar-job-{job.Id}", PaneRegion.Main,
-                new(job, review, apply, Bind(job, item => Context.Cancel.InvokeAsync(item))));
+            yield return PaneControl.For<CalendarEmpty, CalendarEmptyData>("calendar-empty", PaneRegion.Main,
+                new(accounts.Length > 0, drawer, Bind(new PaneDestination("accounts"),
+                    destination => Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask)));
+            yield break;
         }
+        if (!_browserReady)
+        {
+            yield return new PaneStateControl("calendar-loading", PaneRegion.Primary, PaneStateKind.Loading, "Loading calendar view…");
+            yield break;
+        }
+
+        var now = Now;
+        var today = DateOnly.FromDateTime(now.DateTime);
+        var date = _date ?? today;
+        var start = _week ? date.AddDays(-((int)date.DayOfWeek + 6) % 7) : date;
+        var count = _week ? 7 : 1;
+        var days = CalendarDisplay.Days(groups, start, count, _zone);
+        yield return PaneControl.For<CalendarSchedule, CalendarScheduleData>("calendar-schedule", PaneRegion.Main,
+            new(drawer, days, now, _zone, _week, CalendarDisplay.HasCoverage(groups, start, count, _zone),
+                _selected, Bind(-count, MoveAsync), Bind(count, MoveAsync), Handle(() => ShowAsync(null, _week)),
+                Bind(date, date => ShowAsync(date, false)), Bind(_date, date => ShowAsync(date, true)),
+                Handle<DateOnly>(date => ShowAsync(date, false)), Handle<CalendarEntry>(SelectAsync)));
     }
 
     private async Task LoadAsync()
@@ -111,15 +152,8 @@ public sealed class CalendarTab : ControlPane
         try
         {
             var accounts = await Calendars.ReadAsync(Lifetime);
-            if (Lifetime.IsCancellationRequested || version != _loadVersion)
-            {
-                return;
-            }
+            if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
             _accounts = accounts;
-            _choices = accounts.Where(account => account.SupportsChanges)
-                .SelectMany(account => (account.Snapshot?.Calendars ?? []).Select(calendar =>
-                    new CalendarChoice($"{account.Id}:{calendar.Id}", $"{account.Name} / {calendar.Name}", new(account.Id, calendar.Id))))
-                .ToArray();
             _loadFailed = false;
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
@@ -127,91 +161,94 @@ public sealed class CalendarTab : ControlPane
         }
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
-            Logger.LogWarning("Cannot load saved Outlook calendars ({FailureType}).", ex.GetType().Name);
+            Logger.LogWarning("Cannot load saved calendars ({FailureType}).", ex.GetType().Name);
             if (!Lifetime.IsCancellationRequested && version == _loadVersion)
-            {
                 _loadFailed = true;
-            }
         }
     }
 
-    private Task UpdateDraftAsync(CalendarChangeDraft draft)
+    private Task MoveAsync(int days) => ShowAsync((_date ?? DateOnly.FromDateTime(Now.DateTime)).AddDays(days), _week);
+
+    private Task ShowAsync(DateOnly? date, bool week)
     {
-        _draft = draft;
+        _date = date;
+        _week = week;
         return Task.CompletedTask;
     }
 
-    private Task PreviewAsync() => QueueAsync(() =>
+    private Task SelectAsync(CalendarEntry entry)
     {
-        var destination = _choices?.FirstOrDefault(choice => choice.Value == _draft.Destination)?.Selection;
-        var source = _draft.Import ? _choices?.FirstOrDefault(choice => choice.Value == _draft.Source)?.Selection : null;
-        if (destination is null || _draft.From is not { } from || (_draft.Import && source is null))
-        {
-            throw new CalendarChangeRejectedException("Select the calendars and enter a From date.");
-        }
-        return Orchestrator.QueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar",
-            source is null ? "Review Outlook calendar clear" : "Review Outlook calendar import",
-            Kind: CalendarJobKinds.PreviewCalendarChanges, ConnectionAlias: destination.Connection)
-        {
-            CalendarChange = new(destination, from, _draft.Until, source, source is not null && _draft.RemoveMissing)
-        }, Lifetime);
-    });
+        _selected = entry;
+        return Task.CompletedTask;
+    }
 
-    private Task ApplyAsync(Guid id) => QueueAsync(() => Orchestrator.QueueAsync(new(Guid.NewGuid().ToString("N"),
-        "Calendar", "Apply reviewed Outlook calendar changes", Kind: CalendarJobKinds.ApplyCalendarChanges, PreviewJobId: id), Lifetime));
-
-    private IReadOnlyList<RefreshSource> RefreshSources => [.. (_accounts ?? []).Select(RefreshSource.Calendar)];
-
-    private string? SyncedLabel => _accounts switch
+    private Task ToggleAsync(CalendarKey calendar)
     {
-        null or [] => null,
-        var accounts when accounts.Min(account => account.SyncedAt) is { } oldest =>
-            $"Calendars last synced {SourceRefresh.Age(Clock.GetUtcNow() - oldest)}"
-                + (accounts.Any(account => account.SyncedAt is null) ? "; some aren't synced yet." : "."),
-        _ => "Calendars aren't synced yet.",
-    };
+        if (!_browserReady) return Task.CompletedTask;
+        if (!_hidden.Add(calendar)) _hidden.Remove(calendar);
+        return PreferenceKey is { } key
+            ? _pendingSave = SaveHiddenAsync(_pendingSave, key, _hidden.ToArray())
+            : Task.CompletedTask;
+    }
 
-    private Task RefreshAsync() => QueueAsync(async () =>
+    private async Task SaveHiddenAsync(Task precedingSave, string key, CalendarKey[] hidden)
     {
-        var result = await SourceRefresh.QueueAsync(Orchestrator, Failures, "Calendar", RefreshSources, Context.WorkItems, Lifetime);
-        foreach (var (_, error) in result.Failed)
-        {
-            Logger.LogWarning("Cannot queue a calendar refresh ({FailureType}).", error.GetType().Name);
-        }
-        if (result.Failed.Count > 0)
-        {
-            _error = $"{string.Join(", ", result.Failed.Select(failure => failure.Source.Name))} couldn't be refreshed. Check Accounts, then try again.";
-        }
-    });
-
-    private async Task QueueAsync(Func<Task> queue)
-    {
-        if (_busy)
-        {
-            return;
-        }
-
-        _busy = true;
-        _error = null;
+        await precedingSave;
+        if (Lifetime.IsCancellationRequested) return;
+        _preferenceError = null;
         try
         {
-            await queue();
-            if (!Lifetime.IsCancellationRequested)
-            {
-                await Context.JobsChanged.InvokeAsync();
-            }
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", Lifetime, BrowserModule);
+            await module.InvokeVoidAsync("writeHidden", Lifetime, key, hidden);
+        }
+        catch (JSDisconnectedException)
+        {
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
         {
         }
-        catch (CalendarChangeRejectedException ex)
+        catch (JSException ex) when (!Lifetime.IsCancellationRequested)
         {
-            _error = ex.Message;
+            Logger.LogWarning(ex, "Cannot save the calendar visibility preference.");
+            _preferenceError = "Calendar selection changed for this visit but could not be saved in this browser.";
+        }
+    }
+
+    private string? SyncedLabel(CalendarAccount[] accounts) => accounts switch
+    {
+        [] => null,
+        _ when accounts.Min(account => account.SyncedAt) is { } oldest =>
+            $"Last synced {SourceRefresh.Age(Clock.GetUtcNow() - oldest)}"
+                + (accounts.Any(account => account.SyncedAt is null) ? "; some accounts aren't synced yet." : "."),
+        _ => "Calendars aren't synced yet.",
+    };
+
+    private async Task RefreshAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _refreshError = null;
+        try
+        {
+            var result = await SourceRefresh.QueueAsync(Orchestrator, Failures, "Calendar", RefreshSources, Context.WorkItems, Lifetime);
+            foreach (var (_, error) in result.Failed)
+            {
+                Logger.LogWarning("Cannot queue a calendar refresh ({FailureType}).", error.GetType().Name);
+            }
+            if (result.Failed.Count > 0)
+            {
+                _refreshError = $"{string.Join(", ", result.Failed.Select(failure => failure.Source.Name))} couldn't be refreshed. Check Accounts, then try again.";
+            }
+            if (!Lifetime.IsCancellationRequested)
+                await Context.JobsChanged.InvokeAsync();
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
         }
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
-            Logger.LogWarning("Cannot queue Outlook calendar changes ({FailureType}).", ex.GetType().Name);
-            _error = "The calendar job could not be queued. Check Jobs before trying again.";
+            Logger.LogWarning("Cannot queue a calendar refresh ({FailureType}).", ex.GetType().Name);
+            _refreshError = "The calendar refresh could not be queued. Check Jobs before trying again.";
         }
         finally
         {
