@@ -161,7 +161,7 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
         try
         {
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                $"{(kind == JobKind.SyncInbox ? "Sync" : "Classify")} {mailbox.DisplayName}", Kind: kind, ConnectionAlias: mailbox.Alias));
+                $"{(kind == MailJobKinds.SyncInbox ? "Sync" : "Classify")} {mailbox.DisplayName}", Kind: kind, ConnectionAlias: mailbox.Alias));
             Message = $"{job.Title}: {job.StatusLabel}.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))

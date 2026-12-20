@@ -48,7 +48,7 @@ public sealed class CopilotLiveTests
         var handler = new ClassifyMessagesJobHandler(Runner(factory), store);
 
         var outcome = await RunAsync(() => handler.RunAsync(new DashboardJobPayload("mail", "Classify mail", null),
-            Execution(JobKind.ClassifyMessages), CancellationToken.None));
+            Execution(MailJobKinds.ClassifyMessages), CancellationToken.None));
 
         var saved = Assert.Single(store.Saved);
         Assert.Equal(Messages.Select(message => message.Id).Order(), saved.Select(item => item.MessageId).Order());
@@ -63,7 +63,7 @@ public sealed class CopilotLiveTests
         var handler = new SummarizeMessagesJobHandler(Runner(factory));
 
         var outcome = await RunAsync(() => handler.RunAsync(new DashboardJobPayload("mail", "Summarize mail", null),
-            Execution(JobKind.SummarizeMessages), CancellationToken.None));
+            Execution(MailJobKinds.SummarizeMessages), CancellationToken.None));
 
         Assert.Equal("Summarized 3 messages.", outcome.Message);
         Assert.False(string.IsNullOrWhiteSpace(Assert.Single(outcome.Result.Summaries).Value));
@@ -96,7 +96,7 @@ public sealed class CopilotLiveTests
     });
 
     private static JobExecution Execution(JobKind kind) =>
-        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
+        new WorkerJobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
 
     private sealed class CapturingStore : IMailClassificationStore
     {

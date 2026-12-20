@@ -50,7 +50,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
     /// <summary>The refresh this pane queued, else the most recent one, so its progress and outcome are shown.</summary>
     public WorkItemProgress? DigestJob(IReadOnlyList<WorkItemProgress> jobs) => _queuedDigest is { } queued
         ? jobs.FirstOrDefault(item => item.Id == queued.Id) ?? queued
-        : jobs.Where(item => item.Kind == JobKind.DigestMessages).MaxBy(item => item.UpdatedAt);
+        : jobs.Where(item => item.Kind == MailJobKinds.DigestMessages).MaxBy(item => item.UpdatedAt);
 
     public bool CanRefresh(IReadOnlyList<WorkItemProgress> jobs) => !Refreshing && DigestJob(jobs) is not { IsTerminal: false };
 
@@ -134,7 +134,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         {
             // A refresh already queued or running is returned instead of starting another.
             _queuedDigest = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "messages",
-                "Refresh Messages digest", Kind: JobKind.DigestMessages), _lifetime.Token);
+                "Refresh Messages digest", Kind: MailJobKinds.DigestMessages), _lifetime.Token);
             return true;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -219,11 +219,11 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         .ThenBy(thread => thread.Key, StringComparer.Ordinal);
 
     private static string JobsFingerprint(IReadOnlyList<WorkItemProgress> jobs) => string.Join("|", jobs
-        .Where(item => item.Kind is JobKind.SyncInbox or JobKind.ClassifyMessages)
+        .Where(item => item.Kind.IsAnyOf(MailJobKinds.SyncInbox, MailJobKinds.ClassifyMessages))
         .Select(item => $"{item.Id}:{item.Status}:{item.UpdatedAt.UtcTicks}"));
 
     private static string DigestFingerprint(IReadOnlyList<WorkItemProgress> jobs) => string.Join("|", jobs
-        .Where(item => item.Kind == JobKind.DigestMessages && item.Status == WorkItemStatus.Completed)
+        .Where(item => item.Kind == MailJobKinds.DigestMessages && item.Status == WorkItemStatus.Completed)
         .Select(item => $"{item.Id}:{item.UpdatedAt.UtcTicks}"));
 
     private async Task LoadAsync()

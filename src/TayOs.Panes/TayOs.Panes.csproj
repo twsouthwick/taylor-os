@@ -19,4 +19,10 @@
     <Error Condition="'@(PackageReference)' != '' Or '@(Reference)' != '' Or '@(_DisallowedPaneFramework)' != ''"
            Text="TayOs.Panes must use only Core and the ASP.NET Core shared framework." />
   </Target>
+  <ItemGroup>
+    <!-- Well-known job kinds and change topics sit with the mail and calendar contracts. -->
+    <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Mail" />
+  </ItemGroup>
+
 </Project>

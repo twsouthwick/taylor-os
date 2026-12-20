@@ -104,8 +104,8 @@ internal sealed class ConnectedAccountStore(
             // previews) and confirmed cleanup that hasn't started cannot be reused. A running or finished apply stays
             // in Activity; it stops before its next write because the grant revision changed.
             await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId
-                && (j.Kind == JobKind.BuildCleanupPreview || j.Kind == JobKind.AgenticCleanupTurn
-                || (j.Kind == JobKind.ApplyCleanupPlan && j.Status == WorkItemStatus.Queued))).ExecuteDeleteAsync(ct);
+                && (j.Kind == MailJobKinds.BuildCleanupPreview || j.Kind == MailJobKinds.AgenticCleanupTurn
+                || (j.Kind == MailJobKinds.ApplyCleanupPlan && j.Status == WorkItemStatus.Queued))).ExecuteDeleteAsync(ct);
             await db.CleanupPlans.Where(p => p.MailboxAlias == account.ConnectionId
                     && (p.Status == CleanupPlanStatus.Prepared || p.Status == CleanupPlanStatus.Confirmed))
                 .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, CleanupPlanStatus.Expired), ct);
@@ -115,11 +115,10 @@ internal sealed class ConnectedAccountStore(
             await db.InboxSyncStates.Where(s => s.MailboxAlias == account.ConnectionId && s.Status == InboxSyncStatus.Reconnect)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, InboxSyncStatus.Failed)
                     .SetProperty(x => x.LastError, "Reconnected. Waiting for the next sync."), ct);
-            // The old grant's calendar Reconnect outcome no longer applies, so Today can refresh the agenda again.
-            await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId && j.Kind == JobKind.SyncCalendar
-                    && j.Status == WorkItemStatus.Reconnect)
+            // The old grant's Reconnect outcomes no longer apply, so scheduled syncs and Today's agenda refresh resume.
+            await db.Jobs.Where(j => j.ConnectionAlias == account.ConnectionId && j.Status == WorkItemStatus.Reconnect)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, WorkItemStatus.Failed)
-                    .SetProperty(x => x.Message, "Reconnected. Waiting for the next calendar refresh."), ct);
+                    .SetProperty(x => x.Message, "Reconnected. Waiting for the next sync."), ct);
         }
 
         await db.SaveChangesAsync(ct);

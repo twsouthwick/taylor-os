@@ -43,8 +43,8 @@ public sealed class MailCleanupState(MailPaneSession session)
 
     public bool RequestPending(string alias) => session.Busy.Contains(alias);
 
-    public bool Busy(string alias) => IsActive(alias, JobKind.BuildCleanupPreview) || IsActive(alias, JobKind.ApplyCleanupPlan)
-        || IsActive(alias, JobKind.AgenticCleanupTurn);
+    public bool Busy(string alias) => IsActive(alias, MailJobKinds.BuildCleanupPreview) || IsActive(alias, MailJobKinds.ApplyCleanupPlan)
+        || IsActive(alias, MailJobKinds.AgenticCleanupTurn);
 
     public async Task LoadAsync(IReadOnlyList<PaneInboxMailbox> mailboxes)
     {
@@ -91,7 +91,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         try
         {
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                $"Prepare cleanup for {mailbox.DisplayName}", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: mailbox.Alias));
+                $"Prepare cleanup for {mailbox.DisplayName}", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: mailbox.Alias));
             Confirming = null;
             Message = $"{job.Title}: {job.StatusLabel}.";
         }
@@ -142,7 +142,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         {
             // The digest binds the confirmation to exactly the preview shown; any change since rejects it.
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest($"apply:{plan.Id:N}", "mail",
-                $"Apply cleanup for {mailbox.DisplayName}", Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: mailbox.Alias,
+                $"Apply cleanup for {mailbox.DisplayName}", Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: mailbox.Alias,
                 PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest));
             Message = $"{job.Title}: {job.StatusLabel}. See Workstreams for progress.";
         }
@@ -207,7 +207,7 @@ public sealed class MailCleanupState(MailPaneSession session)
             // Only the owner's own earlier requests carry over; Copilot's earlier replies are never sent back.
             var history = turns.Select(turn => turn.Message).TakeLast(CleanupChatTurn.MaxHistory).ToArray();
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                $"Ask Copilot to clean up {mailbox.DisplayName}", Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: mailbox.Alias)
+                $"Ask Copilot to clean up {mailbox.DisplayName}", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: mailbox.Alias)
             {
                 CleanupChat = new CleanupChatTurn(text, history)
             });

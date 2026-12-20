@@ -29,12 +29,13 @@ internal sealed class ConnectedAccountResolver(
         // Watch before reading, so a reconnect or setting change that commits during the read still fires the token.
         var changed = changes.Watch(ChangeTopic.Account(alias));
         var grant = await accounts.GetGrantAsync(alias, ct);
-        return grant is null || grant.ConnectionId != alias ? null : Bind(grant, changed);
+        return grant is null || grant.ConnectionId != alias ? null : await BindAsync(grant, changed, ct);
     }
 
-    public IConnectedAccount? Bind(AccountGrant grant) => Bind(grant, changes.Watch(ChangeTopic.Account(grant.ConnectionId)));
+    public Task<IConnectedAccount?> BindAsync(AccountGrant grant, CancellationToken ct) =>
+        BindAsync(grant, changes.Watch(ChangeTopic.Account(grant.ConnectionId)), ct);
 
-    private IConnectedAccount? Bind(AccountGrant grant, IChangeToken changed)
+    private async Task<IConnectedAccount?> BindAsync(AccountGrant grant, IChangeToken changed, CancellationToken ct)
     {
         if (services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
         {
@@ -47,8 +48,38 @@ internal sealed class ConnectedAccountResolver(
         var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
         provider.BindFeatures(new AccountBinding(grant, tokens, client, feature => scopes.Allows(grant, feature), services,
             isCurrentClient), features);
+        await ApplyPoliciesAsync(grant, features, ct);
         return new ConnectedAccount(grant.ConnectionId, provider.Kind,
             string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features), changed);
+    }
+
+    // Removes each bound feature that a module's policy denies for this account, and records which, so a consumer can
+    // report a denial rather than a missing capability.
+    private async Task ApplyPoliciesAsync(AccountGrant grant, IFeatureCollection features, CancellationToken ct)
+    {
+        var policies = services.GetServices<IAccountFeaturePolicy>().ToArray();
+        if (policies.Length == 0)
+        {
+            return;
+        }
+
+        var denied = new HashSet<Type>();
+        foreach (var feature in features.Select(feature => feature.Key).ToArray())
+        {
+            foreach (var policy in policies)
+            {
+                if (!await policy.AllowsAsync(grant, feature, ct))
+                {
+                    features[feature] = null;
+                    denied.Add(feature);
+                    break;
+                }
+            }
+        }
+        if (denied.Count > 0)
+        {
+            features.Set(new AccountFeatureDenials(denied));
+        }
     }
 
 }
@@ -63,6 +94,7 @@ internal static class ConnectedAccountResolverExtensions
             services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
             services.TryAddScoped<ConnectedAccountResolver>();
             services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
+            services.TryAddScoped<IUserAccounts>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
             return services;
         }
     }
@@ -75,8 +107,11 @@ internal static class ConnectedAccountResolverExtensions
 /// </summary>
 internal interface IConnectedAccountBinder
 {
-    /// <summary>Returns the bound account, or null when no provider is registered for the grant.</summary>
-    IConnectedAccount? Bind(AccountGrant grant);
+    /// <summary>
+    /// Returns the bound account, or null when no provider is registered for the grant. Features a registered
+    /// <see cref="IAccountFeaturePolicy"/> denies aren't bound.
+    /// </summary>
+    Task<IConnectedAccount?> BindAsync(AccountGrant grant, CancellationToken ct);
 }
 
 internal sealed record ConnectedAccount(string Alias, AccountProviderKind Provider, string DisplayName,

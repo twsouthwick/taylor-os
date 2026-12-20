@@ -65,7 +65,7 @@ internal sealed class NewsGroupedDigestStore(IUserDbContextFactory contexts, Pro
         {
             await using var db = await contexts.CreatePlatformDbContextAsync(ct);
             var latest = await db.Jobs.AsNoTracking()
-                .Where(job => job.Kind == JobKind.DigestNews && job.Status == WorkItemStatus.Completed)
+                .Where(job => job.Kind == NewsJobKinds.DigestNews && job.Status == WorkItemStatus.Completed)
                 .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct);
             if (latest is null)
             {

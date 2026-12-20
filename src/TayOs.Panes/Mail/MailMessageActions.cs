@@ -41,7 +41,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
         try
         {
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                thread ? "Summarize thread" : "Summarize message", Kind: JobKind.SummarizeMessages,
+                thread ? "Summarize thread" : "Summarize message", Kind: MailJobKinds.SummarizeMessages,
                 ConnectionAlias: message.MailboxAlias, MessageId: message.MessageId, Thread: thread));
             _summaries[key] = job.Id;
         }

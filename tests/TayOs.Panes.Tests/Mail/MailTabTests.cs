@@ -40,7 +40,7 @@ public sealed class MailTabTests
         Assert.Empty(orchestrator.Requests);
         await digest.FindAll("button")[1].ClickAsync(new());
         var request = Assert.Single(orchestrator.Requests);
-        Assert.Equal((OwnerId, "gmail-1", JobKind.DigestInboxBriefing), (request.OwnerId, request.Request.ConnectionAlias, request.Request.Kind));
+        Assert.Equal((OwnerId, "gmail-1", MailJobKinds.DigestInboxBriefing), (request.OwnerId, request.Request.ConnectionAlias, request.Request.Kind));
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class MailTabTests
         inputs.Triage = inputs.Triage! with { WaitingForSync = false, LastCompleteAtUtc = Now };
         digest.Render(p => p.Add(c => c.Context, PaneContext(
             new WorkItemProgress(inputs.Briefing.JobId.ToString(), "mail", "Automatic Inbox triage", WorkItemStatus.Completed,
-                100, "Ready", Now, [], [], JobKind.TriageInbox, "outlook-1"))));
+                100, "Ready", Now, [], [], MailJobKinds.TriageInbox, "outlook-1"))));
 
         Assert.Contains("Last complete briefing", digest.Markup);
         Assert.Equal("21", digest.Find(".digest-counts strong").TextContent);
@@ -104,14 +104,14 @@ public sealed class MailTabTests
 
         await Button(tab, "Apply all").ClickAsync(new());
         var prepare = Assert.Single(orchestrator.Requests);
-        Assert.Equal((OwnerId, "outlook-1", JobKind.PrepareBriefingCleanup),
+        Assert.Equal((OwnerId, "outlook-1", MailJobKinds.PrepareBriefingCleanup),
             (prepare.OwnerId, prepare.Request.ConnectionAlias, prepare.Request.Kind));
         Assert.Equal(new BriefingCleanupRequest(inputs.Briefing.JobId, inputs.Briefing.Revision, BriefingCleanupScope.All, false), prepare.Request.BriefingCleanup);
         Assert.Contains("Preparing the review", tab.Markup);
 
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
             new WorkItemProgress(inputs.Plan.Id.ToString(), "mail", "Review", WorkItemStatus.Completed, 100,
-                "Ready", Now, [], [], JobKind.PrepareBriefingCleanup, "outlook-1"))));
+                "Ready", Now, [], [], MailJobKinds.PrepareBriefingCleanup, "outlook-1"))));
         var review = tab.Find(".briefing-review");
         Assert.Contains("Move to Archive", review.TextContent);
         Assert.Contains("Move to Deleted Items", review.TextContent);
@@ -120,7 +120,7 @@ public sealed class MailTabTests
 
         await Button(tab, "Apply").ClickAsync(new());
         var apply = orchestrator.Requests[1].Request;
-        Assert.Equal((JobKind.ApplyCleanupPlan, "outlook-1", inputs.Plan.Id, "updated-digest"),
+        Assert.Equal((MailJobKinds.ApplyCleanupPlan, "outlook-1", inputs.Plan.Id, "updated-digest"),
             (apply.Kind, apply.ConnectionAlias, apply.PreviewJobId, apply.ConfirmationDigest));
     }
 
@@ -192,7 +192,7 @@ public sealed class MailTabTests
 
         // The watch's poll fallback, or the next Inbox change, retries the failed load.
         unavailable = false;
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox(message.MailboxAlias)));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox(message.MailboxAlias)));
 
         tab.WaitForAssertion(() => Assert.Equal("Recovered request", tab.Find(".pane-detail__header h3").TextContent));
     }
@@ -355,16 +355,16 @@ public sealed class MailTabTests
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
-        Assert.Equal((JobKind.SummarizeMessages, "gmail-1", "a"), (request.Kind, request.ConnectionAlias, request.MessageId));
+        Assert.Equal((MailJobKinds.SummarizeMessages, "gmail-1", "a"), (request.Kind, request.ConnectionAlias, request.MessageId));
         Assert.Empty(inbox.Handled);
 
-        var queued = Job(request.Id, JobKind.SummarizeMessages, "gmail-1", WorkItemStatus.Queued);
+        var queued = Job(request.Id, MailJobKinds.SummarizeMessages, "gmail-1", WorkItemStatus.Queued);
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(queued)));
         Assert.Contains("Queued for Copilot", tab.Find(".message-summary").TextContent);
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(queued with { Status = WorkItemStatus.Running })));
         Assert.Contains("Summarizing with Copilot", tab.Find(".message-summary").TextContent);
 
-        var completed = Job(request.Id, JobKind.SummarizeMessages, "gmail-1", WorkItemStatus.Completed) with
+        var completed = Job(request.Id, MailJobKinds.SummarizeMessages, "gmail-1", WorkItemStatus.Completed) with
         {
             Summaries = [new TabSummary("summary", "Summary", "Asks for a signature by Friday.")],
             Recommendations = [new RecommendationItem("next", "Sign the contract.", "The sender needs it by Friday.", 1, "mail")]
@@ -405,7 +405,7 @@ public sealed class MailTabTests
         await tab.InvokeAsync(() => PaneButton(tab, "Summarize thread (3)").Click());
 
         var (_, request) = Assert.Single(orchestrator.Requests);
-        Assert.Equal((JobKind.SummarizeMessages, "gmail-1", "a", true, "Summarize thread"),
+        Assert.Equal((MailJobKinds.SummarizeMessages, "gmail-1", "a", true, "Summarize thread"),
             (request.Kind, request.ConnectionAlias, request.MessageId, request.Thread, request.Title));
     }
 
@@ -450,7 +450,7 @@ public sealed class MailTabTests
         Assert.Contains("Selected personal.", tab.Markup);
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
-        Assert.Equal(("mail", JobKind.SummarizeMessages, "personal"), (request.Source, request.Kind, request.ConnectionAlias));
+        Assert.Equal(("mail", MailJobKinds.SummarizeMessages, "personal"), (request.Source, request.Kind, request.ConnectionAlias));
         Assert.Contains("Summarize mail: Queued", tab.Find("[role=status]").TextContent);
     }
 
@@ -489,13 +489,13 @@ public sealed class MailTabTests
 
         var selecting = state.SelectAsync("personal");
         await state.SelectAsync("workiq");
-        await state.QueueAsync(JobKind.SummarizeMessages, "Summarize mail");
+        await state.QueueAsync(MailJobKinds.SummarizeMessages, "Summarize mail");
         Assert.Empty(jobs.Requests);
         Assert.Equal("personal", Assert.Single(store.Selected).Item2);
 
         saved.SetResult(new("personal", "Selected personal."));
         await selecting;
-        await state.QueueAsync(JobKind.SummarizeMessages, "Summarize mail");
+        await state.QueueAsync(MailJobKinds.SummarizeMessages, "Summarize mail");
         Assert.Equal("personal", Assert.Single(jobs.Requests).Request.ConnectionAlias);
     }
 
@@ -525,17 +525,17 @@ public sealed class MailTabTests
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
-        Assert.Equal(("mail", JobKind.SyncInbox, "gmail-1", "Sync Alice Gmail"),
+        Assert.Equal(("mail", MailJobKinds.SyncInbox, "gmail-1", "Sync Alice Gmail"),
             (request.Source, request.Kind, request.ConnectionAlias, request.Title));
         Assert.Contains("Sync Alice Gmail: Queued.", tab.Find("[role=status]").TextContent);
 
         // A running sync disables the button; the saved Inbox reloads when the sync saves mail, not on job progress.
         var loads = inbox.Queries.Count;
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
-            Job("sync", JobKind.SyncInbox, "gmail-1", WorkItemStatus.Running))));
+            Job("sync", MailJobKinds.SyncInbox, "gmail-1", WorkItemStatus.Running))));
         Assert.Equal(loads, inbox.Queries.Count);
         Assert.True(Button(tab, "Syncing…").HasAttribute("disabled"));
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox("gmail-1")));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox("gmail-1")));
         tab.WaitForAssertion(() => Assert.Equal(loads + 1, inbox.Queries.Count));
     }
 
@@ -582,11 +582,11 @@ public sealed class MailTabTests
 
         Assert.Equal(2, orchestrator.Requests.Count);
         var (owner, request) = orchestrator.Requests[1];
-        Assert.Equal((OwnerId, JobKind.AgenticCleanupTurn, "gmail-1"), (owner, request.Kind, request.ConnectionAlias));
+        Assert.Equal((OwnerId, MailJobKinds.AgenticCleanupTurn, "gmail-1"), (owner, request.Kind, request.ConnectionAlias));
         Assert.Equal("Also old receipts.", request.CleanupChat!.Message);
         Assert.Equal(["Archive newsletters."], request.CleanupChat.History!);
 
-        var reply = Job(request.Id, JobKind.AgenticCleanupTurn, "gmail-1", WorkItemStatus.Completed) with
+        var reply = Job(request.Id, MailJobKinds.AgenticCleanupTurn, "gmail-1", WorkItemStatus.Completed) with
         {
             Message = "Preview ready. Review and confirm it in Mail before it expires; nothing was changed.",
             Summaries = [new TabSummary("r", "Copilot", "I proposed archiving 4 receipts.", "Generated by Copilot", "mail")]
@@ -598,7 +598,7 @@ public sealed class MailTabTests
         Assert.Contains("I proposed archiving 4 receipts.", turn.TextContent);
 
         // A finished reply stays after its job leaves the job list; a job that disappears while running isn't "queued".
-        var running = Job(orchestrator.Requests[0].Request.Id, JobKind.AgenticCleanupTurn, "gmail-1", WorkItemStatus.Running);
+        var running = Job(orchestrator.Requests[0].Request.Id, MailJobKinds.AgenticCleanupTurn, "gmail-1", WorkItemStatus.Running);
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(running)));
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext()));
         var turns = tab.FindAll(".cleanup-turn");
@@ -655,9 +655,9 @@ public sealed class MailTabTests
         await tab.InvokeAsync(() => tab.Find("button.prepare-cleanup").Click());
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
-        Assert.Equal((OwnerId, JobKind.BuildCleanupPreview, "gmail-1"), (owner, request.Kind, request.ConnectionAlias));
+        Assert.Equal((OwnerId, MailJobKinds.BuildCleanupPreview, "gmail-1"), (owner, request.Kind, request.ConnectionAlias));
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
-            Job("preview", JobKind.BuildCleanupPreview, "gmail-1", WorkItemStatus.Running))));
+            Job("preview", MailJobKinds.BuildCleanupPreview, "gmail-1", WorkItemStatus.Running))));
         Assert.True(tab.Find("button.prepare-cleanup").HasAttribute("disabled"));
     }
 
@@ -690,7 +690,7 @@ public sealed class MailTabTests
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
-        Assert.Equal((JobKind.ApplyCleanupPlan, "gmail-1", plan.Id, "digest-1"),
+        Assert.Equal((MailJobKinds.ApplyCleanupPlan, "gmail-1", plan.Id, "digest-1"),
             (request.Kind, request.ConnectionAlias, request.PreviewJobId, request.ConfirmationDigest));
         Assert.Empty(tab.FindAll(".cleanup-confirm"));
     }
@@ -1012,7 +1012,7 @@ public sealed class MailTabTests
         public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
         {
             Requests.Add((OwnerId, request));
-            var id = request.Kind == JobKind.PrepareBriefingCleanup && PreviewId is { } preview ? preview.ToString() : request.Id;
+            var id = request.Kind == MailJobKinds.PrepareBriefingCleanup && PreviewId is { } preview ? preview.ToString() : request.Id;
             return Task.FromResult(new WorkItemProgress(id, request.Source, request.Title, WorkItemStatus.Queued, 0,
                 "Queued", Now, [], [], request.Kind, request.ConnectionAlias));
         }

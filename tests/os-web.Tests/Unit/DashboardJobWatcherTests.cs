@@ -193,7 +193,7 @@ public sealed class DashboardJobWatcherTests
         await renders.Reader.ReadAsync().AsTask().WaitAsync(Watchdog);
 
         // Panes watch their own topics; the dashboard doesn't re-read jobs for them.
-        changes.Publish(owner, ChangeTopic.Inbox());
+        changes.Publish(owner, MailChangeTopics.Inbox());
         changes.Publish(owner, ChangeTopic.Account("personal"));
         changes.Publish(Guid.NewGuid(), ChangeTopic.Jobs);
         Assert.Equal(1, reads);

@@ -24,9 +24,9 @@ public sealed class JobExecutionTests
         var user = TestUsers.Identity(_job.OwnerId);
         var claimed = _job with { ExecutionUser = user };
 
-        Assert.Same(user, new JobExecution(claimed, _queue).User);
-        Assert.Throws<UnauthorizedAccessException>(() => new JobExecution(_job, _queue).User);
-        Assert.Throws<UnauthorizedAccessException>(() => new JobExecution(claimed with { OwnerId = Guid.NewGuid() }, _queue).User);
+        Assert.Same(user, new WorkerJobExecution(claimed, _queue).User);
+        Assert.Throws<UnauthorizedAccessException>(() => new WorkerJobExecution(_job, _queue).User);
+        Assert.Throws<UnauthorizedAccessException>(() => new WorkerJobExecution(claimed with { OwnerId = Guid.NewGuid() }, _queue).User);
     }
 
     [Fact]
@@ -35,7 +35,7 @@ public sealed class JobExecutionTests
         var saved = Partial with { SuccessfulSteps = 2 };
         _queue.ReadResult(_job).Returns(Partial);
         _queue.CheckpointAsync(_job, 2, 75, "Saved second step.", saved, default).Returns(true);
-        var execution = new JobExecution(_job, _queue);
+        var execution = new WorkerJobExecution(_job, _queue);
 
         Assert.Equal((_job.ExecutionId, _job.OwnerId, _job.Id, _job.LeaseToken),
             (execution.ExecutionId, execution.Lease.OwnerId, execution.Lease.JobId, execution.Lease.Token));
@@ -53,7 +53,7 @@ public sealed class JobExecutionTests
     [InlineData(2, 100)]
     public async Task InvalidProgressDoesNotReachTheQueue(int checkpoint, int progress)
     {
-        var execution = new JobExecution(_job, _queue);
+        var execution = new WorkerJobExecution(_job, _queue);
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
             execution.ReportAsync(checkpoint, progress, "Invalid progress.", Partial, default));
@@ -64,7 +64,7 @@ public sealed class JobExecutionTests
     [Fact]
     public async Task CancelledProgressDoesNotReachTheQueue()
     {
-        var execution = new JobExecution(_job, _queue);
+        var execution = new WorkerJobExecution(_job, _queue);
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
 

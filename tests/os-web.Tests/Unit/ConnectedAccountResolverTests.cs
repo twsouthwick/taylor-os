@@ -68,6 +68,29 @@ public sealed class ConnectedAccountResolverTests
     }
 
     [Fact]
+    public async Task AFeaturePolicyRemovesTheFeaturesItDeniesForTheAccount()
+    {
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: false);
+        Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: false);
+        var policy = Substitute.For<IAccountFeaturePolicy>();
+        policy.AllowsAsync(Arg.Any<AccountGrant>(), Arg.Any<Type>(), Arg.Any<CancellationToken>()).Returns(true);
+        policy.AllowsAsync(Arg.Is<AccountGrant>(grant => grant.ConnectionId == "alias-1"), typeof(ICalendarWriteFeature),
+            Arg.Any<CancellationToken>()).Returns(false);
+        var resolver = CreateResolver(policy: policy);
+
+        var denied = (await resolver.GetAsync("alias-1", default))!;
+        Assert.Null(denied.Features.Get<ICalendarWriteFeature>());
+        Assert.Throws<InvalidOperationException>(() => denied.Features.GetRequiredFeature<ICalendarWriteFeature>());
+        Assert.True(denied.IsNotAllowed<ICalendarWriteFeature>());
+        Assert.False(denied.IsNotAllowed<ICalendarReadFeature>());
+        Assert.NotNull(denied.Features.Get<ICalendarReadFeature>());
+        Assert.NotNull(denied.Features.Get<IInboxChangesFeature>());
+        var allowed = (await resolver.GetAsync("alias-2", default))!;
+        Assert.NotNull(allowed.Features.Get<ICalendarWriteFeature>());
+        Assert.Null(allowed.Features.Get<AccountFeatureDenials>());
+    }
+
+    [Fact]
     public async Task TheAccountsChangeTokenFiresOnlyForItsOwnConnection()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail, cleanupEnabled: false);
@@ -75,7 +98,7 @@ public sealed class ConnectedAccountResolverTests
 
         _changes.Publish(Owner, ChangeTopic.Account("alias-2"));
         _changes.Publish(Guid.NewGuid(), ChangeTopic.Account("alias-1"));
-        _changes.Publish(Owner, ChangeTopic.Inbox("alias-1"));
+        _changes.Publish(Owner, MailChangeTopics.Inbox("alias-1"));
         Assert.False(account.ChangeToken.HasChanged);
 
         // Reconnecting, disconnecting or changing the account's settings publishes its account topic.
@@ -332,7 +355,7 @@ public sealed class ConnectedAccountResolverTests
 
     private ConnectedAccountResolver CreateResolver(bool registerCalendar = true, bool registerCleanup = true,
         IDelegatedTokenRefresher? refresher = null, HttpClient? googleCalendar = null, bool registerCalendarChanges = true,
-        HttpMessageHandler? mail = null, Guid? owner = null)
+        HttpMessageHandler? mail = null, Guid? owner = null, IAccountFeaturePolicy? policy = null)
     {
         var user = owner ?? Owner;
         var settings = TestAccountProviders.Settings(key => key switch
@@ -373,6 +396,10 @@ public sealed class ConnectedAccountResolverTests
         {
             http.CreateClient(TestAccountProviders.GoogleCalendarClient).Returns(_ => googleCalendar ?? new HttpClient());
             services.AddSingleton(http);
+        }
+        if (policy is not null)
+        {
+            services.AddSingleton(policy);
         }
         var provider = services.BuildServiceProvider();
         return new ConnectedAccountResolver(_accounts[user], settings,

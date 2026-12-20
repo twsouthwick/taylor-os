@@ -144,11 +144,11 @@ public sealed class MessagesTabTests
         var connection = new PaneMessageConnection("work", "Work mail", MessageSourceKind.Outlook, MessageConnectionState.Connected, Now.AddHours(-2));
         var source = new FakeSource(new([connection], []));
         await using var context = CreateContext(source);
-        var sync = Job("sync", JobKind.SyncInbox, WorkItemStatus.Running);
+        var sync = Job("sync", MailJobKinds.SyncInbox, WorkItemStatus.Running);
         var tab = Render(context, [sync]);
         Assert.Single(source.RequestedOwners);
 
-        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([sync, Job("news", JobKind.RefreshNews, WorkItemStatus.Completed)], null, default, default)));
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([sync, Job("news", NewsJobKinds.RefreshNews, WorkItemStatus.Completed)], null, default, default)));
         Assert.Single(source.RequestedOwners);
 
         source.Result = new([connection with { LastSyncedAtUtc = Now }],
@@ -159,7 +159,7 @@ public sealed class MessagesTabTests
         Assert.Equal("Fresh", tab.Find(".thread-row__subject").TextContent);
         Assert.Contains("Synced just now", tab.Find(".messages-freshness").TextContent);
 
-        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([Job("classify", JobKind.ClassifyMessages, WorkItemStatus.Queued)], null, default, default)));
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([Job("classify", MailJobKinds.ClassifyMessages, WorkItemStatus.Queued)], null, default, default)));
         Assert.Equal(3, source.RequestedOwners.Count);
     }
 
@@ -246,7 +246,7 @@ public sealed class MessagesTabTests
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
-        Assert.Equal((JobKind.DigestMessages, null, "messages"), (request.Kind, request.ConnectionAlias, request.Source));
+        Assert.Equal((MailJobKinds.DigestMessages, null, "messages"), (request.Kind, request.ConnectionAlias, request.Source));
         Assert.Equal("Queued for Copilot…", tab.Find("[data-state=digest-queued]").TextContent);
         Assert.True(tab.Find("button.refresh-digest").HasAttribute("disabled"));
 
@@ -275,7 +275,7 @@ public sealed class MessagesTabTests
     public async Task TheLastDigestStaysVisibleWhileARefreshRunsOrFails(WorkItemStatus status, string state, string text)
     {
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
-        var job = Job("digest", JobKind.DigestMessages, status) with { Message = "Copilot returned an invalid result.", ConnectionAlias = null };
+        var job = Job("digest", MailJobKinds.DigestMessages, status) with { Message = "Copilot returned an invalid result.", ConnectionAlias = null };
 
         var tab = Render(context, [job]);
         await Navigate(tab, "Digest");
@@ -310,7 +310,7 @@ public sealed class MessagesTabTests
         await using var context = CreateContext(new FakeSource(OneThread), digest);
         var tab = Render(context);
         await Navigate(tab, "Digest");
-        var completed = Job("digest", JobKind.DigestMessages, WorkItemStatus.Completed) with { ConnectionAlias = null };
+        var completed = Job("digest", MailJobKinds.DigestMessages, WorkItemStatus.Completed) with { ConnectionAlias = null };
 
         digest.Failure = new TimeoutException();
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([completed], null, default, default)));
@@ -601,7 +601,7 @@ public sealed class MessagesTabTests
             new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
         var (lists, digests) = (source.RequestedOwners.Count, digest.RequestedOwners.Count);
 
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox("work")));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox("work")));
         Assert.Equal((lists + 1, digests), (source.RequestedOwners.Count, digest.RequestedOwners.Count));
 
         digest.Failure = null;

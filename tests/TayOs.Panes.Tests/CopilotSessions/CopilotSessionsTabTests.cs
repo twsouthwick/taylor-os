@@ -288,7 +288,7 @@ public sealed class CopilotSessionsTabTests
     private static string Normalize(string text) => string.Join(' ', text.Split((char[])[' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries));
 
     private static CopilotSessionSummary Session(string job, CopilotSessionState status, DateTimeOffset started, DateTimeOffset? ended = null) =>
-        new(Guid.NewGuid(), $"job-{job}", $"Job {job}", JobKind.SummarizeMessages, 1, "summarizer", "test-model", status, started, ended);
+        new(Guid.NewGuid(), $"job-{job}", $"Job {job}", MailJobKinds.SummarizeMessages, 1, "summarizer", "test-model", status, started, ended);
 
     private static CopilotSessionEntry Entry(long sequence, CopilotSessionEntryKind kind, string text, string? tool = null) =>
         new(sequence, kind, Now, tool, text);

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using TayOs.Ai;
 using TayOs.Application;
 
 namespace TayOs.Services;

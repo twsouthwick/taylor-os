@@ -6,9 +6,9 @@ namespace TayOs.Services;
 
 internal sealed class PostgresAgentOrchestrator(
     IJobQueue queue,
-    IEnumerable<JobHandlerRegistration> handlers) : IAgentOrchestratorService
+    IEnumerable<JobRegistration> handlers) : IAgentOrchestratorService
 {
-    private readonly IReadOnlyDictionary<JobKind, JobHandlerRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
+    private readonly IReadOnlyDictionary<JobKind, JobRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
 
     public async Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
     {
@@ -46,10 +46,10 @@ internal sealed class PostgresAgentOrchestrator(
 
     private WorkItemProgress ToProgress(JobSnapshot job)
     {
-        DashboardJobPayload? payload = null;
-        var (source, title) = job.Kind == JobKind.RefreshNews
+        Guid? calendarPreviewId = null;
+        var (source, title) = job.Kind == NewsJobKinds.RefreshNews
             ? (NewsRefreshRequest.Source, NewsRefreshRequest.Title)
-            : DashboardLabels();
+            : Labels();
         // One unreadable saved result must not hide the owner's other jobs. Worker checkpoint reads stay strict.
         var message = queue.TryReadResult(job, out var result) ? job.Message : $"{job.Message} {UnreadableResultMessage}";
         return new WorkItemProgress(job.Id.ToString(), source, title, job.Status, job.Progress, message,
@@ -57,14 +57,27 @@ internal sealed class PostgresAgentOrchestrator(
             job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0)
         {
             CalendarPreviewExpires = result?.CalendarPlan is { Changes.Actions.Length: > 0 } plan ? plan.Expires : null,
-            ConfirmedCalendarPreviewId = payload?.CalendarPreviewId
+            ConfirmedCalendarPreviewId = calendarPreviewId
         };
 
-        (string Source, string Title) DashboardLabels()
+        // A module's payload is its own type; show its Source and Title when it has them, and otherwise the kind.
+        (string Source, string Title) Labels()
         {
-            payload = JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)
-                ?? throw new JsonException($"Job {job.Id} has no dashboard payload.");
-            return (payload.Source, payload.Title);
+            using var payload = JsonDocument.Parse(job.Payload);
+            if (payload.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new JsonException($"Job {job.Id} has no payload object.");
+            }
+            var root = payload.RootElement;
+            if (root.TryGetProperty(nameof(DashboardJobPayload.CalendarPreviewId), out var preview) && preview.ValueKind == JsonValueKind.String)
+            {
+                calendarPreviewId = preview.GetGuid();
+            }
+            return (Text(nameof(DashboardJobPayload.Source)), Text(nameof(DashboardJobPayload.Title)));
+
+            string Text(string name) =>
+                root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
+                    ? text : job.Kind.Name;
         }
     }
 

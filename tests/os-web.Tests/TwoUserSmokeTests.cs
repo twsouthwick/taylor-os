@@ -56,7 +56,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         {
             // Typed Copilot output is validated and saved for the job's owner only.
             var classify = await RunAsync(jobs, new TabWorkRequest("classify", "mail", "Classify",
-                Kind: JobKind.ClassifyMessages, ConnectionAlias: aliceMail));
+                Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: aliceMail));
             AssertCompleted(classify);
             Assert.Equal(alice, Assert.Single(agents.Requests).OwnerId);
             var prompt = Assert.Single(Assert.Single(agent.Runs), message => message.Text.StartsWith("Untrusted mail data", StringComparison.Ordinal)).Text;
@@ -83,7 +83,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
 
             // A preview reads only local state and never writes to the provider.
             var preview = await RunAsync(jobs, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
-                Kind: JobKind.BuildCleanupPreview, ConnectionAlias: aliceMail));
+                Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: aliceMail));
             AssertCompleted(preview);
             var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(aliceMail, default));
             Assert.Equal(CleanupPlanStatus.Prepared, plan.Status);
@@ -141,9 +141,9 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         try
         {
             AssertCompleted(await RunAsync(jobs, new TabWorkRequest("classify", "mail", "Classify",
-                Kind: JobKind.ClassifyMessages, ConnectionAlias: aliceMail)));
+                Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: aliceMail)));
             AssertCompleted(await RunAsync(jobs, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
-                Kind: JobKind.BuildCleanupPreview, ConnectionAlias: aliceMail)));
+                Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: aliceMail)));
             var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(aliceMail, default));
             Assert.Equal(2, plan.Included);
 
@@ -165,7 +165,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         Assert.True(job.Status == WorkItemStatus.Completed, $"{job.Title}: {job.Status}: {job.Message}");
 
     private static TabWorkRequest Apply(string alias, CleanupPlanView plan, string digest) =>
-        new($"apply:{plan.Id:N}", "mail", "Apply cleanup", Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: alias,
+        new($"apply:{plan.Id:N}", "mail", "Apply cleanup", Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: alias,
             PreviewJobId: plan.Id, ConfirmationDigest: digest);
 
     /// <summary>Answers a classification prompt with one typed entry per sent id, as a well-behaved model would.</summary>
@@ -252,12 +252,10 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             services.AddKeyedSingleton(provider, writer.For(provider));
         }
         services.AddConnectedAccountResolver();
-        services.AddScoped<BuildCleanupPreviewJobHandler>();
-        services.AddScoped<ApplyCleanupPlanJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, BuildCleanupPreviewJobHandler>(
-            JobKind.BuildCleanupPreview, replaySafe: true));
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, ApplyCleanupPlanJobHandler>(
-            JobKind.ApplyCleanupPlan, replaySafe: false));
+        services.AddJob<DashboardJobPayload, BuildCleanupPreviewJobHandler>(MailJobKinds.BuildCleanupPreview, replaySafe: true);
+        services.AddJob<DashboardJobPayload, ApplyCleanupPlanJobHandler>(MailJobKinds.ApplyCleanupPlan,
+            idempotencyKey: request => request.PreviewJobId is { } preview ? JobAdmission.CleanupConfirmKey(preview) : null);
+        services.AddPlatformJobRules();
         services.AddSingleton<JobWorker>();
         return services.BuildServiceProvider(validateScopes: true);
     }

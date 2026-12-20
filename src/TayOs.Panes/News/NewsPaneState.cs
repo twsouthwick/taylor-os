@@ -60,10 +60,10 @@ public sealed class NewsPaneState(
     public int OpmlFormKey { get; private set; }
     public int FileInputKey { get; private set; }
 
-    private IEnumerable<WorkItemProgress> RefreshJobs => _workItems.Where(job => job.Kind == JobKind.RefreshNews);
+    private IEnumerable<WorkItemProgress> RefreshJobs => _workItems.Where(job => job.Kind == NewsJobKinds.RefreshNews);
     public WorkItemProgress? ActiveRefresh => RefreshJobs.FirstOrDefault(job => !job.IsTerminal);
     public WorkItemProgress? LatestRefresh => RefreshJobs.MaxBy(job => job.UpdatedAt);
-    public WorkItemProgress? LatestDigest => _workItems.Where(job => job.Kind == JobKind.DigestNews)
+    public WorkItemProgress? LatestDigest => _workItems.Where(job => job.Kind == NewsJobKinds.DigestNews)
         .MaxBy(job => job.UpdatedAt);
 
     public bool CanRefresh => !Busy && ActiveRefresh is null && Feeds is not null
@@ -117,14 +117,14 @@ public sealed class NewsPaneState(
     public Task RefreshAsync() => RunAsync(async (_, ct) =>
     {
         var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
-            NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews), ct);
+            NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
         Status = job.IsTerminal ? job.Message : "Refresh requested. See Workstreams for details.";
     });
 
     public Task RefreshDigestAsync() => RunAsync(async (_, ct) =>
     {
         var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
-            NewsRefreshRequest.Source, "Refresh News digest", Kind: JobKind.DigestNews), ct);
+            NewsRefreshRequest.Source, "Refresh News digest", Kind: NewsJobKinds.DigestNews), ct);
         Status = job.IsTerminal ? job.Message : "Digest requested. See Workstreams for details.";
     }, savedDataError: "Unable to queue the News digest. Try again.");
 
@@ -143,7 +143,7 @@ public sealed class NewsPaneState(
         if (followed)
         {
             var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
-                NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: JobKind.RefreshNews), ct);
+                NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
             Status = job.IsTerminal
                 ? "Following the list. Its feeds will be added on the next refresh."
                 : "Following the list. Its feeds will be added when news refreshes; see Workstreams for details.";

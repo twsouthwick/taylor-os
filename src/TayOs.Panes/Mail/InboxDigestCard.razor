@@ -154,7 +154,7 @@
 
     private PaneInboxMailbox? SelectedMailbox => _mailboxes.FirstOrDefault(m => m.Alias == _alias);
     private WorkItemProgress? LatestRefresh => Context.WorkItems
-        .Where(j => j.Kind == (_triage?.Enabled == true ? JobKind.TriageInbox : JobKind.DigestInboxBriefing) && j.ConnectionAlias == _alias)
+        .Where(j => j.Kind == (_triage?.Enabled == true ? MailJobKinds.TriageInbox : MailJobKinds.DigestInboxBriefing) && j.ConnectionAlias == _alias)
         .OrderBy(j => j.IsTerminal).ThenByDescending(j => j.UpdatedAt).FirstOrDefault();
     private bool Active => LatestRefresh is { IsTerminal: false };
 
@@ -232,8 +232,8 @@
     {
         if (_alias is not { } alias || Active) return;
         var job = await Jobs.QueueAsync(_triage?.Enabled == true
-            ? new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox", Kind: JobKind.SyncInbox, ConnectionAlias: alias)
-            : new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing", Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias));
+            ? new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox", Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias)
+            : new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing", Kind: MailJobKinds.DigestInboxBriefing, ConnectionAlias: alias));
         _notice = job.Message;
         await Context.JobsChanged.InvokeAsync();
     });

@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace TayOs.Models;
 
 public sealed record JobLogEntry(DateTimeOffset Timestamp, int Attempt, string Level, string Message);
@@ -12,25 +15,65 @@ public enum WorkItemStatus
     Reconnect
 }
 
-public enum JobKind
+/// <summary>
+/// The kind of a queued job: an open value with a stable, case-sensitive name that is stored as text. Well-known kinds sit
+/// next to their contracts, such as the mail kinds in <c>TayOs.Mail</c>; a module defines its own. The default value is
+/// <see cref="AnalyzeDashboard"/>.
+/// </summary>
+[JsonConverter(typeof(JobKindJsonConverter))]
+public readonly struct JobKind : IEquatable<JobKind>
 {
-    AnalyzeDashboard,
-    SyncInbox,
-    EmbedMessages,
-    SyncCalendar,
-    ClassifyMessages,
-    BuildCleanupPreview,
-    ApplyCleanupPlan,
-    SummarizeMessages,
-    RefreshNews,
-    PreviewCalendarChanges,
-    ApplyCalendarChanges,
-    DigestMessages,
-    AgenticCleanupTurn,
-    DigestNews,
-    DigestInboxBriefing,
-    PrepareBriefingCleanup,
-    TriageInbox
+    /// <summary>The longest name the jobs table stores.</summary>
+    public const int MaxLength = 32;
+
+    private const string DefaultName = "AnalyzeDashboard";
+    private readonly string? _name;
+
+    public JobKind(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (name.Length > MaxLength || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_')))
+        {
+            throw new ArgumentException(
+                $"A job kind name has at most {MaxLength} ASCII letters, digits, dots, dashes or underscores.", nameof(name));
+        }
+        _name = name;
+    }
+
+    public string Name => _name ?? DefaultName;
+
+    /// <summary>The synthetic dashboard analysis, which uses only sample data.</summary>
+    public static JobKind AnalyzeDashboard => default;
+
+    /// <summary>Whether this is one of <paramref name="kinds"/>. Kinds aren't constants, so use this instead of a pattern.</summary>
+    public bool IsAnyOf(params ReadOnlySpan<JobKind> kinds)
+    {
+        foreach (var kind in kinds)
+        {
+            if (Equals(kind))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public bool Equals(JobKind other) => string.Equals(Name, other.Name, StringComparison.Ordinal);
+    public override bool Equals(object? obj) => obj is JobKind other && Equals(other);
+    public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Name);
+    public override string ToString() => Name;
+
+    public static bool operator ==(JobKind left, JobKind right) => left.Equals(right);
+    public static bool operator !=(JobKind left, JobKind right) => !left.Equals(right);
+}
+
+internal sealed class JobKindJsonConverter : JsonConverter<JobKind>
+{
+    public override JobKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        new(reader.GetString() ?? throw new JsonException("A job kind is a string."));
+
+    public override void Write(Utf8JsonWriter writer, JobKind value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Name);
 }
 
 /// <summary>
@@ -70,7 +113,7 @@ public sealed record TabWorkRequest(
     string Title,
     string? Description = null,
     string? Detail = null,
-    JobKind Kind = JobKind.AnalyzeDashboard,
+    JobKind Kind = default,
     string? ConnectionAlias = null,
     Guid? PreviewJobId = null,
     string? MessageId = null,
@@ -79,11 +122,6 @@ public sealed record TabWorkRequest(
 {
     internal DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
 
-    /// <summary>
-    /// Set by the scheduler's first calendar refresh: the queue rejects it unless this grant revision of the connection has
-    /// never refreshed its calendars.
-    /// </summary>
-    internal Guid? FirstCalendarSyncRevision { get; init; }
     public CalendarChangeRequest? CalendarChange { get; init; }
     public CleanupChatTurn? CleanupChat { get; init; }
     public BriefingCleanupRequest? BriefingCleanup { get; init; }
@@ -100,7 +138,7 @@ public sealed record WorkItemProgress(
     DateTimeOffset UpdatedAt,
     IReadOnlyList<TabSummary> Summaries,
     IReadOnlyList<RecommendationItem> Recommendations,
-    JobKind Kind = JobKind.AnalyzeDashboard,
+    JobKind Kind = default,
     string? ConnectionAlias = null,
     bool CancelRequested = false,
     bool ReplaySafe = false,

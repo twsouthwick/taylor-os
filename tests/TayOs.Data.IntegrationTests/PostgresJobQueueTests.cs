@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -8,6 +9,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Testing.Plugin;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -29,7 +31,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
             found = db.Jobs.Any(job => job.OwnerId == test.OwnerId);
         }, null);
 
-        var request = new TabWorkRequest("first", "mail", "First", Kind: JobKind.ClassifyMessages, ConnectionAlias: "personal");
+        var request = new TabWorkRequest("first", "mail", "First", Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: "personal");
         var job = await test.Queue.EnqueueAsync(request, replaySafe: true, default);
 
         Assert.True(watch.HasChanged);
@@ -88,7 +90,70 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.True(await systemJobs.FinishAsync(digest, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
         Assert.NotEqual(first.Id, (await queue.EnqueueAsync(Digest("third"), replaySafe: true, default)).Id);
 
-        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: JobKind.DigestMessages);
+        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: MailJobKinds.DigestMessages);
+    }
+
+    [PostgresFact]
+    public async Task AModuleKindIsStoredByNameAndAdmittedByItsRegistration()
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        var refresh = new JobKind("Module.Refresh-1");
+        var unregistered = new JobKind("module_other");
+        JobRegistration[] registrations =
+        [
+            .. TestJobRegistrations.Platform,
+            TestJobRegistrations.Rule(refresh) with { Lane = ":module", Coalescing = JobCoalescing.SameKindAndConnection },
+        ];
+        var queue = test.QueueFor(test.OwnerId, registrations);
+        var systemJobs = test.CreateSystemJobs(3);
+        var mail = await test.EnqueueAsync("Classify", "personal");
+
+        var first = await queue.EnqueueAsync(Request("first", "personal"), replaySafe: true, default);
+        Assert.Equal(first.Id, (await queue.EnqueueAsync(Request("second", "personal"), replaySafe: true, default)).Id);
+        var otherConnection = await queue.EnqueueAsync(Request("third", "workiq"), replaySafe: true, default);
+        Assert.NotEqual(first.Id, otherConnection.Id);
+        var other = await queue.EnqueueAsync(Request("other", "personal") with { Kind = unregistered }, replaySafe: true, default);
+
+        Assert.Equal(refresh, (await queue.GetAsync(first.Id, default))!.Kind);
+        Assert.Equal(unregistered, (await queue.GetAsync(other.Id, default))!.Kind);
+        await using (var db = test.Factory.CreateDbContext())
+        {
+            var lanes = await db.Jobs.IgnoreQueryFilters().Where(job => job.OwnerId == test.OwnerId)
+                .ToDictionaryAsync(job => job.Id, job => (job.Lane, job.Kind.Name));
+            Assert.Equal((":module", "Module.Refresh-1"), lanes[first.Id]);
+            Assert.Equal((":module", "Module.Refresh-1"), lanes[otherConnection.Id]);
+            // An unregistered kind runs on its connection's lane, without coalescing.
+            Assert.Equal(("personal", "module_other"), lanes[other.Id]);
+        }
+
+        // The registered lane doesn't wait behind the connection's jobs, and runs its own jobs in order.
+        var claims = new[] { await systemJobs.ClaimAsync(default), await systemJobs.ClaimAsync(default), await systemJobs.ClaimAsync(default) };
+        Assert.Equal(new[] { mail.Id, first.Id }.Order(), claims.OfType<JobSnapshot>().Select(claim => claim.Id).Order());
+
+        TabWorkRequest Request(string id, string alias) => new(id, "module", "Refresh", Kind: refresh, ConnectionAlias: alias);
+    }
+
+    [PostgresFact]
+    public async Task AModuleQueuesOwnerWideJobsWithThePayloadItBuilds()
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        JobRegistration[] registrations =
+        [
+            .. TestJobRegistrations.Platform,
+            .. new ServiceCollection().AddTestModuleJob().BuildServiceProvider().GetServices<JobRegistration>(),
+        ];
+        var queue = test.QueueFor(test.OwnerId, registrations);
+        var request = new TabWorkRequest("module", "module", "Module digest", "synthetic", Kind: TestModuleJobHandler.Kind);
+
+        var job = await queue.EnqueueAsync(request, replaySafe: true, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            queue.EnqueueAsync(request with { Id = "with-alias", ConnectionAlias = "personal" }, replaySafe: true, default));
+
+        var saved = (await queue.GetAsync(job.Id, default))!;
+        Assert.Equal((TestModuleJobHandler.Kind, null), (saved.Kind, saved.ConnectionAlias));
+        Assert.Equal(new TestModulePayload("module", "Module digest", "Note: synthetic"), JsonSerializer.Deserialize<TestModulePayload>(saved.Payload));
+        await using var db = test.Factory.CreateDbContext();
+        Assert.Equal(":test-module", (await db.Jobs.IgnoreQueryFilters().SingleAsync(j => j.Id == job.Id)).Lane);
     }
 
     [PostgresFact]
@@ -118,7 +183,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.Equal(JsonSerializer.Serialize(digest), JsonSerializer.Serialize(saved));
         Assert.Null(await test.NewsDigests(test.OtherOwnerId).ReadLatestAsync(default));
 
-        static TabWorkRequest Request(string id) => new(id, "news", "Refresh News digest", Kind: JobKind.DigestNews);
+        static TabWorkRequest Request(string id) => new(id, "news", "Refresh News digest", Kind: NewsJobKinds.DigestNews);
     }
 
     [PostgresFact]
@@ -184,7 +249,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.True(await systemJobs.FinishAsync(running, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
         Assert.Equal(active.Id, (await queue.RetryAsync(failed.Id, default))?.Id);
 
-        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: JobKind.DigestMessages);
+        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: MailJobKinds.DigestMessages);
     }
 
     [PostgresFact]
@@ -209,8 +274,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         var systemJobs = test.CreateSystemJobs(3);
 
         var head = await test.EnqueueAsync("Classify", "personal");
-        var next = await test.EnqueueAsync("Sync", "personal", JobKind.SyncInbox);
-        var otherOwner = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("sync", "mail", "Sync", Kind: JobKind.SyncInbox, ConnectionAlias: "personal"), replaySafe: true, default);
+        var next = await test.EnqueueAsync("Sync", "personal", MailJobKinds.SyncInbox);
+        var otherOwner = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("sync", "mail", "Sync", Kind: MailJobKinds.SyncInbox, ConnectionAlias: "personal"), replaySafe: true, default);
 
         var firstClaim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(head.Id, firstClaim.Id);
@@ -226,7 +291,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     {
         await using var test = await JobTest.CreateAsync(postgres);
         var item = await test.Queue.EnqueueAsync(new TabWorkRequest("preview", "mail", "Review inbox", "Synthetic description",
-                Detail: "UI-only detail", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: "personal"), replaySafe: true, default);
+                Detail: "UI-only detail", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: "personal"), replaySafe: true, default);
 
         var job = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(item.Id, default));
         using var document = JsonDocument.Parse(job.Payload);
@@ -358,8 +423,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     public async Task ConfirmationRequiresAnOwnedCompletedPreviewWithASavedPlan()
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var preview = await test.EnqueueAsync("preview", "personal", JobKind.BuildCleanupPreview);
-        var confirm = new TabWorkRequest("confirmed", "mail", "Apply cleanup", Kind: JobKind.ApplyCleanupPlan,
+        var preview = await test.EnqueueAsync("preview", "personal", MailJobKinds.BuildCleanupPreview);
+        var confirm = new TabWorkRequest("confirmed", "mail", "Apply cleanup", Kind: MailJobKinds.ApplyCleanupPlan,
             ConnectionAlias: "workiq", PreviewJobId: preview.Id, ConfirmationDigest: "digest");
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(confirm, false, default));
         var running = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
@@ -370,7 +435,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         // A completed preview job alone isn't enough: the owner confirms its saved plan (see CleanupPlanStoreTests).
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(confirm, false, default));
         await using var db = test.Factory.CreateDbContext();
-        Assert.False(await db.Jobs.IgnoreQueryFilters().AnyAsync(j => j.Kind == JobKind.ApplyCleanupPlan));
+        Assert.False(await db.Jobs.IgnoreQueryFilters().AnyAsync(j => j.Kind == MailJobKinds.ApplyCleanupPlan));
     }
 
     [PostgresFact]
@@ -422,15 +487,15 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
 
         async Task<TabWorkRequest> CompletePreviewAsync(CalendarConnection sourceScope, TimeSpan expiration)
         {
-            var pending = await queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: JobKind.PreviewCalendarChanges,
+            var pending = await queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: CalendarJobKinds.PreviewCalendarChanges,
                     ConnectionAlias: destination.Alias) { CalendarChange = request }, replaySafe: true, default);
             var running = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
             Assert.Equal(pending.Id, running.Id);
             var plan = new CalendarChangePlan(test.OwnerId, pending.Id, TimeProvider.System.GetUtcNow() + expiration, request,
                 destination, sourceScope, new("Destination", "Source", [new("event", "Add", "Synthetic", "October")], []));
             Assert.True(await systemJobs.FinishAsync(running, WorkItemStatus.Completed, "Preview saved", null,
-                Partial with { CalendarPlan = plan }, TimeSpan.Zero, default));
-            return new("confirm", "Calendar", "Apply", Kind: JobKind.ApplyCalendarChanges, PreviewJobId: pending.Id);
+                Partial.WithCalendarPlan(plan), TimeSpan.Zero, default));
+            return new("confirm", "Calendar", "Apply", Kind: CalendarJobKinds.ApplyCalendarChanges, PreviewJobId: pending.Id);
         }
     }
 
@@ -457,7 +522,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         var claim = (await test.SystemJobs.ClaimAsync(default))!;
         var session = await sessions(test.OwnerId).StartAsync(claim.Id, claim.Attempts, "synthetic-agent", null, default);
         var otherJob = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("other", "mail", "Other",
-            Kind: JobKind.ClassifyMessages, ConnectionAlias: "personal"), replaySafe: true, default);
+            Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: "personal"), replaySafe: true, default);
         var other = await sessions(test.OtherOwnerId).StartAsync(otherJob.Id, 1, "synthetic-agent", null, default);
         if (cancel)
         {
@@ -487,10 +552,11 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         public PostgresJobSystemStore SystemJobs => CreateSystemJobs(1);
         public NewsGroupedDigestStore NewsDigests(Guid owner) => new(new OwnerContexts(Factory).For(owner), _cache);
 
-        public PostgresJobQueue QueueFor(Guid ownerId)
+        public PostgresJobQueue QueueFor(Guid ownerId, IEnumerable<JobRegistration>? registrations = null)
         {
             var user = new TestCurrentUser(ownerId);
-            return new(new UserDbContextFactory(user, Factory), user, _signals, _cache, Changes);
+            return new(new UserDbContextFactory(user, Factory), user, _signals, _cache, Changes,
+                registrations: registrations ?? TestJobRegistrations.Platform);
         }
 
         public PostgresJobSystemStore CreateSystemJobs(int capacity) => new(Factory, QueueOptions(capacity), Changes, _signals, _cache);
@@ -498,9 +564,9 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         private static IOptions<JobRunnerOptions> QueueOptions(int capacity) =>
             Options.Create(new JobRunnerOptions { MaxConcurrency = capacity });
 
-        public Task<JobSnapshot> EnqueueAsync(string title, string alias, JobKind kind = JobKind.ClassifyMessages) =>
+        public Task<JobSnapshot> EnqueueAsync(string title, string alias, JobKind? kind = null) =>
             Queue.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", title,
-                Kind: kind, ConnectionAlias: alias), replaySafe: true, default);
+                Kind: kind ?? MailJobKinds.ClassifyMessages, ConnectionAlias: alias), replaySafe: true, default);
 
         public static async Task<JobTest> CreateAsync(PostgresFixture postgres)
         {

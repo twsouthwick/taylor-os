@@ -32,7 +32,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         var error = sync?.Status is InboxSyncStatus.Failed or InboxSyncStatus.Reconnect ? sync.LastError : null;
         if (error is null && pending && sync?.LastSuccessAtUtc is { } syncedAt)
         {
-            error = await db.Jobs.Where(j => j.Kind == JobKind.TriageInbox && j.ConnectionAlias == alias
+            error = await db.Jobs.Where(j => j.Kind == MailJobKinds.TriageInbox && j.ConnectionAlias == alias
                     && j.CompletedAt > syncedAt)
                 .OrderByDescending(j => j.CompletedAt).ThenByDescending(j => j.Sequence)
                 .Select(j => j.Status == WorkItemStatus.Completed ? null : j.Message).FirstOrDefaultAsync(ct);
@@ -71,16 +71,10 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         state.SyncId = state.SweepId = state.CompletedSyncId = null;
         state.AfterThread = state.LastError = state.SweepError = null;
         state.Revision = Guid.NewGuid();
-        if (enabled)
-        {
-            // Make the next scheduled Inbox sync due immediately; it takes the opt-in's full snapshot.
-            await db.InboxSyncStates.Where(s => s.MailboxAlias == alias)
-                .ExecuteUpdateAsync(u => u.SetProperty(s => s.LastAttemptAtUtc, (DateTimeOffset?)null), ct);
-        }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         if (enabled) signals.InboxSchedule.Pulse();
-        changes.Publish(owner, ChangeTopic.Inbox(alias));
+        changes.Publish(owner, MailChangeTopics.Inbox(alias));
         return true;
     }
 
@@ -110,10 +104,10 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
                 && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
             && syncs.Any(sync => sync.OwnerId == s.OwnerId && sync.MailboxAlias == s.MailboxAlias
                 && sync.Status == InboxSyncStatus.Succeeded
-                && !jobs.Any(j => j.OwnerId == s.OwnerId && j.ConnectionAlias == s.MailboxAlias && j.Kind == JobKind.TriageInbox
+                && !jobs.Any(j => j.OwnerId == s.OwnerId && j.ConnectionAlias == s.MailboxAlias && j.Kind == MailJobKinds.TriageInbox
                     && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running))
                 && !jobs.Where(j => j.OwnerId == s.OwnerId && j.ConnectionAlias == s.MailboxAlias
-                        && j.Kind == JobKind.TriageInbox && j.CompletedAt > sync.LastSuccessAtUtc)
+                        && j.Kind == MailJobKinds.TriageInbox && j.CompletedAt > sync.LastSuccessAtUtc)
                     .OrderByDescending(j => j.CompletedAt).ThenByDescending(j => j.Sequence)
                     .Take(1).Any(j => j.Status != WorkItemStatus.Completed)));
 
@@ -210,7 +204,7 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        changes.Publish(owner, ChangeTopic.Inbox(alias));
+        changes.Publish(owner, MailChangeTopics.Inbox(alias));
     }
 
     private async Task StampReportAsync(TayOsDbContext db, InboxTriageState state, Guid jobId, DateTimeOffset now, CancellationToken ct)

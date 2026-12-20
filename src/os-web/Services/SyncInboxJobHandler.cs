@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
@@ -14,7 +15,7 @@ internal sealed class SyncInboxJobHandler(
     IConnectedAccountBinder binder,
     IInboxStore inbox,
     IAgentOrchestratorService orchestrator,
-    IEnumerable<JobHandlerRegistration> jobHandlers,
+    IEnumerable<JobRegistration> jobHandlers,
     ILogger<SyncInboxJobHandler> logger,
     InboxTriageStore? triage = null) : IJobHandler<DashboardJobPayload>
 {
@@ -34,7 +35,7 @@ internal sealed class SyncInboxJobHandler(
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             fence = fence with { GrantRevision = grant.Revision };
             // An unknown provider, or a grant without mail, has no Inbox to read until the owner reconnects.
-            var changes = binder.Bind(grant)?.Inbox
+            var changes = (await binder.BindAsync(grant, ct))?.Inbox
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 
             var (consent, snapshot) = triage is null ? ((Guid?)null, false) : await triage.SyncConsentAsync(alias, grant.Revision, ct);
@@ -76,9 +77,9 @@ internal sealed class SyncInboxJobHandler(
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
             }
 
-            if (jobHandlers.Any(handler => handler.Kind == JobKind.EmbedMessages))
+            if (jobHandlers.Any(handler => handler.Kind == MailJobKinds.EmbedMessages))
             {
-                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: JobKind.EmbedMessages,
+                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
                         ConnectionAlias: alias), ct);
             }
 
@@ -202,56 +203,32 @@ internal sealed class InboxSyncOptions
 }
 
 /// <summary>
-/// Enqueues SyncInbox jobs for connected mailboxes that are due, and the first SyncCalendar job for each account with
-/// calendar access. It never reads mail or calendars itself.
+/// Queues automatic Inbox triage for mailboxes whose owner consented and whose latest sync hasn't been triaged. It wakes
+/// when a sync or triage completes or triage is turned on, and never reads mail itself.
 /// </summary>
-internal sealed class InboxSyncScheduler(
+internal sealed class InboxTriageScheduler(
     IServiceScopeFactory scopes,
-    IOptions<InboxSyncOptions> options,
     TimeProvider time,
-    ILogger<InboxSyncScheduler> logger,
+    ILogger<InboxTriageScheduler> logger,
     JobSignals? signals = null) : BackgroundService
 {
-    private readonly InboxSyncOptions _options = options.Value;
+    private static readonly TimeSpan Poll = TimeSpan.FromMinutes(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!_options.ScheduleEnabled)
-        {
-            return;
-        }
-
         var wake = signals?.InboxSchedule ?? new JobSignal();
-        var poll = _options.Interval < TimeSpan.FromMinutes(1) ? _options.Interval : TimeSpan.FromMinutes(1);
         try
         {
             do
             {
-                var next = wake.WaitAsync(poll, time, stoppingToken);
+                var next = wake.WaitAsync(Poll, time, stoppingToken);
                 try
                 {
-                    await EnqueueDueAsync(stoppingToken);
-                    await using var scope = await scopes.CreateSystemScopeAsync();
-                    var schedule = scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>();
-                    foreach (var (user, alias) in await schedule.ListPendingTriageAsync(stoppingToken))
-                    {
-                        try
-                        {
-                            await using var userScope = await scopes.CreateUserScopeAsync(user);
-                            await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
-                                .QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                                "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), stoppingToken);
-                        }
-                        catch (InboxTriageNotDueException)
-                        {
-                            // The pending sweep completed or changed after the scheduler listed it.
-                        }
-                    }
-                    await EnqueueFirstCalendarSyncsAsync(stoppingToken);
+                    await EnqueuePendingAsync(stoppingToken);
                 }
                 catch (Exception ex) when (TransientDatabaseFailure.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
                 {
-                    logger.LogWarning(ex, "Could not schedule Inbox sync; trying again later.");
+                    logger.LogWarning(ex, "Could not schedule Inbox triage; trying again later.");
                 }
                 await next;
             }
@@ -262,61 +239,55 @@ internal sealed class InboxSyncScheduler(
         }
     }
 
-    public async Task<int> EnqueueDueAsync(CancellationToken ct)
+    public async Task<int> EnqueuePendingAsync(CancellationToken ct)
     {
-        await using var scope = await scopes.CreateSystemScopeAsync();
-        var schedule = scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>();
-        var now = time.GetUtcNow();
-        var dueBefore = now - _options.Interval;
-        var due = await schedule.ListDueAsync(dueBefore, ct);
-
-        var slot = now.UtcTicks / _options.Interval.Ticks;
-        var queued = 0;
-        foreach (var (user, alias) in due)
+        IReadOnlyList<(TayOsUser User, string Alias)> pending;
+        await using (var scope = await scopes.CreateSystemScopeAsync())
         {
-            try
-            {
-                await using var userScope = await scopes.CreateUserScopeAsync(user);
-                var services = userScope.ServiceProvider;
-                var orchestrator = services.GetRequiredService<IAgentOrchestratorService>();
-                var triage = services.GetService<InboxTriageStore>();
-                var backfill = triage is null ? null : await triage.PendingBackfillConsentAsync(alias, ct);
-                var requestId = backfill is { } consent ? $"inbox-sync:{alias}:{slot}:{consent:N}" : $"inbox-sync:{alias}:{slot}";
-                await orchestrator.QueueAsync(new TabWorkRequest(requestId, "mail", "Scheduled Inbox sync",
-                    Kind: JobKind.SyncInbox, ConnectionAlias: alias), ct);
-                queued++;
-            }
-            catch (InvalidOperationException)
-            {
-                // The account was removed after it was listed.
-            }
+            pending = await scope.ServiceProvider.GetRequiredService<IInboxTriageScheduleStore>().ListPendingTriageAsync(ct);
         }
-        return queued;
-    }
 
-    /// <summary>
-    /// Queues the first calendar refresh for each newly connected (or newly calendar-enabled) account, so adding an
-    /// account starts both Inbox and calendar sync. Later refreshes follow Today's agenda refresh interval.
-    /// </summary>
-    public async Task<int> EnqueueFirstCalendarSyncsAsync(CancellationToken ct)
-    {
-        await using var scope = await scopes.CreateSystemScopeAsync();
-        var schedule = scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>();
         var queued = 0;
-        foreach (var (user, alias, revision) in await schedule.ListFirstCalendarSyncsAsync(ct))
+        foreach (var (user, alias) in pending)
         {
             try
             {
                 await using var userScope = await scopes.CreateUserScopeAsync(user);
                 await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
-                    .QueueAsync(JobAdmission.FirstCalendarSync(alias, revision), ct);
+                    .QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
+                        "Automatic Inbox triage", Kind: MailJobKinds.TriageInbox, ConnectionAlias: alias), ct);
                 queued++;
             }
-            catch (InvalidOperationException)
+            catch (InboxTriageNotDueException)
             {
-                // The account was removed, lost calendar access, reconnected or refreshed after it was listed.
+                // The pending sweep completed or changed after the scheduler listed it.
             }
         }
         return queued;
+    }
+}
+
+internal static class InboxSyncExtensions
+{
+    extension(IServiceCollection services)
+    {
+        /// <summary>
+        /// Schedules Inbox sync for every account with <see cref="IInboxChangesFeature"/>, and automatic triage after it,
+        /// from the "InboxSync" settings.
+        /// </summary>
+        public IServiceCollection AddInboxSync(IConfiguration configuration)
+        {
+            var options = configuration.GetSection("InboxSync").Get<InboxSyncOptions>() ?? new();
+            if (options.Interval < AccountSyncSchedule.MinimumInterval)
+            {
+                throw new InvalidOperationException("Inbox sync requires an interval of at least one minute.");
+            }
+            if (options.ScheduleEnabled)
+            {
+                services.AddAccountSync<IInboxChangesFeature>(MailJobKinds.SyncInbox, options.Interval, "mail", "Scheduled Inbox sync");
+                services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, InboxTriageScheduler>());
+            }
+            return services;
+        }
     }
 }

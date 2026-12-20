@@ -80,13 +80,13 @@ public sealed class SyncCalendarJobHandlerTests
         Received.InOrder(() =>
         {
             _ = test.Accounts.GetGrantAsync(test.Grant.ConnectionId, default);
-            _ = test.Binder.Bind(test.Grant);
+            _ = test.Binder.BindAsync(test.Grant, Arg.Any<CancellationToken>());
             _ = test.Calendar.ReadCalendarsAsync(test.From, test.Until, default);
             _ = test.Store.MarkSyncedAsync(test.Execution.Lease, test.Grant, default);
             _ = test.Cache.SetAsync(CacheFeature.Agenda, test.Scope, Arg.Any<string>(),
                 Arg.Is<CalendarSnapshot>(s => s.From == test.From && s.Until == test.Until && s.Calendars.SequenceEqual(calendars)),
                 CalendarAgendaCache.TimeToLive, default);
-            test.Changes.Publish(test.Job.OwnerId, ChangeTopic.Calendar(test.Grant.ConnectionId));
+            test.Changes.Publish(test.Job.OwnerId, CalendarChangeTopics.Calendar(test.Grant.ConnectionId));
         });
     }
 
@@ -114,7 +114,7 @@ public sealed class SyncCalendarJobHandlerTests
         test.Changes.DidNotReceiveWithAnyArgs().Publish(default, default!);
         cacheSaved.SetResult();
         await run.WaitAsync(watchdog);
-        test.Changes.Received(1).Publish(test.Job.OwnerId, ChangeTopic.Calendar(test.Grant.ConnectionId));
+        test.Changes.Received(1).Publish(test.Job.OwnerId, CalendarChangeTopics.Calendar(test.Grant.ConnectionId));
     }
 
     [Fact]
@@ -122,7 +122,7 @@ public sealed class SyncCalendarJobHandlerTests
     {
         // The account store is scoped to the job's user, so another owner's connection isn't found.
         var test = new Harness();
-        var other = new JobExecution(test.Job with { OwnerId = Guid.NewGuid() }, test.Queue);
+        var other = new WorkerJobExecution(test.Job with { OwnerId = Guid.NewGuid() }, test.Queue);
         test.Accounts.GetGrantAsync(test.Grant.ConnectionId, default).Returns((AccountGrant?)null);
 
         var reconnect = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync(other));
@@ -179,7 +179,7 @@ public sealed class SyncCalendarJobHandlerTests
 
         await using (var attempt = logs.StartAttempt(job, default))
         {
-            var error = await Assert.ThrowsAsync<TransientJobException>(() => test.RunAsync(new(job, test.Queue, attempt)));
+            var error = await Assert.ThrowsAsync<TransientJobException>(() => test.RunAsync(new WorkerJobExecution(job, test.Queue, attempt)));
             Assert.Equal("calendar_unavailable", error.ErrorCode);
         }
 
@@ -226,7 +226,7 @@ public sealed class SyncCalendarJobHandlerTests
 
         await using (var attempt = logs.StartAttempt(job, default))
         {
-            var error = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(new(job, test.Queue, attempt)));
+            var error = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(new WorkerJobExecution(job, test.Queue, attempt)));
             Assert.Equal("calendar_unreadable", error.ErrorCode);
             Assert.Contains("The cached agenda was kept.", error.Message);
         }
@@ -260,7 +260,7 @@ public sealed class SyncCalendarJobHandlerTests
 
         await using (var attempt = logs.StartAttempt(job, default))
         {
-            var error = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(new(job, test.Queue, attempt)));
+            var error = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(new WorkerJobExecution(job, test.Queue, attempt)));
             Assert.Equal("calendar_unreadable", error.ErrorCode);
         }
 
@@ -335,7 +335,7 @@ public sealed class SyncCalendarJobHandlerTests
     public async Task AnAccountWithoutTheCalendarFeatureNeedsAReconnectAndKeepsItsAgenda()
     {
         var test = new Harness();
-        test.Binder.Bind(test.Grant).Returns(test.Account(withCalendar: false));
+        test.Binder.BindAsync(test.Grant, Arg.Any<CancellationToken>()).Returns(test.Account(withCalendar: false));
 
         var error = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync());
 
@@ -350,7 +350,7 @@ public sealed class SyncCalendarJobHandlerTests
     public async Task ACalendarGrantWhoseProviderIsNotConfiguredRequiresReconnectAndDropsItsAgenda()
     {
         var test = new Harness();
-        test.Binder.Bind(test.Grant).Returns((IConnectedAccount?)null);
+        test.Binder.BindAsync(test.Grant, Arg.Any<CancellationToken>()).Returns((IConnectedAccount?)null);
 
         var error = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync());
 
@@ -394,7 +394,7 @@ public sealed class SyncCalendarJobHandlerTests
         public ICalendarReadFeature Calendar { get; } = Substitute.For<ICalendarReadFeature>();
         public ISharedCache Cache { get; } = Substitute.For<ISharedCache>();
         public CacheScope Scope { get; }
-        public JobSnapshot Job { get; } = new() { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.SyncCalendar,
+        public JobSnapshot Job { get; } = new() { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = CalendarJobKinds.SyncCalendar,
             LeaseToken = Guid.NewGuid(), ConnectionAlias = "synthetic-outlook" };
         public JobExecution Execution { get; }
         public AccountGrant Grant { get; }
@@ -406,7 +406,7 @@ public sealed class SyncCalendarJobHandlerTests
             ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar)
         {
             _kind = TestAccountProviders.Settings().Kind(provider)!;
-            Execution = new(Job, Queue);
+            Execution = new WorkerJobExecution(Job, Queue);
             var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddHours(1),
                 graphClient is null ? "synthetic-client" : GraphClientId);
             Grant = new(Job.ConnectionAlias!, provider, "sample-account", Guid.NewGuid(), tokens, [], Capabilities: capabilities);
@@ -417,8 +417,8 @@ public sealed class SyncCalendarJobHandlerTests
             if (graphClient is null)
             {
                 Binder = Substitute.For<IConnectedAccountBinder>();
-                Binder.Bind(default!).ReturnsForAnyArgs((IConnectedAccount?)null);
-                Binder.Bind(Grant).Returns(Account(withCalendar: true));
+                Binder.BindAsync(default!, default).ReturnsForAnyArgs((IConnectedAccount?)null);
+                Binder.BindAsync(Grant, Arg.Any<CancellationToken>()).Returns(Account(withCalendar: true));
             }
             else
             {

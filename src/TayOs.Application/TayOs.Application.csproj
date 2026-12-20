@@ -5,22 +5,25 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <CoreProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Core', 'TayOs.Core.csproj'))</CoreProject>
+    <PluginsProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))</PluginsProject>
   </PropertyGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="TayOs" />
     <InternalsVisibleTo Include="TayOs.Application.Tests" />
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <!-- StructuredAiReply (TayOs.Ai) is public module API. -->
+    <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
   </ItemGroup>
 
   <Target Name="CheckApplicationReferences" BeforeTargets="PrepareForBuild">
     <ItemGroup>
       <_DisallowedApplicationFramework Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />
     </ItemGroup>
-    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)'"
-           Text="TayOs.Application may only reference the TayOs.Core project: %(ProjectReference.Identity)" />
+    <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)' and '%(ProjectReference.FullPath)' != '$(PluginsProject)'"
+           Text="TayOs.Application may only reference the TayOs.Core and TayOs.Plugins projects: %(ProjectReference.Identity)" />
     <Error Condition="'@(PackageReference)' != '' Or '@(Reference)' != '' Or '@(_DisallowedApplicationFramework)' != ''"
-           Text="TayOs.Application may reference only the .NET base framework and TayOs.Core, not extra packages or assemblies." />
+           Text="TayOs.Application may reference only the .NET base framework, TayOs.Core and TayOs.Plugins, not extra packages or assemblies." />
   </Target>
 
 </Project>

@@ -83,7 +83,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 stop = "The account changed after you confirmed. Prepare a new preview.";
             }
             // The feature is a snapshot of the grant; each move still rechecks the plan, lease and grant before it is sent.
-            else if ((mover = binder.Bind(grant)?.Cleanup) is null)
+            else if ((mover = (await binder.BindAsync(grant, ct))?.Cleanup) is null)
             {
                 stop = ReconnectHalt;
             }

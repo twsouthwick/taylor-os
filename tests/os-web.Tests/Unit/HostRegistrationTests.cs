@@ -3,8 +3,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TayOs.Data;
 using TayOs.Components;
+using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -48,6 +50,28 @@ public sealed class HostRegistrationTests
 
         Assert.Same(signals, Assert.Single(builder.Services, d => d.ServiceType == typeof(JobSignals)).ImplementationInstance);
         Assert.Contains(builder.Services, d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(JobWorker));
+    }
+
+    [Fact]
+    public async Task TheHostRegistersEachKindsAdmissionRulesAndAccountSyncSchedules()
+    {
+        await using var app = DashboardHost.Build(NewBuilder(), DashboardHost.RegisterProviders, _ => null);
+        var registrations = app.Services.GetServices<JobRegistration>().ToArray();
+
+        // The queue tests construct PostgresJobQueue with these rules, so they must match what the host registers.
+        Assert.Equal(registrations.Length, registrations.Select(r => r.Kind).Distinct().Count());
+        foreach (var expected in TestJobRegistrations.Platform)
+        {
+            var registered = Assert.Single(registrations, r => r.Kind == expected.Kind);
+            Assert.Equal((expected.Lane, expected.Coalescing, expected.Connection), (registered.Lane, registered.Coalescing, registered.Connection));
+            var confirm = new TabWorkRequest("request", "mail", "Apply", Kind: expected.Kind, PreviewJobId: Guid.NewGuid());
+            Assert.Equal(expected.IdempotencyKey?.Invoke(confirm), registered.IdempotencyKey?.Invoke(confirm));
+        }
+        Assert.All(registrations.Where(r => !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
+            r => Assert.Equal((null, JobCoalescing.None, null, JobConnection.Required), (r.Lane, r.Coalescing, r.IdempotencyKey, r.Connection)));
+
+        Assert.Equal([(CalendarJobKinds.SyncCalendar, typeof(ICalendarReadFeature)), (MailJobKinds.SyncInbox, typeof(IInboxChangesFeature))],
+            app.Services.GetServices<AccountSyncSchedule>().Select(s => (s.Kind, s.Feature)).OrderBy(s => s.Kind.Name));
     }
 
     [Fact]

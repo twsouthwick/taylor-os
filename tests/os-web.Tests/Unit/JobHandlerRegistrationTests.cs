@@ -4,15 +4,16 @@ using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Testing.Plugin;
 using Xunit;
 
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class JobHandlerRegistrationTests
+public sealed class JobRegistrationTests
 {
     private static readonly DashboardJobPayload Payload = new("mail", "Review", "Synthetic description");
-    private readonly JobExecution _execution = new(new JobSnapshot(), Substitute.For<IJobLeaseStore>());
+    private readonly JobExecution _execution = new WorkerJobExecution(new JobSnapshot(), Substitute.For<IJobLeaseStore>());
     private readonly IJobHandler<DashboardJobPayload> _handler = Substitute.For<IJobHandler<DashboardJobPayload>>();
 
     [Theory]
@@ -26,8 +27,8 @@ public sealed class JobHandlerRegistrationTests
             .AddSingleton(new ExplicitHandler(_handler))
             .BuildServiceProvider();
         var registration = explicitHandler
-            ? JobHandlerRegistration.For<DashboardJobPayload, ExplicitHandler>(JobKind.SyncCalendar)
-            : JobHandlerRegistration.For<DashboardJobPayload>(JobKind.BuildCleanupPreview);
+            ? JobRegistration.For<DashboardJobPayload, ExplicitHandler>(CalendarJobKinds.SyncCalendar)
+            : JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
         using var cancellation = new CancellationTokenSource();
         var expected = new JobOutcome(new JobResult([], [], 1, 0), "Done.");
         _handler.RunAsync(Payload, _execution, cancellation.Token).Returns(expected);
@@ -45,11 +46,39 @@ public sealed class JobHandlerRegistrationTests
     public async Task InvalidPayloadDoesNotReachTheHandler(string json)
     {
         using var provider = new ServiceCollection().AddSingleton(_handler).BuildServiceProvider();
-        var registration = JobHandlerRegistration.For<DashboardJobPayload>(JobKind.BuildCleanupPreview);
+        var registration = JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
 
         await Assert.ThrowsAsync<JsonException>(() => registration.RunAsync(provider, json, _execution, default));
 
         await _handler.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task AModuleBuildsItsOwnPayloadFromTheRequestAndItsHandlerRunsWithIt()
+    {
+        using var provider = new ServiceCollection().AddTestModuleJob().BuildServiceProvider();
+        var registration = Assert.Single(provider.GetServices<JobRegistration>());
+        var request = new TabWorkRequest("request", "module", "Module digest", "synthetic", Kind: TestModuleJobHandler.Kind);
+
+        var payload = registration.CreatePayload(request)!;
+        using var scope = provider.CreateScope();
+        var outcome = await registration.RunAsync(scope.ServiceProvider, payload, _execution, default);
+
+        Assert.Equal(new TestModulePayload("module", "Module digest", "Note: synthetic"), JsonSerializer.Deserialize<TestModulePayload>(payload));
+        Assert.Equal("Note: synthetic", outcome.Message);
+        Assert.Equal((":test-module", JobConnection.None), (registration.Lane, registration.Connection));
+        Assert.Null(JobRegistration.For<DashboardJobPayload>(MailJobKinds.SyncInbox).CreatePayload(request));
+        Assert.Throws<ArgumentException>(() => registration.WithPayload(_ => Payload));
+    }
+
+    [Fact]
+    public void AResultSectionCantReuseAResultPropertyName()
+    {
+        var result = new JobResult([], [], 0, 0);
+
+        Assert.Throws<ArgumentException>(() => result.WithSection("InboxBriefing", Payload));
+        Assert.Throws<ArgumentException>(() => result.WithSection("summaries", Payload));
+        Assert.Equal(Payload, result.WithSection("Module", Payload).GetSection<DashboardJobPayload>("Module"));
     }
 
     private sealed class ExplicitHandler(IJobHandler<DashboardJobPayload> handler) : IJobHandler<DashboardJobPayload>

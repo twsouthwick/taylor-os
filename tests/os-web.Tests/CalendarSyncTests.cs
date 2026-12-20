@@ -112,12 +112,13 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
-        // A first refresh for an outdated grant revision is rejected, and refreshes of one connection share a job.
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            orchestrator.QueueAsync(JobAdmission.FirstCalendarSync(graphAlias, Guid.NewGuid())));
-        var due = Assert.Single(await systemJobs.ListFirstCalendarSyncsAsync(default), due => due.User.Id == owner && due.Alias == graphAlias);
-        var firstRefresh = await orchestrator.QueueAsync(JobAdmission.FirstCalendarSync(due.Alias, due.Revision));
-        Assert.Equal(firstRefresh.Id, (await QueueAsync(owner, graphAlias)).Id);
+        // A scheduled refresh and a manual one of the same connection share a job.
+        var recent = TimeProvider.System.GetUtcNow().AddMinutes(-15);
+        var due = Assert.Single(await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, default),
+            due => due.User.Id == owner && due.Alias == graphAlias);
+        var scheduled = await orchestrator.QueueAsync(new TabWorkRequest($"account-sync:SyncCalendar:{due.Alias}:0", "Today",
+            "Scheduled calendar refresh", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: due.Alias));
+        Assert.Equal(scheduled.Id, (await QueueAsync(owner, graphAlias)).Id);
         await RunNextAsync();
         await QueueAsync(owner, secondAlias);
         await RunNextAsync();
@@ -130,8 +131,9 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("Google event", Assert.Single(Assert.Single(google.Included!.Calendars).Events).Title);
         Assert.False(google.SupportsChanges);
         Assert.True((await ReadCalendarAccountAsync(graphAlias)).SupportsChanges);
-        Assert.DoesNotContain(await systemJobs.ListFirstCalendarSyncsAsync(default),
-            due => due.User.Id == owner || due.User.Id == other || due.User.Id == googleOwner);
+        // Synced connections aren't due again within the interval.
+        Assert.DoesNotContain(await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, default),
+            due => due.Alias == graphAlias || due.Alias == secondAlias || due.Alias == otherAlias || due.Alias == googleAlias);
 
         var saved = await ReadCalendarAccountAsync(graphAlias);
         Assert.Equal(now, saved.SyncedAt);
@@ -208,7 +210,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
             capabilities: MailAndCalendar));
         var calendarJobs = (await orchestrator.GetAllAsync(default))
-            .Where(job => job.Kind == JobKind.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
+            .Where(job => job.Kind == CalendarJobKinds.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
         Assert.DoesNotContain(calendarJobs, job => job.Status == WorkItemStatus.Reconnect);
         Assert.Contains(calendarJobs, job => job.Status == WorkItemStatus.Failed && job.Message.StartsWith("Reconnected.", StringComparison.Ordinal));
 
@@ -246,21 +248,21 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         PostgresAgentOrchestrator JobsFor(Guid id)
         {
             var user = new TestCurrentUser(id);
-            return new(new PostgresJobQueue(new UserDbContextFactory(user, contexts.Factory), user, signals, cache, changes),
-                provider.GetServices<JobHandlerRegistration>());
+            return new(new PostgresJobQueue(new UserDbContextFactory(user, contexts.Factory), user, signals, cache, changes, registrations: TestJobRegistrations.Platform),
+                provider.GetServices<JobRegistration>());
         }
 
-        Task<WorkItemProgress> QueueAsync(Guid id, string alias) => JobsFor(id).QueueAsync(new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: JobKind.SyncCalendar, ConnectionAlias: alias));
+        Task<WorkItemProgress> QueueAsync(Guid id, string alias) => JobsFor(id).QueueAsync(new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: alias));
 
         async Task RunNextAsync()
         {
             var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
             await using var scope = provider.CreateUserScope(job.OwnerId);
-            var handler = Assert.Single(scope.ServiceProvider.GetServices<JobHandlerRegistration>());
+            var handler = Assert.Single(scope.ServiceProvider.GetServices<JobRegistration>());
             JobOutcome outcome;
             try
             {
-                outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new JobExecution(job, systemJobs), default);
+                outcome = await handler.RunAsync(scope.ServiceProvider, job.Payload, new WorkerJobExecution(job, systemJobs), default);
             }
             catch (JobFailureException ex)
             {

@@ -38,8 +38,8 @@
         </ul>
         <span>Classify and Summarize run through Copilot and never change your mailbox. Cleanup for connected accounts is under Cleanup.</span>
         <div class="mailbox-actions">
-            <button @onclick='() => Selection.QueueAsync(JobKind.ClassifyMessages, "Sync and classify mail")' disabled="@(!Selection.CanSelect || Selection.Mailbox is null || Selection.Submitting)">Sync and classify</button>
-            <button @onclick='() => Selection.QueueAsync(JobKind.SummarizeMessages, "Summarize mail")' disabled="@(!Selection.CanSelect || Selection.Mailbox is null || Selection.Submitting)">Summarize</button>
+            <button @onclick='() => Selection.QueueAsync(MailJobKinds.ClassifyMessages, "Sync and classify mail")' disabled="@(!Selection.CanSelect || Selection.Mailbox is null || Selection.Submitting)">Sync and classify</button>
+            <button @onclick='() => Selection.QueueAsync(MailJobKinds.SummarizeMessages, "Summarize mail")' disabled="@(!Selection.CanSelect || Selection.Mailbox is null || Selection.Submitting)">Summarize</button>
         </div>
         @if (Selection.JobMessage is not null)
         {

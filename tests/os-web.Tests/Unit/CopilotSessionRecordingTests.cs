@@ -146,7 +146,7 @@ public sealed class CopilotSessionRecordingTests
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
         using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),
-            [JobHandlerRegistration.For<DashboardJobPayload>(job.Kind)], Options.Create(new JobRunnerOptions()),
+            [JobRegistration.For<DashboardJobPayload>(job.Kind)], Options.Create(new JobRunnerOptions()),
             new FakeTimeProvider(), NullLogger<JobWorker>.Instance, copilotSessions: test.Journal);
 
         Assert.True(await worker.ClaimAndRunAsync(default));
@@ -184,7 +184,7 @@ public sealed class CopilotSessionRecordingTests
             var owner = Guid.NewGuid();
             return new()
             {
-                Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TestUsers.Identity(owner), Kind = JobKind.ClassifyMessages, Attempts = 2, ReplaySafe = true,
+                Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TestUsers.Identity(owner), Kind = MailJobKinds.ClassifyMessages, Attempts = 2, ReplaySafe = true,
                 Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
             };
         }

@@ -21,8 +21,14 @@ internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> c
         await db.CleanupPlans.IgnoreQueryFilters()
             .Where(p => p.CreatedAtUtc <= jobCutoff).ExecuteDeleteAsync(ct);
         await PruneSessionsAsync(db, now, copilotSessions?.Value.Retention ?? new CopilotSessionOptions().Retention, ct);
-        await db.Jobs.IgnoreQueryFilters()
+        // A connection's latest Reconnect job of a kind keeps account sync paused until the owner reconnects, which clears
+        // it. Removing the connection deletes its jobs.
+        var jobs = db.Jobs.IgnoreQueryFilters();
+        await jobs
             .Where(j => j.CompletedAt <= jobCutoff && j.Status != WorkItemStatus.Queued && j.Status != WorkItemStatus.Running)
+            .Where(j => j.Status != WorkItemStatus.Reconnect
+                || jobs.Any(later => later.OwnerId == j.OwnerId && later.ConnectionAlias == j.ConnectionAlias && later.Kind == j.Kind
+                    && later.Sequence > j.Sequence))
             .ExecuteDeleteAsync(ct);
     }
 

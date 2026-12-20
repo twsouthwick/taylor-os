@@ -273,7 +273,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
                 (await test.WithSyntheticLeaseAsync(Owner, alias, fence => test.Inbox.ApplyAsync(alias, batch, fence, default))).Result);
         }
 
-        public Task<JobSnapshot> QueueAsync() => Queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), true, default);
+        public Task<JobSnapshot> QueueAsync() => Queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Automatic Inbox triage", Kind: MailJobKinds.TriageInbox, ConnectionAlias: alias), true, default);
         public async Task<JobSnapshot> ClaimAsync()
         {
             await using var scope = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
@@ -283,7 +283,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListPendingTriageAsync()
         {
             await using var scope = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
-            return [.. (await scope.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>().ListPendingTriageAsync(default))
+            return [.. (await scope.ServiceProvider.GetRequiredService<IInboxTriageScheduleStore>().ListPendingTriageAsync(default))
                 .Select(candidate => (candidate.User.Id, candidate.Alias))];
         }
 
@@ -294,7 +294,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
             var binder = TestAccountResolver.Create(Accounts, (binding, features) => features.Set(reader.Bind(binding)));
             var handler = new InboxTriageJob(Store, inference, Accounts, binder, TimeProvider.System);
             return await handler.RunAsync(JsonSerializer.Deserialize<DashboardJobPayload>(job.Payload)!,
-                new(job, system.ServiceProvider.GetRequiredService<IJobLeaseStore>()), default);
+                new WorkerJobExecution(job, system.ServiceProvider.GetRequiredService<IJobLeaseStore>()), default);
         }
 
         public async Task CompleteAsync(JobSnapshot job, Reader reader, FakeAIAgent agent)

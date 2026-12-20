@@ -25,7 +25,8 @@ public sealed class JobWorkerTests
     public async Task ClaimUsesSystemScopeAndOverlappingJobsHaveIndependentUsers()
     {
         var kind = JobKind.AnalyzeDashboard;
-        var alice = TestClaim(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = kind, Status = WorkItemStatus.Running });
+        var alice = TestClaim(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = kind, Status = WorkItemStatus.Running,
+            Payload = JsonSerializer.Serialize(new DashboardJobPayload("dashboard", "Analyze", null)) });
         var bob = TestClaim(alice with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() });
         var queue = Substitute.For<IJobLeaseStore>();
         var claims = Substitute.For<IJobClaimStore>();
@@ -41,11 +42,13 @@ public sealed class JobWorkerTests
             sp.GetRequiredService<CurrentUserScope>().RequireSystem();
             return queue;
         });
+        Func<IServiceProvider, JobExecution, Task<JobOutcome>>? run = null;
+        registrations.AddScoped<IJobHandler<DashboardJobPayload>>(sp => new DelegateHandler(sp, run!));
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var handler = new JobHandlerRegistration(kind, true, async (sp, _, execution, _) =>
+        run = async (sp, execution) =>
         {
             var user = sp.GetRequiredService<ICurrentUser>();
             if (execution.Id == alice.Id)
@@ -58,7 +61,8 @@ public sealed class JobWorkerTests
             Assert.Same(execution.User, user.User);
             Assert.Throws<UnauthorizedAccessException>(sp.GetRequiredService<CurrentUserScope>().RequireSystem);
             return new(Partial, "Done.");
-        });
+        };
+        var handler = JobRegistration.For<DashboardJobPayload>(kind, replaySafe: true);
         using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),
             [handler], Options.Create(new JobRunnerOptions()), new FakeTimeProvider(), NullLogger<JobWorker>.Instance);
         var first = worker.ClaimAndRunAsync(default);
@@ -208,7 +212,7 @@ public sealed class JobWorkerTests
     {
         var journal = new CopilotSessionJournal(Substitute.For<IServiceScopeFactory>(), Options.Create(new CopilotOptions()),
             NullLogger<CopilotSessionJournal>.Instance);
-        await using var test = new Harness(job => job with { Kind = JobKind.TriageInbox }, run: (_, _, _) =>
+        await using var test = new Harness(job => job with { Kind = MailJobKinds.TriageInbox }, run: (_, _, _) =>
         {
             Assert.Null(CopilotSessionJournal.Active);
             return Task.FromResult(new JobOutcome(Partial, "Done."));
@@ -280,7 +284,7 @@ public sealed class JobWorkerTests
         {
             var job = new JobSnapshot
             {
-                Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.ClassifyMessages, Attempts = 1, ReplaySafe = true,
+                Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = MailJobKinds.ClassifyMessages, Attempts = 1, ReplaySafe = true,
                 Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
             };
             Job = TestClaim(configureJob?.Invoke(job) ?? job);
@@ -294,7 +298,7 @@ public sealed class JobWorkerTests
             services.AddTaylorOsExecutionScopes();
             _services = services.BuildServiceProvider(validateScopes: true);
             Worker = new JobWorker(Signals, _services.GetRequiredService<IServiceScopeFactory>(),
-                [JobHandlerRegistration.For<DashboardJobPayload>(Job.Kind)], Options.Create(options ?? new()),
+                [JobRegistration.For<DashboardJobPayload>(Job.Kind)], Options.Create(options ?? new()),
                 Time, NullLogger<JobWorker>.Instance, copilotSessions: journal);
         }
 
@@ -309,5 +313,12 @@ public sealed class JobWorkerTests
             Worker.Dispose();
             await _services.DisposeAsync();
         }
+    }
+
+    private sealed class DelegateHandler(IServiceProvider services, Func<IServiceProvider, JobExecution, Task<JobOutcome>> run)
+        : IJobHandler<DashboardJobPayload>
+    {
+        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct) =>
+            run(services, execution);
     }
 }

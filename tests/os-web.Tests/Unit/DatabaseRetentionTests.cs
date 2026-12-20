@@ -55,13 +55,39 @@ public sealed class DatabaseRetentionTests
         Assert.Equal(0, Warnings());
     }
 
-    private ServiceProvider Services()
+    [Fact]
+    public async Task EveryRetentionPolicyRunsInTheSystemScopeAfterTransientFailures()
+    {
+        FailWith(() => new NpgsqlException("Connection lost.", new IOException("Connection reset.")));
+        var failing = Substitute.For<IRetentionPolicy>();
+        failing.PruneAsync(default, default).ReturnsForAnyArgs(Task.FromException(new NpgsqlException("Synthetic timeout.", new TimeoutException())));
+        var pruned = Substitute.For<IRetentionPolicy>();
+        using var services = Services(services => services
+            .AddScoped(sp => Policy(sp, failing))
+            .AddScoped(sp => Policy(sp, pruned)));
+        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger);
+
+        await retention.PruneAsync(default);
+
+        await failing.Received(1).PruneAsync(_time.GetUtcNow(), Arg.Any<CancellationToken>());
+        await pruned.Received(1).PruneAsync(_time.GetUtcNow(), Arg.Any<CancellationToken>());
+        Assert.Equal(2, Warnings());
+
+        static IRetentionPolicy Policy(IServiceProvider sp, IRetentionPolicy policy)
+        {
+            sp.GetRequiredService<CurrentUserScope>().RequireSystem();
+            return policy;
+        }
+    }
+
+    private ServiceProvider Services(Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection().AddScoped(sp =>
         {
             sp.GetRequiredService<CurrentUserScope>().RequireSystem();
             return new DatabaseRetentionStore(_contexts, _time);
         });
+        configure?.Invoke(services);
         services.AddTaylorOsExecutionScopes();
         return services.BuildServiceProvider(validateScopes: true);
     }

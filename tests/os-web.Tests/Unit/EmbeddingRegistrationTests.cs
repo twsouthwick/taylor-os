@@ -104,8 +104,8 @@ public sealed class EmbeddingRegistrationTests
 
         Assert.Same(fake, provider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<EmbedMessagesJobHandler>());
-        var registration = Assert.Single(provider.GetServices<JobHandlerRegistration>());
-        Assert.Equal(JobKind.EmbedMessages, registration.Kind);
+        var registration = Assert.Single(provider.GetServices<JobRegistration>());
+        Assert.Equal(MailJobKinds.EmbedMessages, registration.Kind);
     }
 
     private static IConfiguration Configuration(params (string Name, string Value)[] overrides)

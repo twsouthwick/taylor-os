@@ -116,7 +116,7 @@ public sealed class MessagesComponentTests
     public async Task DigestStatusReportsTheRefreshAndWhetherTheLastDigestIsKept()
     {
         await using var ui = new BunitContext();
-        var job = new WorkItemProgress("d", "messages", "Refresh", WorkItemStatus.Failed, 0, "Timed out.", Now, [], [], JobKind.DigestMessages);
+        var job = new WorkItemProgress("d", "messages", "Refresh", WorkItemStatus.Failed, 0, "Timed out.", Now, [], [], MailJobKinds.DigestMessages);
 
         var status = ui.Render<DigestStatus>(parameters => parameters.Add(s => s.Job, job).Add(s => s.Notice, "Check Workstreams."));
 

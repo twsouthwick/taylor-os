@@ -25,13 +25,13 @@ For self-hosting, see [README.md](README.md).
 | Path | What it is |
 |---|---|
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache and Copilot/AIAgent adapters. |
-| `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core and the .NET base framework. |
+| `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core, `TayOs.Plugins` and the .NET base framework. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. |
 | `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
 | `src/TayOs.Rss` | RSS and OPML feed features, parsing, and fetch state migrations. Uses the provider SDK, not the web host. |
-| `src/TayOs.Plugins` | The provider SDK: `ITayOsBuilder` and provider registration, plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
+| `src/TayOs.Plugins` | The provider and module SDK: `ITayOsBuilder` and provider registration, the [module primitives](#module-primitives) (jobs, account sync, feature and retention policies, `TayOs.Ai` structured replies), plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
 | `src/TayOs.Panes/Workstreams` | The Workstreams pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Workstreams` namespace. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
@@ -127,19 +127,60 @@ by the lease so an expired attempt cannot overwrite a newer one.
 
 To add a job:
 
-1. Define its kind and any shared request/result changes in Core. Reuse `DashboardJobPayload`
-   if it carries the inputs you need. Otherwise update serialization in `PostgresJobQueue`
-   and progress projection in `PostgresAgentOrchestrator` to handle the new payload, as for
-   `RefreshNews`. Handler registration alone does not change what the queue stores.
-2. Check `JobAdmission.RequireConnectionRules`: connection-bound jobs need an alias, and new
-   owner-wide kinds need an explicit rule allowing no alias and rejecting requests with one.
-3. Implement `IJobHandler<TPayload>` in the web host and register the scoped handler and its
-   `JobHandlerRegistration.For<TPayload, THandler>(...)` entry in the feature's DI setup. Mark it
-   replay-safe only if it's safe to resume or retry, and keep approval and grant rechecks at
+1. Name its `JobKind` next to the feature, as `MailJobKinds`, `CalendarJobKinds` and
+   `NewsJobKinds` do. A kind is an open, case-sensitive name of at most 32 ASCII letters, digits,
+   `.`, `-` or `_`, stored as text, so a module needs no Core or schema change for a new kind.
+   Reuse the public `DashboardJobPayload` if it carries the inputs you need. Otherwise pass
+   `createPayload` to build your own payload from the request on the server; only the value it
+   returns is saved. Progress shows the payload's `Source` and `Title`, or the kind's name.
+2. Register it with `AddJob<TPayload, THandler>(kind, ...)` on `ITayOsBuilder` or
+   `IServiceCollection`, in the feature's `Add…`. The registration also tells the queue how to
+   admit the kind: its `lane` (null runs on the job's connection), its `coalescing` (which active
+   job a new request is acknowledged as), its `idempotencyKey` (null uses the request ID) and its
+   `connection` (`Required`, or `None` for owner-wide jobs that must not name one). Mark
+   it replay-safe only if it's safe to resume or retry, and keep approval and grant rechecks at
    the point of an external write.
+3. The queue checks that a named connection belongs to the owner. Platform kinds with extra request
+   rules check them in `JobAdmission.RequireConnectionRules`.
 
 See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue contract and
 [Copilot job handlers](src/os-web/Data/README.md#copilot-job-handlers) for the SDK adapter.
+
+### Module primitives
+
+A module (such as `TayOs.Mail` or `TayOs.Calendar`) references only Core and `TayOs.Plugins` and
+registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
+
+- **Jobs.** `AddJob<TPayload, THandler>` as above. A handler gets a `JobExecution` with the
+  owner's `User`, the job's `ConnectionAlias`, its lease and `ReportAsync` for progress, and
+  returns a `JobOutcome` with a `JobResult`. Module-specific results go in a named section with
+  `JobResult.WithSection` and `GetSection`. Throw `TransientJobException`, `JobReconnectException`
+  or `JobFailedException` for the outcomes the worker maps.
+- **Account sync.** `AddAccountSync<TFeature>(kind, interval, source, title)` queues `kind` every
+  `interval` (at least a minute) for each account, of every owner, whose bound features include
+  `TFeature`. `AccountSyncScheduler` lists due connections in a system scope, binds each account
+  in its owner's scope and queues one request per account and interval slot. It skips an account
+  while a job of the kind is queued or running, when one was queued within the interval, and when
+  the latest one asked for a reconnect, until the owner reconnects. Register the kind with
+  `JobCoalescing.SameKindAndConnection` so a manual refresh and the scheduled one are the same job.
+  The scheduler never depends on a provider: it reads only the bound features.
+- **Change topics.** Define a module's topics next to its kinds, as `MailChangeTopics.Inbox(alias)`
+  and `CalendarChangeTopics.Calendar(alias)` do, and publish with `IOwnerChangePublisher` only
+  after the write commits.
+- **Feature policies.** An `IAccountFeaturePolicy` registered with `AddAccountFeaturePolicy<T>()`
+  is asked about each feature a provider binds. A feature it denies isn't bound, so
+  `Features.Get<T>()` returns null and `GetRequiredFeature<T>()` throws. `account.IsNotAllowed<T>()`
+  tells a denial apart from a provider or grant that doesn't offer the feature, so a handler can
+  say it isn't allowed rather than ask for a reconnect. Policies are scoped and run in the account
+  owner's scope.
+- **Retention.** An `IRetentionPolicy` registered with `AddRetentionPolicy<T>()` prunes the
+  module's expired rows each hour, after the platform's own retention, in a system scope. A
+  transient failure is logged and retried on the next run.
+- **Structured AI replies.** `TayOs.Ai.StructuredAiReply` parses and validates a model's JSON
+  reply for application workflows.
+
+Modules that own tables add an `IDbModelBuilderPlugin`, as described in
+[database model plugins](#database-model-plugins).
 
 ## Dashboard panes
 
@@ -177,7 +218,7 @@ alias or user. Signals are local to the process; tokens also expire after five s
 catch changes from other replicas. For example, Mail watches Inbox and Account to refresh its
 saved Inbox and the available connections. A bound `IConnectedAccount` carries its account
 topic's `ChangeToken`; discard it on invalidation and resolve it again. The job worker and Inbox
-scheduler keep separate wake-up signals.
+triage scheduler keep separate wake-up signals.
 
 `TayOs.Panes` ships its scoped CSS as static web assets. [`App.razor`](src/os-web/Components/App.razor)
 loads the host's `TayOs.styles.css` bundle, which imports the pane styles from `_content/`, alongside
@@ -457,7 +498,8 @@ references Core; neither the host nor tests need access to a provider's internal
 from the current user's stored grant, capabilities and settings, with a token source that refreshes itself.
 It never caches or shares accounts, so each call reads only that user's grant. A job that has
 already read the grant, and fences its own writes on that grant's revision, binds it with the
-internal `IConnectedAccountBinder.Bind(grant)` instead of reading it again. Read a feature with
+internal `IConnectedAccountBinder.BindAsync(grant, ct)` instead of reading it again. Both apply the
+registered [feature policies](#module-primitives). Read a feature with
 `account.Inbox`, `account.Conversations`, `account.MessageLink`, `account.Calendar`,
 `account.CalendarWrites` or `account.Cleanup`, which return null when the account doesn't have it,
 and `account.Features.Get<T>()` for others. Use `GetRequiredFeature<T>()` only where a missing

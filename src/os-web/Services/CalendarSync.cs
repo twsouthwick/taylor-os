@@ -15,8 +15,12 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         services.AddScoped<CalendarStore>();
         services.AddScoped<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.TryAddSingleton<CalendarAgendaCache>();
-        services.AddScoped<SyncCalendarJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncCalendarJobHandler>(JobKind.SyncCalendar, replaySafe: true));
+        // A manual or scheduled refresh is acknowledged as the account's active refresh.
+        services.AddJob<DashboardJobPayload, SyncCalendarJobHandler>(CalendarJobKinds.SyncCalendar, replaySafe: true,
+            coalescing: JobCoalescing.SameKindAndConnection);
+        // Every account with calendar reads refreshes on Today's agenda interval, including its first refresh after connecting.
+        services.AddAccountSync<ICalendarReadFeature>(CalendarJobKinds.SyncCalendar, CalendarAgendaCache.RefreshInterval,
+            "Today", "Scheduled calendar refresh");
     }
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -29,8 +33,12 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
             execution.Log.LogInformation("Checking the calendar connection and permissions.");
             var grant = await accounts.GetGrantAsync(alias, ct);
-            var account = grant is null ? null : binder.Bind(grant);
+            var account = grant is null ? null : await binder.BindAsync(grant, ct);
             // The account binds calendar reads only when its provider supports them and the grant includes calendar access.
+            if (account?.IsNotAllowed<ICalendarReadFeature>() == true)
+            {
+                throw new JobFailedException("calendar_not_allowed", "Calendar refresh isn't allowed for this account.");
+            }
             if (grant is null || account?.Calendar is not { } calendar)
             {
                 // A calendar grant whose provider is no longer configured can't refresh, so its cached agenda is dropped too.
@@ -58,7 +66,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             execution.Log.LogInformation("Saving the refreshed agenda.");
             EnsureSaved(await store.MarkSyncedAsync(execution.Lease, grant, ct), ct);
             await agenda.SaveAsync(scope, new CalendarSnapshot(from, until, calendars), ct);
-            changes.Publish(execution.OwnerId, ChangeTopic.Calendar(grant.ConnectionId));
+            changes.Publish(execution.OwnerId, CalendarChangeTopics.Calendar(grant.ConnectionId));
             return new(new([], [], 1, 0), $"{label} calendars refreshed.");
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)

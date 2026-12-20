@@ -13,7 +13,7 @@
             @foreach (var account in accounts)
             {
                 <CalendarSource @key="account.Id" Account="account" Time="Time" Busy="Busy"
-                                Job="TodayPaneState.LatestSync(Jobs, JobKind.SyncCalendar, account.Id)"
+                                Job="TodayPaneState.LatestSync(Jobs, CalendarJobKinds.SyncCalendar, account.Id)"
                                 MissingStatus="@TodayPaneState.MissingAgendaStatus(account, Jobs)"
                                 OnRefresh="() => OnRefreshCalendar.InvokeAsync(account)"
                                 OnIncludeChanged="change => OnIncludeChanged.InvokeAsync((account.Id, change.Calendar, change.Included))" />
@@ -38,7 +38,7 @@
             @foreach (var mailbox in inbox.Mailboxes)
             {
                 <InboxSource @key="mailbox.Alias" Mailbox="mailbox" Time="Time" Busy="Busy"
-                             Active="@(TodayPaneState.LatestSync(Jobs, JobKind.SyncInbox, mailbox.Alias) is { IsTerminal: false })"
+                             Active="@(TodayPaneState.LatestSync(Jobs, MailJobKinds.SyncInbox, mailbox.Alias) is { IsTerminal: false })"
                              OnRefresh="() => OnRefreshInbox.InvokeAsync(mailbox)" />
             }
         }

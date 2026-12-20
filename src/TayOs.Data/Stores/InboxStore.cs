@@ -128,7 +128,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        ownerChanges.Publish(ownerId, ChangeTopic.Inbox(alias));
+        ownerChanges.Publish(ownerId, MailChangeTopics.Inbox(alias));
         return new InboxApplyResult(InboxWriteResult.Saved, changes.Added.Count, changes.Updated, changes.Removed.Count);
     }
 
@@ -160,7 +160,7 @@ internal sealed partial class InboxStore(IUserDbContextFactory contexts, TimePro
         state.LastError = error.Length > 256 ? error[..256] : error;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        ownerChanges.Publish(ownerId, ChangeTopic.Inbox(alias));
+        ownerChanges.Publish(ownerId, MailChangeTopics.Inbox(alias));
         return true;
     }
 

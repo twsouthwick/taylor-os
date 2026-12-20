@@ -59,14 +59,14 @@ public sealed class CopilotSessionsPaneSourceTests
             new CopilotSessionEventView(8, CopilotSessionEventType.AssistantMessage, Now, null),
         ]);
         jobs.GetByIdAsync(jobId.ToString(), Arg.Any<CancellationToken>()).Returns(
-            new WorkItemProgress(jobId.ToString(), "mail", "Summarize Inbox", WorkItemStatus.Running, 0, "", Now, [], [], JobKind.SummarizeMessages));
+            new WorkItemProgress(jobId.ToString(), "mail", "Summarize Inbox", WorkItemStatus.Running, 0, "", Now, [], [], MailJobKinds.SummarizeMessages));
         var source = new CopilotSessionsPaneSource(store, jobs);
 
         var page = await source.ReadAsync(sessionId, 4, 3, CancellationToken.None);
 
         Assert.NotNull(page);
         Assert.True(page.HasMore);
-        Assert.Equal(("Summarize Inbox", JobKind.SummarizeMessages, CopilotSessionState.Running),
+        Assert.Equal(("Summarize Inbox", MailJobKinds.SummarizeMessages, CopilotSessionState.Running),
             (page.Session.JobTitle, page.Session.Workflow, page.Session.Status));
         Assert.Equal(
             [
@@ -103,5 +103,5 @@ public sealed class CopilotSessionsPaneSourceTests
         new(id, jobId, 1, "agent", "model", status, Now.AddMinutes(-1), status == CopilotSessionStatus.Running ? null : Now);
 
     private static WorkItemProgress Job(Guid id, string title) =>
-        new(id.ToString(), "test", title, WorkItemStatus.Completed, 100, "", Now, [], [], JobKind.DigestMessages);
+        new(id.ToString(), "test", title, WorkItemStatus.Completed, 100, "", Now, [], [], MailJobKinds.DigestMessages);
 }

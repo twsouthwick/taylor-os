@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests.Infrastructure;
@@ -82,7 +83,9 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         services.AddScoped<InboxTriageStore>();
         services.AddScoped<InboxBriefingStore>();
         // Jobs can be queued for display; no worker runs them.
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
+        services.AddSingleton(JobRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(MailJobKinds.SyncInbox, replaySafe: true)
+            with { Coalescing = JobCoalescing.SameKindAndConnection });
+        services.AddPlatformJobRules();
         return services.BuildServiceProvider(validateScopes: true);
     }
 
@@ -109,7 +112,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
         db.SetOwner(ownerId);
         db.Jobs.Add(new Job
         {
-            OwnerId = ownerId, Id = id, ExecutionId = id, Kind = JobKind.SyncInbox, ConnectionAlias = alias,
+            OwnerId = ownerId, Id = id, ExecutionId = id, Kind = MailJobKinds.SyncInbox, ConnectionAlias = alias,
             Lane = $"fixture:{id:N}", IdempotencyKey = $"fixture:{id:N}", Payload = "{}",
             CreatedAt = now, UpdatedAt = now, AvailableAt = now, Status = WorkItemStatus.Running,
             LeaseToken = token, LeaseUntil = now.AddMinutes(2)

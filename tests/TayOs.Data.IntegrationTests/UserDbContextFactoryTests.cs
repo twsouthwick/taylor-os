@@ -113,7 +113,7 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         await using var db = await user.ServiceProvider.GetRequiredService<IUserDbContextFactory>().CreatePlatformDbContextAsync();
         Assert.Empty(await db.DataProtectionKeys.ToListAsync());
         Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IJobClaimStore>());
-        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IInboxSyncScheduleStore>());
+        Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<IAccountSyncScheduleStore>());
         Assert.Throws<UnauthorizedAccessException>(() => user.ServiceProvider.GetRequiredService<INewsRefreshScheduleStore>());
     }
 

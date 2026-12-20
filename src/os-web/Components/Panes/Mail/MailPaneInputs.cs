@@ -137,7 +137,8 @@ internal static class MailPaneInputs
     }
 
     private sealed class InboxBriefingPaneInputs(InboxBriefingStore briefings, IMailContentSource mail,
-        CleanupPlanStore plans, InboxTriageStore triage, ITayOsUser user, ConnectedAccountSettings settings) : IInboxBriefingInputs
+        CleanupPlanStore plans, InboxTriageStore triage, ITayOsUser user, ConnectedAccountSettings settings,
+        IAgentOrchestratorService jobs) : IInboxBriefingInputs
     {
         public async Task<IReadOnlyList<PaneInboxMailbox>> MailboxesAsync(CancellationToken ct) =>
             (await briefings.MailboxesAsync(ct)).Select(mailbox => ToPaneMailbox(mailbox, settings)).ToArray();
@@ -154,8 +155,27 @@ internal static class MailPaneInputs
         public Task<InboxTriageStatus?> TriageStatusAsync(string alias, CancellationToken ct) =>
             triage.StatusAsync(alias, ct);
 
-        public Task<bool> SetTriageConsentAsync(string alias, Guid disclosedGrant, bool enabled, CancellationToken ct) =>
-            triage.SetConsentAsync(alias, disclosedGrant, enabled, ct);
+        public async Task<bool> SetTriageConsentAsync(string alias, Guid disclosedGrant, bool enabled, CancellationToken ct)
+        {
+            if (!await triage.SetConsentAsync(alias, disclosedGrant, enabled, ct))
+            {
+                return false;
+            }
+            if (enabled)
+            {
+                // Queue the opt-in's full snapshot now rather than waiting for the next scheduled sync.
+                try
+                {
+                    await jobs.QueueAsync(new TabWorkRequest($"inbox-triage-sync:{alias}:{Guid.NewGuid():N}", "mail",
+                        "Inbox sync for automatic triage", Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias), ct);
+                }
+                catch (InvalidOperationException)
+                {
+                    // The connection was removed meanwhile.
+                }
+            }
+            return true;
+        }
 
         public async Task<BriefingOriginal?> ReadOriginalAsync(string alias, BriefingMessage message, CancellationToken ct)
         {

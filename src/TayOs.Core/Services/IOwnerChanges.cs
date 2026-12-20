@@ -12,3 +12,12 @@ public interface IOwnerChanges
     /// </summary>
     IChangeToken Watch(ChangeTopic topic);
 }
+
+/// <summary>
+/// Notifies an owner's change-token subscribers. Publish only after the change commits, so a subscriber that re-reads on
+/// the token sees it. Publishing a topic with an alias also fires that topic's watchers without one.
+/// </summary>
+public interface IOwnerChangePublisher
+{
+    void Publish(Guid ownerId, ChangeTopic topic);
+}

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using TayOs.Calendar;
+using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
 using Xunit;
@@ -53,17 +55,38 @@ public sealed class PersistedContractTests
 {
     // Jobs.Kind and Jobs.Status are stored by name, and both names and numbers are long-lived contracts.
     [Fact]
-    public void JobEnumsKeepTheirNamesAndValues()
+    public void WellKnownJobKindsKeepTheirNames()
     {
         Assert.Equal(
-            ["AnalyzeDashboard=0", "SyncInbox=1", "EmbedMessages=2", "SyncCalendar=3", "ClassifyMessages=4",
-                "BuildCleanupPreview=5", "ApplyCleanupPlan=6", "SummarizeMessages=7", "RefreshNews=8",
-                "PreviewCalendarChanges=9", "ApplyCalendarChanges=10", "DigestMessages=11", "AgenticCleanupTurn=12", "DigestNews=13",
-                "DigestInboxBriefing=14", "PrepareBriefingCleanup=15", "TriageInbox=16"],
-            Enum.GetValues<JobKind>().Select(kind => $"{kind}={(int)kind}"));
+            ["AnalyzeDashboard", "SyncInbox", "EmbedMessages", "SyncCalendar", "ClassifyMessages", "BuildCleanupPreview",
+                "ApplyCleanupPlan", "SummarizeMessages", "RefreshNews", "PreviewCalendarChanges", "ApplyCalendarChanges",
+                "DigestMessages", "AgenticCleanupTurn", "DigestNews", "DigestInboxBriefing", "PrepareBriefingCleanup", "TriageInbox"],
+            new[]
+            {
+                JobKind.AnalyzeDashboard, MailJobKinds.SyncInbox, MailJobKinds.EmbedMessages, CalendarJobKinds.SyncCalendar,
+                MailJobKinds.ClassifyMessages, MailJobKinds.BuildCleanupPreview, MailJobKinds.ApplyCleanupPlan,
+                MailJobKinds.SummarizeMessages, NewsJobKinds.RefreshNews, CalendarJobKinds.PreviewCalendarChanges,
+                CalendarJobKinds.ApplyCalendarChanges, MailJobKinds.DigestMessages, MailJobKinds.AgenticCleanupTurn,
+                NewsJobKinds.DigestNews, MailJobKinds.DigestInboxBriefing, MailJobKinds.PrepareBriefingCleanup, MailJobKinds.TriageInbox
+            }.Select(kind => kind.Name));
         Assert.Equal(
             ["Queued=0", "Running=1", "Completed=2", "Failed=3", "Cancelled=4", "Reconnect=5"],
             Enum.GetValues<WorkItemStatus>().Select(status => $"{status}={(int)status}"));
+    }
+
+    [Fact]
+    public void AJobKindIsAnOpenValueComparedAndSerializedByName()
+    {
+        var kind = new JobKind("Module.Refresh");
+
+        Assert.Equal(kind, new JobKind("Module.Refresh"));
+        Assert.NotEqual(kind, new JobKind("module.refresh"));
+        Assert.Equal(JobKind.AnalyzeDashboard, default);
+        Assert.Equal("\"Module.Refresh\"", JsonSerializer.Serialize(kind));
+        Assert.Equal(kind, JsonSerializer.Deserialize<JobKind>("\"Module.Refresh\""));
+        Assert.True(MailJobKinds.SyncInbox.IsAnyOf(CalendarJobKinds.SyncCalendar, new JobKind("SyncInbox")));
+        Assert.Throws<ArgumentException>(() => new JobKind(new string('a', JobKind.MaxLength + 1)));
+        Assert.Throws<ArgumentException>(() => new JobKind("has space"));
     }
 
     [Fact]

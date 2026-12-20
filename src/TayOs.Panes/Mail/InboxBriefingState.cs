@@ -71,8 +71,8 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
 
     private IEnumerable<(string Id, JobKind Kind, WorkItemStatus Status, string Message, DateTimeOffset UpdatedAt)> BriefingJobs(
         IReadOnlyList<WorkItemProgress> workItems) => workItems
-        .Where(job => job.Id == _previewId || (job.ConnectionAlias == Alias && job.Kind is
-            JobKind.SyncInbox or JobKind.TriageInbox or JobKind.DigestInboxBriefing or JobKind.ApplyCleanupPlan))
+        .Where(job => job.Id == _previewId || (job.ConnectionAlias == Alias && job.Kind.IsAnyOf(
+            MailJobKinds.SyncInbox, MailJobKinds.TriageInbox, MailJobKinds.DigestInboxBriefing, MailJobKinds.ApplyCleanupPlan)))
         .Select(job => (job.Id, job.Kind, job.Status, job.Message, job.UpdatedAt));
 
     public Task ChangeMailboxAsync(string? alias) => RunAsync(ct =>
@@ -83,11 +83,11 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
 
     public Task RefreshAsync(Func<Task> jobsChanged) => RunAsync(async ct =>
     {
-        var kind = Triage?.Enabled == true ? JobKind.SyncInbox : JobKind.DigestInboxBriefing;
+        var kind = Triage?.Enabled == true ? MailJobKinds.SyncInbox : MailJobKinds.DigestInboxBriefing;
         if (Alias is not { } alias || Active(kind)) return;
         CloseReview();
         var job = await jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "mail",
-            kind == JobKind.SyncInbox ? "Refresh Inbox" : "Refresh Inbox briefing", Kind: kind, ConnectionAlias: alias), ct);
+            kind == MailJobKinds.SyncInbox ? "Refresh Inbox" : "Refresh Inbox briefing", Kind: kind, ConnectionAlias: alias), ct);
         ct.ThrowIfCancellationRequested();
         RefreshStatus = job.Message;
         await jobsChanged();
@@ -114,7 +114,7 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
     {
         if (Alias is not { } alias || Briefing is not { } briefing || ReviewOpen || Mailbox?.CleanupEnabled != true) return;
         var job = await jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Prepare Inbox briefing cleanup",
-            Kind: JobKind.PrepareBriefingCleanup, ConnectionAlias: alias)
+            Kind: MailJobKinds.PrepareBriefingCleanup, ConnectionAlias: alias)
         {
             BriefingCleanup = new(briefing.JobId, briefing.Revision, scope, deleteFyi)
         }, ct);
@@ -138,7 +138,7 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
     {
         if (Alias is not { } alias || Plan is not { Status: PaneCleanupStatus.Prepared, Included: > 0 } plan) return;
         var job = await jobs.QueueAsync(new($"apply:{plan.Id:N}", "mail", "Apply Inbox briefing cleanup",
-            Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: alias, PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest), ct);
+            Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: alias, PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest), ct);
         ct.ThrowIfCancellationRequested();
         CloseReview();
         Notice = $"Cleanup {job.StatusLabel.ToLowerInvariant()}. See Workstreams for progress.";
@@ -194,7 +194,7 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
             ReviewStatus = plan is { Status: not PaneCleanupStatus.Prepared }
                 ? "The preview is no longer available. Open a new review." : job?.Message;
         }
-        var refresh = _workItems.FirstOrDefault(job => job.Kind == (triage?.Enabled == true ? JobKind.TriageInbox : JobKind.DigestInboxBriefing)
+        var refresh = _workItems.FirstOrDefault(job => job.Kind == (triage?.Enabled == true ? MailJobKinds.TriageInbox : MailJobKinds.DigestInboxBriefing)
             && job.ConnectionAlias == alias);
         RefreshStatus = triage?.Error ?? (refresh is not null && refresh.Status != WorkItemStatus.Completed ? refresh.Message : null);
         if (_loadFailed)

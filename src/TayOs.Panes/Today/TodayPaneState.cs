@@ -101,7 +101,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     }
 
     private bool CalendarSyncFailed(IReadOnlyList<WorkItemProgress> jobs) => Accounts?.Any(a =>
-        LatestSync(jobs, JobKind.SyncCalendar, a.Id) is { Status: WorkItemStatus.Failed or WorkItemStatus.Cancelled or WorkItemStatus.Reconnect }) == true;
+        LatestSync(jobs, CalendarJobKinds.SyncCalendar, a.Id) is { Status: WorkItemStatus.Failed or WorkItemStatus.Cancelled or WorkItemStatus.Reconnect }) == true;
 
     public static WorkItemProgress? LatestSync(IReadOnlyList<WorkItemProgress> jobs, JobKind kind, string account) =>
         SourceRefresh.LatestSync(jobs, kind, account);
@@ -136,7 +136,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
     /// <summary>Why a synced account has no agenda to show, or null when it has one or was never synced.</summary>
     public static string? MissingAgendaStatus(CalendarAccount account, IReadOnlyList<WorkItemProgress> jobs) =>
         account.Snapshot is not null || account.SyncedAt is null ? null
-            : LatestSync(jobs, JobKind.SyncCalendar, account.Id) switch
+            : LatestSync(jobs, CalendarJobKinds.SyncCalendar, account.Id) switch
             {
                 { Status: WorkItemStatus.Reconnect } => "Reconnect this account in Accounts to see its agenda.",
                 { IsTerminal: true, Status: not WorkItemStatus.Completed } => "The agenda couldn't be refreshed. Refresh calendars to try again.",
@@ -286,7 +286,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
         foreach (var account in accounts)
         {
             if (account.RefreshKey is not { } key
-                || LatestSync(jobs, JobKind.SyncCalendar, account.Id) is { IsTerminal: false } or { Status: WorkItemStatus.Reconnect }
+                || LatestSync(jobs, CalendarJobKinds.SyncCalendar, account.Id) is { IsTerminal: false } or { Status: WorkItemStatus.Reconnect }
                 || !_autoRefreshed.Add(key))
             {
                 continue;
@@ -294,7 +294,7 @@ public sealed class TodayPaneState(ICalendarPaneSource calendars, ITodayPaneInbo
             try
             {
                 await orchestrator.QueueAsync(new TabWorkRequest(key, "Today",
-                    $"Refresh calendars: {account.Name}", Kind: JobKind.SyncCalendar, ConnectionAlias: account.Id), _lifetime.Token);
+                    $"Refresh calendars: {account.Name}", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: account.Id), _lifetime.Token);
                 queued = true;
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)

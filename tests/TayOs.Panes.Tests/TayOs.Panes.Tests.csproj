@@ -16,4 +16,10 @@
     <ProjectReference Include="..\..\src\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Panes\TayOs.Panes.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Well-known job kinds and change topics sit with the mail and calendar contracts. -->
+    <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Mail" />
+  </ItemGroup>
+
 </Project>

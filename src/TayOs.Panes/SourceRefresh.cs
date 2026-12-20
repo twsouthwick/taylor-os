@@ -3,14 +3,14 @@ using TayOs.Services;
 
 namespace TayOs.Components.Panes;
 
-/// <summary>A connected calendar account or mailbox that a <see cref="JobKind.SyncCalendar"/> or <see cref="JobKind.SyncInbox"/> job refreshes.</summary>
+/// <summary>A connected calendar account or mailbox that a <see cref="CalendarJobKinds.SyncCalendar"/> or <see cref="MailJobKinds.SyncInbox"/> job refreshes.</summary>
 public sealed record RefreshSource(JobKind Kind, string Alias, string Name)
 {
-    public string Title => Kind == JobKind.SyncCalendar ? $"Refresh calendars: {Name}" : $"Refresh Inbox: {Name}";
+    public string Title => Kind == CalendarJobKinds.SyncCalendar ? $"Refresh calendars: {Name}" : $"Refresh Inbox: {Name}";
 
-    public static RefreshSource Calendar(CalendarAccount account) => new(JobKind.SyncCalendar, account.Id, account.Name);
+    public static RefreshSource Calendar(CalendarAccount account) => new(CalendarJobKinds.SyncCalendar, account.Id, account.Name);
 
-    public static RefreshSource Mailbox(PaneInboxMailbox mailbox) => new(JobKind.SyncInbox, mailbox.Alias, mailbox.DisplayName);
+    public static RefreshSource Mailbox(PaneInboxMailbox mailbox) => new(MailJobKinds.SyncInbox, mailbox.Alias, mailbox.DisplayName);
 }
 
 /// <summary>Queues and tracks the existing calendar and Inbox sync jobs for panes that offer a refresh.</summary>
