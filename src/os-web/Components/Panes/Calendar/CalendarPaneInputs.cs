@@ -13,7 +13,7 @@ internal static class CalendarPaneInputs
     }
 
     private sealed class CalendarPaneSource(CalendarStore store, CalendarAgendaCache agenda, TimeProvider clock,
-        ICurrentUser currentUser, IServiceProvider services) : ICalendarPaneSource
+        ICurrentUser currentUser, ITayOsUser user) : ICalendarPaneSource
     {
         // Durable settings come from PostgreSQL; events only from the shared cache, so a miss reads as null.
         public async Task<CalendarAccount[]> ReadAsync(CancellationToken ct)
@@ -30,7 +30,7 @@ internal static class CalendarPaneInputs
                 accounts[i] = new(connection.Id, connection.Name, snapshot, connection.Excluded, connection.SyncedAt)
                 {
                     RefreshKey = due ? CalendarAgendaCache.RefreshKey(connection.Id, connection.CacheGeneration, now) : null,
-                    SupportsChanges = SupportsChanges(connection.Provider)
+                    SupportsChanges = (await user.Accounts.GetAsync(connection.Id, ct))?.CalendarWrites is not null
                 };
             }
             return accounts;
@@ -43,11 +43,6 @@ internal static class CalendarPaneInputs
             return snapshot?.Calendars.Any(c => c.Id == calendarId) == true
                 && await store.SetIncludedAsync(alias, calendarId, included, ct);
         }
-
-        // The Calendar pane offers changes for providers that support calendar writes. Each change job still checks that
-        // the account's grant allows them.
-        private bool SupportsChanges(string provider) =>
-            services.GetKeyedService<IAccountProvider>(provider)?.SupportedFeatures.Contains(typeof(ICalendarWriteFeature)) == true;
 
         private CacheScope Scope(CalendarSettings connection) =>
             CacheScope.Connection(currentUser.User.Id, connection.Id, connection.CacheGeneration);

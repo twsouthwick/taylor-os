@@ -16,12 +16,8 @@ internal sealed class GraphAccountProvider : AccountProviderBase
     internal const string CalendarWriteScope = "Calendars.ReadWrite";
     private static readonly string[] Scopes = ["openid", "profile", "email", "offline_access"];
     private const string EntraHost = "https://login.microsoftonline.com";
-    private static readonly Type[] GraphFeatures =
-        [typeof(IInboxChangesFeature), typeof(IConversationFeature), typeof(ICalendarReadFeature),
-            typeof(IMailMoveFeature), typeof(ICalendarWriteFeature), typeof(IMessageLinkFeature)];
 
     public override AccountProviderKind Kind => ProviderKind;
-    public override IReadOnlyCollection<Type> SupportedFeatures => GraphFeatures;
 
     /// <summary>Reads the <c>GRAPH_*</c> settings. Not configured when none of them is set.</summary>
     public static AccountProviderConfiguration ReadConfiguration(Func<string, string?> read)

@@ -120,6 +120,29 @@ public sealed class NewsRefreshJobHandlerTests
     }
 
     [Fact]
+    public async Task AReadableCredentialIsNotExpiredWhenNoProviderCanReadTheFeed()
+    {
+        const string origin = "https://news.example.test";
+        var test = new Harness { WithoutFeedProvider = true };
+        var revision = Guid.NewGuid();
+        test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
+        {
+            CredentialRevision = revision,
+            FeedAccess = new(test.FeedId, NewsCredentialUse.Feed, origin, NewsCredentialStatus.Connected, false)
+        });
+        test.Credentials.ReadForFetchAsync(test.FeedId, revision, NewsCredentialUse.Feed, origin,
+            Arg.Any<CancellationToken>()).Returns(new NewsCredentialInput(NewsCredentialScheme.Bearer, null, "synthetic-token"));
+        test.Save().Returns(new NewsRefreshOutcome(0, "Feed sources can't be read.", false));
+        using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("No provider should fetch."));
+
+        await test.RunAsync(fetcher, test.FeedId);
+
+        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
+            null, null, null, Arg.Is<string?>(error => error != NewsCredentialStore.SignInReason), false,
+            Arg.Any<CancellationToken>(), Arg.Is<NewsRefreshAccess?>(access => access == null || !access.FeedSignInRequired));
+    }
+
+    [Fact]
     public async Task RevokingActiveAccessCancelsTheHttpReadAndDiscardsItsResult()
     {
         var test = new Harness();
@@ -422,6 +445,7 @@ public sealed class NewsRefreshJobHandlerTests
         public JobExecution Execution { get; }
         public bool IsPausedDuringResolution { get; set; }
         public NewsPublisherCatalog? Publishers { get; init; }
+        public bool WithoutFeedProvider { get; init; }
 
         public Harness()
         {
@@ -439,7 +463,7 @@ public sealed class NewsRefreshJobHandlerTests
 
         public async Task<JobOutcome> RunAsync(PublicHttpFetcher fetcher, params Guid[] feeds)
         {
-            using var services = TestFeedSources.Services();
+            using var services = WithoutFeedProvider ? new ServiceCollection().BuildServiceProvider() : TestFeedSources.Services();
             var binder = TestFeedSources.Binder(Job.OwnerId, fetcher, services);
             var sources = Substitute.For<IFeedSourceResolver>();
             sources.GetAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(async call =>

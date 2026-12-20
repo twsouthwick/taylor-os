@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
@@ -173,7 +174,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             .CreateUserScopeAsync(new TestCurrentUser(owner).User);
         var resolver = ownerScope.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
         var source = Assert.IsAssignableFrom<IFeedSource>(await resolver.GetAsync(subscription, default));
-        var read = await source.Require<IFeedEntriesFeature>().ReadAsync(default);
+        var read = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
             await db.ApplyFeedStateAsync(read.StateUpdate, complete: true, default);

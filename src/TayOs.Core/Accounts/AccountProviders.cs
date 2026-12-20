@@ -62,17 +62,14 @@ public sealed record AccountProviderConfiguration(
 }
 
 /// <summary>
-/// One account provider, such as Microsoft Graph or Google. It owns its kind and the features a connected account of this
-/// provider can have, and binds them. Register one per provider, keyed by <see cref="AccountProviderKind.Id"/>.
+/// One account provider, such as Microsoft Graph or Google. It owns its kind and binds the features a connected account
+/// has. Register one per provider, keyed by <see cref="AccountProviderKind.Id"/>.
 /// </summary>
 public interface IAccountProvider
 {
     AccountProviderKind Kind { get; }
 
-    /// <summary>Every feature this provider can bind, whether or not a given account has it.</summary>
-    IReadOnlyCollection<Type> SupportedFeatures { get; }
-
-    /// <summary>Adds the features <paramref name="binding"/> allows. Add only those this provider supports.</summary>
+    /// <summary>Adds the features this provider implements that <paramref name="binding"/> allows.</summary>
     void BindFeatures(AccountBinding binding, IFeatureCollection features);
 }
 
@@ -122,12 +119,10 @@ public sealed class AccountProviderException(AccountProviderFailure failure) : E
     public string? InvalidTokenResponsePath { get; init; }
 }
 
-/// <summary>The shared base for account providers: their kind, supported features and feature binding.</summary>
+/// <summary>The shared base for account providers: their kind and feature binding.</summary>
 public abstract class AccountProviderBase : IAccountProvider
 {
     public abstract AccountProviderKind Kind { get; }
-
-    public abstract IReadOnlyCollection<Type> SupportedFeatures { get; }
 
     public abstract void BindFeatures(AccountBinding binding, IFeatureCollection features);
 

@@ -12,9 +12,6 @@ internal sealed class RssFeedProvider(FeedSourceKind kind, IUserDbContextFactory
 {
     public FeedSourceKind Kind => kind;
 
-    public IReadOnlyCollection<Type> SupportedFeatures =>
-        Kind == FeedSourceKind.Opml ? [typeof(IFeedListFeature)] : [typeof(IFeedEntriesFeature)];
-
     public bool CanRead(FeedBinding binding) =>
         binding.Kind == Kind && (!binding.CredentialRequired || binding.Credential is not null);
 
