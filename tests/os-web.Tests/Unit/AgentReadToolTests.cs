@@ -117,7 +117,7 @@ public sealed class AgentReadToolTests
         if (changeConsent) test.ConsentRevision = Guid.NewGuid();
         else test.GrantRevision = Guid.NewGuid();
 
-        var admission = new AgentRunAdmission(test.Bindings, test.Definitions);
+        var admission = new AgentRunAdmission(test.Bindings, test.Definitions, null!);
         await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(), null!, default));
         var stale = await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(approval), null!, default));
         Assert.Equal(changeConsent ? "agent_inference_not_authorized" : "agent_target_access", stale.ErrorCode);

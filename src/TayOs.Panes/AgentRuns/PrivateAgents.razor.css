@@ -1,0 +1,21 @@
+section {
+  border-top: 1px solid var(--line);
+  margin-top: 1rem;
+}
+
+.private-tool + .private-tool {
+  border-top: 1px solid var(--line);
+  margin-top: .5rem;
+  padding-top: .5rem;
+}
+
+textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+}
+
+pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

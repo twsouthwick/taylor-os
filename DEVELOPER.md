@@ -38,7 +38,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
 | `src/TayOs.Panes/Workstreams` | The Workstreams pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Workstreams` namespace. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.Data`'s owner-scoped session store. |
-| `src/TayOs.Panes/AgentRuns` | The Agent runs pane lists built-in agents, lets the owner choose sources and start a run, and shows owner-scoped job history, results and cancellation. |
+| `src/TayOs.Panes/AgentRuns` | The Agent runs pane lists built-in and private agents, lets the owner configure private definitions and start runs, and shows owner-scoped history, results and cancellation. |
 | `src/TayOs.Panes/Accounts` | The Accounts pane (components, descriptor and scoped styles) in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. |
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
 | `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
@@ -206,6 +206,17 @@ Publish a new version when metadata, instructions or requirements change. A dura
 definition version and selected sources in the encrypted job snapshot. The worker will not substitute
 another version, and removing a version doesn't alter earlier results. Shared definitions aren't editable in
 the dashboard.
+
+In **Agent runs → My agents**, owners can create a private definition or copy a built-in's instructions,
+tool requirements and selected sources into an editable draft. The picker uses the host's registered tools;
+custom plugin scopes use an owner-authorized source key. An optional tool without a source isn't exposed
+to the model. Instructions are plain text, and a saved source is a typed reference, not a credential or endpoint.
+
+Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
+same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
+from every trigger, including cron, but leaves queued runs and history intact. The worker still checks
+current grants and inference consent for each run and read. When persisted schedules are added, disable
+them in the same owner-locked archive transaction instead of leaving them active to retry rejected starts.
 
 Daily Briefing reads up to five saved records each from the selected Inbox, public feed and included
 calendar. Select at least one source. Taylor OS supplies the source status and original links independently

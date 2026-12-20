@@ -35,6 +35,7 @@ internal sealed record AgentDefinitionSnapshot(string Id, string Revision, strin
 {
     public string? BuiltInTitle { get; init; }
     public string? BuiltInFingerprint { get; init; }
+    public string? PrivateTitle { get; init; }
 }
 
 internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot Definition, AgentRunTrigger Trigger,
@@ -43,20 +44,23 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
     internal bool IsValid => SnapshotId != Guid.Empty && Enum.IsDefined(Trigger)
         && Definition is not null && IsReference(Definition.Id, 128) && IsReference(Definition.Revision, 128)
         && !string.IsNullOrWhiteSpace(Definition.Instructions) && Definition.Instructions.Length <= 16_000
+        && (Definition.PrivateTitle is null || (Definition.BuiltInTitle is null && IsReference(Definition.PrivateTitle, 160)))
         && (Definition.BuiltInTitle is null ? Definition.BuiltInFingerprint is null
             : IsReference(Definition.BuiltInTitle, 160) && Definition.BuiltInFingerprint is { Length: 64 })
         && Definition.Tools is { Length: <= 16 } && Definition.Tools.All(selection => selection is not null
-            && IsReference(selection.Id, 128) && selection.Target switch
-            {
-                AgentAccountTarget account => IsReference(account.Alias, 64),
-                AgentCalendarTarget calendar => IsReference(calendar.AccountAlias, 64) && IsReference(calendar.CalendarId, 512),
-                AgentFeedTarget feed => feed.FeedId != Guid.Empty,
-                AgentOwnerTarget => true,
-                AgentNamedTarget named => IsReference(named.Key, 512),
-                _ => false
-            })
+            && IsReference(selection.Id, 128) && IsValidTarget(selection.Target))
         && Definition.Tools.Select(selection => selection.Id).Distinct(StringComparer.Ordinal).Count() == Definition.Tools.Length
         && (Authorization is null || Authorization.Matches(Definition.Tools));
+
+    internal static bool IsValidTarget(AgentRunTarget target) => target switch
+    {
+        AgentAccountTarget account => IsReference(account.Alias, 64),
+        AgentCalendarTarget calendar => IsReference(calendar.AccountAlias, 64) && IsReference(calendar.CalendarId, 512),
+        AgentFeedTarget feed => feed.FeedId != Guid.Empty,
+        AgentOwnerTarget => true,
+        AgentNamedTarget named => IsReference(named.Key, 512),
+        _ => false
+    };
 
     private static bool IsReference(string? value, int maxLength) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Any(char.IsControl);
@@ -105,7 +109,8 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
             : null;
 }
 
-internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgentCatalog definitions) : IJobAdmissionPolicy
+internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgentCatalog definitions,
+    PrivateAgentStore privateAgents) : IJobAdmissionPolicy
 {
     public JobKind Kind => AgentRunService.Kind;
 
@@ -113,6 +118,10 @@ internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgent
     {
         var input = Read(request);
         definitions.Validate(input.Definition);
+        if (input.Definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
+        {
+            await privateAgents.RequireCurrentAsync(input.Definition, db, ct);
+        }
         if (request.ConnectionAlias is not null)
         {
             throw AgentRunToolBindings.AccessChanged();
@@ -223,7 +232,7 @@ internal static class AgentRunRegistration
             services.TryAddScoped<IAgentRunStore, AgentRunStore>();
             services.TryAddScoped<AgentRunToolBindings>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>());
-            return builder.AddAgentInferenceConsent().AddAgentSourceAccess().AddBuiltInAgentCatalog()
+            return builder.AddAgentInferenceConsent().AddAgentSourceAccess().AddBuiltInAgentCatalog().AddPrivateAgentStore()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
                 connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
         }

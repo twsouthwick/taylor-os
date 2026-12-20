@@ -23,6 +23,9 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
     public AgentRunToolSession OpenSession(AgentRunAuthorization authorization, Action requireInference, CancellationToken ct) =>
         new(services, this, authorization, requireInference, ct);
 
+    public async Task ValidateSelectionAsync(AgentRunToolSelection selection, CancellationToken ct) =>
+        _ = await BindAsync(user.User.Id, selection, ct);
+
     public async Task<AgentRunAuthorization> AuthorizeAsync(AgentRunToolSelection[] selections, CancellationToken ct)
     {
         var owner = user.User.Id;

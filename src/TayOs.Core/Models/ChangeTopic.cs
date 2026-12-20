@@ -7,6 +7,7 @@ namespace TayOs.Models;
 public sealed record ChangeTopic(string Name, string? Alias = null)
 {
     public static ChangeTopic Jobs { get; } = new("jobs");
+    public static ChangeTopic AgentDefinitions { get; } = new("agent-definitions");
     public static ChangeTopic News { get; } = new("news");
     public static ChangeTopic FeedSources { get; } = new("feed-sources");
 

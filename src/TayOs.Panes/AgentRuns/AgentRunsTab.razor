@@ -13,7 +13,8 @@
         <PaneCommandBar Title="Agent runs" />
     </CommandBar>
     <ChildContent>
-        <BuiltInAgents OnStarted="FollowStartedAsync" />
+        <BuiltInAgents OnStarted="FollowStartedAsync" OnCopy="CopyBuiltInAsync" />
+        <PrivateAgents @ref="_privateAgents" Context="Context" OnStarted="FollowStartedAsync" />
         <h3>Run history</h3>
         @if (_listFailed)
         {
@@ -118,6 +119,7 @@
 
 @code {
     private readonly CancellationTokenSource _lifetime = new();
+    private PrivateAgents? _privateAgents;
     private AgentRunPage? _page;
     private AgentRunDetail? _detail;
     private long? _cursor;
@@ -137,6 +139,8 @@
     }
 
     private Task ReloadAsync() => Task.WhenAll(LoadListAsync(), LoadDetailAsync());
+
+    private Task CopyBuiltInAsync(BuiltInAgentCopy copy) => _privateAgents?.CopyAsync(copy) ?? Task.CompletedTask;
 
     private Task PageAsync(long? cursor)
     {

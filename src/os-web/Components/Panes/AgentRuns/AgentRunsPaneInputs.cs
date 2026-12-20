@@ -89,7 +89,7 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         db.Jobs.AsNoTracking().Where(job => job.Kind == AgentRunService.Kind);
 
     private static AgentRunSummary Summarize(Job job, AgentRunInput? input) => new(job.Id,
-        input?.Definition.BuiltInTitle ?? input?.Definition.Id,
+        input?.Definition.PrivateTitle ?? input?.Definition.BuiltInTitle ?? input?.Definition.Id,
         input?.Definition.Revision, input?.Trigger switch
         {
             AgentRunTrigger.Manual => "Manual",

@@ -81,6 +81,7 @@
             </label>
             <div>
                 <button type="button" @onclick="StartAsync" disabled="@(!CanStart(card))">Run agent</button>
+                <button type="button" disabled="@_starting" @onclick="() => CopyAsync(card)">Copy to my agents</button>
             </div>
         }
     }
@@ -92,6 +93,7 @@
 
 @code {
     [Parameter] public EventCallback<Guid> OnStarted { get; set; }
+    [Parameter] public EventCallback<BuiltInAgentCopy> OnCopy { get; set; }
 
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Dictionary<string, string> _selections = new(StringComparer.Ordinal);
@@ -154,6 +156,9 @@
     private bool CanStart(BuiltInAgentCard card) => !_starting && _approved && _page?.RunBlocked is null
         && _selections.Count >= card.MinimumSources
         && card.Sources.All(source => !source.Required || _selections.ContainsKey(source.Id));
+
+    private Task CopyAsync(BuiltInAgentCard card) => OnCopy.InvokeAsync(
+        new(card.Id, card.Version, new Dictionary<string, string>(_selections)));
 
     private async Task StartAsync()
     {
