@@ -139,8 +139,12 @@ kind but only the new worker understands the protected run snapshot. An old work
 new payload instead of running it without authorization checks. Keep the existing database
 and Data Protection keys. The new worker drains queued legacy requests in the original lane if
 hosted inference is enabled and the owner has opted in; otherwise it fails them without sending
-articles. Existing completed digests are still readable. Apply the same stop-and-drain precaution
-before rolling back: finish or cancel outstanding versioned digest runs before starting old workers.
+articles. Existing completed digests are still readable.
+
+Do not roll back to an older release against the same database while it contains any versioned
+News digest jobs. The old dashboard cannot read their payloads, even after the jobs finish or
+are canceled. Use a forward fix, or wait for all versioned digest jobs to expire under normal
+retention before returning to the older release.
 
 ## Data retention
 
