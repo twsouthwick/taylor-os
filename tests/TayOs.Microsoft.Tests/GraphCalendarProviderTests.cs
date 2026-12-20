@@ -100,14 +100,14 @@ public sealed class GraphCalendarProviderTests
 
     [Theory]
     [InlineData(null)]
-    [InlineData("AAMkSynthetic%3d/calendarView")]
-    [InlineData("AAMkOther=/calendarView")]
-    [InlineData("AAMkSynthetic=/events")]
-    public async Task ReadsEveryCalendarViewPageOrRejectsAnInvalidContinuation(string? finalPath)
+    [InlineData("/AAMkSynthetic%3d/calendarView")]
+    [InlineData("('AAMkSynthetic=')/calendarView")]
+    public async Task ReadsEveryCalendarViewPageOrRejectsARepeatedPage(string? finalPath)
     {
-        const string root = "https://graph.microsoft.com/v1.0/me/calendars/";
-        const string query = "?startDateTime=2026-03-09T00%3A00%3A00Z&endDateTime=2026-03-16T00%3A00%3A00Z&%24skip=10";
-        const string continuation = root + "AAMkSynthetic=/calendarView" + query;
+        const string root = "https://graph.microsoft.com/v1.0/me/calendars";
+        const string query = "?endDateTime=2026-03-16T00%3A00%3A00Z&startDateTime=2026-03-09T00%3A00%3A00Z&%24select=id,subject&%24skip=10";
+        const string continuation = root + "('AAMkSynthetic=')/calendarView" + query;
+        var finalLink = finalPath is null ? null : root + finalPath + query;
         string Page(int number, string? next)
         {
             var link = next is null ? "" : $",\"@odata.nextLink\":{JsonSerializer.Serialize(next)}";
@@ -128,7 +128,7 @@ public sealed class GraphCalendarProviderTests
             {
                 1 => """{"value":[{"id":"AAMkSynthetic=","name":"Personal"}]}""",
                 2 when uri.AbsolutePath == "/v1.0/me/calendars/AAMkSynthetic%3D/calendarView" => Page(1, continuation),
-                3 when uri.AbsoluteUri == continuation => Page(2, finalPath is null ? null : root + finalPath + query),
+                3 when uri.AbsoluteUri == continuation => Page(2, finalLink),
                 _ => throw new InvalidOperationException("Unexpected provider request.")
             };
         });
@@ -138,9 +138,8 @@ public sealed class GraphCalendarProviderTests
             var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(transport));
             Assert.Equal("events", error.Stage);
             Assert.Equal("$['@odata.nextLink']", error.JsonPath);
-            Assert.StartsWith(finalPath.StartsWith("AAMkSynthetic%3d", StringComparison.Ordinal)
-                ? "the link repeats a page already read." : "the link doesn't match the request path.", error.Detail);
-            Assert.Contains($"Link: {root}{finalPath}{query} Request: {root}AAMkSynthetic%3D/calendarView?", error.Detail);
+            Assert.StartsWith("the link repeats a page already read.", error.Detail);
+            Assert.Contains($"Link: {finalLink} Request: {root}/AAMkSynthetic%3D/calendarView?", error.Detail);
         }
         else
         {
@@ -150,17 +149,26 @@ public sealed class GraphCalendarProviderTests
         Assert.Equal(3, requests);
     }
 
-    // A calendarView continuation is followed when its path matches the request path except for percent-escaping within a
-    // segment; an escaped '/' changes the segments, so it and any other path are rejected.
     [Theory]
-    [InlineData("A+b=", "A+b=/calendarView", true)]
-    [InlineData("A+b=", "A%2bb%3d/calendarView", true)]
-    [InlineData("a/b", "a/b/calendarView", false)]
-    [InlineData("a", "a/events", false)]
-    public async Task CalendarPagingPathsIgnoreOnlyEscapingWithinASegment(string calendarId, string linkPath, bool same)
+    [InlineData("A+b=", "/v1.0/me/calendars/A+b=/calendarView")]
+    [InlineData("A+b=", "/v1.0/me/calendars/A%2bb%3d/calendarView")]
+    [InlineData("A+b=", "/v1.0/me/calendars%28%27A%2bb%3d%27%29/calendarView")]
+    [InlineData("a'b/c", "/v1.0/me/calendars('a%27%27b%2Fc')/calendarView")]
+    [InlineData("a'b", "/v1.0/me/calendars('a'b')/calendarView", "the link doesn't match the request path.")]
+    [InlineData("a/b", "/v1.0/me/calendars/a/b/calendarView", "the link doesn't match the request path.")]
+    [InlineData("a", "/v1.0/me/calendars('b')/calendarView", "the link doesn't match the request path.")]
+    [InlineData("a", "/v1.0/me/calendars('a')/events", "the link doesn't match the request path.")]
+    [InlineData("a", "/v1.0/users/another/calendars('a')/calendarView", "the link doesn't match the request path.")]
+    [InlineData("a", "/beta/me/calendars('a')/calendarView", "the link doesn't match the request path.")]
+    [InlineData("a", "/v1.0/me/calendars('a')/extra/calendarView", "the link doesn't match the request path.")]
+    [InlineData("a", "/v1.0/me/extra/%2e%2e/calendars('a')/calendarView", "the link doesn't match the request path.")]
+    [InlineData("a", "/v1.0/me/calendars('a')/calendarView#fragment", "the link has a fragment.")]
+    [InlineData("a", "https://outside.example/v1.0/me/calendars('a')/calendarView", "the link is not HTTPS on graph.microsoft.com.")]
+    [InlineData("a", "https://graph.microsoft.com:444/v1.0/me/calendars('a')/calendarView", "the link is not HTTPS on graph.microsoft.com.")]
+    [InlineData("a", "http://graph.microsoft.com/v1.0/me/calendars('a')/calendarView", "the link is not HTTPS on graph.microsoft.com.")]
+    public async Task CalendarPagingRequiresTheSameGraphCalendarView(string calendarId, string linkPath, string? failure = null)
     {
-        const string root = "https://graph.microsoft.com/v1.0/me/calendars/";
-        var link = root + linkPath + "?%24skip=10";
+        var link = (linkPath.StartsWith('/') ? "https://graph.microsoft.com" + linkPath : linkPath) + "?%24skip=10";
         string? requestPath = null;
         var requests = 0;
         using var transport = new StubTransport(request =>
@@ -173,12 +181,12 @@ public sealed class GraphCalendarProviderTests
             {
                 1 => $$"""{"value":[{"id":{{JsonSerializer.Serialize(calendarId)}},"name":"Personal"}]}""",
                 2 => Page("first", link),
-                3 => Page("second", null),
+                3 when request.RequestUri!.AbsoluteUri == link => Page("second", null),
                 _ => throw new InvalidOperationException("Unexpected provider request.")
             };
         });
 
-        if (same)
+        if (failure is null)
         {
             var calendar = Assert.Single(await ReadAsync(transport));
             Assert.Equal(2, calendar.Events.Length);
@@ -189,8 +197,8 @@ public sealed class GraphCalendarProviderTests
             var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(transport));
             Assert.Equal("events", error.Stage);
             Assert.Equal("$['@odata.nextLink']", error.JsonPath);
-            Assert.StartsWith("the link doesn't match the request path.", error.Detail);
-            Assert.Contains($"Link: {link} Request: https://graph.microsoft.com{requestPath}?", error.Detail);
+            Assert.StartsWith(failure, error.Detail);
+            Assert.Contains($"Link: {new Uri(link).AbsoluteUri} Request: https://graph.microsoft.com{requestPath}?", error.Detail);
             Assert.Equal(2, requests);
         }
 

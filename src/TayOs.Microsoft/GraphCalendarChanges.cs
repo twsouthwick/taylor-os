@@ -279,7 +279,7 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
         for (var request = first; request is not null;)
         {
             var uri = request.URI;
-            var valid = GraphSdkSession.IsGraphEndpoint(uri) && uri.Fragment.Length == 0;
+            var valid = GraphSdkSession.IsCalendarPagingEndpoint(uri);
             var pagePath = valid ? GraphSdkSession.CalendarPagingPath(uri.AbsolutePath) : null;
             var samePath = pagePath is not null && (pagePath == path || pagePath == alternate);
             if (samePath && visited.Count >= ScanLimit)
