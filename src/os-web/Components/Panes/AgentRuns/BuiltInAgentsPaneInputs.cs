@@ -78,12 +78,11 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
     }
 }
 
-internal sealed class AgentSourceChoices(IAgentInferenceConsent consent, IOptionsMonitor<AgentRunOptions> options,
+internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> options,
     IAgentSourceAccess access, NewsSubscriptionStore news, IServiceProvider services)
 {
-    public async Task<string?> BlockerAsync(CancellationToken ct) => !options.CurrentValue.AllowHostedInference
-        ? AgentRunJobHandler.InferenceDisabled().UserMessage
-        : await consent.ReadAsync(ct) is null ? "Enable hosted inference in Agent data settings before starting." : null;
+    public Task<string?> BlockerAsync(CancellationToken ct) => Task.FromResult(options.CurrentValue.AllowHostedInference
+        ? null : AgentRunJobHandler.InferenceDisabled().UserMessage);
 
     public async Task<AgentRunTarget> ResolveAsync(AgentToolRegistration tool, string value, CancellationToken ct)
     {

@@ -150,8 +150,8 @@ See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue con
 ### On-demand agent runs
 
 The host's scoped `AgentRunService.StartAsync` accepts an explicitly authorized start with a caller-stable
-request ID, definition revision, instructions and typed tool targets. The owner must first opt in under
-**Agent data settings**, which explains what is sent to hosted Copilot and what Taylor OS retains.
+request ID, definition revision, instructions and typed tool targets. Each start is limited to the sources
+selected for it; there is no separate owner opt-in.
 Manual starts, scheduler slots and other entry points use this same path; it does not itself schedule work
 or discover definitions. A replay that passes admission returns the first run without replacing its configuration.
 When an owner approves a schedule, capture `AgentRunService.AuthorizeAsync` with its selected sources and
@@ -164,9 +164,9 @@ publishes the final result only through its lease- and cancellation-checked fini
 
 The handler binds only selected tool IDs and their exact typed job targets in the claimed owner's scope.
 Each selection binds one tool to one resource. Model arguments have no authority to choose an owner,
-account, calendar or feed. The host checks current grants and the approval revision before dispatch, before
-each tool retrieval and again before disclosing a result. Reconnecting an account, pausing a feed, excluding a calendar,
-or revoking inference consent invalidates prior approvals for that source or owner even after access is restored.
+account, calendar or feed. The host checks the owner and current grants before dispatch, before
+each tool retrieval and again before disclosing a result. Reconnecting an account, pausing a feed or excluding a calendar
+invalidates prior approvals for that source even after access is restored.
 No tool is implicitly available.
 
 ### Agent tools
@@ -214,7 +214,7 @@ Copying preserves the declarative definition, not any built-in entry point or it
 Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
 same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
 from every trigger, including cron and explicit retry, but leaves queued runs and history intact. The worker still checks
-current grants and inference consent for each run and read. Archiving also pauses the agent's schedules in the
+current grants for each run and read. Archiving also pauses the agent's schedules in the
 same owner-locked transaction instead of leaving them active to retry rejected starts.
 
 Daily Briefing reads up to five saved records each from the selected Inbox, public feed and included
@@ -262,7 +262,7 @@ on its existing event-driven path.
 The News digest keeps its existing dashboard action, job kind, owner-wide queue lane and coalescing
 key. The new action uses shared agent admission and a protected versioned snapshot. The News entry
 point discloses its fixed, owner-scoped public-article policy; it doesn't expose other tools or let the
-model choose sources. Recheck that policy and inference consent before sending data and before
+model choose sources. Recheck that policy and the operator setting before sending data and before
 returning the result. Keep the existing structured result and publish only at the worker's fenced
 finish so failures and cancellations cannot replace the last good digest. Do not infer schedule
 consent from the existing action. For a cutover that reuses a job kind, document how workers hand off

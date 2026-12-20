@@ -11,7 +11,6 @@
                 <theme-picker id="workspace-theme-picker" data-permanent></theme-picker>
                 <AuthorizeView Policy="@Services.OwnerIdentity.Policy">
                     <Authorized>
-                        <a href="settings/agent-data">Agent data settings</a>
                         <form method="post" action="auth/sign-out">
                             <AntiforgeryToken />
                             <button type="submit">Sign out</button>
