@@ -88,7 +88,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             Assert.Contains("Saved headline", news.Markup);
             Assert.Contains("Refresh running", news.Markup);
 
-            var tasks = context.Render<TasksTab>(parameters => parameters.Add(p => p.Context, activePane));
+            var tasks = context.Render<TasksTab>(parameters => parameters.Add(p => p.Title, "Queue").Add(p => p.Context, activePane));
             await tasks.InvokeAsync(() => tasks.FindAll(".job-row")
                 .Single(row => row.QuerySelector(".status-chip")!.TextContent == "Running")
                 .ClickAsync(new()));

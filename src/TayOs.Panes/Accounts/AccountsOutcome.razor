@@ -1,18 +1,15 @@
-@if (AccountsOutcomes.Message(Outcome) is { } message)
+@inherits PaneControlComponent<string>
+
+@if (AccountsOutcomes.Message(Model) is { } message)
 {
     <p class="accounts-outcome" role="status">@message
-        @if (Outcome == "removed-graph")
+        @if (Model == "removed-graph")
         {
             <span>To revoke consent as well, remove Taylor OS from <a href="https://account.live.com/consent/Manage">Microsoft account permissions</a> (personal) or <a href="https://myapplications.microsoft.com/">My Apps</a> (work or school). For administrator-granted consent, contact your administrator.</span>
         }
-        else if (Outcome == "removed-google")
+        else if (Model == "removed-google")
         {
             <span>To revoke consent as well, remove Taylor OS from <a href="https://myaccount.google.com/connections">your Google Account connections</a>.</span>
         }
     </p>
-}
-
-@code {
-    /// <summary>The outcome code the connection flow returned with, if any.</summary>
-    [Parameter] public string? Outcome { get; set; }
 }

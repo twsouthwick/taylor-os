@@ -58,7 +58,7 @@ public sealed class AccountsComponentTests
     {
         await using var context = CreateContext();
 
-        var actions = context.Render<ConnectAccountActions>(parameters => parameters.Add(a => a.Providers, []));
+        var actions = context.Render<ConnectAccountActions>(parameters => parameters.Add(a => a.Model, []));
 
         Assert.Empty(actions.FindAll("form"));
         Assert.Equal("No providers are configured for new connections.", actions.Find(".connect-actions__none").TextContent);
@@ -80,8 +80,8 @@ public sealed class AccountsComponentTests
     {
         await using var context = CreateContext();
 
-        Assert.Empty(context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Outcome, "unknown")).Markup.Trim());
-        Assert.Contains("Account connected.", context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Outcome, "connected")).Find("[role=status]").TextContent);
+        Assert.Empty(context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, "unknown")).Markup.Trim());
+        Assert.Contains("Account connected.", context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, "connected")).Find("[role=status]").TextContent);
     }
 
     [Fact]
@@ -90,11 +90,15 @@ public sealed class AccountsComponentTests
         await using var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([new("Gmail", "/fake/connect/gmail")],
             [new("Personal mail", "Gmail", null, "/fake/remove/personal"), new("Work mail", "Outlook", null, "/fake/remove/work")]));
 
-        var tab = context.Render<AccountsTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+        var tab = AccountsTabTests.Render(context, "connected");
 
         Assert.Equal("2 connected", tab.Find(".pane-command-bar__badge").TextContent);
         Assert.NotNull(tab.Find(".pane-command-bar form[action='/fake/connect/gmail']"));
-        Assert.Equal(2, tab.FindAll("ul.account-grid > li.account-card").Count);
+        Assert.Contains("Account connected.", tab.Find("[aria-label='Pane information'] [role=status]").TextContent);
+        var main = tab.Find("[aria-label='Main content']");
+        Assert.Collection(main.Children,
+            list => Assert.Equal(2, list.QuerySelectorAll("li.account-card").Length),
+            about => Assert.Equal("About connections, permissions and cleanup", about.QuerySelector("summary")?.TextContent));
     }
 
     private static BunitContext CreateContext()

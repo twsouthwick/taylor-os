@@ -1,0 +1,8 @@
+@inherits PaneControlComponent<IReadOnlyList<PaneAccount>>
+
+<ul class="account-grid" aria-label="Connected accounts">
+    @foreach (var account in Model)
+    {
+        <AccountCard @key="account.RemoveAction" Account="account" />
+    }
+</ul>

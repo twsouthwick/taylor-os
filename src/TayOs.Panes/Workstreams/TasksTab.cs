@@ -1,0 +1,54 @@
+using TayOs.Components.Panes.Layout;
+using TayOs.Models;
+
+namespace TayOs.Components.Panes.Workstreams;
+
+public sealed class TasksTab : ControlPane
+{
+    private JobFilter _filter = JobFilter.All;
+    private string? _selectedId;
+    private PaneDestination? _destination;
+
+    protected override string Badge => $"{Context.WorkItems.Count(item => !item.IsTerminal)} in flight";
+
+    // Job logs can grow without changing the progress supplied by the dashboard.
+    protected override void OnInitialized() => Watch(ChangeTopic.Jobs, () => Task.CompletedTask);
+
+    protected override void OnParametersSet()
+    {
+        if (Navigation?.Current is { } destination && destination != _destination)
+        {
+            _destination = destination;
+            if (destination is { PaneId: "workstreams", ItemId: { } jobId })
+            {
+                _filter = JobFilter.All;
+                _selectedId = jobId;
+            }
+        }
+    }
+
+    protected override IEnumerable<PaneControl> DescribeControls()
+    {
+        var visible = Context.WorkItems.Where(item => _filter.Matches(item)).ToArray();
+        var selected = Array.Find(visible, item => item.Id == _selectedId);
+
+        yield return PaneControl.For<JobRail, JobRailData>("job-filters", PaneRegion.Rail,
+            new(Context.WorkItems, _filter, Handle<JobFilter>(filter =>
+            {
+                _filter = filter;
+                return Task.CompletedTask;
+            })));
+        yield return visible.Length == 0
+            ? new PaneStateControl("no-jobs", PaneRegion.Main, PaneStateKind.Empty,
+                _filter == JobFilter.All ? "No jobs yet." : $"No jobs in {_filter.Label()}.")
+            : PaneControl.For<JobList, JobListData>("jobs", PaneRegion.Main,
+                new(visible, _selectedId, Handle<WorkItemProgress>(item =>
+                {
+                    _selectedId = item.Id;
+                    return Task.CompletedTask;
+                })));
+        yield return PaneControl.For<JobDetail, JobDetailData>("job-detail", PaneRegion.Detail,
+            new(selected, Handle<WorkItemProgress>(item => Context.Cancel.InvokeAsync(item)),
+                Handle<WorkItemProgress>(item => Context.Retry.InvokeAsync(item)), Context.ReadJobLog));
+    }
+}

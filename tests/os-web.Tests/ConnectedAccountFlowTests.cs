@@ -73,7 +73,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         component.AddAuthorization().SetAuthorized("Alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
         var context = new PaneViewContext([], "removed-google", default, default);
-        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context, context));
+        var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts").Add(t => t.Context, context));
         tab.WaitForAssertion(() =>
         {
             Assert.NotNull(tab.Find($"form[action='{connect}']"));
