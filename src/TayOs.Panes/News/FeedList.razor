@@ -1,37 +1,24 @@
-@if (Feeds.Count == 0)
-{
-    <PaneState State="no-feeds">You don't follow any feeds yet.</PaneState>
-}
-else
-{
-    <ul class="feed-list" aria-label="Subscriptions">
-        @foreach (var feed in Feeds)
-        {
-            <li @key="feed.Id">
-                <button type="button" class="feed-row" aria-current="@(feed.Id == Selected ? "true" : null)"
-                        @onclick="() => OnSelected.InvokeAsync(feed)">
-                    <span class="feed-row__heading">
-                        <strong class="feed-row__title">@feed.Title</strong>
-                        <StatusChip Tone="@NewsLabels.FeedTone(feed)">@NewsLabels.FeedStatus(feed)</StatusChip>
-                    </span>
-                    @if (feed.RefreshError is not null)
-                    {
-                        <span class="feed-row__error">Last refresh failed</span>
-                    }
-                    else if (feed.Group is not null)
-                    {
-                        <span class="feed-row__group">@feed.Group</span>
-                    }
-                </button>
-            </li>
-        }
-    </ul>
-}
+@inherits PaneControlComponent<FeedListData>
 
-@code {
-    [Parameter, EditorRequired] public IReadOnlyList<NewsSubscriptionView> Feeds { get; set; } = [];
-
-    [Parameter] public Guid? Selected { get; set; }
-
-    [Parameter] public EventCallback<NewsSubscriptionView> OnSelected { get; set; }
-}
+<ul class="feed-list" aria-label="Subscriptions">
+    @foreach (var feed in Model.Feeds)
+    {
+        <li @key="feed.Id">
+            <button type="button" class="feed-row" aria-current="@(feed.Id == Model.Selected ? "true" : null)"
+                    @onclick="() => Model.OnSelected.InvokeAsync(feed)">
+                <span class="feed-row__heading">
+                    <strong class="feed-row__title">@feed.Title</strong>
+                    <StatusChip Tone="@NewsLabels.FeedTone(feed)">@NewsLabels.FeedStatus(feed)</StatusChip>
+                </span>
+                @if (feed.RefreshError is not null)
+                {
+                    <span class="feed-row__error">Last refresh failed</span>
+                }
+                else if (feed.Group is not null)
+                {
+                    <span class="feed-row__group">@feed.Group</span>
+                }
+            </button>
+        </li>
+    }
+</ul>

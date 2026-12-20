@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using TayOs.Components.Panes.News;
 using TayOs.Models;
 using TayOs.Services;
@@ -22,11 +23,8 @@ public sealed class NewsComponentTests
         await using var ui = new BunitContext();
         NewsView? chosen = null;
 
-        var rail = ui.Render<NewsRail>(parameters => parameters
-            .Add(r => r.Feeds, [Daily, Other])
-            .Add(r => r.Digest, [Story])
-            .Add(r => r.View, NewsView.AllStories)
-            .Add(r => r.ViewChanged, view => chosen = view));
+        var rail = ui.Render<NewsRail>(parameters => parameters.Add(r => r.Model,
+            new([Daily, Other], [Story], 0, false, NewsView.AllStories, Callback<NewsView>(view => chosen = view))));
 
         Assert.Equal(["Grouped digest", "All stories", "Daily feed", "Subscriptions"],
             rail.FindAll(".pane-rail-item__text").Select(text => text.TextContent));
@@ -54,16 +52,13 @@ public sealed class NewsComponentTests
     }
 
     [Fact]
-    public async Task StoryListShowsAnEmptyStateAndReportsSelection()
+    public async Task StoryListReportsSelection()
     {
         await using var ui = new BunitContext();
         NewsDigestEntry? selected = null;
 
-        var empty = ui.Render<StoryList>(parameters => parameters.Add(l => l.Entries, []).Add(l => l.EmptyText, "Nothing yet."));
-        Assert.Equal("Nothing yet.", empty.Find("[data-state]").TextContent.Trim());
-
-        var list = ui.Render<StoryList>(parameters => parameters
-            .Add(l => l.Entries, [Story]).Add(l => l.Selected, (Daily.Id, "a")).Add(l => l.OnSelected, entry => selected = entry));
+        var list = ui.Render<StoryList>(parameters => parameters.Add(l => l.Model,
+            new([Story], (Daily.Id, "a"), Callback<NewsDigestEntry>(entry => selected = entry))));
         Assert.Equal("true", list.Find(".story-row").GetAttribute("aria-current"));
         await list.InvokeAsync(() => list.Find(".story-row").Click());
         Assert.Same(Story, selected);
@@ -74,13 +69,13 @@ public sealed class NewsComponentTests
     {
         await using var ui = new BunitContext();
 
-        var detail = ui.Render<StoryDetail>(parameters => parameters.Add(d => d.Entry, Story));
+        var detail = ui.Render<StoryDetail>(parameters => parameters.Add(d => d.Model, new(Story, false)));
 
         Assert.Equal("Story", detail.Find("h3").TextContent);
         Assert.Contains("Feed excerpt only", detail.Markup);
         Assert.Equal(["Open article"], detail.FindAll("[role=toolbar] a, [role=toolbar] button").Select(action => action.TextContent.Trim()));
 
-        detail.Render(parameters => parameters.Add(d => d.Entry, null));
+        detail.Render(parameters => parameters.Add(d => d.Model, new(null, false)));
         Assert.Contains("Select a story to read it.", detail.Markup);
     }
 
@@ -90,9 +85,8 @@ public sealed class NewsComponentTests
         await using var ui = new BunitContext();
         NewsSubscriptionView? selected = null;
 
-        var list = ui.Render<FeedList>(parameters => parameters
-            .Add(l => l.Feeds, [Daily, Other with { RefreshError = "HTTP 500" }]).Add(l => l.Selected, Daily.Id)
-            .Add(l => l.OnSelected, feed => selected = feed));
+        var list = ui.Render<FeedList>(parameters => parameters.Add(l => l.Model,
+            new([Daily, Other with { RefreshError = "HTTP 500" }], Daily.Id, Callback<NewsSubscriptionView>(feed => selected = feed))));
 
         var rows = list.FindAll(".feed-row");
         Assert.Equal("true", rows[0].GetAttribute("aria-current"));
@@ -107,22 +101,20 @@ public sealed class NewsComponentTests
     {
         await using var ui = new BunitContext();
 
-        var detail = ui.Render<FeedDetail>(parameters => parameters
-            .Add(d => d.Feed, Daily)
-            .Add(d => d.EditForm, "<form class=\"edit\"></form>")
-            .Add(d => d.Access, "<div class=\"access\"></div>"));
+        var model = new FeedDetailData(Daily, false, null, false, false);
+        var detail = ui.Render<FeedDetail>(parameters => parameters.Add(d => d.Model, model));
 
         Assert.Equal(["Edit subscription", "Remove feed"], detail.FindAll("[role=toolbar] button").Select(b => b.TextContent));
-        Assert.Single(detail.FindAll(".access"));
+        Assert.Single(detail.FindAll(".news-access"));
 
-        detail.Render(parameters => parameters.Add(d => d.Editing, true));
+        detail.Render(parameters => parameters.Add(d => d.Model, model with { Editing = true }));
         Assert.Empty(detail.FindAll("[role=toolbar]"));
-        Assert.Single(detail.FindAll(".edit"));
-        Assert.Empty(detail.FindAll(".access"));
+        Assert.Single(detail.FindAll(".news-edit-form"));
+        Assert.Empty(detail.FindAll(".news-access"));
 
-        detail.Render(parameters => parameters.Add(d => d.Editing, false).Add(d => d.Removing, true));
+        detail.Render(parameters => parameters.Add(d => d.Model, model with { Removing = true }));
         Assert.Contains("Remove this feed from future digests?", detail.Find("[role=group]").TextContent);
-        Assert.Empty(detail.FindAll(".access"));
+        Assert.Empty(detail.FindAll(".news-access"));
     }
 
     [Fact]
@@ -191,4 +183,6 @@ public sealed class NewsComponentTests
         await card.InvokeAsync(() => card.FindAll("button")[1].Click());
         Assert.Equal(1, removing);
     }
+
+    private static EventCallback<T> Callback<T>(Action<T> handler) => EventCallback.Factory.Create(new object(), handler);
 }

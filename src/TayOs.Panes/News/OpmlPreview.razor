@@ -1,10 +1,12 @@
-@{ var newCount = Preview.Rows.Count(row => row.Disposition == ImportDisposition.New); }
+@inherits PaneControlComponent<OpmlPreviewData>
+
+@{ var newCount = Model.Preview.Rows.Count(row => row.Disposition == ImportDisposition.New); }
 <section class="news-panel" aria-labelledby="news-opml-heading">
     <h3 id="news-opml-heading">OPML preview</h3>
-    <p>@newCount new, @Preview.Rows.Count(row => row.Disposition == ImportDisposition.Duplicate) duplicate,
-        @Preview.Rows.Count(row => row.Disposition == ImportDisposition.Rejected) rejected. Nothing has been saved.</p>
+    <p>@newCount new, @Model.Preview.Rows.Count(row => row.Disposition == ImportDisposition.Duplicate) duplicate,
+        @Model.Preview.Rows.Count(row => row.Disposition == ImportDisposition.Rejected) rejected. Nothing has been saved.</p>
     <ul class="news-preview-rows">
-        @foreach (var row in Preview.Rows)
+        @foreach (var row in Model.Preview.Rows)
         {
             <li class="news-preview-row" @key="row.Entry">
                 <strong>Entry @row.Entry: @row.Disposition</strong> — @row.Reason
@@ -24,17 +26,7 @@
         }
     </ul>
     <div class="news-actions">
-        <button type="button" class="button-primary" disabled="@(Busy || newCount == 0)" @onclick="OnConfirm">Confirm import</button>
-        <button type="button" disabled="@Busy" @onclick="OnCancel">Cancel import</button>
+        <button type="button" class="button-primary" disabled="@(Model.Busy || newCount == 0)" @onclick="Model.OnConfirm">Confirm import</button>
+        <button type="button" disabled="@Model.Busy" @onclick="Model.OnCancel">Cancel import</button>
     </div>
 </section>
-
-@code {
-    [Parameter, EditorRequired] public NewsImportPreview Preview { get; set; } = default!;
-
-    [Parameter] public bool Busy { get; set; }
-
-    [Parameter] public EventCallback OnConfirm { get; set; }
-
-    [Parameter] public EventCallback OnCancel { get; set; }
-}

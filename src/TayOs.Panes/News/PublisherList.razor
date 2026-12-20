@@ -1,57 +1,30 @@
+@inherits PaneControlComponent<PublisherListData>
+
 <section class="news-publishers" aria-labelledby="news-publishers-heading">
     <h3 id="news-publishers-heading">Supported publishers</h3>
     <p class="news-hint">Taylor OS doesn't sign in to publishers, so the digest uses feed excerpts for their articles.
         To read full articles from a publisher with an authorized API, add its token as article credentials on the feed.</p>
-    @if (Publishers.Count == 0)
+    @if (Model.Publishers.Count == 0)
     {
         <p>No publishers are on your supported list yet.</p>
     }
     <ul class="news-publisher-list">
-        @foreach (var publisher in Publishers)
+        @foreach (var publisher in Model.Publishers)
         {
-            <PublisherCard @key="publisher.Id" Publisher="publisher" Busy="Busy"
-                           Editing="@(Editing == publisher.Id)" Removing="@(Removing == publisher.Id)"
-                           OnStartEdit="() => OnStartEdit.InvokeAsync(publisher)" OnCancelEdit="OnCancelEdit"
-                           OnSave="input => OnSave.InvokeAsync((publisher, input))"
-                           OnStartRemove="() => OnStartRemove.InvokeAsync(publisher)" OnCancelRemove="OnCancelRemove"
-                           OnRemove="() => OnRemove.InvokeAsync(publisher)" />
+            <PublisherCard @key="publisher.Id" Publisher="publisher" Busy="Model.Busy"
+                           Editing="@(Model.Editing == publisher.Id)" Removing="@(Model.Removing == publisher.Id)"
+                           OnStartEdit="() => Model.OnStartEdit.InvokeAsync(publisher)" OnCancelEdit="Model.OnCancelEdit"
+                           OnSave="input => Model.OnSave.InvokeAsync((publisher, input))"
+                           OnStartRemove="() => Model.OnStartRemove.InvokeAsync(publisher)" OnCancelRemove="Model.OnCancelRemove"
+                           OnRemove="() => Model.OnRemove.InvokeAsync(publisher)" />
         }
     </ul>
-    @if (CanAdd)
+    @* CanAdd: the owner can add, edit and remove their own publishers. FormKey resets the form after an add. *@
+    @if (Model.CanAdd)
     {
         <section class="news-publisher-add" aria-labelledby="news-publisher-add-heading">
             <h4 id="news-publisher-add-heading">Add a publisher</h4>
-            <PublisherForm @key="FormKey" Busy="Busy" OnSave="OnAdd" />
+            <PublisherForm @key="Model.FormKey" Busy="Model.Busy" OnSave="Model.OnAdd" />
         </section>
     }
 </section>
-
-@code {
-    [Parameter, EditorRequired] public IReadOnlyList<NewsPublisherView> Publishers { get; set; } = [];
-
-    [Parameter] public bool Busy { get; set; }
-
-    /// <summary>Whether the owner can add, edit and remove their own publishers.</summary>
-    [Parameter] public bool CanAdd { get; set; }
-
-    /// <summary>Change to reset the add form after a publisher is added.</summary>
-    [Parameter] public int FormKey { get; set; }
-
-    [Parameter] public string? Editing { get; set; }
-
-    [Parameter] public string? Removing { get; set; }
-
-    [Parameter] public EventCallback<NewsPublisherInput> OnAdd { get; set; }
-
-    [Parameter] public EventCallback<NewsPublisherView> OnStartEdit { get; set; }
-
-    [Parameter] public EventCallback OnCancelEdit { get; set; }
-
-    [Parameter] public EventCallback<(NewsPublisherView Publisher, NewsPublisherInput Input)> OnSave { get; set; }
-
-    [Parameter] public EventCallback<NewsPublisherView> OnStartRemove { get; set; }
-
-    [Parameter] public EventCallback OnCancelRemove { get; set; }
-
-    [Parameter] public EventCallback<NewsPublisherView> OnRemove { get; set; }
-}
