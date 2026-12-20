@@ -233,6 +233,13 @@ To replace the default account, configure `Authelia:Users` entries with `Usernam
 The Redis container is used only by this AppHost; see
 [Shared cache](src/os-web/Data/README.md#shared-cache) for what may be cached.
 
+Once `os-web` is healthy, open **Manage (pgweb)** on the `postgres` resource in the Aspire
+dashboard to browse schemas, tables, and columns. PgWeb connects to `taylordb` automatically with
+the local PostgreSQL administrator login. Its `--readonly` flag only limits queries sent through
+PgWeb's own interface; it doesn't reduce the login's database privileges. Its loopback port is
+assigned by Aspire, and the viewer runs only in local development: it isn't included in published
+deployments, the disposable sign-in test, or the `Testing` environment used by Aspire tests.
+
 [`Program.cs`](src/TayOs.AppHost/Program.cs) declares the dashboard and its dependencies.
 Local runs add Authelia with `AddAuthelia()` and connect the dashboard with `WithReference(authelia)`.
 `TaylorOsTestOidc:Enabled` adds a second web client for wrong-issuer checks; normal runs don't
