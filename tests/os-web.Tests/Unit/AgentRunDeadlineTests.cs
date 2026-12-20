@@ -109,7 +109,7 @@ public sealed class AgentRunDeadlineTests
         }
 
         public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool, _consent), user, Agents,
-            Options.Create(new CopilotOptions { RunTimeout = Deadline }), _options, Time);
+            Options.Create(new CopilotOptions { RunTimeout = Deadline }), _options, Time, new(_services));
 
         public void Dispose() => _services.Dispose();
     }
@@ -118,6 +118,8 @@ public sealed class AgentRunDeadlineTests
     {
         public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<AgentSourceRevision?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<Guid?> ReadCalendarGrantAsync(string alias, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct)
         {

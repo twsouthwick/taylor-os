@@ -7,7 +7,7 @@ namespace TayOs.Services.News;
 internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwnerChangePublisher? changes = null)
 {
     internal sealed record ModelArticleInput(string Key, string Text, string Label);
-    internal sealed record ModelFeedExcerpt(string Key, string Title, string? Excerpt, DateTimeOffset Timestamp);
+    internal sealed record ModelFeedExcerpt(string Key, string Title, string? Excerpt, DateTimeOffset Timestamp, string? Url);
 
     public Task<List<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) =>
         WithDatabaseAsync(ct, db => db.NewsSubscriptions.AsNoTracking().OrderBy(feed => feed.Group).ThenBy(feed => feed.Title)
@@ -27,13 +27,20 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwn
         WithDatabaseAsync(ct, db => ModelFeeds(db).Where(feed => feed.Id == subscription)
             .Select(feed => (Guid?)feed.CredentialRevision).SingleOrDefaultAsync(ct));
 
+    internal Task<List<ModelFeedChoice>> ListModelFeedsAsync(CancellationToken ct) =>
+        WithDatabaseAsync(ct, db => ModelFeeds(db).Where(feed => feed.LastSuccessfulRefreshAtUtc != null)
+            .OrderBy(feed => feed.Title).ThenBy(feed => feed.Id)
+            .Select(feed => new ModelFeedChoice(feed.Id, feed.Title)).ToListAsync(ct));
+
+    internal sealed record ModelFeedChoice(Guid Id, string Title);
+
     internal Task<List<ModelFeedExcerpt>> ReadModelFeedExcerptsAsync(Guid subscription, int limit, CancellationToken ct) =>
         WithDatabaseAsync(ct, db => db.NewsEntries.AsNoTracking()
             .Where(entry => entry.SubscriptionId == subscription && !entry.FromPrivateFeed
                 && ModelFeeds(db).Any(feed => feed.Id == subscription))
             .OrderByDescending(entry => entry.PublishedAtUtc ?? entry.FirstSeenAtUtc).ThenBy(entry => entry.Key)
             .Take(limit).Select(entry => new ModelFeedExcerpt(entry.Key, entry.Title, entry.Excerpt,
-                entry.PublishedAtUtc ?? entry.FirstSeenAtUtc)).ToListAsync(ct));
+                entry.PublishedAtUtc ?? entry.FirstSeenAtUtc, entry.Url)).ToListAsync(ct));
 
     private static IQueryable<NewsSubscription> ModelFeeds(TayOsDbContext db) =>
         db.NewsSubscriptions.AsNoTracking().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired

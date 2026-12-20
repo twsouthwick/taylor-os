@@ -91,15 +91,58 @@ public sealed class AgentRunsTabTests
         Assert.Equal("Cancelled", tab.Find(".run-list .status-chip").TextContent);
     }
 
+    [Fact]
+    public async Task BuiltInLaunchRequiresAnExplicitSourceAndConsentAndFollowsTheNewRun()
+    {
+        var owner = Guid.NewGuid();
+        var current = Run(WorkItemStatus.Queued);
+        var history = Substitute.For<IAgentRunsPaneSource>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([current], null));
+        history.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(current, null, null));
+        var catalog = Substitute.For<IBuiltInAgentsPaneSource>();
+        catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
+            [new("test.brief", "1", "Daily Briefing", "Summarize sources.",
+                [new("test.mail", "Mail", "Read mail.", false, [], "Connect and sync a mailbox in Mail."),
+                    new("test.feed", "News", "Read news.", true, [new("feed-1", "Selected feed")])], 1)], null));
+        catalog.StartAsync("test.brief", "1", Arg.Is<IReadOnlyDictionary<string, string>>(
+                items => items.Count == 1 && items["test.feed"] == "feed-1"), true, Arg.Any<CancellationToken>())
+            .Returns(new BuiltInAgentStart(current.Id, null));
+        await using var ui = CreateContext(history, owner, out _, catalog);
+        var tab = Render(ui, owner);
+
+        tab.Find("section[aria-label='Built-in agents'] select").Change("0");
+        Assert.Contains("Connect and sync a mailbox", tab.Markup);
+        Assert.Contains("News (required)", tab.Markup);
+        Assert.True(RunButton().HasAttribute("disabled"));
+        tab.Find("input[type=checkbox]").Change(true);
+        Assert.True(RunButton().HasAttribute("disabled"));
+        tab.Find(".built-in-source:last-child select").Change("feed-1");
+        Assert.True(RunButton().HasAttribute("disabled"));
+        tab.Find("input[type=checkbox]").Change(true);
+        Assert.False(RunButton().HasAttribute("disabled"));
+        RunButton().Click();
+        tab.WaitForAssertion(() => Assert.Contains("Agent run queued.", tab.Markup));
+        await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
+
+        AngleSharp.Dom.IElement RunButton() => tab.FindAll("section[aria-label='Built-in agents'] button").Last();
+    }
+
     private static AgentRunSummary Run(WorkItemStatus status) => new(Guid.NewGuid(), "briefing", "v2", "Scheduled",
         status, Now.AddMinutes(-5), Now.AddMinutes(-4), Now, Now, false, status.ToString());
 
-    private static BunitContext CreateContext(IAgentRunsPaneSource source, Guid owner, out FakeOwnerChanges changes)
+    private static BunitContext CreateContext(IAgentRunsPaneSource source, Guid owner, out FakeOwnerChanges changes,
+        IBuiltInAgentsPaneSource? catalog = null)
     {
         var ui = new BunitContext();
         changes = new FakeOwnerChanges(owner);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
         ui.Services.AddSingleton(source);
+        if (catalog is null)
+        {
+            catalog = Substitute.For<IBuiltInAgentsPaneSource>();
+            catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage([], null));
+        }
+        ui.Services.AddSingleton(catalog);
         ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
         return ui;
     }

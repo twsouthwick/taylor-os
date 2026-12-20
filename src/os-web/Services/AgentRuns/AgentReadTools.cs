@@ -1,5 +1,6 @@
 using TayOs.Calendar;
 using TayOs.Mail;
+using TayOs.Models;
 using TayOs.Services.News;
 
 namespace TayOs.Services.AgentRuns;
@@ -11,6 +12,15 @@ internal sealed record RecentItemsArguments(int? Limit = null)
 }
 
 internal sealed record AgentExcerpt(string Reference, string Title, DateTimeOffset? Timestamp, string? Excerpt = null);
+
+internal sealed record AgentReadItem(AgentExcerpt Excerpt, string? Link = null)
+{
+    internal AgentRunSource Source(string category)
+    {
+        var source = new AgentRunSource($"{category}: {Excerpt.Title}", Link);
+        return source with { Url = source.SafeLink()?.AbsoluteUri };
+    }
+}
 
 internal sealed record AgentExcerpts(AgentExcerpt[] UntrustedSourceItems)
 {
@@ -27,56 +37,72 @@ internal sealed record AgentExcerpts(AgentExcerpt[] UntrustedSourceItems)
             && !item.Reference.Any(char.IsControl) && item.Title.Length <= MaxTitle && item.Excerpt?.Length is not > MaxExcerpt);
 }
 
-internal sealed class ReadAgentMail(IMailContentSource? mail = null) : IAgentToolHandler<AgentAccountResource, RecentItemsArguments, AgentExcerpts>
+internal sealed class ReadAgentMail(IMailContentSource? mail = null, ITayOsUser? user = null)
+    : IAgentToolHandler<AgentAccountResource, RecentItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentAccountResource> context, RecentItemsArguments arguments,
-        CancellationToken ct)
+        CancellationToken ct) => new([.. (await ReadItemsAsync(context.Resource, arguments, false, ct)).Select(item => item.Excerpt)]);
+
+    internal async Task<AgentReadItem[]> ReadItemsAsync(AgentAccountResource resource, RecentItemsArguments arguments,
+        bool includeLinks, CancellationToken ct)
     {
         var source = mail ?? throw AgentRunToolBindings.AccessChanged();
-        var messages = await source.ReadMessagesAsync(context.Resource.Alias, arguments.Count, ct);
-        return new([.. messages.Take(arguments.Count)
-            .Select(message => AgentExcerpts.Item(message.Id, message.Subject, message.ReceivedAt, message.Body))]);
+        var messages = await source.ReadMessagesAsync(resource.Alias, arguments.Count, ct);
+        var account = includeLinks && user is not null ? await user.Accounts.GetAsync(resource.Alias, ct) : null;
+        var links = account?.Features.Get<IMessageLinkFeature>();
+        return [.. messages.Take(arguments.Count).Select(message => new AgentReadItem(
+            AgentExcerpts.Item(message.Id, message.Subject, message.ReceivedAt, message.Body),
+            message.ProviderMessageId is { } id ? links?.WebLink(id) : null))];
     }
 }
 
 internal sealed class ReadAgentNews(NewsSubscriptionStore news) : IAgentToolHandler<AgentFeedResource, RecentItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentFeedResource> context, RecentItemsArguments arguments,
-        CancellationToken ct) => new([.. (await news.ReadModelFeedExcerptsAsync(context.Resource.FeedId, arguments.Count, ct))
-            .Select(entry => AgentExcerpts.Item(entry.Key, entry.Title, entry.Timestamp, entry.Excerpt))]);
+        CancellationToken ct) => new([.. (await ReadItemsAsync(context.Resource, arguments, ct)).Select(item => item.Excerpt)]);
+
+    internal async Task<AgentReadItem[]> ReadItemsAsync(AgentFeedResource resource, RecentItemsArguments arguments,
+        CancellationToken ct) => [.. (await news.ReadModelFeedExcerptsAsync(resource.FeedId, arguments.Count, ct))
+            .Select(entry => new AgentReadItem(AgentExcerpts.Item(entry.Key, entry.Title, entry.Timestamp, entry.Excerpt), entry.Url))];
 }
 
 internal sealed class ReadAgentCalendar(TimeProvider clock, ICalendarAgenda? agenda = null)
     : IAgentToolHandler<AgentCalendarResource, RecentItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentCalendarResource> context, RecentItemsArguments arguments,
+        CancellationToken ct) => new([.. (await ReadItemsAsync(context.Resource, arguments, ct)).Select(item => item.Excerpt)]);
+
+    internal async Task<AgentReadItem[]> ReadItemsAsync(AgentCalendarResource selected, RecentItemsArguments arguments,
         CancellationToken ct)
     {
-        var selected = context.Resource;
         var source = agenda ?? throw AgentRunToolBindings.AccessChanged();
         var selection = await source.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct)
             ?? throw AgentRunToolBindings.AccessChanged();
         var now = clock.GetUtcNow();
         // Adapters preserve shifted end instants and represent date-only bounds as exclusive UTC midnights.
-        return new([.. selection.Calendar.Events.Where(item => !item.IsCancelled && item.End > now)
+        return [.. selection.Calendar.Events.Where(item => !item.IsCancelled && item.End > now)
             .OrderBy(item => item.Start).ThenBy(item => item.Id, StringComparer.Ordinal).Take(arguments.Count)
-            .Select(item => AgentExcerpts.Item(item.Id, item.Title, item.Start))]);
+            .Select(item => new AgentReadItem(AgentExcerpts.Item(item.Id, item.Title, item.Start), item.WebLink))];
     }
 }
 
 internal static class AgentReadToolRegistration
 {
+    internal const string Mail = "tayos.mail";
+    internal const string News = "tayos.news";
+    internal const string Calendar = "tayos.calendar";
+
     extension(ITayOsBuilder builder)
     {
         internal ITayOsBuilder AddAgentReadTools() =>
             builder.AddAgentTool<ReadAgentMail, AgentAccountResource, RecentItemsArguments, AgentExcerpts>(
-                "tayos.mail", "Read recent synced Inbox excerpts from the selected mailbox. Limit 1-10, default 5.",
+                Mail, "Read recent synced Inbox excerpts from the selected mailbox. Limit 1-10, default 5.",
                 ValidLimit, AgentExcerpts.Valid)
             .AddAgentTool<ReadAgentNews, AgentFeedResource, RecentItemsArguments, AgentExcerpts>(
-                "tayos.news", "Read recent saved public News excerpts from the selected feed. Limit 1-10, default 5.",
+                News, "Read recent saved public News excerpts from the selected feed. Limit 1-10, default 5.",
                 ValidLimit, AgentExcerpts.Valid)
             .AddAgentTool<ReadAgentCalendar, AgentCalendarResource, RecentItemsArguments, AgentExcerpts>(
-                "tayos.calendar", "Read upcoming events from the selected calendar's saved agenda. Limit 1-10, default 5.",
+                Calendar, "Read upcoming events from the selected calendar's saved agenda. Limit 1-10, default 5.",
                 ValidLimit, AgentExcerpts.Valid);
     }
 

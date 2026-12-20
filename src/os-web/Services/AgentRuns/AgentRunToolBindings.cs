@@ -154,7 +154,52 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
         }
     }
 
-    private async ValueTask<object?> ReadAsync(AgentRunToolBindings.Binding selected, AIFunctionArguments arguments, CancellationToken ct)
+    internal async ValueTask<AgentReadItem[]> ReadBriefingAsync(AgentRunToolBindings.Binding selected, CancellationToken ct) =>
+        await ReadCheckedAsync(selected, async token =>
+        {
+            RecentItemsArguments args = new();
+            var items = (selected.Tool.Id, selected.Resource) switch
+            {
+                (AgentReadToolRegistration.Mail, AgentAccountResource mail) =>
+                    await services.GetRequiredService<ReadAgentMail>().ReadItemsAsync(mail, args, true, token).WaitAsync(token),
+                (AgentReadToolRegistration.News, AgentFeedResource feed) =>
+                    await services.GetRequiredService<ReadAgentNews>().ReadItemsAsync(feed, args, token).WaitAsync(token),
+                (AgentReadToolRegistration.Calendar, AgentCalendarResource calendar) =>
+                    await services.GetRequiredService<ReadAgentCalendar>().ReadItemsAsync(calendar, args, token).WaitAsync(token),
+                _ => throw AgentRunToolBindings.AccessChanged()
+            };
+            var excerpts = new AgentExcerpts([.. items.Select(item => item.Excerpt)]);
+            if (!AgentExcerpts.Valid(excerpts))
+            {
+                throw new AgentToolContractException("A briefing source returned invalid excerpts.");
+            }
+            CheckSize(JsonSerializer.SerializeToElement(excerpts));
+            return items;
+        }, ct);
+
+    private async ValueTask<object?> ReadAsync(AgentRunToolBindings.Binding selected, AIFunctionArguments arguments, CancellationToken ct) =>
+        await ReadCheckedAsync(selected, async token =>
+        {
+            var input = JsonSerializer.SerializeToElement<IDictionary<string, object?>>(arguments);
+            if (Encoding.UTF8.GetByteCount(input.GetRawText()) > MaxArgumentsBytes)
+            {
+                throw new JobFailedException("agent_tool_contract", "The agent supplied too much tool input.");
+            }
+            var result = await selected.Tool.ReadAsync(services, authorization.OwnerId, selected.Resource, input, token).WaitAsync(token);
+            CheckSize(result);
+            return result;
+        }, ct);
+
+    private static void CheckSize(JsonElement result)
+    {
+        if (Encoding.UTF8.GetByteCount(result.GetRawText()) > MaxResultBytes)
+        {
+            throw new JobFailedException("agent_tool_limit", "A selected tool returned too much data.");
+        }
+    }
+
+    private async ValueTask<TResult> ReadCheckedAsync<TResult>(AgentRunToolBindings.Binding selected,
+        Func<CancellationToken, Task<TResult>> read, CancellationToken ct)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runToken);
         var token = linked.Token;
@@ -168,17 +213,8 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
                 throw new JobFailedException("agent_tool_limit", "The agent exceeded its read-tool budget.");
             }
 
-            var input = JsonSerializer.SerializeToElement<IDictionary<string, object?>>(arguments);
-            if (Encoding.UTF8.GetByteCount(input.GetRawText()) > MaxArgumentsBytes)
-            {
-                throw new JobFailedException("agent_tool_contract", "The agent supplied too much tool input.");
-            }
             await RecheckAsync();
-            var result = await selected.Tool.ReadAsync(services, authorization.OwnerId, selected.Resource, input, token).WaitAsync(token);
-            if (Encoding.UTF8.GetByteCount(result.GetRawText()) > MaxResultBytes)
-            {
-                throw new JobFailedException("agent_tool_limit", "A selected tool returned too much data.");
-            }
+            var result = await read(token);
             await RecheckAsync();
             token.ThrowIfCancellationRequested();
             _readTargets.Add(selected.Approval.Selection.Target);

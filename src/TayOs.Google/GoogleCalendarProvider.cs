@@ -56,7 +56,7 @@ internal sealed class GoogleCalendarProvider(HttpClient client, bool isCurrentCl
                 list.ShowDeleted = false;
                 list.MaxResults = 250;
                 list.TimeZone = "UTC";
-                list.Fields = "items(id,iCalUID,summary,status,transparency,start,end,attendees(email,responseStatus)),nextPageToken";
+                list.Fields = "items(id,iCalUID,summary,status,transparency,start,end,htmlLink,attendees(email,responseStatus)),nextPageToken";
                 list.PageToken = pageToken;
                 return list;
             }, page => (page.Items, page.NextPageToken), accessToken, ct))
@@ -146,7 +146,7 @@ internal sealed class GoogleCalendarProvider(HttpClient client, bool isCurrentCl
             startInstant, endInstant, allDayStart, allDayEnd,
             string.Equals(item.Transparency, "transparent", StringComparison.Ordinal) ? "free" : "busy",
             OwnResponse(item, self),
-            string.Equals(item.Status, "cancelled", StringComparison.Ordinal));
+            string.Equals(item.Status, "cancelled", StringComparison.Ordinal)) { WebLink = item.HtmlLink };
     }
 
     // The signed-in user's own response, in Outlook's vocabulary, so BlocksTime treats both providers alike. Google's

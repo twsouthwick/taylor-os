@@ -5,6 +5,7 @@ public sealed record CalendarEvent(string Id, string? MeetingId, string Title,
     string Availability, string Response, bool IsCancelled)
 {
     public bool HasUnknownAllDayDates { get; init; }
+    public string? WebLink { get; init; }
 
     public bool BlocksTime => !IsCancelled && AllDayStart is null && !HasUnknownAllDayDates && End > Start
         && !string.Equals(Availability, "free", StringComparison.OrdinalIgnoreCase)

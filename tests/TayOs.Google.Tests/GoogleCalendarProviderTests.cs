@@ -78,7 +78,7 @@ public sealed class GoogleCalendarProviderTests
                 2 => """{"items":[{"id":"team#holiday@group.v.calendar.google.com","summary":"Holidays"}]}""",
                 3 => """{"items":[],"nextPageToken":"events2"}""",
                 4 => """
-                     {"items":[{"id":"timed","summary":"Planning","start":{"dateTime":"2026-03-09T10:00:00Z"},
+                     {"items":[{"id":"timed","summary":"Planning","htmlLink":"https://calendar.google.com/calendar/event?eid=timed","start":{"dateTime":"2026-03-09T10:00:00Z"},
                      "end":{"dateTime":"2026-03-09T11:00:00Z"}}]}
                      """,
                 5 => """
@@ -103,8 +103,10 @@ public sealed class GoogleCalendarProviderTests
             (events["singleEvents"].ToString(), events["timeZone"].ToString(), events["timeMin"].ToString(), events["timeMax"].ToString()));
         Assert.Equal("events2", QueryHelpers.ParseQuery(requests[3].Query)["pageToken"].ToString());
         Assert.Equal("/calendar/v3/calendars/team%23holiday%40group.v.calendar.google.com/events", requests[4].AbsolutePath);
-        Assert.Equal("Planning", Assert.Single(calendars[0].Events).Title);
-        Assert.Contains("attendees(email,responseStatus)", QueryHelpers.ParseQuery(requests[2].Query)["fields"].ToString());
+        var planning = Assert.Single(calendars[0].Events);
+        Assert.Equal("Planning", planning.Title);
+        Assert.Equal("https://calendar.google.com/calendar/event?eid=timed", planning.WebLink);
+        Assert.Contains("htmlLink,attendees(email,responseStatus)", events["fields"].ToString());
         var holiday = calendars[1].Events[0];
         // On a shared calendar, Google marks that calendar's attendee as self; the user's own declined response wins.
         var shared = calendars[1].Events[1];

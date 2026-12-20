@@ -13,6 +13,8 @@
         <PaneCommandBar Title="Agent runs" />
     </CommandBar>
     <ChildContent>
+        <BuiltInAgents OnStarted="FollowStartedAsync" />
+        <h3>Run history</h3>
         @if (_listFailed)
         {
             <PaneState Kind="PaneStateKind.Error" ActionText="Try again" OnAction="LoadListAsync">Agent history is temporarily unavailable.</PaneState>
@@ -153,6 +155,12 @@
         return LoadDetailAsync();
     }
 
+    private async Task FollowStartedAsync(Guid id)
+    {
+        _cursor = null;
+        await Task.WhenAll(LoadListAsync(), SelectAsync(id));
+    }
+
     private async Task LoadListAsync()
     {
         var version = ++_listVersion;
@@ -269,6 +277,16 @@
         else
         {
             <p>The saved result couldn't be read. Start a new run to generate a result.</p>
+        }
+        @if (result.SourceStatuses.Count > 0)
+        {
+            <h5>Source status</h5>
+            <ul>
+                @foreach (var status in result.SourceStatuses)
+                {
+                    <li>@status</li>
+                }
+            </ul>
         }
         @if (result.Sources.Count > 0)
         {

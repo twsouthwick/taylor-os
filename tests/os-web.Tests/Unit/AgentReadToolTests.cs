@@ -117,7 +117,7 @@ public sealed class AgentReadToolTests
         if (changeConsent) test.ConsentRevision = Guid.NewGuid();
         else test.GrantRevision = Guid.NewGuid();
 
-        var admission = new AgentRunAdmission(test.Bindings);
+        var admission = new AgentRunAdmission(test.Bindings, test.Definitions);
         await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(), null!, default));
         var stale = await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(approval), null!, default));
         Assert.Equal(changeConsent ? "agent_inference_not_authorized" : "agent_target_access", stale.ErrorCode);
@@ -178,6 +178,7 @@ public sealed class AgentReadToolTests
         public AgentToolResource Resource { get; }
         public AgentRunToolSelection Selection { get; }
         public AgentRunToolBindings Bindings { get; }
+        public BuiltInAgentCatalog Definitions { get; }
         public List<(Guid Owner, AgentToolResource Resource)> Reads { get; } = [];
         public Func<string> ReadText { get; set; } = () => "Untrusted synthetic excerpt.";
 
@@ -214,6 +215,7 @@ public sealed class AgentReadToolTests
             _services = builder.Services.BuildServiceProvider(validateScopes: true);
             _scope = _services.CreateScope();
             Bindings = new(_scope.ServiceProvider, _user, Access, _consent);
+            Definitions = new(_services);
         }
 
         public async Task ExecuteAsync(string definitionId, Func<AgentRequest, Task> run)
@@ -242,7 +244,7 @@ public sealed class AgentReadToolTests
             var options = Substitute.For<IOptionsMonitor<TayOs.Services.AgentRuns.AgentRunOptions>>();
             options.CurrentValue.Returns(new TayOs.Services.AgentRuns.AgentRunOptions { AllowHostedInference = true });
             var handler = new AgentRunJobHandler(store, Bindings, _user, factory, Options.Create(new CopilotOptions()), options,
-                TimeProvider.System);
+                TimeProvider.System, Definitions);
 
             await handler.RunAsync(payload, new WorkerJobExecution(job, Substitute.For<IJobLeaseStore>()), default);
         }

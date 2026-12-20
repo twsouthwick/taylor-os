@@ -48,7 +48,7 @@ public sealed class GraphCalendarProviderTests
                 3 => $$"""
                      {"value":[{"id":"all-day","iCalUId":"uid","subject":"Holiday","isAllDay":true,"isCancelled":false,"showAs":"free",
                      "start":{"dateTime":"2026-03-08T{{startTime}}","timeZone":"UTC"},"end":{"dateTime":"2026-03-09T{{endTime}}","timeZone":"UTC"},
-                     "originalStartTimeZone":"{{zone}}"}]}
+                     "originalStartTimeZone":"{{zone}}","webLink":"https://outlook.office.com/calendar/item/all-day"}]}
                      """,
                 _ => throw new InvalidOperationException("Unexpected provider request.")
             };
@@ -59,10 +59,11 @@ public sealed class GraphCalendarProviderTests
         Assert.StartsWith("/v1.0/me/calendars/cal/calendarView?", paths[1]);
         Assert.Contains("startDateTime=2026-03-09T00%3A00%3A00.0000000%2B00%3A00", paths[1]);
         Assert.Contains("endDateTime=2026-03-16T00%3A00%3A00.0000000%2B00%3A00", paths[1]);
-        Assert.Contains("%24select=id,iCalUId,subject,start,end,originalStartTimeZone,isAllDay,isCancelled,showAs,responseStatus",
+        Assert.Contains("%24select=id,iCalUId,subject,start,end,originalStartTimeZone,isAllDay,isCancelled,showAs,responseStatus,webLink",
             paths[1]);
         Assert.Equal("/v1.0/me/calendars/cal/calendarView?$skiptoken=page2", paths[2]);
         var entry = Assert.Single(calendar.Events);
+        Assert.Equal("https://outlook.office.com/calendar/item/all-day", entry.WebLink);
         Assert.Equal(new DateOnly(2026, 3, 8), entry.AllDayStart);
         Assert.Equal(new DateOnly(2026, 3, 9), entry.AllDayEnd);
     }

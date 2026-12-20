@@ -10,6 +10,7 @@ internal readonly record struct AgentSourceRevision(Guid Grant, Guid Selection =
 
 internal interface IAgentSourceAccess
 {
+    Task<Guid?> ReadCalendarGrantAsync(string alias, CancellationToken ct);
     Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct);
 }
 
@@ -22,12 +23,15 @@ internal sealed class AgentSourceAccess(IConnectedAccountStore accounts, IConnec
         AgentAccountTarget account => services.GetService<IMailContentSource>() is not null
             && await AccountRevisionAsync<IInboxChangesFeature>(account.Alias, ct) is { } grant ? new(grant) : null,
         AgentCalendarTarget selected => services.GetService<ICalendarAgenda>() is { } calendar
-            && await AccountRevisionAsync<ICalendarReadFeature>(selected.AccountAlias, ct) is { } grant
+            && await ReadCalendarGrantAsync(selected.AccountAlias, ct) is { } grant
             && await calendar.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct) is { } selection
                 ? new(grant, selection.Revision) : null,
         AgentFeedTarget feed => await news.ReadModelFeedRevisionAsync(feed.FeedId, ct) is { } grant ? new(grant) : null,
         _ => null
     };
+
+    public Task<Guid?> ReadCalendarGrantAsync(string alias, CancellationToken ct) =>
+        AccountRevisionAsync<ICalendarReadFeature>(alias, ct);
 
     private async Task<Guid?> AccountRevisionAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class =>
         await accounts.GetGrantAsync(alias, ct) is { Revision: var revision } grant && grant.ConnectionId == alias

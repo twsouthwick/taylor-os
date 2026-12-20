@@ -31,7 +31,11 @@ internal sealed record AgentNamedTarget(string Key) : AgentRunTarget;
 
 internal sealed record AgentRunToolSelection(string Id, AgentRunTarget Target);
 
-internal sealed record AgentDefinitionSnapshot(string Id, string Revision, string Instructions, AgentRunToolSelection[] Tools);
+internal sealed record AgentDefinitionSnapshot(string Id, string Revision, string Instructions, AgentRunToolSelection[] Tools)
+{
+    public string? BuiltInTitle { get; init; }
+    public string? BuiltInFingerprint { get; init; }
+}
 
 internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot Definition, AgentRunTrigger Trigger,
     bool HostedInferenceApproved, AgentRunAuthorization? Authorization = null)
@@ -39,6 +43,8 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
     internal bool IsValid => SnapshotId != Guid.Empty && Enum.IsDefined(Trigger)
         && Definition is not null && IsReference(Definition.Id, 128) && IsReference(Definition.Revision, 128)
         && !string.IsNullOrWhiteSpace(Definition.Instructions) && Definition.Instructions.Length <= 16_000
+        && (Definition.BuiltInTitle is null ? Definition.BuiltInFingerprint is null
+            : IsReference(Definition.BuiltInTitle, 160) && Definition.BuiltInFingerprint is { Length: 64 })
         && Definition.Tools is { Length: <= 16 } && Definition.Tools.All(selection => selection is not null
             && IsReference(selection.Id, 128) && selection.Target switch
             {
@@ -99,13 +105,14 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
             : null;
 }
 
-internal sealed class AgentRunAdmission(AgentRunToolBindings tools) : IJobAdmissionPolicy
+internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgentCatalog definitions) : IJobAdmissionPolicy
 {
     public JobKind Kind => AgentRunService.Kind;
 
     public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         var input = Read(request);
+        definitions.Validate(input.Definition);
         if (request.ConnectionAlias is not null)
         {
             throw AgentRunToolBindings.AccessChanged();
@@ -209,12 +216,14 @@ internal static class AgentRunRegistration
             {
                 return builder;
             }
-            services.AddOptions<AgentRunOptions>().BindConfiguration("AgentRuns");
+            // Resolve the catalog at startup, after every plugin has registered its tools and definitions.
+            services.AddOptions<AgentRunOptions>().BindConfiguration("AgentRuns")
+                .Validate<BuiltInAgentCatalog>((_, _) => true).ValidateOnStart();
             services.TryAddScoped<AgentRunService>();
             services.TryAddScoped<IAgentRunStore, AgentRunStore>();
             services.TryAddScoped<AgentRunToolBindings>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>());
-            return builder.AddAgentInferenceConsent().AddAgentSourceAccess()
+            return builder.AddAgentInferenceConsent().AddAgentSourceAccess().AddBuiltInAgentCatalog()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
                 connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
         }

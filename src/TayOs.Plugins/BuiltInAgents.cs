@@ -1,0 +1,47 @@
+using System.Collections.Immutable;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace TayOs.Plugins;
+
+public sealed record BuiltInAgentTool(string Id, bool Required);
+
+/// <summary>A shared, read-only definition. Publish a new version when its behavior changes.</summary>
+public sealed record BuiltInAgentDefinition(string Id, string Version, string Title, string Description,
+    string Instructions, ImmutableArray<BuiltInAgentTool> Tools);
+
+public static class BuiltInAgentExtensions
+{
+    extension(ITayOsBuilder builder)
+    {
+        public ITayOsBuilder AddBuiltInAgent(BuiltInAgentDefinition definition)
+        {
+            ArgumentNullException.ThrowIfNull(definition);
+            if (!ValidId(definition.Id, 128) || !ValidText(definition.Version, 128) || !ValidText(definition.Title, 160)
+                || !ValidText(definition.Description, 512) || string.IsNullOrWhiteSpace(definition.Instructions)
+                || definition.Instructions.Length > 16_000 || definition.Tools.IsDefault || definition.Tools.Length > 16
+                || definition.Tools.Any(tool => tool is null || !ValidId(tool.Id, 64))
+                || definition.Tools.Select(tool => tool.Id).Distinct(StringComparer.Ordinal).Count() != definition.Tools.Length)
+            {
+                throw new ArgumentException("Invalid built-in agent definition.", nameof(definition));
+            }
+
+            var services = builder.Builder.Services;
+            var key = (definition.Id, definition.Version);
+            if (services.Any(service => service.ServiceType == typeof(BuiltInAgentDefinition) && Equals(service.ServiceKey, key)))
+            {
+                throw new InvalidOperationException($"Built-in agent '{definition.Id}' version '{definition.Version}' is already registered.");
+            }
+            services.TryAddKeyedSingleton(key, definition);
+            return builder;
+        }
+    }
+
+    private static bool ValidText(string value, int max) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= max && !value.Any(char.IsControl)
+        && value == value.Trim();
+
+    private static bool ValidId(string id, int max) => id is { Length: > 0 } && id.Length <= max && id.Contains('.')
+        && id.Split('.').All(part => part.Length > 0 && char.IsAsciiLetterLower(part[0])
+            && part.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'));
+}
