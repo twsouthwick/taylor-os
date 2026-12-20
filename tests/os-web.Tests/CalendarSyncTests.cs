@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.Hosting;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,8 +27,14 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
     {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        var builder = Host.CreateApplicationBuilder();
+        builder.TayOs.AddCalendar().AddConnectedAccountState().AddJobStateStore();
+        var services = builder.Services;
+        await using var database = await postgres.CreateEmptyAsync();
+        await using var model = services.BuildServiceProvider();
+        var plugins = model.GetServices<IDbModelBuilderPlugin>().ToArray();
+        var factory = database.CreateContextFactory(plugins);
+        await PostgresTestDatabase.ApplyMigrationsAsync(factory, services);
         var contexts = new OwnerContexts(factory);
         var signals = new JobSignals();
         var fake = new FakeMailProvider();
@@ -38,20 +45,23 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         ConnectedAccountStore connections(Guid owner) => new(contexts.For(owner), TestUsers.User(owner), protection, clock, changes);
         var options = Options.Create(new JobRunnerOptions { LeaseDuration = TimeSpan.FromMinutes(1) });
         var systemJobs = new PostgresJobSystemStore(factory, options, changes, signals, cache);
-        var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(changes);
         services.AddOwnerChanges();
         services.AddSingleton(factory);
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddTaylorOsExecutionScopes();
+        services.AddSingleton(signals);
+        services.AddSingleton(cache);
+        services.AddScoped<PostgresJobQueue>();
+        services.AddScoped<IJobQueue>(sp => sp.GetRequiredService<PostgresJobQueue>());
+        services.AddScoped<PostgresAgentOrchestrator>();
         services.AddScoped<IConnectedAccountStore>(sp => new ConnectedAccountStore(sp.GetRequiredService<IUserDbContextFactory>(),
             sp.GetRequiredService<ICurrentUser>(), protection, clock, changes));
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(clock);
         services.AddHybridCache();
         services.AddSingleton<ISharedCache, SharedCache>();
-        SyncCalendarJobHandler.Register(services);
         services.AddCalendarPaneInputs();
         services.AddOptions().AddSingleton<ConnectedAccountScopes>();
         // Tokens that expire during the test are renewed through the account binding, as in production.
@@ -83,6 +93,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             var features = new FeatureCollection();
             features.Set<IUserAccounts>(sp.GetRequiredService<ConnectedAccountResolver>());
             var user = Substitute.For<ITayOsUser>();
+            user.Id.Returns(sp.GetRequiredService<ICurrentUser>().User.Id);
             user.Features.Returns(features);
             return user;
         });
@@ -245,12 +256,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
                 a => a.Provider == providerName && a.DisplayName == subject).Id;
         }
 
-        PostgresAgentOrchestrator JobsFor(Guid id)
-        {
-            var user = new TestCurrentUser(id);
-            return new(new PostgresJobQueue(new UserDbContextFactory(user, contexts.Factory), user, signals, cache, changes, registrations: TestJobRegistrations.Platform),
-                provider.GetServices<JobRegistration>());
-        }
+        PostgresAgentOrchestrator JobsFor(Guid id) => provider.For<PostgresAgentOrchestrator>(id);
 
         Task<WorkItemProgress> QueueAsync(Guid id, string alias) => JobsFor(id).QueueAsync(new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: alias));
 
@@ -258,7 +264,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         {
             var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
             await using var scope = provider.CreateUserScope(job.OwnerId);
-            var handler = Assert.Single(scope.ServiceProvider.GetServices<JobRegistration>());
+            var handler = Assert.Single(scope.ServiceProvider.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
             JobOutcome outcome;
             try
             {

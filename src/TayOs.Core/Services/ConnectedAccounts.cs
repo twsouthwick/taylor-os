@@ -87,6 +87,12 @@ public sealed class AccountFeatureDenials(IReadOnlySet<Type> features)
     public IReadOnlySet<Type> Features { get; } = features;
 }
 
+/// <summary>Features with requested scopes that the stored grant does not allow.</summary>
+public sealed class AccountFeatureGrantRequirements(IReadOnlySet<Type> features)
+{
+    public IReadOnlySet<Type> Features { get; } = features;
+}
+
 /// <summary>A copy of a feature collection that rejects changes.</summary>
 public sealed class ReadOnlyFeatureCollection : IFeatureCollection
 {

@@ -1,0 +1,57 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Plugins;
+using TayOs.Services;
+
+namespace TayOs.Calendar;
+
+internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache cache, TimeProvider clock,
+    ITayOsUser user, IOwnerChangePublisher changes) : ICalendarAgenda
+{
+    public async Task<CalendarAccount[]> ReadAsync(CancellationToken ct)
+    {
+        var settings = await store.ReadAsync(ct);
+        var accounts = new CalendarAccount[settings.Length];
+        for (var i = 0; i < settings.Length; i++)
+        {
+            var (account, excluded, syncedAt) = settings[i];
+            var snapshot = await cache.ReadAsync(CacheScope.Connection(user.Id, account.Alias, account.CacheGeneration), ct);
+            var now = clock.GetUtcNow();
+            var due = syncedAt is { } synced && (snapshot is null || now - synced >= CalendarAgendaCache.RefreshInterval);
+            accounts[i] = new(account.Alias, account.DisplayName, snapshot, excluded, syncedAt)
+            {
+                RefreshKey = due ? CalendarAgendaCache.RefreshKey(account.Alias, account.CacheGeneration, now) : null,
+                SupportsChanges = (await user.Accounts.GetAsync(account.Alias, ct))?.Features.Get<ICalendarWriteFeature>() is not null
+            };
+        }
+        return accounts;
+    }
+
+    public async Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(calendarId) || calendarId.Length > 1024
+            || await store.ReadConnectionAsync(alias, ct) is not { } connection)
+        {
+            return false;
+        }
+        var snapshot = await cache.ReadAsync(CacheScope.Connection(user.Id, alias, connection.Generation), ct);
+        if (snapshot?.Calendars.Any(calendar => calendar.Id == calendarId) != true
+            || !await store.SetIncludedAsync(connection, calendarId, included, ct))
+        {
+            return false;
+        }
+        changes.Publish(user.Id, CalendarTopics.Calendar(alias));
+        return true;
+    }
+}
+
+internal static class CalendarAgendaRegistration
+{
+    extension(ITayOsBuilder builder)
+    {
+        internal ITayOsBuilder AddCalendarAgenda()
+        {
+            builder.Builder.Services.TryAddScoped<ICalendarAgenda, CalendarAgenda>();
+            return builder;
+        }
+    }
+}

@@ -16,6 +16,7 @@ on:
       - src/TayOs.Microsoft/**
       - src/TayOs.Panes/**
       - src/TayOs.Rss/**
+      - src/TayOs.Calendar/**
       - src/TayOs.ServiceDefaults/**
       - .github/workflows/container.yml
   push:

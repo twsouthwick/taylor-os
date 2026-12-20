@@ -19,6 +19,8 @@ internal sealed partial class PostgresJobSystemStore
 {
     public JobResult? ReadResult(JobSnapshot job) => cache.ReadJobResult(job);
 
+    public bool PreservesWriteReceipts(JobKind kind) => _receiptKinds.Contains(kind);
+
     public async Task<bool> IsCancellationRequestedAsync(JobSnapshot job, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
@@ -35,7 +37,7 @@ internal sealed partial class PostgresJobSystemStore
             UPDATE jobs SET "LeaseUntil" = clock_timestamp() + {_options.LeaseDuration}
             WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
               AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
-              AND (NOT "CancelRequested" OR {job.Kind == CalendarJobKinds.ApplyCalendarChanges})
+              AND (NOT "CancelRequested" OR {PreservesWriteReceipts(job.Kind)})
             """, ct);
         await transaction.CommitAsync(ct);
         return updated != 0;
@@ -44,9 +46,10 @@ internal sealed partial class PostgresJobSystemStore
     public Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
         CheckpointCoreAsync(job, checkpoint, progress, message, result, allowAfterCancellation: false, ct);
 
-    public Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
-        CheckpointCoreAsync(job, checkpoint, progress, message, result,
-            allowAfterCancellation: job.Kind == CalendarJobKinds.ApplyCalendarChanges, ct);
+    public Task<bool> CheckpointWriteReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
+        PreservesWriteReceipts(job.Kind)
+            ? CheckpointCoreAsync(job, checkpoint, progress, message, result, allowAfterCancellation: true, ct)
+            : throw new InvalidOperationException($"Write receipts are not registered for {job.Kind}.");
 
     private async Task<bool> CheckpointCoreAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result,
         bool allowAfterCancellation, CancellationToken ct)
@@ -113,6 +116,6 @@ internal sealed partial class PostgresJobSystemStore
         // Serialize capacity checks with renewals so an uncommitted renewal cannot hide an occupied slot.
         db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended('taylor-os:web-job-capacity', 0))", ct);
 
-    internal static async Task<DateTimeOffset> DatabaseTimeAsync(TayOsDbContext db, CancellationToken ct) =>
+    internal static async Task<DateTimeOffset> DatabaseTimeAsync(TayOsDbContextBase db, CancellationToken ct) =>
         (await db.Database.SqlQuery<DateTimeOffset>($"""SELECT clock_timestamp() AS "Value" """).ToListAsync(ct)).Single();
 }

@@ -16,7 +16,8 @@ internal interface IJobLeaseStore
     Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct);
     Task<bool> IsCancellationRequestedAsync(JobSnapshot job, CancellationToken ct);
     Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
-    Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
+    bool PreservesWriteReceipts(JobKind kind);
+    Task<bool> CheckpointWriteReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct);
     Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error,
         JobResult? result, TimeSpan delay, CancellationToken ct, bool requireCancellation = false);
     JobResult? ReadResult(JobSnapshot job);
@@ -47,10 +48,11 @@ internal interface INewsRefreshScheduleStore
 /// Schedulers only list candidates; admission rechecks eligibility under the owner lock.
 /// </summary>
 internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> contexts, IOptions<JobRunnerOptions> options,
-    IOwnerChangePublisher changes, JobSignals signals, ProtectedCache cache)
+    IOwnerChangePublisher changes, JobSignals signals, ProtectedCache cache, IEnumerable<IJobWriteReceiptPolicy>? receiptPolicies = null)
     : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, IInboxTriageScheduleStore, INewsRefreshScheduleStore
 {
     private readonly JobRunnerOptions _options = options.Value;
+    private readonly HashSet<JobKind> _receiptKinds = (receiptPolicies ?? []).Select(policy => policy.Kind).ToHashSet();
 
     internal static void Register(IServiceCollection services)
     {

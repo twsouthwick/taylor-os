@@ -60,6 +60,8 @@ public sealed class ConnectedAccountResolverTests
         Assert.Equal(inbox, account.Features.Get<IInboxChangesFeature>() is not null);
         Assert.Equal(calendar, account.Features.Get<ICalendarReadFeature>() is not null);
         Assert.Equal(calendarWrite, account.Features.Get<ICalendarWriteFeature>() is not null);
+        Assert.Equal(provider == ConnectedAccountProviders.Graph && !calendar,
+            account.Features.Get<AccountFeatureGrantRequirements>()?.Features.Contains(typeof(ICalendarWriteFeature)) == true);
         Assert.Equal(move, account.Features.Get<IMailMoveFeature>() is not null);
         Assert.Equal(inbox, account.Features.Get<IConversationFeature>() is not null);
         Assert.Equal(inbox, account.Features.Get<IMessageLinkFeature>() is not null);
@@ -82,6 +84,7 @@ public sealed class ConnectedAccountResolverTests
         Assert.Null(denied.Features.Get<ICalendarWriteFeature>());
         Assert.Throws<InvalidOperationException>(() => denied.Features.GetRequiredFeature<ICalendarWriteFeature>());
         Assert.True(denied.IsNotAllowed<ICalendarWriteFeature>());
+        Assert.False(denied.Features.Get<AccountFeatureGrantRequirements>()?.Features.Contains(typeof(ICalendarWriteFeature)) == true);
         Assert.False(denied.IsNotAllowed<ICalendarReadFeature>());
         Assert.NotNull(denied.Features.Get<ICalendarReadFeature>());
         Assert.NotNull(denied.Features.Get<IInboxChangesFeature>());
@@ -207,6 +210,9 @@ public sealed class ConnectedAccountResolverTests
 
         Assert.Null(await resolver.GetAsync("alias-1", default));
         Assert.Null(await resolver.GetAsync("alias-2", default));
+        Assert.Equal((null, true), await resolver.ResolveAsync("alias-1", default));
+        Assert.Equal((null, false), await resolver.ResolveAsync("alias-2", default));
+        Assert.Equal((null, false), await resolver.ResolveAsync("missing", default));
     }
 
     [Fact]

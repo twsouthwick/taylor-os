@@ -238,10 +238,10 @@ internal sealed class JobWorker(
                     await execution.CancelAsync();
                     return;
                 }
-                if (job.Kind == CalendarJobKinds.ApplyCalendarChanges && !execution.IsCancellationRequested
+                if (leases.PreservesWriteReceipts(job.Kind) && !execution.IsCancellationRequested
                     && await leases.IsCancellationRequestedAsync(job, ct))
                 {
-                    // Keep the lease while the in-flight Graph request finishes and its receipt is recorded.
+                    // Keep the lease while the in-flight provider request finishes and records its receipt.
                     await execution.CancelAsync();
                 }
             }

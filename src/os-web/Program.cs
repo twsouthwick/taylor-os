@@ -27,8 +27,8 @@ internal static class DashboardHost
         registerProviders(builder.TayOs);
         // Enables the OAuth schemes of the account providers registered above.
         builder.AddConnectedAccounts(readAccountSetting);
-        builder.TayOs.AddNews();
-        var embeddingDiagnostic = AddMailAndCalendar(builder.Services, builder.Configuration);
+        builder.TayOs.AddNews().AddCalendar();
+        var embeddingDiagnostic = AddMail(builder.Services, builder.Configuration);
 
         var app = builder.Build();
         if (embeddingDiagnostic is not null)
@@ -41,8 +41,8 @@ internal static class DashboardHost
         return app;
     }
 
-    // Moves into TayOs.Mail (#334, #335) and TayOs.Calendar (#333), which register these through AddMail() and AddCalendar().
-    private static string? AddMailAndCalendar(IServiceCollection services, IConfiguration configuration)
+    // Moves into TayOs.Mail (#334, #335).
+    private static string? AddMail(IServiceCollection services, IConfiguration configuration)
     {
         // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage. A manual or
         // scheduled sync, or automatic triage, is acknowledged as the connection's active one.
@@ -60,8 +60,6 @@ internal static class DashboardHost
         // One apply job per confirmed preview.
         services.AddJob<DashboardJobPayload, ApplyCleanupPlanJobHandler>(MailJobKinds.ApplyCleanupPlan, replaySafe: false,
             idempotencyKey: request => request.PreviewJobId is { } preview ? JobAdmission.CleanupConfirmKey(preview) : null);
-        SyncCalendarJobHandler.Register(services);
-        CalendarChangeJobHandler.Register(services);
         // Classify and summarize run through AIAgent backed by the Copilot SDK (#79) under the server's one
         // COPILOT_GITHUB_TOKEN (#56); without it they fail with an operator-actionable "isn't configured" message.
         // They read the owner's synced Inbox copy and save classifications back to it, never to the provider.

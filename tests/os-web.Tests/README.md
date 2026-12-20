@@ -98,7 +98,9 @@ Worker execution and retry behavior remain in `os-web.Tests` (`JobWorkerTests`).
 
 ### Focused Calendar and News tests
 
-Calendar provider selection, job execution and Today rendering stay in `CalendarSyncTests`.
+`CalendarSyncTests` covers provider selection, sync and Today rendering. `CalendarModuleTests`
+uses `AddCalendar()` and a synthetic provider to cover scheduling, changed agendas, preview
+approval, write receipts and retention without accessing a live calendar.
 News feed validation, OPML confirmation, pane behavior, and refresh orchestration stay in
 `os-web.Tests`. SQL-only coverage for first-sync eligibility, subscription owner isolation and stale
 edits, and per-owner article retention lives in `TayOs.Data.IntegrationTests`. Both projects use
@@ -106,7 +108,7 @@ the same `PostgresFixture` from `TayOs.Testing.AppHost`.
 
 ```powershell
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~NewsSubscriptionUnitTests'
-dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Database=Postgres&(FullyQualifiedName~CalendarSyncTests|FullyQualifiedName~NewsSubscriptionTests|FullyQualifiedName~NewsRefresh|FullyQualifiedName~NewsOpmlRefreshTests)'
+dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Database=Postgres&(FullyQualifiedName~CalendarModuleTests|FullyQualifiedName~CalendarSyncTests|FullyQualifiedName~NewsSubscriptionTests|FullyQualifiedName~NewsRefresh|FullyQualifiedName~NewsOpmlRefreshTests)'
 dotnet test tests/TayOs.Data.IntegrationTests/TayOs.Data.IntegrationTests.csproj --filter 'Database=Postgres&(FullyQualifiedName~CalendarSyncEligibilityTests|FullyQualifiedName~NewsSubscriptionStoreTests|FullyQualifiedName~NewsArticleRetentionTests)'
 ```
 

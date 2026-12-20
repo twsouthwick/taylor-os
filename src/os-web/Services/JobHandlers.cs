@@ -24,10 +24,9 @@ internal sealed class WorkerJobExecution(JobSnapshot job, IJobLeaseStore leases,
         CancellationToken cancellationToken) =>
         leases.CheckpointAsync(job, checkpoint, progress, message, partialResult, cancellationToken);
 
-    /// <summary>Records a calendar write's receipt, even after cancellation was requested, while the lease is held.</summary>
-    internal Task ReportCalendarReceiptAsync(int checkpoint, int progress, string message, JobResult partialResult) =>
-        ReportCoreAsync(checkpoint, progress, message, partialResult,
-            (_, ct) => leases.CheckpointCalendarReceiptAsync(job, checkpoint, progress, message, partialResult, ct), CancellationToken.None);
+    protected override Task<bool> SaveWriteReceiptAsync(int checkpoint, int progress, string message, JobResult partialResult,
+        CancellationToken cancellationToken) =>
+        leases.CheckpointWriteReceiptAsync(job, checkpoint, progress, message, partialResult, cancellationToken);
 }
 
 internal sealed class SyntheticDashboardJobHandler : IJobHandler<DashboardJobPayload>

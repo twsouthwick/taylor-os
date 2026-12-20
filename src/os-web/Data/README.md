@@ -766,12 +766,16 @@ The durable job outcome is independent of the cache.
 ### Calendar agenda
 
 The Today agenda ([#163](https://github.com/twsouthwick/taylor-os/issues/163)) is the first use.
-`CalendarAgendaCache` stores each Outlook connection's calendar window (every calendar, a padded UTC
+`TayOs.Calendar` stores each calendar-reading connection's window (every calendar, a padded UTC
 range) under `CacheFeature.Agenda` in the connection scope. A successful `SyncCalendar` writes it with a
 TTL of four refresh intervals (`CalendarAgendaCache.RefreshInterval`, 15 minutes), so one failed refresh
-keeps the last good agenda. PostgreSQL keeps only calendar inclusion, the last successful refresh time
-and the cache generation. Today applies the included calendars and the device time zone when it reads
-the window, so inclusion changes take effect immediately; the read path never writes to Outlook.
+keeps the last good agenda. The module keeps calendar inclusion and the last successful refresh time
+in `calendar.settings`; the platform owns the cache generation. The Calendar and Today panes read
+through Core's `ICalendarAgenda`. Today applies the included calendars and the device time zone when
+it reads the window, so inclusion changes take effect immediately without calling a provider.
+
+Preview jobs keep the exact reviewed changes encrypted in `calendar.change_plans`. Only a completed,
+owned and current preview can be confirmed once. The module's retention policy removes expired plans.
 
 While Today is open it queues a background refresh once the window is older than the refresh interval.
 On a miss after an earlier refresh (expired, evicted, Redis restarted or unavailable) it shows

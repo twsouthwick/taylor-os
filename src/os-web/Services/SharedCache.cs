@@ -10,18 +10,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace TayOs.Services;
 
-/// <summary>
-/// The closed list of features that may use the shared cache. Add a feature here, with its policy in
-/// <see cref="SharedCacheFeatures"/>, rather than writing Redis keys directly.
-/// </summary>
-public enum CacheFeature
-{
-    MailBody = 1,
-    Agenda = 2,
-    Article = 3,
-    JobLog = 4,
-}
-
 internal sealed record CacheFeaturePolicy(string Name, int FormatVersion, TimeSpan MaxTimeToLive, CacheScopeKind[] AllowedScopes);
 
 internal static class SharedCacheFeatures
@@ -86,36 +74,6 @@ internal static class SharedCacheKeys
         scope.Kind == CacheScopeKind.Public
             ? null
             : provider.CreateProtector(Purpose, SharedCacheFeatures.Get(feature).Name, scope.OwnerId.ToString("N"), scope.PartitionId ?? None);
-}
-
-/// <summary>
-/// Shared cache for refetchable content and short-lived diagnostics. Values are JSON serialized,
-/// encrypted with Data Protection unless the scope is public, and always expire. Never cache credentials,
-/// cookies, authorization headers, <c>Set-Cookie</c> values or tokens, and never use the cache instead of
-/// PostgreSQL for durable state (jobs, cursors, classifications, embeddings, pending operations, tokens, keys).
-/// </summary>
-public interface ISharedCache
-{
-    /// <summary>
-    /// Returns the cached value or runs <paramref name="factory"/> once for concurrent callers of the same key.
-    /// An unreadable, tampered or missing entry, or an unavailable cache, falls back to the factory. If the
-    /// shared factory throws, every concurrent caller gets that exception; none of them refetch.
-    /// </summary>
-    ValueTask<T> GetOrCreateAsync<T>(CacheFeature feature, CacheScope scope, string identifier,
-        Func<CancellationToken, ValueTask<T>> factory, TimeSpan? timeToLive = null, CancellationToken ct = default);
-
-    /// <summary>
-    /// Returns the cached value without fetching it, or null on a miss. An unreadable or tampered entry, or an
-    /// unavailable cache, is a miss.
-    /// </summary>
-    ValueTask<T?> TryGetAsync<T>(CacheFeature feature, CacheScope scope, string identifier, CancellationToken ct = default)
-        where T : class;
-
-    /// <summary>Replaces the cached value, for a source that pushes fresh content (for example a background refresh).</summary>
-    ValueTask SetAsync<T>(CacheFeature feature, CacheScope scope, string identifier, T value,
-        TimeSpan? timeToLive = null, CancellationToken ct = default);
-
-    ValueTask RemoveAsync(CacheFeature feature, CacheScope scope, string identifier, CancellationToken ct = default);
 }
 
 internal sealed partial class SharedCache(HybridCache cache, IDataProtectionProvider protection, ILogger<SharedCache> logger,

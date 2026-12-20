@@ -9,6 +9,7 @@
     <Project Path="src/os-web/os-web.csproj" />
     <Project Path="src/TayOs.Application/TayOs.Application.csproj" />
     <Project Path="src/TayOs.AppHost/TayOs.AppHost.csproj" />
+    <Project Path="src/TayOs.Calendar/TayOs.Calendar.csproj" />
     <Project Path="src/TayOs.Core/TayOs.Core.csproj" />
     <Project Path="src/TayOs.Data/TayOs.Data.csproj" />
     <Project Path="src/TayOs.Google/TayOs.Google.csproj" />

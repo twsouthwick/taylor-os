@@ -13,6 +13,10 @@ public interface IUserAccounts
 {
     Task<IReadOnlyList<ConnectedAccountSummary>> ListAsync(CancellationToken ct);
     Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct);
+
+    /// <summary>Resolves an account and identifies a readable grant whose provider is no longer configured.</summary>
+    async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(string alias, CancellationToken ct) =>
+        (await GetAsync(alias, ct), false);
 }
 
 public sealed record ConnectedAccountSummary(string Alias, string Provider, string DisplayName,

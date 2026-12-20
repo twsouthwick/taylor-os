@@ -32,7 +32,7 @@ internal static class PlatformRegistration
             services.AddHtmlToText();
             services.AddConnectedAccountResolver();
             services.AddCopilotAgents();
-            tayOs.AddJobs();
+            tayOs.AddSystemDbContextFactory().AddConnectedAccountState().AddJobStateStore().AddJobs();
             services.AddDatabaseRetention();
             return tayOs.AddUserFeatures();
         }

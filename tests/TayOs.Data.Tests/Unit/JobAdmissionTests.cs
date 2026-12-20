@@ -72,11 +72,11 @@ public sealed class JobAdmissionTests
         var destination = new CalendarSelection("work", "calendar");
         var from = new DateOnly(2026, 12, 1);
 
-        JobAdmission.ValidateCalendarChange(new(destination, from, from.AddDays(7), new("personal", "calendar"), RemoveMissing: true));
-        JobAdmission.ValidateCalendarChange(new(destination, from, from.AddDays(7)));
-        Assert.Throws<CalendarChangeRejectedException>(() => JobAdmission.ValidateCalendarChange(new(destination, from, from.AddDays(7), destination)));
-        Assert.Throws<CalendarChangeRejectedException>(() => JobAdmission.ValidateCalendarChange(new(destination, from, from.AddDays(7), RemoveMissing: true)));
-        Assert.Throws<CalendarChangeRejectedException>(() => JobAdmission.ValidateCalendarChange(new(new("work", ""), from, from.AddDays(7))));
-        Assert.Throws<CalendarChangeRejectedException>(() => JobAdmission.ValidateCalendarChange(new(destination, from, from)));
+        new CalendarChangeRequest(destination, from, from.AddDays(7), new("personal", "calendar"), RemoveMissing: true).Validate();
+        new CalendarChangeRequest(destination, from, from.AddDays(7)).Validate();
+        Assert.Throws<CalendarChangeRejectedException>(() => new CalendarChangeRequest(destination, from, from.AddDays(7), destination).Validate());
+        Assert.Throws<CalendarChangeRejectedException>(() => new CalendarChangeRequest(destination, from, from.AddDays(7), RemoveMissing: true).Validate());
+        Assert.Throws<CalendarChangeRejectedException>(() => new CalendarChangeRequest(new("work", ""), from, from.AddDays(7)).Validate());
+        Assert.Throws<CalendarChangeRejectedException>(() => new CalendarChangeRequest(destination, from, from).Validate());
     }
 }

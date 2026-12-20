@@ -31,7 +31,7 @@ public sealed class PersistenceBoundaryTests
             typeof(AccountSyncScheduler), typeof(InboxTriageScheduler), typeof(EmbedMessagesJobHandler), typeof(MailAgentRunner),
             typeof(ClassifyMessagesJobHandler), typeof(SummarizeMessagesJobHandler),
             typeof(MailTab), typeof(NewsTab), typeof(AccountsTab), typeof(MailboxToolsFactory), typeof(MailboxTools),
-            typeof(SyncCalendarJobHandler), typeof(NewsRefreshJobHandler), typeof(NewsRefreshScheduler)
+            typeof(NewsRefreshJobHandler), typeof(NewsRefreshScheduler)
         ];
         Type[] forbidden =
         [

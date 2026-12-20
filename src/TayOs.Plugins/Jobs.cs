@@ -135,6 +135,14 @@ public abstract class JobExecution
         ReportCoreAsync(checkpoint, progress, message, partialResult,
             (job, ct) => job.SaveCheckpointAsync(checkpoint, progress, message, partialResult, ct), cancellationToken);
 
+    /// <summary>Records a provider write's outcome while the lease still holds, even after cancellation.</summary>
+    public Task ReportWriteReceiptAsync(int checkpoint, int progress, string message, JobResult partialResult) =>
+        ReportCoreAsync(checkpoint, progress, message, partialResult,
+            (job, ct) => job.SaveWriteReceiptAsync(checkpoint, progress, message, partialResult, ct), CancellationToken.None);
+
+    protected virtual Task<bool> SaveWriteReceiptAsync(int checkpoint, int progress, string message, JobResult partialResult,
+        CancellationToken cancellationToken) => throw new NotSupportedException("This execution does not support write receipts.");
+
     protected async Task ReportCoreAsync(int checkpoint, int progress, string message, JobResult partialResult,
         Func<JobExecution, CancellationToken, Task<bool>> save, CancellationToken cancellationToken)
     {
