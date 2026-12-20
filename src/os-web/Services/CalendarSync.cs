@@ -1,9 +1,6 @@
-using System.Net;
 using System.Text.Json;
 using Polly;
-using TayOs.Google;
 using TayOs.Models;
-using TayOs.Providers.Microsoft;
 
 namespace TayOs.Services;
 
@@ -12,45 +9,13 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes)
     : IJobHandler<DashboardJobPayload>
 {
-    /// <summary>Calendar sync reads calendars. It is optional at connect: a grant without it still connects mail.</summary>
-    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
-        .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, GraphAccountProvider.CalendarReadScope)
-        .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, GoogleAccountProvider.CalendarReadScope);
-
     public static void Register(IServiceCollection services)
     {
-        AddConnectedAccountScopes(services);
         services.AddScoped<CalendarStore>();
         services.AddScoped<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.AddSingleton<CalendarAgendaCache>();
         services.AddScoped<SyncCalendarJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncCalendarJobHandler>(JobKind.SyncCalendar, replaySafe: true));
-    }
-
-    internal static void AddReadResilience(IHttpClientBuilder client)
-    {
-        // Token exchanges use a different transport. Let the job handle provider throttling, as before.
-        client.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
-            .RemoveAllLoggers()
-            .AddStandardResilienceHandler(options =>
-            {
-                var retryTransient = options.Retry.ShouldHandle;
-                options.Retry.ShouldHandle = args =>
-                    args.Context.GetRequestMessage()?.Method is { } method && (method == HttpMethod.Get || method == HttpMethod.Head)
-                        && args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests
-                        ? retryTransient(args)
-                        : ValueTask.FromResult(false);
-                options.Retry.MaxRetryAttempts = 1;
-
-                var breakOnTransient = options.CircuitBreaker.ShouldHandle;
-                options.CircuitBreaker.ShouldHandle = args => args.Outcome.Result?.StatusCode == HttpStatusCode.TooManyRequests
-                    ? ValueTask.FromResult(false)
-                    : breakOnTransient(args);
-            });
-        // The standard handler disables HttpClient's timeout, but its own budget stops at response headers.
-        client.ConfigureHttpClient(http => http.Timeout = TimeSpan.FromSeconds(30));
     }
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)

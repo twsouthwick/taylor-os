@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
+using TayOs.Google;
+using TayOs.Providers.Microsoft;
 using TayOs.Models;
 using TayOs.Rss;
 using TayOs.ServiceDefaults;
@@ -23,7 +25,10 @@ builder.Services.AddTaylorOsExecutionScopes();
 builder.Services.AddCascadingValue(sp => sp.GetRequiredService<ICurrentUser>());
 builder.Services.AddScoped<CircuitHandler, CircuitCurrentUser>();
 OidcSignIn.AddTaylorOsSignIn(builder);
+builder.TayOs.AddMicrosoft().AddGoogle().AddRss();
 builder.AddConnectedAccounts();
+TayOsUserFeatures.Register(builder.TayOs);
+builder.Services.AddSingleton<IHtmlToText>(MailHtmlToText.Instance);
 builder.Services.AddSingleton(DashboardOrigins.FromEnvironment());
 builder.Services.AddSignalR(options => options.AddFilter<OwnerCircuitFilter>());
 builder.Services.AddOptions<JobRunnerOptions>()
@@ -45,7 +50,6 @@ ConnectedAccountResolver.Register(builder.Services);
 builder.Services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
-SyncInboxJobHandler.AddConnectedAccountScopes(builder.Services);
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
 builder.Services.AddScoped<InboxTriageStore>();
@@ -57,7 +61,6 @@ builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(Jo
 // Cleanup (#61): a preview reads only the synced Inbox copy, so it can be retried. Apply moves only the messages the
 // owner confirmed, after revalidating each one, and never replays: a lost attempt reports its outcome as unknown.
 builder.Services.TryAddScoped<CleanupPlanStore>();
-MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
 builder.Services.AddScoped<BuildCleanupPreviewJobHandler>();
 builder.Services.AddScoped<ApplyCleanupPlanJobHandler>();
 builder.Services.AddScoped<PrepareBriefingCleanupJobHandler>();
@@ -107,7 +110,6 @@ builder.Services.AddTayOsCopilotSessions();
 var embeddingDiagnostic = builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
 // Also registers DatabaseMigrator ahead of every hosted service, so the schema is current before any of them start.
-builder.Services.AddTayOsRss();
 builder.Services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddHealthChecks().AddCheck<TaylorOsDatabaseHealthCheck>("postgres", timeout: TimeSpan.FromSeconds(3));
 builder.Services.AddSingleton<DatabaseRetentionStore>();

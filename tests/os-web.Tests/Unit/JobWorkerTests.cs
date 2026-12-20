@@ -10,6 +10,7 @@ using NSubstitute.ExceptionExtensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -260,7 +261,7 @@ public sealed class JobWorkerTests
         await test.Queue.Received(2).RenewAsync(test.Job, Arg.Any<CancellationToken>());
     }
 
-    private static JobSnapshot TestClaim(JobSnapshot job) => job with { ExecutionUser = TayOsUser.ForTest(job.OwnerId) };
+    private static JobSnapshot TestClaim(JobSnapshot job) => job with { ExecutionUser = TestUsers.Identity(job.OwnerId) };
 
     private sealed class Harness : IAsyncDisposable
     {

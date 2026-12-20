@@ -1,9 +1,9 @@
 using System.Net;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Data;
-using TayOs.Rss;
 using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
@@ -19,10 +19,16 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
     [Trait("Category", "Unit")]
     public void PlatformAndRssMigrationsAgreeWithTheirOwnModels()
     {
+        using var services = TestFeedSources.Services();
+        var model = Assert.Single(services.GetServices<IDbModelBuilderPlugin>());
         var options = new DbContextOptionsBuilder<TayOsDbContext>(TayOsDbContextDesignFactory.CreateOptions())
-            .UseModelPlugins([new RssFeedStateModel()]).Options;
+            .UseModelPlugins([model]).Options;
         using var platform = new TayOsDbContext(options);
-        using var rss = new RssFeedStateDesignFactory().CreateDbContext([]);
+        var contextType = typeof(PluginMigrationsDbContext<>).MakeGenericType(model.GetType());
+        var builderType = typeof(DbContextOptionsBuilder<>).MakeGenericType(contextType);
+        var rssOptions = (DbContextOptionsBuilder)Activator.CreateInstance(builderType)!;
+        rssOptions.UseNpgsql("Host=127.0.0.1;Database=taylordb");
+        using var rss = (DbContext)Activator.CreateInstance(contextType, rssOptions.Options)!;
         Assert.False(platform.Database.HasPendingModelChanges());
         Assert.False(rss.Database.HasPendingModelChanges());
         Assert.EndsWith("_InitialCreate", Assert.Single(rss.Database.GetMigrations()), StringComparison.Ordinal);
@@ -47,7 +53,7 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         var entry = Assert.Single(read.Entries!);
         Assert.NotNull(read.StateUpdate);
         await using var db = contexts.CreateDbContext(owner);
-        Assert.Empty(await db.RssFeedStates.ToListAsync());
+        Assert.Empty(await ReadRssStatesAsync(db));
 
         await user.ServiceProvider.GetRequiredService<IAgentOrchestratorService>().QueueAsync(Request("transaction"));
         await using var system = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
@@ -55,22 +61,32 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         var store = user.ServiceProvider.GetRequiredService<INewsRefreshStore>();
         await Assert.ThrowsAsync<DbUpdateException>(() => SaveAsync(entry with { Title = new string('x', 257) }));
         Assert.Empty(await db.NewsEntries.ToListAsync());
-        Assert.Empty(await db.RssFeedStates.ToListAsync());
+        Assert.Empty(await ReadRssStatesAsync(db));
         Assert.NotNull(await SaveAsync(entry));
         Assert.Equal(entry.Key, Assert.Single(await db.NewsEntries.ToListAsync()).Key);
-        var state = Assert.Single(await db.RssFeedStates.AsNoTracking().ToListAsync());
+        var state = Assert.Single(await ReadRssStatesAsync(db));
         Assert.Equal((owner, id, "\"v1\""), (state.OwnerId, state.SubscriptionId, state.ETag));
         Assert.Equal(read.CanonicalUrl.AbsoluteUri, state.ValidatorUrl);
 
         await using var otherDb = contexts.CreateDbContext(other);
-        Assert.Empty(await otherDb.RssFeedStates.ToListAsync());
+        Assert.Empty(await ReadRssStatesAsync(otherDb));
         await using var otherScope = await services.GetRequiredService<IServiceScopeFactory>().CreateUserScopeAsync(TestUsers.User(other).User);
         var otherResolver = otherScope.ServiceProvider.GetRequiredService<IFeedSourceResolver>();
         Assert.Null(await otherResolver.GetAsync(id, default));
+        var otherProvider = otherScope.ServiceProvider.GetRequiredKeyedService<IFeedProvider>(FeedSourceKind.Feed.Id);
+        var otherFeatures = new FeatureCollection();
+        otherProvider.BindFeatures(new(other, id, source.Kind, source.Url, Guid.Empty, false, null, async (validators, ct) =>
+        {
+            Assert.Null(validators);
+            using var response = RssResponse("Headline", "Excerpt");
+            return new(source.Url, source.Url, await response.Content.ReadAsByteArrayAsync(ct), null,
+                new(source.Url.AbsoluteUri, response.Headers.ETag?.Tag, response.Content.Headers.LastModified));
+        }), otherFeatures);
+        Assert.False((await otherFeatures.Get<IFeedEntriesFeature>()!.ReadAsync(default)).NotModified);
         var subscriptions = new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System,
             services.GetRequiredService<IOwnerChangePublisher>());
         Assert.True(await subscriptions.RemoveAsync(id));
-        Assert.Empty(await db.RssFeedStates.ToListAsync());
+        Assert.Empty(await ReadRssStatesAsync(db));
         Assert.Single(await db.NewsEntries.ToListAsync());
         Assert.Null(await resolver.GetAsync(id, default));
 
@@ -133,7 +149,7 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         Assert.True(await credentials.SaveAsync(id, null, NewsCredentialUse.Article, origin,
             new(NewsCredentialScheme.Bearer, null, "test-article-token"), default));
         Assert.True(source.ChangeToken.HasChanged);
-        Assert.Equal(Guid.Empty, (await db.RssFeedStates.AsNoTracking().SingleAsync()).CredentialRevision);
+        Assert.Equal(Guid.Empty, Assert.Single(await ReadRssStatesAsync(db)).CredentialRevision);
         var full = await (await ResolveAsync()).Require<IFeedEntriesFeature>().ReadAsync(default);
         Assert.Equal(initial.Entries, full.Entries);
         Assert.False(full.NotModified);

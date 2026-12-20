@@ -2,6 +2,7 @@ using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -20,7 +21,7 @@ public sealed class JobExecutionTests
     [Fact]
     public void UserRequiresAClaimForTheSnapshotOwner()
     {
-        var user = TayOsUser.ForTest(_job.OwnerId);
+        var user = TestUsers.Identity(_job.OwnerId);
         var claimed = _job with { ExecutionUser = user };
 
         Assert.Same(user, new JobExecution(claimed, _queue).User);

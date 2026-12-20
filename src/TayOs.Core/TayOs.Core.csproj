@@ -10,7 +10,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TayOs.Data" />
-    <InternalsVisibleTo Include="os-web.Tests" />
   </ItemGroup>
 
   <ItemGroup>

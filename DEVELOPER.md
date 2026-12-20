@@ -24,13 +24,14 @@ For self-hosting, see [README.md](README.md).
 
 | Path | What it is |
 |---|---|
-| `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. RSS, Redis/HybridCache, and Copilot/AIAgent providers and adapters live here. |
+| `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache and Copilot/AIAgent adapters. |
 | `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core and the .NET base framework. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
-| `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. References Core and the Gmail and Calendar SDKs, not the web host. |
-| `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. References Core and Microsoft Graph, not the web host. |
-| `src/TayOs.Plugins` | The public EF extension point for assemblies that add tables: `TayOsDbContextBase`, `IUserDbContextFactory`, `IOwnedEntity`, `IDbModelBuilderPlugin`, `IDatabaseMigration` and the plugin migrations context. A build check allows only Core and EF Core relational. See [database model plugins](#database-model-plugins). |
+| `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. |
+| `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
+| `src/TayOs.Rss` | RSS and OPML feed features, parsing, and fetch state migrations. Uses the provider SDK, not the web host. |
+| `src/TayOs.Plugins` | The provider SDK: `ITayOsBuilder` and provider registration, plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
 | `src/TayOs.Panes/Workstreams` | The Workstreams pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Workstreams` namespace. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
@@ -358,7 +359,7 @@ the index.
 
 ### Database model plugins
 
-An assembly that needs its own tables references `TayOs.Plugins` (and Core) only:
+A provider that needs its own tables uses the `TayOs.Plugins` SDK:
 
 1. Implement `IDbModelBuilderPlugin` with a stable `Name`, an optional `Schema`, any plugins it
    `DependsOn`, and `Configure(ModelBuilder)` for its entities. Entities with an `OwnerId` implement
@@ -370,7 +371,7 @@ An assembly that needs its own tables references `TayOs.Plugins` (and Core) only
 2. Expose entities as C# extension properties on `TayOsDbContextBase`, for example
    `extension(TayOsDbContextBase db) { public DbSet<Note> Notes => db.Set<Note>(); }`. Don't add
    `DbSet` properties to `TayOsDbContext`.
-3. Register it with `services.AddDbModelPlugin<TPlugin>()`. That adds the plugin to the user contexts'
+3. Register it with `tayOs.AddDbModelPlugin<TPlugin>()` in the provider's builder extension. That adds the plugin to the user contexts'
    model and registers an `IDatabaseMigration` that `DatabaseMigrator` runs after the platform
    migration and the plugins it depends on.
 4. Add a design-time factory deriving from `PluginMigrationsDesignFactory<TPlugin>` and generate its
@@ -386,7 +387,7 @@ the model plugins the platform migration is generated with.
 
 ### Feed sources and RSS state
 
-Resolve a followed feed or OPML list with the scoped `IFeedSourceResolver`. A source has a change
+Resolve a followed feed or OPML list with `user.Feeds.GetAsync(id, ct)` or the scoped `IFeedSourceResolver`. A source has a change
 token and exposes `IFeedEntriesFeature` or `IFeedListFeature` when it can be read. The platform
 binds transport and the owner's current credential; `TayOs.Rss` parses the document and supplies
 an opaque pending state update. Both news stores apply it on their user context in the transaction
@@ -395,7 +396,7 @@ PostgreSQL removes the state when the source is unfollowed.
 
 The RSS baseline is separate from the platform baseline. Scaffold it with
 `dotnet ef migrations add InitialCreate --project src/TayOs.Rss --startup-project src/TayOs.Rss`.
-It owns `rss.rss_feed_state` and the history table `rss.__ef_migrations_rss`; `AddTayOsRss()` registers
+It owns `rss.rss_feed_state` and the history table `rss.__ef_migrations_rss`; `builder.TayOs.AddRss()` registers
 the provider and the model plugin. The plugin migration runs after the platform tables it references.
 
 ## Sign-in and ownership
@@ -423,14 +424,17 @@ its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
 and the records they use) and `TayOs.Calendar` (`ICalendarReadFeature`, `ICalendarWriteFeature`). The
 provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProviderBase`, `AccountBinding`,
 `IAccessTokenSource`, `DelegatedTokens`, `AccountGrant`, `ProviderAccount` and
-`AccountProviderRegistration`, so a provider assembly can be built against Core alone.
+`AccountProviderRegistration`. Provider implementations reference the `TayOs.Plugins` SDK, which
+references Core; neither the host nor tests need access to a provider's internals.
 
-`IConnectedAccountResolver.GetAsync(alias, ct)` binds an account for one job or request
+`user.Accounts.GetAsync(alias, ct)` binds an account
 from the current user's stored grant, capabilities and settings, with a token source that refreshes itself.
 It never caches or shares accounts, so each call reads only that user's grant. A job that has
 already read the grant, and fences its own writes on that grant's revision, binds it with the
 internal `IConnectedAccountBinder.Bind(grant)` instead of reading it again. Read a feature with
-`account.Get<T>()` or `account.Has<T>()`. `account.Require<T>()` throws
+`account.Inbox`, `account.Conversations`, `account.MessageLink`, `account.Calendar` or
+`account.CalendarWrites`; `account.CanCleanUp` checks for the move feature. Use `Get<T>()` and
+`Has<T>()` for other features. `account.Require<T>()` throws
 `FeatureUnavailableException` when it's missing: `NotAllowed` when the provider supports the
 feature but the grant or settings don't allow it, or `NotSupported` when the provider can't. Its
 message names only the feature and the source kind (from the `FeatureSupport` the resolver sets). The
@@ -445,8 +449,8 @@ and `BindFeatures`, which adds the features one account has. Its static `ReadCon
 extra authorization parameters) from its environment variables. Providers never run OAuth: the host's
 `ConnectedAccountOAuthHandler` maps the registration onto `OAuthOptions` and runs the PKCE code
 exchange and user info read, and `DelegatedTokenRefresher` refreshes tokens from the same record. Only
-the host uses the ASP.NET Core OAuth types. The host's `AddTayOsGoogle` and `AddTayOsMicrosoft`
-wire each provider and its HTTP transport only when that provider's OAuth settings are valid.
+the host uses the ASP.NET Core OAuth types. The host enables each account provider only when its OAuth
+settings and the callback origin are valid.
 Messages take their names from the account's `AccountProviderKind`: `Label` for the account,
 `CalendarLabel` for its calendar and `Service` for the company behind its APIs. Don't branch on the
 provider ID.
@@ -456,7 +460,7 @@ Calendar code uses two features.
 bind it when the grant includes calendar access. It renews an expiring token, refreshes a rejected one
 once and reads again, and reports an unreadable token response as `CalendarPayloadException`.
 `ICalendarWriteFeature` previews and applies reviewed calendar changes. Only Outlook binds it
-(`GraphCalendarWriteFeature`), when the account has the Calendar capability and calendar changes
+(`GraphCalendarWriteFeature`), when the account has the Calendar capability and `AddMicrosoft`
 registered `Calendars.ReadWrite` as part of it; the Calendar
 pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
@@ -471,22 +475,30 @@ provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move'
 callback, so the plan, lease and grant are rechecked before every send. Both providers bind
 `IMessageLinkFeature`, which the Mail pane uses to link to the original message.
 
-To add a provider:
+Provider extensions compose at three levels:
 
-1. Add an `IAccountProvider` (usually deriving from `AccountProviderBase`) in its own assembly with its
-   `AccountProviderKind`, `SupportedFeatures` and `BindFeatures`.
-2. Add a host registration method like `AddTayOsGoogle`. Register the provider keyed by its kind ID
-   when its OAuth registration is valid, call the method from `ConnectedAccountOAuth.AddConnectedAccounts`,
-   and add the kind to `AccountProviderKinds`.
-3. Add a reader that returns its `AccountProviderConfiguration` to `ConnectedAccountSettings`, and have
-   each component that supports it register its delegated scopes with `AddConnectedAccountScopes`.
+1. **App:** Expose an extension block on `ITayOsBuilder` and call it at startup, for example
+   `builder.TayOs.AddMicrosoft().AddGoogle().AddRss()`. `builder.TayOs` wraps the `IHostApplicationBuilder` and
+   doesn't register services on read. Inside the extension, use `AddAccountProvider<T>` with the kind
+   and configuration reader, `AddAccountScopes` for each capability or feature's consent scopes, and
+   `AddProviderHttpClient` to have the host apply its outbound read policy to a named client.
+   Feed providers use `AddFeedProvider` and can register their own database model plugins.
+2. **User:** The platform builds an `ITayOsUser` from the current owner in each request, circuit or
+   job scope. Register `IUserFeatureContributor` implementations with `AddUserFeatureContributor<T>`.
+   Add factories with `ITayOsUserBuilder.AddFeature<T>`; they're called on first read, not during
+   user construction. The platform exposes the user's accounts (`user.Accounts`, including
+   `ListAsync` and lookup by alias) and feed sources (`user.Feeds`) as read-only features. The user's
+   one-shot change token observes both account and feed changes.
+3. **Account:** Implement `IAccountProvider` (usually deriving from `AccountProviderBase`) with its
+   `SupportedFeatures` and `BindFeatures`. Bind against the stored grant and the public services
+   available from `AccountBinding`, such as `IHtmlToText` for message bodies. Keep implementation
+   types internal and test through the builder, provider contract and bound features.
 
 To add a feature:
 
 1. Define its public interface in Core (`TayOs.Mail`, `TayOs.Calendar` or a new area). Its methods
    take no `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
-2. Map it to the capability it needs in `ConnectedAccountScopes` (and register any scopes of its own
-   with `AddConnectedAccountScopes(..., typeof(TFeature), ...)`).
+2. Register the feature's consent requirements with `AddAccountScopes(..., typeof(TFeature), ...)`.
 3. In each provider that supports it, set it in `BindFeatures` only when `binding.Allows(typeof(TFeature))`
    (or use `AccountProviderBase.Bind`), and add it to `SupportedFeatures`.
 4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an

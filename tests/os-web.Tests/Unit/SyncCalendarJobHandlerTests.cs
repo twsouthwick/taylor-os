@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
@@ -9,8 +10,8 @@ using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Providers.Microsoft;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -19,19 +20,21 @@ namespace TayOs.Tests;
 public sealed class SyncCalendarJobHandlerTests
 {
     [Theory]
-    [InlineData(nameof(GraphCalendarProvider), "GET", HttpStatusCode.ServiceUnavailable, 2)]
-    [InlineData(GoogleRegistration.CalendarClientName, "GET", HttpStatusCode.ServiceUnavailable, 2)]
-    [InlineData(nameof(GraphCalendarProvider), "GET", HttpStatusCode.TooManyRequests, 1)]
-    [InlineData(nameof(GraphCalendarProvider), "POST", HttpStatusCode.ServiceUnavailable, 1)]
-    [InlineData(nameof(GraphCalendarChanges), "GET", HttpStatusCode.ServiceUnavailable, 1)]
-    [InlineData(nameof(GraphCalendarChanges), "PATCH", HttpStatusCode.ServiceUnavailable, 1)]
+    [InlineData(TestAccountProviders.GraphCalendarClient, "GET", HttpStatusCode.ServiceUnavailable, 2)]
+    [InlineData(TestAccountProviders.GoogleCalendarClient, "GET", HttpStatusCode.ServiceUnavailable, 2)]
+    [InlineData(TestAccountProviders.GraphCalendarClient, "GET", HttpStatusCode.TooManyRequests, 1)]
+    [InlineData(TestAccountProviders.GraphCalendarClient, "POST", HttpStatusCode.ServiceUnavailable, 1)]
+    [InlineData(TestAccountProviders.GraphCalendarWriteClient, "GET", HttpStatusCode.ServiceUnavailable, 1)]
+    [InlineData(TestAccountProviders.GraphCalendarWriteClient, "PATCH", HttpStatusCode.ServiceUnavailable, 1)]
     public async Task OnlySafeCalendarReadsRetryTransientFailures(string name, string method, HttpStatusCode status, int attempts)
     {
         var calls = 0;
-        var services = new ServiceCollection();
+        var builder = WebApplication.CreateBuilder();
+        builder.RegisterTestAccountProviders();
+        var services = builder.Services;
         SyncCalendarJobHandler.Register(services);
         CalendarChangeJobHandler.Register(services);
-        var settings = new ConnectedAccountSettings(key => key switch
+        builder.AddConnectedAccounts(key => key switch
         {
             "GRAPH_CLIENT_ID" => GraphClientId,
             "GRAPH_CLIENT_SECRET" => "synthetic-secret",
@@ -41,9 +44,6 @@ public sealed class SyncCalendarJobHandlerTests
             "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
             _ => null
         });
-        services.AddSingleton(settings);
-        services.AddTayOsMicrosoft(settings);
-        services.AddTayOsGoogle(settings);
         services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => new ScriptedTransport(
             () => Interlocked.Increment(ref calls) == 1 ? status : HttpStatusCode.OK));
         services.PostConfigureAll<HttpStandardResilienceOptions>(options =>
@@ -52,9 +52,6 @@ public sealed class SyncCalendarJobHandlerTests
             options.Retry.UseJitter = false;
         });
         using var provider = services.BuildServiceProvider(validateScopes: true);
-        using var scope = provider.CreateScope();
-        _ = scope.ServiceProvider.GetRequiredService<GraphCalendarProvider>();
-        _ = scope.ServiceProvider.GetRequiredService<GraphCalendarChanges>();
         using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(name);
         using var request = new HttpRequestMessage(new HttpMethod(method), "https://calendar.example.test/");
         using var response = await client.SendAsync(request);
@@ -394,7 +391,7 @@ public sealed class SyncCalendarJobHandlerTests
         public Harness(string provider = ConnectedAccountSettings.Graph, HttpClient? graphClient = null,
             ConnectedAccountCapabilities capabilities = ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar)
         {
-            _kind = AccountProviderKinds.Find(provider)!;
+            _kind = TestAccountProviders.Settings().Kind(provider)!;
             Execution = new(Job, Queue);
             var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Time.GetUtcNow().AddHours(1),
                 graphClient is null ? "synthetic-client" : GraphClientId);
@@ -411,7 +408,7 @@ public sealed class SyncCalendarJobHandlerTests
             }
             else
             {
-                var settings = new ConnectedAccountSettings(key => key switch
+                var settings = TestAccountProviders.Settings(key => key switch
                 {
                     "GRAPH_CLIENT_ID" => GraphClientId,
                     "GRAPH_CLIENT_SECRET" => "synthetic-secret",
@@ -419,14 +416,13 @@ public sealed class SyncCalendarJobHandlerTests
                     "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
                     _ => null
                 });
-                var services = new ServiceCollection().AddOptions().AddSingleton<ConnectedAccountScopes>()
-                    .AddSingleton(new GraphCalendarProvider(graphClient, GraphClientId))
-                    .AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph, MicrosoftRegistration.CreateProvider(Time));
-                SyncInboxJobHandler.AddConnectedAccountScopes(services);
-                SyncCalendarJobHandler.AddConnectedAccountScopes(services);
-                var built = services.BuildServiceProvider();
                 var http = Substitute.For<IHttpClientFactory>();
                 http.CreateClient(Arg.Any<string>()).Returns(graphClient);
+                var services = new ServiceCollection().AddOptions().AddSingleton<ConnectedAccountScopes>()
+                    .AddSingleton<TimeProvider>(Time);
+                services.AddTestMicrosoft();
+                services.AddSingleton(http);
+                var built = services.BuildServiceProvider();
                 Binder = new ConnectedAccountResolver(Accounts, settings, built.GetRequiredService<ConnectedAccountScopes>(),
                     new DelegatedTokenRefresher(), http, built, Time, Substitute.For<IOwnerChanges>(), NullLogger<ConnectedAccountResolver>.Instance);
             }

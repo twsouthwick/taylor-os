@@ -3,6 +3,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -61,5 +62,5 @@ public sealed class SummarizeMessagesJobHandlerTests
         new(new MailAgentRunner(new FakeAgentFactory(agent), mail, new TayOs.Tests.Infrastructure.TestCurrentUser(Owner), Options.Create(new CopilotOptions()), TimeProvider.System));
 
     private static JobExecution Execution() =>
-        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TayOsUser.ForTest(Owner), Kind = JobKind.SummarizeMessages, ConnectionAlias = "personal" }, leases: null!);
+        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = JobKind.SummarizeMessages, ConnectionAlias = "personal" }, leases: null!);
 }

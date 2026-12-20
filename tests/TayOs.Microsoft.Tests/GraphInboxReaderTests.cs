@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
 using Xunit;
@@ -26,11 +28,14 @@ public sealed class GraphInboxReaderTests
         using var client = new HttpClient(transport);
         var checks = 0;
         var thread = new TriageThread("t:my-thread", "my-thread", [new("inbox-id", 0, null)]);
-        var feature = new GraphConversationFeature(Binding(client), html =>
+        using var host = ConversationHost(html =>
         {
             Assert.Equal(inboxHtml, html);
             return "Inbox reply";
         });
+        var tokens = 0;
+        var feature = MicrosoftTestServices.Bind<IConversationFeature>(host.Services, client,
+            new MicrosoftTestServices.TestTokens(() => $"token-{++tokens}"));
         var result = await feature.ReadAsync(thread, _ =>
         {
             checks++;
@@ -60,7 +65,8 @@ public sealed class GraphInboxReaderTests
     {
         using var client = new HttpClient(new Transport(_ => Json(new { value = Array.Empty<object>() })));
         var thread = new TriageThread("t:one", "one", [new("inbox", 0, null)]);
-        var feature = new GraphConversationFeature(Binding(client), _ => throw new InvalidOperationException("Unexpected HTML body."));
+        using var host = ConversationHost(_ => throw new InvalidOperationException("Unexpected HTML body."));
+        var feature = MicrosoftTestServices.Bind<IConversationFeature>(host.Services, client);
         var error = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync(thread, _ => Task.CompletedTask, default));
         Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
     }
@@ -72,7 +78,8 @@ public sealed class GraphInboxReaderTests
         {
             Content = new StringContent("{", System.Text.Encoding.UTF8, "application/json")
         }));
-        var feature = new GraphConversationFeature(Binding(client), _ => throw new InvalidOperationException("Unexpected HTML body."));
+        using var host = ConversationHost(_ => throw new InvalidOperationException("Unexpected HTML body."));
+        var feature = MicrosoftTestServices.Bind<IConversationFeature>(host.Services, client);
         var thread = new TriageThread("t:one", "one", [new("inbox", 0, null)]);
 
         var error = await Assert.ThrowsAsync<AccountProviderException>(() =>
@@ -114,12 +121,12 @@ public sealed class GraphInboxReaderTests
         // The initial snapshot covers the last 30 days before the injected clock.
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 15, 8, 30, 0, TimeSpan.Zero));
 
-        var first = await GraphInboxReader.ReadAsync(client, new InboxReadRequest("token", null), time, default);
+        var first = await ReadAsync(client, null, time: time);
         Assert.True(first.HasMore && first.IsFullSnapshot);
         var message = Assert.Single(first.Upserts);
         Assert.Equal(("m1", "Ann <ann@example.test>", "Hello  there", false, "conv-1"),
             (message.Id, message.Sender, message.Subject, message.IsRead, message.ConversationId));
-        var second = await GraphInboxReader.ReadAsync(client, new InboxReadRequest("token", first.NextCursor), TimeProvider.System, default);
+        var second = await ReadAsync(client, first.NextCursor);
         Assert.Equal(["m0"], second.Removed);
         Assert.False(second.HasMore);
         Assert.True(second.IsFullSnapshot);
@@ -143,8 +150,7 @@ public sealed class GraphInboxReaderTests
             });
         });
         using var client = new HttpClient(transport);
-        var snapshot = await GraphInboxReader.ReadAsync(client,
-            new InboxReadRequest("token", null, EntireInbox: true), TimeProvider.System, default);
+        var snapshot = await ReadAsync(client, null, entireInbox: true);
 
         Assert.True(snapshot.IsFullSnapshot);
         Assert.Equal("old", Assert.Single(snapshot.Upserts).Id);
@@ -168,9 +174,8 @@ public sealed class GraphInboxReaderTests
         });
         using var client = new HttpClient(transport);
 
-        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => GraphInboxReader.ReadAsync(client,
-            new InboxReadRequest("token", "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=d"),
-            TimeProvider.System, default));
+        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => ReadAsync(client,
+            "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=d"));
 
         Assert.Equal(failure, ex.Failure.ToString());
         Assert.Single(transport.Requests);
@@ -193,7 +198,7 @@ public sealed class GraphInboxReaderTests
         }));
         using var client = new HttpClient(transport);
 
-        var message = Assert.Single((await GraphInboxReader.ReadAsync(client, new InboxReadRequest("token", null), TimeProvider.System, default)).Upserts);
+        var message = Assert.Single((await ReadAsync(client, null)).Upserts);
 
         Assert.Equal(256, message.Sender.Length);
         Assert.EndsWith(" <ann@example.test>", message.Sender, StringComparison.Ordinal);
@@ -216,7 +221,7 @@ public sealed class GraphInboxReaderTests
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
         using var client = new HttpClient(transport) { Timeout = TimeSpan.FromMilliseconds(200) };
 
-        var read = GraphInboxReader.ReadAsync(client, new InboxReadRequest("token", null), TimeProvider.System, default);
+        var read = ReadAsync(client, null);
 
         // A timeout surfaces as a cancellation the sync handler treats as transient; it must not wait forever.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10)));
@@ -231,13 +236,13 @@ public sealed class GraphInboxReaderTests
             "full:https://graph.microsoft.com:8443/v1.0/x", "delta:https://user@graph.microsoft.com/v1.0/x" })
         {
             var ex = await Assert.ThrowsAsync<AccountProviderException>(() =>
-                GraphInboxReader.ReadAsync(client, new InboxReadRequest("token", cursor), TimeProvider.System, default));
+                ReadAsync(client, cursor));
             Assert.Equal(AccountProviderFailure.CursorExpired, ex.Failure);
         }
         Assert.Empty(transport.Requests);
 
-        var gone = await Assert.ThrowsAsync<AccountProviderException>(() => GraphInboxReader.ReadAsync(client,
-            new InboxReadRequest("token", "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=old"), TimeProvider.System, default));
+        var gone = await Assert.ThrowsAsync<AccountProviderException>(() => ReadAsync(client,
+            "delta:https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=old"));
         Assert.Equal(AccountProviderFailure.CursorExpired, gone.Failure);
     }
 
@@ -255,22 +260,25 @@ public sealed class GraphInboxReaderTests
         }
     }
 
-    private static AccountBinding Binding(HttpClient client) => new(
-        new("alias", ConnectedAccountProviders.Graph, "subject", Guid.Empty,
-            new("token", "refresh", DateTimeOffset.UnixEpoch, "client"), []),
-        new Tokens(), client, _ => true, new EmptyServices(), isCurrentClient: true);
-
-    private sealed class EmptyServices : IServiceProvider
+    private static IHost ConversationHost(Func<string, string> htmlToText)
     {
-        public object? GetService(Type serviceType) => null;
+        var builder = MicrosoftTestServices.CreateBuilder();
+        builder.Services.AddSingleton<IHtmlToText>(new MicrosoftTestServices.HtmlToText(htmlToText));
+        return builder.Build();
     }
 
-    private sealed class Tokens : IAccessTokenSource
+    /// <summary>Reads Inbox changes through the account's bound feature, with the host's clock when one is given.</summary>
+    private static async Task<InboxChanges> ReadAsync(HttpClient client, string? cursor, bool entireInbox = false,
+        TimeProvider? time = null)
     {
-        private int _requests;
-        public bool CanRetryRejected => false;
-        public Task<string> GetAsync(CancellationToken ct) => Task.FromResult($"token-{++_requests}");
-        public Task<string> RefreshAsync(CancellationToken ct) => throw new InvalidOperationException("Unexpected refresh.");
+        var builder = MicrosoftTestServices.CreateBuilder();
+        if (time is not null)
+        {
+            builder.Services.AddSingleton(time);
+        }
+        using var host = builder.Build();
+        var feature = MicrosoftTestServices.Bind<IInboxChangesFeature>(host.Services, client);
+        return await feature.ReadChangesAsync(cursor, entireInbox, default);
     }
 
     private sealed class StallingStream : Stream

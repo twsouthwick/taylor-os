@@ -109,7 +109,7 @@ public sealed class AutheliaDevelopmentTests
 
         if (configureClients)
         {
-            var settings = new ConnectedAccountSettings(webEnvironment.GetValueOrDefault);
+            var settings = TestAccountProviders.Settings(webEnvironment.GetValueOrDefault);
             Assert.Empty(settings.Diagnostics);
             var microsoft = Assert.Single(settings.Enabled, r => r.ProviderId == ConnectedAccountSettings.Graph);
             var google = Assert.Single(settings.Enabled, r => r.ProviderId == ConnectedAccountSettings.Google);

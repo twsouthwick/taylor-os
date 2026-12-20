@@ -20,7 +20,7 @@ internal sealed class GraphCalendarReadFeature(AccountBinding binding, GraphCale
 /// Reads an Outlook account's calendars through Microsoft Graph with read-only requests. The account's
 /// <see cref="ICalendarReadFeature"/> calls it with the binding's current token.
 /// </summary>
-internal sealed class GraphCalendarProvider(HttpClient client, string? clientId)
+internal sealed class GraphCalendarProvider(HttpClient client, bool isCurrentClient)
 {
     private const string CalendarList = "calendar list";
     private const string Events = "events";
@@ -30,7 +30,8 @@ internal sealed class GraphCalendarProvider(HttpClient client, string? clientId)
     public async Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
         CancellationToken ct)
     {
-        if (clientId is null || clientId != grant.ClientId)
+        // A grant issued to an earlier app registration can't be used with the current one; the owner must reconnect.
+        if (!isCurrentClient)
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }

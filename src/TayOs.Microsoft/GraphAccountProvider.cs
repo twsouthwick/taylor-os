@@ -1,14 +1,10 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace TayOs.Providers.Microsoft;
 
 /// <summary>Outlook accounts, through Microsoft Graph.</summary>
-internal sealed class GraphAccountProvider(
-    TimeProvider time,
-    Func<IServiceProvider, GraphCalendarProvider?> calendarReader,
-    Func<IServiceProvider, GraphCalendarChanges?> calendarChanges,
-    Func<IServiceProvider, IMailboxCleanupWriter?> cleanupWriter,
-    Func<string, string> htmlText) : AccountProviderBase
+internal sealed class GraphAccountProvider : AccountProviderBase
 {
     internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Graph, "Outlook")
     {
@@ -63,16 +59,24 @@ internal sealed class GraphAccountProvider(
 
     public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
-        Bind<IInboxChangesFeature>(binding, features, () => new GraphInboxChangesFeature(binding, time));
-        Bind<IConversationFeature>(binding, features, () => new GraphConversationFeature(binding, htmlText));
+        Bind<IInboxChangesFeature>(binding, features, () => new GraphInboxChangesFeature(binding,
+            binding.Services.GetService<TimeProvider>() ?? TimeProvider.System));
+        Bind<IConversationFeature>(binding, features, () => new GraphConversationFeature(binding));
         Bind<IMessageLinkFeature>(binding, features, () => OutlookMessageLink.Instance);
         Bind<ICalendarReadFeature>(binding, features, () =>
-            calendarReader(binding.Services) is { } reader ? new GraphCalendarReadFeature(binding, reader) : null);
+            binding.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GraphCalendarReadFeature(binding,
+                    new GraphCalendarProvider(http.CreateClient(MicrosoftExtensions.CalendarClientName), binding.IsCurrentClient))
+                : null);
         // Only Outlook supports calendar changes. They need the write scope the calendar grant includes.
         Bind<ICalendarWriteFeature>(binding, features, () =>
-            calendarChanges(binding.Services) is { } changes ? new GraphCalendarWriteFeature(binding, changes) : null);
+            binding.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GraphCalendarWriteFeature(binding, new GraphCalendarChanges(http.CreateClient(MicrosoftExtensions.CalendarWriteClientName)))
+                : null);
         Bind<IMailMoveFeature>(binding, features, () =>
-            binding.Grant.CleanupEnabled && cleanupWriter(binding.Services) is { } writer ? new MailMoveFeature(binding, writer) : null);
+            binding.Grant.CleanupEnabled
+            && binding.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph) is { } writer
+                ? new MailMoveFeature(binding, writer) : null);
     }
 
     private static string? NormalizeTenant(string? value) => value switch

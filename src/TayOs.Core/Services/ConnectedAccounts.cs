@@ -2,6 +2,8 @@ using System.Collections;
 // From the Microsoft.Extensions.Features package, not the ASP.NET Core framework.
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
+using TayOs.Calendar;
+using TayOs.Mail;
 
 namespace TayOs.Services;
 
@@ -54,11 +56,17 @@ public interface IConnectedAccount : IFeatureHost
     string DisplayName { get; }
 }
 
-/// <summary>Builds the current user's connected account from its stored grant. Each call binds a new account.</summary>
-public interface IConnectedAccountResolver
+public static class ConnectedAccountExtensions
 {
-    /// <summary>Returns the current user's account, or null when the user has no readable connection with that alias.</summary>
-    Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct);
+    extension(IConnectedAccount account)
+    {
+        public IInboxChangesFeature? Inbox => account.Get<IInboxChangesFeature>();
+        public IConversationFeature? Conversations => account.Get<IConversationFeature>();
+        public IMessageLinkFeature? MessageLink => account.Get<IMessageLinkFeature>();
+        public ICalendarReadFeature? Calendar => account.Get<ICalendarReadFeature>();
+        public ICalendarWriteFeature? CalendarWrites => account.Get<ICalendarWriteFeature>();
+        public bool CanCleanUp => account.Has<IMailMoveFeature>();
+    }
 }
 
 /// <summary>

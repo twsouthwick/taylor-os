@@ -1,5 +1,4 @@
-using TayOs.Google;
-using TayOs.Providers.Microsoft;
+using TayOs.Plugins;
 
 namespace TayOs.Services;
 
@@ -27,24 +26,23 @@ internal sealed class ConnectedAccountSettings
     internal const string Google = ConnectedAccountProviders.Google;
     private const string OriginKey = "TAYOS_CONNECTED_ACCOUNTS_ORIGIN";
 
-    /// <summary>Each provider's configuration reader, in the order their connections are listed.</summary>
-    private static readonly Func<Func<string, string?>, AccountProviderConfiguration>[] Providers =
-        [GraphAccountProvider.ReadConfiguration, GoogleAccountProvider.ReadConfiguration];
-
     public IReadOnlyList<ConnectedAccountRegistration> Enabled { get; }
     public IReadOnlyList<string> Diagnostics { get; }
+    private readonly Dictionary<string, AccountProviderKind> _kinds;
 
-    public ConnectedAccountSettings(Func<string, string?> read)
+    public ConnectedAccountSettings(IEnumerable<AccountProviderDefinition> providers, Func<string, string?> read)
     {
+        var definitions = providers.ToArray();
+        _kinds = definitions.ToDictionary(provider => provider.Kind.Id, provider => provider.Kind, StringComparer.Ordinal);
         // A blank value (for example an optional Compose pass-through) means the setting isn't configured.
         var source = read;
         read = name => string.IsNullOrWhiteSpace(source(name)) ? null : source(name);
         List<ConnectedAccountRegistration> enabled = [];
         List<string> diagnostics = [];
         var origin = GetOrigin(read(OriginKey));
-        foreach (var provider in Providers)
+        foreach (var provider in definitions)
         {
-            var configuration = provider(read);
+            var configuration = provider.ReadConfiguration(read);
             if (!configuration.IsConfigured)
             {
                 continue;
@@ -69,8 +67,10 @@ internal sealed class ConnectedAccountSettings
     public ConnectedAccountRegistration? Find(string? provider) =>
         Enabled.SingleOrDefault(registration => registration.ProviderId == provider);
 
-    public static string Label(string provider) =>
-        AccountProviderKinds.Find(provider)?.Label ?? throw new ArgumentOutOfRangeException(nameof(provider));
+    public AccountProviderKind? Kind(string provider) => _kinds.GetValueOrDefault(provider);
+
+    public string Label(string provider) =>
+        Kind(provider)?.Label ?? throw new ArgumentOutOfRangeException(nameof(provider));
 
     private static string? GetOrigin(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri)

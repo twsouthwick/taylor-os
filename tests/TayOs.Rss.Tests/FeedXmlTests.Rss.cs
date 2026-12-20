@@ -11,9 +11,9 @@ public sealed partial class FeedXmlTests
     private static readonly Uri FeedUrl = new("https://feeds.example/feed.xml");
 
     [Fact]
-    public void ReadsRssAndAtomMetadataIncludingRelativeAlternateLinks()
+    public async Task ReadsRssAndAtomMetadataIncludingRelativeAlternateLinks()
     {
-        Assert.Equal(new FeedMetadata("Synthetic RSS", "https://publisher.example/"), FeedXml.ReadFeed(Xml(Rss), FeedUrl));
+        Assert.Equal(new FeedMetadata("Synthetic RSS", "https://publisher.example/"), (await ReadFeedAsync(Rss)).Metadata);
         const string atom = """
             <feed xmlns="http://www.w3.org/2005/Atom" xml:base="/publication/">
               <title> Synthetic Atom </title>
@@ -24,12 +24,12 @@ public sealed partial class FeedXmlTests
             </feed>
             """;
         Assert.Equal(new FeedMetadata("Synthetic Atom", "https://feeds.example/publication/home"),
-            FeedXml.ReadFeed(Xml(atom), FeedUrl));
-        Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml("<html><title>A page</title></html>"), FeedUrl));
+            (await ReadFeedAsync(atom)).Metadata);
+        await Assert.ThrowsAsync<FeedInputException>(() => ReadFeedAsync("<html><title>A page</title></html>"));
     }
 
     [Fact]
-    public void AtomUsesThePublisherIdNotTheLinkOrTitleForEntryIdentity()
+    public async Task AtomUsesThePublisherIdNotTheLinkOrTitleForEntryIdentity()
     {
         const string atom = """
             <feed xmlns="http://www.w3.org/2005/Atom" xml:base="/publication/">
@@ -41,9 +41,9 @@ public sealed partial class FeedXmlTests
               <entry><id>urn:synthetic:item</id><title>Duplicate</title></entry>
             </feed>
             """;
-        var original = Assert.Single(FeedXml.ReadDocument(Xml(atom), FeedUrl, null).Items);
+        var original = Assert.Single((await ReadFeedAsync(atom)).Entries!);
         var revisedXml = atom.Replace("Headline", "Revised headline").Replace("href=\"one\"", "href=\"two\"");
-        var revised = Assert.Single(FeedXml.ReadDocument(Xml(revisedXml), FeedUrl, null).Items);
+        var revised = Assert.Single((await ReadFeedAsync(revisedXml)).Entries!);
         Assert.Equal("https://feeds.example/publication/articles/one", original.Url);
         Assert.Equal(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero), original.PublishedAtUtc);
         Assert.Equal(original.Key, revised.Key);
@@ -51,7 +51,7 @@ public sealed partial class FeedXmlTests
     }
 
     [Fact]
-    public void HtmlExcerptsBecomePlainTextBeforeTruncation()
+    public async Task HtmlExcerptsBecomePlainTextBeforeTruncation()
     {
         var longParagraph = string.Concat(Enumerable.Repeat("<p><strong>word</strong> </p>", 300));
         var rss = $$"""
@@ -66,16 +66,16 @@ public sealed partial class FeedXmlTests
               <entry><id>urn:text</id><title>T</title><summary type="text">Literal &lt;b&gt; text</summary></entry>
             </feed>
             """;
-        var excerpts = FeedXml.ReadDocument(Xml(rss), FeedUrl, null).Items.Select(item => item.Excerpt).ToArray();
+        var excerpts = (await ReadFeedAsync(rss)).Entries!.Select(item => item.Excerpt).ToArray();
         Assert.Equal("Fish & chips <not a tag>", excerpts[0]);
         Assert.Equal(1024, excerpts[1]!.Length);
         Assert.StartsWith("word word", excerpts[1]);
         Assert.Equal(new[] { "Café news", "Literal <b> text" },
-            FeedXml.ReadDocument(Xml(atom), FeedUrl, null).Items.Select(item => item.Excerpt));
+            (await ReadFeedAsync(atom)).Entries!.Select(item => item.Excerpt));
     }
 
     [Fact]
-    public void ArticleLinksKeepFragmentsSoGuidlessItemsOnOnePageStayDistinct()
+    public async Task ArticleLinksKeepFragmentsSoGuidlessItemsOnOnePageStayDistinct()
     {
         const string rss = """
             <rss version="2.0"><channel><title>T</title><link>https://p.example/#home</link><description>D</description>
@@ -84,11 +84,12 @@ public sealed partial class FeedXmlTests
               <item><guid>id</guid><title>Three</title><link>https://p.example/page#three</link></item>
             </channel></rss>
             """;
-        var (metadata, items) = FeedXml.ReadDocument(Xml(rss), FeedUrl, null);
+        var result = await ReadFeedAsync(rss);
+        var items = result.Entries!;
         Assert.Equal(new[] { "https://feeds.example/page#one", "https://feeds.example/page#two", "https://p.example/page#three" },
             items.Select(item => item.Url));
         Assert.Equal(3, items.Select(item => item.Key).Distinct().Count());
-        Assert.Equal("https://p.example/", metadata.SiteUrl);
+        Assert.Equal("https://p.example/", result.Metadata?.SiteUrl);
         Assert.Equal("https://p.example/feed", FeedAddress.Parse("https://p.example/feed#x").AbsoluteUri);
     }
 
@@ -101,27 +102,27 @@ public sealed partial class FeedXmlTests
     [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><updated>2026-12-17T09:00:00Z</updated></feed>""", "Atom feed is missing its id")]
     [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><id>urn:x</id></feed>""", "Atom feed is missing its updated time")]
     [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><id>urn:x</id><updated>yesterday</updated></feed>""", "invalid updated time")]
-    public void RejectsFeedsMissingRequiredFeedLevelMetadata(string xml, string reason) =>
-        Assert.Contains(reason, Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml(xml), FeedUrl)).Message);
+    public async Task RejectsFeedsMissingRequiredFeedLevelMetadata(string xml, string reason) =>
+        Assert.Contains(reason, (await Assert.ThrowsAsync<FeedInputException>(() => ReadFeedAsync(xml))).Message);
 
     [Fact]
-    public void UsesTheHttpCharsetWhenTheBodyHasNoByteOrderMark()
+    public async Task UsesTheHttpCharsetWhenTheBodyHasNoByteOrderMark()
     {
         var latin1 = Encoding.Latin1.GetBytes(Rss.Replace("Synthetic RSS", "Café Ñews"));
-        Assert.Equal("Café Ñews", FeedXml.ReadFeed(latin1, FeedUrl, "iso-8859-1").Title);
-        Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(latin1, FeedUrl));
+        Assert.Equal("Café Ñews", (await ReadFeedAsync(latin1, "iso-8859-1")).Metadata?.Title);
+        await Assert.ThrowsAsync<FeedInputException>(() => ReadFeedAsync(latin1));
         var utf8WithBom = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(Rss.Replace("Synthetic RSS", "Café"))).ToArray();
-        Assert.Equal("Café", FeedXml.ReadFeed(utf8WithBom, FeedUrl, "iso-8859-1").Title);
+        Assert.Equal("Café", (await ReadFeedAsync(utf8WithBom, "iso-8859-1")).Metadata?.Title);
         Assert.Contains("unsupported character set",
-            Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml(Rss), FeedUrl, "x-not-a-charset")).Message);
+            (await Assert.ThrowsAsync<FeedInputException>(() => ReadFeedAsync(Xml(Rss), "x-not-a-charset"))).Message);
         Assert.Contains("declared character set",
-            Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(latin1, FeedUrl, "utf-8")).Message);
+            (await Assert.ThrowsAsync<FeedInputException>(() => ReadFeedAsync(latin1, "utf-8"))).Message);
     }
 
     [Theory]
     [InlineData("""<!DOCTYPE rss><rss/>""")]
     [InlineData("""<!DOCTYPE rss [<!ENTITY xxe SYSTEM "file:///synthetic-fixture.xml">]><rss>&xxe;</rss>""")]
     [InlineData("""<rss/>junk""")]
-    public void RejectsDtdXxeAndMalformedXml(string xml) =>
-        Assert.Contains("not valid XML", Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml(xml), FeedUrl)).Message);
+    public async Task RejectsDtdXxeAndMalformedXml(string xml) =>
+        Assert.Contains("not valid XML", (await Assert.ThrowsAsync<FeedInputException>(() => ReadFeedAsync(xml))).Message);
 }

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using TayOs.Models;
-using TayOs.Providers.Microsoft;
 
 namespace TayOs.Services;
 
@@ -13,17 +12,8 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
     // The destination's calendar name, such as "Outlook", once its account is bound.
     private string _label = "The calendar provider";
 
-    /// <summary>
-    /// Confirmed imports and clears write calendar events, which only Outlook supports. Like calendar sync, this is optional
-    /// at connect: a grant without it still connects mail, and Accounts offers a reconnect to enable calendar.
-    /// </summary>
-    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) =>
-        services.AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, typeof(ICalendarWriteFeature), GraphAccountProvider.CalendarWriteScope);
-
     public static void Register(IServiceCollection services)
     {
-        AddConnectedAccountScopes(services);
         services.AddScoped<ICalendarChangeSafety, CalendarChangeSafety>();
         services.AddScoped<CalendarChangeJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, CalendarChangeJobHandler>(

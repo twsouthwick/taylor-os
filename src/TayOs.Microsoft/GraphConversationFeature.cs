@@ -1,10 +1,11 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Graph.Models;
 using GraphMessage = Microsoft.Graph.Models.Message;
 using static TayOs.Mail.ConversationContent;
 
 namespace TayOs.Providers.Microsoft;
 
-internal sealed class GraphConversationFeature(AccountBinding binding, Func<string, string> htmlText) : IConversationFeature
+internal sealed class GraphConversationFeature(AccountBinding binding) : IConversationFeature
 {
     private const int MaxGraphPages = 200;
     private static readonly string[] GraphFields = ["id", "conversationId", "sentDateTime", "receivedDateTime", "from", "subject", "body"];
@@ -98,7 +99,7 @@ internal sealed class GraphConversationFeature(AccountBinding binding, Func<stri
             || message.Body is not { Content: { } text, ContentType: { } type }) throw Incomplete();
         var body = type switch
         {
-            BodyType.Html => htmlText(text),
+            BodyType.Html => binding.Services.GetRequiredService<IHtmlToText>().Convert(text),
             BodyType.Text => CheckedText(text),
             _ => throw Incomplete()
         };

@@ -53,9 +53,9 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
             variables["GOOGLE_CLIENT_SECRET"] = "synthetic";
         }
 
-        var settings = new ConnectedAccountSettings(variables.GetValueOrDefault);
-        var registration = Assert.Single(settings.Enabled);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.RegisterTestAccountProviders();
+        var registration = Assert.Single(new ConnectedAccountSettings(builder.TayOs.AccountProviders, variables.GetValueOrDefault).Enabled);
         if (inMemory)
         {
             builder.WebHost.UseTestServer();
@@ -72,6 +72,8 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddScoped(sp => stores(sp.GetRequiredService<ICurrentUser>().User.Id));
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.Services.AddSingleton<FakeMailProvider>();
+        builder.AddConnectedAccounts(variables.GetValueOrDefault);
+        builder.Services.RemoveAllKeyed<IAccountProvider>(registration.ProviderId);
         builder.Services.AddKeyedSingleton<IAccountProvider>(registration.ProviderId, (services, _) =>
             new FakeAccountProvider(services.GetRequiredService<FakeMailProvider>()));
         builder.Services.AddAuthentication(OidcSignIn.CookieScheme).AddCookie();
@@ -84,12 +86,6 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
             policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
         builder.Services.AddAntiforgery();
-        ConnectedAccountOAuth.AddConnectedAccounts(builder.Services, settings);
-        // The same components register their scopes as in production, so the consent asks for the same set.
-        SyncInboxJobHandler.AddConnectedAccountScopes(builder.Services);
-        MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
-        SyncCalendarJobHandler.AddConnectedAccountScopes(builder.Services);
-        CalendarChangeJobHandler.AddConnectedAccountScopes(builder.Services);
         builder.Services.RemoveAll<ConnectedAccountStore>();
         builder.Services.AddOptions<OAuthOptions>(registration.Scheme).Configure<FakeMailProvider>((options, provider) =>
         {
@@ -125,7 +121,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
                 antiforgery.GetAndStoreTokens(context).RequestToken!))
                 .RequireAuthorization(OwnerIdentity.Policy);
             await app.StartAsync();
-            return new ConnectedAccountTestHost(app, settings, inMemory);
+            return new ConnectedAccountTestHost(app, app.Services.GetRequiredService<ConnectedAccountSettings>(), inMemory);
         }
         catch
         {

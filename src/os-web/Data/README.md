@@ -272,8 +272,8 @@ Remove deletes the local connection and associated state without updating mail o
 objects or revoking the grant remotely. The Accounts tab links to the provider's consent
 settings if the user wants to revoke access there too.
 
-Delegated scopes aren't fixed in the provider configuration. Each component that uses a connection
-declares what it needs with `AddConnectedAccountScopes` when it is registered: Inbox sync requires
+Delegated scopes aren't fixed in the provider configuration. Each provider declares what its features
+need with `AddAccountScopes` when it is added to the builder: Inbox sync requires
 `Mail.Read` / `gmail.readonly`, calendar sync and calendar changes add optional `Calendars.Read` and
 `Calendars.ReadWrite` (Outlook) and `calendar.readonly` (Google), and cleanup adds `Mail.ReadWrite` / `gmail.modify` for its explicit enable flow.
 `ConnectedAccountScopes` combines them, so connecting an account requests every registered feature's

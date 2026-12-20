@@ -1,11 +1,12 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
-using TayOs.Google;
-using TayOs.Providers.Microsoft;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -352,7 +353,7 @@ public sealed class ConnectedAccountResolverTests
         HttpMessageHandler? mail = null, Guid? owner = null)
     {
         var user = owner ?? Owner;
-        var settings = new ConnectedAccountSettings(key => key switch
+        var settings = TestAccountProviders.Settings(key => key switch
         {
             "GOOGLE_CLIENT_ID" => "synthetic-client.apps.googleusercontent.com",
             "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
@@ -360,33 +361,38 @@ public sealed class ConnectedAccountResolverTests
             _ => null
         });
         var services = new ServiceCollection().AddSingleton<TimeProvider>(_time).AddOptions();
-        services.AddSingleton<ConnectedAccountScopes>();
-        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Graph, MicrosoftRegistration.CreateProvider(_time));
-        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Google, (_, _) => new GoogleAccountProvider(
-            _ => registerCalendar ? googleCalendar ?? new HttpClient() : null,
-            provider => provider.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google),
-            InboxConversationReader.HtmlText));
-        SyncInboxJobHandler.AddConnectedAccountScopes(services);
-        if (registerCalendar)
+        services.AddTestMicrosoft();
+        services.AddTestGoogle();
+        services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
+        services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Google);
+        services.AddSingleton<IHtmlToText>(MailHtmlToText.Instance);
+        // Leave out the scopes of the components a test doesn't register, so the features that need them aren't bound.
+        services.AddSingleton(provider =>
         {
-            SyncCalendarJobHandler.AddConnectedAccountScopes(services);
-            services.AddSingleton(new GraphCalendarProvider(new HttpClient(),
-                settings.Find(ConnectedAccountProviders.Graph)?.Provider.ClientId));
-            if (registerCalendarChanges)
+            var registered = provider.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value;
+            var options = new ConnectedAccountScopeOptions();
+            foreach (var request in registered.Requests.Where(request => request.Provider != ConnectedAccountProviders.Graph
+                || ((registerCalendar || request.Capability != Calendar)
+                    && (registerCalendarChanges || request.Feature != typeof(ICalendarWriteFeature))
+                    && (registerCleanup || request.Use != ConnectedAccountScopeUse.Cleanup))))
             {
-                CalendarChangeJobHandler.AddConnectedAccountScopes(services);
-                services.AddSingleton(new GraphCalendarChanges(new HttpClient()));
+                options.Add(request.Provider, request.Capability, request.Use, request.Feature, request.Scopes);
             }
-        }
+            return new ConnectedAccountScopes(Options.Create(options));
+        });
         if (registerCleanup)
         {
-            MailboxCleanupWriter.AddConnectedAccountScopes(services);
             services.AddKeyedSingleton(ConnectedAccountProviders.Graph, _writer);
             services.AddKeyedSingleton(ConnectedAccountProviders.Google, _writer);
         }
-        var provider = services.BuildServiceProvider();
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => mail is null ? new HttpClient() : new HttpClient(mail, disposeHandler: false));
+        if (registerCalendar)
+        {
+            http.CreateClient(TestAccountProviders.GoogleCalendarClient).Returns(_ => googleCalendar ?? new HttpClient());
+            services.AddSingleton(http);
+        }
+        var provider = services.BuildServiceProvider();
         return new ConnectedAccountResolver(_accounts[user], settings,
             provider.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, provider, _time,
             new CurrentUserChanges(_changes, TestUsers.User(user)), NullLogger<ConnectedAccountResolver>.Instance);

@@ -18,8 +18,12 @@ internal sealed class ConnectedAccountResolver(
     IServiceProvider services,
     TimeProvider time,
     IOwnerChanges changes,
-    ILogger<ConnectedAccountResolver> logger) : IConnectedAccountResolver, IConnectedAccountBinder
+    ILogger<ConnectedAccountResolver> logger) : IUserAccounts, IConnectedAccountBinder
 {
+    public async Task<IReadOnlyList<ConnectedAccountSummary>> ListAsync(CancellationToken ct) =>
+        (await accounts.ListAsync(ct)).Select(account => new ConnectedAccountSummary(
+            account.Id, account.Provider, account.DisplayName, account.CleanupEnabled, account.Capabilities)).ToArray();
+
     public async Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct)
     {
         // Watch before reading, so a reconnect or setting change that commits during the read still fires the token.
@@ -48,11 +52,10 @@ internal sealed class ConnectedAccountResolver(
             string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features), changed);
     }
 
-    /// <summary>Registers the resolver for both the public lookup and grant-based binding.</summary>
+    /// <summary>Registers account binding for the user feature and jobs that already have a grant.</summary>
     public static IServiceCollection Register(IServiceCollection services)
     {
         services.TryAddScoped<ConnectedAccountResolver>();
-        services.TryAddScoped<IConnectedAccountResolver>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
         services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
         return services;
     }

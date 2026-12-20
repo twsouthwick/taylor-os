@@ -5,8 +5,8 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
-using TayOs.Providers.Microsoft;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -45,7 +45,7 @@ public sealed class CalendarChangeJobHandlerTests
         var failure = new CalendarChangeFailureException("calendar_read_only", "The destination Outlook calendar is not writable.", kind);
         calendar.PreviewAsync(test.Request, test.SourceCalendar, default)
             .Returns(Task.FromException<CalendarChangeSet>(failure));
-        test.Bind(test.Destination, GraphAccountProvider.ProviderKind, [typeof(ICalendarWriteFeature)], calendar);
+        test.Bind(test.Destination, TestAccountProviders.GraphKind, [typeof(ICalendarWriteFeature)], calendar);
 
         var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(
             new("Calendar", "Preview", null) { CalendarChange = test.Request }, new(test.Preview, test.Leases), default));
@@ -135,7 +135,7 @@ public sealed class CalendarChangeJobHandlerTests
     {
         var test = new Harness();
         // An Outlook grant that doesn't allow writes needs a reconnect; Google accounts can't be changed at all.
-        test.Bind(test.Destination, AccountProviderKinds.Find(providerSupportsWrites ? ConnectedAccountProviders.Graph : ConnectedAccountProviders.Google)!,
+        test.Bind(test.Destination, TestAccountProviders.Settings().Kind(providerSupportsWrites ? ConnectedAccountProviders.Graph : ConnectedAccountProviders.Google)!,
             providerSupportsWrites ? [typeof(ICalendarWriteFeature)] : [], feature: null);
 
         var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(
@@ -199,8 +199,8 @@ public sealed class CalendarChangeJobHandlerTests
                 Safety.ReadAsync(connection.Alias, Arg.Any<CancellationToken>()).Returns(connection);
             }
             Binder.Bind(default!).ReturnsForAnyArgs((IConnectedAccount?)null);
-            Bind(Destination, GraphAccountProvider.ProviderKind, [typeof(ICalendarWriteFeature)], Outlook);
-            Bind(Source, GraphAccountProvider.ProviderKind, [typeof(ICalendarWriteFeature)], SourceCalendar);
+            Bind(Destination, TestAccountProviders.GraphKind, [typeof(ICalendarWriteFeature)], Outlook);
+            Bind(Source, TestAccountProviders.GraphKind, [typeof(ICalendarWriteFeature)], SourceCalendar);
             accounts.ListAsync(Arg.Any<CancellationToken>()).Returns(
                 [new("source", "graph", "Source account"), new("destination", "graph", "Destination account")]);
             Plan = new(Preview.OwnerId, Preview.Id, Clock.GetUtcNow().AddMinutes(15), Request, Destination, Source, Outlook.Changes);

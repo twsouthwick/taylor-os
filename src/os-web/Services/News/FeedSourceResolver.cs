@@ -8,7 +8,7 @@ using TayOs.Models;
 namespace TayOs.Services.News;
 
 internal sealed class FeedSourceResolver(IUserDbContextFactory contexts, INewsFetchCredentials credentials,
-    IOwnerChanges changes, FeedSourceBinder binder) : IFeedSourceResolver
+    IOwnerChanges changes, FeedSourceBinder binder) : IUserFeeds
 {
     public async Task<IFeedSource?> GetAsync(Guid id, CancellationToken ct)
     {
@@ -54,15 +54,8 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
         Guid revision = default, bool credentialRequired = false, NewsRequestCredential? credential = null, bool paused = false)
     {
         var owner = currentUser.User.Id;
-        var features = new FeatureCollection();
-        if (paused)
-        {
-            features.Set(PausedFeedSource.Instance);
-        }
-        if (services.GetKeyedService<IFeedProvider>(kind.Id) is { } provider)
-        {
-            features.Set(new FeatureSupport(kind.Label, provider.SupportedFeatures));
-            var binding = new FeedBinding(owner, id, kind, url, revision, credentialRequired, credential, async (validators, ct) =>
+        var binding = new FeedBinding(owner, id, kind, url, revision, credentialRequired, credential,
+            async (validators, ct) =>
             {
                 var response = await fetcher.FetchSubscriptionAsync(owner, url, ct, validators, credential);
                 if ((id is not null || credential is not null) && kind == FeedSourceKind.Feed && !response.NotModified
@@ -72,14 +65,39 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
                 }
                 return response;
             });
+        return Bind(binding, title, changed, paused);
+    }
+
+    private IFeedSource Bind(FeedBinding binding, string? title = null, IChangeToken? changed = null, bool paused = false)
+    {
+        var features = new FeatureCollection();
+        if (paused)
+        {
+            features.Set(PausedFeedSource.Instance);
+        }
+        if (services.GetKeyedService<IFeedProvider>(binding.Kind.Id) is { } provider)
+        {
+            features.Set(new FeatureSupport(binding.Kind.Label, provider.SupportedFeatures));
             if (!paused && provider.CanRead(binding))
             {
                 provider.BindFeatures(binding, features);
             }
         }
 
-        return new BoundFeedSource(id ?? Guid.Empty, kind, url, title ?? url.Host,
+        return new BoundFeedSource(binding.SourceId ?? Guid.Empty, binding.Kind, binding.Url, title ?? binding.Url.Host,
             new ReadOnlyFeatureCollection(features), changed ?? NullChangeToken.Singleton);
+    }
+
+    internal Task<FeedRead<OpmlEntry, string>> ReadUploadedOpmlAsync(byte[] document, CancellationToken ct)
+    {
+        var url = new Uri("file:///upload.opml");
+        var binding = new FeedBinding(currentUser.User.Id, null, FeedSourceKind.Opml, url, Guid.Empty, false, null,
+            (_, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new FeedResponse(url, url, document, null, new(url.AbsoluteUri, null, null)));
+            });
+        return Bind(binding).Require<IFeedListFeature>().ReadAsync(ct);
     }
 
     internal async Task<ValidatedFeed> ValidateFeedAsync(Uri url, CancellationToken ct)

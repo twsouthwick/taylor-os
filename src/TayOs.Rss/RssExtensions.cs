@@ -1,0 +1,19 @@
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Data;
+using TayOs.Feeds;
+using TayOs.Plugins;
+
+namespace TayOs.Rss;
+
+public static class RssExtensions
+{
+    extension(ITayOsBuilder builder)
+    {
+        public ITayOsBuilder AddRss() => builder
+            .AddFeedProvider(FeedSourceKind.Feed, services => new RssFeedProvider(FeedSourceKind.Feed,
+                services.GetRequiredService<IUserDbContextFactory>()))
+            .AddFeedProvider(FeedSourceKind.Opml, services => new RssFeedProvider(FeedSourceKind.Opml,
+                services.GetRequiredService<IUserDbContextFactory>()))
+            .AddDbModelPlugin<RssFeedStateModel>();
+    }
+}

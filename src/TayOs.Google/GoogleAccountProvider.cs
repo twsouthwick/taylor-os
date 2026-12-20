@@ -1,12 +1,10 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace TayOs.Google;
 
 /// <summary>Gmail and Google Calendar accounts.</summary>
-internal sealed class GoogleAccountProvider(
-    Func<IServiceProvider, HttpClient?> calendarClient,
-    Func<IServiceProvider, IMailboxCleanupWriter?> cleanupWriter,
-    Func<string, string> htmlText) : AccountProviderBase
+internal sealed class GoogleAccountProvider : AccountProviderBase
 {
     internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Google, "Gmail")
     {
@@ -54,12 +52,15 @@ internal sealed class GoogleAccountProvider(
     public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
         Bind<IInboxChangesFeature>(binding, features, () => new GmailInboxChangesFeature(binding));
-        Bind<IConversationFeature>(binding, features, () => new GmailConversationFeature(binding, htmlText));
+        Bind<IConversationFeature>(binding, features, () => new GmailConversationFeature(binding));
         Bind<IMessageLinkFeature>(binding, features, () => GmailMessageLink.Instance);
         Bind<ICalendarReadFeature>(binding, features, () =>
-            calendarClient(binding.Services) is { } client ? new GoogleCalendarReadFeature(binding, client) : null);
+            binding.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GoogleCalendarReadFeature(binding, http.CreateClient(GoogleExtensions.CalendarClientName)) : null);
         Bind<IMailMoveFeature>(binding, features, () =>
-            binding.Grant.CleanupEnabled && cleanupWriter(binding.Services) is { } writer ? new MailMoveFeature(binding, writer) : null);
+            binding.Grant.CleanupEnabled
+            && binding.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google) is { } writer
+                ? new MailMoveFeature(binding, writer) : null);
     }
 
     private static bool IsCredential(string? value) =>

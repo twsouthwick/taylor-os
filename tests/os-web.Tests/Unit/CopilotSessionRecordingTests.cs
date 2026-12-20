@@ -12,6 +12,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -128,7 +129,7 @@ public sealed class CopilotSessionRecordingTests
     {
         await using var test = new Harness();
         var job = test.Job();
-        job = job with { ExecutionUser = TayOsUser.ForTest(job.OwnerId) };
+        job = job with { ExecutionUser = TestUsers.Identity(job.OwnerId) };
         var queue = Substitute.For<IJobLeaseStore>();
         var claims = Substitute.For<IJobClaimStore>();
         claims.ClaimAsync(default).Returns(job);
@@ -183,7 +184,7 @@ public sealed class CopilotSessionRecordingTests
             var owner = Guid.NewGuid();
             return new()
             {
-                Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TayOsUser.ForTest(owner), Kind = JobKind.ClassifyMessages, Attempts = 2, ReplaySafe = true,
+                Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TestUsers.Identity(owner), Kind = JobKind.ClassifyMessages, Attempts = 2, ReplaySafe = true,
                 Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
             };
         }

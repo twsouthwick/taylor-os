@@ -2,8 +2,8 @@ using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Time.Testing;
-using TayOs.Providers.Microsoft;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -26,7 +26,7 @@ public sealed class DelegatedTokenRefresherTests
     [Fact]
     public async Task RefreshUsesTheRefreshGrantAndMapsRejectionToReconnect()
     {
-        var registration = Registration with { Kind = GraphAccountProvider.ProviderKind };
+        var registration = Registration with { Kind = TestAccountProviders.GraphKind };
         var tokens = ExistingTokens;
         var status = HttpStatusCode.OK;
         using var client = new HttpClient(new StubTransport(async (request, ct) =>

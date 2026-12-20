@@ -64,9 +64,10 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         await using var component = new BunitContext();
         component.Services.AddSingleton(store);
         component.Services.AddSharedPaneInputs().AddAccountsPaneInputs();
-        // As in Program.cs, the features that use a connection declare its scopes.
-        SyncInboxJobHandler.AddConnectedAccountScopes(component.Services);
-        MailboxCleanupWriter.AddConnectedAccountScopes(component.Services);
+        // As in Program.cs, the providers declare the scopes their features use.
+        component.Services.AddTestMicrosoft();
+        component.Services.AddTestGoogle();
+        component.Services.AddTestUserFeatures(ownerId, TestAccountResolver.Create(store, (_, _) => { }));
         component.Services.AddSingleton(settings);
         component.Services.AddSingleton<AntiforgeryStateProvider, StubAntiforgeryState>();
         component.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
@@ -77,9 +78,10 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         {
             Assert.NotNull(tab.Find($"form[action='{connect}']"));
             Assert.Single(tab.FindAll($"form[action='{reconnect}']"));
-            // Connect, reconnect, remove and the explicit Enable cleanup scope upgrade.
+            Assert.Single(tab.FindAll($"form[action='{connect}-mail']"));
+            // Both connect variants, reconnect, remove and the explicit Enable cleanup scope upgrade.
             Assert.Single(tab.FindAll("form[action*='/enable-cleanup/']"));
-            Assert.Equal(4, tab.FindAll("input[name='__RequestVerificationToken']").Count);
+            Assert.Equal(5, tab.FindAll("input[name='__RequestVerificationToken']").Count);
             Assert.Contains("revoke consent", tab.Find("[role=status]").TextContent, StringComparison.OrdinalIgnoreCase);
         });
     }

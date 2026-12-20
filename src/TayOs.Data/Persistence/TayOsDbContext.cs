@@ -20,6 +20,11 @@ public sealed class TayOsDbContext : TayOsDbContextBase
     {
     }
 
+    internal Guid RequiredOwnerId => CurrentOwnerId
+        ?? throw new UnauthorizedAccessException("A Taylor OS user context is required.");
+
+    internal void SetOwner(Guid ownerId) => BindOwner(ownerId);
+
     public DbSet<OwnerRecord> Owners => Set<OwnerRecord>();
 
     public DbSet<AppUser> AppUsers => Set<AppUser>();
@@ -101,7 +106,7 @@ public sealed class TayOsDbContext : TayOsDbContextBase
     protected override void ConfigurePlatform(ModelBuilder modelBuilder)
     {
         modelBuilder.HasPostgresExtension("vector");
-        PlatformTables.Map(modelBuilder);
+        MapPlatformTables(modelBuilder);
 
         // Applied in a fixed order. The base context adds the owner filter to every owned entity afterwards; the owner
         // and data protection key configurations take this context for their own filters.
