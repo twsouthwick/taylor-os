@@ -1,6 +1,6 @@
 namespace TayOs.Data;
 
-/// <summary>Schema that the EF model can't express. A regenerated <c>InitialCreate</c> must apply it again.</summary>
+/// <summary>Schema that the EF model can't express, applied by the platform baseline.</summary>
 internal static class MessageEmbeddingIndexes
 {
     internal const string Hnsw1536Name = "IX_message_embeddings_vector_1536_hnsw";

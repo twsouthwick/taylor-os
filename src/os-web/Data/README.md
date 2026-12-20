@@ -2,9 +2,9 @@
 
 [`TayOs.Data`](../../TayOs.Data) owns the EF model, migrations, owner-scoped stores, durable queue and
 protected persistence. `os-web` composes those services, runs startup migrations before serving
-requests, and activates the job worker and schedulers. Provider implementations (including shared
-Redis/HybridCache, RSS and Graph) stay in the host; `TayOs.AppHost` supplies resources and connection
-references. Neither `TayOs.Panes` nor Core should reference Data.
+requests, and activates the job worker and schedulers. The host owns shared Redis/HybridCache
+wiring and composes the separate provider assemblies; `TayOs.AppHost` supplies resources and
+connection references. Neither `TayOs.Panes` nor Core should reference Data.
 
 Open user data through the scoped `IUserDbContextFactory`. It reads the owner from `ICurrentUser`
 each time it opens a context; dispose that context at the end of the operation, not the Blazor
@@ -23,7 +23,7 @@ when they need the owner ID) rather than an owner ID.
 
 `DatabaseMigrator`, an `IHostedLifecycleService` registered ahead of every other hosted service,
 brings the schema up to date in `StartingAsync`, so the job worker, schedulers, retention and
-Kestrel don't start until it finishes. It applies the platform `InitialCreate` from
+Kestrel don't start until it finishes. It applies the platform migrations from
 `src/TayOs.Data/Persistence/Migrations`, then each registered `IDatabaseMigration` contribution in
 dependency order, all under one PostgreSQL advisory lock so instances that start together take
 turns. It logs each migration it applies. If anything fails, the host stops and nothing runs
@@ -31,8 +31,9 @@ against the old schema. Runtime database configuration comes from Aspire's `tayl
 migration tooling uses a placeholder connection string unless `TAYOS_DESIGN_CONNECTION_STRING`
 is set.
 
-The schema starts from a single fresh `InitialCreate`; there is no upgrade path from databases
-created before it, so delete those databases rather than migrating their data. The web app never
+The platform and each plugin start from their own frozen baseline and append migrations for
+later changes. Databases created before the frozen platform baseline have no automatic upgrade
+path. See [adding migrations](../../../DEVELOPER.md#adding-migrations). The web app never
 reads or migrates the canvas DPAPI/SQLite database. Reconnect in the web
 Accounts tab: hosted connections never import old device-code or MSAL caches. A mailbox choice
 explicitly saved in the web app is restored for that owner on the next sign-in.

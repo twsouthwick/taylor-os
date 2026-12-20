@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261220010607_InitialCreate")]
-partial class _20261220010607_InitialCreate
+[Migration("20261220020320_InitialCreate")]
+partial class _20261220020320_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)

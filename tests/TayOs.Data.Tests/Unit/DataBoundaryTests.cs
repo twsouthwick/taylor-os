@@ -28,19 +28,11 @@ public sealed class DataBoundaryTests
     }
 
     [Fact]
-    public void DataAssemblyHasOnlyThePlatformInitialCreate()
-    {
-        using var context = new TayOsDbContextDesignFactory().CreateDbContext([]);
-        var migration = Assert.Single(context.Database.GetMigrations());
-        Assert.EndsWith("_InitialCreate", migration, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void MigrationSnapshotIncludesEveryModelChange()
     {
         using var context = new TayOsDbContextDesignFactory().CreateDbContext([]);
         Assert.False(context.Database.HasPendingModelChanges(),
-            "The model has changes that InitialCreate doesn't include. Regenerate it as DEVELOPER.md describes.");
+            "The platform model has changes not covered by a migration. Add a migration as DEVELOPER.md describes.");
     }
 
     [Fact]
@@ -48,7 +40,8 @@ public sealed class DataBoundaryTests
     {
         using var context = new TayOsDbContextDesignFactory().CreateDbContext([]);
         var assembly = context.GetService<IMigrationsAssembly>();
-        var migration = assembly.CreateMigration(assembly.Migrations.Single().Value, "Npgsql.EntityFrameworkCore.PostgreSQL");
+        var baseline = Assert.Contains("20261220020320_InitialCreate", assembly.Migrations);
+        var migration = assembly.CreateMigration(baseline, "Npgsql.EntityFrameworkCore.PostgreSQL");
         Assert.Contains(migration.UpOperations.OfType<SqlOperation>(),
             operation => operation.Sql == MessageEmbeddingIndexes.CreateHnsw1536);
     }

@@ -337,25 +337,22 @@ to select the non-integration tests, or run the standalone Core and Data unit pr
 The EF model and migrations live in `src/TayOs.Data/Persistence`. See the
 [database guide](src/os-web/Data/README.md) for schema, startup migration and protection rules.
 
-### Regenerating the platform migration
+### Adding migrations
 
-The platform schema is a single `InitialCreate` migration. Until #320 freezes that baseline, a PR
-that changes the platform model deletes `InitialCreate` and generates it again instead of adding a
-migration, and such PRs merge one at a time. Existing databases aren't migrated. Stop the AppHost, then
-drop `taylordb` and create it again empty (or delete the AppHost's PostgreSQL container and its
-data) so startup creates the schema. From the repository root:
+The platform's `InitialCreate` is frozen, including its hand-written
+`migrationBuilder.Sql(MessageEmbeddingIndexes.CreateHnsw1536);` for the pgvector index EF cannot
+express. Keep it and all shipped migrations unchanged. Add a named migration for each platform
+schema change. From the repository root:
 
 ```powershell
 dotnet tool restore
-Remove-Item src/TayOs.Data/Persistence/Migrations -Recurse
-dotnet ef migrations add InitialCreate --project src/TayOs.Data --startup-project src/TayOs.Data --output-dir Persistence/Migrations
+dotnet ef migrations add <MigrationName> --project src/TayOs.Data --startup-project src/TayOs.Data --output-dir Persistence/Migrations
 ```
 
-Then add `migrationBuilder.Sql(MessageEmbeddingIndexes.CreateHnsw1536);` at the end of the new
-migration's `Up` (and `using TayOs.Data;` if it's missing): the model can't express that pgvector
-index. The design-time factory (`TayOsDbContextDesignFactory`) doesn't connect, so no database or
-connection string is needed. `DataBoundaryTests` fails if the snapshot is missing model changes or
-the index.
+The design-time factory (`TayOsDbContextDesignFactory`) doesn't connect when scaffolding or
+checking snapshots. CI checks the platform model and every registered plugin migrations context
+without a database. `DatabaseMigrator` is the only migration runner; it applies the platform first
+and then the registered plugins in dependency order.
 
 ### Database model plugins
 
@@ -372,14 +369,16 @@ A provider that needs its own tables uses the `TayOs.Plugins` SDK:
    `extension(TayOsDbContextBase db) { public DbSet<Note> Notes => db.Set<Note>(); }`. Don't add
    `DbSet` properties to `TayOsDbContext`.
 3. Register it with `tayOs.AddDbModelPlugin<TPlugin>()` in the provider's builder extension. That adds the plugin to the user contexts'
-   model and registers an `IDatabaseMigration` that `DatabaseMigrator` runs after the platform
-   migration and the plugins it depends on.
+   model and registers an `IDatabaseMigration` that supplies its context to `DatabaseMigrator`.
+   The runner applies it after the platform migrations and the plugins it depends on.
 4. Add a design-time factory deriving from `PluginMigrationsDesignFactory<TPlugin>` and generate its
    migrations against `PluginMigrationsDbContext<TPlugin>`. Each plugin keeps its own history table,
-   `__ef_migrations_<name>`, in its schema, and the platform snapshot excludes its tables:
+   `__ef_migrations_<name>`, in its schema, and the platform snapshot excludes its tables.
+   Add and freeze the plugin's migrations in its own assembly, starting with `InitialCreate` and
+   appending named migrations for later changes:
 
 ```powershell
-dotnet ef migrations add InitialCreate --project <PluginProject> --startup-project <PluginProject>
+dotnet ef migrations add <MigrationName> --project <PluginProject> --startup-project <PluginProject>
 ```
 
 `tests/TayOs.Testing.Plugin` is a working example. `TayOsDbContextDesignFactory.CreateOptions()` lists
@@ -394,10 +393,10 @@ an opaque pending state update. Both news stores apply it on their user context 
 that saves the read. The RSS provider ignores cached state from earlier credential revisions and
 PostgreSQL removes the state when the source is unfollowed.
 
-The RSS baseline is separate from the platform baseline. Scaffold it with
-`dotnet ef migrations add InitialCreate --project src/TayOs.Rss --startup-project src/TayOs.Rss`.
-It owns `rss.rss_feed_state` and the history table `rss.__ef_migrations_rss`; `builder.TayOs.AddRss()` registers
-the provider and the model plugin. The plugin migration runs after the platform tables it references.
+The frozen RSS baseline is separate from the platform baseline. It owns `rss.rss_feed_state`
+and the history table `rss.__ef_migrations_rss`; `builder.TayOs.AddRss()` registers the provider
+and the model plugin. Add later RSS migrations in `src/TayOs.Rss`. They run after the platform
+migrations for the tables RSS references.
 
 ## Sign-in and ownership
 
@@ -454,6 +453,20 @@ settings and the callback origin are valid.
 Messages take their names from the account's `AccountProviderKind`: `Label` for the account,
 `CalendarLabel` for its calendar and `Service` for the company behind its APIs. Don't branch on the
 provider ID.
+
+### Adding a provider assembly
+
+Create `src/TayOs.<Provider>` as a class library referencing `TayOs.Core` and `TayOs.Plugins`
+(plus any necessary provider SDK packages). Do not reference the web host, other providers or the
+ASP.NET Core framework, and do not add friend assemblies. Keep implementation types internal;
+only the `ITayOsBuilder` extension class and any public options should be exposed.
+
+Implement `IAccountProvider` for a connected account or `IFeedProvider` for a feed source. Bind
+Core feature contracts for the capabilities the source and its grant allow. An account provider
+returns `AccountProviderRegistration` data; `os-web` alone runs OAuth. For plugin-owned persistence,
+implement and register an `IDbModelBuilderPlugin` as described in [database model plugins](#database-model-plugins).
+Expose `Add<Provider>()` on `ITayOsBuilder` and add it to the host's `builder.TayOs` composition.
+Update the provider boundary checks and cover startup with the new provider on its own.
 
 Calendar code uses two features.
 `ICalendarReadFeature` reads the account's calendars (`ProviderCalendar`) for a window; both providers

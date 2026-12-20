@@ -25,7 +25,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     {
         await using var testDatabase = await postgres.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory();
-        await MigrateAsync(dbFactory);
+        await PostgresTestDatabase.ApplyMigrationsAsync(dbFactory);
 
         var ownerA = Guid.NewGuid();
         var ownerB = Guid.NewGuid();
@@ -136,7 +136,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             Assert.Empty(await ownerContext.PreparedMailboxOperations.ToListAsync());
         }
 
-        await MigrateAsync(dbFactory);
+        await PostgresTestDatabase.ApplyMigrationsAsync(dbFactory);
         await using var migratedContext = dbFactory.CreateDbContext();
         Assert.Empty(await migratedContext.Database.GetPendingMigrationsAsync());
     }
@@ -260,7 +260,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             var restartedFactory = testDatabase.CreateContextFactory();
             var restartedContexts = new OwnerContexts(restartedFactory);
             using var second = CreateDataProtectionProvider(restartedFactory, configuration);
-            await MigrateAsync(restartedFactory);
+            await PostgresTestDatabase.ApplyMigrationsAsync(restartedFactory);
             var cache = second.GetRequiredService<ProtectedCache>();
             Assert.Throws<CryptographicException>(() => cache.ForMailbox(bob, alias, "preview", messageId).Unprotect(storedMessage.Preview!));
             Assert.Throws<CryptographicException>(() => cache.ForMailbox(alice, alias, "preview", "different-message").Unprotect(storedMessage.Preview!));
@@ -365,7 +365,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         public int MostAtOnce => _mostAtOnce;
 
-        public async Task MigrateAsync(CancellationToken cancellationToken)
+        public async ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken)
         {
             var active = Interlocked.Increment(ref _active);
             int most;
@@ -376,6 +376,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             await Task.Delay(100, cancellationToken);
             Interlocked.Decrement(ref _active);
             Interlocked.Increment(ref _runs);
+            return new DbContext(new DbContextOptionsBuilder().UseNpgsql("Host=127.0.0.1;Database=unused").Options);
         }
     }
 
@@ -471,14 +472,6 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         services.AddSingleton(dbFactory);
         services.AddPostgresDataProtection(configuration, isDevelopment: false);
         return services.BuildServiceProvider();
-    }
-
-    private static async Task MigrateAsync(
-        IDbContextFactory<TayOsDbContext> dbFactory,
-        CancellationToken cancellationToken = default)
-    {
-        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
-        await db.Database.MigrateAsync(cancellationToken);
     }
 
     private static async Task AddOwnerAndStateAsync(

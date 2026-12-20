@@ -24,11 +24,12 @@ internal sealed class DatabaseMigrator(IServiceScopeFactory scopes, ILogger<Data
             var contributions = Order(services.GetServices<IDatabaseMigration>());
             await using (await services.GetRequiredService<IDatabaseMigrationLock>().AcquireAsync(cancellationToken))
             {
-                await services.GetRequiredService<IPlatformDatabaseMigration>().MigrateAsync(cancellationToken);
+                var platform = services.GetRequiredService<IPlatformDatabaseMigration>();
+                await ApplyAsync(await platform.CreateContextAsync(cancellationToken), "platform", cancellationToken);
                 foreach (var contribution in contributions)
                 {
                     logger.LogInformation("Applying database migrations for {Migration}.", contribution.Name);
-                    await contribution.MigrateAsync(cancellationToken);
+                    await ApplyAsync(await contribution.CreateContextAsync(cancellationToken), contribution.Name, cancellationToken);
                 }
             }
 
@@ -50,6 +51,22 @@ internal sealed class DatabaseMigrator(IServiceScopeFactory scopes, ILogger<Data
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    private async Task ApplyAsync(DbContext context, string name, CancellationToken cancellationToken)
+    {
+        await using var db = context;
+        if (!db.Database.GetMigrations().Any())
+        {
+            return;
+        }
+
+        var migrator = db.GetService<IMigrator>();
+        foreach (var migration in await db.Database.GetPendingMigrationsAsync(cancellationToken))
+        {
+            logger.LogInformation("Applying {Context} migration {Migration}.", name, migration);
+            await migrator.MigrateAsync(migration, cancellationToken);
+        }
+    }
 
     /// <summary>Orders contributions so each runs after its dependencies, otherwise keeping registration order.</summary>
     internal static IReadOnlyList<IDatabaseMigration> Order(IEnumerable<IDatabaseMigration> migrations)
@@ -110,10 +127,10 @@ internal sealed class DatabaseMigrator(IServiceScopeFactory scopes, ILogger<Data
     }
 }
 
-/// <summary>Applies the platform <see cref="TayOsDbContext"/> migrations.</summary>
+/// <summary>Supplies the platform <see cref="TayOsDbContext"/> for migrations.</summary>
 internal interface IPlatformDatabaseMigration
 {
-    Task MigrateAsync(CancellationToken cancellationToken);
+    ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>Serializes migration runs across every instance that shares the database.</summary>
@@ -122,19 +139,11 @@ internal interface IDatabaseMigrationLock
     Task<IAsyncDisposable> AcquireAsync(CancellationToken cancellationToken);
 }
 
-internal sealed class PlatformDatabaseMigration(IDbContextFactory<TayOsDbContext> contexts, ILogger<DatabaseMigrator> logger)
+internal sealed class PlatformDatabaseMigration(IDbContextFactory<TayOsDbContext> contexts)
     : IPlatformDatabaseMigration
 {
-    public async Task MigrateAsync(CancellationToken cancellationToken)
-    {
-        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var migrator = db.GetService<IMigrator>();
-        foreach (var migration in await db.Database.GetPendingMigrationsAsync(cancellationToken))
-        {
-            logger.LogInformation("Applying platform migration {Migration}.", migration);
-            await migrator.MigrateAsync(migration, cancellationToken);
-        }
-    }
+    public async ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken) =>
+        await contexts.CreateDbContextAsync(cancellationToken);
 }
 
 /// <summary>Gives plugin migrations contexts the platform's PostgreSQL connection.</summary>

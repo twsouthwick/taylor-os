@@ -11,7 +11,8 @@ public interface IDatabaseMigration
     /// <summary>Names of the contributions that must be migrated first. The platform schema is always migrated first.</summary>
     IReadOnlyCollection<string> DependsOn { get; }
 
-    Task MigrateAsync(CancellationToken cancellationToken);
+    /// <summary>Creates the migrations-only context for the startup migrator to apply and dispose.</summary>
+    ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>Configures the platform's database provider and connection for a plugin's migrations context.</summary>

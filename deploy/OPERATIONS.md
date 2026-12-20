@@ -162,13 +162,12 @@ At startup, before it serves requests or starts background work, Taylor OS appli
 migrations under a PostgreSQL advisory lock and logs each one it applies. If a migration fails,
 the app exits without running against the old schema. There are no automatic down-migrations.
 
-The schema currently starts from a single `InitialCreate` in `src/TayOs.Data/Persistence/Migrations`.
-Until that baseline is frozen, changes regenerate it rather than adding migrations, so a database
-created by an earlier build can't be upgraded: take a backup if you need the old data, stop Taylor OS
-(`docker compose stop taylor-os`), drop `taylordb` and create it again empty, then start Taylor OS
-so it creates the schema. Taylor OS connects to the database before migrating, so it won't start
-if the database is missing. Owners sign in and reconnect their accounts
-afterwards. See [regenerating the platform migration](../DEVELOPER.md#regenerating-the-platform-migration).
+The platform starts from a frozen `InitialCreate` in `src/TayOs.Data/Persistence/Migrations`.
+Later builds append migrations. Each database plugin has a separate baseline and migration history.
+A database created before the frozen platform baseline has no automatic upgrade path; preserve a
+backup if you need its data and provision an empty database for the frozen baseline. Taylor OS
+connects before migrating, so the database must already exist. See
+[adding migrations](../DEVELOPER.md#adding-migrations).
 
 For every change to the schema:
 
@@ -182,7 +181,7 @@ For every change to the schema:
   Look for dropped or rewritten columns, table rewrites and long locks on large tables, and data
   moves that need the key ring. Protected payloads can only be written by the app, not in SQL
   (see [Data Protection keys](../src/os-web/Data/README.md#data-protection-keys)).
-- CI fails if the model and snapshot disagree (`dotnet ef migrations has-pending-model-changes`)
+- CI fails if the platform or a registered plugin model disagrees with its snapshot
   and runs the PostgreSQL tests (fresh database, startup lock, restart) against pgvector. See
   [the test README](../tests/os-web.Tests/README.md#running-the-full-suite).
 - Schema PRs merge one at a time.

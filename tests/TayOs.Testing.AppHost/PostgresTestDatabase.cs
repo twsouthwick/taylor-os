@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TayOs.Data;
 
@@ -57,8 +59,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         var database = await CreateEmptyAsync(connectionString);
         try
         {
-            await using var db = database.CreateContextFactory().CreateDbContext();
-            await db.Database.MigrateAsync();
+            await ApplyMigrationsAsync(database.CreateContextFactory());
             return database;
         }
         catch
@@ -66,6 +67,14 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
             await database.DisposeAsync();
             throw;
         }
+    }
+
+    internal static async Task ApplyMigrationsAsync(IDbContextFactory<TayOsDbContext> factory, IServiceCollection? registrations = null)
+    {
+        registrations ??= new ServiceCollection();
+        registrations.AddLogging().AddSingleton(factory).AddDatabaseMigrator();
+        await using var services = registrations.BuildServiceProvider();
+        await services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
     }
 
     public IDbContextFactory<TayOsDbContext> CreateContextFactory(params IInterceptor[] interceptors) =>
