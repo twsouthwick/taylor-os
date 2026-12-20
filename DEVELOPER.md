@@ -338,6 +338,12 @@ Modules that own tables add an `IDbModelBuilderPlugin`, as described in
 
 ## Dashboard panes
 
+The shell remembers the browser's compact pane list preference. On narrow screens, the same
+navigation opens as a drawer. For transient action feedback, inject the circuit-scoped
+`PaneNotifications` service and call `ShowAsync` with a `PaneNotification`. A notification can
+include one `NotificationAction` targeting a `PaneDestination`. Keep loading, empty and persistent
+error states in the pane rather than publishing them as toasts.
+
 1. Put the controller, descriptor, and any pane-specific renderers, styles or input contracts in `src/TayOs.Panes/<Pane>/` under `TayOs.Components.Panes.<Pane>`. Inherit `ControlPane` for the controller and `ControlPaneView<YourController>, IPaneView` for the descriptor with its stable ID, title and icon. Put inputs used by multiple panes in the shared `TayOs.Components.Panes` namespace, like [`ICalendarPaneSource`](src/TayOs.Panes/ICalendarPaneSource.cs), rather than referencing another pane's namespace.
 2. Register `.AddPaneView<YourPaneView>()` in `AddPaneViews` in host [`PaneViewExtensions.cs`](src/os-web/Components/Panes/PaneViewExtensions.cs). Registration order controls navigation order. Descriptors with a `SettingsSection` appear in Settings rather than dashboard navigation; panes with the same section share a switcher. If the pane needs production input adapters, implement them in `src/os-web/Components/Panes/<Pane>/<Pane>PaneInputs.cs` and call `Add<Pane>PaneInputs()` alongside the descriptor. Use current-user inputs, queue jobs through Core's `IAgentOrchestratorService`, and register host-owned handlers and hosted services in `os-web`.
 3. Add bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`. Add the new namespace segment to the `Panes` set and the descriptor/component pair to the colocation theory in [`PaneNamespaceBoundaryTests`](tests/TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs). Update the host's [`PaneViewRegistrationTests`](tests/os-web.Tests/PaneViewRegistrationTests.cs) for the new tab and its position. No route, `Home.razor`, project, solution, or container changes are needed just to add a pane.

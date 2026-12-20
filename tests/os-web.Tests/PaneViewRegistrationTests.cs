@@ -15,6 +15,7 @@ using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Services.News;
 using TayOs.Data;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -71,6 +72,7 @@ public sealed class PaneViewRegistrationTests
     public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar)
     {
         await using var context = new BunitContext();
+        context.AddDashboardShell();
         var services = context.Services.AddPaneViews(includeMail: mail, includeCalendar: calendar);
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var tabs = manager.Compose(new([], null, default, default));
@@ -109,6 +111,7 @@ public sealed class PaneViewRegistrationTests
     public async Task LegacyOverviewSelectionOpensTodayEvenWhenItIsNotFirst()
     {
         await using var context = new BunitContext();
+        context.AddDashboardShell();
         context.Services.AddPaneViews(includeMail: false, includeCalendar: false);
         var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
         var shell = context.Render<DashboardShell>(parameters => parameters

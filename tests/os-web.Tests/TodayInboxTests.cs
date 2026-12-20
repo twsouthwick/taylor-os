@@ -55,6 +55,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
             Kind: MailJobKinds.SyncInbox, ConnectionAlias: other));
 
         await using var ui = new BunitContext();
+        ui.AddDashboardShell();
         ui.Services.AddPaneViews();
         ui.Services.AddSingleton(test.Inbox);
         ui.Services.AddSingleton(test.Alice.GetRequiredService<IMailContentSource>());
