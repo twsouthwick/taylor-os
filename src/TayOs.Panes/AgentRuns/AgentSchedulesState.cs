@@ -70,10 +70,11 @@ internal sealed class AgentSchedulesState(IAgentSchedulesPaneSource schedules, I
         Notice = null;
     }
 
-    /// <summary>Replaces the open draft. A changed cron expression or time zone clears the previewed times.</summary>
-    public void Update(AgentScheduleDraft draft)
+    /// <summary>Changes the open draft. A changed cron expression or time zone clears the previewed times.</summary>
+    public void Update(Func<AgentScheduleDraft, AgentScheduleDraft> change)
     {
         if (Draft is not { } current) return;
+        var draft = change(current);
         if (current.Cron != draft.Cron || current.TimeZone != draft.TimeZone) Preview = null;
         Draft = draft;
     }

@@ -16,9 +16,9 @@
             <fieldset disabled="@Model.Busy">
                 <legend>@(draft.Id is null ? "New private agent" : $"Edit revision {draft.Revision}")</legend>
                 <label class="agent-field">Agent name <input required maxlength="160" value="@draft.Title"
-                        @onchange="args => SetTitle(draft, args.Value as string)" /></label>
+                        @onchange="args => SetTitle(args.Value as string)" /></label>
                 <label class="agent-field">Instructions <textarea required maxlength="16000" rows="6" value="@draft.Instructions"
-                        @onchange="args => SetInstructions(draft, args.Value as string)"></textarea></label>
+                        @onchange="args => SetInstructions(args.Value as string)"></textarea></label>
                 <p class="agent-hint">Use plain instructions. Don't include credentials or secrets.</p>
                 <fieldset>
                     <legend>Allowed tools and sources</legend>
@@ -26,7 +26,7 @@
                     {
                         <div @key="missing.Id">
                             <p>@missing.Id is no longer installed.</p>
-                            <button type="button" @onclick="() => SetAllowed(draft, missing.Id, false)">Remove @missing.Id</button>
+                            <button type="button" @onclick="() => SetAllowed(missing.Id, false)">Remove @missing.Id</button>
                         </div>
                     }
                     @foreach (var tool in page.Tools)
@@ -35,7 +35,7 @@
                         <div @key="tool.Id" class="private-tool">
                             <label class="agent-choice">
                                 <input type="checkbox" checked="@(saved is not null)"
-                                       @onchange="args => SetAllowed(draft, tool.Id, args.Value is true)" />
+                                       @onchange="args => SetAllowed(tool.Id, args.Value is true)" />
                                 <span>@tool.Label (@tool.Scope)</span>
                             </label>
                             <p class="agent-hint">@tool.Description</p>
@@ -46,11 +46,11 @@
                                     @if (tool.IsNamed)
                                     {
                                         <input maxlength="512" value="@saved.Source" placeholder="Plugin source key"
-                                               @onchange="args => SetSource(draft, saved, args.Value as string)" />
+                                               @onchange="args => SetSource(tool.Id, args.Value as string)" />
                                     }
                                     else
                                     {
-                                        <select value="@(saved.Source ?? "")" @onchange="args => SetSource(draft, saved, args.Value as string)">
+                                        <select value="@(saved.Source ?? "")" @onchange="args => SetSource(tool.Id, args.Value as string)">
                                             <option value="">No source</option>
                                             @if (!string.IsNullOrEmpty(saved.Source) && !tool.Options.Any(option => option.Value == saved.Source))
                                             {
@@ -65,7 +65,7 @@
                                 </label>
                                 <label class="agent-choice">
                                     <input type="checkbox" checked="@saved.Required"
-                                           @onchange="args => SetRequired(draft, saved, args.Value is true)" />
+                                           @onchange="args => SetRequired(tool.Id, args.Value is true)" />
                                     <span>Require a source for @tool.Label</span>
                                 </label>
                                 @if (tool.EmptyHint is { } hint)
@@ -172,25 +172,24 @@
 </AgentRunsRegion>
 
 @code {
-    private Task Change(PrivateAgentDraft draft) => Model.OnDraftChanged.InvokeAsync(draft);
+    private Task Change(Func<PrivateAgentDraft, PrivateAgentDraft> change) => Model.OnDraftChanged.InvokeAsync(change);
 
-    private Task SetTitle(PrivateAgentDraft draft, string? title) => Change(draft with { Title = title ?? "" });
+    private Task SetTitle(string? title) => Change(draft => draft with { Title = title ?? "" });
 
-    private Task SetInstructions(PrivateAgentDraft draft, string? instructions) => Change(draft with { Instructions = instructions ?? "" });
+    private Task SetInstructions(string? instructions) => Change(draft => draft with { Instructions = instructions ?? "" });
 
-    private Task SetSource(PrivateAgentDraft draft, PrivateAgentToolDraft tool, string? source) => SetTool(draft, tool with { Source = source });
+    private Task SetSource(string id, string? source) => SetTool(id, tool => tool with { Source = source });
 
-    private Task SetRequired(PrivateAgentDraft draft, PrivateAgentToolDraft tool, bool required) =>
-        SetTool(draft, tool with { Required = required });
+    private Task SetRequired(string id, bool required) => SetTool(id, tool => tool with { Required = required });
 
-    private Task SetAllowed(PrivateAgentDraft draft, string id, bool allowed)
+    private Task SetAllowed(string id, bool allowed) => Change(draft =>
     {
-        var remaining = draft.Tools.Where(tool => tool.Id != id);
-        return Change(draft with { Tools = allowed ? [.. remaining, new(id, false, null)] : [.. remaining] });
-    }
+        if (draft.Tools.Any(tool => tool.Id == id) == allowed) return draft;
+        return draft with { Tools = allowed ? [.. draft.Tools, new(id, false, null)] : [.. draft.Tools.Where(tool => tool.Id != id)] };
+    });
 
-    private Task SetTool(PrivateAgentDraft draft, PrivateAgentToolDraft tool) =>
-        Change(draft with { Tools = [.. draft.Tools.Select(item => item.Id == tool.Id ? tool : item)] });
+    private Task SetTool(string id, Func<PrivateAgentToolDraft, PrivateAgentToolDraft> change) =>
+        Change(draft => draft with { Tools = [.. draft.Tools.Select(item => item.Id == id ? change(item) : item)] });
 
     private static string Label(PrivateAgentsPage page, string id) => page.Tools.FirstOrDefault(tool => tool.Id == id)?.Label ?? id;
 

@@ -93,9 +93,9 @@ internal sealed class PrivateAgentsState(IPrivateAgentsPaneSource agents, IPaneF
         Notice = null;
     }
 
-    public void Update(PrivateAgentDraft draft)
+    public void Update(Func<PrivateAgentDraft, PrivateAgentDraft> change)
     {
-        if (Draft is not null) Draft = draft;
+        if (Draft is { } draft) Draft = change(draft);
     }
 
     public void CancelEdit()

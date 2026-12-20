@@ -65,7 +65,8 @@ public sealed record PrivateAgentsData(PrivateAgentsPage? Page, PrivateAgentDraf
     public EventCallback<Guid> OnSelect { get; init; }
     public EventCallback<PrivateAgentDraft> OnDuplicate { get; init; }
     public EventCallback<PrivateAgentDraft> OnEdit { get; init; }
-    public EventCallback<PrivateAgentDraft> OnDraftChanged { get; init; }
+    /// <summary>Applies a field change to the current draft, so changes sent before the next render all apply.</summary>
+    public EventCallback<Func<PrivateAgentDraft, PrivateAgentDraft>> OnDraftChanged { get; init; }
     public EventCallback OnSave { get; init; }
     public EventCallback OnCancelEdit { get; init; }
     public EventCallback<bool> OnApprove { get; init; }
@@ -81,7 +82,8 @@ public sealed record AgentSchedulesData(AgentSchedulesPage? Page, AgentScheduleD
 {
     public EventCallback OnCreate { get; init; }
     public EventCallback<AgentScheduleDraft> OnEdit { get; init; }
-    public EventCallback<AgentScheduleDraft> OnDraftChanged { get; init; }
+    /// <summary>Applies a field change to the current draft, so changes sent before the next render all apply.</summary>
+    public EventCallback<Func<AgentScheduleDraft, AgentScheduleDraft>> OnDraftChanged { get; init; }
     public EventCallback OnCancelEdit { get; init; }
     public EventCallback OnPreview { get; init; }
     public EventCallback OnSave { get; init; }

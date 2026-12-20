@@ -121,21 +121,21 @@
         }
     }
 
-    private Task Change(AgentScheduleDraft draft) => Model.OnDraftChanged.InvokeAsync(draft);
+    private Task Change(Func<AgentScheduleDraft, AgentScheduleDraft> change) => Model.OnDraftChanged.InvokeAsync(change);
 
-    private Task SetAgent(AgentScheduleDraft draft, string? key) =>
-        Change(draft with { AgentKey = key ?? "", Sources = new Dictionary<string, string>() });
+    private Task SetAgent(string? key) =>
+        Change(draft => draft with { AgentKey = key ?? "", Sources = new Dictionary<string, string>() });
 
-    private Task SetCron(AgentScheduleDraft draft, string? cron) => Change(draft with { Cron = cron ?? "" });
+    private Task SetCron(string? cron) => Change(draft => draft with { Cron = cron ?? "" });
 
-    private Task SetTimeZone(AgentScheduleDraft draft, string? zone) => Change(draft with { TimeZone = zone ?? "" });
+    private Task SetTimeZone(string? zone) => Change(draft => draft with { TimeZone = zone ?? "" });
 
-    private Task SetSource(AgentScheduleDraft draft, string id, string? value)
+    private Task SetSource(string id, string? value) => Change(draft =>
     {
         var sources = draft.Sources.Where(item => item.Key != id).ToDictionary();
         if (!string.IsNullOrEmpty(value)) sources[id] = value;
-        return Change(draft with { Sources = sources });
-    }
+        return draft with { Sources = sources };
+    });
 
     private RenderFragment ScheduleEditor(AgentSchedulesPage page, AgentScheduleDraft draft) =>
         @<fieldset disabled="@Model.Busy" class="schedule-editor">
@@ -144,7 +144,7 @@
             <label class="agent-field">
                 Agent
                 <select @ref="_editorAgent" value="@draft.AgentKey"
-                        @onchange="args => SetAgent(draft, args.Value as string)">
+                        @onchange="args => SetAgent(args.Value as string)">
                     <option value="">Choose an agent</option>
                     @foreach (var agent in page.Agents)
                     {
@@ -164,12 +164,12 @@
                                 @if (source.IsNamed)
                                 {
                                     <input maxlength="512" value="@draft.Sources.GetValueOrDefault(source.Id)" placeholder="Source key"
-                                           @onchange="args => SetSource(draft, source.Id, args.Value as string)" />
+                                           @onchange="args => SetSource(source.Id, args.Value as string)" />
                                 }
                                 else
                                 {
                                     var saved = draft.Sources.GetValueOrDefault(source.Id);
-                                    <select value="@(saved ?? "")" @onchange="args => SetSource(draft, source.Id, args.Value as string)">
+                                    <select value="@(saved ?? "")" @onchange="args => SetSource(source.Id, args.Value as string)">
                                         <option value="">Not selected</option>
                                         @if (saved is not null && !source.Options.Any(option => option.Value == saved))
                                         {
@@ -193,12 +193,12 @@
             <label class="agent-field">
                 Cron expression
                 <input maxlength="120" placeholder="0 7 * * 1-5" value="@draft.Cron"
-                       @onchange="args => SetCron(draft, args.Value as string)" />
+                       @onchange="args => SetCron(args.Value as string)" />
             </label>
             <label class="agent-field">
                 Time zone
                 <input maxlength="64" list="schedule-time-zones" value="@draft.TimeZone"
-                       @onchange="args => SetTimeZone(draft, args.Value as string)" />
+                       @onchange="args => SetTimeZone(args.Value as string)" />
             </label>
             <datalist id="schedule-time-zones">
                 @foreach (var zone in page.TimeZones)

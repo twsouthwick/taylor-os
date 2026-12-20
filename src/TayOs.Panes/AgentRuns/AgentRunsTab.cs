@@ -153,7 +153,7 @@ public sealed class AgentRunsTab : ControlPane
                 OnSelect = Handle<Guid>(id => Run(() => state.Select(id))),
                 OnDuplicate = Handle<PrivateAgentDraft>(draft => Run(() => state.Duplicate(draft))),
                 OnEdit = Handle<PrivateAgentDraft>(draft => Run(() => state.Edit(draft))),
-                OnDraftChanged = Handle<PrivateAgentDraft>(draft => Run(() => state.Update(draft))),
+                OnDraftChanged = Handle<Func<PrivateAgentDraft, PrivateAgentDraft>>(change => Run(() => state.Update(change))),
                 OnSave = Handle(state.SaveAsync),
                 OnCancelEdit = Handle(() => Run(state.CancelEdit)),
                 OnApprove = Handle<bool>(approved => Run(() => state.Approve(approved))),
@@ -198,7 +198,7 @@ public sealed class AgentRunsTab : ControlPane
                     state.Edit(draft);
                     _editorFocus = new();
                 })),
-                OnDraftChanged = Handle<AgentScheduleDraft>(draft => Run(() => state.Update(draft))),
+                OnDraftChanged = Handle<Func<AgentScheduleDraft, AgentScheduleDraft>>(change => Run(() => state.Update(change))),
                 OnCancelEdit = Handle(() => Run(state.CancelEdit)),
                 OnPreview = Handle(state.PreviewAsync),
                 OnSave = Handle(state.SaveAsync),

@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes;
@@ -240,6 +241,37 @@ public sealed class AgentRunsTabTests
         Assert.True(tab.Find("section[aria-label='Built-in agents'] input[type=checkbox]").HasAttribute("checked"));
         await catalog.Received(1).LoadAsync(Arg.Any<CancellationToken>());
         ui.JSInterop.VerifyFocusAsyncInvoke(1);
+    }
+
+    [Fact]
+    public async Task DraftEditsSentBeforeTheNextRenderAllApply()
+    {
+        await using var ui = new BunitContext();
+        ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(Guid.NewGuid()));
+        List<Func<PrivateAgentDraft, PrivateAgentDraft>> agentChanges = [];
+        var agent = ui.Render<PrivateAgents>(parameters => parameters
+            .Add(c => c.Context, new([], null, default, default))
+            .Add(c => c.Model, new PrivateAgentsData(new([], [], null), new(null, null, "Old name", "Old instructions", []), null,
+                false, false, false, null) { OnDraftChanged = EventCallback.Factory.Create<Func<PrivateAgentDraft, PrivateAgentDraft>>(this, agentChanges.Add) }));
+        var title = agent.Find("input[maxlength='160']");
+        var instructions = agent.Find("textarea");
+        title.Change("New name");
+        instructions.Change("New instructions");
+        var draft = agentChanges.Aggregate(new PrivateAgentDraft(null, null, "Old name", "Old instructions", []), (current, change) => change(current));
+        Assert.Equal(("New name", "New instructions"), (draft.Title, draft.Instructions));
+
+        List<Func<AgentScheduleDraft, AgentScheduleDraft>> scheduleChanges = [];
+        var original = new AgentScheduleDraft(null, null, "agent", "0 7 * * *", "UTC", new Dictionary<string, string>());
+        var schedule = ui.Render<AgentSchedules>(parameters => parameters
+            .Add(c => c.Context, new([], null, default, default))
+            .Add(c => c.Model, new AgentSchedulesData(new([], [new("agent", "Agent", [])], ["UTC"], null), original, null, null, null,
+                false, false, null) { OnDraftChanged = EventCallback.Factory.Create<Func<AgentScheduleDraft, AgentScheduleDraft>>(this, scheduleChanges.Add) }));
+        var cron = schedule.Find("input[maxlength='120']");
+        var zone = schedule.Find("input[maxlength='64']");
+        cron.Change("0 9 * * 1-5");
+        zone.Change("America/Los_Angeles");
+        var scheduled = scheduleChanges.Aggregate(original, (current, change) => change(current));
+        Assert.Equal(("0 9 * * 1-5", "America/Los_Angeles"), (scheduled.Cron, scheduled.TimeZone));
     }
 
     private static AgentRunSummary Run(WorkItemStatus status) => new(Guid.NewGuid(), "briefing", "v2", "Scheduled",
