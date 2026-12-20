@@ -65,7 +65,7 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.Equal(1, outcome.Result.FailedSteps);
         Assert.DoesNotContain(password, outcome.ToString());
         Assert.Empty(test.Reader.ReceivedCalls());
-        await test.Store.DidNotReceiveWithAnyArgs().ReadCandidatesAsync(default, null, default);
+        await test.Store.DidNotReceiveWithAnyArgs().ReadCandidatesAsync(default, null, default!, default);
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
             null, null, null, NewsRequestCredential.ReflectedResponse, false,
             Arg.Any<CancellationToken>(), new NewsRefreshAccess(revision, false, origin, null));
@@ -207,7 +207,8 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.Equal("1 new or updated news entry.", outcome.Message);
         await test.Store.Received(1).ReadAsync(missing, Arg.Any<CancellationToken>());
         await test.Store.Received(1).ReadCandidatesAsync(test.FeedId,
-            Arg.Is<IReadOnlyCollection<FeedItem>?>(items => items != null && items.Count == 1), Arg.Any<CancellationToken>());
+            Arg.Is<IReadOnlyCollection<FeedItem>?>(items => items != null && items.Count == 1),
+            Arg.Any<Func<string?, bool>>(), Arg.Any<CancellationToken>());
         await test.Store.ReceivedWithAnyArgs(1).SaveAsync(default, default, default, null, null, null, null, false, default);
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.Job.ExecutionId, test.FeedId,
             Arg.Any<IFeedStateUpdate?>(), Arg.Is<IReadOnlyCollection<FeedItem>?>(items => items != null && items.Count == 1),
@@ -247,7 +248,8 @@ public sealed class NewsRefreshJobHandlerTests
         var test = new Harness();
         var candidate = new ArticleCandidate("sample", "https://article.example.test/story", "Feed excerpt");
         var article = new SourceArticle(ArticleAvailability.FeedExcerptOnly, "Temporarily unavailable", null, Retryable: true);
-        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+                Arg.Any<Func<string?, bool>>(), Arg.Any<CancellationToken>())
             .Returns(new[] { candidate });
         test.Reader.ReadAsync(candidate.Url, candidate.Excerpt, Arg.Any<CancellationToken>()).Returns(article);
         test.Save().Returns(new NewsRefreshOutcome(1, null, false));
@@ -284,7 +286,9 @@ public sealed class NewsRefreshJobHandlerTests
         var open = new ArticleCandidate("open", "https://article.example.test/story", "Feed excerpt");
         var article = new SourceArticle(ArticleAvailability.FullArticle, "Readable main article retrieved.",
             new ReadableArticle("Story", "Text", null, null));
-        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+                Arg.Is<Func<string?, bool>>(usesExcerpt => usesExcerpt(excerpt.Url) && !usesExcerpt(open.Url)),
+                Arg.Any<CancellationToken>())
             .Returns(new[] { excerpt, bare, open });
         test.Reader.ReadAsync(open.Url, open.Excerpt, Arg.Any<CancellationToken>()).Returns(article);
         IReadOnlyDictionary<string, SourceArticle>? saved = null;
@@ -299,7 +303,7 @@ public sealed class NewsRefreshJobHandlerTests
         Assert.Single(test.Reader.ReceivedCalls());
         Assert.NotNull(saved);
         Assert.Same(article, saved["open"]);
-        Assert.Equal((ArticleAvailability.FeedExcerptOnly, "Taylor OS doesn't sign in to Daily, so News shows the feed excerpt."),
+        Assert.Equal((ArticleAvailability.FeedExcerptOnly, NewsRefreshStore.PublisherExcerptReason),
             (saved["excerpt"].Availability, saved["excerpt"].Reason));
         Assert.Equal(ArticleAvailability.Unavailable, saved["bare"].Availability);
         Assert.All([saved["excerpt"], saved["bare"]], result => Assert.Null(result.Article));
@@ -309,14 +313,21 @@ public sealed class NewsRefreshJobHandlerTests
     public async Task RejectedArticleCredentialsExpireAccessAndUseTheFeedExcerpt()
     {
         const string origin = "https://article.example.test";
-        var test = new Harness();
+        var test = new Harness
+        {
+            Publishers = new(Options.Create(new NewsPublishersOptions
+            {
+                Publishers = [new() { Id = "sample", Name = "Sample", Origin = origin, SignInUrl = origin + "/sign-in" }]
+            }))
+        };
         var revision = Guid.NewGuid();
         test.Store.ReadAsync(test.FeedId, Arg.Any<CancellationToken>()).Returns(Feed with
         {
             CredentialRevision = revision,
             ArticleAccess = new(test.FeedId, NewsCredentialUse.Article, origin, NewsCredentialStatus.Connected, false)
         });
-        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+        test.Store.ReadCandidatesAsync(test.FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+                Arg.Is<Func<string?, bool>>(usesExcerpt => !usesExcerpt(origin + "/a")), Arg.Any<CancellationToken>())
             .Returns(new[] { new ArticleCandidate("a", origin + "/a", "Feed excerpt"), new ArticleCandidate("b", origin + "/b", null) });
         test.Credentials.ReadForFetchAsync(test.FeedId, revision, NewsCredentialUse.Article, origin, Arg.Any<CancellationToken>())
             .Returns(new NewsCredentialInput(NewsCredentialScheme.Bearer, null, "synthetic-article-grant"));
@@ -451,7 +462,8 @@ public sealed class NewsRefreshJobHandlerTests
         {
             Execution = new(Job, Queue);
             Store.ReadAsync(FeedId, Arg.Any<CancellationToken>()).Returns(Feed);
-            Store.ReadCandidatesAsync(FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(), Arg.Any<CancellationToken>())
+            Store.ReadCandidatesAsync(FeedId, Arg.Any<IReadOnlyCollection<FeedItem>?>(),
+                    Arg.Any<Func<string?, bool>>(), Arg.Any<CancellationToken>())
                 .Returns(Array.Empty<ArticleCandidate>());
             Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
         }

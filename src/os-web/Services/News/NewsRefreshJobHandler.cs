@@ -184,23 +184,25 @@ internal sealed class NewsRefreshJobHandler(
         Guid subscription, IReadOnlyCollection<FeedItem>? items, NewsRefreshState state, NewsPublisherSet? supported,
         CancellationToken ct)
     {
-        var candidates = await store.ReadCandidatesAsync(subscription, items, ct);
-        var articles = new ConcurrentDictionary<string, SourceArticle>();
         var access = state.ArticleAccess;
+        bool HasArticleAccess(string? url) => access is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && uri.GetLeftPart(UriPartial.Authority) == access.Origin;
+        bool UsesPublisherExcerpt(string? url) => !HasArticleAccess(url) && supported?.FindForUrl(url) is not null;
+
+        var candidates = await store.ReadCandidatesAsync(subscription, items, UsesPublisherExcerpt, ct);
+        var articles = new ConcurrentDictionary<string, SourceArticle>();
         var credentialed = new List<ArticleCandidate>();
         var open = new List<ArticleCandidate>();
         foreach (var candidate in candidates)
         {
-            if (access is not null && Uri.TryCreate(candidate.Url, UriKind.Absolute, out var uri)
-                && uri.GetLeftPart(UriPartial.Authority) == access.Origin)
+            if (HasArticleAccess(candidate.Url))
             {
                 credentialed.Add(candidate);
             }
-            else if (supported?.FindForUrl(candidate.Url) is { } publisher)
+            else if (UsesPublisherExcerpt(candidate.Url))
             {
                 // Taylor OS doesn't sign in to publishers, so the digest uses the feed excerpt for their articles.
-                articles[candidate.Key] = Excerpt(candidate,
-                    $"Taylor OS doesn't sign in to {publisher.Name}, so News shows the feed excerpt.");
+                articles[candidate.Key] = Excerpt(candidate, NewsRefreshStore.PublisherExcerptReason);
             }
             else
             {

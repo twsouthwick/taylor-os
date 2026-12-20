@@ -127,7 +127,8 @@ GUID or Atom ID within a subscription. RSS items without a GUID can use a valid 
 including its fragment, as their identity; items without a stable identity are skipped. A failed source does not replace its
 saved entries, and **All stories** shows the most recently collected entries even after unsubscribe.
 Excerpts come from feeds only and are stored as plain text, up to 1,024 characters. Refreshes
-check up to 12 unchecked or changed article links per feed at a time; later refreshes drain
+check up to 12 article links per feed at a time, including cached articles affected by publisher
+policy changes; later refreshes drain
 the backlog even on a 304 and can retry temporary failures after an hour. Only the entry
 link is fetched. The HTML parser does not execute scripts, load resources, or follow
 in-page links. It records the retrieval status and reason,
