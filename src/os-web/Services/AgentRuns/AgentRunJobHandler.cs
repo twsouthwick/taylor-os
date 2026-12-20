@@ -63,11 +63,11 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
                 throw AgentRunStore.UnreadableConfiguration();
             }
             RequireInferenceEnabled();
-            var legacyApproval = await tools.AuthorizeAsync([], ct);
-            return await digest.RunAsync(DigestNewsJobHandler.Instructions, execution.OwnerId, async token =>
+            return await digest.RunAsync(DigestNewsJobHandler.Instructions, execution.OwnerId, token =>
             {
-                await tools.RequireConsentAsync(execution.OwnerId, legacyApproval.InferenceRevision, token);
+                token.ThrowIfCancellationRequested();
                 RequireInferenceEnabled();
+                return Task.CompletedTask;
             }, ct);
         }
         if (await store.FindAsync(execution.Id, ct) is not { } saved || saved.Input.SnapshotId != snapshotId)
@@ -88,7 +88,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         {
             throw NewsDigestAgent.EntryPointRequired();
         }
-        var approval = saved.Input.Authorization ?? throw AgentRunToolBindings.ConsentChanged();
+        var approval = saved.Input.Authorization ?? throw AgentRunToolBindings.NotAuthorized();
         if (!approval.Matches(definition.Tools) || approval.OwnerId != execution.OwnerId)
         {
             throw AgentRunToolBindings.AccessChanged();

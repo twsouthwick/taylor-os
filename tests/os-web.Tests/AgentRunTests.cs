@@ -45,8 +45,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var otherRuns = bobScope.ServiceProvider.GetRequiredService<AgentRunService>();
         var jobs = aliceScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
         var otherJobs = bobScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        await aliceScope.ServiceProvider.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
-        Assert.Null(await bobScope.ServiceProvider.GetRequiredService<IAgentInferenceConsent>().ReadAsync(default));
         var definition = new AgentDefinitionSnapshot("test.agent", "v1", "Private configuration.", [new("test.feed", feed)]);
         var id = await runs.StartAsync("first", definition, AgentRunTrigger.Manual, true, default);
         Assert.Equal(id, await runs.StartAsync("first", definition with { Revision = "v2", Tools = [] },
@@ -93,7 +91,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     [InlineData("disabled", WorkItemStatus.Failed, "agent_inference_disabled")]
     [InlineData("entitlement", WorkItemStatus.Failed, "copilot_entitlement")]
     [InlineData("revoked", WorkItemStatus.Failed, "agent_target_access")]
-    [InlineData("consent", WorkItemStatus.Failed, "agent_inference_not_authorized")]
     [InlineData("oversized", WorkItemStatus.Failed, "invalid_ai_output")]
     [InlineData("cancelled", WorkItemStatus.Cancelled, null)]
     [InlineData("transient", WorkItemStatus.Queued, "copilot_rate_limited")]
@@ -118,7 +115,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await using var scope = services.CreateUserScope(owner);
         var runs = scope.ServiceProvider.GetRequiredService<AgentRunService>();
         var jobs = scope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>();
-        await scope.ServiceProvider.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
         var id = await runs.StartAsync("scenario", new("test.agent", "v1", "Summarize the selected feed.",
             [new("test.feed", feed)]), AgentRunTrigger.EntryPoint, true, default);
         agent.Respond = async _ =>
@@ -127,11 +123,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             {
                 case "revoked":
                     access.Revision = null;
-                    break;
-                case "consent":
-                    var consent = scope.ServiceProvider.GetRequiredService<IAgentInferenceConsent>();
-                    await consent.SetAsync(false, default);
-                    await consent.SetAsync(true, default);
                     break;
                 case "oversized":
                     return new string('x', AgentRunJobHandler.MaxOutputLength + 1);
@@ -237,8 +228,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var agents = owner.GetRequiredService<IPrivateAgentsPaneSource>();
         var otherAgents = other.GetRequiredService<IPrivateAgentsPaneSource>();
         var queue = owner.GetRequiredService<AgentRunService>();
-        await owner.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
-        await other.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
 
         var page = await agents.LoadAsync(default);
         var tool = page.Tools.Single(tool => tool.Id == TestAgentTools.Feed);
@@ -391,7 +380,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             builder.TayOs.AddDailyBriefing().AddAgentReadTools();
         });
         await using var scope = services.CreateUserScope(owner);
-        await scope.ServiceProvider.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
         var catalog = scope.ServiceProvider.GetRequiredService<IBuiltInAgentsPaneSource>();
         var card = Assert.Single((await catalog.LoadAsync(default)).Agents);
         Assert.Equal((DailyBriefing.Id, DailyBriefing.Version, "Daily Briefing"), (card.Id, card.Version, card.Title));
@@ -513,10 +501,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await using var ownerScope = services.CreateUserScope(owner);
         var pane = ownerScope.ServiceProvider.GetRequiredService<INewsDigestRuns>();
         var history = ownerScope.ServiceProvider.GetRequiredService<IAgentRunsPaneSource>();
-        var consent = ownerScope.ServiceProvider.GetRequiredService<IAgentInferenceConsent>();
-        Assert.Null((await pane.StartAsync(default)).Job);
-        Assert.Empty(agent.Requests);
-        await consent.SetAsync(true, default);
 
         var legacyRun = Assert.Single((await history.ListAsync(null, default)).Runs);
         Assert.Equal("Legacy", legacyRun.Revision);
@@ -555,9 +539,9 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var cancelled = Guid.Parse((await pane.StartAsync(default)).Job!.Id);
         Assert.True(await history.CancelAsync(cancelled, default));
         var failed = Guid.Parse((await pane.StartAsync(default)).Job!.Id);
-        await consent.SetAsync(false, default);
+        agent.Respond = _ => Task.FromResult("Not a digest.");
         Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.Equal(2, agent.Requests.Count);
+        Assert.Equal(3, agent.Requests.Count);
         foreach (var (id, status) in new[] { (cancelled, WorkItemStatus.Cancelled), (failed, WorkItemStatus.Failed) })
         {
             var detail = (await history.ReadAsync(id, default))!;
@@ -590,7 +574,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var runs = aliceScope.ServiceProvider.GetRequiredService<AgentRunService>();
         var history = aliceScope.ServiceProvider.GetRequiredService<IAgentRunsPaneSource>();
         var otherHistory = bobScope.ServiceProvider.GetRequiredService<IAgentRunsPaneSource>();
-        await aliceScope.ServiceProvider.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
         var definition = new AgentDefinitionSnapshot("briefing", "v1", "Summarize selected sources.", [new("test.feed", feed)]);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         agent.Respond = async request =>
@@ -684,8 +667,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var runs = aliceScope.ServiceProvider.GetRequiredService<AgentRunService>();
         var history = aliceScope.ServiceProvider.GetRequiredService<IAgentRunsPaneSource>();
         var bobHistory = bobScope.ServiceProvider.GetRequiredService<IAgentRunsPaneSource>();
-        await aliceScope.ServiceProvider.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
-        await bobScope.ServiceProvider.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
         var definition = new AgentDefinitionSnapshot("briefing", "v1", "Generate a result.", []);
         var completed = await runs.StartAsync("completed", definition, AgentRunTrigger.Manual, true, default);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);

@@ -59,11 +59,7 @@
             </fieldset>
             @if (page.RunBlocked is { } reason)
             {
-                <PaneState Kind="PaneStateKind.Notice">@reason <a href="settings/agent-data">Agent data settings</a></PaneState>
-            }
-            else
-            {
-                <p class="agent-hint"><a href="settings/agent-data">Agent data settings</a></p>
+                <PaneState Kind="PaneStateKind.Notice">@reason</PaneState>
             }
             <label class="agent-choice">
                 <input type="checkbox" checked="@Model.Approved" disabled="@(Model.Starting || page.RunBlocked is not null)"

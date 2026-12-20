@@ -116,14 +116,13 @@ still requires an account-scoped preview and explicit Apply.
 ### Hosted on-demand agent runs
 
 `AgentRuns__AllowHostedInference` is off by default. Enabling it allows the run worker to use the host's
-configured Copilot backend only for explicitly authorized starts by owners who opted in under
-**Agent data settings**. Connecting a source is not consent to send it to Copilot. A run can send
+configured Copilot backend for explicitly started runs. Each run, schedule or digest reads only the
+sources selected for it. A run can send
 its configured instructions and bounded excerpts, timestamps and references from its selected tools to
 hosted GitHub Copilot. Copilot handles that data under its service terms. Taylor OS does not keep a
 session journal or raw tool payloads. The encrypted configuration snapshot and bounded final result
-follow normal job retention. Disabling the operator setting or revoking owner consent blocks new
-tool disclosures and final results at the next authorization check; it cannot recall data already sent.
-Re-enabling owner consent does not reauthorize older runs or schedules.
+follow normal job retention. Disabling the operator setting blocks new tool disclosures and final
+results at the next authorization check; it cannot recall data already sent.
 
 In **Agent runs → Built-in agents**, choose Daily Briefing and select at least one synced mailbox,
 refreshed public feed, or included calendar. Confirm the disclosure for that run. The result marks
@@ -134,7 +133,7 @@ In **Agent runs → Schedules**, owners can schedule a built-in or private agent
 in an explicit time zone. Each web replica runs the schedule dispatcher; admission under the owner lock
 queues each due tick at most once, so no singleton is needed. A schedule is off until the owner reviews
 its upcoming times, confirms the disclosure and enables it. Turning `AgentRuns__AllowHostedInference`
-off, revoking consent or losing source access pauses due schedules with an error the owner can act on.
+off or losing source access pauses due schedules with an error the owner can act on.
 
 The News digest starts from **News → Grouped digest** and appears in **Agent runs**. It uses
 the same hosted-inference settings, but keeps its existing public News source policy and does not

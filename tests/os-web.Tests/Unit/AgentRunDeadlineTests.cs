@@ -82,7 +82,6 @@ public sealed class AgentRunDeadlineTests
         public IAgentFactory Agents { get; } = Substitute.For<IAgentFactory>();
         public StalledAccess Tool { get; } = new();
         private readonly ServiceProvider _services;
-        private readonly IAgentInferenceConsent _consent = Substitute.For<IAgentInferenceConsent>();
         public FakeTimeProvider Time { get; } = new();
         public AgentRunPayload Payload { get; }
         public JobSnapshot Claim { get; }
@@ -94,10 +93,8 @@ public sealed class AgentRunDeadlineTests
             _services = builder.Services.BuildServiceProvider();
             var owner = TestUsers.Identity(Guid.NewGuid());
             var selection = new AgentRunToolSelection(TestAgentTools.Feed, new AgentFeedTarget(Guid.NewGuid()));
-            var consent = Guid.NewGuid();
-            _consent.ReadAsync(Arg.Any<CancellationToken>()).Returns(consent);
             var input = new AgentRunInput(Guid.NewGuid(), new("test.agent", "v1", "Read the selected feed.",
-                [selection]), AgentRunTrigger.Manual, true, new(owner.Id, consent, [new(selection, new(Guid.NewGuid()))]));
+                [selection]), AgentRunTrigger.Manual, true, new(owner.Id, [new(selection, new(Guid.NewGuid()))]));
             Payload = new(input.SnapshotId);
             Claim = new()
             {
@@ -108,7 +105,7 @@ public sealed class AgentRunDeadlineTests
             _options.CurrentValue.Returns(new AgentRunOptions { AllowHostedInference = true });
         }
 
-        public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool, _consent), user, Agents,
+        public AgentRunJobHandler Handler(ICurrentUser user) => new(_store, new(_services, user, Tool), user, Agents,
             Options.Create(new CopilotOptions { RunTimeout = Deadline }), _options, Time, new(_services));
 
         public void Dispose() => _services.Dispose();

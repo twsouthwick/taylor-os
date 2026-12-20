@@ -64,7 +64,6 @@ public sealed class AgentReadToolTests
     }
 
     [Theory]
-    [InlineData("consent", "agent_inference_not_authorized")]
     [InlineData("grant", "agent_target_access")]
     [InlineData("oversized", "agent_tool_limit")]
     [InlineData("database", "agent_run_database")]
@@ -73,7 +72,6 @@ public sealed class AgentReadToolTests
         using var test = new Harness(TestAgentTools.Feed);
         test.ReadText = () =>
         {
-            if (scenario == "consent") test.ConsentRevision = null;
             if (scenario == "grant") test.GrantRevision = null;
             if (scenario == "database") throw new NpgsqlException("Never return this.", new TimeoutException());
             return scenario == "oversized" ? new('a', AgentRunToolSession.MaxResultBytes + 1) : "Never return this.";
@@ -106,21 +104,18 @@ public sealed class AgentReadToolTests
         Assert.Empty(test.Reads);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CronCannotRecaptureAReplacementGrantOrConsent(bool changeConsent)
+    [Fact]
+    public async Task CronCannotRecaptureAReplacementGrant()
     {
         using var test = new Harness(TestAgentTools.Mail);
         var definition = new AgentDefinitionSnapshot("plugin.built-in", "v1", "Read selected data.", [test.Selection]);
         var approval = await test.Bindings.AuthorizeAsync(definition.Tools, default);
-        if (changeConsent) test.ConsentRevision = Guid.NewGuid();
-        else test.GrantRevision = Guid.NewGuid();
+        test.GrantRevision = Guid.NewGuid();
 
         var admission = new AgentRunAdmission(test.Bindings, test.Definitions, null!, null!);
         await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(), null!, default));
         var stale = await Assert.ThrowsAsync<JobFailedException>(() => admission.AdmitAsync(Request(approval), null!, default));
-        Assert.Equal(changeConsent ? "agent_inference_not_authorized" : "agent_target_access", stale.ErrorCode);
+        Assert.Equal("agent_target_access", stale.ErrorCode);
 
         TabWorkRequest Request(AgentRunAuthorization? authorization = null) => new("slot", "agents", "Run agent",
             Detail: JsonSerializer.Serialize(new AgentRunInput(Guid.NewGuid(), definition, AgentRunTrigger.Cron, true, authorization)));
@@ -168,10 +163,8 @@ public sealed class AgentReadToolTests
         private readonly ServiceProvider _services;
         private readonly IServiceScope _scope;
         private readonly ICurrentUser _user;
-        private readonly IAgentInferenceConsent _consent = Substitute.For<IAgentInferenceConsent>();
         public Guid Owner { get; } = Guid.NewGuid();
         public Guid? GrantRevision { get; set; } = Guid.NewGuid();
-        public Guid? ConsentRevision { get; set; } = Guid.NewGuid();
         public IAgentSourceAccess Access { get; } = Substitute.For<IAgentSourceAccess>();
         public AgentRunTarget Target { get; }
         public AgentRunTarget OtherTarget { get; }
@@ -202,7 +195,6 @@ public sealed class AgentReadToolTests
             Access.ReadRevisionAsync(Target, Arg.Any<CancellationToken>())
                 .Returns(_ => GrantRevision is { } grant ? new AgentSourceRevision(grant) : null);
             Access.ReadRevisionAsync(OtherTarget, Arg.Any<CancellationToken>()).Returns(new AgentSourceRevision(Guid.NewGuid()));
-            _consent.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => ConsentRevision);
             var source = Substitute.For<ITestAgentReadSource>();
             source.ReadAsync(Arg.Any<Guid>(), Arg.Any<AgentToolResource>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
@@ -214,7 +206,7 @@ public sealed class AgentReadToolTests
             builder.TayOs.AddTestAgentTools();
             _services = builder.Services.BuildServiceProvider(validateScopes: true);
             _scope = _services.CreateScope();
-            Bindings = new(_scope.ServiceProvider, _user, Access, _consent);
+            Bindings = new(_scope.ServiceProvider, _user, Access);
             Definitions = new(_services);
         }
 
