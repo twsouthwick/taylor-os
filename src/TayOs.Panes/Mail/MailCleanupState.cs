@@ -98,7 +98,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while queueing a cleanup preview.");
-            Message = "The preview could not be confirmed. Check Workstreams before trying again.";
+            Message = "The preview could not be confirmed. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {
@@ -144,12 +144,12 @@ public sealed class MailCleanupState(MailPaneSession session)
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest($"apply:{plan.Id:N}", "mail",
                 $"Apply cleanup for {mailbox.DisplayName}", Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: mailbox.Alias,
                 PreviewJobId: plan.Id, ConfirmationDigest: plan.Digest));
-            Message = $"{job.Title}: {job.StatusLabel}. See Workstreams for progress.";
+            Message = $"{job.Title}: {job.StatusLabel}. See Queue for progress.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while confirming cleanup.");
-            Message = "The confirmation could not be saved. Check Workstreams before trying again.";
+            Message = "The confirmation could not be saved. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {
@@ -219,7 +219,7 @@ public sealed class MailCleanupState(MailPaneSession session)
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while queueing a cleanup chat turn.");
-            Message = "Your request could not be confirmed. Check Workstreams before trying again.";
+            Message = "Your request could not be confirmed. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {

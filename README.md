@@ -28,7 +28,7 @@ highlighted when a source is stale or its last refresh failed, and shows progres
 The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
 Inbox, see its last successful sync, or change which calendars are included. Today refreshes calendars in
 the background every 15 minutes and keeps the last good agenda while it is cached for up to an hour.
-When jobs are active, the **Running** pill opens Workstreams.
+When jobs are active, the **Running** pill opens **Queue** in Settings.
 
 In Today's **Inbox digest**, choose a mailbox and open **Set up automatic triage** to review what
 Copilot sees before enabling it. Taylor OS backfills the current Inbox, then checks conversations
@@ -141,13 +141,15 @@ Taylor OS applies database updates automatically when it starts. To pin a versio
 `TAYLOR_OS_IMAGE` in `.env`, for example `ghcr.io/twsouthwick/taylor-os:1.2.0`.
 
 The dashboard opens on **Today**, which shows your schedule and Inbox when those features are enabled,
-plus jobs that need attention and up to three recommendations. The other tabs are **Calendar**,
-**Mail**, **News**, **Messages**, **Workstreams**, **Agent runs**, **Copilot sessions**, and **Accounts**.
+plus jobs that need attention and up to three recommendations. The other dashboard tabs are
+**Calendar**, **Mail**, **News**, and **Messages**, subject to the enabled features. Open
+**Settings** for **Queue**, **Accounts**, or **Agent activity**, where you can switch between
+**Agent runs** and **Copilot sessions**.
 In **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
 with a reading list that changes, choose **Follow list** with the OPML file's URL: each refresh adds
 the feeds newly listed and unfollows the ones removed from it. You can rename, group, pause, or remove
 subscriptions; a list's feeds are removed by editing the list or unfollowing it. Active feeds refresh in the background every 15
-minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Workstreams** shows
+minutes by default, or select **Refresh feeds** to queue an on-demand refresh. **Queue** shows
 progress and lets you cancel. Select a job to follow its recent log as it runs. Logs expire from the
 cache one hour after the last entry for each attempt. **All stories** shows saved feed excerpts and
 reports source errors separately, without clearing saved entries when a source fails. In **Grouped

@@ -21,7 +21,7 @@ namespace TayOs.Tests;
 public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task NewsKeepsSavedDigestDuringRefreshAndFailureAndWorkstreamsCanCancel()
+    public async Task NewsKeepsSavedDigestDuringRefreshAndFailureAndQueueCanCancel()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = await CreateRssContextFactoryAsync(database);

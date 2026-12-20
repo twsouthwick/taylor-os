@@ -48,7 +48,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while queueing a message summary.");
-            inbox.Message = "The summary could not be confirmed. Check Workstreams before trying again.";
+            inbox.Message = "The summary could not be confirmed. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {

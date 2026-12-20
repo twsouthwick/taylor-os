@@ -1,8 +1,8 @@
 @inherits PaneComponent
 
-<PaneLayout Label="Workstreams">
+<PaneLayout Label="Queue">
     <CommandBar>
-        <PaneCommandBar Title="Workstreams" Badge="@($"{WorkItems.Count(item => !item.IsTerminal)} in flight")" />
+        <PaneCommandBar Title="Queue" Badge="@($"{WorkItems.Count(item => !item.IsTerminal)} in flight")" />
     </CommandBar>
     <Rail>
         <JobRail Items="WorkItems" Filter="_filter" FilterChanged="SelectFilter" />

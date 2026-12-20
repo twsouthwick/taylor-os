@@ -13,7 +13,7 @@
                     </span>
                     <span class="attention-message">@item.Source · @item.Message</span>
                     <div class="attention-actions">
-                        <button type="button" aria-label="@($"View {item.Title} in Workstreams")"
+                        <button type="button" aria-label="@($"View {item.Title} in Queue")"
                                 @onclick="() => OpenJobAsync(item.Id)">View job</button>
                         @if (item.CanRetry)
                         {

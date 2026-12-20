@@ -257,7 +257,7 @@
         catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
         {
             Logger.LogWarning("Inbox digest operation failed ({FailureType}).", ex.GetType().Name);
-            _notice = "The Inbox digest could not be updated. See Workstreams for refresh status.";
+            _notice = "The Inbox digest could not be updated. See Queue for refresh status.";
         }
         finally
         {

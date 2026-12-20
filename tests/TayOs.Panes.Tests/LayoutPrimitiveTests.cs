@@ -44,14 +44,14 @@ public sealed class LayoutPrimitiveTests
         await using var ui = new BunitContext();
 
         var bar = ui.Render<PaneCommandBar>(parameters => parameters
-            .Add(command => command.Title, "Workstreams")
+            .Add(command => command.Title, "Queue")
             .Add(command => command.Badge, "2 in flight")
             .Add(command => command.Actions, (RenderFragment)(b => b.AddMarkupContent(0, "<button>Refresh</button>")))
             .AddChildContent("<input type=\"search\" />"));
 
         var toolbar = bar.Find("[role=toolbar]");
-        Assert.Equal("Workstreams", toolbar.GetAttribute("aria-label"));
-        Assert.Equal("Workstreams", bar.Find("h2").TextContent);
+        Assert.Equal("Queue", toolbar.GetAttribute("aria-label"));
+        Assert.Equal("Queue", bar.Find("h2").TextContent);
         Assert.Equal("2 in flight", bar.Find(".pane-command-bar__badge").TextContent);
         Assert.NotNull(bar.Find(".pane-command-bar__filters input[type=search]"));
         Assert.Equal("Refresh", bar.Find(".pane-command-bar__actions button").TextContent);

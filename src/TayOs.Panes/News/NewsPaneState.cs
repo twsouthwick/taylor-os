@@ -119,7 +119,7 @@ public sealed class NewsPaneState(
     {
         var job = await orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"),
             NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
-        Status = job.IsTerminal ? job.Message : "Refresh requested. See Workstreams for details.";
+        Status = job.IsTerminal ? job.Message : "Refresh requested. See Queue for details.";
     });
 
     public Task RefreshDigestAsync() => RunAsync(async (_, ct) =>
@@ -153,7 +153,7 @@ public sealed class NewsPaneState(
                 NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
             Status = job.IsTerminal
                 ? "Following the list. Its feeds will be added on the next refresh."
-                : "Following the list. Its feeds will be added when news refreshes; see Workstreams for details.";
+                : "Following the list. Its feeds will be added when news refreshes; see Queue for details.";
         }
         else
         {

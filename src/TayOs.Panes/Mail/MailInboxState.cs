@@ -167,7 +167,7 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while queueing Inbox job {Kind}.", kind);
-            Message = "The job could not be confirmed. Check Workstreams before trying again.";
+            Message = "The job could not be confirmed. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {

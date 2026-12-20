@@ -143,7 +143,7 @@ public sealed class MessagesPaneState(IMessagesPaneSource source, IMessagesPaneD
         catch (Exception exception) when (failures.IsTransient(exception))
         {
             logger.LogWarning("Could not confirm a Messages digest refresh.");
-            DigestNotice = "The refresh couldn't be confirmed. Check Workstreams before trying again.";
+            DigestNotice = "The refresh couldn't be confirmed. Check Queue before trying again.";
         }
         catch (Exception exception) when (exception is InvalidOperationException || failures.IsSavedDataUnavailable(exception))
         {

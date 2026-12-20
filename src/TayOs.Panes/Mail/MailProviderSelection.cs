@@ -89,12 +89,12 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         {
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(
                 Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias));
-            message = $"{job.Title}: {job.StatusLabel}. See Workstreams for details.";
+            message = $"{job.Title}: {job.StatusLabel}. See Queue for details.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
             session.Logger.LogWarning(exception, "Database unavailable while queueing dashboard job {Kind}.", kind);
-            message = "Job submission could not be confirmed. Check Workstreams before trying again.";
+            message = "Job submission could not be confirmed. Check Queue before trying again.";
         }
         catch (InvalidOperationException exception)
         {
@@ -106,7 +106,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
             Submitting = false;
         }
 
-        // The job still runs for the mailbox it was queued for and appears in Workstreams; only the
+        // The job still runs for the mailbox it was queued for and appears in Queue; only the
         // inline status is dropped when the user has since switched mailboxes.
         if (version == _version)
         {

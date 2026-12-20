@@ -135,7 +135,7 @@
         State.SetIncludedAsync(change.Account, change.Calendar, change.Included);
 
     private RenderFragment CommandActions => @<text>
-        <TodayActiveJobs Jobs="Context.WorkItems" OnOpen="OpenWorkstreamsAsync" />
+        <TodayActiveJobs Jobs="Context.WorkItems" OnOpen="OpenQueueAsync" />
         @if (Features.HasSources)
         {
             var freshness = State.Freshness(Context.WorkItems);
@@ -159,7 +159,7 @@
 
     private Task RefreshAllAsync() => State.RefreshAllAsync(Context.WorkItems, JobsChangedAsync);
 
-    private Task OpenWorkstreamsAsync() => Navigation?.Navigate.InvokeAsync(new("workstreams")) ?? Task.CompletedTask;
+    private Task OpenQueueAsync() => Navigation?.Navigate.InvokeAsync(new("workstreams")) ?? Task.CompletedTask;
 
     private RenderFragment RenderPlacement(TodayItemPlacement placement, string name) => @<div class="today-dashboard__@name">
         @foreach (var item in _items.Where(item => item.Placement == placement))

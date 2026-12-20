@@ -93,6 +93,75 @@ public sealed class HomeTests
         Assert.Equal("workstreams", shell.Find("nav [aria-current=true]").TextContent.Trim());
     }
 
+    [Fact]
+    public async Task SettingsLinksSwitchSectionsAndReturnToDashboardWithoutRemountingHome()
+    {
+        await using var ui = new BunitContext();
+        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        var navigation = RegisterSettingsTestServices(ui);
+        var home = ui.Render<Home>();
+
+        var settingsLink = home.Find("nav[aria-label='Dashboard navigation'] a");
+        Assert.Equal("Settings", settingsLink.TextContent.Trim());
+        await home.InvokeAsync(() => navigation.NavigateTo(settingsLink.GetAttribute("href")!));
+        Assert.Equal("Settings", home.Find("h1").TextContent);
+        Assert.Equal(["Back to dashboard", "Agent activity", "Queue", "Accounts"],
+            home.FindAll("nav[aria-label='Settings navigation'] a").Select(link => link.TextContent.Trim()));
+        Assert.Equal("Agent runs", home.Find("nav[aria-label='Agent activity'] [aria-current=page]").TextContent);
+
+        var sessionsLink = home.Find("nav[aria-label='Agent activity'] a:not([aria-current])");
+        await home.InvokeAsync(() => navigation.NavigateTo(sessionsLink.GetAttribute("href")!));
+        Assert.Equal("Agent activity", home.Find("nav[aria-label='Settings navigation'] [aria-current=page]").TextContent);
+        Assert.Equal("Copilot sessions", home.Find("nav[aria-label='Agent activity'] [aria-current=page]").TextContent);
+        Assert.Equal("copilot-sessions", home.FindComponent<OwnerPane>().Instance.Id);
+
+        var queueLink = home.FindAll("nav[aria-label='Settings navigation'] a").Single(link => link.TextContent == "Queue");
+        await home.InvokeAsync(() => navigation.NavigateTo(queueLink.GetAttribute("href")!));
+        Assert.Equal("Queue", home.Find("nav[aria-label='Settings navigation'] [aria-current=page]").TextContent);
+        Assert.Empty(home.FindAll("nav[aria-label='Agent activity']"));
+        Assert.Equal("workstreams", home.FindComponent<OwnerPane>().Instance.Id);
+
+        var backLink = home.Find("nav[aria-label='Settings navigation'] a");
+        await home.InvokeAsync(() => navigation.NavigateTo(backLink.GetAttribute("href")!));
+        Assert.Equal("Dashboard", home.Find("h1").TextContent);
+        Assert.Equal("today", home.FindComponent<OwnerPane>().Instance.Id);
+    }
+
+    [Theory]
+    [InlineData("?pane=workstreams", "workstreams", null)]
+    [InlineData("?pane=agent-runs", "agent-runs", null)]
+    [InlineData("?pane=copilot-sessions", "copilot-sessions", null)]
+    [InlineData("?pane=accounts", "accounts", null)]
+    [InlineData("?accounts=cleanup-enabled", "accounts", "cleanup-enabled")]
+    public async Task DirectSettingsLinksAndLegacyAccountsCallbacksOpenTheirPane(string query, string pane, string? accountsOutcome)
+    {
+        await using var ui = new BunitContext();
+        RegisterSettingsTestServices(ui).NavigateTo(query);
+
+        var home = ui.Render<Home>();
+
+        Assert.Equal("Settings", home.Find("h1").TextContent);
+        var activePane = home.FindComponent<OwnerPane>().Instance;
+        Assert.Equal(pane, activePane.Id);
+        Assert.Equal(accountsOutcome, activePane.Context.AccountsOutcome);
+    }
+
+    private static NavigationManager RegisterSettingsTestServices(BunitContext ui)
+    {
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        RegisterServices(ui, orchestrator, new FakeTimeProvider(),
+        [
+            new OwnerPaneView("today"),
+            new OwnerPaneView("agent-runs", "Agent runs", "Agent activity"),
+            new OwnerPaneView("copilot-sessions", "Copilot sessions", "Agent activity"),
+            new OwnerPaneView("workstreams", "Queue", "Queue"),
+            new OwnerPaneView("accounts", "Accounts", "Accounts")
+        ]);
+        return ui.Services.GetRequiredService<NavigationManager>();
+    }
+
     private static void RegisterServices(BunitContext ui, IAgentOrchestratorService orchestrator, FakeTimeProvider time,
         IPaneView[]? panes = null)
     {
@@ -117,17 +186,19 @@ public sealed class HomeTests
     private static WorkItemProgress Job(string id) =>
         new(id, "test", "Synthetic job", WorkItemStatus.Completed, 100, "Done.", DateTimeOffset.UnixEpoch, [], []);
 
-    private sealed class OwnerPaneView(string id) : PaneView<OwnerPane>, IPaneView
+    private sealed class OwnerPaneView(string id, string? title = null, string? settings = null) : PaneView<OwnerPane>, IPaneView
     {
         public override string Id => id;
-        public override string Title => id;
+        public override string Title => title ?? id;
         public override string Icon => "";
+        public string? SettingsSection => settings;
     }
 
     private sealed class OwnerPane : PaneComponent
     {
         [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
 
+        public string? Id => Navigation?.Current.PaneId;
         public Guid? Owner { get; private set; }
 
         protected override async Task OnInitializedAsync() => Owner = OwnerIdentity.GetOwnerId((await Authentication).User);
