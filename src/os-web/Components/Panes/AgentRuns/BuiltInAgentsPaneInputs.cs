@@ -113,11 +113,15 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
         {
             foreach (var account in await agenda.ReadAsync(ct))
             {
-                foreach (var calendar in account.Included?.Calendars ?? [])
+                if (account.Included?.Calendars is not { Length: > 0 } calendars
+                    || await access.ReadCalendarGrantAsync(account.Id, ct) is null)
+                {
+                    continue;
+                }
+                foreach (var calendar in calendars)
                 {
                     var target = new AgentCalendarTarget(account.Id, calendar.Id);
-                    if (calendar.Id is { Length: > 0 and <= 512 } && !calendar.Id.Any(char.IsControl)
-                        && await access.ReadRevisionAsync(target, ct) is not null)
+                    if (calendar.Id is { Length: > 0 and <= 512 } && !calendar.Id.Any(char.IsControl))
                     {
                         choices.Add(new(new(JsonSerializer.Serialize(target), $"{account.Name} - {calendar.Name}"), target));
                     }

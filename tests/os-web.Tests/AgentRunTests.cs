@@ -243,7 +243,8 @@ public sealed class AgentRunTests(PostgresFixture postgres)
                     { WebLink = calendarUrl }]);
         var agenda = Substitute.For<ICalendarAgenda>();
         agenda.ReadAsync(Arg.Any<CancellationToken>()).Returns(
-            [new("calendar", "Synthetic account", new(now, now.AddDays(1), [calendar]), [], now)]);
+            [new("calendar", "Synthetic account", new(now, now.AddDays(1),
+                [calendar, new("other", "Other calendar", []), new("excluded", "Excluded calendar", [])]), ["excluded"], now)]);
         agenda.ReadIncludedCalendarAsync("calendar", "selected", Arg.Any<CancellationToken>())
             .Returns(new CalendarReadSelection(calendar, Guid.NewGuid()));
         var account = Substitute.For<IConnectedAccount>();
@@ -275,7 +276,14 @@ public sealed class AgentRunTests(PostgresFixture postgres)
         var catalog = scope.ServiceProvider.GetRequiredService<IBuiltInAgentsPaneSource>();
         var card = Assert.Single((await catalog.LoadAsync(default)).Agents);
         Assert.Equal((DailyBriefing.Id, DailyBriefing.Version, "Daily Briefing"), (card.Id, card.Version, card.Title));
-        var selections = card.Sources.ToDictionary(source => source.Id, source => Assert.Single(source.Options).Value);
+        Assert.Equal(["calendar"], access.CalendarGrantChecks);
+        Assert.DoesNotContain(access.Resolutions, resolution => resolution.Target is AgentCalendarTarget);
+        var calendarOptions = card.Sources.Single(source => source.Id == AgentReadToolRegistration.Calendar).Options;
+        Assert.Equal(2, calendarOptions.Count);
+        var selections = card.Sources.ToDictionary(source => source.Id, source =>
+            source.Id == AgentReadToolRegistration.Calendar ? calendarOptions[1].Value : Assert.Single(source.Options).Value);
+        Assert.Null((await catalog.StartAsync(card.Id, card.Version, selections, true, default)).RunId);
+        selections[AgentReadToolRegistration.Calendar] = calendarOptions[0].Value;
         Assert.Null((await catalog.StartAsync(card.Id, "unavailable", selections, true, default)).RunId);
         Assert.Null((await catalog.StartAsync(card.Id, card.Version, selections, false, default)).RunId);
         var result = await catalog.StartAsync(card.Id, card.Version, selections, true, default);
@@ -515,6 +523,9 @@ public sealed class AgentRunTests(PostgresFixture postgres)
 
     private sealed class FeedAccess(ICurrentUser user, ToolAccess access) : IAgentSourceAccess
     {
+        public Task<Guid?> ReadCalendarGrantAsync(string alias, CancellationToken ct) =>
+            Task.FromResult(access.ResolveCalendarGrant(user.User.Id, alias));
+
         public Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct) =>
             Task.FromResult<AgentSourceRevision?>(access.Resolve(user.User.Id, target) is { } grant ? new(grant) : null);
     }
@@ -546,9 +557,16 @@ public sealed class AgentRunTests(PostgresFixture postgres)
     {
         public Guid? Revision { get; set; } = Guid.NewGuid();
         public List<(Guid Owner, AgentRunTarget Target)> Resolutions { get; } = [];
+        public List<string> CalendarGrantChecks { get; } = [];
         public Func<CancellationToken, Task<string>> Read { get; set; } = _ => Task.FromResult("Synthetic excerpt.");
 
         public Task<string> ReadAsync(Guid owner, AgentToolResource resource, CancellationToken ct) => Read(ct);
+
+        public Guid? ResolveCalendarGrant(Guid owner, string alias)
+        {
+            CalendarGrantChecks.Add(alias);
+            return owner == ownerId && targets.OfType<AgentCalendarTarget>().Any(target => target.AccountAlias == alias) ? Revision : null;
+        }
 
         public Guid? Resolve(Guid owner, AgentRunTarget selected)
         {

@@ -119,6 +119,8 @@ public sealed class AgentRunDeadlineTests
         public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<AgentSourceRevision?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        public Task<Guid?> ReadCalendarGrantAsync(string alias, CancellationToken ct) => throw new NotSupportedException();
+
         public Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct)
         {
             Started.SetResult(ct);
