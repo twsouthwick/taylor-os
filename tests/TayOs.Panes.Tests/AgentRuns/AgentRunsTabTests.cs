@@ -218,9 +218,10 @@ public sealed class AgentRunsTabTests
             [new("plugin.brief", "1", "Brief", "Summarize sources.",
                 [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")])], 1)], null));
         var agents = Substitute.For<IPrivateAgentsPaneSource>();
-        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([],
+        IReadOnlyList<BuiltInSourceOption> options = [new("feed-1", "Selected feed")];
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([],
             [new("plugin.feed", "Feed reader", "Read feed.", "Public feed",
-                [new("feed-1", "Selected feed")], false, null)], null));
+                options, false, null)], null));
         agents.PrepareCopyAsync(Arg.Is<BuiltInAgentCopy>(copy => copy.Id == "plugin.brief"
                 && copy.Version == "1" && copy.Sources["plugin.feed"] == "feed-1"), Arg.Any<CancellationToken>())
             .Returns(new PrivateAgentDraft(null, null, "Brief", "Summarize sources.", [new("plugin.feed", true, "feed-1")]));
@@ -237,6 +238,10 @@ public sealed class AgentRunsTabTests
         Assert.Equal("Brief", section.QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
         section.QuerySelector("input[maxlength='160']")!.Change("Private brief");
         section.QuerySelector("textarea")!.Change("Use my instructions.");
+        options = [.. options, new("feed-2", "Newly connected feed")];
+        Button(section, "Refresh my agents and sources").Click();
+        Assert.Contains("Newly connected feed", section.TextContent);
+        Assert.Equal("Private brief", section.QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
 
         Show(tab, "Built-in agents");
         Assert.Empty(tab.FindAll(".agent-runs-view:not([hidden]) textarea"));
@@ -358,7 +363,11 @@ public sealed class AgentRunsTabTests
         await schedules.Received(1).EnableAsync(id, 3, true, Arg.Any<CancellationToken>());
         tab.WaitForAssertion(() => Assert.Contains("Pause schedule", section().TextContent));
 
+        Button("Edit schedule").Click();
+        ui.JSInterop.VerifyFocusAsyncInvoke(2);
+        Button("Cancel").Click();
         Button("New schedule").Click();
+        ui.JSInterop.VerifyFocusAsyncInvoke(3);
         section().QuerySelector("input[maxlength='120']")!.Change("bad");
         Show(tab, "Built-in agents");
         Show(tab, "Schedules");

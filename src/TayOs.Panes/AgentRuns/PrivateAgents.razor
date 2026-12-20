@@ -28,12 +28,15 @@
     }
     else
     {
+        <div class="agent-actions">
+            @if (_draft is null)
+            {
+                <button type="button" class="button-primary" disabled="@_busy" @onclick="Create">New private agent</button>
+            }
+            <button type="button" disabled="@_busy" @onclick="LoadAsync">Refresh my agents and sources</button>
+        </div>
         @if (_draft is null)
         {
-            <div class="agent-actions">
-                <button type="button" class="button-primary" disabled="@_busy" @onclick="Create">New private agent</button>
-                <button type="button" disabled="@_busy" @onclick="LoadAsync">Refresh my agents and sources</button>
-            </div>
             @if (_page.Agents.Count == 0)
             {
                 <PaneState>No private agents yet. Create one or copy a built-in agent.</PaneState>
