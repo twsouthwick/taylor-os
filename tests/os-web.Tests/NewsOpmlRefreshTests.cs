@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Rss;
 using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
@@ -21,7 +22,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
         const string listUrl = "https://lists.example/reading.opml";
         const string direct = "https://direct.example/feed";
         await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        var factory = await CreateRssContextFactoryAsync(database);
         var owner = await CreateOwnerAsync(factory, "reader");
         var other = await CreateOwnerAsync(factory, "other");
         string[] listed = ["https://alias.example/feed", direct];
@@ -63,12 +64,15 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
             }
-            return Task.FromResult(Rss(uri.Host, "Excerpt"));
+            return Task.FromResult(RssResponse(uri.Host, "Excerpt"));
         });
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
+        using var previewServices = TestFeedSources.Services();
         var contexts = new OwnerContexts(factory);
-        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System), fetcher,
-            new NewsOpmlListStore(contexts.For(owner), TimeProvider.System), TestUsers.User(owner));
+        NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System),
+            TestFeedSources.Binder(owner, fetcher, previewServices),
+            new NewsOpmlListStore(contexts.For(owner), TimeProvider.System, services.GetRequiredService<IOwnerChangePublisher>()),
+            TestUsers.User(owner));
         Assert.True(await subscriptions(owner).AddAsync(direct));
         Assert.True(await subscriptions(owner).FollowOpmlAsync(listUrl));
         Assert.False(await subscriptions(owner).FollowOpmlAsync(listUrl));
@@ -97,7 +101,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             await RefreshAsync("unchanged-content-new-etag");
             await using (var db = contexts.CreateDbContext(owner))
             {
-                Assert.Equal(listEtag, await db.NewsOpmlLists.Where(item => item.Id == list.Id).Select(item => item.ETag).SingleAsync());
+                Assert.Equal(listEtag, await db.RssFeedStates.Where(item => item.OpmlListId == list.Id).Select(item => item.ETag).SingleAsync());
             }
             sendNotModified = true;
             await RefreshAsync("not-modified-list");
@@ -124,6 +128,10 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             Assert.Contains(feeds, feed => feed.FeedUrl == direct);
             Assert.DoesNotContain(feeds, feed => feed.FeedUrl == "https://second.example/feed");
             Assert.NotNull(Assert.Single(await subscriptions(owner).ListOpmlAsync()).SyncError);
+            await using (var db = contexts.CreateDbContext(owner))
+            {
+                Assert.False(await db.RssFeedStates.AnyAsync(row => row.OpmlListId == list.Id));
+            }
 
             failSecondFeed = false;
             await RefreshAsync("changed");
@@ -136,9 +144,20 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
             Assert.Equal(2, (await subscriptions(owner).ListAsync()).Count);
             Assert.NotNull(Assert.Single(await subscriptions(owner).ListOpmlAsync()).SyncError);
 
+            var source = Assert.IsAssignableFrom<IFeedSource>(
+                await ownerScope.ServiceProvider.GetRequiredService<IFeedSourceResolver>().GetAsync(list.Id, default));
+            Assert.True(source.Has<IFeedListFeature>());
+            Assert.False(source.Has<IFeedEntriesFeature>());
             Assert.True(await subscriptions(owner).UnfollowOpmlAsync(list.Id));
+            Assert.True(source.ChangeToken.HasChanged);
             Assert.Equal(direct, Assert.Single(await subscriptions(owner).ListAsync()).FeedUrl);
             Assert.Contains(await subscriptions(owner).ReadDigestAsync(default), entry => entry.SubscriptionId == first.Id);
+            await using (var db = contexts.CreateDbContext(owner))
+            {
+                var state = Assert.Single(await db.RssFeedStates.ToListAsync());
+                Assert.Null(state.OpmlListId);
+                Assert.Equal(direct, state.ValidatorUrl);
+            }
         }
         finally
         {

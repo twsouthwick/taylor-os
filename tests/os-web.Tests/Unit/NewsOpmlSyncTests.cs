@@ -1,11 +1,11 @@
 using System.Net;
-using System.Security.Cryptography;
 using System.Text.Json;
 using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -98,45 +98,23 @@ public sealed class NewsOpmlSyncTests
     }
 
     [Fact]
-    public async Task AnUnchangedListIsNotReadAgain()
+    public async Task AnUnchangedListPassesItsPendingUpdateWithoutReconciling()
     {
-        var test = new Harness(state => state with
-        {
-            ValidatorUrl = ListUrl, ETag = "\"v1\"", DocumentHash = "previous"
-        });
-        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
-        {
-            Assert.Equal("\"v1\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
-        });
+        var test = new Harness();
+        var update = Substitute.For<IFeedStateUpdate>();
+        var feature = Substitute.For<IFeedListFeature>();
+        feature.ReadAsync(Arg.Any<CancellationToken>()).Returns(new FeedRead<OpmlEntry, string>(new(ListUrl), null, null, update));
+        var source = Substitute.For<IFeedSource>();
+        var features = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+        features.Set(feature);
+        source.Features.Returns(features);
+        var resolver = Substitute.For<IFeedSourceResolver>();
+        resolver.GetAsync(test.ListId, Arg.Any<CancellationToken>()).Returns(source);
 
-        await test.SyncAsync(fetcher);
+        await new NewsOpmlSync(test.Store, resolver, null!).SyncAsync(test.ListId, test.Execution, default);
 
         await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.ListId,
-            NewsOpmlSyncResult.Unchanged(new FeedValidators(ListUrl, "\"v1\"", null)),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task IdenticalDocumentWithANewValidatorKeepsTheNewValidator()
-    {
-        const string body = "<opml version=\"2.0\"><body/></opml>";
-        var hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(body)));
-        var test = new Harness(state => state with { DocumentHash = hash, ValidatorUrl = ListUrl, ETag = "\"v1\"" });
-        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
-        {
-            Assert.Equal("\"v1\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(body),
-                Headers = { ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v2\"") }
-            });
-        });
-
-        await test.SyncAsync(fetcher);
-
-        await test.Store.Received(1).SaveAsync(test.Execution.Lease, test.ListId,
-            NewsOpmlSyncResult.Unchanged(new FeedValidators(ListUrl, "\"v2\"", null)),
+            NewsOpmlSyncResult.Unchanged(update),
             Arg.Any<CancellationToken>());
     }
 
@@ -151,10 +129,13 @@ public sealed class NewsOpmlSyncTests
         using var fetcher = NewsFeedTests.FakeFetcher(uri => uri.AbsoluteUri == ListUrl
             ? Ok("""<opml version="2.0"><body><outline xmlUrl="https://new.example/feed"/></body></opml>""")
             : Ok(Rss));
-        var handler = new NewsRefreshJobHandler(refresh, fetcher, Substitute.For<IArticleReader>(),
+        using var services = TestFeedSources.Services();
+        var binder = TestFeedSources.Binder(test.Job.OwnerId, fetcher, services);
+        var resolver = test.Resolver(binder);
+        var handler = new NewsRefreshJobHandler(refresh, resolver, Substitute.For<IArticleReader>(),
             Substitute.For<Microsoft.Extensions.Logging.ILogger<NewsRefreshJobHandler>>(), Substitute.For<INewsFetchCredentials>(),
             new NewsFetchCancellation(), NewsRefreshJobHandlerTests.Catalog(), Substitute.For<INewsPublisherSessions>(),
-            new NewsOpmlSync(test.Store, fetcher));
+            new NewsOpmlSync(test.Store, resolver, binder));
 
         await handler.RunAsync(new NewsRefreshPayload([], [test.ListId]), test.Execution, default);
         // Jobs queued before lists existed have no list IDs and still refresh their feeds.
@@ -182,12 +163,23 @@ public sealed class NewsOpmlSyncTests
             var queue = Substitute.For<IJobLeaseStore>();
             queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
             Execution = new(Job, queue);
-            var state = new NewsOpmlSyncState(ListUrl, "Reading list", null, null, null, null,
-                new HashSet<string>(), new HashSet<string>(), new HashSet<string>());
+            var state = new NewsOpmlSyncState(new HashSet<string>(), new HashSet<string>(), new HashSet<string>());
             Store.ReadForSyncAsync(ListId, Arg.Any<CancellationToken>()).Returns(configure?.Invoke(state) ?? state);
         }
 
-        public Task<(Guid[] Feeds, string? Error, bool ErrorIsTransient)> SyncAsync(PublicHttpFetcher fetcher) =>
-            new NewsOpmlSync(Store, fetcher).SyncAsync(ListId, Execution, default);
+        public IFeedSourceResolver Resolver(FeedSourceBinder binder)
+        {
+            var resolver = Substitute.For<IFeedSourceResolver>();
+            resolver.GetAsync(ListId, Arg.Any<CancellationToken>())
+                .Returns(binder.Bind(FeedSourceKind.Opml, new Uri(ListUrl), title: "Reading list"));
+            return resolver;
+        }
+
+        public async Task<(Guid[] Feeds, string? Error, bool ErrorIsTransient)> SyncAsync(PublicHttpFetcher fetcher)
+        {
+            using var services = TestFeedSources.Services();
+            var binder = TestFeedSources.Binder(Job.OwnerId, fetcher, services);
+            return await new NewsOpmlSync(Store, Resolver(binder), binder).SyncAsync(ListId, Execution, default);
+        }
     }
 }

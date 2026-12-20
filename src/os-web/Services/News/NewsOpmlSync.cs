@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
 using TayOs.Data;
 
 namespace TayOs.Services.News;
@@ -8,43 +7,14 @@ namespace TayOs.Services.News;
 /// Reads a followed OPML list and brings its feeds in line with it: new valid entries are followed under the list,
 /// and feeds it added that it no longer names are unfollowed. A failed or partial read changes no feeds.
 /// </summary>
-internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, PublicHttpFetcher fetcher)
+internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, IFeedSourceResolver sources, FeedSourceBinder binder)
 {
     private const int MaxParallelValidations = 6;
-
-    /// <summary>Fetches a list document by URL and checks it the same way as an uploaded OPML file.</summary>
-    internal static async Task<(FeedResponse Response, string? Title, IReadOnlyList<OpmlEntry> Entries)> FetchAsync(
-        PublicHttpFetcher fetcher, Guid owner, Uri url, CancellationToken ct, FeedValidators? validators = null)
-    {
-        var response = await fetcher.FetchSubscriptionAsync(owner, url, ct, validators);
-        if (response.NotModified)
-        {
-            return (response, null, []);
-        }
-        if (response.Partial)
-        {
-            throw new FeedInputException("The OPML response was incomplete.");
-        }
-        var (title, entries) = FeedXml.ReadOpmlDocument(response.Body, response.Charset);
-        return (response, title, entries);
-    }
-
-    internal static async Task<ValidatedFeed> ValidateFeedAsync(PublicHttpFetcher fetcher, Guid owner, Uri uri, CancellationToken ct)
-    {
-        var response = await fetcher.FetchSubscriptionAsync(owner, uri, ct);
-        if (response.Partial)
-        {
-            throw new FeedInputException("The feed response was incomplete.");
-        }
-        return new ValidatedFeed(response.CanonicalUrl.AbsoluteUri,
-            FeedXml.ReadFeed(response.Body, response.FinalUrl, response.Charset));
-    }
 
     /// <summary>Returns the IDs of the feeds the list follows after reading it, or none if the read failed.</summary>
     internal async Task<(Guid[] Feeds, string? Error, bool ErrorIsTransient)> SyncAsync(Guid id, JobExecution execution,
         CancellationToken ct)
     {
-        var owner = execution.OwnerId;
         var state = await lists.ReadForSyncAsync(id, ct);
         if (state is null)
         {
@@ -54,25 +24,32 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, PublicHttpFetcher f
         NewsOpmlSyncResult result;
         try
         {
-            var validators = state.ValidatorUrl is { } validatorUrl && state.DocumentHash is not null
-                ? new FeedValidators(validatorUrl, state.ETag, state.LastModified) : null;
-            var (response, title, entries) = await FetchAsync(fetcher, owner, PublicHttpFetcher.ParseUrl(state.Url), ct, validators);
-            var hash = response.NotModified ? null : Convert.ToHexString(SHA256.HashData(response.Body));
-            result = response.NotModified || hash == state.DocumentHash
-                ? NewsOpmlSyncResult.Unchanged(response.Validators)
-                : await ResolveAsync(owner, state, response.Validators, hash!, title, entries, ct);
+            var source = await sources.GetAsync(id, ct);
+            if (source is null)
+            {
+                return ([], null, false);
+            }
+            var read = await source.Require<IFeedListFeature>().ReadAsync(ct);
+            result = read.Entries is null
+                ? NewsOpmlSyncResult.Unchanged(read.StateUpdate)
+                : await ResolveAsync(state, source.Title, read.StateUpdate, read.Metadata, read.Entries, ct);
         }
         catch (FeedInputException ex)
         {
             await lists.FailAsync(execution.Lease, id, ex.Message, ct);
             return ([], ex.Message, ex.IsTransient);
         }
+        catch (FeatureUnavailableException ex)
+        {
+            await lists.FailAsync(execution.Lease, id, ex.Message, ct);
+            return ([], ex.Message, false);
+        }
 
         return (await lists.SaveAsync(execution.Lease, id, result, ct), null, false);
     }
 
-    private async Task<NewsOpmlSyncResult> ResolveAsync(Guid owner, NewsOpmlSyncState state, FeedValidators validators,
-        string hash, string? title, IReadOnlyList<OpmlEntry> entries, CancellationToken ct)
+    private async Task<NewsOpmlSyncResult> ResolveAsync(NewsOpmlSyncState state, string previousTitle, IFeedStateUpdate? update,
+        string? title, IReadOnlyCollection<OpmlEntry> entries, CancellationToken ct)
     {
         // Listed URLs follow the upload rules; an entry they reject isn't part of the list.
         var named = new Dictionary<string, string?>(StringComparer.Ordinal);
@@ -80,14 +57,14 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, PublicHttpFetcher f
         {
             try
             {
-                named.TryAdd(PublicHttpFetcher.ParseUrl(entry.Url, fromOpml: true).AbsoluteUri, entry.Group);
+                named.TryAdd(FeedAddress.Parse(entry.Url, fromOpml: true).AbsoluteUri, entry.Group);
             }
             catch (FeedInputException)
             {
             }
         }
 
-        var group = title ?? state.Title;
+        var group = title ?? previousTitle;
         var additions = new ConcurrentBag<NewsOpmlAddition>();
         var pending = 0;
         await Parallel.ForEachAsync(named.Where(pair => !state.EntryUrls.Contains(pair.Key)
@@ -97,7 +74,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, PublicHttpFetcher f
             {
                 try
                 {
-                    additions.Add(new(pair.Key, await ValidateFeedAsync(fetcher, owner, new Uri(pair.Key), token), pair.Value ?? group));
+                    additions.Add(new(pair.Key, await binder.ValidateFeedAsync(new Uri(pair.Key), token), pair.Value ?? group));
                 }
                 catch (FeedInputException ex) when (ex.IsTransient)
                 {
@@ -108,6 +85,6 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, PublicHttpFetcher f
                     // Not a usable feed; checked again only when the list changes.
                 }
             });
-        return new NewsOpmlSyncResult(validators, hash, title, named.Keys, additions, pending);
+        return new NewsOpmlSyncResult(update, title, named.Keys, additions, pending);
     }
 }

@@ -139,8 +139,8 @@ public sealed class NewsPublisherSessionStoreTests(PostgresFixture postgres)
         Assert.Equal((NewsCredentialStatus.SignInRequired, (byte[]?)null), (session.Status, session.ProtectedState));
 
         Task<NewsRefreshOutcome?> SaveAsync(SourceArticle article, PublisherSessionFence[]? expired = null) =>
-            refresh(alice).SaveAsync(lease, Guid.NewGuid(), subscription, new FeedValidators("https://feeds.example.test/fixture.xml", null, null),
-                null, [], new Dictionary<string, SourceArticle> { ["story"] = article }, null, false, default, null, expired);
+            refresh(alice).SaveAsync(lease, Guid.NewGuid(), subscription, null,
+                [], new Dictionary<string, SourceArticle> { ["story"] = article }, null, false, default, null, expired);
 
         SourceArticle Read(Guid? revision) => new(ArticleAvailability.FullArticle, "Full article.",
             new ReadableArticle("Fixture", "Synthetic subscribers-only text.", null, null), CredentialOrigin: revision is null ? null : origin,

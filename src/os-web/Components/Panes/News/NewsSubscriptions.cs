@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
+using TayOs.Rss;
 using TayOs.Services;
 using TayOs.Services.News;
 
 namespace TayOs.Components.Panes.News;
 
-internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpFetcher fetcher, NewsOpmlListStore lists,
+internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceBinder binder, NewsOpmlListStore lists,
     ICurrentUser currentUser) : INewsSubscriptionStore
 {
     private Guid Owner => currentUser.User.Id;
@@ -156,14 +157,13 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, PublicHttpF
             return false;
         }
 
-        var (response, title, _) = await NewsOpmlSync.FetchAsync(fetcher, Owner, uri, ct);
-        var canonical = response.CanonicalUrl.AbsoluteUri;
-        return await lists.InsertAsync(canonical, title ?? response.CanonicalUrl.Host, ct);
+        var response = await binder.Bind(FeedSourceKind.Opml, uri).Require<IFeedListFeature>().ReadAsync(ct);
+        return await lists.InsertAsync(response.CanonicalUrl.AbsoluteUri, response.Metadata ?? response.CanonicalUrl.Host, ct);
     }
 
     public Task<bool> UnfollowOpmlAsync(Guid id, CancellationToken ct = default) => lists.RemoveAsync(id, ct);
 
     private Task<ValidatedFeed> ValidateAsync(Uri uri, CancellationToken ct) =>
-        NewsOpmlSync.ValidateFeedAsync(fetcher, Owner, uri, ct);
+        binder.ValidateFeedAsync(uri, ct);
 
 }

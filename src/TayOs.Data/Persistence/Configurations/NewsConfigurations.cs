@@ -7,14 +7,12 @@ internal sealed class NewsSubscriptionConfiguration : IEntityTypeConfiguration<N
 {
     public void Configure(EntityTypeBuilder<NewsSubscription> entity)
     {
-        entity.ToTable("news_subscriptions");
+        entity.ToTable(PlatformTables.NewsSubscriptions);
         entity.HasKey(feed => new { feed.OwnerId, feed.Id });
         entity.Property(feed => feed.FeedUrl).HasMaxLength(2048).UseCollation("C");
         entity.Property(feed => feed.Title).HasMaxLength(256);
         entity.Property(feed => feed.SiteUrl).HasMaxLength(2048);
         entity.Property(feed => feed.Group).HasMaxLength(256);
-        entity.Property(feed => feed.ValidatorUrl).HasMaxLength(2048);
-        entity.Property(feed => feed.DocumentHash).HasMaxLength(64);
         entity.Property(feed => feed.RefreshError).HasMaxLength(256);
         entity.Property(feed => feed.Version).IsRowVersion();
         entity.HasIndex(feed => new { feed.OwnerId, feed.FeedUrl }).IsUnique();
@@ -30,12 +28,10 @@ internal sealed class NewsOpmlListConfiguration : IEntityTypeConfiguration<NewsO
 {
     public void Configure(EntityTypeBuilder<NewsOpmlList> entity)
     {
-        entity.ToTable("news_opml_lists");
+        entity.ToTable(PlatformTables.NewsOpmlLists);
         entity.HasKey(list => new { list.OwnerId, list.Id });
         entity.Property(list => list.Url).HasMaxLength(2048).UseCollation("C");
         entity.Property(list => list.Title).HasMaxLength(256);
-        entity.Property(list => list.ValidatorUrl).HasMaxLength(2048);
-        entity.Property(list => list.DocumentHash).HasMaxLength(64);
         entity.Property(list => list.SyncError).HasMaxLength(256);
         entity.HasIndex(list => new { list.OwnerId, list.Url }).IsUnique();
         entity.HasOne<OwnerRecord>().WithMany().HasForeignKey(list => list.OwnerId).OnDelete(DeleteBehavior.Cascade);

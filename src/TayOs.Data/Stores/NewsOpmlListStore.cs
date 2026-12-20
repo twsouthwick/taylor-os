@@ -1,10 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
+using TayOs.Feeds;
+using TayOs.Models;
 
 namespace TayOs.Services.News;
 
-internal sealed record NewsOpmlSyncState(string Url, string Title, string? ValidatorUrl, string? ETag,
-    DateTimeOffset? LastModified, string? DocumentHash, IReadOnlySet<string> EntryUrls, IReadOnlySet<string> FollowedUrls,
+internal sealed record NewsOpmlSyncState(IReadOnlySet<string> EntryUrls, IReadOnlySet<string> FollowedUrls,
     IReadOnlySet<string> MemberFeedUrls);
 
 /// <summary>A feed the list names that isn't followed yet, validated and ready to add.</summary>
@@ -15,12 +16,12 @@ internal sealed record NewsOpmlAddition(string EntryUrl, ValidatedFeed Feed, str
 /// list added earlier and no longer names are unfollowed. <see cref="Pending"/> counts entries that couldn't be
 /// checked this time; they're retried next refresh and never cause a removal.
 /// </summary>
-internal sealed record NewsOpmlSyncResult(FeedValidators? Validators, string? DocumentHash, string? Title,
+internal sealed record NewsOpmlSyncResult(IFeedStateUpdate? StateUpdate, string? Title,
     IReadOnlyCollection<string> EntryUrls, IReadOnlyCollection<NewsOpmlAddition> Additions, int Pending,
     bool Reconcile = true)
 {
-    internal static NewsOpmlSyncResult Unchanged(FeedValidators validators) =>
-        new(validators, null, null, [], [], 0, Reconcile: false);
+    internal static NewsOpmlSyncResult Unchanged(IFeedStateUpdate? update) =>
+        new(update, null, [], [], 0, Reconcile: false);
 }
 
 internal interface INewsOpmlSyncStore
@@ -30,7 +31,8 @@ internal interface INewsOpmlSyncStore
     Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult result, CancellationToken ct);
 }
 
-internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProvider time) : INewsOpmlSyncStore
+internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProvider time,
+    IOwnerChangePublisher? changes = null) : INewsOpmlSyncStore
 {
     public Task<List<NewsOpmlListView>> ListAsync(CancellationToken ct = default) =>
         WithDatabaseAsync(ct, db => db.NewsOpmlLists.AsNoTracking().OrderBy(list => list.Title).ThenBy(list => list.Id)
@@ -56,19 +58,24 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
 
     /// <summary>Unfollows the list. The database removes the feeds it added; saved digest entries are kept.</summary>
     public Task<bool> RemoveAsync(Guid id, CancellationToken ct = default) => WithDatabaseAsync(ct, async db =>
-        await db.NewsOpmlLists.Where(list => list.Id == id).ExecuteDeleteAsync(ct) == 1);
+    {
+        var removed = await db.NewsOpmlLists.Where(list => list.Id == id).ExecuteDeleteAsync(ct) == 1;
+        if (removed)
+        {
+            changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
+        }
+        return removed;
+    });
 
     public Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid id, CancellationToken ct) => WithJobDatabaseAsync(ct, async db =>
     {
-        var list = await db.NewsOpmlLists.AsNoTracking().SingleOrDefaultAsync(item => item.Id == id, ct);
-        if (list is null)
+        if (!await db.NewsOpmlLists.AnyAsync(item => item.Id == id, ct))
         {
             return null;
         }
         var entries = await db.NewsSubscriptions.Where(feed => feed.OpmlListId == id && feed.OpmlEntryUrl != null)
             .Select(feed => feed.OpmlEntryUrl!).ToListAsync(ct);
-        return new NewsOpmlSyncState(list.Url, list.Title, list.ValidatorUrl, list.ETag, list.LastModified, list.DocumentHash,
-            entries.ToHashSet(StringComparer.Ordinal),
+        return new NewsOpmlSyncState(entries.ToHashSet(StringComparer.Ordinal),
             await db.NewsSubscriptions.Select(feed => feed.FeedUrl).ToHashSetAsync(StringComparer.Ordinal, ct),
             await db.NewsSubscriptions.Where(feed => feed.OpmlListId == id).Select(feed => feed.FeedUrl)
                 .ToHashSetAsync(StringComparer.Ordinal, ct));
@@ -88,8 +95,10 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
         LeaseOwner.Require(db, lease);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
-        var list = await db.NewsOpmlLists.SingleOrDefaultAsync(item => item.Id == id, ct);
-        if (list is null)
+        var rows = await db.NewsOpmlLists.FromSql($"""
+            SELECT * FROM news_opml_lists WHERE "OwnerId" = {lease.OwnerId} AND "Id" = {id} FOR UPDATE
+            """).ToListAsync(ct);
+        if (rows.SingleOrDefault() is not { } list)
         {
             return [];
         }
@@ -160,16 +169,17 @@ internal sealed class NewsOpmlListStore(IUserDbContextFactory contexts, TimeProv
 
         // Keep validators only for a complete read, so pending entries are retried even if the list is unchanged.
         var complete = result.Pending == 0;
-        list.ValidatorUrl = complete ? result.Validators?.Url : null;
-        list.ETag = complete ? result.Validators?.ETag : null;
-        list.LastModified = complete ? result.Validators?.LastModified : null;
-        list.DocumentHash = complete ? result.DocumentHash ?? list.DocumentHash : null;
+        await db.ApplyFeedStateAsync(result.StateUpdate, complete, ct);
         list.SyncError = complete ? null : result.Pending == 1
             ? "One listed feed couldn't be checked. It will be retried on the next refresh."
             : $"{result.Pending} listed feeds couldn't be checked. They will be retried on the next refresh.";
         list.LastSuccessfulSyncAtUtc = time.GetUtcNow();
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        if (result.Reconcile)
+        {
+            changes?.Publish(lease.OwnerId, ChangeTopic.FeedSources);
+        }
         return await db.NewsSubscriptions.Where(feed => feed.OpmlListId == id).OrderBy(feed => feed.Id)
             .Select(feed => feed.Id).ToArrayAsync(ct);
     });

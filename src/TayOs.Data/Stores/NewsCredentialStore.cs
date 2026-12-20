@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
+using TayOs.Models;
 
 namespace TayOs.Services.News;
 
@@ -13,7 +14,8 @@ internal interface INewsFetchCredentials
     Task<bool> IsCurrentAsync(Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct);
 }
 
-internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection) : INewsFetchCredentials
+internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurrentUser currentUser, IDataProtectionProvider protection,
+    IOwnerChangePublisher? changes = null) : INewsFetchCredentials
 {
     internal const string SignInReason = "Sign-in required. Reconnect this source to resume fetching.";
     internal const string RevokedReason = "Access revoked. Reconnect this source to resume fetching.";
@@ -80,10 +82,6 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
             feed.FeedSignInRequired = false;
             feed.RefreshError = null;
             feed.RefreshErrorIsTransient = false;
-            feed.DocumentHash = null;
-            feed.ValidatorUrl = null;
-            feed.ETag = null;
-            feed.LastModified = null;
         }
         await ResetArticlesAsync(db, feed.Id, use == NewsCredentialUse.Feed ? null : origin, null, ct);
         return true;
@@ -207,6 +205,7 @@ internal sealed class NewsCredentialStore(IUserDbContextFactory contexts, ICurre
             }
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
+            changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
             return true;
         });
 }

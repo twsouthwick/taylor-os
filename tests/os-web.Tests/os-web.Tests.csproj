@@ -29,6 +29,7 @@
     <Compile Include="..\TayOs.Testing.AppHost\OwnerContexts.cs" Link="Infrastructure\OwnerContexts.cs" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Feeds" />
     <Using Include="TayOs.Mail" />
   </ItemGroup>
 

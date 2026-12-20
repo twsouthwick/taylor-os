@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
-using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
 
@@ -8,7 +6,7 @@ namespace TayOs.Services.News;
 
 internal sealed class NewsRefreshJobHandler(
     INewsRefreshStore store,
-    PublicHttpFetcher fetcher,
+    IFeedSourceResolver sources,
     IArticleReader articleReader,
     ILogger<NewsRefreshJobHandler> logger,
     INewsFetchCredentials credentials,
@@ -34,6 +32,8 @@ internal sealed class NewsRefreshJobHandler(
         services.TryAddScoped<NewsOpmlListStore>();
         services.TryAddScoped<INewsOpmlSyncStore>(sp => sp.GetRequiredService<NewsOpmlListStore>());
         services.TryAddScoped<NewsOpmlSync>();
+        services.TryAddScoped<FeedSourceBinder>();
+        services.TryAddScoped<IFeedSourceResolver, FeedSourceResolver>();
         services.TryAddScoped<IJobHandler<NewsRefreshPayload>, NewsRefreshJobHandler>();
     }
 
@@ -138,45 +138,27 @@ internal sealed class NewsRefreshJobHandler(
             return new NewsRefreshOutcome(previous.LastRefreshChangedEntries, previous.RefreshError, previous.RefreshErrorIsTransient);
         }
 
-        FeedResponse? response = null;
-        string? documentHash = null;
-        IReadOnlyCollection<FeedItem>? items = null;
+        FeedRead<FeedItem, FeedMetadata>? response = null;
         FeedInputException? error = null;
         var feedSignInRequired = false;
         var feedOrigin = previous.FeedAccess?.Origin;
         try
         {
-            var validators = previous.ValidatorUrl is { } url && previous.DocumentHash is not null
-                ? new FeedValidators(url, previous.ETag, previous.LastModified) : null;
-            NewsRequestCredential? credential = null;
-            if (feedOrigin is not null)
+            var source = await sources.GetAsync(id, ct);
+            if (source is null || source.Has<PausedFeedSource>())
             {
-                var input = await credentials.ReadForFetchAsync(id, previous.CredentialRevision,
-                    NewsCredentialUse.Feed, feedOrigin, ct);
-                if (input is null)
-                {
-                    throw new FeedInputException(NewsCredentialStore.SignInReason, status: 401);
-                }
-                credential = RequestCredential(id, previous.CredentialRevision, NewsCredentialUse.Feed, feedOrigin, input);
+                return null;
             }
-            response = await fetcher.FetchSubscriptionAsync(execution.OwnerId, PublicHttpFetcher.ParseUrl(previous.FeedUrl),
-                ct, validators, credential);
-            if (!response.NotModified)
-            {
-                if (await ArticleReader.IsFeedLoginAsync(response, ct))
-                {
-                    throw new FeedInputException(NewsCredentialStore.SignInReason, status: 401);
-                }
-                if (response.Partial)
-                {
-                    throw new FeedInputException("The feed response was incomplete.");
-                }
-                documentHash = HashDocument(response);
-                if (documentHash != previous.DocumentHash)
-                {
-                    items = FeedXml.ReadItems(response.Body, response.FinalUrl, response.Charset, credential);
-                }
-            }
+            response = await source.Require<IFeedEntriesFeature>().ReadAsync(ct);
+        }
+        catch (FeatureUnavailableException ex) when (ex.Reason == FeatureUnavailableReason.NotAllowed)
+        {
+            feedSignInRequired = true;
+            error = new FeedInputException(NewsCredentialStore.SignInReason);
+        }
+        catch (FeatureUnavailableException ex)
+        {
+            error = new FeedInputException(ex.Message);
         }
         catch (FeedInputException ex) when (ex.Status is 401 or 403)
         {
@@ -193,12 +175,12 @@ internal sealed class NewsRefreshJobHandler(
         var supported = await publishers.ForCurrentUserAsync(ct);
         var signedIn = new PublisherReads(supported, publisherSessions, articleReader);
         var (articles, expiredOrigin) = error is null
-            ? await ReadArticlesAsync(id, items, previous, supported, signedIn, ct) : (null, null);
+            ? await ReadArticlesAsync(id, response?.Entries, previous, supported, signedIn, ct) : (null, null);
         var fromInternalFeed = response?.FromInternalFeed == true;
         var access = previous.CredentialRevision != Guid.Empty || feedSignInRequired || fromInternalFeed
             ? new NewsRefreshAccess(previous.CredentialRevision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
-        return await store.SaveAsync(execution.Lease, execution.ExecutionId, id, response?.Validators,
-            documentHash, items, articles, error?.Message, error?.IsTransient ?? false, ct, access, signedIn.Expired);
+        return await store.SaveAsync(execution.Lease, execution.ExecutionId, id, response?.StateUpdate,
+            response?.Entries, articles, error?.Message, error?.IsTransient ?? false, ct, access, signedIn.Expired);
     }
 
     private async Task<(IReadOnlyDictionary<string, SourceArticle> Articles, string? ExpiredOrigin)> ReadArticlesAsync(
@@ -317,13 +299,5 @@ internal sealed class NewsRefreshJobHandler(
             }
             return article with { CredentialOrigin = publisher.Origin, PublisherId = publisher.Id, Fence = fence };
         }
-    }
-
-    private static string HashDocument(FeedResponse response)
-    {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { response.FinalUrl, response.Charset }));
-        hash.AppendData(response.Body);
-        return Convert.ToHexString(hash.GetHashAndReset());
     }
 }

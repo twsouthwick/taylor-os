@@ -9,7 +9,7 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261220002508_InitialCreate : Migration
+public partial class _20261220010607_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -194,11 +194,7 @@ public partial class _20261220002508_InitialCreate : Migration
                 Url = table.Column<string>(type: "character varying(2048)", maxLength: 2048, nullable: false, collation: "C"),
                 Title = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 LastSuccessfulSyncAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                SyncError = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                ValidatorUrl = table.Column<string>(type: "character varying(2048)", maxLength: 2048, nullable: true),
-                ETag = table.Column<string>(type: "text", nullable: true),
-                LastModified = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                DocumentHash = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true)
+                SyncError = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true)
             },
             constraints: table =>
             {
@@ -602,10 +598,6 @@ public partial class _20261220002508_InitialCreate : Migration
                 LastSuccessfulRefreshAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 RefreshError = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
                 RefreshErrorIsTransient = table.Column<bool>(type: "boolean", nullable: false),
-                ValidatorUrl = table.Column<string>(type: "character varying(2048)", maxLength: 2048, nullable: true),
-                ETag = table.Column<string>(type: "text", nullable: true),
-                LastModified = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                DocumentHash = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
                 LastRefreshExecutionId = table.Column<Guid>(type: "uuid", nullable: true),
                 LastRefreshJobId = table.Column<Guid>(type: "uuid", nullable: true),
                 LastRefreshChangedEntries = table.Column<int>(type: "integer", nullable: false),
@@ -854,6 +846,8 @@ public partial class _20261220002508_InitialCreate : Migration
             table: "cleanup_instructions",
             columns: new[] { "OwnerId", "MailboxAlias" });
 
+        migrationBuilder.Sql(MessageEmbeddingIndexes.CreateHnsw1536);
+
         migrationBuilder.CreateIndex(
             name: "IX_cleanup_plans_CreatedAtUtc",
             table: "cleanup_plans",
@@ -1024,8 +1018,6 @@ public partial class _20261220002508_InitialCreate : Migration
             name: "IX_prepared_mailbox_operations_OwnerId_MailboxAlias",
             table: "prepared_mailbox_operations",
             columns: new[] { "OwnerId", "MailboxAlias" });
-
-        migrationBuilder.Sql(MessageEmbeddingIndexes.CreateHnsw1536);
     }
 
     /// <inheritdoc />

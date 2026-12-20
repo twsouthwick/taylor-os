@@ -2,16 +2,15 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using TayOs.Feeds;
+using TayOs.Services.News;
 
-namespace TayOs.Services.News;
+namespace TayOs.Rss;
 
-internal sealed record OpmlEntry(string? Url, string? Group);
-
-internal static partial class FeedXml
+public static partial class FeedXml
 {
     internal const int MaxOpmlEntries = 100;
     private const int MaxDepth = 32;
@@ -22,10 +21,11 @@ internal static partial class FeedXml
     internal static FeedMetadata ReadFeed(byte[] xml, Uri url, string? charset = null) =>
         ReadMetadata(ReadRoot(xml, charset), url);
 
-    internal static IReadOnlyCollection<FeedItem> ReadItems(byte[] xml, Uri url, string? charset, NewsRequestCredential? credential = null)
+    internal static (FeedMetadata Metadata, IReadOnlyCollection<FeedItem> Items) ReadDocument(byte[] xml, Uri url, string? charset,
+        IFeedCredential? credential = null)
     {
         var root = ReadRoot(xml, charset);
-        ReadMetadata(root, url, credential);
+        var metadata = ReadMetadata(root, url, credential);
         var atom = root.Name == Atom + "feed";
         var entries = atom ? root.Elements(Atom + "entry") : root.Element("channel")!.Elements("item");
         var items = new Dictionary<string, FeedItem>(StringComparer.Ordinal);
@@ -51,7 +51,7 @@ internal static partial class FeedXml
             items.TryAdd(key, new FeedItem(key, title, articleUrl, excerpt, publishedAt));
         }
 
-        return items.Values;
+        return (metadata, items.Values);
     }
 
     private static DateTimeOffset? ReadDate(string? date, bool atom)
@@ -78,7 +78,7 @@ internal static partial class FeedXml
             ? parsed : null;
     }
 
-    private static FeedMetadata ReadMetadata(XElement root, Uri url, NewsRequestCredential? credential = null)
+    private static FeedMetadata ReadMetadata(XElement root, Uri url, IFeedCredential? credential = null)
     {
         if (root.Name == "rss" && (string?)root.Attribute("version") == "2.0"
             && root.Element("channel") is XElement channel)
@@ -120,7 +120,7 @@ internal static partial class FeedXml
             (string?)element.Attribute("rel") is null or "alternate" && element.Attribute("href") is not null);
 
     private static string? ResolveLink(Uri url, XElement? link, string? value, bool keepFragment = false,
-        NewsRequestCredential? credential = null)
+        IFeedCredential? credential = null)
     {
         foreach (var element in link?.AncestorsAndSelf().Reverse() ?? [])
         {
@@ -134,7 +134,7 @@ internal static partial class FeedXml
         return SafeSiteUrl(url, value, keepFragment, credential);
     }
 
-    private static string? BoundedText(XElement? element, int length, bool html, NewsRequestCredential? credential)
+    private static string? BoundedText(XElement? element, int length, bool html, IFeedCredential? credential)
     {
         if (element is null)
         {
@@ -171,7 +171,7 @@ internal static partial class FeedXml
         return string.IsNullOrEmpty(value) ? throw new FeedInputException(reason) : value;
     }
 
-    internal static IReadOnlyList<OpmlEntry> ReadOpml(byte[] xml) => ReadOpmlDocument(xml).Entries;
+    public static IReadOnlyList<OpmlEntry> ReadOpml(byte[] xml) => ReadOpmlDocument(xml).Entries;
 
     /// <summary>Reads an OPML document's optional head title and its feed entries.</summary>
     internal static (string? Title, IReadOnlyList<OpmlEntry> Entries) ReadOpmlDocument(byte[] xml, string? charset = null)
@@ -214,7 +214,7 @@ internal static partial class FeedXml
 
     private static XElement ReadRoot(byte[] xml, string? charset = null)
     {
-        if (xml.Length > PublicHttpFetcher.MaxBytes)
+        if (xml.Length > FeedAddress.MaxDocumentBytes)
         {
             throw new FeedInputException("The XML document exceeds 1 MiB.");
         }
@@ -223,7 +223,7 @@ internal static partial class FeedXml
         {
             DtdProcessing = DtdProcessing.Prohibit,
             XmlResolver = null,
-            MaxCharactersInDocument = PublicHttpFetcher.MaxBytes
+            MaxCharactersInDocument = FeedAddress.MaxDocumentBytes
         };
 
         // RFC 7303: a BOM wins, then the HTTP charset, then the XML declaration (default UTF-8).
@@ -280,7 +280,7 @@ internal static partial class FeedXml
         text.Length <= length ? text : text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
 
     private static string? SafeSiteUrl(Uri baseUrl, string? link, bool keepFragment = false,
-        NewsRequestCredential? credential = null)
+        IFeedCredential? credential = null)
     {
         if (string.IsNullOrWhiteSpace(link) || !Uri.TryCreate(baseUrl, link.Trim(), out var result))
         {
@@ -291,7 +291,7 @@ internal static partial class FeedXml
         Uri safe;
         try
         {
-            safe = PublicHttpFetcher.ParseUrl(result.AbsoluteUri);
+            safe = FeedAddress.Parse(result.AbsoluteUri);
         }
         catch (FeedInputException)
         {

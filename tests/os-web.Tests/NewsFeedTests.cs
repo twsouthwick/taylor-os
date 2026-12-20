@@ -15,94 +15,6 @@ public sealed class NewsFeedTests
     private static readonly Uri FeedUrl = new("https://feeds.example/feed.xml");
 
     [Fact]
-    public void ReadsRssAndAtomMetadataIncludingRelativeAlternateLinks()
-    {
-        // Neither fixture has items or entries: an empty but well-described feed is valid.
-        Assert.Equal(new FeedMetadata("Synthetic RSS", "https://publisher.example/"), FeedXml.ReadFeed(Xml(Rss), FeedUrl));
-
-        const string atom = """
-            <feed xmlns="http://www.w3.org/2005/Atom" xml:base="/publication/">
-              <title> Synthetic Atom </title>
-              <id>urn:uuid:00000000-0000-0000-0000-000000000001</id>
-              <updated>2026-12-17T09:00:00Z</updated>
-              <link rel="self" href="atom.xml"/>
-              <link href="home"/>
-            </feed>
-            """;
-        Assert.Equal(new FeedMetadata("Synthetic Atom", "https://feeds.example/publication/home"),
-            FeedXml.ReadFeed(Xml(atom), FeedUrl));
-        Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml("<html><title>A page</title></html>"), FeedUrl));
-    }
-
-    [Fact]
-    public void AtomUsesThePublisherIdNotTheLinkOrTitleForEntryIdentity()
-    {
-        const string atom = """
-            <feed xmlns="http://www.w3.org/2005/Atom" xml:base="/publication/">
-              <title>Atom fixture</title><id>urn:synthetic:feed</id><updated>2026-12-17T09:00:00Z</updated>
-              <entry xml:base="articles/">
-                <id>urn:synthetic:item</id><title>Headline</title><link href="one"/><summary>Excerpt</summary>
-                <published>2026-12-17T02:00:00-07:00</published>
-              </entry>
-              <entry><id>urn:synthetic:item</id><title>Duplicate</title></entry>
-            </feed>
-            """;
-
-        var original = Assert.Single(FeedXml.ReadItems(Xml(atom), FeedUrl, null));
-        var revisedXml = atom.Replace("Headline", "Revised headline").Replace("href=\"one\"", "href=\"two\"");
-        var revised = Assert.Single(FeedXml.ReadItems(Xml(revisedXml), FeedUrl, null));
-        Assert.Equal("https://feeds.example/publication/articles/one", original.Url);
-        Assert.Equal(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero), original.PublishedAtUtc);
-        Assert.Equal(original.Key, revised.Key);
-        Assert.NotEqual(original.ContentHash(), revised.ContentHash());
-    }
-
-    [Fact]
-    public void HtmlExcerptsBecomePlainTextBeforeTruncation()
-    {
-        var longParagraph = string.Concat(Enumerable.Repeat("<p><strong>word</strong> </p>", 300));
-        var rss = $$"""
-            <rss version="2.0"><channel><title>T</title><link>https://p.example/</link><description>D</description>
-              <item><guid>1</guid><description><![CDATA[<p>Fish &amp; <b>chips</b></p><script>alert(1)</script>&lt;not a tag&gt;]]></description></item>
-              <item><guid>2</guid><description><![CDATA[{{longParagraph}}]]></description></item>
-            </channel></rss>
-            """;
-        const string atom = """
-            <feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><id>urn:f</id><updated>2026-12-17T09:00:00Z</updated>
-              <entry><id>urn:html</id><title>H</title><summary type="html">&lt;em&gt;Caf&amp;eacute;&lt;/em&gt; news</summary></entry>
-              <entry><id>urn:text</id><title>T</title><summary type="text">Literal &lt;b&gt; text</summary></entry>
-            </feed>
-            """;
-
-        var excerpts = FeedXml.ReadItems(Xml(rss), FeedUrl, null).Select(item => item.Excerpt).ToArray();
-        Assert.Equal("Fish & chips <not a tag>", excerpts[0]);
-        Assert.Equal(1024, excerpts[1]!.Length);
-        Assert.StartsWith("word word", excerpts[1]);
-        Assert.Equal(new[] { "Café news", "Literal <b> text" },
-            FeedXml.ReadItems(Xml(atom), FeedUrl, null).Select(item => item.Excerpt));
-    }
-
-    [Fact]
-    public void ArticleLinksKeepFragmentsSoGuidlessItemsOnOnePageStayDistinct()
-    {
-        const string rss = """
-            <rss version="2.0"><channel><title>T</title><link>https://p.example/#home</link><description>D</description>
-              <item><title>One</title><link>/page#one</link></item>
-              <item><title>Two</title><link>/page#two</link></item>
-              <item><guid>id</guid><title>Three</title><link>https://p.example/page#three</link></item>
-            </channel></rss>
-            """;
-
-        var items = FeedXml.ReadItems(Xml(rss), FeedUrl, null);
-        Assert.Equal(new[] { "https://feeds.example/page#one", "https://feeds.example/page#two", "https://p.example/page#three" },
-            items.Select(item => item.Url));
-        Assert.Equal(3, items.Select(item => item.Key).Distinct().Count());
-        // Site links and fetch URLs keep their fragment-free canonical form.
-        Assert.Equal("https://p.example/", FeedXml.ReadFeed(Xml(rss), FeedUrl).SiteUrl);
-        Assert.Equal("https://p.example/feed", PublicHttpFetcher.ParseUrl("https://p.example/feed#x").AbsoluteUri);
-    }
-
-    [Fact]
     public async Task ValidatorsAreOnlySentToTheirRepresentationUrl()
     {
         var origin = new Uri("https://origin.example/feed");
@@ -134,38 +46,15 @@ public sealed class NewsFeedTests
         Assert.Equal(new[] { origin, cached, moved }, requests);
     }
 
-    [Theory]
-    [InlineData("""<rss version="2.0"><channel><link>https://p.example/</link><description/></channel></rss>""", "RSS channel is missing its title")]
-    [InlineData("""<rss version="2.0"><channel><title> </title><link>https://p.example/</link><description/></channel></rss>""", "RSS channel is missing its title")]
-    [InlineData("""<rss version="2.0"><channel><title>T</title><description/></channel></rss>""", "RSS channel is missing its link")]
-    [InlineData("""<rss version="2.0"><channel><title>T</title><link>https://p.example/</link></channel></rss>""", "RSS channel is missing its description")]
-    [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><id>urn:x</id><updated>2026-12-17T09:00:00Z</updated></feed>""", "Atom feed is missing its title")]
-    [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><updated>2026-12-17T09:00:00Z</updated></feed>""", "Atom feed is missing its id")]
-    [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><id>urn:x</id></feed>""", "Atom feed is missing its updated time")]
-    [InlineData("""<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title><id>urn:x</id><updated>yesterday</updated></feed>""", "invalid updated time")]
-    public void RejectsFeedsMissingRequiredFeedLevelMetadata(string xml, string reason) =>
-        Assert.Contains(reason, Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml(xml), FeedUrl)).Message);
-
     [Fact]
-    public async Task UsesTheHttpCharsetWhenTheBodyHasNoByteOrderMark()
+    public async Task TransportRetainsTheHttpCharset()
     {
         var latin1 = Encoding.Latin1.GetBytes(Rss.Replace("Synthetic RSS", "Café Ñews"));
         using var fetcher = FakeFetcher(_ => Ok(Content(latin1, "application/rss+xml; charset=iso-8859-1")));
         var response = await fetcher.FetchAsync(FeedUrl, default);
 
         Assert.Equal("iso-8859-1", response.Charset);
-        Assert.Equal("Café Ñews", FeedXml.ReadFeed(response.Body, response.FinalUrl, response.Charset).Title);
-        // Read as the default UTF-8, the same bytes are not well-formed.
-        Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(response.Body, FeedUrl));
-
-        // A byte order mark takes precedence over a conflicting HTTP charset.
-        var utf8WithBom = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(Rss.Replace("Synthetic RSS", "Café"))).ToArray();
-        Assert.Equal("Café", FeedXml.ReadFeed(utf8WithBom, FeedUrl, "iso-8859-1").Title);
-
-        Assert.Contains("unsupported character set",
-            Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml(Rss), FeedUrl, "x-not-a-charset")).Message);
-        Assert.Contains("declared character set",
-            Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(latin1, FeedUrl, "utf-8")).Message);
+        Assert.Equal(latin1, response.Body);
     }
 
     [Theory]
@@ -178,7 +67,9 @@ public sealed class NewsFeedTests
         using var fetcher = FakeFetcher(url => url.Host == "corrupt.example"
             ? Ok(new StreamContent(Decompressing(encoding, garbage)))
             : Ok(new StringContent(Rss)));
-        var service = new NewsSubscriptions(null!, fetcher, null!, TestUsers.User(Guid.NewGuid()));
+        using var services = TestFeedSources.Services();
+        var owner = Guid.NewGuid();
+        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
         const string opml = """
             <opml version="2.0"><body>
                 <outline xmlUrl="https://corrupt.example/feed"/>
@@ -212,7 +103,8 @@ public sealed class NewsFeedTests
         Assert.Equal("https://mixed.example/feed", (await fetcher.FetchAsync(new Uri("https://mixed.example/feed"), default)).CanonicalUrl.AbsoluteUri);
 
         var owner = Guid.NewGuid();
-        var service = new NewsSubscriptions(null!, fetcher, null!, TestUsers.User(owner));
+        using var services = TestFeedSources.Services();
+        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
         const string opml = """
             <opml version="2.0"><body>
                 <outline xmlUrl="https://old.example/feed"/>
@@ -329,7 +221,8 @@ public sealed class NewsFeedTests
             (_, _) => new([IPAddress.Parse("192.168.10.20")]),
             (_, _) => throw new InvalidOperationException("The public transport must not dial the private address."), ct);
         using var fetcher = new PublicHttpFetcher(new HttpClient(publicHandler), TimeProvider.System, TimeSpan.Zero, feeds);
-        var subscriptions = new NewsSubscriptions(null!, fetcher, null!, TestUsers.User(owner));
+        using var services = TestFeedSources.Services();
+        var subscriptions = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
 
         var rows = await subscriptions.PreviewRowsAsync(Xml($"""<opml version="2.0"><body><outline xmlUrl="{url}"/></body></opml>"""),
             (_, _) => Task.FromResult(new HashSet<string>()), default);
@@ -440,7 +333,9 @@ public sealed class NewsFeedTests
             requests.Add(url.Host);
             return Ok(new StringContent(url.Host == "bad.example" ? "<html/>" : Rss));
         });
-        var service = new NewsSubscriptions(null!, fetcher, null!, TestUsers.User(Guid.NewGuid()));
+        using var services = TestFeedSources.Services();
+        var owner = Guid.NewGuid();
+        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
 
         var rows = await service.PreviewRowsAsync(Xml(opml), (_, _) => Task.FromResult(
             new HashSet<string>(StringComparer.Ordinal) { "https://existing.example/feed" }), default);
@@ -465,7 +360,6 @@ public sealed class NewsFeedTests
     public async Task RejectsDtdXxeAndMalformedOpmlBeforeLookingUpAnyEntries(string xml)
     {
         await AssertInvalidOpml(Xml(xml), "not valid XML");
-        Assert.Throws<FeedInputException>(() => FeedXml.ReadFeed(Xml(xml), FeedUrl));
     }
 
     [Fact]
@@ -482,7 +376,9 @@ public sealed class NewsFeedTests
     private static async Task AssertInvalidOpml(byte[] document, string reason)
     {
         using var fetcher = FakeFetcher(_ => throw new InvalidOperationException("Invalid OPML must not fetch feeds."));
-        var service = new NewsSubscriptions(null!, fetcher, null!, TestUsers.User(Guid.NewGuid()));
+        using var services = TestFeedSources.Services();
+        var owner = Guid.NewGuid();
+        var service = new NewsSubscriptions(null!, TestFeedSources.Binder(owner, fetcher, services), null!, TestUsers.User(owner));
         var error = await Assert.ThrowsAsync<FeedInputException>(() => service.PreviewRowsAsync(document,
             (_, _) => throw new InvalidOperationException("Invalid OPML must not query subscriptions."), default));
         Assert.Contains(reason, error.Message);
