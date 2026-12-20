@@ -25,6 +25,7 @@ namespace TayOs.Tests.Unit;
 public sealed class ProviderBoundaryTests
 {
     private static readonly Type[] ProviderEntryPoints = [typeof(GoogleExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions)];
+    private static readonly Type[] ModuleEntryPoints = [typeof(MailModule), typeof(CalendarModule)];
     private static readonly Assembly[] Platform =
     [
         typeof(TayOsUser).Assembly, typeof(ITayOsBuilder).Assembly,
@@ -53,6 +54,23 @@ public sealed class ProviderBoundaryTests
         {
             Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => providers.Contains(reference.Name));
         }
+    }
+
+    [Fact]
+    public void ModulesExposeOnlyTheirBuilderEntryPointsAndDependOnlyOnPlatformPrimitives()
+    {
+        foreach (var entryPoint in ModuleEntryPoints)
+        {
+            var module = entryPoint.Assembly;
+            Assert.Empty(module.GetCustomAttributes<InternalsVisibleToAttribute>());
+            Assert.Equal([entryPoint], module.GetExportedTypes().Where(type => !type.Name.StartsWith('<')));
+            Assert.All(module.GetReferencedAssemblies().Where(reference => reference.Name!.StartsWith("TayOs", StringComparison.Ordinal)),
+                reference => Assert.Contains(reference.Name, new[] { "TayOs.Core", "TayOs.Plugins" }));
+        }
+
+        var modules = ModuleEntryPoints.Select(type => type.Assembly.GetName().Name).ToHashSet();
+        foreach (var assembly in Platform.Concat(ProviderEntryPoints.Select(type => type.Assembly)))
+            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => modules.Contains(reference.Name));
     }
 
     [Fact]
@@ -95,7 +113,7 @@ public sealed class ProviderBoundaryTests
     public async Task RegisteredMigrationsMatchTheirModelsAndPluginEntitiesStayOutOfPlatformSets()
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        DashboardHost.RegisterProviders(builder.TayOs);
+        DashboardHost.RegisterProviders(builder.TayOs.AddMail().AddCalendar());
         builder.Services.AddLogging().AddSingleton<IDatabaseProvider, PostgresDatabaseProvider>();
         builder.Services.AddDbContextFactory<TayOsDbContext>((services, options) => options
             .UseNpgsql("Host=127.0.0.1;Database=unused", npgsql => npgsql.UseVector())
@@ -104,11 +122,16 @@ public sealed class ProviderBoundaryTests
         await using var scope = services.CreateAsyncScope();
         await using var platform = await services.GetRequiredService<IDbContextFactory<TayOsDbContext>>().CreateDbContextAsync();
 
-        Assert.False(platform.Database.HasPendingModelChanges(), "Add a platform migration in TayOs.Data.");
+        // The runtime model includes plugin-level annotations such as mail's pgvector extension.
+        // The platform snapshot is generated from the standalone platform model.
+        await using var platformMigrations = new TayOsDbContextDesignFactory().CreateDbContext([]);
+        Assert.False(platformMigrations.Database.HasPendingModelChanges(), "Add a platform migration in TayOs.Data.");
         var modelPlugins = services.GetServices<IDbModelBuilderPlugin>().ToDictionary(plugin => plugin.Name, StringComparer.Ordinal);
         var migrations = scope.ServiceProvider.GetServices<IDatabaseMigration>().ToArray();
         Assert.Equal(modelPlugins.Keys.Order(StringComparer.Ordinal), migrations.Select(migration => migration.Name).Order(StringComparer.Ordinal));
         Assert.Contains("rss", modelPlugins.Keys);
+        Assert.Equal(typeof(MailModule).Assembly, modelPlugins["mail"].GetType().Assembly);
+        Assert.Equal(typeof(CalendarModule).Assembly, modelPlugins["calendar"].GetType().Assembly);
         foreach (var migration in migrations)
         {
             await using var context = await migration.CreateContextAsync(default);
@@ -124,17 +147,28 @@ public sealed class ProviderBoundaryTests
             .Select(property => property.PropertyType)
             .Where(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(DbSet<>))
             .Select(type => type.GenericTypeArguments[0]).ToHashSet();
-        foreach (var entity in platform.GetService<IDesignTimeModel>().Model.GetEntityTypes().Where(type => type.PluginName() is not null))
+        var entities = platform.GetService<IDesignTimeModel>().Model.GetEntityTypes().ToArray();
+        foreach (var entity in entities.Where(type => type.PluginName() is not null))
         {
             Assert.DoesNotContain(entity.ClrType, platformSets);
             Assert.True(entity.IsTableExcludedFromMigrations(), $"{entity.Name} must be migrated by its plugin.");
+        }
+
+        var moduleTables = entities.Where(entity => entity.PluginName() is "mail" or "calendar")
+            .Select(entity => entity.GetTableName()).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        foreach (var entity in entities.Where(entity => entity.PluginName() is null))
+        {
+            Assert.False(entity.GetSchema() is "mail" or "calendar" || entity.GetTableName() is { } table && moduleTables.Contains(table),
+                $"{entity.Name} must be owned by its module.");
+            Assert.DoesNotContain(entity.GetProperties(),
+                property => property.Name is "CleanupEnabled" or "IsSelected" or "ExcludedCalendarIds" or "CalendarSyncedAt");
         }
     }
 
     [Fact]
     public void MigrationsAndSnapshotsLiveInTheAssemblyThatOwnsTheirContext()
     {
-        var assemblies = Platform.Concat(ProviderEntryPoints.Select(type => type.Assembly))
+        var assemblies = Platform.Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly))
             .Append(typeof(DashboardHost).Assembly).Append(typeof(ServiceDefaultsExtensions).Assembly);
         foreach (var type in assemblies.SelectMany(assembly => assembly.GetTypes())
             .Where(type => !type.IsAbstract && (type.IsSubclassOf(typeof(Migration)) || type.IsSubclassOf(typeof(ModelSnapshot)))))
@@ -148,12 +182,42 @@ public sealed class ProviderBoundaryTests
     }
 
     [Fact]
+    public async Task PlatformDoesNotRegisterOrDeclareMailOrCalendarJobsAndTopics()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
+        builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
+        builder.TayOs.AddPlatform();
+        await using var services = builder.Services.BuildServiceProvider();
+
+        const BindingFlags declaredStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        var moduleKinds = new[] { typeof(MailJobKinds), typeof(CalendarJobKinds) }
+            .SelectMany(catalog => catalog.GetProperties(declaredStatic))
+            .Select(property => Assert.IsType<JobKind>(property.GetValue(null))).ToHashSet();
+        Assert.DoesNotContain(services.GetServices<JobRegistration>(), registration => moduleKinds.Contains(registration.Kind));
+        Assert.DoesNotContain(services.GetServices<AccountSyncSchedule>(), schedule => moduleKinds.Contains(schedule.Kind));
+        Assert.DoesNotContain(typeof(JobKind).GetProperties(declaredStatic).Where(property => property.PropertyType == typeof(JobKind)),
+            property => moduleKinds.Contains(Assert.IsType<JobKind>(property.GetValue(null))));
+
+        string[] moduleTopics = [MailChangeTopics.Inbox().Name, CalendarChangeTopics.Calendar().Name];
+        var platformTopics = typeof(ChangeTopic).GetMethods(declaredStatic)
+            .Where(method => method.ReturnType == typeof(ChangeTopic) && method.GetParameters().All(parameter => parameter.IsOptional))
+            .Select(method => Assert.IsType<ChangeTopic>(method.Invoke(null,
+                method.GetParameters().Select(_ => Type.Missing).ToArray())).Name);
+        Assert.DoesNotContain(platformTopics, moduleTopics.Contains);
+    }
+
+    [Fact]
+    public void TheRetiredApplicationProjectDoesNotExist()
+    {
+        var source = Path.Combine(SourceRoot().FullName, "src");
+        Assert.False(Directory.Exists(Path.Combine(source, "TayOs.Application")));
+        Assert.Empty(Directory.EnumerateFiles(source, "TayOs.Application.csproj", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public void OnlyTheHostUsesAspNetOAuthAndOnlyTheStartupMigratorAppliesMigrations()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(root.FullName, "taylor-os.slnx")))
-            root = root.Parent ?? throw new InvalidOperationException("The Taylor OS source checkout could not be found.");
-
+        var root = SourceRoot();
         const string migratorPath = "src/TayOs.Data/Persistence/DatabaseMigrator.cs";
         var violations = new List<string>();
         foreach (var directory in new[] { "src", "tests" })
@@ -181,5 +245,13 @@ public sealed class ProviderBoundaryTests
             }
         }
         Assert.Empty(violations);
+    }
+
+    private static DirectoryInfo SourceRoot()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "taylor-os.slnx")))
+            root = root.Parent ?? throw new InvalidOperationException("The Taylor OS source checkout could not be found.");
+        return root;
     }
 }
