@@ -1,0 +1,189 @@
+@using TayOs.Components.Panes
+@implements IDisposable
+@inject PaneNotifications Notifications
+@inject TimeProvider Clock
+
+<div class="toast-announcement" aria-live="polite" aria-relevant="additions">
+    @foreach (var toast in _visible.Where(t => t.Notification.Severity != NotificationSeverity.Error))
+    {
+        <span @key="toast">@toast.Notification.Message</span>
+    }
+</div>
+<div class="toast-announcement" aria-live="assertive" aria-relevant="additions">
+    @foreach (var toast in _visible.Where(t => t.Notification.Severity == NotificationSeverity.Error))
+    {
+        <span @key="toast">@toast.Notification.Message</span>
+    }
+</div>
+
+@if (_visible.Count > 0)
+{
+    <ul class="toast-stack" aria-label="Notifications">
+        @foreach (var toast in _visible)
+        {
+            <li @key="toast" class="toast" data-severity="@toast.Notification.Severity.ToString().ToLowerInvariant()"
+                @onmouseenter="() => SetHovered(toast, true)" @onmouseleave="() => SetHovered(toast, false)"
+                @onfocusin="() => SetFocused(toast, true)" @onfocusout="() => SetFocused(toast, false)">
+                <span>@toast.Notification.Message</span>
+                <div class="toast-actions">
+                    @if (toast.Notification.Action is { } action)
+                    {
+                        <button type="button" @onclick="() => OnNavigate.InvokeAsync(action.Destination)">@action.Label</button>
+                    }
+                    <button type="button" aria-label="@($"Dismiss notification: {toast.Notification.Message}")"
+                            @onclick="() => Dismiss(toast)">Dismiss</button>
+                </div>
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    [Parameter] public EventCallback<PaneDestination> OnNavigate { get; set; }
+    [Parameter] public object? OwnerKey { get; set; }
+
+    private const int VisibleLimit = 3;
+    private static readonly TimeSpan DisplayTime = TimeSpan.FromSeconds(5);
+    private readonly List<Toast> _visible = [];
+    private readonly Queue<PaneNotification> _waiting = new();
+    private object? _ownerKey;
+    private bool _disposed;
+
+    protected override void OnInitialized() => Notifications.Published += ShowAsync;
+
+    protected override void OnParametersSet()
+    {
+        if (!Equals(_ownerKey, OwnerKey))
+        {
+            _ownerKey = OwnerKey;
+            Clear();
+        }
+    }
+
+    private Task ShowAsync(PaneNotification notification) => InvokeAsync(() =>
+    {
+        if (_disposed || _visible.Any(toast => toast.Notification == notification) || _waiting.Contains(notification))
+        {
+            return;
+        }
+
+        _waiting.Enqueue(notification);
+        FillVisible();
+        StateHasChanged();
+    });
+
+    private void FillVisible()
+    {
+        while (_visible.Count < VisibleLimit && _waiting.TryDequeue(out var notification))
+        {
+            var toast = new Toast(notification);
+            _visible.Add(toast);
+            if (notification.Severity is NotificationSeverity.Info or NotificationSeverity.Success)
+            {
+                Resume(toast);
+            }
+        }
+    }
+
+    private void Dismiss(Toast toast)
+    {
+        if (_visible.Remove(toast))
+        {
+            StopTimer(toast);
+            FillVisible();
+            StateHasChanged();
+        }
+    }
+
+    private void SetHovered(Toast toast, bool hovered)
+    {
+        toast.Hovered = hovered;
+        UpdateTimer(toast);
+    }
+
+    private void SetFocused(Toast toast, bool focused)
+    {
+        toast.Focused = focused;
+        UpdateTimer(toast);
+    }
+
+    private void UpdateTimer(Toast toast)
+    {
+        if (toast.Notification.Severity is not (NotificationSeverity.Info or NotificationSeverity.Success) || !_visible.Contains(toast))
+        {
+            return;
+        }
+
+        if (toast.Hovered || toast.Focused)
+        {
+            if (toast.Timer is not null)
+            {
+                toast.Remaining -= Clock.GetElapsedTime(toast.Started);
+                StopTimer(toast);
+            }
+        }
+        else if (toast.Timer is null)
+        {
+            Resume(toast);
+        }
+    }
+
+    private void Resume(Toast toast)
+    {
+        var timer = toast.Timer = new CancellationTokenSource();
+        toast.Started = Clock.GetTimestamp();
+        _ = ExpireAsync(toast, timer);
+    }
+
+    private async Task ExpireAsync(Toast toast, CancellationTokenSource timer)
+    {
+        try
+        {
+            await Task.Delay(toast.Remaining > TimeSpan.Zero ? toast.Remaining : TimeSpan.Zero, Clock, timer.Token);
+            if (toast.Timer == timer)
+            {
+                Dismiss(toast);
+            }
+        }
+        catch (OperationCanceledException) when (timer.IsCancellationRequested)
+        {
+        }
+    }
+
+    private static void StopTimer(Toast toast)
+    {
+        if (toast.Timer is { } timer)
+        {
+            toast.Timer = null;
+            timer.Cancel();
+            timer.Dispose();
+        }
+    }
+
+    private void Clear()
+    {
+        foreach (var toast in _visible)
+        {
+            StopTimer(toast);
+        }
+        _visible.Clear();
+        _waiting.Clear();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Notifications.Published -= ShowAsync;
+        Clear();
+    }
+
+    private sealed class Toast(PaneNotification notification)
+    {
+        public PaneNotification Notification { get; } = notification;
+        public bool Hovered { get; set; }
+        public bool Focused { get; set; }
+        public CancellationTokenSource? Timer { get; set; }
+        public long Started { get; set; }
+        public TimeSpan Remaining { get; set; } = DisplayTime;
+    }
+}

@@ -128,6 +128,48 @@ public sealed class HomeTests
     }
 
     [Theory]
+    [InlineData("Retry", "success", "Retry is recorded in Queue.", "success", "replacement")]
+    [InlineData("Cancel", "success", "Cancellation requested.", "success", "original")]
+    [InlineData("Retry", "refused", "This job cannot be retried.", "error", null)]
+    [InlineData("Cancel", "refused", "This job is no longer cancellable.", "error", null)]
+    [InlineData("Retry", "unconfirmed", "The action could not be confirmed. Check the job status before trying again.", "warning", null)]
+    public async Task JobActionPublishesAToastInsteadOfInlineStatus(string action, string outcome, string message,
+        string severity, string? queueJob)
+    {
+        await using var ui = new BunitContext();
+        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
+        var job = Job("original");
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { job });
+        orchestrator.CancelAsync(job.Id, Arg.Any<CancellationToken>()).Returns(outcome == "success");
+        orchestrator.RetryAsync(job.Id, Arg.Any<CancellationToken>()).Returns(_ => outcome switch
+        {
+            "success" => Task.FromResult<WorkItemProgress?>(job with { Id = "replacement" }),
+            "unconfirmed" => Task.FromException<WorkItemProgress?>(new Npgsql.NpgsqlException("Unavailable", new TimeoutException())),
+            _ => Task.FromResult<WorkItemProgress?>(null)
+        });
+        RegisterServices(ui, orchestrator, new FakeTimeProvider(),
+            [new OwnerPaneView("today"), new OwnerPaneView("workstreams", "Queue", "Queue")]);
+        var home = ui.Render<Home>();
+
+        await home.FindAll("main button").Single(button => button.TextContent == action).ClickAsync(new());
+
+        Assert.Empty(home.FindAll("p[role=status]"));
+        Assert.Equal(message, home.Find($".toast[data-severity='{severity}'] > span").TextContent);
+        if (queueJob is not null)
+        {
+            await home.FindAll(".toast button").Single(button => button.TextContent == "View in Queue").ClickAsync(new());
+            Assert.Equal("Settings", home.Find("h1").TextContent);
+            Assert.Equal(queueJob, home.FindComponent<OwnerPane>().Instance.ItemId);
+        }
+        else
+        {
+            Assert.Single(home.FindAll(".toast button"));
+        }
+    }
+
+    [Theory]
     [InlineData("?pane=workstreams", "workstreams", null)]
     [InlineData("?pane=agent-runs", "agent-runs", null)]
     [InlineData("?pane=copilot-sessions", "copilot-sessions", null)]
@@ -167,6 +209,7 @@ public sealed class HomeTests
     {
         ui.Services.AddSingleton(orchestrator);
         ui.Services.AddSingleton<TimeProvider>(time);
+        ui.AddDashboardShell();
         ui.Services.AddOwnerChanges();
         // Home watches the signed-in user's job changes; the circuit binds that user.
         ui.Services.AddSingleton(TestUsers.User(Guid.NewGuid()));
@@ -199,10 +242,18 @@ public sealed class HomeTests
         [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
 
         public string? Id => Navigation?.Current.PaneId;
+        public string? ItemId => Navigation?.Current.ItemId;
         public Guid? Owner { get; private set; }
 
         protected override async Task OnInitializedAsync() => Owner = OwnerIdentity.GetOwnerId((await Authentication).User);
 
-        protected override IEnumerable<PaneControl> DescribeControls() => [];
+        protected override IEnumerable<PaneControl> DescribeControls()
+        {
+            if (Context.WorkItems.FirstOrDefault() is { } job)
+            {
+                yield return new PaneButtonControl("retry", PaneRegion.Main, new("Retry", Bind(job, Context.Retry.InvokeAsync)));
+                yield return new PaneButtonControl("cancel", PaneRegion.Main, new("Cancel", Bind(job, Context.Cancel.InvokeAsync)));
+            }
+        }
     }
 }
