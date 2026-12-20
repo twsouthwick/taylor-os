@@ -50,19 +50,6 @@ internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbCo
     private readonly JobRunnerOptions _options = options.Value;
     private readonly HashSet<JobKind> _receiptKinds = (receiptPolicies ?? []).Select(policy => policy.Kind).ToHashSet();
 
-    internal static void Register(IServiceCollection services)
-    {
-        services.TryAddScoped<PostgresJobSystemStore>(sp =>
-        {
-            sp.GetRequiredService<CurrentUserScope>().RequireSystem();
-            return ActivatorUtilities.CreateInstance<PostgresJobSystemStore>(sp);
-        });
-        services.TryAddScoped<IJobClaimStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
-        services.TryAddScoped<IJobLeaseStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
-        services.TryAddScoped<IAccountSyncScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
-        services.TryAddScoped<INewsRefreshScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
-    }
-
     public async Task<JobSnapshot?> ClaimAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
@@ -149,5 +136,25 @@ internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbCo
             .Select(feed => feed.OwnerId).Union(db.NewsOpmlLists.IgnoreQueryFilters().Select(list => list.OwnerId)).Distinct()
             .Where(owner => !coalescing.Any(job => job.OwnerId == owner)).ToListAsync(ct);
         return owners.Select(TayOsUser.FromDatabaseOwner).ToArray();
+    }
+}
+
+internal static class PostgresJobSystemStoreExtensions
+{
+    extension(IServiceCollection services)
+    {
+        internal IServiceCollection AddPostgresJobSystemStore()
+        {
+            services.TryAddScoped<PostgresJobSystemStore>(sp =>
+            {
+                sp.GetRequiredService<CurrentUserScope>().RequireSystem();
+                return ActivatorUtilities.CreateInstance<PostgresJobSystemStore>(sp);
+            });
+            services.TryAddScoped<IJobClaimStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
+            services.TryAddScoped<IJobLeaseStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
+            services.TryAddScoped<IAccountSyncScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
+            services.TryAddScoped<INewsRefreshScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
+            return services;
+        }
     }
 }

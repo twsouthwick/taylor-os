@@ -94,7 +94,7 @@ the digest under the job's lease. Only shared contracts cross layers.
 ### Service registration
 
 [`Program.cs`](src/os-web/Program.cs) only composes the host: `AddServiceDefaults()`,
-`AddDashboard()`, `builder.TayOs.AddPlatform()`, the providers, `AddConnectedAccounts()`, then
+`AddDashboard()`, `AddConnectedAccounts()`, `builder.TayOs.AddPlatform()`, the providers, then
 `AddNews().AddCalendar().AddMail()`, followed by `UseDashboard()` and `MapDashboard()`. Each `Add…` lives with the class
 it registers, as a C# extension block in that class's file:
 
@@ -111,9 +111,11 @@ it registers, as a C# extension block in that class's file:
   not from `Program.cs`. An `Add…` returns its builder, never a value for the caller to act on.
 - Don't add registrations, options binding or log calls to `Program.cs`.
 
-`AddConnectedAccounts()` reads the registered account providers to enable their OAuth schemes,
-so it follows the providers. The database migrator inserts itself ahead of every hosted service,
-wherever it's registered.
+When a registration depends on what plugins add, use the `ITayOsBuilder` hooks that run for
+items added both before and after the call. `AddConnectedAccounts()` uses
+`ConfigureAccountProviders()` and `ConfigureProviderHttpClients()` to enable each provider's OAuth
+scheme and HTTP policy, so the providers can be registered in any order. The database migrator
+inserts itself ahead of every hosted service, wherever it's registered.
 
 ### Durable jobs
 

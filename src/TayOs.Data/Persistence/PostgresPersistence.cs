@@ -16,7 +16,7 @@ internal static class PostgresPersistence
         services.RemoveAll<TayOsDbContext>(); // AddDbContextFactory also registers the context itself as scoped.
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresDataProtection(configuration, isDevelopment);
-        PostgresJobSystemStore.Register(services);
+        services.AddPostgresJobSystemStore();
         services.AddDatabaseMigrator();
     }
 }

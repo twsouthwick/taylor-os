@@ -22,6 +22,8 @@ public sealed record ProviderHttpClient(string Name);
 public static class TayOsBuilderExtensions
 {
     private static readonly object Key = new();
+    private static readonly object AccountProviderHandlersKey = new();
+    private static readonly object ProviderHttpClientHandlersKey = new();
 
     extension(IHostApplicationBuilder builder)
     {
@@ -49,6 +51,25 @@ public static class TayOsBuilderExtensions
             {
                 services.AddSingleton(new AccountProviderDefinition(kind, readConfiguration));
                 services.TryAddKeyedSingleton<IAccountProvider, TProvider>(kind.Id);
+                var definition = tayOs.AccountProviders.Last(provider => provider.Kind.Id == kind.Id);
+                foreach (var handler in Handlers<AccountProviderDefinition>(tayOs, AccountProviderHandlersKey).ToArray())
+                {
+                    handler(definition);
+                }
+            }
+            return tayOs;
+        }
+
+        /// <summary>
+        /// Runs <paramref name="configure"/> for each account provider, whether it was added before or after this call, so
+        /// the host can configure providers without depending on registration order.
+        /// </summary>
+        public ITayOsBuilder ConfigureAccountProviders(Action<AccountProviderDefinition> configure)
+        {
+            Handlers<AccountProviderDefinition>(tayOs, AccountProviderHandlersKey).Add(configure);
+            foreach (var provider in tayOs.AccountProviders.ToArray())
+            {
+                configure(provider);
             }
             return tayOs;
         }
@@ -71,7 +92,23 @@ public static class TayOsBuilderExtensions
             var services = tayOs.Builder.Services;
             if (!tayOs.ProviderHttpClients.Any(client => client.Name == name))
             {
-                services.AddSingleton(new ProviderHttpClient(name));
+                var client = new ProviderHttpClient(name);
+                services.AddSingleton(client);
+                foreach (var handler in Handlers<ProviderHttpClient>(tayOs, ProviderHttpClientHandlersKey).ToArray())
+                {
+                    handler(client);
+                }
+            }
+            return tayOs;
+        }
+
+        /// <summary>Runs <paramref name="configure"/> for each provider HTTP client, whether it was added before or after this call.</summary>
+        public ITayOsBuilder ConfigureProviderHttpClients(Action<ProviderHttpClient> configure)
+        {
+            Handlers<ProviderHttpClient>(tayOs, ProviderHttpClientHandlersKey).Add(configure);
+            foreach (var client in tayOs.ProviderHttpClients.ToArray())
+            {
+                configure(client);
             }
             return tayOs;
         }
@@ -100,6 +137,16 @@ public static class TayOsBuilderExtensions
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IDatabaseMigration, PluginDatabaseMigration<TPlugin>>());
             return tayOs;
         }
+    }
+
+    private static List<Action<T>> Handlers<T>(ITayOsBuilder tayOs, object key)
+    {
+        var properties = tayOs.Builder.Properties;
+        if (!properties.TryGetValue(key, out var value))
+        {
+            properties[key] = value = new List<Action<T>>();
+        }
+        return (List<Action<T>>)value!;
     }
 
     private sealed record TayOsBuilder(IHostApplicationBuilder Builder) : ITayOsBuilder;

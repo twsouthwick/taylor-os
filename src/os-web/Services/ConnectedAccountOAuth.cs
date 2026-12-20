@@ -26,105 +26,124 @@ internal static class ConnectedAccountOAuth
     internal const string MailOnlyKey = "mail-only";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
 
-    public static void AddConnectedAccounts(this WebApplicationBuilder builder, Func<string, string?>? read = null)
+    extension(IHostApplicationBuilder builder)
     {
-        var services = builder.Services;
-        var definitions = builder.TayOs.AccountProviders.ToArray();
-        var settings = new ConnectedAccountSettings(definitions, read ?? Environment.GetEnvironmentVariable);
-        foreach (var provider in definitions)
+        /// <summary>
+        /// Enables the OAuth connect flow for each configured account provider and removes the providers that aren't
+        /// configured. Providers can be registered before or after this call; <paramref name="read"/> defaults to the
+        /// environment. Later calls do nothing.
+        /// </summary>
+        public IHostApplicationBuilder AddConnectedAccounts(Func<string, string?>? read = null)
         {
-            if (settings.Find(provider.Kind.Id) is null)
+            var services = builder.Services;
+            if (services.Any(d => d.ServiceType == typeof(ConnectedAccountSettings)))
             {
-                services.RemoveAllKeyed<IAccountProvider>(provider.Kind.Id);
+                return builder;
             }
-        }
-        foreach (var client in builder.TayOs.ProviderHttpClients.ToArray())
-        {
-            ProviderHttpPolicy.ConfigureReadClient(services.AddHttpClient(client.Name));
-        }
-        services.AddSingleton(settings);
-        services.AddOptions<ConnectedAccountScopeOptions>();
-        services.TryAddSingleton<ConnectedAccountScopes>();
-        services.TryAddScoped<ConnectedAccountStore>();
-        services.TryAddScoped<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
-        var auth = services.AddAuthentication();
-        foreach (var registration in settings.Enabled)
-        {
-            var provider = registration.Provider;
-            auth.AddOAuth<OAuthOptions, ConnectedAccountOAuthHandler>(registration.Scheme, options =>
-            {
-                options.ClientId = provider.ClientId;
-                options.ClientSecret = provider.ClientSecret;
-                options.CallbackPath = registration.CallbackPath;
-                options.AuthorizationEndpoint = provider.AuthorizationEndpoint;
-                options.TokenEndpoint = provider.TokenEndpoint;
-                options.UserInformationEndpoint = provider.UserInfoEndpoint;
-                options.BackchannelHttpHandler = new HttpClientHandler { AllowAutoRedirect = false };
-                options.BackchannelTimeout = TimeSpan.FromSeconds(15);
-                options.SignInScheme = OidcSignIn.CookieScheme;
-                options.UsePkce = true;
-                options.SaveTokens = false;
-                options.RemoteAuthenticationTimeout = FlowLifetime;
-                options.CorrelationCookie.Name = "__Secure-TaylorOs-account-";
-                options.CorrelationCookie.SecurePolicy = CookieSecurePolicy.Always;
-                options.CorrelationCookie.SameSite = SameSiteMode.Lax;
-                foreach (var scope in provider.SignInScopes)
-                {
-                    options.Scope.Add(scope);
-                }
-                foreach (var (name, value) in provider.AuthorizationParameters)
-                {
-                    options.AdditionalAuthorizationParameters[name] = value;
-                }
 
-                options.Events.OnTicketReceived = context =>
+            read ??= Environment.GetEnvironmentVariable;
+            services.AddSingleton(sp => new ConnectedAccountSettings(sp.GetServices<AccountProviderDefinition>(), read));
+            services.AddOptions<ConnectedAccountScopeOptions>();
+            services.TryAddSingleton<ConnectedAccountScopes>();
+            services.TryAddScoped<ConnectedAccountStore>();
+            services.TryAddScoped<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
+            var auth = services.AddAuthentication();
+            builder.TayOs
+                .ConfigureProviderHttpClients(client => ProviderHttpPolicy.ConfigureReadClient(services.AddHttpClient(client.Name)))
+                .ConfigureAccountProviders(provider =>
                 {
-                    // This is a delegation, not a sign-in. Never replace or attach tokens to the app session.
-                    context.HandleResponse();
-                    ReturnToAccounts(context.HttpContext, context.Properties?.Items[OutcomeKey] ?? "failed");
-                    return Task.CompletedTask;
-                };
-                options.Events.OnRemoteFailure = context =>
-                {
-                    context.HandleResponse();
-                    ReturnToAccounts(context.HttpContext, "failed");
-                    return Task.CompletedTask;
-                };
-            });
+                    if (new ConnectedAccountSettings([provider], read).Find(provider.Kind.Id) is { } registration)
+                    {
+                        AddConnectFlow(auth, registration);
+                    }
+                    else
+                    {
+                        services.RemoveAllKeyed<IAccountProvider>(provider.Kind.Id);
+                    }
+                });
+            return builder;
         }
     }
 
-    public static void MapConnectedAccounts(this WebApplication app)
+    private static void AddConnectFlow(AuthenticationBuilder auth, ConnectedAccountRegistration registration)
     {
-        var settings = app.Services.GetRequiredService<ConnectedAccountSettings>();
-        foreach (var diagnostic in settings.Diagnostics)
+        var provider = registration.Provider;
+        auth.AddOAuth<OAuthOptions, ConnectedAccountOAuthHandler>(registration.Scheme, options =>
         {
-            app.Logger.LogWarning("{ConnectedAccountConfiguration}", diagnostic);
-        }
-
-        var routes = app.MapGroup(RoutePrefix).RequireAuthorization(OwnerIdentity.Policy);
-        routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, false, false, context, antiforgery, store, settings, scopes, time));
-        routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, false, false, context, antiforgery, store, settings, scopes, time));
-        // The only way to grant the extra scope for confirmed cleanup: an explicit, per-connection reconnect.
-        routes.MapPost("/{provider}/enable-cleanup/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, true, false, context, antiforgery, store, settings, scopes, time));
-        // A declined combined consent returns no grant at all, so owners who can't grant calendar access still connect mail.
-        routes.MapPost("/{provider}/connect-mail", (string provider, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, false, true, context, antiforgery, store, settings, scopes, time));
-        routes.MapPost("/{provider}/reconnect-mail/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-            IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, false, true, context, antiforgery, store, settings, scopes, time));
-        routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery, IConnectedAccountStore store) =>
-        {
-            if (!await antiforgery.IsRequestValidAsync(context))
+            options.ClientId = provider.ClientId;
+            options.ClientSecret = provider.ClientSecret;
+            options.CallbackPath = registration.CallbackPath;
+            options.AuthorizationEndpoint = provider.AuthorizationEndpoint;
+            options.TokenEndpoint = provider.TokenEndpoint;
+            options.UserInformationEndpoint = provider.UserInfoEndpoint;
+            options.BackchannelHttpHandler = new HttpClientHandler { AllowAutoRedirect = false };
+            options.BackchannelTimeout = TimeSpan.FromSeconds(15);
+            options.SignInScheme = OidcSignIn.CookieScheme;
+            options.UsePkce = true;
+            options.SaveTokens = false;
+            options.RemoteAuthenticationTimeout = FlowLifetime;
+            options.CorrelationCookie.Name = "__Secure-TaylorOs-account-";
+            options.CorrelationCookie.SecurePolicy = CookieSecurePolicy.Always;
+            options.CorrelationCookie.SameSite = SameSiteMode.Lax;
+            foreach (var scope in provider.SignInScopes)
             {
-                return Results.BadRequest();
+                options.Scope.Add(scope);
+            }
+            foreach (var (name, value) in provider.AuthorizationParameters)
+            {
+                options.AdditionalAuthorizationParameters[name] = value;
             }
 
-            var removed = await store.RemoveAsync(id.ToString("N"), context.RequestAborted);
-            return removed is null ? Results.NotFound() : Results.LocalRedirect(AccountsUrl($"removed-{removed}"));
+            options.Events.OnTicketReceived = context =>
+            {
+                // This is a delegation, not a sign-in. Never replace or attach tokens to the app session.
+                context.HandleResponse();
+                ReturnToAccounts(context.HttpContext, context.Properties?.Items[OutcomeKey] ?? "failed");
+                return Task.CompletedTask;
+            };
+            options.Events.OnRemoteFailure = context =>
+            {
+                context.HandleResponse();
+                ReturnToAccounts(context.HttpContext, "failed");
+                return Task.CompletedTask;
+            };
         });
+    }
+
+    extension(WebApplication app)
+    {
+        public void MapConnectedAccounts()
+        {
+            var settings = app.Services.GetRequiredService<ConnectedAccountSettings>();
+            foreach (var diagnostic in settings.Diagnostics)
+            {
+                app.Logger.LogWarning("{ConnectedAccountConfiguration}", diagnostic);
+            }
+
+            var routes = app.MapGroup(RoutePrefix).RequireAuthorization(OwnerIdentity.Policy);
+            routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
+                IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, false, false, context, antiforgery, store, settings, scopes, time));
+            routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
+                IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, false, false, context, antiforgery, store, settings, scopes, time));
+            // The only way to grant the extra scope for confirmed cleanup: an explicit, per-connection reconnect.
+            routes.MapPost("/{provider}/enable-cleanup/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
+                IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, true, false, context, antiforgery, store, settings, scopes, time));
+            // A declined combined consent returns no grant at all, so owners who can't grant calendar access still connect mail.
+            routes.MapPost("/{provider}/connect-mail", (string provider, HttpContext context, IAntiforgery antiforgery,
+                IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, false, true, context, antiforgery, store, settings, scopes, time));
+            routes.MapPost("/{provider}/reconnect-mail/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
+                IConnectedAccountStore store, ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, false, true, context, antiforgery, store, settings, scopes, time));
+            routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery, IConnectedAccountStore store) =>
+            {
+                if (!await antiforgery.IsRequestValidAsync(context))
+                {
+                    return Results.BadRequest();
+                }
+
+                var removed = await store.RemoveAsync(id.ToString("N"), context.RequestAborted);
+                return removed is null ? Results.NotFound() : Results.LocalRedirect(AccountsUrl($"removed-{removed}"));
+            });
+        }
     }
 
     private static async Task<IResult> BeginAsync(string provider, Guid? id, bool cleanup, bool mailOnly, HttpContext context, IAntiforgery antiforgery,
