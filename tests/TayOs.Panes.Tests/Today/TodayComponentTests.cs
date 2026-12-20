@@ -88,7 +88,7 @@ public sealed class TodayComponentTests
             .Add(c => c.Now, Now).Add(c => c.OnMail, value => destination = value));
 
         Assert.Equal(6, card.FindAll(".today-message").Count);
-        Assert.Equal("9", card.Find(".today-card__count").TextContent);
+        Assert.Equal("9", card.Find(".pane-card__count").TextContent);
         Assert.Equal("(No subject)", card.Find(".today-message strong").TextContent);
         Assert.Equal("View all 9 in Mail", card.Find(".today-mail-link").TextContent);
         Assert.Contains("See Sources", card.Find(".today-card__warning").TextContent);

@@ -37,7 +37,7 @@ public sealed class TodayTabTests
         var inbox = new FakeInbox(new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 0, [])));
         await using var context = CreateContext(calendars, inbox, orchestrator, features: features);
         context.Services.AddSingleton<IInboxBriefingInputs>(_ => mail ? new FakeBriefing() : throw new InvalidOperationException("Mail is disabled."));
-        context.Services.AddSingleton(new PaneViewManager(mail ? [new TodayPaneView(features), new MailPaneView()] : [new TodayPaneView(features)]));
+        context.Services.AddSingleton(new PaneViewManager(mail ? [new TodayPaneView(), new MailPaneView()] : [new TodayPaneView()]));
         var tab = Render(context);
 
         Assert.Equal(calendar, tab.FindAll("#today-now-next-heading").Count > 0);
@@ -98,23 +98,25 @@ public sealed class TodayTabTests
             EventCallback.Factory.Create<WorkItemProgress>(this, job => retried = job));
         var tab = Render(context, paneContext);
 
-        Assert.Empty(tab.FindAll(".attention-list, .action-list"));
+        Assert.Empty(tab.FindAll(".control-list"));
         Assert.Single(tab.FindAll("[data-state=today-empty]"));
 
         tab.Render(parameters => parameters.Add(p => p.Context, paneContext with { WorkItems = [failed, reconnect, done, running] }));
 
         Assert.Empty(tab.FindAll("[data-state=today-empty], .summary-card, [role=meter]"));
         Assert.Equal(["today-job-attention-heading", "today-recommendations-heading"],
-            tab.FindAll(".today-dashboard__side h3").Select(heading => heading.Id));
-        Assert.Equal(["Build daily brief", "Sync status"], tab.FindAll(".attention-heading strong").Select(title => title.TextContent));
-        Assert.Equal(["Failed", "Reconnect"], tab.FindAll(".attention-list .status-chip").Select(chip => chip.TextContent));
-        Assert.Contains("Agent runs · The run exceeded its deadline.", tab.Find(".attention-message").TextContent);
+            tab.FindAll(".pane-controls__side h3").Select(heading => heading.Id));
+        const string attention = "section[aria-labelledby=today-job-attention-heading]";
+        const string recommendations = "section[aria-labelledby=today-recommendations-heading]";
+        Assert.Equal(["Build daily brief", "Sync status"], tab.FindAll($"{attention} li strong").Select(title => title.TextContent));
+        Assert.Equal(["Failed", "Reconnect"], tab.FindAll($"{attention} .status-chip").Select(chip => chip.TextContent));
+        Assert.Contains("Agent runs · The run exceeded its deadline.", tab.Find(attention).TextContent);
         await Button(tab, "Retry").ClickAsync(new());
         Assert.Same(failed, retried);
-        Assert.Equal(["Reply", "Archive", "Reschedule"], tab.FindAll(".action-title").Select(title => title.TextContent));
-        Assert.Equal(["Confirm the date.", "Move the overlap."], tab.FindAll(".action-description").Select(description => description.TextContent));
+        Assert.Equal(["Reply", "Archive", "Reschedule"], tab.FindAll($"{recommendations} li strong").Select(title => title.TextContent));
+        Assert.Equal(["Confirm the date.", "Move the overlap."], tab.FindAll($"{recommendations} .control-list__text").Select(description => description.TextContent));
         Assert.Equal(["From Review the inbox", "From Review the inbox", "From Review the calendar"],
-            tab.FindAll(".action-source").Select(source => source.TextContent));
+            tab.FindAll($"{recommendations} .control-list__source").Select(source => source.TextContent));
 
         tab.Render(parameters => parameters.Add(p => p.Context, paneContext with { WorkItems = [done] }));
         Assert.Empty(tab.FindAll("#today-job-attention-heading, [data-state=today-empty]"));
@@ -160,12 +162,14 @@ public sealed class TodayTabTests
     public async Task RendersTodayItemsRegisteredByEveryPaneInRegistrationOrder()
     {
         await using var context = CreateContext();
-        context.Services.AddSingleton(new PaneViewManager([new ContributingPane(), new TodayPaneView(BothSources)]));
+        context.Services.AddSingleton(new PaneViewManager([new ContributingPane(), new TodayPaneView(), new SecondContributor()]));
 
         var tab = Render(context);
 
-        Assert.Equal(["today-now-next-heading", "today-needs-you-heading", "today-agenda-heading", "today-week-heading", "contributed-item"],
-            tab.FindAll(".today-dashboard h3").Select(heading => heading.Id));
+        Assert.Equal(["today-now-next-heading", "today-needs-you-heading", "today-agenda-heading", "today-week-heading"],
+            tab.FindAll(".pane-controls h3").Select(heading => heading.Id));
+        Assert.Equal(["First contribution", "Second contribution", "Third contribution"],
+            tab.FindAll(".pane-controls__side .control-text").Select(control => control.TextContent));
     }
 
     [Fact]
@@ -176,7 +180,7 @@ public sealed class TodayTabTests
         context.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         var inputs = new FakeBriefing();
         context.Services.AddSingleton<IInboxBriefingInputs>(inputs);
-        context.Services.AddSingleton(new PaneViewManager([new TodayPaneView(BothSources), new MailPaneView()]));
+        context.Services.AddSingleton(new PaneViewManager([new TodayPaneView(), new MailPaneView()]));
         PaneDestination? destination = null;
         context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
             new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
@@ -200,13 +204,13 @@ public sealed class TodayTabTests
     public async Task ATodayItemThatFailsToRenderDoesNotHideTheOthers()
     {
         await using var context = CreateContext();
-        context.Services.AddSingleton(new PaneViewManager([new FailingPane(), new TodayPaneView(BothSources)]));
+        context.Services.AddSingleton(new PaneViewManager([new FailingPane(), new TodayPaneView()]));
 
         var tab = Render(context);
 
-        Assert.Contains("This card couldn't be shown.", tab.Find(".today-dashboard__side").TextContent);
-        Assert.Single(tab.FindAll(".today-dashboard__primary h3"));
-        Assert.Equal(2, tab.FindAll(".today-dashboard__main h3").Count);
+        Assert.Equal("This control couldn't be shown.", tab.Find(".pane-controls__side [role=alert] p").TextContent);
+        Assert.Single(tab.FindAll(".pane-controls__primary h3"));
+        Assert.Equal(2, tab.FindAll(".pane-controls__main h3").Count);
     }
 
     [Fact]
@@ -221,7 +225,7 @@ public sealed class TodayTabTests
         Assert.Equal("Synced 10 min ago", tab.Find(".today-sources-toggle").TextContent);
         await ToggleSources(tab);
         Assert.Equal("true", tab.Find(".today-sources-toggle").GetAttribute("aria-expanded"));
-        Assert.Contains("Dentist", tab.Find(".today-dashboard").TextContent);
+        Assert.Contains("Dentist", tab.Find(".pane-controls").TextContent);
         await tab.InvokeAsync(() => tab.FindAll("label.calendar-inclusion input")[1].Change(false));
 
         Assert.Equal(("outlook-1", "home", false), Assert.Single(calendars.Inclusions));
@@ -396,9 +400,12 @@ public sealed class TodayTabTests
         var orchestrator = new FakeOrchestrator();
         var calendars = new FakeCalendars([Missing("refresh-1")]);
         await using var context = CreateContext(calendars, orchestrator: orchestrator);
+        var changes = new FakeOwnerChanges(OwnerId);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
 
-        var tab = Render(context);
-        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
+        var paneContext = new PaneViewContext([], null, default, default, OwnerId: OwnerId);
+        var tab = Render(context, paneContext);
+        tab.Render(parameters => parameters.Add(p => p.Context, paneContext with { }));
 
         Assert.Contains("Refreshing…", tab.Markup);
         Assert.DoesNotContain("No saved events.", tab.Markup);
@@ -408,7 +415,7 @@ public sealed class TodayTabTests
 
         // A later refresh interval has a new key, so the pane queues again.
         calendars.Accounts = [Missing("refresh-2")];
-        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, CalendarChangeTopics.Calendar("outlook-1")));
         Assert.Equal(["refresh-1", "refresh-2"], orchestrator.Requests.Select(r => r.Request.Id));
     }
 
@@ -417,11 +424,13 @@ public sealed class TodayTabTests
     {
         var orchestrator = new FakeOrchestrator { Failure = new InvalidOperationException("Unavailable.") };
         await using var context = CreateContext(new FakeCalendars([Missing("refresh-1")]), orchestrator: orchestrator);
+        var changes = new FakeOwnerChanges(OwnerId);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
 
-        var tab = Render(context);
+        var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
         Assert.Empty(orchestrator.Requests);
 
-        tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext([], null, default, default)));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, CalendarChangeTopics.Calendar("outlook-1")));
         Assert.Equal("refresh-1", Assert.Single(orchestrator.Requests).Request.Id);
     }
 
@@ -495,6 +504,10 @@ public sealed class TodayTabTests
 
         // Rendering the same context again, other topics and other owners don't reload.
         tab.Render(parameters => parameters.Add(p => p.Context, paneContext));
+        tab.Render(parameters => parameters.Add(p => p.Context, paneContext with
+        {
+            WorkItems = [Job("other", default, "", WorkItemStatus.Completed)],
+        }));
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
         await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), MailChangeTopics.Inbox()));
         Assert.Equal((1, 1), (calendars.Reads.Count, inbox.Reads.Count));
@@ -522,14 +535,15 @@ public sealed class TodayTabTests
         context.Services.AddSingleton<IPaneFailures, FakeFailures>();
         context.Services.AddSingleton<TimeProvider>(new FixedTime());
         context.Services.AddLogging();
-        context.Services.TryAddSingleton(new PaneViewManager([new TodayPaneView(features)]));
+        context.Services.TryAddSingleton(new PaneViewManager([new TodayPaneView()]));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, OwnerId.ToString()));
         context.JSInterop.SetupModule(ModulePath).Setup<string>("getTimeZone").SetResult(zone);
         return context;
     }
 
     private static IRenderedComponent<TodayTab> Render(BunitContext context, PaneViewContext? paneContext = null) =>
-        context.Render<TodayTab>(parameters => parameters.Add(p => p.Context, paneContext ?? new PaneViewContext([], null, default, default)));
+        context.Render<TodayTab>(parameters => parameters.Add(p => p.Title, "Today")
+            .Add(p => p.Context, paneContext ?? new PaneViewContext([], null, default, default)));
 
     private static Task ToggleSources(IRenderedComponent<TodayTab> tab) =>
         tab.InvokeAsync(() => tab.Find(".today-sources-toggle").Click());
@@ -647,18 +661,19 @@ public sealed class TodayTabTests
         public string Id => "contributing";
         public string Title => "Contributing";
         public string Icon => "+";
-        public RenderFragment Render(PaneViewContext context) => _ => { };
-        public IEnumerable<TodayItem> TodayItems => [TodayItem.For<ContributedItem>("contributed")];
+        public IEnumerable<PaneControl> TodayControls =>
+        [
+            new PaneTextControl("first-contribution", PaneRegion.Side, "First contribution"),
+            new PaneTextControl("second-contribution", PaneRegion.Side, "Second contribution"),
+        ];
     }
 
-    private sealed class ContributedItem : PaneComponent
+    private sealed class SecondContributor : IPaneView
     {
-        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
-        {
-            builder.OpenElement(0, "h3");
-            builder.AddAttribute(1, "id", "contributed-item");
-            builder.CloseElement();
-        }
+        public string Id => "second";
+        public string Title => "Second";
+        public string Icon => "+";
+        public IEnumerable<PaneControl> TodayControls => [new PaneTextControl("third-contribution", PaneRegion.Side, "Third contribution")];
     }
 
     private sealed class FailingPane : IPaneView
@@ -666,11 +681,10 @@ public sealed class TodayTabTests
         public string Id => "failing";
         public string Title => "Failing";
         public string Icon => "!";
-        public RenderFragment Render(PaneViewContext context) => _ => { };
-        public IEnumerable<TodayItem> TodayItems => [TodayItem.For<FailingItem>("failing")];
+        public IEnumerable<PaneControl> TodayControls => [PaneControl.For<FailingItem>("failing", PaneRegion.Side)];
     }
 
-    private sealed class FailingItem : PaneComponent
+    private sealed class FailingItem : PaneControlComponent
     {
         protected override void OnInitialized() => throw new InvalidOperationException("Card failed.");
     }

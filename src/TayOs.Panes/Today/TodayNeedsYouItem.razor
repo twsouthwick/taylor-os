@@ -1,12 +1,4 @@
-@inherits PaneComponent
+@inherits PaneControlComponent<TodayNeedsYouData>
 
-<TodayNeedsYou Inbox="State.DisplayedInbox" Busy="State.Working" Now="Host.Now" Error="@State.InboxError" DismissalError="@State.DismissalError"
-               UndoLabel="@State.UndoLabel" OnUndo="Host.Callback(State.UndoDismissalAsync)"
-               OnDismiss="Host.Callback<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync)"
-               OnMail="@(Navigation?.Navigate ?? default)" />
-
-@code {
-    [CascadingParameter] public TodayItemHost Host { get; set; } = default!;
-
-    private TodayPaneState State => Host.State;
-}
+<TodayNeedsYou Inbox="Model.Inbox" Busy="Model.Busy" Now="Model.Now" Error="@Model.Error" DismissalError="@Model.DismissalError"
+               UndoLabel="@Model.UndoLabel" OnUndo="Model.Undo" OnDismiss="Model.Dismiss" OnMail="Model.OpenMail" />

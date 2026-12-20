@@ -1,0 +1,68 @@
+@switch (Control)
+{
+    case PaneTextControl text:
+        <span class="control-text @text.Class" role="@(text.Announce ? "status" : null)">@text.Text</span>
+        break;
+    case PaneStateControl state:
+        <PaneState Kind="state.Kind" State="@state.Id">
+            @state.Text
+            @if (state.Action is { } action)
+            {
+                <PaneControlButton Button="action" />
+            }
+        </PaneState>
+        break;
+    case PaneButtonControl action:
+        <PaneControlButton Button="action.Button" />
+        break;
+    case PaneListControl list:
+        <PaneCard Title="@list.Title" HeadingId="@list.HeadingId">
+            <ul class="control-list">
+                @foreach (var row in list.Rows)
+                {
+                    <li @key="row.Key" class="@(row.Actions is null ? null : "control-list__action-row")">
+                        <div class="control-list__heading">
+                            <strong>@row.Title</strong>
+                            @if (row.Status is { } status)
+                            {
+                                <StatusChip Tone="status.Tone">@status.Text</StatusChip>
+                            }
+                        </div>
+                        @if (row.Text is not null)
+                        {
+                            <span class="control-list__text">@row.Text</span>
+                        }
+                        @if (row.Source is not null)
+                        {
+                            <span class="control-list__source">@row.Source</span>
+                        }
+                        @if (row.Actions is { Count: > 0 } actions)
+                        {
+                            <div class="control-list__actions">
+                                @foreach (var button in actions)
+                                {
+                                    <PaneControlButton Button="button" />
+                                }
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        </PaneCard>
+        break;
+    case PaneControl.ComponentControl component:
+        var parameters = new Dictionary<string, object> { [nameof(PaneComponent.Context)] = Context };
+        if (component.Model is { } model)
+        {
+            parameters.Add(nameof(PaneControlComponent<object>.Model), model);
+        }
+        <DynamicComponent Type="component.Type" Parameters="parameters" />
+        break;
+    default:
+        throw new NotSupportedException($"Unsupported pane control '{Control.Id}' ({Control.GetType().Name}).");
+}
+
+@code {
+    [Parameter, EditorRequired] public PaneControl Control { get; set; } = default!;
+    [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
+}

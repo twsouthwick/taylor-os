@@ -1,5 +1,5 @@
 @using Microsoft.Extensions.Logging
-@inherits PaneComponent
+@inherits PaneControlComponent
 @inject IInboxBriefingInputs Inputs
 @inject IAgentOrchestratorService Jobs
 @inject IPaneFailures Failures
@@ -109,7 +109,7 @@
         @if (_alias is { } alias)
         {
             <div class="digest-actions">
-                <button type="button" @onclick="() => Navigation?.Navigate.InvokeAsync(PaneDestination.MailBriefing(alias)) ?? Task.CompletedTask">Review cleanup</button>
+                <button type="button" @onclick="() => OpenBriefingAsync(alias)">Review cleanup</button>
                 @if (_triage?.Enabled == true || _digest?.Automatic != true)
                 {
                     <button type="button" disabled="@(_busy || Active)" @onclick="RefreshAsync">@(_triage?.Enabled == true
@@ -141,6 +141,8 @@
 
 @code {
     private const int PageSize = 20;
+    private readonly CancellationTokenSource _lifetime = new();
+    private (string Id, WorkItemStatus Status)[]? _digestJobs;
     private IReadOnlyList<PaneInboxMailbox> _mailboxes = [];
     private InboxDigestSummary? _digest;
     private InboxBriefing? _page;
@@ -151,6 +153,7 @@
     private int _offset;
     private bool _loading = true;
     private bool _busy;
+    private bool _reloadPending;
 
     private PaneInboxMailbox? SelectedMailbox => _mailboxes.FirstOrDefault(m => m.Alias == _alias);
     private WorkItemProgress? LatestRefresh => Context.WorkItems
@@ -158,22 +161,44 @@
         .OrderBy(j => j.IsTerminal).ThenByDescending(j => j.UpdatedAt).FirstOrDefault();
     private bool Active => LatestRefresh is { IsTerminal: false };
 
-    protected override Task OnParametersSetAsync() => RunAsync(async () =>
+    protected override void OnInitialized() =>
+        Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], ReloadAsync);
+
+    protected override Task OnParametersSetAsync()
     {
-        _mailboxes = await Inputs.MailboxesAsync(default);
+        var jobs = Context.WorkItems.Where(job => job.Kind.IsAnyOf(MailJobKinds.DigestInboxBriefing, MailJobKinds.TriageInbox))
+            .Select(job => (job.Id, job.Status)).ToArray();
+        var previous = _digestJobs;
+        _digestJobs = jobs;
+        return previous is null || !previous.SequenceEqual(jobs) ? ReloadAsync() : Task.CompletedTask;
+    }
+
+    private Task ReloadAsync()
+    {
+        if (_busy)
+        {
+            _reloadPending = true;
+            return Task.CompletedTask;
+        }
+        return RunAsync(LoadMailboxListAsync);
+    }
+
+    private async Task LoadMailboxListAsync(CancellationToken ct)
+    {
+        _mailboxes = await Inputs.MailboxesAsync(ct);
         if (!_mailboxes.Any(m => m.Alias == _alias))
         {
             SelectMailbox(_mailboxes.FirstOrDefault()?.Alias);
         }
-        await LoadAsync();
-    });
+        await LoadAsync(ct);
+    }
 
-    private Task ChangeMailboxAsync(ChangeEventArgs args) => RunAsync(async () =>
+    private Task ChangeMailboxAsync(ChangeEventArgs args) => RunAsync(async ct =>
     {
         if (args.Value is string alias && _mailboxes.Any(m => m.Alias == alias))
         {
             SelectMailbox(alias);
-            await LoadAsync();
+            await LoadAsync(ct);
         }
     });
 
@@ -187,29 +212,30 @@
         _offset = 0;
     }
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(CancellationToken ct)
     {
-        _digest = _alias is { } alias ? await Inputs.ReadDigestAsync(alias, default) : null;
-        _triage = _alias is { } mailbox ? await Inputs.TriageStatusAsync(mailbox, default) : null;
-        await LoadPageAsync();
+        ct.ThrowIfCancellationRequested();
+        _digest = _alias is { } alias ? await Inputs.ReadDigestAsync(alias, ct) : null;
+        _triage = _alias is { } mailbox ? await Inputs.TriageStatusAsync(mailbox, ct) : null;
+        await LoadPageAsync(ct);
         _notice = _triage?.Error ?? (_triage?.Enabled != true
             && LatestRefresh is { Status: WorkItemStatus.Failed or WorkItemStatus.Reconnect } job ? job.Message : null);
     }
 
-    private Task ToggleDetailsAsync() => RunAsync(async () =>
+    private Task ToggleDetailsAsync() => RunAsync(async ct =>
     {
         _detailsOpen = !_detailsOpen;
         _offset = 0;
-        await LoadPageAsync();
+        await LoadPageAsync(ct);
     });
 
-    private Task ChangePageAsync(int delta) => RunAsync(async () =>
+    private Task ChangePageAsync(int delta) => RunAsync(async ct =>
     {
         _offset = Math.Max(0, _offset + delta);
-        await LoadPageAsync();
+        await LoadPageAsync(ct);
     });
 
-    private async Task LoadPageAsync()
+    private async Task LoadPageAsync(CancellationToken ct)
     {
         if (!_detailsOpen || _alias is not { } alias || _digest is not { Automatic: true, Total: > 0 } digest)
         {
@@ -217,23 +243,27 @@
             return;
         }
         _offset = Math.Min(_offset, (digest.Total - 1) / PageSize * PageSize);
-        _page = await Inputs.ReadAutomaticPageAsync(alias, _offset, PageSize, default);
+        _page = await Inputs.ReadAutomaticPageAsync(alias, _offset, PageSize, ct);
     }
 
-    private Task SetConsentAsync(bool enabled) => RunAsync(async () =>
+    private Task SetConsentAsync(bool enabled) => RunAsync(async ct =>
     {
         if (_alias is not { } alias || _triage is not { } status) return;
-        var saved = await Inputs.SetTriageConsentAsync(alias, status.GrantRevision, enabled, default);
-        await LoadAsync();
+        var saved = await Inputs.SetTriageConsentAsync(alias, status.GrantRevision, enabled, ct);
+        await LoadAsync(ct);
         if (!saved) _notice = "The mailbox changed. Review the settings for the current connection.";
     });
 
-    private Task RefreshAsync() => RunAsync(async () =>
+    private Task OpenBriefingAsync(string alias) => _lifetime.IsCancellationRequested ? Task.CompletedTask
+        : Navigation?.Navigate.InvokeAsync(PaneDestination.MailBriefing(alias)) ?? Task.CompletedTask;
+
+    private Task RefreshAsync() => RunAsync(async ct =>
     {
         if (_alias is not { } alias || Active) return;
         var job = await Jobs.QueueAsync(_triage?.Enabled == true
             ? new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox", Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias)
-            : new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing", Kind: MailJobKinds.DigestInboxBriefing, ConnectionAlias: alias));
+            : new(Guid.NewGuid().ToString("N"), "mail", "Refresh Inbox briefing", Kind: MailJobKinds.DigestInboxBriefing, ConnectionAlias: alias), ct);
+        ct.ThrowIfCancellationRequested();
         _notice = job.Message;
         await Context.JobsChanged.InvokeAsync();
     });
@@ -246,13 +276,22 @@
         _ => "Handled"
     };
 
-    private async Task RunAsync(Func<Task> action)
+    private async Task RunAsync(Func<CancellationToken, Task> action)
     {
-        if (_busy || Context.OwnerId is null) return;
+        if (_busy || Context.OwnerId is null || _lifetime.IsCancellationRequested) return;
+        var ct = _lifetime.Token;
         _busy = true;
         try
         {
-            await action();
+            await action(ct);
+            while (_reloadPending && !ct.IsCancellationRequested)
+            {
+                _reloadPending = false;
+                await LoadMailboxListAsync(ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
         }
         catch (Exception ex) when (ex is InvalidOperationException || Failures.IsTransient(ex))
         {
@@ -264,5 +303,11 @@
             _busy = false;
             _loading = false;
         }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
     }
 }

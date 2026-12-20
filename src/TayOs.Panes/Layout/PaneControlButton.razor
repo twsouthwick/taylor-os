@@ -1,0 +1,18 @@
+<button type="button" class="@Button.Class" aria-label="@Button.AccessibleLabel" aria-expanded="@AriaFlag(Button.Expanded)"
+        aria-controls="@Button.Controls" data-warning="@AriaFlag(Button.Warning)" disabled="@Button.Disabled"
+        data-pill="@AriaFlag(Button.Pill)" data-accent="@AriaFlag(Button.Accent)"
+        @onclick="InvokeAsync">
+    @if (Button.Icon is { } icon)
+    {
+        <span aria-hidden="true">@icon</span>
+    }
+    @Button.Text
+</button>
+
+@code {
+    [Parameter, EditorRequired] public PaneButton Button { get; set; } = default!;
+
+    private Task InvokeAsync() => Button.Disabled ? Task.CompletedTask : Button.Click.InvokeAsync();
+
+    private static string? AriaFlag(bool? value) => value?.ToString().ToLowerInvariant();
+}

@@ -6,8 +6,6 @@ internal sealed record TodayJobSummary(
     IReadOnlyList<WorkItemProgress> Attention,
     IReadOnlyList<TodayJobSummary.SourcedRecommendation> Recommendations)
 {
-    public static TodayJobSummary Empty { get; } = new([], []);
-
     public bool HasContent => Attention.Count > 0 || Recommendations.Count > 0;
 
     public static TodayJobSummary From(IReadOnlyList<WorkItemProgress> items) => new(
