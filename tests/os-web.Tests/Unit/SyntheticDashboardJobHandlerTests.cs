@@ -16,7 +16,7 @@ public sealed class SyntheticDashboardJobHandlerTests
         var queue = Substitute.For<IJobLeaseStore>();
         queue.CheckpointAsync(job, 1, 90, Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
 
-        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("dashboard", "Analyze", null), new(job, queue), default);
+        var outcome = await new SyntheticDashboardJobHandler().RunAsync(new("dashboard", "Analyze", null), new WorkerJobExecution(job, queue), default);
 
         Assert.Equal(1, outcome.Result.SuccessfulSteps);
         Assert.Empty(outcome.Result.Recommendations);

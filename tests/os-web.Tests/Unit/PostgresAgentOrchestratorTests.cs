@@ -17,7 +17,7 @@ public sealed class PostgresAgentOrchestratorTests
     private readonly FakeTimeProvider _time = new();
 
     private PostgresAgentOrchestrator Orchestrator => new(_queue,
-        [JobHandlerRegistration.For<DashboardJobPayload>(MailJobKinds.ApplyCleanupPlan, replaySafe: true)]);
+        [JobRegistration.For<DashboardJobPayload>(MailJobKinds.ApplyCleanupPlan, replaySafe: true)]);
 
     [Fact]
     public async Task AnUnreadableResultDoesNotHideTheJobOrTheRestOfTheOwnersJobs()

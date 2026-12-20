@@ -9,10 +9,10 @@ using Xunit;
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class JobHandlerRegistrationTests
+public sealed class JobRegistrationTests
 {
     private static readonly DashboardJobPayload Payload = new("mail", "Review", "Synthetic description");
-    private readonly JobExecution _execution = new(new JobSnapshot(), Substitute.For<IJobLeaseStore>());
+    private readonly JobExecution _execution = new WorkerJobExecution(new JobSnapshot(), Substitute.For<IJobLeaseStore>());
     private readonly IJobHandler<DashboardJobPayload> _handler = Substitute.For<IJobHandler<DashboardJobPayload>>();
 
     [Theory]
@@ -26,8 +26,8 @@ public sealed class JobHandlerRegistrationTests
             .AddSingleton(new ExplicitHandler(_handler))
             .BuildServiceProvider();
         var registration = explicitHandler
-            ? JobHandlerRegistration.For<DashboardJobPayload, ExplicitHandler>(CalendarJobKinds.SyncCalendar)
-            : JobHandlerRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
+            ? JobRegistration.For<DashboardJobPayload, ExplicitHandler>(CalendarJobKinds.SyncCalendar)
+            : JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
         using var cancellation = new CancellationTokenSource();
         var expected = new JobOutcome(new JobResult([], [], 1, 0), "Done.");
         _handler.RunAsync(Payload, _execution, cancellation.Token).Returns(expected);
@@ -45,7 +45,7 @@ public sealed class JobHandlerRegistrationTests
     public async Task InvalidPayloadDoesNotReachTheHandler(string json)
     {
         using var provider = new ServiceCollection().AddSingleton(_handler).BuildServiceProvider();
-        var registration = JobHandlerRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
+        var registration = JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
 
         await Assert.ThrowsAsync<JsonException>(() => registration.RunAsync(provider, json, _execution, default));
 

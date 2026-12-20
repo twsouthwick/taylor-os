@@ -294,12 +294,11 @@ Accounts also offers **Connect Outlook (mail only)** / **Connect Gmail (mail onl
 When the upgrade adds capabilities, existing connections keep calendar only if their calendars had
 refreshed successfully (Outlook connections with a recorded calendar refresh); every other connection
 starts mail-only and shows the reconnect.
-Mail sync starts with the next [Inbox sync](#inbox-sync) schedule pass. The same scheduler queues one
-first `SyncCalendar` job per grant revision for each connection with calendar access that has never
-refreshed its calendars, so a reconnect that newly grants calendar gets its own first refresh. The queue
-rechecks the revision and refresh state under the owner lock, and a calendar refresh for a connection
-that already has one queued or running returns that job instead of adding another. After the first
-refresh, Today keeps the agenda fresh. Outlook and Gmail connections both get calendar access; only
+Mail sync starts with the next [Inbox sync](#inbox-sync) schedule pass. The account sync scheduler
+also queues a `SyncCalendar` job for each connection whose bound features include calendar reads, at
+the agenda refresh interval, so a new connection or a reconnect that newly grants calendar gets its
+refresh within a minute. A calendar refresh for a connection that already has one queued or running
+returns that job instead of adding another. Today also refreshes the agenda when it's shown. Outlook and Gmail connections both get calendar access; only
 Outlook calendars can be changed from the Calendar pane.
 If Outlook returns a shifted all-day event with an unrecognized original time zone, the agenda
 uses the event's supplied start and end instants rather than guessing the original dates. It still
@@ -371,9 +370,11 @@ messages) that replaces the old one only if it completes. Provider
 throttling and outages retry with the job backoff; a rejected grant shows Reconnect and pauses
 scheduled sync until the account is reconnected.
 
-`InboxSyncScheduler` only enqueues jobs: every `InboxSync:Interval` (default 15 minutes, at
-least one minute) it queues one idempotent job for each connection that has no active sync and
-no attempt within the interval. Set `InboxSync:ScheduleEnabled` to `false` to sync only on demand.
+The [account sync scheduler](../../../DEVELOPER.md#module-primitives) only enqueues jobs: every
+`InboxSync:Interval` (default 15 minutes, at least one minute) it queues one idempotent job for each
+connection that has Inbox changes, no active sync and no attempt within the interval.
+`InboxTriageScheduler` queues automatic triage after a sync. Set `InboxSync:ScheduleEnabled` to
+`false` to sync only on demand.
 
 The Mail tab shows saved messages in three folders, **Needs you**, **Suggested cleanup**, and
 **Left alone**, with search, mailbox, unread and sort controls in its command bar. Filters and

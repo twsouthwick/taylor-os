@@ -146,7 +146,7 @@ public sealed class CopilotSessionRecordingTests
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
         using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IServiceScopeFactory>(),
-            [JobHandlerRegistration.For<DashboardJobPayload>(job.Kind)], Options.Create(new JobRunnerOptions()),
+            [JobRegistration.For<DashboardJobPayload>(job.Kind)], Options.Create(new JobRunnerOptions()),
             new FakeTimeProvider(), NullLogger<JobWorker>.Instance, copilotSessions: test.Journal);
 
         Assert.True(await worker.ClaimAndRunAsync(default));

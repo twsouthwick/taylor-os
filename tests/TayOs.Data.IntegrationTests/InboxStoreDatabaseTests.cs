@@ -461,32 +461,37 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task OnlyConnectionsWithoutARecentAttemptOrPendingSyncAreDue()
+    public async Task AnAccountSyncIsDueForEveryOwnersAccountWithoutAnActiveRecentOrReconnectSync()
     {
         await using var test = await CreateAsync(postgres);
         var aliceAlias = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         var bobAlias = await test.ConnectAsync(test.OtherOwnerId, "graph", "bob-outlook");
-        var now = DateTimeOffset.UtcNow;
+        var recent = DateTimeOffset.UtcNow.AddMinutes(-15);
+        async Task<(Guid, string)[]> DueAsync(JobKind kind, DateTimeOffset dueBefore) =>
+            [.. (await test.SystemJobs.ListDueAsync(kind, dueBefore, default)).Select(d => (d.User.Id, d.Alias)).OrderBy(d => d.Alias)];
 
-        Assert.Equal(new[] { (test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias) }.OrderBy(d => d.Item2),
-            (await test.SystemJobs.ListDueAsync(now.AddMinutes(-15), default)).Select(d => (d.User.Id, d.Alias)).OrderBy(d => d.Alias));
+        Assert.Equal([(test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias)], await DueAsync(MailJobKinds.SyncInbox, recent));
 
-        await test.SeedAsync(test.OtherOwnerId, bobAlias, Message("a", "Synced"));
-        var pending = await test.Queue.EnqueueAsync(new TabWorkRequest("pending", "mail", "Sync", Kind: MailJobKinds.SyncInbox,
+        // A queued sync isn't due again; another kind on the same account still is.
+        var alice = await test.Queue.EnqueueAsync(new TabWorkRequest("alice-sync", "mail", "Sync", Kind: MailJobKinds.SyncInbox,
             ConnectionAlias: aliceAlias), replaySafe: true, default);
-        Assert.Empty(await test.SystemJobs.ListDueAsync(now.AddMinutes(-15), default));
-        Assert.Equal([(test.OtherOwnerId, bobAlias)], (await test.SystemJobs.ListDueAsync(DateTimeOffset.UtcNow.AddMinutes(1), default)).Select(d => (d.User.Id, d.Alias)));
+        Assert.Equal([(test.OtherOwnerId, bobAlias)], await DueAsync(MailJobKinds.SyncInbox, recent));
+        Assert.Equal([(test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias)], await DueAsync(CalendarJobKinds.SyncCalendar, recent));
 
-        // A connection that needs reconnecting is never scheduled. The pending job is claimed first (FIFO).
+        // One that asked for a reconnect isn't due until the owner reconnects.
         var claimed = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
-        Assert.Equal(pending.Id, claimed.Id);
-        var aliceLease = new JobLease(test.OwnerId, claimed.Id, claimed.LeaseToken);
-        Assert.True(await test.Inbox.RecordFailureAsync(aliceAlias, InboxSyncStatus.Reconnect, "Reconnect.",
-            await test.FenceAsync(test.OwnerId, aliceAlias, aliceLease), default));
-        await test.SystemJobs.FinishAsync(claimed, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default);
-        Assert.True(await test.WithLeaseAsync(test.OtherOwnerId, bobAlias, (fence, _) =>
-            test.InboxFor(test.OtherOwnerId).RecordFailureAsync(bobAlias, InboxSyncStatus.Reconnect, "Reconnect.", fence, default)));
-        Assert.Empty(await test.SystemJobs.ListDueAsync(DateTimeOffset.UtcNow.AddMinutes(1), default));
+        Assert.Equal(alice.Id, claimed.Id);
+        Assert.True(await test.SystemJobs.FinishAsync(claimed, WorkItemStatus.Reconnect, "Reconnect.", "reconnect", null, TimeSpan.Zero, default));
+        Assert.Equal([(test.OtherOwnerId, bobAlias)], await DueAsync(MailJobKinds.SyncInbox, DateTimeOffset.UtcNow.AddMinutes(1)));
+
+        // A sync queued within the interval isn't due until the interval passes.
+        var bob = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("bob-sync", "mail", "Sync",
+            Kind: MailJobKinds.SyncInbox, ConnectionAlias: bobAlias), replaySafe: true, default);
+        claimed = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
+        Assert.Equal(bob.Id, claimed.Id);
+        Assert.True(await test.SystemJobs.FinishAsync(claimed, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        Assert.Empty(await DueAsync(MailJobKinds.SyncInbox, recent));
+        Assert.Equal([(test.OtherOwnerId, bobAlias)], await DueAsync(MailJobKinds.SyncInbox, DateTimeOffset.UtcNow.AddMinutes(1)));
     }
 
     private static (InboxWriteResult, int, int, int) Counts(InboxApplyResult result) => (result.Result, result.Added, result.Updated, result.Removed);

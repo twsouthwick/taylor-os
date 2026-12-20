@@ -96,7 +96,7 @@ public sealed class CopilotLiveTests
     });
 
     private static JobExecution Execution(JobKind kind) =>
-        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
+        new WorkerJobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
 
     private sealed class CapturingStore : IMailClassificationStore
     {

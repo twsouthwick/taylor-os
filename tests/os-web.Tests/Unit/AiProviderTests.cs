@@ -51,7 +51,7 @@ public sealed class AiProviderTests
         Assert.Null(enabledDiagnostic);
         Assert.NotNull(configured.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<EmbedMessagesJobHandler>());
-        Assert.Equal(MailJobKinds.EmbedMessages, Assert.Single(configured.GetServices<JobHandlerRegistration>()).Kind);
+        Assert.Equal(MailJobKinds.EmbedMessages, Assert.Single(configured.GetServices<JobRegistration>()).Kind);
 
         static (ServiceProvider Provider, string? Diagnostic) BuildValidatedServices(IConfiguration configuration)
         {
@@ -66,7 +66,7 @@ public sealed class AiProviderTests
             using var scope = provider.CreateScope();
             Assert.Null(scope.ServiceProvider.GetService<EmbedMessagesJobHandler>());
             Assert.Null(provider.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
-            Assert.DoesNotContain(provider.GetServices<JobHandlerRegistration>(), h => h.Kind == MailJobKinds.EmbedMessages);
+            Assert.DoesNotContain(provider.GetServices<JobRegistration>(), h => h.Kind == MailJobKinds.EmbedMessages);
         }
     }
 

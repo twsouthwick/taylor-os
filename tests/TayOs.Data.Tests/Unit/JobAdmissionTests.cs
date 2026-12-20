@@ -6,35 +6,12 @@ namespace TayOs.Tests;
 
 /// <summary>
 /// Database-free queue admission rules. Owner-lock serialization, idempotency, coalescing against saved jobs and lease
-/// fencing are covered against PostgreSQL in <c>PostgresJobQueueTests</c>.
+/// fencing are covered against PostgreSQL in <c>PostgresJobQueueTests</c>, and each kind's registered lane and coalescing in
+/// os-web's <c>JobRegistrationTests</c>.
 /// </summary>
 [Trait("Category", "Unit")]
 public sealed class JobAdmissionTests
 {
-    [Theory]
-    [InlineData(MailJobKinds.DigestMessages, nameof(JobCoalescing.SameKind))]
-    [InlineData(NewsJobKinds.DigestNews, nameof(JobCoalescing.SameKind))]
-    [InlineData(CalendarJobKinds.SyncCalendar, nameof(JobCoalescing.SameKindAndConnection))]
-    [InlineData(MailJobKinds.SyncInbox, nameof(JobCoalescing.SameKindAndConnection))]
-    [InlineData(MailJobKinds.TriageInbox, nameof(JobCoalescing.SameKindAndConnection))]
-    [InlineData(NewsJobKinds.RefreshNews, nameof(JobCoalescing.NewsRefresh))]
-    [InlineData(MailJobKinds.ApplyCleanupPlan, nameof(JobCoalescing.None))]
-    [InlineData(CalendarJobKinds.ApplyCalendarChanges, nameof(JobCoalescing.None))]
-    [InlineData(MailJobKinds.SummarizeMessages, nameof(JobCoalescing.None))]
-    [InlineData(MailJobKinds.AgenticCleanupTurn, nameof(JobCoalescing.None))]
-    public void OnlyRepeatableRefreshesCoalesceWithActiveWork(JobKind kind, string expected) =>
-        Assert.Equal(Enum.Parse<JobCoalescing>(expected), JobAdmission.Coalescing(kind));
-
-    [Theory]
-    [InlineData(NewsJobKinds.RefreshNews, null, ":news")]
-    [InlineData(NewsJobKinds.DigestNews, null, ":news")]
-    [InlineData(MailJobKinds.DigestMessages, null, ":messages")]
-    [InlineData(JobKind.AnalyzeDashboard, null, "")]
-    [InlineData(MailJobKinds.SyncInbox, "personal", "personal")]
-    [InlineData(MailJobKinds.ApplyCleanupPlan, "personal", "personal")]
-    public void OwnerWideWorkHasItsOwnLaneAndConnectionWorkSharesTheConnectionsLane(JobKind kind, string? alias, string lane) =>
-        Assert.Equal(lane, JobAdmission.Lane(kind, alias));
-
     public static TheoryData<JobKind, string?, string?> ConnectionRules => new()
     {
         { NewsJobKinds.RefreshNews, "personal", "News refresh does not use a mailbox connection." },

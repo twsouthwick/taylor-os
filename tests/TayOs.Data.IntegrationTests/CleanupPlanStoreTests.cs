@@ -722,7 +722,8 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
         private PostgresJobQueue CreateQueue(Guid ownerId) => new(Data.ContextsFor(ownerId), new TestCurrentUser(ownerId),
             new JobSignals(), new ProtectedCache(new EphemeralDataProtectionProvider()),
-            new OwnerChanges(Clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance), Clock);
+            new OwnerChanges(Clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance), Clock,
+            TestJobRegistrations.Platform);
 
         public static async Task<CleanupTest> CreateAsync(PostgresFixture postgres) => new(await InboxDataTest.CreateAsync(postgres));
 

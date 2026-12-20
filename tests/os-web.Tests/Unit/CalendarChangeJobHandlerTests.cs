@@ -23,7 +23,7 @@ public sealed class CalendarChangeJobHandlerTests
         var test = new Harness();
 
         var result = await test.Handler.RunAsync(new("Calendar", "Preview", null) { CalendarChange = test.Request },
-            new(test.Preview, test.Leases), default);
+            new WorkerJobExecution(test.Preview, test.Leases), default);
 
         var plan = Assert.IsType<CalendarChangePlan>(result.Result.CalendarPlan);
         Assert.Equal(test.Preview.OwnerId, plan.Owner);
@@ -51,7 +51,7 @@ public sealed class CalendarChangeJobHandlerTests
         test.Bind(test.Destination, TestAccountProviders.GraphKind, calendar);
 
         var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(
-            new("Calendar", "Preview", null) { CalendarChange = test.Request }, new(test.Preview, test.Leases), default));
+            new("Calendar", "Preview", null) { CalendarChange = test.Request }, new WorkerJobExecution(test.Preview, test.Leases), default));
 
         Assert.Equal((jobFailureType, failure.ErrorCode, failure.Message), (error.GetType(), error.ErrorCode, error.UserMessage));
     }
@@ -69,7 +69,7 @@ public sealed class CalendarChangeJobHandlerTests
         {
             case "owner":
                 test.Queue.ReadResult(test.Preview).Returns(new JobResult([], [], 0, 0)
-                    { CalendarPlan = test.Plan with { Owner = Guid.NewGuid() } });
+                    .WithCalendarPlan(test.Plan with { Owner = Guid.NewGuid() }));
                 break;
             case "expires":
                 test.Clock.Advance(TimeSpan.FromMinutes(15));
@@ -142,7 +142,7 @@ public sealed class CalendarChangeJobHandlerTests
             feature: null, providerSupportsWrites ? ConnectedAccountCapabilities.Mail : MailAndCalendar);
 
         var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(
-            new("Calendar", "Preview", null) { CalendarChange = test.Request }, new(test.Preview, test.Leases), default));
+            new("Calendar", "Preview", null) { CalendarChange = test.Request }, new WorkerJobExecution(test.Preview, test.Leases), default));
 
         if (providerSupportsWrites)
         {
@@ -198,14 +198,14 @@ public sealed class CalendarChangeJobHandlerTests
             {
                 Safety.ReadAsync(connection.Alias, Arg.Any<CancellationToken>()).Returns(connection);
             }
-            Binder.Bind(default!).ReturnsForAnyArgs((IConnectedAccount?)null);
+            Binder.BindAsync(default!, default).ReturnsForAnyArgs((IConnectedAccount?)null);
             Bind(Destination, TestAccountProviders.GraphKind, Outlook);
             Bind(Source, TestAccountProviders.GraphKind, SourceCalendar);
             accounts.ListAsync(Arg.Any<CancellationToken>()).Returns(
                 [new("source", "graph", "Source account"), new("destination", "graph", "Destination account")]);
             Plan = new(Preview.OwnerId, Preview.Id, Clock.GetUtcNow().AddMinutes(15), Request, Destination, Source, Outlook.Changes);
             Queue.GetAsync(Preview.Id, Arg.Any<CancellationToken>()).Returns(Preview);
-            Queue.ReadResult(Preview).Returns(new JobResult([], [], 0, 0) { CalendarPlan = Plan });
+            Queue.ReadResult(Preview).Returns(new JobResult([], [], 0, 0).WithCalendarPlan(Plan));
             Leases.CheckpointAsync(Arg.Any<JobSnapshot>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
                 Arg.Any<JobResult>(), Arg.Any<CancellationToken>()).Returns(true);
             Leases.CheckpointCalendarReceiptAsync(Arg.Any<JobSnapshot>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
@@ -240,13 +240,13 @@ public sealed class CalendarChangeJobHandlerTests
             {
                 features.Set(feature);
             }
-            Binder.Bind(_grants[connection.Alias]).Returns(new TayOs.Services.ConnectedAccount(connection.Alias,
+            Binder.BindAsync(_grants[connection.Alias], Arg.Any<CancellationToken>()).Returns(new TayOs.Services.ConnectedAccount(connection.Alias,
                 kind, $"{connection.Alias} account", new ReadOnlyFeatureCollection(features), new CancellationChangeToken(CancellationToken.None)));
         }
 
         public Task<JobOutcome> ApplyAsync(CancellationToken ct = default) => Handler.RunAsync(
             new("Calendar", "Apply", null) { CalendarPreviewId = Preview.Id },
-            new(Preview with { Kind = CalendarJobKinds.ApplyCalendarChanges, Id = Guid.NewGuid(), Status = WorkItemStatus.Running }, Leases), ct);
+            new WorkerJobExecution(Preview with { Kind = CalendarJobKinds.ApplyCalendarChanges, Id = Guid.NewGuid(), Status = WorkItemStatus.Running }, Leases), ct);
     }
 
     private sealed class SyntheticOutlook : ICalendarWriteFeature

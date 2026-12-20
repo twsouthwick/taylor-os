@@ -366,7 +366,7 @@ public sealed class CopilotJobHandlerTests
         await Assert.ThrowsAsync<AiProviderNotConfiguredException>(async () =>
             await factory.CreateAsync(Owner, new AgentRequest("test", "Synthetic."), default));
 
-        var registrations = services.GetServices<JobHandlerRegistration>().ToDictionary(registration => registration.Kind);
+        var registrations = services.GetServices<JobRegistration>().ToDictionary(registration => registration.Kind);
         Assert.True(registrations[MailJobKinds.ClassifyMessages].ReplaySafe);
         Assert.True(registrations[MailJobKinds.SummarizeMessages].ReplaySafe);
 
@@ -393,7 +393,7 @@ public sealed class CopilotJobHandlerTests
     }
 
     private static JobExecution Execution(Guid ownerId, JobKind kind) =>
-        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = ownerId, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
+        new WorkerJobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = ownerId, Kind = kind, ConnectionAlias = "personal" }, leases: null!);
 
     private sealed class RecordingClassificationStore : IMailClassificationStore
     {

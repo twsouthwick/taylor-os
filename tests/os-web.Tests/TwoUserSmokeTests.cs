@@ -252,12 +252,10 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             services.AddKeyedSingleton(provider, writer.For(provider));
         }
         services.AddConnectedAccountResolver();
-        services.AddScoped<BuildCleanupPreviewJobHandler>();
-        services.AddScoped<ApplyCleanupPlanJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, BuildCleanupPreviewJobHandler>(
-            MailJobKinds.BuildCleanupPreview, replaySafe: true));
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, ApplyCleanupPlanJobHandler>(
-            MailJobKinds.ApplyCleanupPlan, replaySafe: false));
+        services.AddJob<DashboardJobPayload, BuildCleanupPreviewJobHandler>(MailJobKinds.BuildCleanupPreview, replaySafe: true);
+        services.AddJob<DashboardJobPayload, ApplyCleanupPlanJobHandler>(MailJobKinds.ApplyCleanupPlan,
+            idempotencyKey: request => request.PreviewJobId is { } preview ? JobAdmission.CleanupConfirmKey(preview) : null);
+        services.AddPlatformJobRules();
         services.AddSingleton<JobWorker>();
         return services.BuildServiceProvider(validateScopes: true);
     }

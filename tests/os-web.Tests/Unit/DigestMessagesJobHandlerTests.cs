@@ -83,7 +83,7 @@ public sealed class DigestMessagesJobHandlerTests
         public FakeAgentFactory Agents { get; } = new(agent);
         public FakeThreadSource Source { get; } = new FakeThreadSource(new TayOs.Tests.Infrastructure.TestCurrentUser(Owner)).Add(Owner, Budget).Add(OtherOwner, Other);
         public FakeDigestStore Store { get; } = new();
-        public JobExecution Execution { get; } = new(new JobSnapshot
+        public JobExecution Execution { get; } = new WorkerJobExecution(new JobSnapshot
         {
             Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = MailJobKinds.DigestMessages, LeaseToken = Guid.NewGuid()
         }, leases: null!);
@@ -99,7 +99,7 @@ public sealed class DigestMessagesJobHandlerTests
                 .AddSingleton<TimeProvider>(new FakeTimeProvider(Now))
                 .BuildServiceProvider(validateScopes: true);
             await using var scope = services.CreateAsyncScope();
-            var job = services.GetServices<JobHandlerRegistration>().Single(registration => registration.Kind == MailJobKinds.DigestMessages);
+            var job = services.GetServices<JobRegistration>().Single(registration => registration.Kind == MailJobKinds.DigestMessages);
             Assert.True(job.ReplaySafe);
             var tampered = JsonSerializer.Serialize(new
             {

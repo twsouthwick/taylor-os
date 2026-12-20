@@ -77,7 +77,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var currentUser = new TestCurrentUser(alice);
         var jobSignals = new JobSignals();
         var jobCache = new ProtectedCache(new EphemeralDataProtectionProvider());
-        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes);
+        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes, registrations: TestJobRegistrations.Platform);
         await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(
             new TabWorkRequest("stale-preview", "mail", "confirm", Kind: MailJobKinds.ApplyCleanupPlan, PreviewJobId: preview.Job),
             replaySafe: true, default));

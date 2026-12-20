@@ -162,7 +162,7 @@ public sealed class NewsOpmlSyncTests
         {
             var queue = Substitute.For<IJobLeaseStore>();
             queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), default).Returns(true);
-            Execution = new(Job, queue);
+            Execution = new WorkerJobExecution(Job, queue);
             var state = new NewsOpmlSyncState(new HashSet<string>(), new HashSet<string>(), new HashSet<string>());
             Store.ReadForSyncAsync(ListId, Arg.Any<CancellationToken>()).Returns(configure?.Invoke(state) ?? state);
         }

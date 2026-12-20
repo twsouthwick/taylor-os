@@ -17,7 +17,7 @@ public sealed class EmbedMessagesJobHandlerTests
     private static readonly DashboardJobPayload Payload = new("mail", "Index Inbox", null);
     private static readonly EmbeddingSettings Settings = new("https://unused.example.test/embeddings", "synthetic-v1", "synthetic", 8);
     private readonly IMessageEmbeddingStore _store = Substitute.For<IMessageEmbeddingStore>();
-    private readonly JobExecution _execution = new(new JobSnapshot
+    private readonly JobExecution _execution = new WorkerJobExecution(new JobSnapshot
     {
         Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = MailJobKinds.EmbedMessages, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
     }, leases: null!);
@@ -151,7 +151,7 @@ public sealed class EmbedMessagesJobHandlerTests
     [Fact]
     public async Task AJobWithoutAConnectionIsRejected()
     {
-        var execution = new JobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = MailJobKinds.EmbedMessages }, leases: null!);
+        var execution = new WorkerJobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = MailJobKinds.EmbedMessages }, leases: null!);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Handler(new DeterministicEmbeddingGenerator()).RunAsync(Payload, execution, default));

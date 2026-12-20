@@ -53,7 +53,7 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         var currentUser = new TestCurrentUser(reader);
         var jobSignals = new JobSignals();
         var jobCache = new ProtectedCache(new EphemeralDataProtectionProvider());
-        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes);
+        var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes, registrations: TestJobRegistrations.Platform);
         var systemJobs = new PostgresJobSystemStore(factory, options, changes, jobSignals, jobCache);
         var enqueued = await queue.EnqueueAsync(
             new("refresh", "news", "Refresh news feeds", Kind: NewsJobKinds.RefreshNews), replaySafe: true, default);

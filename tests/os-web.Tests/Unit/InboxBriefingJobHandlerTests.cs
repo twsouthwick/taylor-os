@@ -75,7 +75,7 @@ public sealed class InboxBriefingJobHandlerTests
     private static Task<JobOutcome> RunAsync(FakeAIAgent agent, Source source) =>
         new DigestInboxBriefingJobHandler(new FakeAgentFactory(agent), source, Options.Create(new CopilotOptions()), TimeProvider.System)
             .RunAsync(new("mail", "Refresh Inbox briefing", null),
-                new JobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = MailJobKinds.DigestInboxBriefing,
+                new WorkerJobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = MailJobKinds.DigestInboxBriefing,
                     ConnectionAlias = Alias }, null!), default);
 
     private sealed class Source(IReadOnlyDictionary<string, BriefingCorrection>? corrections = null) : IInboxBriefingSource

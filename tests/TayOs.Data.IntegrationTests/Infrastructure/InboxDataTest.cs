@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests.Infrastructure;
@@ -42,7 +43,8 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public PostgresJobQueue QueueFor(Guid ownerId)
     {
         var user = new TestCurrentUser(ownerId);
-        return new(new UserDbContextFactory(user, Scoped.Factory), user, _signals, _cache, _changes);
+        return new(new UserDbContextFactory(user, Scoped.Factory), user, _signals, _cache, _changes,
+            registrations: TestJobRegistrations.Platform);
     }
     public PostgresJobSystemStore SystemJobs => new(Factory, QueueOptions, _changes, _signals, _cache);
 

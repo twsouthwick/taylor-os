@@ -68,6 +68,25 @@ public sealed class ConnectedAccountResolverTests
     }
 
     [Fact]
+    public async Task AFeaturePolicyRemovesTheFeaturesItDeniesForTheAccount()
+    {
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: false);
+        Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: false);
+        var policy = Substitute.For<IAccountFeaturePolicy>();
+        policy.AllowsAsync(Arg.Any<AccountGrant>(), Arg.Any<Type>(), Arg.Any<CancellationToken>()).Returns(true);
+        policy.AllowsAsync(Arg.Is<AccountGrant>(grant => grant.ConnectionId == "alias-1"), typeof(ICalendarWriteFeature),
+            Arg.Any<CancellationToken>()).Returns(false);
+        var resolver = CreateResolver(policy: policy);
+
+        var denied = (await resolver.GetAsync("alias-1", default))!;
+        Assert.Null(denied.Features.Get<ICalendarWriteFeature>());
+        Assert.Throws<InvalidOperationException>(() => denied.Features.GetRequiredFeature<ICalendarWriteFeature>());
+        Assert.NotNull(denied.Features.Get<ICalendarReadFeature>());
+        Assert.NotNull(denied.Features.Get<IInboxChangesFeature>());
+        Assert.NotNull((await resolver.GetAsync("alias-2", default))!.Features.Get<ICalendarWriteFeature>());
+    }
+
+    [Fact]
     public async Task TheAccountsChangeTokenFiresOnlyForItsOwnConnection()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail, cleanupEnabled: false);
@@ -332,7 +351,7 @@ public sealed class ConnectedAccountResolverTests
 
     private ConnectedAccountResolver CreateResolver(bool registerCalendar = true, bool registerCleanup = true,
         IDelegatedTokenRefresher? refresher = null, HttpClient? googleCalendar = null, bool registerCalendarChanges = true,
-        HttpMessageHandler? mail = null, Guid? owner = null)
+        HttpMessageHandler? mail = null, Guid? owner = null, IAccountFeaturePolicy? policy = null)
     {
         var user = owner ?? Owner;
         var settings = TestAccountProviders.Settings(key => key switch
@@ -373,6 +392,10 @@ public sealed class ConnectedAccountResolverTests
         {
             http.CreateClient(TestAccountProviders.GoogleCalendarClient).Returns(_ => googleCalendar ?? new HttpClient());
             services.AddSingleton(http);
+        }
+        if (policy is not null)
+        {
+            services.AddSingleton(policy);
         }
         var provider = services.BuildServiceProvider();
         return new ConnectedAccountResolver(_accounts[user], settings,

@@ -244,7 +244,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         {
             var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
             await handler.RunAsync(JsonSerializer.Deserialize<NewsRefreshPayload>(firstAttempt.Payload)!,
-                new JobExecution(firstAttempt, claimScope.ServiceProvider.GetRequiredService<IJobLeaseStore>()), default);
+                new WorkerJobExecution(firstAttempt, claimScope.ServiceProvider.GetRequiredService<IJobLeaseStore>()), default);
         }
 
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);
@@ -306,7 +306,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
         PostgresJobSystemStore.Register(services);
         services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
-        services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(NewsJobKinds.RefreshNews, replaySafe: true));
+        services.AddSingleton(JobRegistration.For<NewsRefreshPayload>(NewsJobKinds.RefreshNews, replaySafe: true)
+            with { Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue });
         services.AddOptions<JobRunnerOptions>();
     }
 

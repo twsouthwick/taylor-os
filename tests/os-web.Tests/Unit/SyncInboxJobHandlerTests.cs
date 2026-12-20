@@ -451,14 +451,14 @@ public sealed class SyncInboxJobHandlerTests
                 "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://tayos.example.test",
                 _ => null
             });
-            List<JobHandlerRegistration> handlers = embeddings
-                ? [JobHandlerRegistration.For<DashboardJobPayload>(MailJobKinds.EmbedMessages, replaySafe: true)]
+            List<JobRegistration> handlers = embeddings
+                ? [JobRegistration.For<DashboardJobPayload>(MailJobKinds.EmbedMessages, replaySafe: true)]
                 : [];
             var binder = new ConnectedAccountResolver(Accounts, settings, services.GetRequiredService<ConnectedAccountScopes>(),
                 tokenRefresher ?? new DelegatedTokenRefresher(), http, services, Time, Substitute.For<IOwnerChanges>(),
                 NullLogger<ConnectedAccountResolver>.Instance);
             Handler = new SyncInboxJobHandler(Accounts, binder, Inbox, Orchestrator, handlers, NullLogger<SyncInboxJobHandler>.Instance);
-            Execution = new JobExecution(new JobSnapshot
+            Execution = new WorkerJobExecution(new JobSnapshot
             {
                 Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = MailJobKinds.SyncInbox, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
             }, leases: null!);
