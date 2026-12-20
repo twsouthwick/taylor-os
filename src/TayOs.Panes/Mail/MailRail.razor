@@ -1,27 +1,35 @@
-@* Navigation: the folders with their counts, the Cleanup and Settings views, the mailboxes and the data disclosure. *@
+@inherits PaneControlComponent<MailRailData>
+
 <PaneRail Label="Mail navigation">
     <ChildContent>
-        @if (ShowFolders)
+        @if (Model.ShowFolders)
         {
             <PaneRailSection Title="Folders">
                 @foreach (var (group, title) in MailInboxState.Folders)
                 {
-                    <PaneRailItem @key="group" Text="@title" Count="Overview.Group(group).Total"
-                                  Selected="@(View == MailView.Inbox && Folder == group)" OnSelected="() => OnOpenFolder.InvokeAsync(group)" />
+                    <PaneRailItem @key="group" Text="@title" Count="Model.Overview.Group(group).Total"
+                                  Selected="@(Model.View == MailView.Inbox && Model.Folder == group)" OnSelected="() => Model.OnOpenFolder.InvokeAsync(group)" />
                 }
             </PaneRailSection>
         }
         <PaneRailSection Title="Tools">
-            @if (ShowFolders)
+            @if (Model.ShowFolders)
             {
-                <PaneRailItem Text="Briefing" Selected="@(View == MailView.Briefing)" OnSelected="() => OnShowView.InvokeAsync(MailView.Briefing)" />
-                <PaneRailItem Text="Cleanup" Selected="@(View == MailView.Cleanup)" OnSelected="() => OnShowView.InvokeAsync(MailView.Cleanup)" />
+                <PaneRailItem Text="Briefing" Selected="@(Model.View == MailView.Briefing)" OnSelected="() => Model.OnShowView.InvokeAsync(MailView.Briefing)" />
+                <PaneRailItem Text="Cleanup" Selected="@(Model.View == MailView.Cleanup)" OnSelected="() => Model.OnShowView.InvokeAsync(MailView.Cleanup)" />
             }
-            <PaneRailItem Text="Settings" Selected="@(View == MailView.Settings)" OnSelected="() => OnShowView.InvokeAsync(MailView.Settings)" />
+            <PaneRailItem Text="Settings" Selected="@(Model.View == MailView.Settings)" OnSelected="() => Model.OnShowView.InvokeAsync(MailView.Settings)" />
         </PaneRailSection>
-        @if (Mailboxes is not null)
+        @if (Model.Mailboxes.Count > 0)
         {
-            <PaneRailSection Title="Mailboxes">@Mailboxes</PaneRailSection>
+            <PaneRailSection Title="Mailboxes">
+                @foreach (var card in Model.Mailboxes)
+                {
+                    <MailboxCard @key="card.Mailbox.Alias" Mailbox="card.Mailbox" Freshness="@card.Freshness"
+                                 Syncing="card.Syncing" Classifying="card.Classifying" RequestPending="card.RequestPending"
+                                 OnSync="card.OnSync" OnClassify="card.OnClassify" />
+                }
+            </PaneRailSection>
         }
     </ChildContent>
     <Footer>
@@ -32,15 +40,3 @@
         </details>
     </Footer>
 </PaneRail>
-
-@code {
-    [Parameter, EditorRequired] public PaneInboxOverview Overview { get; set; } = PaneInboxOverview.Empty;
-    [Parameter] public bool ShowFolders { get; set; }
-    [Parameter] public MailView View { get; set; }
-    [Parameter] public PaneInboxGroup Folder { get; set; }
-    [Parameter] public EventCallback<PaneInboxGroup> OnOpenFolder { get; set; }
-    [Parameter] public EventCallback<MailView> OnShowView { get; set; }
-
-    /// <summary><see cref="MailboxCard"/>s for the connected mailboxes; null hides the section.</summary>
-    [Parameter] public RenderFragment? Mailboxes { get; set; }
-}

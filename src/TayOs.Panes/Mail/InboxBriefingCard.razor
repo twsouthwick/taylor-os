@@ -1,5 +1,5 @@
 @using Microsoft.Extensions.Logging
-@inherits PaneComponent
+@inherits PaneControlComponent<InboxBriefingData>
 @inject IInboxBriefingInputs Inputs
 @inject IAgentOrchestratorService Jobs
 @inject IPaneFailures Failures
@@ -192,19 +192,16 @@
 </section>
 
 @code {
-    [Parameter] public string? InitialMailbox { get; set; }
-    [Parameter] public EventCallback AttentionChanged { get; set; }
-
     private InboxBriefingState _state = default!;
     private string _fyiAction = "Archive";
 
     protected override void OnInitialized() => _state = new(Inputs, Jobs, Failures, Logger);
 
-    protected override Task OnParametersSetAsync() => _state.SetInputsAsync(Context.OwnerId, InitialMailbox, Context.WorkItems);
+    protected override Task OnParametersSetAsync() => _state.SetInputsAsync(Context.OwnerId, Model.InitialMailbox, Context.WorkItems);
 
     private Task RefreshAsync() => _state.RefreshAsync(() => Context.JobsChanged.InvokeAsync());
     private Task EditAsync(BriefingEditKind kind, string[] ids, int? index = null) =>
-        _state.EditAsync(new(kind, ids, index), () => AttentionChanged.InvokeAsync());
+        _state.EditAsync(new(kind, ids, index), () => Model.AttentionChanged.InvokeAsync());
     private Task ReviewAsync(BriefingCleanupScope scope) =>
         _state.ReviewAsync(scope, _fyiAction == "Delete", () => Context.JobsChanged.InvokeAsync());
     private Task ApplyAsync() => _state.ApplyAsync(() => Context.JobsChanged.InvokeAsync());

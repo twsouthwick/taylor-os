@@ -97,6 +97,7 @@ public sealed class PaneViewRegistrationTests
 
         List<Type> expectedControllers = [typeof(TodayTab)];
         if (calendar) expectedControllers.Add(typeof(CalendarTab));
+        if (mail) expectedControllers.Add(typeof(MailTab));
         expectedControllers.Add(typeof(NewsTab));
         if (mail) expectedControllers.Add(typeof(MessagesTab));
         expectedControllers.AddRange([typeof(AgentRunsTab), typeof(CopilotSessionsTab), typeof(TasksTab), typeof(AccountsTab)]);

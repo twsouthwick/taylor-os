@@ -1,9 +1,9 @@
-.cleanup-view {
+.cleanup-intro {
     display: flex;
     flex-direction: column;
     gap: 0.85rem;
 }
 
-.cleanup-view h3 {
+.cleanup-intro h3, .cleanup-intro p {
     margin: 0;
 }

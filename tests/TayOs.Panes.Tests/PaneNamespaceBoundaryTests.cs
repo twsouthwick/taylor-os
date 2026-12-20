@@ -80,7 +80,7 @@ public sealed class PaneNamespaceBoundaryTests
     [Fact]
     public void GeneratedRazorRenderCodeAndInjectedSharedInputsAreScanned()
     {
-        var dependencies = PaneNamespaceBoundary.DependenciesOf(typeof(MailTab)).ToArray();
+        var dependencies = PaneNamespaceBoundary.DependenciesOf(typeof(MessageList)).ToArray();
 
         Assert.Contains(dependencies, dependency =>
             dependency.Target == typeof(RenderTreeBuilder) && dependency.Via.EndsWith(".BuildRenderTree body", StringComparison.Ordinal));

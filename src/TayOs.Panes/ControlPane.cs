@@ -25,6 +25,8 @@ public abstract class ControlPane : PaneComponent
 
     protected CancellationToken Lifetime { get; }
     protected virtual string? Badge => null;
+    protected virtual string? CommandTitle => null;
+    protected virtual string? CommandLabel => null;
     protected virtual PaneArrangement Arrangement => PaneArrangement.Stacked;
     protected abstract IEnumerable<PaneControl> DescribeControls();
 
@@ -44,6 +46,8 @@ public abstract class ControlPane : PaneComponent
         builder.AddComponentParameter(3, nameof(PaneControlShell.Context), Context);
         builder.AddComponentParameter(4, nameof(PaneControlShell.Arrangement), Arrangement);
         builder.AddComponentParameter(5, nameof(PaneControlShell.Controls), DescribeControls().ToArray());
+        builder.AddComponentParameter(6, nameof(PaneControlShell.CommandTitle), CommandTitle);
+        builder.AddComponentParameter(7, nameof(PaneControlShell.CommandLabel), CommandLabel);
         builder.CloseComponent();
     }
 

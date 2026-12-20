@@ -93,7 +93,7 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
         try
         {
             var overview = await session.Inbox.GetOverviewAsync(Filter.ToQuery(new Dictionary<PaneInboxGroup, int>(_limits)), ct);
-            if (generation != _generation)
+            if (ct.IsCancellationRequested || generation != _generation)
             {
                 return;
             }
@@ -129,23 +129,23 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
     public Task ApplyFiltersAsync()
     {
         _limits.Clear();
-        return LoadAsync();
+        return LoadAsync(session.Lifetime);
     }
 
     /// <summary>
     /// Serves the open folder's rows from the loaded page and, when the list scrolls past it, raises that folder's
     /// limit by whole pages and reloads, so only what's been scrolled to is fetched and rendered.
     /// </summary>
-    public async ValueTask<ItemsProviderResult<PaneInboxMessage>> ProvideMessagesAsync(ItemsProviderRequest request)
+    public async ValueTask<ItemsProviderResult<PaneInboxMessage>> ProvideMessagesAsync(PaneInboxGroup group, ItemsProviderRequest request)
     {
-        var group = Folder;
         var page = Overview.Group(group);
         var needed = Math.Min(request.StartIndex + request.Count, page.Total);
         if (needed > page.Messages.Count && !LoadFailed)
         {
             var pageSize = Math.Max(1, session.Inbox.PageSize);
             _limits[group] = (needed + pageSize - 1) / pageSize * pageSize;
-            await LoadAsync(request.CancellationToken);
+            using var operation = CancellationTokenSource.CreateLinkedTokenSource(session.Lifetime, request.CancellationToken);
+            await LoadAsync(operation.Token);
             page = Overview.Group(group);
             await session.RenderAsync();
         }
@@ -161,7 +161,8 @@ public sealed class MailInboxState(MailPaneSession session, Func<IReadOnlyList<P
         try
         {
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                $"{(kind == MailJobKinds.SyncInbox ? "Sync" : "Classify")} {mailbox.DisplayName}", Kind: kind, ConnectionAlias: mailbox.Alias));
+                $"{(kind == MailJobKinds.SyncInbox ? "Sync" : "Classify")} {mailbox.DisplayName}", Kind: kind, ConnectionAlias: mailbox.Alias),
+                session.Lifetime);
             Message = $"{job.Title}: {job.StatusLabel}.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))

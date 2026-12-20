@@ -25,8 +25,6 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
     public bool IsSummarizing(PaneInboxMessage message) =>
         _summarizing.Contains(Key(message)) || Summary(message) is { IsTerminal: false };
 
-    public bool ShowsSimilar(PaneInboxMessage message) => _similar.ContainsKey(Key(message));
-
     /// <summary>Whether similar messages were requested, and the matches once loaded (null while loading).</summary>
     public bool TryGetSimilar(PaneInboxMessage message, out IReadOnlyList<PaneSimilarMessage>? matches) =>
         _similar.TryGetValue(Key(message), out matches);
@@ -42,7 +40,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
         {
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
                 thread ? "Summarize thread" : "Summarize message", Kind: MailJobKinds.SummarizeMessages,
-                ConnectionAlias: message.MailboxAlias, MessageId: message.MessageId, Thread: thread));
+                ConnectionAlias: message.MailboxAlias, MessageId: message.MessageId, Thread: thread), session.Lifetime);
             _summaries[key] = job.Id;
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
@@ -66,7 +64,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
     {
         try
         {
-            inbox.Message = await session.Inbox.SetHandledAsync(message.MailboxAlias, message.MessageId, handled, CancellationToken.None)
+            inbox.Message = await session.Inbox.SetHandledAsync(message.MailboxAlias, message.MessageId, handled, session.Lifetime)
                 ? handled ? "Marked handled in Taylor OS. Your mailbox was not changed." : "Moved back. Your mailbox was not changed."
                 : "That message is no longer in the saved Inbox.";
         }
@@ -82,7 +80,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
     {
         try
         {
-            inbox.Message = await session.Cleanup.KeepSenderAsync(message.MailboxAlias, message.MessageId, CancellationToken.None)
+            inbox.Message = await session.Cleanup.KeepSenderAsync(message.MailboxAlias, message.MessageId, session.Lifetime)
                 ? "Taylor OS will always keep this sender's mail in this mailbox. Your mailbox was not changed."
                 : "That sender can't be kept; its address is unknown.";
         }
@@ -104,7 +102,7 @@ public sealed class MailMessageActions(MailPaneSession session, MailInboxState i
         _similar[key] = null;
         try
         {
-            _similar[key] = await session.Inbox.FindSimilarAsync(message.MailboxAlias, message.MessageId, CancellationToken.None);
+            _similar[key] = await session.Inbox.FindSimilarAsync(message.MailboxAlias, message.MessageId, session.Lifetime);
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))
         {
