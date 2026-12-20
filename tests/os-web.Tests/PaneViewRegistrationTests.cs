@@ -1,6 +1,8 @@
+using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.AgentRuns;
@@ -9,7 +11,6 @@ using TayOs.Components.Panes.CopilotSessions;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
-using TayOs.Components.Panes.Overview;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Services.News;
@@ -34,7 +35,7 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(OverviewPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+            [typeof(TodayPaneView), typeof(CalendarPaneView), typeof(MailPaneView), typeof(NewsPaneView),
                 typeof(MessagesPaneView), typeof(TasksPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(AccountsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
@@ -62,21 +63,52 @@ public sealed class PaneViewRegistrationTests
         Assert.Same(inbox, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailPaneInbox)).ImplementationInstance);
     }
 
-    [Fact]
-    public void ComposesTheHostTabsInDashboardOrder()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar)
     {
-        var services = new ServiceCollection().AddPaneViews();
+        var services = new ServiceCollection().AddPaneViews(includeMail: mail, includeCalendar: calendar);
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
-        var tabs = scope.ServiceProvider.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
+        var manager = scope.ServiceProvider.GetRequiredService<PaneViewManager>();
+        var tabs = manager.Compose(new([], null, default, default));
 
-        Assert.Equal(
-            [("today", "Today"), ("calendar", "Calendar"), ("overview", "Overview"), ("mail", "Mail"), ("news", "News"), ("messages", "Messages"),
-                ("workstreams", "Workstreams"), ("agent-runs", "Agent runs"), ("copilot-sessions", "Copilot sessions"), ("accounts", "Accounts")],
-            tabs.Select(tab => (tab.Id, tab.Title)).ToArray());
+        List<(string, string)> expectedTabs = [("today", "Today")];
+        if (calendar) expectedTabs.Add(("calendar", "Calendar"));
+        if (mail) expectedTabs.Add(("mail", "Mail"));
+        expectedTabs.Add(("news", "News"));
+        if (mail) expectedTabs.Add(("messages", "Messages"));
+        expectedTabs.AddRange([("workstreams", "Workstreams"), ("agent-runs", "Agent runs"),
+            ("copilot-sessions", "Copilot sessions"), ("accounts", "Accounts")]);
+        Assert.Equal(expectedTabs, tabs.Select(tab => (tab.Id, tab.Title)));
+        Assert.Equal("◷", tabs[0].Icon);
 
-        Assert.Equal([("today-now-next", TodayItemPlacement.Top), ("today-needs-you", TodayItemPlacement.Primary),
-                ("today-agenda", TodayItemPlacement.Main), ("inbox-digest", TodayItemPlacement.Side)],
-            scope.ServiceProvider.GetRequiredService<PaneViewManager>().TodayItems().Select(item => (item.Id, item.Placement)).ToArray());
+        Assert.Equal(mail, services.Any(descriptor => descriptor.ServiceType == typeof(ITodayPaneInbox)));
+        Assert.Equal(calendar, services.Any(descriptor => descriptor.ServiceType == typeof(ICalendarPaneSource)));
+
+        List<(string, TodayItemPlacement)> expectedItems = [];
+        if (calendar) expectedItems.Add(("today-now-next", TodayItemPlacement.Top));
+        if (mail) expectedItems.Add(("today-needs-you", TodayItemPlacement.Primary));
+        if (calendar) expectedItems.Add(("today-agenda", TodayItemPlacement.Main));
+        expectedItems.AddRange([("today-job-attention", TodayItemPlacement.Side), ("today-recommendations", TodayItemPlacement.Side)]);
+        if (mail) expectedItems.Add(("inbox-digest", TodayItemPlacement.Side));
+        Assert.Equal(expectedItems, manager.TodayItems().Select(item => (item.Id, item.Placement)));
+    }
+
+    [Fact]
+    public async Task LegacyOverviewSelectionOpensTodayEvenWhenItIsNotFirst()
+    {
+        await using var context = new BunitContext();
+        context.Services.AddPaneViews(includeMail: false, includeCalendar: false);
+        var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
+        var shell = context.Render<DashboardShell>(parameters => parameters
+            .Add(component => component.Tabs, new[] { tabs[1], tabs[0] })
+            .Add(component => component.DefaultTabId, "overview")
+            .Add(component => component.ShowActivePane, false));
+
+        Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
     }
 }

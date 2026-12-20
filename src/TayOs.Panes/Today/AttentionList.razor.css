@@ -1,12 +1,3 @@
-.panel {
-    display: flex;
-    flex-direction: column;
-    gap: 0.9rem;
-    padding: 1rem 1.1rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--line);
-}
-
 .attention-list {
     display: flex;
     flex-direction: column;
@@ -30,7 +21,8 @@
     border-bottom: none;
 }
 
-.attention-heading {
+.attention-heading,
+.attention-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -39,4 +31,9 @@
 
 .attention-message {
     color: var(--text-muted);
+}
+
+.attention-heading,
+.attention-message {
+    overflow-wrap: anywhere;
 }

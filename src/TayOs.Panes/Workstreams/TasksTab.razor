@@ -19,12 +19,27 @@
 @code {
     private JobFilter _filter = JobFilter.All;
     private string? _selectedId;
+    private PaneDestination? _destination;
 
     private IReadOnlyList<WorkItemProgress> WorkItems => Context.WorkItems;
 
     // Job progress arrives with the context. A job's log can grow without changing its progress, so re-render the
     // selected job's log, which re-reads an unfinished job's entries, when the owner's jobs change.
     protected override void OnInitialized() => Watch(ChangeTopic.Jobs, () => Task.CompletedTask);
+
+    protected override void OnParametersSet()
+    {
+        // Keep manual selection and filters when the dashboard refreshes the jobs.
+        if (Navigation?.Current is { } destination && destination != _destination)
+        {
+            _destination = destination;
+            if (destination is { PaneId: "workstreams", ItemId: { } jobId })
+            {
+                _filter = JobFilter.All;
+                _selectedId = jobId;
+            }
+        }
+    }
 
     private IReadOnlyList<WorkItemProgress> Visible => WorkItems.Where(item => _filter.Matches(item)).ToArray();
 

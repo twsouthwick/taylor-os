@@ -8,6 +8,8 @@ public sealed record PaneDestination(string PaneId, string? Section = null, stri
         new("mail", "needs-you", mailbox, messageId);
 
     public static PaneDestination MailBriefing(string? mailbox = null) => new("mail", "briefing", mailbox);
+
+    public static PaneDestination WorkstreamJob(string jobId) => new("workstreams", ItemId: jobId);
 }
 
 public sealed record PaneNavigation(PaneDestination Current, EventCallback<PaneDestination> Navigate);

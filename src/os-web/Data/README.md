@@ -588,7 +588,7 @@ Refresh is manual only.
   follow open ones and dismissed items are tucked away with **Restore**. Every item, dismissed or not, links to its
   thread's card. Digest threads that aren't among the recent conversations listed (the list shows 50, the digest up to
   100) get cards under **Older conversations in your digest**; a thread no longer synced links to its digest entry.
-  Action items appear only in the Messages tab, not Today or Overview.
+  These action items appear only in the Messages tab, not Today.
 
 ## Copilot job handlers
 

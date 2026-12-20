@@ -140,8 +140,10 @@ Restarting Taylor OS revokes its locally stored sign-in sessions, which signs ou
 Taylor OS applies database updates automatically when it starts. To pin a version, set
 `TAYLOR_OS_IMAGE` in `.env`, for example `ghcr.io/twsouthwick/taylor-os:1.2.0`.
 
-The dashboard tabs are **Overview**, **Mail**, **News**, **Workstreams**, and **Accounts**. In
-**News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
+The dashboard opens on **Today**, which shows your schedule and Inbox when those features are enabled,
+plus jobs that need attention and up to three recommendations. The other tabs are **Calendar**,
+**Mail**, **News**, **Messages**, **Workstreams**, **Agent runs**, **Copilot sessions**, and **Accounts**.
+In **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
 with a reading list that changes, choose **Follow list** with the OPML file's URL: each refresh adds
 the feeds newly listed and unfollows the ones removed from it. You can rename, group, pause, or remove
 subscriptions; a list's feeds are removed by editing the list or unfollowing it. Active feeds refresh in the background every 15

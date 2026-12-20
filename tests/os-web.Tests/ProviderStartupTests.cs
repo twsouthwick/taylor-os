@@ -162,7 +162,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(mail, panes.Contains("mail"));
         Assert.Equal(mail, panes.Contains("messages"));
         Assert.Equal(calendar, panes.Contains("calendar"));
-        Assert.Equal(mail && calendar, panes.Contains("today"));
+        Assert.Equal("today", panes[0]);
         Assert.Contains("workstreams", panes);
 
         // Both module migrations have foreign keys to platform tables. Applying them on this empty database
