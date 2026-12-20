@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Today;
@@ -64,7 +65,9 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         ui.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxTriageStore>());
         ui.Services.AddSingleton(test.Alice.GetRequiredService<InboxBriefingStore>());
-        ui.Services.AddSingleton(new CalendarStore(new OwnerContexts(test.Factory).For(test.OwnerId), TimeProvider.System));
+        var agenda = Substitute.For<ICalendarAgenda>();
+        agenda.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { new CalendarAccount(outlook, "alice-outlook", null, [], null) });
+        ui.Services.AddSingleton(agenda);
         ui.Services.AddHybridCache();
         ui.Services.AddLogging();
         ui.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(

@@ -20,9 +20,6 @@ internal static class JobAdmission
     /// <summary>One apply job per confirmed cleanup preview.</summary>
     internal static string CleanupConfirmKey(Guid previewJobId) => $"confirm:{previewJobId:N}";
 
-    /// <summary>One apply job per confirmed calendar preview.</summary>
-    internal static string CalendarConfirmKey(Guid previewJobId) => $"calendar-confirm:{previewJobId:N}";
-
     internal static TabWorkRequest ScheduledNewsRefresh(long slot, DateTimeOffset dueBefore) =>
         new($"scheduled-news:{slot}", NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews)
         {
@@ -71,17 +68,4 @@ internal static class JobAdmission
         }
     }
 
-    internal static void ValidateCalendarChange(CalendarChangeRequest change)
-    {
-        _ = change.GetWindow();
-        if (!Valid(change.Destination) || change.Source is { } source && !Valid(source)
-            || change.Source == change.Destination || change.Source is null && change.RemoveMissing)
-        {
-            throw new CalendarChangeRejectedException("Select a destination and, for import, a different source calendar.");
-        }
-
-        static bool Valid(CalendarSelection? selection) =>
-            selection is not null && !string.IsNullOrWhiteSpace(selection.Connection) && selection.Connection.Length <= 120
-            && !string.IsNullOrWhiteSpace(selection.CalendarId) && selection.CalendarId.Length <= 1024;
-    }
 }

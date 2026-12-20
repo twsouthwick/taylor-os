@@ -26,6 +26,7 @@ For self-hosting, see [README.md](README.md).
 |---|---|
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache and Copilot/AIAgent adapters. |
 | `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core, `TayOs.Plugins` and the .NET base framework. |
+| `src/TayOs.Calendar` | Calendar sync, the encrypted agenda cache, preview and apply jobs, and the calendar schema. Only references Core and `TayOs.Plugins`; it works with any account provider that binds calendar features. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. |
@@ -40,8 +41,8 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
 | `src/TayOs.Panes/Messages` | The Messages pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Messages` namespace. It lists the owner's recent conversations (source, subject, participant and message counts, latest activity and Needs you) with each connection's last Inbox sync through `IMessagesPaneSource`, which carries no message text. The host adapter reads Core's `IMessageThreadSource` and the Inbox sync state; the pane generates no content. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
-| `src/TayOs.Panes/Today` | The Today pane (components, descriptor and scoped styles) in the shared Razor Class Library, with its `today.js` time-zone module in the library's `wwwroot`. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. Outlook and Inbox sync, persistence and job execution stay in the host and `TayOs.Data`. |
-| `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. It reads saved calendars through `ICalendarPaneSource` and queues import and clear jobs, for accounts whose provider supports calendar changes (Outlook today), through Core's `IAgentOrchestratorService`. Production inputs and job handlers stay in the web host. |
+| `src/TayOs.Panes/Today` | The Today pane (components, descriptor and scoped styles) in the shared Razor Class Library, with its `today.js` time-zone module in the library's `wwwroot`. It reads and changes owner-scoped calendar inclusion through `ICalendarPaneSource`, reads and marks Needs you mail through `ITodayPaneInbox`, builds the agenda, conflicts and free time with Core's `CalendarAgenda`, and queues calendar and Inbox refreshes through Core's `IAgentOrchestratorService`. |
+| `src/TayOs.Panes/Calendar` | The Calendar pane (component and descriptor) in the shared Razor Class Library. Like Today, it reads saved calendars through the host's `ICalendarPaneSource` adapter for Core's `ICalendarAgenda`. It queues import and clear jobs, for accounts whose provider supports calendar changes (Outlook today), through Core's `IAgentOrchestratorService`. |
 | `src/TayOs.AppHost` | Aspire composition root: starts the web app, PostgreSQL, Redis and development Authelia, and passes resource references and connection settings to the host. |
 | `src/TayOs.ServiceDefaults` | Shared health endpoints, service discovery registration, and privacy-filtered OpenTelemetry for `os-web`. |
 | `tests/os-web.Tests` | Host composition (including tab order), sign-in and startup migrations, host-owned providers, and durable job and pane-input wiring. See [its README](tests/os-web.Tests/README.md). |
@@ -156,6 +157,11 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
   returns a `JobOutcome` with a `JobResult`. Module-specific results go in a named section with
   `JobResult.WithSection` and `GetSection`. Throw `TransientJobException`, `JobReconnectException`
   or `JobFailedException` for the outcomes the worker maps.
+- **Transactional job admission.** A scoped `IJobAdmissionPolicy` checks a kind's request under
+  the queue's owner lock. It can select the connection from a confirmed preview and initialize
+  progress. Modules use `IJobStateStore` to check completed jobs and fence their writes on the
+  active lease. A kind registered for write receipts may report an in-flight write's outcome
+  after cancellation, but only while the original attempt holds the lease.
 - **Account sync.** `AddAccountSync<TFeature>(kind, interval, source, title)` queues `kind` every
   `interval` (at least a minute) for each account, of every owner, whose bound features include
   `TFeature`. `AccountSyncScheduler` lists due connections in a system scope, binds each account
@@ -450,6 +456,10 @@ dotnet ef migrations add <MigrationName> --project <PluginProject> --startup-pro
 
 `tests/TayOs.Testing.Plugin` is a working example. `TayOsDbContextDesignFactory.CreateOptions()` lists
 the model plugins the platform migration is generated with.
+
+`TayOs.Calendar` owns `calendar.settings` and the encrypted `calendar.change_plans`, with its
+own `calendar.__ef_migrations_calendar` history. The platform migration removing the old
+calendar columns does not copy their data. Calendar events still live only in the shared cache.
 
 ### Feed sources and RSS state
 

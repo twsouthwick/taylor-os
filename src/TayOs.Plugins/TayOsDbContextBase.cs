@@ -27,6 +27,10 @@ public abstract class TayOsDbContextBase : DbContext
     /// <summary>The owner this context reads and writes for, or null for a system context.</summary>
     public Guid? CurrentOwnerId { get; private set; }
 
+    /// <summary>Locks the current owner's row until the active transaction ends.</summary>
+    public virtual Task LockOwnerAsync(CancellationToken ct) =>
+        throw new NotSupportedException("This database context does not provide owner locks.");
+
     /// <summary>Binds a new context to an owner. A context cannot be rebound to a different owner.</summary>
     protected void BindOwner(Guid ownerId)
     {
@@ -153,4 +157,10 @@ public interface IUserDbContextFactory
 {
     /// <summary>Opens a context for the current user. Dispose it when the operation completes.</summary>
     Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>Opens an unbound context for cross-owner maintenance in a system scope.</summary>
+public interface ISystemDbContextFactory
+{
+    Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken ct);
 }

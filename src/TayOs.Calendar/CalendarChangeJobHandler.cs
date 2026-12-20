@@ -1,10 +1,17 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using TayOs.Accounts;
+using TayOs.Data;
 using TayOs.Models;
+using TayOs.Plugins;
+using TayOs.Services;
+using static TayOs.Calendar.CalendarChangeSafety;
 
-namespace TayOs.Services;
+namespace TayOs.Calendar;
 
-internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeSafety safety,
-    IConnectedAccountStore accounts, IConnectedAccountBinder binder, ConnectedAccountScopes scopes, TimeProvider clock,
+internal sealed class CalendarChangeJobHandler(CalendarChangePlans plans, CalendarChangeSafety safety, ITayOsUser user, TimeProvider clock,
     ILogger<CalendarChangeJobHandler> logger)
     : IJobHandler<DashboardJobPayload>
 {
@@ -12,15 +19,6 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
 
     // The destination's calendar name, such as "Outlook", once its account is bound.
     private string _label = "The calendar provider";
-
-    public static void Register(IServiceCollection services)
-    {
-        services.AddScoped<ICalendarChangeSafety, CalendarChangeSafety>();
-        services.AddJob<DashboardJobPayload, CalendarChangeJobHandler>(CalendarJobKinds.PreviewCalendarChanges, replaySafe: true);
-        // One apply job per confirmed preview.
-        services.AddJob<DashboardJobPayload, CalendarChangeJobHandler>(CalendarJobKinds.ApplyCalendarChanges,
-            idempotencyKey: request => request.PreviewJobId is { } preview ? JobAdmission.CalendarConfirmKey(preview) : null);
-    }
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
@@ -60,16 +58,16 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             throw Stale();
         }
 
-        var destination = await RequireScopeAsync(request.Destination.Connection, ct);
+        var destination = await safety.RequireConnectionAsync(request.Destination.Connection, ct);
         var source = request.Source is null ? null : request.Source.Connection == destination.Alias ? destination
-            : await RequireScopeAsync(request.Source.Connection, ct);
+            : await safety.RequireConnectionAsync(request.Source.Connection, ct);
         var (destinationCalendar, sourceCalendar) = await BindAsync(destination, source, ct);
         var changes = await destinationCalendar.PreviewAsync(request, sourceCalendar, ct);
-        await RequireCurrentAsync(destination, source, ct);
         var plan = new CalendarChangePlan(execution.OwnerId, execution.Id, clock.GetUtcNow() + PreviewLifetime,
             request, destination, source, changes);
+        await plans.SaveAsync(plan, execution.Lease, ct);
         var (_, end) = request.GetWindow();
-        var names = (await accounts.ListAsync(ct)).ToDictionary(account => account.Id, account => account.DisplayName);
+        var names = (await user.Accounts.ListAsync(ct)).ToDictionary(account => account.Alias, account => account.DisplayName);
         var destinationLabel = $"{names.GetValueOrDefault(destination.Alias, _label)} / {changes.DestinationName}";
         var scope = source is not null
             ? $"{names.GetValueOrDefault(source.Alias, _label)} / {changes.SourceName} → {destinationLabel}" : destinationLabel;
@@ -79,19 +77,16 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             .. changes.Notes.Select((note, index) => new TabSummary($"note-{index}", "Review note", note, Source: "Calendar")),
             .. changes.Actions.Select(action => new TabSummary(action.Key, action.Title, action.Label, action.Details, "Calendar"))
         ];
-        return new(new JobResult(summaries, [], 0, 0).WithCalendarPlan(plan),
+        var result = new JobResult(summaries, [], 0, 0);
+        return new(changes.Actions.Length == 0 ? result : result.WithSection(CalendarJobs.PreviewExpiresSection, new CalendarPreviewInfo(plan.Expires)),
             changes.Actions.Length == 0 ? "No calendar changes to apply." : $"Review the exact {_label} changes before applying.");
     }
 
     private async Task<JobOutcome> ApplyAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
         if (payload.CalendarPreviewId is not { } previewId || execution.Checkpoint != 0
-            || await queue.GetAsync(previewId, ct) is not { Status: WorkItemStatus.Completed } preview
-            || preview.Kind != CalendarJobKinds.PreviewCalendarChanges
-            || queue.ReadResult(preview)?.CalendarPlan is not { } plan || plan.Owner != execution.OwnerId
-            || plan.PreviewId != previewId || plan.Destination.Alias != execution.ConnectionAlias
-            || plan.Request.Destination.Connection != plan.Destination.Alias || plan.Request.Source?.Connection != plan.Source?.Alias
-            || plan.Changes.Actions.Length == 0 || plan.Expires <= clock.GetUtcNow())
+            || await plans.ReadCompletedAsync(previewId, ct) is not { } plan || plan.Owner != execution.OwnerId
+            || plan.Destination.Alias != execution.ConnectionAlias || plan.Expires <= clock.GetUtcNow())
         {
             throw Stale();
         }
@@ -156,6 +151,10 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
 
             async Task<IAsyncDisposable> BeforeWriteAsync(CancellationToken token)
             {
+                if (armed)
+                {
+                    throw new InvalidOperationException("A reviewed calendar change can only be sent once.");
+                }
                 var guard = await safety.GuardWriteAsync(execution.Lease, plan, token);
                 try
                 {
@@ -177,9 +176,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
                 summaries[index] = summaries[index] with { Value = state };
                 result = result with { Summaries = summaries };
                 // The receipt is saved even after cancellation, so only the worker's own attempt can record it.
-                var worker = execution as WorkerJobExecution
-                    ?? throw new InvalidOperationException("Calendar changes run only in the job worker.");
-                await worker.ReportCalendarReceiptAsync(execution.Checkpoint + 1,
+                await execution.ReportWriteReceiptAsync(execution.Checkpoint + 1,
                     (index + 1) * 99 / summaries.Length, message, result);
             }
         }
@@ -204,18 +201,21 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
     private async Task<ICalendarWriteFeature> BindAsync(CalendarConnection scope, CancellationToken ct,
         bool destination = false)
     {
-        var grant = await accounts.GetGrantAsync(scope.Alias, ct);
-        if (grant is null || grant.Revision != scope.Revision)
+        // The account has calendar changes only where its provider supports them and the grant includes calendar access.
+        var account = await user.Accounts.GetAsync(scope.Alias, ct);
+        if (scope != await safety.RequireConnectionAsync(scope.Alias, ct))
         {
             throw Stale();
         }
-        // The account has calendar changes only where its provider supports them and the grant includes calendar access.
-        var account = await binder.BindAsync(grant, ct) ?? throw Reconnect();
+        if (account is null)
+        {
+            throw Reconnect();
+        }
         if (destination)
         {
             _label = account.Provider.CalendarLabel;
         }
-        if (account.CalendarWrites is { } writes)
+        if (account.Features.Get<ICalendarWriteFeature>() is { } writes)
         {
             return writes;
         }
@@ -224,8 +224,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             throw new JobFailedException("calendar_changes_not_allowed",
                 "Calendar changes aren't allowed for this account. No calendar changes were made.");
         }
-        // Without the feature, a grant that lacks the scopes registered for calendar changes can be reconnected.
-        if (scopes.Requests(grant.Provider, typeof(ICalendarWriteFeature)) && !scopes.Allows(grant, typeof(ICalendarWriteFeature)))
+        if (account.Features.Get<AccountFeatureGrantRequirements>()?.Features.Contains(typeof(ICalendarWriteFeature)) == true)
         {
             throw Reconnect();
         }
@@ -233,22 +232,93 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             $"{account.Provider.CalendarLabel} calendars can't be changed here. No calendar changes were made.");
     }
 
-    private async Task<CalendarConnection> RequireScopeAsync(string alias, CancellationToken ct) =>
-        await safety.ReadAsync(alias, ct) ?? throw Stale();
-
     private async Task RequireCurrentAsync(CalendarConnection destination, CalendarConnection? source, CancellationToken ct)
     {
-        if (destination != await RequireScopeAsync(destination.Alias, ct)
-            || source is not null && source != await RequireScopeAsync(source.Alias, ct))
+        if (destination != await safety.RequireConnectionAsync(destination.Alias, ct)
+            || source is not null && source != await safety.RequireConnectionAsync(source.Alias, ct))
         {
             throw Stale();
         }
     }
 
-    private static JobFailedException Stale() =>
-        new("calendar_preview_stale",
-            "The calendar connections, calendars or events changed, or the preview expired. Create a fresh preview.");
-
     private static JobReconnectException Reconnect() =>
         new("Reconnect the account in Accounts, allow calendar write access, then create a fresh preview.", "calendar_reconnect");
+}
+
+internal sealed class CalendarPreviewAdmission(CalendarStore store) : IJobAdmissionPolicy
+{
+    public JobKind Kind => CalendarJobKinds.PreviewCalendarChanges;
+
+    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    {
+        var change = request.CalendarChange ?? throw new CalendarChangeRejectedException("Select calendars and a UTC date range.");
+        change.Validate();
+        if (request.ConnectionAlias != change.Destination.Connection
+            || await store.ReadConnectionAsync(db, change.Destination.Connection, ct) is null
+            || change.Source is { } source && await store.ReadConnectionAsync(db, source.Connection, ct) is null)
+        {
+            throw new CalendarChangeRejectedException("Select calendars from your own connections.");
+        }
+        return new(request.ConnectionAlias);
+    }
+
+    public void ValidateExisting(TabWorkRequest request, string payload)
+    {
+        if (JsonSerializer.Deserialize<DashboardJobPayload>(payload)?.CalendarChange != request.CalendarChange)
+        {
+            throw new CalendarChangeRejectedException("The request ID already belongs to a different calendar selection.");
+        }
+    }
+}
+
+internal sealed class CalendarApplyAdmission(CalendarStore store, CalendarChangePlans plans, IJobStateStore jobs) : IJobAdmissionPolicy
+{
+    public JobKind Kind => CalendarJobKinds.ApplyCalendarChanges;
+
+    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    {
+        if (request.CalendarChange is not null || request.PreviewJobId is not { } id
+            || await plans.ReadCompletedAsync(db, id, ct) is not { } plan
+            || request.ConnectionAlias is { } alias && alias != plan.Destination.Alias
+            || plan.Expires <= await jobs.DatabaseTimeAsync(db, ct) || !await IsCurrentAsync(store, db, plan, ct))
+        {
+            throw new CalendarChangeRejectedException(
+                "Confirm a current calendar preview. Create a fresh preview if it expired or the connection changed.");
+        }
+        return new(plan.Destination.Alias, plan.InitialApplyResult());
+    }
+
+    public void ValidateExisting(TabWorkRequest request, string payload) =>
+        throw new CalendarChangeRejectedException("That calendar preview was already used. Create a fresh preview.");
+}
+
+internal sealed class CalendarWriteReceipts : IJobWriteReceiptPolicy
+{
+    public JobKind Kind => CalendarJobKinds.ApplyCalendarChanges;
+}
+
+internal static class CalendarChangeJobRegistration
+{
+    extension(ITayOsBuilder builder)
+    {
+        internal ITayOsBuilder AddCalendarChangeJobs()
+        {
+            builder.AddJob<DashboardJobPayload, CalendarChangeJobHandler>(CalendarJobKinds.PreviewCalendarChanges, replaySafe: true,
+                connection: JobConnection.Required, createPayload: request => new(request.Source, request.Title, request.Description)
+                {
+                    CalendarChange = request.CalendarChange
+                });
+            builder.AddJob<DashboardJobPayload, CalendarChangeJobHandler>(CalendarJobKinds.ApplyCalendarChanges,
+                idempotencyKey: request => request.PreviewJobId is { } id ? $"calendar-confirm:{id:N}" : null,
+                connection: JobConnection.Required, createPayload: request => new(request.Source, request.Title, request.Description)
+                {
+                    CalendarPreviewId = request.PreviewJobId
+                });
+            var services = builder.Builder.Services;
+            services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, CalendarPreviewAdmission>());
+            services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, CalendarApplyAdmission>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobWriteReceiptPolicy, CalendarWriteReceipts>());
+            return builder;
+        }
+    }
 }

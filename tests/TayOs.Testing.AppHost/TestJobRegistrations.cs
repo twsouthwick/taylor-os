@@ -22,10 +22,6 @@ internal static class TestJobRegistrations
         {
             IdempotencyKey = request => request.PreviewJobId is { } preview ? JobAdmission.CleanupConfirmKey(preview) : null
         },
-        Rule(CalendarJobKinds.ApplyCalendarChanges) with
-        {
-            IdempotencyKey = request => request.PreviewJobId is { } preview ? JobAdmission.CalendarConfirmKey(preview) : null
-        },
     ];
 
     /// <summary>Adds the admission rules of the kinds <paramref name="services"/> doesn't register yet.</summary>

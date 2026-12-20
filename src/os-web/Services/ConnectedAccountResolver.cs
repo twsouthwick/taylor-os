@@ -24,12 +24,20 @@ internal sealed class ConnectedAccountResolver(
         (await accounts.ListAsync(ct)).Select(account => new ConnectedAccountSummary(
             account.Id, account.Provider, account.DisplayName, account.CleanupEnabled, account.Capabilities)).ToArray();
 
-    public async Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct)
+    public async Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct) =>
+        (await ResolveAsync(alias, ct)).Account;
+
+    public async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(string alias, CancellationToken ct)
     {
         // Watch before reading, so a reconnect or setting change that commits during the read still fires the token.
         var changed = changes.Watch(ChangeTopic.Account(alias));
         var grant = await accounts.GetGrantAsync(alias, ct);
-        return grant is null || grant.ConnectionId != alias ? null : await BindAsync(grant, changed, ct);
+        if (grant is null || grant.ConnectionId != alias)
+        {
+            return (null, false);
+        }
+        var account = await BindAsync(grant, changed, ct);
+        return (account, account is null);
     }
 
     public Task<IConnectedAccount?> BindAsync(AccountGrant grant, CancellationToken ct) =>
@@ -49,6 +57,11 @@ internal sealed class ConnectedAccountResolver(
         provider.BindFeatures(new AccountBinding(grant, tokens, client, feature => scopes.Allows(grant, feature), services,
             isCurrentClient), features);
         await ApplyPoliciesAsync(grant, features, ct);
+        var requirements = scopes.MissingGrants(grant);
+        if (requirements.Count > 0)
+        {
+            features.Set(new AccountFeatureGrantRequirements(requirements));
+        }
         return new ConnectedAccount(grant.ConnectionId, provider.Kind,
             string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features), changed);
     }

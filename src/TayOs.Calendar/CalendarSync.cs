@@ -1,59 +1,55 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Polly;
+using TayOs.Accounts;
+using TayOs.Data;
 using TayOs.Models;
+using TayOs.Plugins;
+using TayOs.Services;
 
-namespace TayOs.Services;
+namespace TayOs.Calendar;
 
-internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnectedAccountStore accounts,
-    IConnectedAccountBinder binder, CalendarAgendaCache agenda, TimeProvider clock,
+internal sealed class SyncCalendarJobHandler(CalendarStore store, ITayOsUser user, CalendarAgendaCache agenda, TimeProvider clock,
     ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes)
     : IJobHandler<DashboardJobPayload>
 {
-    public static void Register(IServiceCollection services)
-    {
-        services.AddScoped<CalendarStore>();
-        services.AddScoped<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
-        services.TryAddSingleton<CalendarAgendaCache>();
-        // A manual or scheduled refresh is acknowledged as the account's active refresh.
-        services.AddJob<DashboardJobPayload, SyncCalendarJobHandler>(CalendarJobKinds.SyncCalendar, replaySafe: true,
-            coalescing: JobCoalescing.SameKindAndConnection);
-        // Every account with calendar reads refreshes on Today's agenda interval, including its first refresh after connecting.
-        services.AddAccountSync<ICalendarReadFeature>(CalendarJobKinds.SyncCalendar, CalendarAgendaCache.RefreshInterval,
-            "Today", "Scheduled calendar refresh");
-    }
-
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
-        string? connected = null;
+        CalendarConnection? connected = null;
         var label = "Calendar";
         var service = "the calendar provider";
         try
         {
             var alias = execution.ConnectionAlias ?? throw ConnectionChanged();
             execution.Log.LogInformation("Checking the calendar connection and permissions.");
-            var grant = await accounts.GetGrantAsync(alias, ct);
-            var account = grant is null ? null : await binder.BindAsync(grant, ct);
+            var connection = await store.ReadConnectionAsync(alias, ct);
+            if (connection is null)
+            {
+                throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+            }
+            var (account, providerUnavailable) = await user.Accounts.ResolveAsync(alias, ct);
             // The account binds calendar reads only when its provider supports them and the grant includes calendar access.
             if (account?.IsNotAllowed<ICalendarReadFeature>() == true)
             {
                 throw new JobFailedException("calendar_not_allowed", "Calendar refresh isn't allowed for this account.");
             }
-            if (grant is null || account?.Calendar is not { } calendar)
+            if (account?.Features.Get<ICalendarReadFeature>() is not { } calendar)
             {
                 // A calendar grant whose provider is no longer configured can't refresh, so its cached agenda is dropped too.
-                if (account is null && grant?.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar) == true)
+                if (providerUnavailable)
                 {
-                    connected = alias;
+                    connected = connection;
                 }
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             }
             label = account.Provider.CalendarLabel;
             service = account.Provider.Service;
-            connected = alias;
+            connected = connection;
             // Read the generation before the provider: a later reconnect or disconnect bumps it, so this write can't
             // become readable under the new connection state.
-            var scope = await accounts.GetCacheScopeAsync(alias, ct) ?? throw ConnectionChanged();
+            var scope = CacheScope.Connection(execution.OwnerId, connection.Alias, connection.Generation);
 
             // Pad the UTC window for the viewer's zone and modest staleness between refreshes.
             var utcDay = new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date, TimeSpan.Zero);
@@ -64,9 +60,9 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             var calendars = await calendar.ReadCalendarsAsync(from, until, ct);
 
             execution.Log.LogInformation("Saving the refreshed agenda.");
-            EnsureSaved(await store.MarkSyncedAsync(execution.Lease, grant, ct), ct);
+            EnsureSaved(await store.MarkSyncedAsync(execution.Lease, connection, ct), ct);
             await agenda.SaveAsync(scope, new CalendarSnapshot(from, until, calendars), ct);
-            changes.Publish(execution.OwnerId, CalendarChangeTopics.Calendar(grant.ConnectionId));
+            changes.Publish(execution.OwnerId, CalendarTopics.Calendar(connection.Alias));
             return new(new([], [], 1, 0), $"{label} calendars refreshed.");
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
@@ -74,7 +70,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             // The provider rejected the grant (or it was revoked); the agenda cached with it must not be served again.
             if (connected is not null)
             {
-                await accounts.BumpCacheGenerationAsync(connected, CancellationToken.None);
+                await store.InvalidateCacheAsync(connected, CancellationToken.None);
             }
             throw new JobReconnectException("Reconnect this account in Accounts before refreshing its calendars.", "calendar_reconnect");
         }
@@ -135,4 +131,34 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
 
     private static JobFailedException ConnectionChanged() =>
         new("calendar_connection_changed", "The connection changed. Queue a new calendar refresh.");
+}
+
+internal sealed class CalendarSyncAdmission(CalendarStore store) : IJobAdmissionPolicy
+{
+    public JobKind Kind => CalendarJobs.Sync;
+
+    public async Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
+    {
+        if (request.ConnectionAlias is not { } alias || await store.ReadConnectionAsync(db, alias, ct) is null)
+        {
+            throw new InvalidOperationException("Select an owned account with calendar access to refresh its calendars.");
+        }
+        return new(alias);
+    }
+}
+
+internal static class CalendarSyncRegistration
+{
+    extension(ITayOsBuilder builder)
+    {
+        internal ITayOsBuilder AddCalendarSync()
+        {
+            builder.AddJob<DashboardJobPayload, SyncCalendarJobHandler>(CalendarJobs.Sync, replaySafe: true,
+                coalescing: JobCoalescing.SameKindAndConnection, connection: JobConnection.Required);
+            builder.AddAccountSync<ICalendarReadFeature>(CalendarJobs.Sync, CalendarAgendaCache.RefreshInterval,
+                "Today", "Scheduled calendar refresh");
+            builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, CalendarSyncAdmission>());
+            return builder;
+        }
+    }
 }

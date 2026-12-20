@@ -16,7 +16,5 @@ internal sealed class ConnectedAccount : IOwnedEntity
 
     /// <summary>What the latest grant for this connection allows Taylor OS to read.</summary>
     public ConnectedAccountCapabilities Capabilities { get; set; } = ConnectedAccountCapabilities.Mail;
-    public string? ExcludedCalendarIds { get; set; }
-    public DateTimeOffset? CalendarSyncedAt { get; set; }
     public AccountConnection Mailbox { get; init; } = null!;
 }

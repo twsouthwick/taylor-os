@@ -1,9 +1,12 @@
 using System.Globalization;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Plugins;
+using TayOs.Services;
 
-namespace TayOs.Services;
+namespace TayOs.Calendar;
 
 /// <summary>
-/// Holds each Outlook connection's calendar window in the shared, owner- and connection-scoped cache. There is
+/// Holds each connection's calendar window in the shared, owner- and connection-scoped cache. There is
 /// no PostgreSQL copy of calendar events (#99): a successful refresh writes the window, and Today reads it. The
 /// cached window spans every calendar in UTC, so calendar inclusion and the device time zone are applied when
 /// Today reads it and take effect immediately.
@@ -32,4 +35,16 @@ internal sealed class CalendarAgendaCache(ISharedCache cache)
     public static string RefreshKey(string connectionId, long generation, DateTimeOffset now) =>
         string.Create(CultureInfo.InvariantCulture,
             $"calendar-refresh:{connectionId}:g{generation}:{now.ToUnixTimeSeconds() / (long)RefreshInterval.TotalSeconds}");
+}
+
+internal static class CalendarAgendaCacheRegistration
+{
+    extension(ITayOsBuilder builder)
+    {
+        internal ITayOsBuilder AddCalendarAgendaCache()
+        {
+            builder.Builder.Services.TryAddSingleton<CalendarAgendaCache>();
+            return builder;
+        }
+    }
 }

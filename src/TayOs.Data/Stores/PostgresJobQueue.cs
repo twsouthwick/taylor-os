@@ -39,13 +39,16 @@ internal sealed partial class PostgresJobQueue(
     ProtectedCache cache,
     IOwnerChangePublisher changes,
     TimeProvider? time = null,
-    IEnumerable<JobRegistration>? registrations = null) : IJobQueue
+    IEnumerable<JobRegistration>? registrations = null,
+    IEnumerable<IJobAdmissionPolicy>? admissionPolicies = null) : IJobQueue
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     // Kinds without a registration are admitted with the defaults: the connection's lane and no coalescing.
     private readonly IReadOnlyDictionary<JobKind, JobRegistration> _registrations =
         (registrations ?? []).GroupBy(registration => registration.Kind).ToDictionary(group => group.Key, group => group.First());
+    private readonly IReadOnlyDictionary<JobKind, IJobAdmissionPolicy> _admissionPolicies =
+        (admissionPolicies ?? []).ToDictionary(policy => policy.Kind);
 
     private JobRegistration? Registration(JobKind kind) => _registrations.GetValueOrDefault(kind);
 
@@ -87,36 +90,16 @@ internal sealed partial class PostgresJobQueue(
         var db = locked.Db;
         var ownerId = db.RequiredOwnerId;
 
-        var alias = request.ConnectionAlias;
-        var key = Registration(request.Kind)?.IdempotencyKey?.Invoke(request) ?? JobAdmission.RequestKey(request.Id);
-        CalendarChangePlan? calendarPlan = null;
-        if (request.Kind == CalendarJobKinds.PreviewCalendarChanges)
+        var registration = Registration(request.Kind);
+        var policy = _admissionPolicies.GetValueOrDefault(request.Kind);
+        if (policy is not null)
         {
-            var change = request.CalendarChange ?? throw new CalendarChangeRejectedException("Select calendars and a UTC date range.");
-            JobAdmission.ValidateCalendarChange(change);
-            if (alias != change.Destination.Connection || await CalendarChangeSafety.ReadAsync(db, alias, ct) is null
-                || change.Source is { } source && await CalendarChangeSafety.ReadAsync(db, source.Connection, ct) is null)
-            {
-                throw new CalendarChangeRejectedException("Select Outlook calendars from your own connections.");
-            }
+            replaySafe = (registration ?? throw new InvalidOperationException($"No handler is registered for {request.Kind}.")).ReplaySafe;
         }
-        else if (request.Kind == CalendarJobKinds.ApplyCalendarChanges)
-        {
-            var preview = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
-                && j.Kind == CalendarJobKinds.PreviewCalendarChanges && j.Status == WorkItemStatus.Completed, ct);
-            if (preview is null || !cache.TryReadJobResult(preview.ToSnapshot(), out var review)
-                || review?.CalendarPlan is not { } plan || plan.Owner != ownerId || plan.PreviewId != preview.Id
-                || plan.Changes.Actions.Length == 0 || plan.Destination.Alias != preview.ConnectionAlias
-                || plan.Request.Destination.Connection != plan.Destination.Alias || plan.Request.Source?.Connection != plan.Source?.Alias
-                || request.CalendarChange is not null || alias is not null && alias != plan.Destination.Alias
-                || plan.Expires <= await PostgresJobSystemStore.DatabaseTimeAsync(db, ct) || !await CalendarChangeSafety.IsCurrentAsync(db, plan, ct))
-            {
-                throw new CalendarChangeRejectedException("Confirm a current Outlook calendar preview. Create a fresh preview if it expired or the connection changed.");
-            }
-            calendarPlan = plan;
-            alias = plan.Destination.Alias;
-            replaySafe = false;
-        }
+        var admission = policy is null ? new JobAdmissionDecision(request.ConnectionAlias)
+            : await policy.AdmitAsync(request, db, ct);
+        var alias = admission.ConnectionAlias;
+        var key = registration?.IdempotencyKey?.Invoke(request) ?? JobAdmission.RequestKey(request.Id);
         if (request.Kind == MailJobKinds.ApplyCleanupPlan)
         {
             var preview = await db.Jobs.SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
@@ -146,12 +129,6 @@ internal sealed partial class PostgresJobQueue(
             throw new InvalidOperationException("The selected connection does not belong to this owner.");
         }
 
-        if (request.Kind == CalendarJobKinds.SyncCalendar && !await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == alias
-                && (a.Capabilities & ConnectedAccountCapabilities.Calendar) != 0, ct))
-        {
-            throw new InvalidOperationException("Select an owned account with calendar access to refresh its calendars.");
-        }
-
         if (request.MessageId is { } messageId && (request.Kind != MailJobKinds.SummarizeMessages
             || messageId.Length is 0 or > JobAdmission.MaxMessageIdLength
             || !await db.InboxMessages.AnyAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId, ct)))
@@ -167,20 +144,11 @@ internal sealed partial class PostgresJobQueue(
         var existing = await db.Jobs.SingleOrDefaultAsync(j => j.IdempotencyKey == key, ct);
         if (existing is not null)
         {
-            if (calendarPlan is not null)
-            {
-                throw new CalendarChangeRejectedException("That calendar preview was already used. Create a fresh preview.");
-            }
             if (existing.Kind != request.Kind || existing.ConnectionAlias != alias)
             {
                 throw new InvalidOperationException("The request ID already belongs to a different job.");
             }
-            if (request.Kind == CalendarJobKinds.PreviewCalendarChanges
-                && JsonSerializer.Deserialize<DashboardJobPayload>(existing.Payload)?.CalendarChange != request.CalendarChange)
-            {
-                throw new CalendarChangeRejectedException("The request ID already belongs to a different calendar selection.");
-            }
-
+            policy?.ValidateExisting(request, existing.Payload);
             await RequireConfirmedDigestAsync(db, request, existing, ct);
             return existing;
         }
@@ -192,6 +160,7 @@ internal sealed partial class PostgresJobQueue(
                 throw new InvalidOperationException("The request ID already belongs to a different job.");
             }
 
+            policy?.ValidateExisting(request, aliased.Payload);
             await RequireConfirmedDigestAsync(db, request, aliased, ct);
             return aliased;
         }
@@ -206,7 +175,7 @@ internal sealed partial class PostgresJobQueue(
                 ?? throw new InboxTriageNotDueException();
 
         string payload;
-        if (Registration(request.Kind)?.CreatePayload(request) is { } modulePayload)
+        if (registration?.CreatePayload(request) is { } modulePayload)
         {
             payload = modulePayload;
         }
@@ -222,23 +191,22 @@ internal sealed partial class PostgresJobQueue(
             payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description,
                 request.MessageId, request.Thread)
             {
-                CalendarChange = request.Kind == CalendarJobKinds.PreviewCalendarChanges ? request.CalendarChange : null,
-                CalendarPreviewId = calendarPlan?.PreviewId,
                 CleanupChat = request.CleanupChat,
                 BriefingCleanup = request.BriefingCleanup,
                 InboxTriageConsentId = triageConsent
             });
         }
 
-        var job = NewJob(request.Kind, Lane(request.Kind, alias), alias, key, replaySafe, payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
+        var job = NewJob(request.Kind, Lane(request.Kind, alias), alias, key, replaySafe,
+            payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
         if (request.Kind == MailJobKinds.ApplyCleanupPlan)
         {
             // The owner confirms the exact, unexpired preview they reviewed; it binds this one apply job.
             await CleanupPlanStore.ConfirmAsync(db, request.PreviewJobId!.Value, request.ConfirmationDigest, job.Id, _time.GetUtcNow(), ct);
         }
-        if (calendarPlan is not null)
+        if (admission.InitialResult is { } result)
         {
-            job.Result = cache.SealJobResult(ownerId, job.ExecutionId, JsonSerializer.Serialize(calendarPlan.InitialApplyResult()));
+            job.Result = cache.SealJobResult(ownerId, job.ExecutionId, JsonSerializer.Serialize(result));
         }
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct);

@@ -11,7 +11,7 @@ internal static class JobLeaseLock
     /// Locks this attempt's job row inside the caller's transaction, so the caller's writes commit only
     /// while this attempt still holds its lease. A newer attempt can't claim the job until they commit.
     /// </summary>
-    internal static async Task<JobLeaseState> LockAsync(this JobLease lease, TayOsDbContext db, CancellationToken cancellationToken)
+    internal static async Task<JobLeaseState> LockAsync(this JobLease lease, TayOsDbContextBase db, CancellationToken cancellationToken)
     {
         if (db.CurrentOwnerId != lease.OwnerId)
         {

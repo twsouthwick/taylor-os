@@ -56,7 +56,7 @@ internal sealed class PostgresAgentOrchestrator(
             job.UpdatedAt, result?.Summaries ?? [], result?.Recommendations ?? [], job.Kind, job.ConnectionAlias,
             job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0)
         {
-            CalendarPreviewExpires = result?.CalendarPlan is { Changes.Actions.Length: > 0 } plan ? plan.Expires : null,
+            CalendarPreviewExpires = result?.GetSection<CalendarPreviewInfo>(CalendarJobs.PreviewExpiresSection)?.Expires,
             ConfirmedCalendarPreviewId = calendarPreviewId
         };
 

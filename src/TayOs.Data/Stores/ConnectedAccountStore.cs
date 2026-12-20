@@ -185,7 +185,7 @@ internal sealed class ConnectedAccountStore(
     }
 
     // An atomic upsert, so concurrent bumps never lose an increment. It joins the caller's transaction, if any.
-    private static Task<int> BumpCacheGenerationAsync(TayOsDbContext db, Guid ownerId, string connectionId, CancellationToken ct) =>
+    internal static Task<int> BumpCacheGenerationAsync(TayOsDbContextBase db, Guid ownerId, string connectionId, CancellationToken ct) =>
         db.Database.ExecuteSqlAsync($"""
             INSERT INTO connection_cache_generations ("OwnerId", "ConnectionId", "Generation")
             VALUES ({ownerId}, {connectionId}, 1)

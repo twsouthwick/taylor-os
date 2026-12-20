@@ -92,6 +92,8 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         }
     }
 
+    public override Task LockOwnerAsync(CancellationToken ct) => LockUserAsync(ct);
+
     private IQueryable<Guid> UserLockQuery()
     {
         if (CurrentOwnerId is not Guid ownerId || Database.CurrentTransaction is null)
