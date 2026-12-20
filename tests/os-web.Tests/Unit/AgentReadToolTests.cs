@@ -4,7 +4,9 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using Npgsql;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -65,6 +67,7 @@ public sealed class AgentReadToolTests
     [InlineData("consent", "agent_inference_not_authorized")]
     [InlineData("grant", "agent_target_access")]
     [InlineData("oversized", "agent_tool_limit")]
+    [InlineData("database", "agent_run_database")]
     public async Task DeniesDisclosureEvenIfTheBackendSwallowsTheToolFailure(string scenario, string errorCode)
     {
         using var test = new Harness(TestAgentTools.Feed);
@@ -72,12 +75,14 @@ public sealed class AgentReadToolTests
         {
             if (scenario == "consent") test.ConsentRevision = null;
             if (scenario == "grant") test.GrantRevision = null;
+            if (scenario == "database") throw new NpgsqlException("Never return this.", new TimeoutException());
             return scenario == "oversized" ? new('a', AgentRunToolSession.MaxResultBytes + 1) : "Never return this.";
         };
 
-        var error = await Assert.ThrowsAsync<JobFailedException>(() => test.ExecuteAsync("personal.agent", async request =>
-            await Assert.ThrowsAsync<JobFailedException>(() => Assert.Single(request.Tools).InvokeAsync(new()).AsTask())));
+        var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.ExecuteAsync("personal.agent", async request =>
+            await Assert.ThrowsAnyAsync<JobFailureException>(() => Assert.Single(request.Tools).InvokeAsync(new()).AsTask())));
         Assert.Equal(errorCode, error.ErrorCode);
+        Assert.Equal(scenario == "database" ? typeof(TransientJobException) : typeof(JobFailedException), error.GetType());
         Assert.Single(test.Reads);
         Assert.DoesNotContain("Never return this.", error.Message);
     }
@@ -141,6 +146,23 @@ public sealed class AgentReadToolTests
         await mail.Received(1).ReadMessagesAsync("selected", 2, Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task CalendarToolKeepsShiftedAllDayEventsUntilTheirActualEnd()
+    {
+        var agenda = Substitute.For<ICalendarAgenda>();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 1, 0, 0, TimeSpan.Zero));
+        var day = new DateOnly(2026, 12, 20);
+        var midnight = new DateTimeOffset(2026, 12, 21, 0, 0, 0, TimeSpan.Zero);
+        agenda.ReadIncludedCalendarAsync("account", "calendar", Arg.Any<CancellationToken>()).Returns(new CalendarReadSelection(
+            new("calendar", "Selected", [
+                new("shifted", null, "Still ongoing", midnight.AddHours(-16), midnight.AddHours(8), day, day.AddDays(1),
+                    "busy", "none", false),
+                new("date-only", null, "Already ended", midnight.AddDays(-1), midnight, day, day.AddDays(1), "busy", "none", false)
+            ]), Guid.Empty));
+        var result = await new ReadAgentCalendar(clock, agenda).ReadAsync(new(Guid.NewGuid(), new("account", "calendar")), new(), default);
+        Assert.Equal("shifted", Assert.Single(result.UntrustedSourceItems).Reference);
+    }
+
     private sealed class Harness : IDisposable
     {
         private readonly ServiceProvider _services;
@@ -176,8 +198,9 @@ public sealed class AgentReadToolTests
             }
             Selection = new(toolId, Target);
             _user = TestUsers.User(Owner);
-            Access.ReadRevisionAsync(Target, Arg.Any<CancellationToken>()).Returns(_ => GrantRevision);
-            Access.ReadRevisionAsync(OtherTarget, Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
+            Access.ReadRevisionAsync(Target, Arg.Any<CancellationToken>())
+                .Returns(_ => GrantRevision is { } grant ? new AgentSourceRevision(grant) : null);
+            Access.ReadRevisionAsync(OtherTarget, Arg.Any<CancellationToken>()).Returns(new AgentSourceRevision(Guid.NewGuid()));
             _consent.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => ConsentRevision);
             var source = Substitute.For<ITestAgentReadSource>();
             source.ReadAsync(Arg.Any<Guid>(), Arg.Any<AgentToolResource>(), Arg.Any<CancellationToken>()).Returns(call =>

@@ -6,21 +6,26 @@ using TayOs.Services.News;
 
 namespace TayOs.Services.AgentRuns;
 
+internal readonly record struct AgentSourceRevision(Guid Grant, Guid Selection = default);
+
 internal interface IAgentSourceAccess
 {
-    Task<Guid?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct);
+    Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct);
 }
 
 internal sealed class AgentSourceAccess(IConnectedAccountStore accounts, IConnectedAccountBinder binder,
-    ICalendarAgenda calendar, NewsSubscriptionStore news) : IAgentSourceAccess
+    NewsSubscriptionStore news, IServiceProvider services) : IAgentSourceAccess
 {
-    public async Task<Guid?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct) => target switch
+    public async Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct) => target switch
     {
-        AgentOwnerTarget => Guid.Empty,
-        AgentAccountTarget account => await AccountRevisionAsync<IInboxChangesFeature>(account.Alias, ct),
-        AgentCalendarTarget selected => await AccountRevisionAsync<ICalendarReadFeature>(selected.AccountAlias, ct) is { } revision
-            && await calendar.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct) is not null ? revision : null,
-        AgentFeedTarget feed => await news.ReadModelFeedRevisionAsync(feed.FeedId, ct),
+        AgentOwnerTarget => new(Guid.Empty),
+        AgentAccountTarget account => services.GetService<IMailContentSource>() is not null
+            && await AccountRevisionAsync<IInboxChangesFeature>(account.Alias, ct) is { } grant ? new(grant) : null,
+        AgentCalendarTarget selected => services.GetService<ICalendarAgenda>() is { } calendar
+            && await AccountRevisionAsync<ICalendarReadFeature>(selected.AccountAlias, ct) is { } grant
+            && await calendar.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct) is { } selection
+                ? new(grant, selection.Revision) : null,
+        AgentFeedTarget feed => await news.ReadModelFeedRevisionAsync(feed.FeedId, ct) is { } grant ? new(grant) : null,
         _ => null
     };
 

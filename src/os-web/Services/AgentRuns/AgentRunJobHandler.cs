@@ -128,6 +128,6 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
     internal static JobFailedException InferenceDisabled() => new("agent_inference_disabled",
         "Hosted inference for agent runs is disabled. Ask the operator to enable AgentRuns:AllowHostedInference.");
 
-    private static TransientJobException AccessUnavailable() =>
+    internal static TransientJobException AccessUnavailable() =>
         new("Taylor OS couldn't read the agent configuration or current access.", "agent_run_database");
 }

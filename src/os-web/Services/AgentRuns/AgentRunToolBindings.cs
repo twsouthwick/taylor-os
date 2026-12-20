@@ -1,10 +1,11 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using TayOs.Data;
 
 namespace TayOs.Services.AgentRuns;
 
-internal sealed record AgentSourceApproval(AgentRunToolSelection Selection, Guid Revision);
+internal sealed record AgentSourceApproval(AgentRunToolSelection Selection, AgentSourceRevision Revision);
 internal sealed record AgentRunAuthorization(Guid OwnerId, Guid InferenceRevision, AgentSourceApproval[] Sources)
 {
     internal bool Matches(AgentRunToolSelection[] selections) => OwnerId != Guid.Empty && InferenceRevision != Guid.Empty
@@ -93,7 +94,7 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
         {
             var grant = await ResolveNamedAsync(tool, owner, named.Key, ct);
             return grant is not null && grant.Resource.GetType() == tool.ResourceType
-                ? new(tool, new(selection, grant.Revision), grant.Resource) : throw AccessChanged();
+                ? new(tool, new(selection, new(grant.Revision)), grant.Resource) : throw AccessChanged();
         }
         if (resource is null || resource.GetType() != tool.ResourceType
             || await access.ReadRevisionAsync(selection.Target, ct).WaitAsync(ct) is not { } revision)
@@ -110,7 +111,7 @@ internal sealed class AgentRunToolBindings(IServiceProvider services, ICurrentUs
         {
             return await tool.ResolveNamedScopeAsync(services, owner, key, ct).WaitAsync(ct);
         }
-        catch (Exception exception) when (!ct.IsCancellationRequested && !TayOs.Data.TransientDatabaseFailure.IsTransient(exception))
+        catch (Exception exception) when (!ct.IsCancellationRequested && !TransientDatabaseFailure.IsTransient(exception))
         {
             throw new JobFailedException("agent_target_unavailable", "A selected tool could not check access to its source.");
         }
@@ -132,9 +133,9 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     private readonly SemaphoreSlim _serial = new(1);
     private volatile bool _closed;
     private int _calls;
-    private JobFailedException? _failure;
+    private JobFailureException? _failure;
 
-    internal JobFailedException? Failure => Volatile.Read(ref _failure);
+    private JobFailureException? Failure => Volatile.Read(ref _failure);
 
     public AIFunction Create(AgentRunToolBindings.Binding binding) => new ReadFunction(this, binding);
 
@@ -185,8 +186,10 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
         catch (Exception exception)
         {
             // Tool/SDK boundaries must not echo an exception containing input, provider data or a tool payload.
-            var failure = exception switch
+            JobFailureException failure = exception switch
             {
+                TransientJobException { ErrorCode: "agent_run_database" } => AgentRunJobHandler.AccessUnavailable(),
+                _ when TransientDatabaseFailure.IsTransient(exception) => AgentRunJobHandler.AccessUnavailable(),
                 JobFailedException { ErrorCode: "agent_target_access" } => AgentRunToolBindings.AccessChanged(),
                 JobFailedException { ErrorCode: "agent_inference_not_authorized" } => AgentRunToolBindings.ConsentChanged(),
                 JobFailedException { ErrorCode: "agent_inference_disabled" } => AgentRunJobHandler.InferenceDisabled(),

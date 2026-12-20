@@ -27,11 +27,16 @@ internal sealed record AgentExcerpts(AgentExcerpt[] UntrustedSourceItems)
             && !item.Reference.Any(char.IsControl) && item.Title.Length <= MaxTitle && item.Excerpt?.Length is not > MaxExcerpt);
 }
 
-internal sealed class ReadAgentMail(IMailContentSource mail) : IAgentToolHandler<AgentAccountResource, RecentItemsArguments, AgentExcerpts>
+internal sealed class ReadAgentMail(IMailContentSource? mail = null) : IAgentToolHandler<AgentAccountResource, RecentItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentAccountResource> context, RecentItemsArguments arguments,
-        CancellationToken ct) => new([.. (await mail.ReadMessagesAsync(context.Resource.Alias, arguments.Count, ct))
-            .Take(arguments.Count).Select(message => AgentExcerpts.Item(message.Id, message.Subject, message.ReceivedAt, message.Body))]);
+        CancellationToken ct)
+    {
+        var source = mail ?? throw AgentRunToolBindings.AccessChanged();
+        var messages = await source.ReadMessagesAsync(context.Resource.Alias, arguments.Count, ct);
+        return new([.. messages.Take(arguments.Count)
+            .Select(message => AgentExcerpts.Item(message.Id, message.Subject, message.ReceivedAt, message.Body))]);
+    }
 }
 
 internal sealed class ReadAgentNews(NewsSubscriptionStore news) : IAgentToolHandler<AgentFeedResource, RecentItemsArguments, AgentExcerpts>
@@ -41,18 +46,19 @@ internal sealed class ReadAgentNews(NewsSubscriptionStore news) : IAgentToolHand
             .Select(entry => AgentExcerpts.Item(entry.Key, entry.Title, entry.Timestamp, entry.Excerpt))]);
 }
 
-internal sealed class ReadAgentCalendar(ICalendarAgenda agenda, TimeProvider clock)
+internal sealed class ReadAgentCalendar(TimeProvider clock, ICalendarAgenda? agenda = null)
     : IAgentToolHandler<AgentCalendarResource, RecentItemsArguments, AgentExcerpts>
 {
     public async Task<AgentExcerpts> ReadAsync(AgentToolContext<AgentCalendarResource> context, RecentItemsArguments arguments,
         CancellationToken ct)
     {
         var selected = context.Resource;
-        var calendar = await agenda.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct)
+        var source = agenda ?? throw AgentRunToolBindings.AccessChanged();
+        var selection = await source.ReadIncludedCalendarAsync(selected.AccountAlias, selected.CalendarId, ct)
             ?? throw AgentRunToolBindings.AccessChanged();
         var now = clock.GetUtcNow();
-        var today = DateOnly.FromDateTime(now.UtcDateTime);
-        return new([.. calendar.Events.Where(item => !item.IsCancelled && (item.AllDayEnd is { } end ? end > today : item.End > now))
+        // Adapters preserve shifted end instants and represent date-only bounds as exclusive UTC midnights.
+        return new([.. selection.Calendar.Events.Where(item => !item.IsCancelled && item.End > now)
             .OrderBy(item => item.Start).ThenBy(item => item.Id, StringComparer.Ordinal).Take(arguments.Count)
             .Select(item => AgentExcerpts.Item(item.Id, item.Title, item.Start))]);
     }

@@ -97,7 +97,7 @@ public sealed class AgentRunDeadlineTests
             var consent = Guid.NewGuid();
             _consent.ReadAsync(Arg.Any<CancellationToken>()).Returns(consent);
             var input = new AgentRunInput(Guid.NewGuid(), new("test.agent", "v1", "Read the selected feed.",
-                [selection]), AgentRunTrigger.Manual, true, new(owner.Id, consent, [new(selection, Guid.NewGuid())]));
+                [selection]), AgentRunTrigger.Manual, true, new(owner.Id, consent, [new(selection, new(Guid.NewGuid()))]));
             Payload = new(input.SnapshotId);
             Claim = new()
             {
@@ -117,9 +117,9 @@ public sealed class AgentRunDeadlineTests
     private sealed class StalledAccess : IAgentSourceAccess
     {
         public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource<Guid?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<AgentSourceRevision?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<Guid?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct)
+        public Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct)
         {
             Started.SetResult(ct);
             return Result.Task;

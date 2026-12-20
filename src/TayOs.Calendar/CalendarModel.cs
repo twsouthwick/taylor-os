@@ -9,6 +9,7 @@ internal sealed class CalendarSettingsRow : IOwnedEntity
     public Guid OwnerId { get; set; }
     public required string ConnectionAlias { get; init; }
     public string? ExcludedCalendarIds { get; set; }
+    public string? AgentSelectionRevisions { get; set; }
     public DateTimeOffset? SyncedAt { get; set; }
 }
 
@@ -32,6 +33,7 @@ internal sealed class CalendarModel : IDbModelBuilderPlugin
         settings.ToTable("settings");
         settings.HasKey(row => new { row.OwnerId, row.ConnectionAlias });
         settings.Property(row => row.ExcludedCalendarIds).HasColumnType("jsonb");
+        settings.Property(row => row.AgentSelectionRevisions).HasColumnType("jsonb");
         settings.HasOne<AccountConnection>().WithMany()
             .HasForeignKey(row => new { row.OwnerId, row.ConnectionAlias }).OnDelete(DeleteBehavior.Cascade);
 

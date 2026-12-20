@@ -175,6 +175,15 @@ public sealed class AgentRunTests(PostgresFixture postgres)
         Assert.Equal(("public", "public excerpt", timestamp), (item.Reference, item.Excerpt, item.Timestamp!.Value));
         Assert.Null(await otherStore.ReadModelFeedRevisionAsync(selected.Id, default));
         Assert.Empty(await otherStore.ReadModelFeedExcerptsAsync(selected.Id, 10, default));
+        var beforePause = await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default);
+        var selectedView = Assert.Single(await ownerStore.ListAsync(), feed => feed.Id == selected.Id);
+        Assert.Equal(NewsEditResult.Updated, await ownerStore.EditAsync(selected.Id, selectedView.Version, selected.Title, null, paused: true));
+        Assert.Null(await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default));
+        var pausedView = Assert.Single(await ownerStore.ListAsync(), feed => feed.Id == selected.Id);
+        Assert.Equal(NewsEditResult.Updated, await ownerStore.EditAsync(selected.Id, pausedView.Version, selected.Title, null, paused: false));
+        var resumedRevision = await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default);
+        Assert.NotNull(resumedRevision);
+        Assert.NotEqual(beforePause, resumedRevision);
         Assert.True(await ownerStore.RemoveAsync(selected.Id));
         Assert.Null(await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default));
         Assert.Empty(await ownerStore.ReadModelFeedExcerptsAsync(selected.Id, 10, default));
@@ -212,8 +221,8 @@ public sealed class AgentRunTests(PostgresFixture postgres)
 
     private sealed class FeedAccess(ICurrentUser user, ToolAccess access) : IAgentSourceAccess
     {
-        public Task<Guid?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct) =>
-            Task.FromResult(access.Resolve(user.User.Id, target));
+        public Task<AgentSourceRevision?> ReadRevisionAsync(AgentRunTarget target, CancellationToken ct) =>
+            Task.FromResult<AgentSourceRevision?>(access.Resolve(user.User.Id, target) is { } grant ? new(grant) : null);
     }
 
     private sealed class FakeAgent : IAgentFactory

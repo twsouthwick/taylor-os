@@ -166,8 +166,9 @@ publishes the final result only through its lease- and cancellation-checked fini
 The handler binds only selected tool IDs and their exact typed job targets in the claimed owner's scope.
 Each selection binds one tool to one resource. Model arguments have no authority to choose an owner,
 account, calendar or feed. The host checks current grants and the approval revision before dispatch, before
-each tool retrieval and again before disclosing a result. Reconnecting a grant or revoking and re-enabling
-inference consent cannot transfer an older run or schedule to the replacement approval. No tool is implicitly available.
+each tool retrieval and again before disclosing a result. Reconnecting an account, pausing a feed, excluding a calendar,
+or revoking inference consent invalidates prior approvals for that source or owner even after access is restored.
+No tool is implicitly available.
 
 ### Agent tools
 
