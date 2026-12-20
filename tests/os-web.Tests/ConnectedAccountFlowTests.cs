@@ -64,7 +64,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
 
         await PostgresTestDatabase.ApplyMigrationsAsync(factory);
 
-        var grants = await db.ConnectedAccounts.OrderBy(account => account.ProviderAccountId).ToArrayAsync();
+        var grants = await db.ConnectedAccounts.IgnoreQueryFilters().OrderBy(account => account.ProviderAccountId).ToArrayAsync();
         Assert.Equal([ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.All,
             ConnectedAccountAccess.MailRead], grants.Select(account => account.Access));
         Assert.All(grants, account =>

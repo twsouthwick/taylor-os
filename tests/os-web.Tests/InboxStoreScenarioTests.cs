@@ -61,8 +61,9 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await using var test = await CreateAsync(postgres);
         var (mailbox, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "mail");
         var (calendarOnly, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountSettings.Google, "narrow");
-        await test.SeedAsync(test.OwnerId, mailbox, Message("a", "Keep visible"));
-        await test.SeedAsync(test.OwnerId, calendarOnly, Message("b", "Hide after narrowing"));
+        var receivedAt = test.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(-1);
+        await test.SeedAsync(test.OwnerId, mailbox, Message("a", "Keep visible") with { ReceivedAt = receivedAt });
+        await test.SeedAsync(test.OwnerId, calendarOnly, Message("b", "Hide after narrowing") with { ReceivedAt = receivedAt });
         Assert.Equal(2, (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.Count);
         var threadSource = test.Alice.GetRequiredService<IMessageThreadSource>();
         var before = await threadSource.ListRecentThreadsAsync(new(), default);
