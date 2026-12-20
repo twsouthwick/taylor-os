@@ -1,40 +1,28 @@
-<PaneRail Label="Messages navigation" Footer="Footer">
-    <PaneRailSection Title="Conversations">
-        <PaneRailItem Text="Recent" Count="@RecentCount" Selected="@(View == MessagesView.Recent)"
-                      OnSelected="() => ViewChanged.InvokeAsync(MessagesView.Recent)" />
-        <PaneRailItem Text="Needs you" Count="@NeedsYouCount" Selected="@(View == MessagesView.NeedsYou)"
-                      OnSelected="() => ViewChanged.InvokeAsync(MessagesView.NeedsYou)" />
-        @if (OlderCount > 0)
-        {
-            <PaneRailItem Text="Older in digest" Count="@OlderCount" Selected="@(View == MessagesView.Older)"
-                          OnSelected="() => ViewChanged.InvokeAsync(MessagesView.Older)" />
-        }
-    </PaneRailSection>
-    <PaneRailSection Title="Copilot">
-        <PaneRailItem Text="Action items" Count="@OpenActionCount" Selected="@(View == MessagesView.ActionItems)"
-                      OnSelected="() => ViewChanged.InvokeAsync(MessagesView.ActionItems)" />
-        <PaneRailItem Text="Digest" Count="@TopicCount" Selected="@(View == MessagesView.Digest)"
-                      OnSelected="() => ViewChanged.InvokeAsync(MessagesView.Digest)" />
-    </PaneRailSection>
+@inherits PaneControlComponent<MessagesRailData>
+
+<PaneRail Label="Messages navigation">
+    <ChildContent>
+        <PaneRailSection Title="Conversations">
+            <PaneRailItem Text="Recent" Count="@Model.RecentCount" Selected="@(Model.View == MessagesView.Recent)"
+                          OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.Recent)" />
+            <PaneRailItem Text="Needs you" Count="@Model.NeedsYouCount" Selected="@(Model.View == MessagesView.NeedsYou)"
+                          OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.NeedsYou)" />
+            @if (Model.OlderCount > 0)
+            {
+                <PaneRailItem Text="Older in digest" Count="@Model.OlderCount" Selected="@(Model.View == MessagesView.Older)"
+                              OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.Older)" />
+            }
+        </PaneRailSection>
+        <PaneRailSection Title="Copilot">
+            <PaneRailItem Text="Action items" Count="@Model.OpenActionCount" Selected="@(Model.View == MessagesView.ActionItems)"
+                          OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.ActionItems)" />
+            <PaneRailItem Text="Digest" Count="@Model.TopicCount" Selected="@(Model.View == MessagesView.Digest)"
+                          OnSelected="() => Model.ViewChanged.InvokeAsync(MessagesView.Digest)" />
+        </PaneRailSection>
+    </ChildContent>
+    <Footer>
+        <ConnectionFreshness Connections="Model.Connections" Now="Model.Now" />
+        <p class="messages-note">Taylor OS reads its saved copy of your Inbox and doesn't change your mailbox.</p>
+        <p class="copilot-disclosure">@CopilotDisclosure.MessagesDigest</p>
+    </Footer>
 </PaneRail>
-
-@code {
-    [Parameter] public MessagesView View { get; set; }
-
-    [Parameter] public EventCallback<MessagesView> ViewChanged { get; set; }
-
-    [Parameter] public int RecentCount { get; set; }
-
-    [Parameter] public int NeedsYouCount { get; set; }
-
-    [Parameter] public int OlderCount { get; set; }
-
-    /// <summary>Open action items, or null when there's no digest.</summary>
-    [Parameter] public int? OpenActionCount { get; set; }
-
-    /// <summary>Digest topics, or null when there's no digest.</summary>
-    [Parameter] public int? TopicCount { get; set; }
-
-    /// <summary>Small print below the navigation, such as Inbox freshness.</summary>
-    [Parameter] public RenderFragment? Footer { get; set; }
-}

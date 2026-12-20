@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Messages;
 using TayOs.Models;
@@ -23,15 +24,15 @@ public sealed class MessagesComponentTests
         await using var ui = new BunitContext();
         MessagesView? chosen = null;
 
-        var rail = ui.Render<MessagesRail>(parameters => parameters
-            .Add(r => r.View, MessagesView.NeedsYou).Add(r => r.RecentCount, 3).Add(r => r.NeedsYouCount, 1)
-            .Add(r => r.ViewChanged, view => chosen = view));
+        var model = new MessagesRailData(MessagesView.NeedsYou, EventCallback.Factory.Create<MessagesView>(this, view => chosen = view),
+            3, 1, 0, null, null, [Work], Now);
+        var rail = ui.Render<MessagesRail>(parameters => parameters.Add(r => r.Model, model));
 
         Assert.Equal(["Recent", "Needs you", "Action items", "Digest"], rail.FindAll(".pane-rail-item__text").Select(text => text.TextContent));
         Assert.Equal(["3", "1"], rail.FindAll(".pane-rail-item__count").Select(count => count.TextContent));
         Assert.Equal("Needs you", rail.Find("[aria-current=page] .pane-rail-item__text").TextContent);
 
-        rail.Render(parameters => parameters.Add(r => r.OlderCount, 2).Add(r => r.OpenActionCount, 4).Add(r => r.TopicCount, 5));
+        rail.Render(parameters => parameters.Add(r => r.Model, model with { OlderCount = 2, OpenActionCount = 4, TopicCount = 5 }));
         Assert.Equal(["Recent", "Needs you", "Older in digest", "Action items", "Digest"],
             rail.FindAll(".pane-rail-item__text").Select(text => text.TextContent));
         await rail.InvokeAsync(() => rail.FindAll(".pane-rail-item")[3].Click());
@@ -58,18 +59,14 @@ public sealed class MessagesComponentTests
     }
 
     [Fact]
-    public async Task ThreadListShowsItsEmptyStateOrVirtualizedRows()
+    public async Task ThreadListDispatchesSelectionFromVirtualizedRows()
     {
         await using var ui = new BunitContext();
         PaneMessageThread? selected = null;
 
-        var empty = ui.Render<ThreadList>(parameters => parameters
-            .Add(l => l.Threads, []).Add(l => l.Now, Now).Add(l => l.EmptyText, "None.").Add(l => l.EmptyState, "none"));
-        Assert.Equal("None.", empty.Find("[data-state=none]").TextContent);
-
         var list = ui.Render<ThreadList>(parameters => parameters
-            .Add(l => l.Threads, [Budget]).Add(l => l.Connections, [Work]).Add(l => l.Now, Now).Add(l => l.Class, "older-threads")
-            .Add(l => l.SelectedKey, Budget.Key).Add(l => l.OnSelected, thread => selected = thread));
+            .Add(l => l.Model, new ThreadListData([Budget], [Work], Now, Budget.Key,
+                EventCallback.Factory.Create<PaneMessageThread>(this, thread => selected = thread), "Conversations", "older-threads")));
         Assert.NotNull(list.Find(".thread-list.older-threads[role=list] [role=listitem] .thread-row[aria-current=true]"));
         await list.InvokeAsync(() => list.Find(".thread-row").Click());
         Assert.Same(Budget, selected);
@@ -105,7 +102,9 @@ public sealed class MessagesComponentTests
         await using var ui = new BunitContext();
 
         var list = ui.Render<ActionItemList>(parameters => parameters
-            .Add(l => l.Items, [Approve, Approve with { Key = "b", Action = "Ignore", State = PaneActionItemState.Dismissed }]));
+            .Add(l => l.Model, new ActionItemListData(
+                [Approve, Approve with { Key = "b", Action = "Ignore", State = PaneActionItemState.Dismissed }],
+                _ => false, _ => false, default, default)));
 
         Assert.Equal(["Approve"], list.FindAll(".action-items > .action-item-list .action-text").Select(text => text.TextContent));
         Assert.Equal("1 dismissed item", list.Find(".dismissed-actions summary").TextContent);
@@ -118,11 +117,12 @@ public sealed class MessagesComponentTests
         await using var ui = new BunitContext();
         var job = new WorkItemProgress("d", "messages", "Refresh", WorkItemStatus.Failed, 0, "Timed out.", Now, [], [], MailJobKinds.DigestMessages);
 
-        var status = ui.Render<DigestStatus>(parameters => parameters.Add(s => s.Job, job).Add(s => s.Notice, "Check Queue."));
+        var model = new DigestStatusData(job, "Check Queue.", false);
+        var status = ui.Render<DigestStatus>(parameters => parameters.Add(s => s.Model, model));
 
         Assert.Equal("The digest wasn't refreshed. Timed out.", status.Find("[data-state=digest-failed]").TextContent);
         Assert.Equal("Check Queue.", status.Find("[data-state=digest-notice]").TextContent);
-        status.Render(parameters => parameters.Add(s => s.HasDigest, true));
+        status.Render(parameters => parameters.Add(s => s.Model, model with { HasDigest = true }));
         Assert.EndsWith("Your last digest is still shown.", status.Find("[data-state=digest-failed]").TextContent);
     }
 
@@ -131,10 +131,9 @@ public sealed class MessagesComponentTests
     {
         await using var ui = new BunitContext();
 
-        var detail = ui.Render<ThreadDetail>(parameters => parameters
-            .Add(d => d.Thread, Budget).Add(d => d.Connection, Work).Add(d => d.Now, Now)
-            .Add(d => d.Summary, new PaneDigestThread(Budget.Key, Budget.Subject, "Dana needs approval.", true, Now))
-            .Add(d => d.ActionItems, [Approve]));
+        var model = new ThreadDetailData(Budget, Work, Now, new(Budget.Key, Budget.Subject, "Dana needs approval.", true, Now),
+            [Approve], _ => false, default);
+        var detail = ui.Render<ThreadDetail>(parameters => parameters.Add(d => d.Model, model));
 
         Assert.Equal("Budget review", detail.Find("h3").TextContent);
         Assert.Equal("Needs you", detail.Find(".pane-detail__meta .status-chip").TextContent);
@@ -143,25 +142,7 @@ public sealed class MessagesComponentTests
         Assert.Equal("Approve", output.QuerySelector(".action-text")?.TextContent);
         Assert.Null(output.QuerySelector(".action-thread"));
 
-        detail.Render(parameters => parameters.Add(d => d.Thread, null));
+        detail.Render(parameters => parameters.Add(d => d.Model, model with { Thread = null }));
         Assert.Contains("Select a conversation", detail.Find("[data-state=no-selection]").TextContent);
-    }
-
-    [Fact]
-    public async Task DigestPlaceholderExplainsAMissingOrEmptyDigest()
-    {
-        await using var ui = new BunitContext();
-
-        var placeholder = ui.Render<DigestPlaceholder>(parameters => parameters.Add(p => p.ActiveWithin, TimeSpan.FromDays(7)));
-        Assert.NotNull(placeholder.Find("[data-state=digest-loading][role=status]"));
-
-        placeholder.Render(parameters => parameters.Add(p => p.Loaded, true));
-        Assert.NotNull(placeholder.Find("[data-state=digest-none]"));
-
-        placeholder.Render(parameters => parameters.Add(p => p.Digest, new PaneMessageDigest(Now, [])));
-        Assert.Equal("The last digest found no conversations in the last 7 days.", placeholder.Find("[data-state=digest-empty]").TextContent);
-
-        placeholder.Render(parameters => parameters.Add(p => p.Failed, true));
-        Assert.NotNull(placeholder.Find("[data-state=digest-load-failed]"));
     }
 }

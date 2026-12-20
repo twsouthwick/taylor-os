@@ -52,6 +52,8 @@ Use the built-in text, state, button and list controls where possible. For a spe
 
 For Settings examples, see Queue's separate filter, virtualized list and detail controls and Accounts' form controls. Keep existing antiforgery POSTs in narrow renderers, with authorization and approvals enforced by the host endpoints.
 
+For pane examples, see Calendar's typed form and job-review controls and Messages' separate rail, virtualized list and detail. Keep drafts, selection and action routing in the controller so they survive relevant data reloads.
+
 `IPaneView.RegisterServices` is for services that `TayOs.Panes` can construct itself. Use `TryAddSingleton`, `TryAddScoped` or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections. Register host-owned services and persistence in `os-web` and runtime resources in `src/TayOs.AppHost`.
 
 Build pane changes with `dotnet build src/os-web/os-web.csproj --nologo`, and run the pane's tests with `dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj --filter 'FullyQualifiedName~TayOs.Panes.Tests.<Pane>' --nologo` (replace `<Pane>` with the pane's namespace segment). For changes to pane registration or tab order, run `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter FullyQualifiedName~PaneViewRegistrationTests --nologo`.
