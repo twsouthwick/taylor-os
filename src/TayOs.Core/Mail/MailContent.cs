@@ -21,7 +21,10 @@ public interface IMailContentSource
         CancellationToken cancellationToken);
 }
 
-public sealed record MailContent(string Id, string From, string Subject, string Body);
+public sealed record MailContent(string Id, string From, string Subject, string Body)
+{
+    public DateTimeOffset? ReceivedAt { get; init; }
+}
 
 /// <summary>Saves validated classifications for the owner's own messages. Never writes to the provider.</summary>
 public interface IMailClassificationStore

@@ -26,6 +26,19 @@ internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache ca
         return accounts;
     }
 
+    public async Task<CalendarReadSelection?> ReadIncludedCalendarAsync(string alias, string calendarId, CancellationToken ct)
+    {
+        var settings = await store.ReadAsync(alias, ct);
+        if (settings is null || settings.Excluded.Contains(calendarId))
+        {
+            return null;
+        }
+        var snapshot = await cache.ReadAsync(CacheScope.Connection(user.Id, alias, settings.Account.CacheGeneration), ct);
+        return snapshot?.Calendars.SingleOrDefault(calendar => calendar.Id == calendarId) is { } calendar
+            ? new(calendar, CalendarStore.ReadSelectionRevisions(settings.AgentSelectionRevisions).GetValueOrDefault(calendarId))
+            : null;
+    }
+
     public async Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(calendarId) || calendarId.Length > 1024

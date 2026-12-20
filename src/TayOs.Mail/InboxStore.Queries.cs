@@ -117,10 +117,11 @@ internal sealed partial class InboxStore
             .Where(m => m.HandledAtUtc == null && (connectionAlias == null || m.MailboxAlias == connectionAlias))
             .OrderBy(m => m.ClassifiedAtUtc != null).ThenByDescending(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
             .Take(maxMessages)
-            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview })
+            .Select(m => new { m.MailboxAlias, m.ContentVersion, m.ProviderMessageId, m.Sender, m.Subject, m.Preview, m.ReceivedAtUtc })
             .ToListAsync(cancellationToken);
         return messages.Select(m => new MailContent(ContentId(m.MailboxAlias, m.ContentVersion, m.ProviderMessageId),
-            m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))).ToList();
+            m.Sender, m.Subject, ReadPreview(cache, ownerId, m.MailboxAlias, m.ProviderMessageId, m.Preview))
+            { ReceivedAt = m.ReceivedAtUtc }).ToList();
     }
 
     public async Task<MailContent?> ReadMessageAsync(string connectionAlias, string messageId,

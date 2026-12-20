@@ -115,6 +115,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
     [InlineData(true, true, true)]
     [InlineData(true, false, true)]
     [InlineData(false, true, true)]
+    [InlineData(false, false, true)]
     public async Task DashboardStartsAndOnlyTheInstalledModulesSync(bool mail, bool calendar, bool provider)
     {
         await using var database = await fixture.CreateEmptyAsync();

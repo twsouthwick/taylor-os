@@ -16,7 +16,7 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220070413_InitialCreate";
+    public override string LastMigrationId => "20261220104558_AgentCalendarSelectionRevisions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -65,6 +65,9 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("ConnectionAlias")
                     .HasColumnType("character varying(64)");
 
+                b.Property<string>("AgentSelectionRevisions")
+                    .HasColumnType("jsonb");
+
                 b.Property<string>("ExcludedCalendarIds")
                     .HasColumnType("jsonb");
 
@@ -92,9 +95,6 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("DisplayName")
                     .HasColumnType("text");
-
-                b.Property<bool>("IsSelected")
-                    .HasColumnType("boolean");
 
                 b.Property<DateTimeOffset?>("LastUsedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -138,6 +138,20 @@ partial class PluginMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("OwnerId", "Id");
 
                 b.ToTable("news_subscriptions", t =>
+                    {
+                        t.ExcludeFromMigrations();
+                    });
+            });
+
+        modelBuilder.Entity("owners", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.ToTable("owners", t =>
                     {
                         t.ExcludeFromMigrations();
                     });

@@ -7,6 +7,7 @@ namespace TayOs.Services.News;
 internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwnerChangePublisher? changes = null)
 {
     internal sealed record ModelArticleInput(string Key, string Text, string Label);
+    internal sealed record ModelFeedExcerpt(string Key, string Title, string? Excerpt, DateTimeOffset Timestamp);
 
     public Task<List<NewsSubscriptionView>> ListAsync(CancellationToken ct = default) =>
         WithDatabaseAsync(ct, db => db.NewsSubscriptions.AsNoTracking().OrderBy(feed => feed.Group).ThenBy(feed => feed.Title)
@@ -21,6 +22,23 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwn
             .Select(entry => new NewsDigestEntry(entry.SubscriptionId, entry.Key, entry.Title, entry.FeedTitle,
                 entry.Url, entry.Excerpt, entry.ArticleStatus, entry.ArticleReason,
                 entry.ArticleCredentialOrigin, entry.FromPrivateFeed)).ToListAsync(ct));
+
+    internal Task<Guid?> ReadModelFeedRevisionAsync(Guid subscription, CancellationToken ct) =>
+        WithDatabaseAsync(ct, db => ModelFeeds(db).Where(feed => feed.Id == subscription)
+            .Select(feed => (Guid?)feed.CredentialRevision).SingleOrDefaultAsync(ct));
+
+    internal Task<List<ModelFeedExcerpt>> ReadModelFeedExcerptsAsync(Guid subscription, int limit, CancellationToken ct) =>
+        WithDatabaseAsync(ct, db => db.NewsEntries.AsNoTracking()
+            .Where(entry => entry.SubscriptionId == subscription && !entry.FromPrivateFeed
+                && ModelFeeds(db).Any(feed => feed.Id == subscription))
+            .OrderByDescending(entry => entry.PublishedAtUtc ?? entry.FirstSeenAtUtc).ThenBy(entry => entry.Key)
+            .Take(limit).Select(entry => new ModelFeedExcerpt(entry.Key, entry.Title, entry.Excerpt,
+                entry.PublishedAtUtc ?? entry.FirstSeenAtUtc)).ToListAsync(ct));
+
+    private static IQueryable<NewsSubscription> ModelFeeds(TayOsDbContext db) =>
+        db.NewsSubscriptions.AsNoTracking().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired
+            && !db.NewsCredentials.Any(credential => credential.SubscriptionId == feed.Id
+                && credential.Use == NewsCredentialUse.Feed && credential.Status == NewsCredentialStatus.Connected));
 
     // Call at model dispatch, not at queue time: consent is not carried in the job payload.
     internal Task<ModelArticleInput?> ReadModelInputAsync(Guid subscription, string key, CancellationToken ct) =>
@@ -67,6 +85,11 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, IOwn
             db.Entry(feed).Property(item => item.Version).OriginalValue = version;
             feed.Title = title;
             feed.Group = string.IsNullOrEmpty(group) ? null : group;
+            if (feed.IsPaused != paused)
+            {
+                // A resumed feed must not revive access captured before the owner paused it.
+                feed.CredentialRevision = Guid.NewGuid();
+            }
             feed.IsPaused = paused;
             try
             {

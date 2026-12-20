@@ -10,7 +10,10 @@ namespace TayOs.Calendar;
 
 internal enum CalendarWriteResult { Saved, LeaseLost, ConnectionChanged }
 
-internal sealed record CalendarSettings(ConnectedAccountState Account, HashSet<string> Excluded, DateTimeOffset? SyncedAt);
+internal sealed record CalendarSettings(ConnectedAccountState Account, HashSet<string> Excluded, DateTimeOffset? SyncedAt)
+{
+    internal string? AgentSelectionRevisions { get; init; }
+}
 
 internal sealed class CalendarStore(IUserDbContextFactory contexts, IConnectedAccountState accounts,
     IJobStateStore jobs, TimeProvider clock)
@@ -18,13 +21,25 @@ internal sealed class CalendarStore(IUserDbContextFactory contexts, IConnectedAc
     internal async Task<CalendarSettings[]> ReadAsync(CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        var rows = await WithCalendar(db)
+        return await ReadSettingsAsync(db, WithCalendar(db), ct);
+    }
+
+    internal async Task<CalendarSettings?> ReadAsync(string alias, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return (await ReadSettingsAsync(db, WithCalendar(db).Where(account => account.Alias == alias), ct)).SingleOrDefault();
+    }
+
+    private static async Task<CalendarSettings[]> ReadSettingsAsync(TayOsDbContextBase db,
+        IQueryable<ConnectedAccountState> accounts, CancellationToken ct)
+    {
+        var rows = await accounts
             .OrderBy(account => account.DisplayName).ThenBy(account => account.Alias)
             .LeftJoin(db.CalendarSettings.AsNoTracking(), account => account.Alias, settings => settings.ConnectionAlias,
                 (account, settings) => new { Account = account, Settings = settings })
             .ToArrayAsync(ct);
         return rows.Select(row => new CalendarSettings(row.Account, ParseExcluded(row.Settings?.ExcludedCalendarIds),
-            row.Settings?.SyncedAt)).ToArray();
+            row.Settings?.SyncedAt) { AgentSelectionRevisions = row.Settings?.AgentSelectionRevisions }).ToArray();
     }
 
     internal async Task<CalendarConnection?> ReadConnectionAsync(string alias, CancellationToken ct)
@@ -51,6 +66,12 @@ internal sealed class CalendarStore(IUserDbContextFactory contexts, IConnectedAc
         {
             settings ??= AddSettings(db, connection.Alias);
             settings.ExcludedCalendarIds = JsonSerializer.Serialize(excluded);
+            if (!included)
+            {
+                var revisions = ReadSelectionRevisions(settings.AgentSelectionRevisions);
+                revisions[calendarId] = Guid.NewGuid();
+                settings.AgentSelectionRevisions = JsonSerializer.Serialize(revisions);
+            }
             await db.SaveChangesAsync(ct);
         }
         await db.Database.CommitTransactionAsync(ct);
@@ -112,6 +133,9 @@ internal sealed class CalendarStore(IUserDbContextFactory contexts, IConnectedAc
 
     private static HashSet<string> ParseExcluded(string? json) => json is null ? [] :
         JsonSerializer.Deserialize<HashSet<string>>(json) ?? throw new JsonException("The stored calendar selection is invalid.");
+
+    internal static Dictionary<string, Guid> ReadSelectionRevisions(string? json) => json is null ? [] :
+        JsonSerializer.Deserialize<Dictionary<string, Guid>>(json) ?? throw new JsonException("The calendar selection revisions are invalid.");
 }
 
 internal static class CalendarStoreRegistration

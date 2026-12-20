@@ -1,0 +1,50 @@
+@page "/settings/agent-data"
+@attribute [Authorize(Policy = OwnerIdentity.Policy)]
+@attribute [ExcludeFromInteractiveRouting]
+@using TayOs.Services
+@using TayOs.Services.AgentRuns
+@inject IAgentInferenceConsent Consent
+
+<PageTitle>Agent data settings</PageTitle>
+
+<main class="sign-in-card">
+    <h1>Agent data settings</h1>
+    <p>@AgentInferenceConsent.Disclosure</p>
+    <p>A connected account does not grant agent access. Each run is limited to the sources selected for it.
+        Turning this off also revokes approval for previously queued runs, retries and schedules.</p>
+    <p role="status">Your hosted inference consent is @(_enabled ? "on" : "off").</p>
+    @if (_enabled)
+    {
+        <form method="post" @formname="revoke-agent-inference" @onsubmit="RevokeAsync">
+            <AntiforgeryToken />
+            <button type="submit">Revoke hosted inference consent</button>
+        </form>
+    }
+    else
+    {
+        <form method="post" @formname="allow-agent-inference" @onsubmit="AllowAsync">
+            <AntiforgeryToken />
+            <button type="submit">Allow sending selected agent data to hosted Copilot</button>
+        </form>
+    }
+    <p><a href=".">Back to dashboard</a></p>
+</main>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private bool _enabled;
+
+    protected override async Task OnInitializedAsync() =>
+        _enabled = await Consent.ReadAsync(HttpContext.RequestAborted) is not null;
+
+    private Task AllowAsync() => UpdateAsync(true);
+    private Task RevokeAsync() => UpdateAsync(false);
+
+    private async Task UpdateAsync(bool enabled)
+    {
+        await Consent.SetAsync(enabled, HttpContext.RequestAborted);
+        _enabled = enabled;
+    }
+}

@@ -94,10 +94,13 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
             }
             await db.Database.ExecuteSqlRawAsync(history.GetInsertScript(new HistoryRow(baseline, ProductInfo.GetVersion())));
         }
-        var owner = await new AppUserStore(factory, new FakeTimeProvider()).ResolveAsync("https://login.example.test", "alice", null, default);
+        var owner = Guid.NewGuid();
         await using (var db = await factory.CreateDbContextAsync())
         {
             const string gated = "The publisher requires sign-in or a subscription.";
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO owners ("Id", "CreatedAtUtc") VALUES ({owner}, now())
+                """);
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO news_entries ("OwnerId", "SubscriptionId", "Key", "ContentHash", "FeedTitle", "Title", "Excerpt",
                     "FirstSeenAtUtc", "ArticleStatus", "ArticleReason", "ArticleText", "ArticleCredentialOrigin", "ArticlePublisherId",
