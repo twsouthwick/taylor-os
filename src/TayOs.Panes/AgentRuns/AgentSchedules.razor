@@ -8,8 +8,16 @@
 @inject IPaneFailures Failures
 @inject ILogger<AgentSchedules> Logger
 
-<section aria-label="Schedules">
+<section aria-label="Schedules" class="agent-content">
     <h3>Schedules</h3>
+    @if (_busy)
+    {
+        <PaneState Kind="PaneStateKind.Loading">Updating schedules…</PaneState>
+    }
+    @if (_notice is { } notice)
+    {
+        <PaneState Kind="@_noticeKind">@notice</PaneState>
+    }
     @if (_loadError is { } error)
     {
         <PaneState Kind="PaneStateKind.Error" ActionText="Try again" OnAction="LoadAsync">@error</PaneState>
@@ -22,40 +30,56 @@
     {
         <p>Scheduled runs use standard five-field cron (minute hour day-of-month month day-of-week) in the time zone you choose.
             A local time skipped by a daylight saving change doesn't run; a repeated local time runs once.</p>
-        <button type="button" disabled="@(_busy || _draft is not null || _page.Agents.Count == 0)" @onclick="Create">New schedule</button>
-        @if (_page.Schedules.Count == 0)
+        @if (_draft is { } draft)
         {
-            <p>No schedules yet.</p>
+            @ScheduleEditor(_page, draft)
         }
         else
         {
-            <ul aria-label="Agent schedules" class="schedule-list">
+            <div class="agent-actions">
+                <button type="button" class="button-primary" disabled="@(_busy || _page.Agents.Count == 0)" @onclick="Create">New schedule</button>
+                @if (_page.Agents.Count == 0)
+                {
+                    <p class="agent-hint">No agents are available to schedule.</p>
+                }
+            </div>
+        }
+        @if (_page.Schedules.Count == 0)
+        {
+            <PaneState>No schedules yet.</PaneState>
+        }
+        else
+        {
+            <ul aria-label="Agent schedules" class="agent-card-list">
                 @foreach (var schedule in _page.Schedules)
                 {
-                    <li @key="schedule.Draft.Id" data-schedule-id="@schedule.Draft.Id">
-                        <strong>@schedule.AgentTitle</strong>
-                        <StatusChip Tone="@(schedule.Enabled ? StatusTone.Success : StatusTone.Neutral)">@(schedule.Enabled ? "Enabled" : "Paused")</StatusChip>
-                        <span class="schedule-facts"><code>@schedule.Draft.Cron</code> · @schedule.Draft.TimeZone</span>
+                    <li class="agent-card" @key="schedule.Draft.Id" data-schedule-id="@schedule.Draft.Id">
+                        <div class="agent-actions">
+                            <h4>@schedule.AgentTitle</h4>
+                            <StatusChip Tone="@(schedule.Enabled ? StatusTone.Success : StatusTone.Neutral)">@(schedule.Enabled ? "Enabled" : "Paused")</StatusChip>
+                        </div>
+                        <p class="agent-hint"><code>@schedule.Draft.Cron</code> · @schedule.Draft.TimeZone</p>
                         <dl class="schedule-times">
                             <dt>@(schedule.Enabled ? "Next run" : "Next run once enabled")</dt>
                             <dd>@(schedule.Upcoming.FirstOrDefault() ?? "None")</dd>
                             <dt>Last dispatch</dt>
-                            <dd>
-                                @(schedule.LastDispatch ?? "Never")
-                                @if (schedule.LastRunId is { } run)
-                                {
-                                    <button type="button" disabled="@_busy" @onclick="() => OnShowRun.InvokeAsync(run)">Show run</button>
-                                }
-                            </dd>
+                            <dd>@(schedule.LastDispatch ?? "Never")</dd>
                         </dl>
+                        @if (schedule.LastRunId is { } run)
+                        {
+                            <div class="agent-actions">
+                                <button type="button" disabled="@_busy" @onclick="() => OnShowRun.InvokeAsync(run)">Show run</button>
+                            </div>
+                        }
                         @if (schedule.Error is { } problem)
                         {
-                            <p role="alert">@problem</p>
+                            <PaneState Kind="PaneStateKind.Error">@problem</PaneState>
                         }
                         @if (_enabling == schedule.Draft.Id)
                         {
-                            <div class="schedule-enable">
-                                <p>Upcoming local times:</p>
+                            <fieldset class="schedule-enable" disabled="@_busy">
+                                <legend>Review and enable</legend>
+                                <p class="agent-hint">Upcoming local times:</p>
                                 <ul aria-label="Upcoming times">
                                     @foreach (var time in schedule.Upcoming)
                                     {
@@ -64,26 +88,30 @@
                                 </ul>
                                 @if (_page.RunBlocked is { } reason)
                                 {
-                                    <p role="status">@reason <a href="settings/agent-data">Agent data settings</a></p>
+                                    <PaneState Kind="PaneStateKind.Notice">@reason <a href="settings/agent-data">Agent data settings</a></PaneState>
                                 }
-                                <label>
+                                <label class="agent-choice">
                                     <input type="checkbox" @bind="_approved" disabled="@(_busy || _page.RunBlocked is not null)" />
-                                    At each scheduled time, send this agent's instructions and the selected source data to hosted GitHub Copilot.
+                                    <span>At each scheduled time, send this agent's instructions and the selected source data to hosted GitHub Copilot.</span>
                                 </label>
-                                <button type="button" disabled="@(_busy || !_approved || _page.RunBlocked is not null)"
-                                        @onclick="() => EnableAsync(schedule.Draft)">Enable schedule</button>
-                                <button type="button" disabled="@_busy" @onclick="() => _enabling = null">Not now</button>
-                            </div>
+                                <div class="agent-actions">
+                                    <button type="button" class="button-primary" disabled="@(_busy || !_approved || _page.RunBlocked is not null)"
+                                            @onclick="() => EnableAsync(schedule.Draft)">Enable schedule</button>
+                                    <button type="button" disabled="@_busy" @onclick="() => _enabling = null">Not now</button>
+                                </div>
+                            </fieldset>
                         }
                         else if (_removing == schedule.Draft.Id)
                         {
-                            <p>Remove this schedule? Runs it already started keep running and stay in history.</p>
-                            <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(schedule.Draft)">Confirm removal</button>
-                            <button type="button" disabled="@_busy" @onclick="() => _removing = null">Keep schedule</button>
+                            <PaneState Kind="PaneStateKind.Notice">Remove this schedule? Runs it already started keep running and stay in history.</PaneState>
+                            <div class="agent-actions">
+                                <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(schedule.Draft)">Confirm removal</button>
+                                <button type="button" disabled="@_busy" @onclick="() => _removing = null">Keep schedule</button>
+                            </div>
                         }
                         else
                         {
-                            <div class="schedule-actions">
+                            <div class="agent-actions">
                                 @if (schedule.Enabled)
                                 {
                                     <button type="button" disabled="@_busy" @onclick="() => PauseAsync(schedule.Draft)">Pause schedule</button>
@@ -100,29 +128,32 @@
                 }
             </ul>
         }
-        @if (_draft is { } draft)
-        {
-            <fieldset disabled="@_busy" class="schedule-editor">
+    }
+</section>
+
+@code {
+    private RenderFragment ScheduleEditor(AgentSchedulesPage page, AgentScheduleDraft draft) =>
+            @<fieldset disabled="@_busy" class="schedule-editor">
                 <legend>@(draft.Id is null ? "New schedule" : "Edit schedule")</legend>
-                <p>Saving pauses the schedule. Review its upcoming times and enable it afterwards.</p>
-                <label>
+                <p class="agent-hint">Saving pauses the schedule. Review its upcoming times and enable it afterwards.</p>
+                <label class="agent-field">
                     Agent
-                    <select value="@draft.AgentKey" @onchange="args => SetAgent(args.Value as string)">
+                    <select @ref="_editorAgent" value="@draft.AgentKey" @onchange="args => SetAgent(args.Value as string)">
                         <option value="">Choose an agent</option>
-                        @foreach (var agent in _page.Agents)
+                        @foreach (var agent in page.Agents)
                         {
                             <option value="@agent.Key">@agent.Title</option>
                         }
                     </select>
                 </label>
-                @if (_page.Agents.FirstOrDefault(agent => agent.Key == draft.AgentKey) is { Sources.Count: > 0 } chosen)
+                @if (page.Agents.FirstOrDefault(agent => agent.Key == draft.AgentKey) is { Sources.Count: > 0 } chosen)
                 {
                     <fieldset>
                         <legend>Sources for scheduled runs</legend>
                         @foreach (var source in chosen.Sources)
                         {
                             <div @key="source.Id" class="schedule-source">
-                                <label>
+                                <label class="agent-field">
                                     @source.Label (@(source.Required ? "required" : "optional"))
                                     @if (source.IsNamed)
                                     {
@@ -131,9 +162,14 @@
                                     }
                                     else
                                     {
-                                        <select value="@(draft.Sources.GetValueOrDefault(source.Id) ?? "")"
+                                        var saved = draft.Sources.GetValueOrDefault(source.Id);
+                                        <select value="@(saved ?? "")"
                                                 @onchange="args => SetSource(source.Id, args.Value as string)">
                                             <option value="">Not selected</option>
+                                            @if (saved is not null && !source.Options.Any(option => option.Value == saved))
+                                            {
+                                                <option value="@saved">Saved source unavailable</option>
+                                            }
                                             @foreach (var option in source.Options)
                                             {
                                                 <option value="@option.Value">@option.Label</option>
@@ -143,32 +179,31 @@
                                 </label>
                                 @if (source.EmptyHint is { } hint)
                                 {
-                                    <p>@hint</p>
+                                    <p class="agent-hint">@hint</p>
                                 }
                             </div>
                         }
                     </fieldset>
                 }
-                <label>
+                <label class="agent-field">
                     Cron expression
                     <input maxlength="120" placeholder="0 7 * * 1-5" value="@draft.Cron" @onchange="args => SetCron(args.Value as string)" />
                 </label>
-                <label>
+                <label class="agent-field">
                     Time zone
                     <input maxlength="64" list="schedule-time-zones" value="@draft.TimeZone" @onchange="args => SetTimeZone(args.Value as string)" />
                 </label>
                 <datalist id="schedule-time-zones">
-                    @foreach (var zone in _page.TimeZones)
+                    @foreach (var zone in page.TimeZones)
                     {
                         <option value="@zone"></option>
                     }
                 </datalist>
-                <button type="button" @onclick="PreviewAsync">Preview times</button>
                 @if (_preview is { } preview)
                 {
                     @if (preview.Error is { } invalid)
                     {
-                        <p role="alert">@invalid</p>
+                        <PaneState Kind="PaneStateKind.Error">@invalid</PaneState>
                     }
                     else
                     {
@@ -180,21 +215,17 @@
                         </ul>
                     }
                 }
-                <button type="button" disabled="@(string.IsNullOrEmpty(draft.AgentKey))" @onclick="SaveAsync">Save schedule</button>
-                <button type="button" @onclick="CancelEdit">Cancel</button>
-            </fieldset>
-        }
-    }
-    @if (_notice is not null)
-    {
-        <p role="status">@_notice</p>
-    }
-</section>
+                <div class="agent-actions">
+                    <button type="button" class="button-primary" disabled="@(string.IsNullOrEmpty(draft.AgentKey))" @onclick="SaveAsync">Save schedule</button>
+                    <button type="button" @onclick="PreviewAsync">Preview times</button>
+                    <button type="button" @onclick="CancelEdit">Cancel</button>
+                </div>
+            </fieldset>;
 
-@code {
     [Parameter] public EventCallback<Guid> OnShowRun { get; set; }
 
     private readonly CancellationTokenSource _lifetime = new();
+    private ElementReference _editorAgent;
     private AgentSchedulesPage? _page;
     private AgentScheduleDraft? _draft;
     private AgentSchedulePreview? _preview;
@@ -202,9 +233,11 @@
     private Guid? _removing;
     private string? _loadError;
     private string? _notice;
+    private PaneStateKind _noticeKind;
     private int _loadVersion;
     private bool _approved;
     private bool _busy;
+    private bool _focusEditor;
 
     protected override Task OnInitializedAsync()
     {
@@ -212,6 +245,18 @@
         Watch(ChangeTopic.AgentDefinitions, LoadAsync);
         Watch(ChangeTopic.Jobs, LoadAsync);
         return LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusEditor)
+        {
+            _focusEditor = false;
+            if (_draft is not null && _page is not null && _loadError is null)
+            {
+                await _editorAgent.FocusAsync();
+            }
+        }
     }
 
     private async Task LoadAsync()
@@ -258,6 +303,7 @@
     private void Edit(AgentScheduleDraft draft)
     {
         _draft = draft;
+        _focusEditor = true;
         _preview = null;
         _enabling = _removing = null;
         _approved = false;
@@ -356,6 +402,7 @@
         if (_busy) return;
         _busy = true;
         _notice = null;
+        _noticeKind = PaneStateKind.Notice;
         try
         {
             await action(_lifetime.Token);
@@ -365,11 +412,13 @@
         }
         catch (AgentSchedulePaneException error)
         {
+            _noticeKind = PaneStateKind.Error;
             _notice = error.Message;
         }
         catch (Exception error) when (Failures.IsTransient(error))
         {
             Logger.LogWarning("Could not confirm schedule operation ({ExceptionType}).", error.GetType().Name);
+            _noticeKind = PaneStateKind.Error;
             _notice = "Couldn't confirm the operation. Refresh the schedules before trying again.";
         }
         finally

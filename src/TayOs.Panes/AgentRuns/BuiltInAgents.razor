@@ -7,7 +7,7 @@
 @inject IPaneFailures Failures
 @inject ILogger<BuiltInAgents> Logger
 
-<section aria-label="Built-in agents">
+<section aria-label="Built-in agents" class="agent-content">
     <h3>Built-in agents</h3>
     @if (_loadFailed)
     {
@@ -19,11 +19,11 @@
     }
     else if (_page.Agents.Count == 0)
     {
-        <p>No built-in agents are installed.</p>
+        <PaneState>No built-in agents are installed.</PaneState>
     }
     else
     {
-        <label>
+        <label class="agent-field">
             Agent and version
             <select @bind="_selected" @bind:after="Reset" disabled="@_starting">
                 <option value="-1">Choose an agent</option>
@@ -34,7 +34,9 @@
                 }
             </select>
         </label>
-        <button type="button" @onclick="LoadAsync" disabled="@_starting">Refresh available sources</button>
+        <div class="agent-actions">
+            <button type="button" @onclick="LoadAsync" disabled="@_starting">Refresh available sources</button>
+        </div>
         @if (Selected is { } selected)
         {
             <p>@selected.Description</p>
@@ -50,7 +52,7 @@
                 @foreach (var source in card.Sources)
                 {
                     <div @key="source.Id" class="built-in-source">
-                        <label>
+                        <label class="agent-field">
                             @source.Label (@(source.Required ? "required" : "optional"))
                             @if (source.IsNamed)
                             {
@@ -69,31 +71,45 @@
                                 </select>
                             }
                         </label>
-                        <p>@(source.EmptyHint ?? source.Description)</p>
+                        <p class="agent-hint">@(source.EmptyHint ?? source.Description)</p>
                     </div>
                 }
             </fieldset>
             @if (_page.RunBlocked is { } reason)
             {
-                <p role="status">@reason</p>
+                <PaneState Kind="PaneStateKind.Notice">@reason <a href="settings/agent-data">Agent data settings</a></PaneState>
             }
-            <p><a href="settings/agent-data">Agent data settings</a></p>
-            <label>
+            else
+            {
+                <p class="agent-hint"><a href="settings/agent-data">Agent data settings</a></p>
+            }
+            <label class="agent-choice">
                 <input type="checkbox" @bind="_approved" disabled="@(_starting || _page.RunBlocked is not null)" />
-                Send this agent's instructions and the selected source data to hosted GitHub Copilot for this run.
+                <span>Send this agent's instructions and the selected source data to hosted GitHub Copilot for this run.</span>
             </label>
-            <div>
-                <button type="button" @onclick="StartAsync" disabled="@(!CanStart(card))">Run agent</button>
-            </div>
+            @if (!_starting && _page.RunBlocked is null && !CanStart(card))
+            {
+                <p class="agent-hint">@(HasSources(card) ? "Approve hosted Copilot for this run to continue." : "Choose the required sources for this run.")</p>
+            }
         }
         @if (Selected is { } copyable)
         {
-            <button type="button" disabled="@_starting" @onclick="() => CopyAsync(copyable)">Copy to my agents</button>
+            <div class="agent-actions">
+                @if (!copyable.StartsOutsideCatalog)
+                {
+                    <button type="button" class="button-primary" @onclick="StartAsync" disabled="@(!CanStart(copyable))">Run agent</button>
+                }
+                <button type="button" disabled="@_starting" @onclick="() => CopyAsync(copyable)">Copy to my agents</button>
+            </div>
         }
     }
-    @if (_notice is not null)
+    @if (_starting)
     {
-        <p role="status">@_notice</p>
+        <PaneState Kind="PaneStateKind.Loading">Starting agent run…</PaneState>
+    }
+    @if (_notice is { } notice)
+    {
+        <PaneState Kind="PaneStateKind.Error">@notice</PaneState>
     }
 </section>
 
@@ -160,7 +176,9 @@
     }
 
     private bool CanStart(BuiltInAgentCard card) => !_starting && _approved && _page?.RunBlocked is null
-        && !card.StartsOutsideCatalog && _selections.Count >= card.MinimumSources
+        && !card.StartsOutsideCatalog && HasSources(card);
+
+    private bool HasSources(BuiltInAgentCard card) => _selections.Count >= card.MinimumSources
         && card.Sources.All(source => !source.Required || _selections.ContainsKey(source.Id));
 
     private Task CopyAsync(BuiltInAgentCard card) => OnCopy.InvokeAsync(
@@ -181,7 +199,6 @@
             _notice = result.Error;
             if (result.RunId is { } id)
             {
-                _notice = "Agent run queued.";
                 await OnStarted.InvokeAsync(id);
             }
         }
