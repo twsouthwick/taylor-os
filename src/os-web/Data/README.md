@@ -830,7 +830,15 @@ and backups for the entire database.
   remain until forgotten, reset or the connection is removed. Saved cleanup instructions remain until deleted;
   a mailbox's own instructions are deleted with its connection.
 - Jobs retain results and checkpoints for 30 days after completion, cancellation or terminal
-  failure, including when a job ends in Reconnect. Retention never deletes queued or running work.
+  failure. A connection's latest Reconnect job of a kind is exempt while it keeps that sync paused.
+  Retention never deletes queued or running work.
+- Agent runs are owner-wide jobs. After 30 days, the same sweep deletes the terminal job row,
+  including its protected definition snapshot, final result and any source attribution. A newer
+  failure or cancellation does not overwrite a retained success, nor does it extend that success's
+  retention. Deleting the owner cascades to all of their run rows, including active runs.
+  The queue payload contains only a snapshot reference. Agent runs write neither an application
+  transcript nor a Copilot runtime session journal. The dashboard displays generated text
+  literally (no HTML or Markdown) and links only safe HTTP(S) source URLs from bound tools.
 - Copilot sessions and their events are deleted `CopilotSessions:Retention` (default 30 days) after
   they ended. Hourly maintenance first ends sessions whose job attempt is no longer running, for
   example after a restart: `Cancelled` when the job was cancelled, otherwise `Failed`. Sessions are

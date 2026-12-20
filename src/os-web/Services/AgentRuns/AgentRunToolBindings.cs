@@ -131,6 +131,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     private const int MaxArgumentsBytes = 4 * 1024;
     private const int MaxCalls = 24;
     private readonly SemaphoreSlim _serial = new(1);
+    private readonly HashSet<AgentRunTarget> _readTargets = [];
     private volatile bool _closed;
     private int _calls;
     private JobFailureException? _failure;
@@ -138,6 +139,9 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     private JobFailureException? Failure => Volatile.Read(ref _failure);
 
     public AIFunction Create(AgentRunToolBindings.Binding binding) => new ReadFunction(this, binding);
+
+    // Read only after CloseAsync has drained tool calls.
+    public bool WasRead(AgentRunTarget target) => _readTargets.Contains(target);
 
     public async Task CloseAsync(CancellationToken ct)
     {
@@ -177,6 +181,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             }
             await RecheckAsync();
             token.ThrowIfCancellationRequested();
+            _readTargets.Add(selected.Approval.Selection.Target);
             return result;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

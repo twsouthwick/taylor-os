@@ -1,0 +1,61 @@
+.run-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: .5rem;
+}
+
+.run-list button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .25rem .75rem;
+  align-items: center;
+  text-align: left;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  padding: .75rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.run-list button:hover,
+.run-list button[aria-current="true"] {
+  border-color: var(--accent);
+}
+
+.run-facts {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+}
+
+.run-paging {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .75rem;
+}
+
+.run-times {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .25rem .75rem;
+}
+
+.run-times dd {
+  margin: 0;
+}
+
+.run-result {
+  border-top: 1px solid var(--line);
+  margin-top: 1rem;
+  padding-top: .75rem;
+  overflow-wrap: anywhere;
+}
+
+.run-output {
+  white-space: pre-wrap;
+}
