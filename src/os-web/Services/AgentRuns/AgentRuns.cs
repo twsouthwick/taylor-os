@@ -56,7 +56,7 @@ internal sealed record AgentRunState(Guid Id, string DefinitionId, string Revisi
     DateTimeOffset? CompletedAt, string Message, string? Error);
 
 /// <summary>One owner-scoped start path for all triggers. Callers must obtain explicit hosted inference authorization.</summary>
-internal sealed class AgentRunService(IAgentOrchestratorService jobs, AgentRunStore store)
+internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunStore store)
 {
     internal static readonly JobKind Kind = new("RunAgent");
 
@@ -114,7 +114,12 @@ internal sealed class AgentRunAdmission : IJobAdmissionPolicy
     }
 }
 
-internal sealed class AgentRunStore(IUserDbContextFactory contexts, ProtectedCache protection)
+internal interface IAgentRunStore
+{
+    Task<(Job Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct);
+}
+
+internal sealed class AgentRunStore(IUserDbContextFactory contexts, ProtectedCache protection) : IAgentRunStore
 {
     public async Task<(Job Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct)
     {
@@ -162,7 +167,7 @@ internal static class AgentRunRegistration
             }
             services.AddOptions<AgentRunOptions>().BindConfiguration("AgentRuns");
             services.TryAddScoped<AgentRunService>();
-            services.TryAddScoped<AgentRunStore>();
+            services.TryAddScoped<IAgentRunStore, AgentRunStore>();
             services.TryAddScoped<AgentRunToolBindings>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>());
             return builder.AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",

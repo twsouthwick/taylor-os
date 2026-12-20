@@ -55,7 +55,7 @@ internal sealed class AgentRunToolBindings(IEnumerable<IAgentRunTool> registered
         "The agent no longer has access to a selected source. Check the source and its permissions, then start a new run.");
 }
 
-internal sealed class AgentRunJobHandler(AgentRunStore store, AgentRunToolBindings tools, ICurrentUser currentUser,
+internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindings tools, ICurrentUser currentUser,
     IAgentFactory agents, IOptions<CopilotOptions> copilot, IOptionsMonitor<AgentRunOptions> options, TimeProvider time)
     : IJobHandler<AgentRunPayload>
 {
