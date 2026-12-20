@@ -13,7 +13,7 @@ public sealed record CalendarEntry(CalendarEvent Event, CalendarSource Source, s
     public string TimeLabel => Event.AllDayStart is not null
         ? FirstDay == LastDay ? $"All day · {FirstDay:MMM d}" : $"All day · {FirstDay:MMM d} – {LastDay:MMM d}"
         : Event.HasUnknownAllDayDates || FirstDay != LastDay
-            ? $"{Start:MMM d, t} – {End:MMM d, t}"
+            ? $"{Start:MMM d}, {Start:t} – {End:MMM d}, {End:t}"
             : $"{Start:t} – {End:t}";
 
     public string AccessibleName => $"{Event.Title}, {TimeLabel}, {Source.Calendar.Name}, {AccountName}";

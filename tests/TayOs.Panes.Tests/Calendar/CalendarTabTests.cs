@@ -43,6 +43,12 @@ public sealed class CalendarTabTests
         Assert.Equal(3, tab.FindAll(".all-day button").Count(e => e.TextContent.Contains("Conference")));
         Assert.Equal(2, tab.FindAll(".all-day button").Count(e => e.TextContent.Contains("On call")));
         var today = tab.Find("[data-today=true]");
+        var overnightTime = $"{overnight.Start:MMM d}, {overnight.Start:t} – {overnight.End:MMM d}, {overnight.End:t}";
+        var onCall = today.QuerySelectorAll(".all-day button").Single(e => e.TextContent.Contains("On call"));
+        Assert.Contains(overnightTime, onCall.TextContent);
+        Assert.Contains(overnightTime, onCall.GetAttribute("aria-label"));
+        await onCall.ClickAsync(new());
+        Assert.Contains(overnightTime, tab.Find("#calendar-event-detail").TextContent);
         Assert.Equal(["Planning", "Pairing"], today.QuerySelectorAll(".timed button strong").Select(e => e.TextContent));
         Assert.Contains("Now", today.QuerySelector(".calendar-now")!.TextContent);
         Assert.DoesNotContain("Cancelled", tab.Markup);
