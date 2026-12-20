@@ -1,6 +1,6 @@
 namespace TayOs.Components.Panes.CopilotSessions;
 
-public sealed class CopilotSessionsPaneView : PaneView<CopilotSessionsTab>, IPaneView
+public sealed class CopilotSessionsPaneView : ControlPaneView<CopilotSessionsTab>, IPaneView
 {
     public const string PaneId = "copilot-sessions";
 

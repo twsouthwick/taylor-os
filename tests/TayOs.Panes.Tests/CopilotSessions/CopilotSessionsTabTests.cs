@@ -404,9 +404,32 @@ public sealed class CopilotSessionsTabTests
         Assert.Equal("First prompt", host.Find(".copilot-session-event pre").TextContent);
     }
 
+    [Fact]
+    public async Task AFailedRefreshKeepsTheListAndTheSelectedSessionsOutput()
+    {
+        var source = new FakeSessions();
+        source.Add(Alice, Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now),
+            Entry(1, CopilotSessionEntryKind.UserMessage, "Hello"));
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+        tab.Find(".copilot-session-row").Click();
+        var reads = source.Reads;
+
+        source.Failure = new TimeoutException();
+        tab.Render(parameters => parameters.Add(t => t.Context, Jobs(WorkItemStatus.Completed)));
+
+        Assert.Equal("Showing the last loaded sessions; they couldn't be refreshed.",
+            tab.Find("[aria-label=Highlights] [data-state=stale]").TextContent.Trim());
+        Assert.NotNull(tab.Find(".pane-layout__rail nav[aria-label='Session filters']"));
+        Assert.Equal("true", tab.Find(".pane-layout__main .copilot-session-row").GetAttribute("aria-current"));
+        Assert.Equal("Hello", tab.Find(".pane-layout__detail .copilot-session-event pre").TextContent);
+        Assert.Equal(reads, source.Reads);
+    }
+
     private static void Host(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, PaneNavigation navigation,
         PaneViewContext context) =>
-        parameters.Add(c => c.Value, navigation).AddChildContent<CopilotSessionsTab>(tab => tab.Add(t => t.Context, context));
+        parameters.Add(c => c.Value, navigation).AddChildContent<CopilotSessionsTab>(tab => tab
+            .Add(t => t.Title, "Copilot sessions").Add(t => t.Context, context));
 
     private static PaneNavigation Destination(CopilotSessionSummary session) =>
         new(new PaneDestination(CopilotSessionsPaneView.PaneId, ItemId: session.Id.ToString()), default);
@@ -459,7 +482,9 @@ public sealed class CopilotSessionsTabTests
     }
 
     private static IRenderedComponent<CopilotSessionsTab> Render(BunitContext ui) =>
-        ui.Render<CopilotSessionsTab>(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+        ui.Render<CopilotSessionsTab>(parameters => parameters
+            .Add(t => t.Title, "Copilot sessions")
+            .Add(t => t.Context, new PaneViewContext([], null, default, default)));
 
     private sealed class FakeFailures : IPaneFailures
     {
@@ -477,7 +502,7 @@ public sealed class CopilotSessionsTabTests
 
         /// <summary>Holds the response of list call <paramref name="call"/> until the returned source completes.</summary>
         public TaskCompletionSource Gate(int call) => _gates[call] = new TaskCompletionSource();
-        public Exception? Failure { get; init; }
+        public Exception? Failure { get; set; }
         public Exception? ReadFailure { get; set; }
         /// <summary>The signed-in user the real source is scoped to.</summary>
         public Guid CurrentUser { get; init; } = Alice;

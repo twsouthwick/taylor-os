@@ -99,7 +99,7 @@ public sealed class PaneViewRegistrationTests
         if (calendar) expectedControllers.Add(typeof(CalendarTab));
         expectedControllers.Add(typeof(NewsTab));
         if (mail) expectedControllers.Add(typeof(MessagesTab));
-        expectedControllers.AddRange([typeof(TasksTab), typeof(AccountsTab)]);
+        expectedControllers.AddRange([typeof(AgentRunsTab), typeof(CopilotSessionsTab), typeof(TasksTab), typeof(AccountsTab)]);
         Assert.Equal(expectedControllers, tabs.Where(tab => tab.ControlPage is not null).Select(tab => tab.ControlPage!.ControllerType));
         Assert.All(tabs, tab => Assert.Equal(tab.ControlPage is null, tab.Content is not null));
         Assert.Equal(mail ? [("inbox-digest", PaneRegion.Side)] : [], manager.TodayControls().Select(item => (item.Id, item.Region)));

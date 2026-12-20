@@ -1,0 +1,108 @@
+@inherits PaneControlComponent<RunDetailData>
+
+<AgentRunsRegion Id="agent-run-detail" Class="run-detail" Label="Run details" Focusable="true" Focus="@Model.Focus">
+    @if (Model.Selected is null)
+    {
+        <PaneDetail EmptyText="Select a run to see its status and result." />
+    }
+    else
+    {
+        <div class="run-actions">
+            <button type="button" @onclick="Model.OnBack">Back to run history</button>
+        </div>
+    }
+    @if (Model.Failed)
+    {
+        <PaneState Kind="PaneStateKind.Error" State="run-load-failed" ActionText="Try again" OnAction="Model.OnRetry">
+            @(Model.Detail is null ? "The run is temporarily unavailable." : "Couldn't refresh the run. Showing the last loaded details.")
+        </PaneState>
+    }
+    else if (Model.Loading)
+    {
+        <PaneState Kind="PaneStateKind.Loading" State="run-loading">Loading run details…</PaneState>
+    }
+    @if (Model.Detail is { Run: var run } detail)
+    {
+        <PaneDetail Title="@(run.Definition ?? "Unknown definition")" Meta="@Meta(run)" Actions="@(run.CanCancel ? CancelAction(run.Id) : null)">
+            <ChildContent>
+                @if (Model.CancelNotice is { } notice)
+                {
+                    <PaneState Kind="@Model.CancelNoticeKind">@notice</PaneState>
+                }
+                <dl class="run-times">
+                    <dt>Queued</dt><dd><RunTime Value="run.CreatedAt" /></dd>
+                    <dt>Started</dt><dd><RunTime Value="run.StartedAt" /></dd>
+                    <dt>Updated</dt><dd><RunTime Value="run.UpdatedAt" /></dd>
+                    <dt>Finished</dt><dd><RunTime Value="run.CompletedAt" /></dd>
+                </dl>
+                <h4>Current outcome</h4>
+                <p role="status">@run.Message</p>
+                @if (detail.Result is { } result)
+                {
+                    @Output("Current result", result)
+                }
+                @if (detail.LastSuccessful is { } previous)
+                {
+                    @Output("Last successful result", previous)
+                }
+            </ChildContent>
+        </PaneDetail>
+    }
+    else if (Model.Selected is not null && !Model.Loading && !Model.Failed)
+    {
+        <PaneState State="run-unavailable">This run is no longer available. It may have expired from history.</PaneState>
+    }
+</AgentRunsRegion>
+
+@code {
+    private RenderFragment CancelAction(Guid id) => @<button type="button" disabled="@Model.Cancelling" @onclick="() => Model.OnCancel.InvokeAsync(id)">
+        @(Model.Cancelling ? "Cancelling…" : "Cancel run")
+    </button>;
+
+    private static RenderFragment Meta(AgentRunSummary run) => @<text>
+        <StatusChip Tone="@StatusTones.For(run.Status)">@run.StatusLabel()</StatusChip>
+        <span>Revision @(run.Revision ?? "unavailable") · @(run.Trigger ?? "Unknown trigger")</span>
+    </text>;
+
+    private static RenderFragment Output(string title, AgentRunResult result) => @<section class="run-result" aria-label="@title">
+        <h4>@title</h4>
+        <p>Revision @result.Revision · <RunTime Value="result.CompletedAt" /></p>
+        @if (result.Text is { } text)
+        {
+            <p class="run-output">@text</p>
+        }
+        else
+        {
+            <p>The saved result couldn't be read. Start a new run to generate a result.</p>
+        }
+        @if (result.SourceStatuses.Count > 0)
+        {
+            <h5>Source status</h5>
+            <ul>
+                @foreach (var status in result.SourceStatuses)
+                {
+                    <li>@status</li>
+                }
+            </ul>
+        }
+        @if (result.Sources.Count > 0)
+        {
+            <h5>Sources consulted</h5>
+            <ul>
+                @foreach (var source in result.Sources)
+                {
+                    <li>
+                        @if (source.SafeLink() is { } link)
+                        {
+                            <a href="@link.AbsoluteUri" rel="noopener noreferrer" target="_blank">@source.Label</a>
+                        }
+                        else
+                        {
+                            @source.Label
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>;
+}
