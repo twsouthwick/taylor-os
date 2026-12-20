@@ -432,22 +432,27 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
                 OwnerId = owner, MailboxAlias = "personal", OperationId = "current", Folder = "Inbox",
                 Type = MailboxOperationType.Review, Summary = "Synthetic", ExpiresAtUtc = now.AddMinutes(1), CreatedAtUtc = now
             });
-            foreach (var (name, status, completedAt) in new (string, WorkItemStatus, DateTimeOffset?)[]
+            // Jobs are added in order, so a later one has a higher sequence.
+            foreach (var (name, status, completedAt, alias) in new (string, WorkItemStatus, DateTimeOffset?, string?)[]
             {
-                ("expired", WorkItemStatus.Completed, old),
-                ("recent", WorkItemStatus.Failed, old.AddMinutes(1)),
-                ("running", WorkItemStatus.Running, null),
-                ("queued", WorkItemStatus.Queued, null)
+                ("expired", WorkItemStatus.Completed, old, null),
+                ("recent", WorkItemStatus.Failed, old.AddMinutes(1), null),
+                ("running", WorkItemStatus.Running, null, null),
+                ("queued", WorkItemStatus.Queued, null, null),
+                // Only the latest Reconnect job of a kind on a connection keeps its sync paused.
+                ("reconnect-superseded", WorkItemStatus.Reconnect, old, "personal"),
+                ("reconnect-latest", WorkItemStatus.Reconnect, old, "personal"),
             })
             {
                 var id = Guid.NewGuid();
                 db.Jobs.Add(new Job
                 {
-                    Id = id, ExecutionId = id, OwnerId = owner, Lane = "", IdempotencyKey = name,
+                    Id = id, ExecutionId = id, OwnerId = owner, Lane = alias ?? "", IdempotencyKey = name, ConnectionAlias = alias,
+                    Kind = alias is null ? JobKind.AnalyzeDashboard : MailJobKinds.SyncInbox,
                     Payload = "{}", Status = status, CreatedAt = old, UpdatedAt = old, AvailableAt = old, CompletedAt = completedAt
                 });
+                await db.SaveChangesAsync();
             }
-            await db.SaveChangesAsync();
         }
 
         var retention = new DatabaseRetentionStore(factory, new FakeTimeProvider(now));
@@ -457,7 +462,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         {
             await using var db = contexts.CreateDbContext(owner);
             Assert.Equal("current", (await db.PreparedMailboxOperations.SingleAsync()).OperationId);
-            Assert.Equal(new[] { "queued", "recent", "running" }, await db.Jobs.OrderBy(j => j.IdempotencyKey)
+            Assert.Equal(new[] { "queued", "recent", "reconnect-latest", "running" }, await db.Jobs.OrderBy(j => j.IdempotencyKey)
                 .Select(j => j.IdempotencyKey).ToArrayAsync());
             Assert.True((await db.AccountConnections.SingleAsync()).IsSelected);
         }

@@ -31,9 +31,10 @@ internal static class JobAdmission
 
     /// <summary>
     /// Checks a cleanup chat and that the request names a connection exactly when its kind uses one. Owner-wide jobs
-    /// (News refresh and both digests) must not name one.
+    /// (News refresh and both digests, and kinds registered with <see cref="JobConnection.None"/>) must not name one.
+    /// Other kinds, including unregistered ones, need one.
     /// </summary>
-    internal static void RequireConnectionRules(TabWorkRequest request, string? alias)
+    internal static void RequireConnectionRules(TabWorkRequest request, string? alias, JobConnection? connection = null)
     {
         if ((request.Kind == MailJobKinds.AgenticCleanupTurn) != (request.CleanupChat is not null)
             || request.CleanupChat is { IsValid: false })
@@ -57,10 +58,16 @@ internal static class JobAdmission
             throw new InvalidOperationException("The News digest does not use a mailbox connection.");
         }
 
-        if (alias is null && request.Kind != JobKind.AnalyzeDashboard && request.Kind != NewsJobKinds.RefreshNews
-            && request.Kind != MailJobKinds.DigestMessages && request.Kind != NewsJobKinds.DigestNews)
+        var ownerWide = connection == JobConnection.None || request.Kind.IsAnyOf(JobKind.AnalyzeDashboard, NewsJobKinds.RefreshNews,
+            MailJobKinds.DigestMessages, NewsJobKinds.DigestNews);
+        if (alias is null && !ownerWide)
         {
             throw new InvalidOperationException("Select a connection before queueing this job.");
+        }
+
+        if (alias is not null && connection == JobConnection.None)
+        {
+            throw new InvalidOperationException("This job covers every connection; don't select one.");
         }
     }
 

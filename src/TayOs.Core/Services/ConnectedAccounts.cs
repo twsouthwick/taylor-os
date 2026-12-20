@@ -69,6 +69,22 @@ public static class ConnectedAccountExtensions
         public ICalendarWriteFeature? CalendarWrites => account.Features.Get<ICalendarWriteFeature>();
         public IMailMoveFeature? Cleanup => account.Features.Get<IMailMoveFeature>();
     }
+
+    extension(IFeatureHost source)
+    {
+        /// <summary>
+        /// Whether a module's policy denied <typeparamref name="TFeature"/> for this source, rather than the provider or
+        /// grant not offering it. Either way the feature isn't bound.
+        /// </summary>
+        public bool IsNotAllowed<TFeature>() where TFeature : class =>
+            source.Features.Get<AccountFeatureDenials>()?.Features.Contains(typeof(TFeature)) == true;
+    }
+}
+
+/// <summary>The features a policy denied for an account. It is bound only when a policy denied one.</summary>
+public sealed class AccountFeatureDenials(IReadOnlySet<Type> features)
+{
+    public IReadOnlySet<Type> Features { get; } = features;
 }
 
 /// <summary>A copy of a feature collection that rejects changes.</summary>

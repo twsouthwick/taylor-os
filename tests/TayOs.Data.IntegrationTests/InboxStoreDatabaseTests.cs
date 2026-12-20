@@ -467,16 +467,17 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
         var aliceAlias = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         var bobAlias = await test.ConnectAsync(test.OtherOwnerId, "graph", "bob-outlook");
         var recent = DateTimeOffset.UtcNow.AddMinutes(-15);
+        (Guid, string)[] Both() => [.. new[] { (test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias) }.OrderBy(d => d.Item2)];
         async Task<(Guid, string)[]> DueAsync(JobKind kind, DateTimeOffset dueBefore) =>
             [.. (await test.SystemJobs.ListDueAsync(kind, dueBefore, default)).Select(d => (d.User.Id, d.Alias)).OrderBy(d => d.Alias)];
 
-        Assert.Equal([(test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias)], await DueAsync(MailJobKinds.SyncInbox, recent));
+        Assert.Equal(Both(), await DueAsync(MailJobKinds.SyncInbox, recent));
 
         // A queued sync isn't due again; another kind on the same account still is.
         var alice = await test.Queue.EnqueueAsync(new TabWorkRequest("alice-sync", "mail", "Sync", Kind: MailJobKinds.SyncInbox,
             ConnectionAlias: aliceAlias), replaySafe: true, default);
         Assert.Equal([(test.OtherOwnerId, bobAlias)], await DueAsync(MailJobKinds.SyncInbox, recent));
-        Assert.Equal([(test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias)], await DueAsync(CalendarJobKinds.SyncCalendar, recent));
+        Assert.Equal(Both(), await DueAsync(CalendarJobKinds.SyncCalendar, recent));
 
         // One that asked for a reconnect isn't due until the owner reconnects.
         var claimed = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));

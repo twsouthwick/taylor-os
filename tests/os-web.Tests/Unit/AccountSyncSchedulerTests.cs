@@ -130,7 +130,7 @@ public sealed class AccountSyncSchedulerTests : IDisposable
 
         var schedule = Assert.Single(Add().Select(d => d.ImplementationInstance).OfType<AccountSyncSchedule>());
         Assert.Equal((MailJobKinds.SyncInbox, typeof(IInboxChangesFeature)), (schedule.Kind, schedule.Feature));
-        Assert.Empty(Add(("InboxSync:ScheduleEnabled", "false")).Where(d => d.ImplementationInstance is AccountSyncSchedule));
+        Assert.DoesNotContain(Add(("InboxSync:ScheduleEnabled", "false")), d => d.ImplementationInstance is AccountSyncSchedule);
         Assert.Throws<InvalidOperationException>(() => Add(("InboxSync:Interval", "00:00:30")));
     }
 

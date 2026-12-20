@@ -96,9 +96,9 @@ internal static class NewsExtensions
             NewsRefreshJobHandler.AddServices(services);
             // A scheduled refresh is acknowledged as an active one, or one that finished since it was due.
             tayOs.AddJob<NewsRefreshPayload, IJobHandler<NewsRefreshPayload>>(NewsJobKinds.RefreshNews, replaySafe: true,
-                lane: NewsLane, coalescing: JobCoalescing.SameKindOrFinishedSinceDue);
+                lane: NewsLane, coalescing: JobCoalescing.SameKindOrFinishedSinceDue, connection: JobConnection.None);
             tayOs.AddJob<DashboardJobPayload, DigestNewsJobHandler>(NewsJobKinds.DigestNews, replaySafe: true,
-                lane: NewsLane, coalescing: JobCoalescing.SameKind);
+                lane: NewsLane, coalescing: JobCoalescing.SameKind, connection: JobConnection.None);
             services.AddHostedService<NewsRefreshScheduler>();
             return tayOs;
         }

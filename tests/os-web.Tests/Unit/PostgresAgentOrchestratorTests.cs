@@ -5,6 +5,7 @@ using NSubstitute.ExceptionExtensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Testing.Plugin;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -64,6 +65,21 @@ public sealed class PostgresAgentOrchestratorTests
 
         Assert.Equal((job.Id.ToString(), "personal", WorkItemStatus.Queued), (queued.Id, queued.ConnectionAlias, queued.Status));
         Assert.Equal(queued.Id, repeated.Id);
+    }
+
+    [Fact]
+    public async Task AModulesPayloadShowsItsSourceAndTitleOrElseItsKind()
+    {
+        var module = Job("unused") with
+        {
+            Kind = TestModuleJobHandler.Kind, Payload = JsonSerializer.Serialize(new TestModulePayload("module", "Module digest", "Note"))
+        };
+        var unlabeled = module with { Id = Guid.NewGuid(), Payload = """{"Count":1}""" };
+        _queue.ListAsync(default).Returns(new[] { module, unlabeled });
+
+        var listed = await Orchestrator.GetAllAsync();
+
+        Assert.Equal([("module", "Module digest"), ("TestModule.Digest", "TestModule.Digest")], listed.Select(job => (job.Source, job.Title)));
     }
 
     private JobSnapshot Job(string title) => new()

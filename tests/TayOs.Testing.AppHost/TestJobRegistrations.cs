@@ -15,9 +15,9 @@ internal static class TestJobRegistrations
         Rule(MailJobKinds.SyncInbox) with { Coalescing = JobCoalescing.SameKindAndConnection },
         Rule(MailJobKinds.TriageInbox) with { Coalescing = JobCoalescing.SameKindAndConnection },
         Rule(CalendarJobKinds.SyncCalendar) with { Coalescing = JobCoalescing.SameKindAndConnection },
-        Rule(MailJobKinds.DigestMessages) with { Lane = ":messages", Coalescing = JobCoalescing.SameKind },
-        Rule(NewsJobKinds.DigestNews) with { Lane = ":news", Coalescing = JobCoalescing.SameKind },
-        Rule(NewsJobKinds.RefreshNews) with { Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue },
+        Rule(MailJobKinds.DigestMessages) with { Lane = ":messages", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
+        Rule(NewsJobKinds.DigestNews) with { Lane = ":news", Coalescing = JobCoalescing.SameKind, Connection = JobConnection.None },
+        Rule(NewsJobKinds.RefreshNews) with { Lane = ":news", Coalescing = JobCoalescing.SameKindOrFinishedSinceDue, Connection = JobConnection.None },
         Rule(MailJobKinds.ApplyCleanupPlan) with
         {
             IdempotencyKey = request => request.PreviewJobId is { } preview ? JobAdmission.CleanupConfirmKey(preview) : null

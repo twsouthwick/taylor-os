@@ -35,6 +35,10 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             var grant = await accounts.GetGrantAsync(alias, ct);
             var account = grant is null ? null : await binder.BindAsync(grant, ct);
             // The account binds calendar reads only when its provider supports them and the grant includes calendar access.
+            if (account?.IsNotAllowed<ICalendarReadFeature>() == true)
+            {
+                throw new JobFailedException("calendar_not_allowed", "Calendar refresh isn't allowed for this account.");
+            }
             if (grant is null || account?.Calendar is not { } calendar)
             {
                 // A calendar grant whose provider is no longer configured can't refresh, so its cached agenda is dropped too.

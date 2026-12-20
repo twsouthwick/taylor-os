@@ -71,12 +71,6 @@ internal sealed class InboxTriageStore(IUserDbContextFactory owners, ProtectedCa
         state.SyncId = state.SweepId = state.CompletedSyncId = null;
         state.AfterThread = state.LastError = state.SweepError = null;
         state.Revision = Guid.NewGuid();
-        if (enabled)
-        {
-            // Make the next scheduled Inbox sync due immediately; it takes the opt-in's full snapshot.
-            await db.InboxSyncStates.Where(s => s.MailboxAlias == alias)
-                .ExecuteUpdateAsync(u => u.SetProperty(s => s.LastAttemptAtUtc, (DateTimeOffset?)null), ct);
-        }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         if (enabled) signals.InboxSchedule.Pulse();

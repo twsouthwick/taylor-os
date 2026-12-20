@@ -138,7 +138,7 @@ internal sealed partial class PostgresJobQueue(
             throw new InvalidOperationException("Select cleanup from the current Inbox briefing.");
         }
 
-        JobAdmission.RequireConnectionRules(request, alias);
+        JobAdmission.RequireConnectionRules(request, alias, Registration(request.Kind)?.Connection);
 
         if (alias is not null && !await db.AccountConnections.AnyAsync(a => a.Alias == alias, ct))
         {
@@ -206,7 +206,11 @@ internal sealed partial class PostgresJobQueue(
                 ?? throw new InboxTriageNotDueException();
 
         string payload;
-        if (request.Kind == NewsJobKinds.RefreshNews)
+        if (Registration(request.Kind)?.CreatePayload(request) is { } modulePayload)
+        {
+            payload = modulePayload;
+        }
+        else if (request.Kind == NewsJobKinds.RefreshNews)
         {
             var ids = await db.NewsSubscriptions.Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
                 .OrderBy(feed => feed.Id).Select(feed => feed.Id).ToArrayAsync(ct);

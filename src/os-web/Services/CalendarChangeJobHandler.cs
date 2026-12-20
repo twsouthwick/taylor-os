@@ -219,6 +219,11 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         {
             return writes;
         }
+        if (account.IsNotAllowed<ICalendarWriteFeature>())
+        {
+            throw new JobFailedException("calendar_changes_not_allowed",
+                "Calendar changes aren't allowed for this account. No calendar changes were made.");
+        }
         // Without the feature, a grant that lacks the scopes registered for calendar changes can be reconnected.
         if (scopes.Requests(grant.Provider, typeof(ICalendarWriteFeature)) && !scopes.Allows(grant, typeof(ICalendarWriteFeature)))
         {

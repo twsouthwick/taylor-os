@@ -36,6 +36,20 @@ public sealed class JobAdmissionTests
         Assert.Equal(error, thrown is null ? null : Assert.IsType<InvalidOperationException>(thrown).Message);
     }
 
+    [Theory]
+    [InlineData(JobConnection.None, null, null)]
+    [InlineData(JobConnection.None, "personal", "This job covers every connection; don't select one.")]
+    [InlineData(JobConnection.Required, null, "Select a connection before queueing this job.")]
+    [InlineData(JobConnection.Required, "personal", null)]
+    public void AModuleKindNamesAConnectionAsItsRegistrationSays(JobConnection connection, string? alias, string? error)
+    {
+        var request = new TabWorkRequest("r", "module", "Job", Kind: new JobKind("Module.Job"), ConnectionAlias: alias);
+
+        var thrown = Record.Exception(() => JobAdmission.RequireConnectionRules(request, alias, connection));
+
+        Assert.Equal(error, thrown is null ? null : Assert.IsType<InvalidOperationException>(thrown).Message);
+    }
+
     [Fact]
     public void ACleanupChatIsOnlyForAgenticCleanupAndWithinItsLimits()
     {

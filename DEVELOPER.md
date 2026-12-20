@@ -130,17 +130,18 @@ To add a job:
 1. Name its `JobKind` next to the feature, as `MailJobKinds`, `CalendarJobKinds` and
    `NewsJobKinds` do. A kind is an open, case-sensitive name of at most 32 ASCII letters, digits,
    `.`, `-` or `_`, stored as text, so a module needs no Core or schema change for a new kind.
-   Reuse `DashboardJobPayload` if it carries the inputs you need. Otherwise update serialization
-   in `PostgresJobQueue` and progress projection in `PostgresAgentOrchestrator` to handle the new
-   payload, as for `RefreshNews`. Handler registration alone does not change what the queue stores.
+   Reuse the public `DashboardJobPayload` if it carries the inputs you need. Otherwise pass
+   `createPayload` to build your own payload from the request on the server; only the value it
+   returns is saved. Progress shows the payload's `Source` and `Title`, or the kind's name.
 2. Register it with `AddJob<TPayload, THandler>(kind, ...)` on `ITayOsBuilder` or
    `IServiceCollection`, in the feature's `Add…`. The registration also tells the queue how to
    admit the kind: its `lane` (null runs on the job's connection), its `coalescing` (which active
-   job a new request is acknowledged as) and its `idempotencyKey` (null uses the request ID). Mark
+   job a new request is acknowledged as), its `idempotencyKey` (null uses the request ID) and its
+   `connection` (`Required`, or `None` for owner-wide jobs that must not name one). Mark
    it replay-safe only if it's safe to resume or retry, and keep approval and grant rechecks at
    the point of an external write.
-3. A kind that's connection-bound accepts any alias. If it must refuse one, or require one, add
-   a rule to `JobAdmission.RequireConnectionRules`.
+3. The queue checks that a named connection belongs to the owner. Platform kinds with extra request
+   rules check them in `JobAdmission.RequireConnectionRules`.
 
 See [dashboard jobs](src/os-web/Data/README.md#dashboard-jobs) for the queue contract and
 [Copilot job handlers](src/os-web/Data/README.md#copilot-job-handlers) for the SDK adapter.
@@ -168,8 +169,10 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
   after the write commits.
 - **Feature policies.** An `IAccountFeaturePolicy` registered with `AddAccountFeaturePolicy<T>()`
   is asked about each feature a provider binds. A feature it denies isn't bound, so
-  `Features.Get<T>()` returns null and `GetRequiredFeature<T>()` throws. Policies are scoped and
-  run in the account owner's scope.
+  `Features.Get<T>()` returns null and `GetRequiredFeature<T>()` throws. `account.IsNotAllowed<T>()`
+  tells a denial apart from a provider or grant that doesn't offer the feature, so a handler can
+  say it isn't allowed rather than ask for a reconnect. Policies are scoped and run in the account
+  owner's scope.
 - **Retention.** An `IRetentionPolicy` registered with `AddRetentionPolicy<T>()` prunes the
   module's expired rows each hour, after the platform's own retention, in a system scope. A
   transient failure is logged and retried on the next run.

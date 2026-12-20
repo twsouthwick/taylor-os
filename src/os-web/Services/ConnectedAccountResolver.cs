@@ -53,7 +53,8 @@ internal sealed class ConnectedAccountResolver(
             string.IsNullOrEmpty(grant.DisplayName) ? provider.Kind.Label : grant.DisplayName, new ReadOnlyFeatureCollection(features), changed);
     }
 
-    // Removes each bound feature that a module's policy denies for this account.
+    // Removes each bound feature that a module's policy denies for this account, and records which, so a consumer can
+    // report a denial rather than a missing capability.
     private async Task ApplyPoliciesAsync(AccountGrant grant, IFeatureCollection features, CancellationToken ct)
     {
         var policies = services.GetServices<IAccountFeaturePolicy>().ToArray();
@@ -62,6 +63,7 @@ internal sealed class ConnectedAccountResolver(
             return;
         }
 
+        var denied = new HashSet<Type>();
         foreach (var feature in features.Select(feature => feature.Key).ToArray())
         {
             foreach (var policy in policies)
@@ -69,9 +71,14 @@ internal sealed class ConnectedAccountResolver(
                 if (!await policy.AllowsAsync(grant, feature, ct))
                 {
                     features[feature] = null;
+                    denied.Add(feature);
                     break;
                 }
             }
+        }
+        if (denied.Count > 0)
+        {
+            features.Set(new AccountFeatureDenials(denied));
         }
     }
 

@@ -34,10 +34,57 @@ public sealed record JobResult(
         Sections?.TryGetValue(name, out var value) == true ? value.Deserialize<T>() : null;
 
     /// <summary>A copy of this result with <paramref name="value"/> saved as <paramref name="name"/>.</summary>
-    public JobResult WithSection<T>(string name, T value) where T : class => this with
+    /// <exception cref="ArgumentException"><paramref name="name"/> is one of the result's own properties.</exception>
+    public JobResult WithSection<T>(string name, T value) where T : class
     {
-        Sections = new(Sections ?? [], StringComparer.Ordinal) { [name] = JsonSerializer.SerializeToElement(value) }
-    };
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (ReservedNames.Contains(name))
+        {
+            throw new ArgumentException($"\"{name}\" is a job result property, not a section name.", nameof(name));
+        }
+        return this with
+        {
+            Sections = new(Sections ?? [], StringComparer.Ordinal) { [name] = JsonSerializer.SerializeToElement(value) }
+        };
+    }
+
+    // Deserialization binds these properties case-insensitively when a caller allows it, so reserve every casing.
+    private static readonly HashSet<string> ReservedNames = new(
+        typeof(JobResult).GetProperties().Where(property => property.Name != nameof(Sections)).Select(property => property.Name),
+        StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// The payload of a dashboard-shaped job: the labels shown with its progress, and the server-checked inputs the platform
+/// queue saves for the platform's own kinds. Only these values are persisted. Never put delegated credentials here.
+/// </summary>
+public sealed record DashboardJobPayload(string Source, string Title, string? Description,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MessageId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Thread = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CalendarChangeRequest? CalendarChange { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? CalendarPreviewId { get; init; }
+
+    /// <summary>An AgenticCleanupTurn's request: the owner's own words, validated by the queue. Never mail content.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CleanupChatTurn? CleanupChat { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BriefingCleanupRequest? BriefingCleanup { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? InboxTriageConsentId { get; init; }
+}
+
+/// <summary>Whether a kind's jobs run on one of the owner's connections.</summary>
+public enum JobConnection
+{
+    /// <summary>A request must name a connection the owner has, and runs on its lane unless the kind has its own.</summary>
+    Required,
+
+    /// <summary>The job covers the owner, not one connection, and a request must not name one.</summary>
+    None,
 }
 
 /// <summary>A job's result and the message shown to the owner. The message must not contain credentials, prompts or mail text.</summary>
@@ -190,6 +237,28 @@ public sealed record JobRegistration
     /// </summary>
     public Func<TabWorkRequest, string?>? IdempotencyKey { get; init; }
 
+    /// <summary>Whether a request names a connection.</summary>
+    public JobConnection Connection { get; init; }
+
+    private Func<TabWorkRequest, string>? CreatePayloadJson { get; init; }
+
+    /// <summary>
+    /// A copy of this registration whose queued payload is built from the request by <paramref name="create"/>, on the
+    /// server, rather than the platform's <see cref="DashboardJobPayload"/>. Only the returned value is saved.
+    /// </summary>
+    public JobRegistration WithPayload<TPayload>(Func<TabWorkRequest, TPayload> create) where TPayload : notnull
+    {
+        ArgumentNullException.ThrowIfNull(create);
+        if (typeof(TPayload) != PayloadType)
+        {
+            throw new ArgumentException($"{Kind} jobs run with a {PayloadType.Name} payload, not {typeof(TPayload).Name}.", nameof(create));
+        }
+        return this with { CreatePayloadJson = request => JsonSerializer.Serialize(create(request)) };
+    }
+
+    /// <summary>The JSON payload this kind saves for <paramref name="request"/>, or null when the platform builds it.</summary>
+    public string? CreatePayload(TabWorkRequest request) => CreatePayloadJson?.Invoke(request);
+
     /// <summary>The lane of one job of this kind.</summary>
     public string LaneFor(string? alias) => Lane ?? alias ?? "";
 
@@ -227,20 +296,26 @@ public static class TayOsJobBuilderExtensions
         /// <param name="lane">The owner-wide lane the kind runs in, or null for the job's connection lane.</param>
         /// <param name="coalescing">Which active job a new request is acknowledged as, instead of queueing another.</param>
         /// <param name="idempotencyKey">The key a request is deduplicated by, or null to use its request ID.</param>
+        /// <param name="connection">Whether a request names one of the owner's connections.</param>
+        /// <param name="createPayload">
+        /// Builds the saved payload from a request, on the server. Null saves a <see cref="DashboardJobPayload"/>.
+        /// </param>
         public ITayOsBuilder AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
-            JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null)
+            JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null,
+            JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
-            tayOs.Builder.Services.AddJob<TPayload, THandler>(kind, replaySafe, lane, coalescing, idempotencyKey);
+            tayOs.Builder.Services.AddJob<TPayload, THandler>(kind, replaySafe, lane, coalescing, idempotencyKey, connection, createPayload);
             return tayOs;
         }
     }
 
     extension(IServiceCollection services)
     {
-        /// <inheritdoc cref="AddJob{TPayload, THandler}(ITayOsBuilder, JobKind, bool, string?, JobCoalescing, Func{TabWorkRequest, string?}?)"/>
+        /// <inheritdoc cref="AddJob{TPayload, THandler}(ITayOsBuilder, JobKind, bool, string?, JobCoalescing, Func{TabWorkRequest, string?}?, JobConnection, Func{TabWorkRequest, TPayload}?)"/>
         public IServiceCollection AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
-            JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null)
+            JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null,
+            JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
             if (!typeof(THandler).IsAbstract)
@@ -249,10 +324,11 @@ public static class TayOsJobBuilderExtensions
             }
             if (!services.Any(service => !service.IsKeyedService && service.ImplementationInstance is JobRegistration job && job.Kind == kind))
             {
-                services.AddSingleton(JobRegistration.For<TPayload, THandler>(kind, replaySafe) with
+                var registration = JobRegistration.For<TPayload, THandler>(kind, replaySafe) with
                 {
-                    Lane = lane, Coalescing = coalescing, IdempotencyKey = idempotencyKey
-                });
+                    Lane = lane, Coalescing = coalescing, IdempotencyKey = idempotencyKey, Connection = connection
+                };
+                services.AddSingleton(createPayload is null ? registration : registration.WithPayload(createPayload));
             }
             return services;
         }

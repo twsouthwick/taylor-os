@@ -158,6 +158,20 @@ public sealed class CalendarChangeJobHandlerTests
     }
 
     [Fact]
+    public async Task ADestinationWhosePolicyDeniesWritesReportsItIsNotAllowed()
+    {
+        var test = new Harness();
+        test.Bind(test.Destination, TestAccountProviders.GraphKind, feature: null, denied: true);
+
+        var error = await Assert.ThrowsAsync<JobFailedException>(() => test.Handler.RunAsync(
+            new("Calendar", "Preview", null) { CalendarChange = test.Request }, new WorkerJobExecution(test.Preview, test.Leases), default));
+
+        Assert.Equal(("calendar_changes_not_allowed", "Calendar changes aren't allowed for this account. No calendar changes were made."),
+            (error.ErrorCode, error.UserMessage));
+        Assert.Equal(0, test.Outlook.Reads);
+    }
+
+    [Fact]
     public void WindowIsUtcAndNeverExceeds366Days()
     {
         var request = new CalendarChangeRequest(new("outlook", "calendar"), new(2026, 3, 8), null);
@@ -228,7 +242,7 @@ public sealed class CalendarChangeJobHandlerTests
         /// binds its account with <paramref name="feature"/> as its calendar writes, if any.
         /// </summary>
         public void Bind(CalendarConnection connection, AccountProviderKind kind, ICalendarWriteFeature? feature,
-            ConnectedAccountCapabilities capabilities = MailAndCalendar)
+            ConnectedAccountCapabilities capabilities = MailAndCalendar, bool denied = false)
         {
             var grant = new AccountGrant(connection.Alias, kind.Id, $"test-{connection.Alias}", connection.Revision,
                 new("test-access", "test-refresh", Clock.GetUtcNow().AddHours(1), "test-client"), [],
@@ -239,6 +253,10 @@ public sealed class CalendarChangeJobHandlerTests
             if (feature is not null)
             {
                 features.Set(feature);
+            }
+            if (denied)
+            {
+                features.Set(new AccountFeatureDenials(new HashSet<Type> { typeof(ICalendarWriteFeature) }));
             }
             Binder.BindAsync(_grants[connection.Alias], Arg.Any<CancellationToken>()).Returns(new TayOs.Services.ConnectedAccount(connection.Alias,
                 kind, $"{connection.Alias} account", new ReadOnlyFeatureCollection(features), new CancellationChangeToken(CancellationToken.None)));

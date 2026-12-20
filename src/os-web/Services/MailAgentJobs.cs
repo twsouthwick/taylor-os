@@ -407,7 +407,7 @@ public static class CopilotJobServiceCollectionExtensions
         // covers every connection, so it runs in its own lane, one at a time.
         services.AddScoped<MessageDigestWorkflow>();
         services.AddJob<DashboardJobPayload, DigestMessagesJobHandler>(MailJobKinds.DigestMessages, replaySafe: true,
-            lane: ":messages", coalescing: JobCoalescing.SameKind);
+            lane: ":messages", coalescing: JobCoalescing.SameKind, connection: JobConnection.None);
         services.AddJob<DashboardJobPayload, DigestInboxBriefingJobHandler>(MailJobKinds.DigestInboxBriefing, replaySafe: true);
         return services;
     }

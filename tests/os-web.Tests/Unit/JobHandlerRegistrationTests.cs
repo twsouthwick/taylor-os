@@ -4,6 +4,7 @@ using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Testing.Plugin;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -50,6 +51,34 @@ public sealed class JobRegistrationTests
         await Assert.ThrowsAsync<JsonException>(() => registration.RunAsync(provider, json, _execution, default));
 
         await _handler.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task AModuleBuildsItsOwnPayloadFromTheRequestAndItsHandlerRunsWithIt()
+    {
+        using var provider = new ServiceCollection().AddTestModuleJob().BuildServiceProvider();
+        var registration = Assert.Single(provider.GetServices<JobRegistration>());
+        var request = new TabWorkRequest("request", "module", "Module digest", "synthetic", Kind: TestModuleJobHandler.Kind);
+
+        var payload = registration.CreatePayload(request)!;
+        using var scope = provider.CreateScope();
+        var outcome = await registration.RunAsync(scope.ServiceProvider, payload, _execution, default);
+
+        Assert.Equal(new TestModulePayload("module", "Module digest", "Note: synthetic"), JsonSerializer.Deserialize<TestModulePayload>(payload));
+        Assert.Equal("Note: synthetic", outcome.Message);
+        Assert.Equal((":test-module", JobConnection.None), (registration.Lane, registration.Connection));
+        Assert.Null(JobRegistration.For<DashboardJobPayload>(MailJobKinds.SyncInbox).CreatePayload(request));
+        Assert.Throws<ArgumentException>(() => registration.WithPayload(_ => Payload));
+    }
+
+    [Fact]
+    public void AResultSectionCantReuseAResultPropertyName()
+    {
+        var result = new JobResult([], [], 0, 0);
+
+        Assert.Throws<ArgumentException>(() => result.WithSection("InboxBriefing", Payload));
+        Assert.Throws<ArgumentException>(() => result.WithSection("summaries", Payload));
+        Assert.Equal(Payload, result.WithSection("Module", Payload).GetSection<DashboardJobPayload>("Module"));
     }
 
     private sealed class ExplicitHandler(IJobHandler<DashboardJobPayload> handler) : IJobHandler<DashboardJobPayload>

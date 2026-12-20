@@ -81,9 +81,13 @@ public sealed class ConnectedAccountResolverTests
         var denied = (await resolver.GetAsync("alias-1", default))!;
         Assert.Null(denied.Features.Get<ICalendarWriteFeature>());
         Assert.Throws<InvalidOperationException>(() => denied.Features.GetRequiredFeature<ICalendarWriteFeature>());
+        Assert.True(denied.IsNotAllowed<ICalendarWriteFeature>());
+        Assert.False(denied.IsNotAllowed<ICalendarReadFeature>());
         Assert.NotNull(denied.Features.Get<ICalendarReadFeature>());
         Assert.NotNull(denied.Features.Get<IInboxChangesFeature>());
-        Assert.NotNull((await resolver.GetAsync("alias-2", default))!.Features.Get<ICalendarWriteFeature>());
+        var allowed = (await resolver.GetAsync("alias-2", default))!;
+        Assert.NotNull(allowed.Features.Get<ICalendarWriteFeature>());
+        Assert.Null(allowed.Features.Get<AccountFeatureDenials>());
     }
 
     [Fact]

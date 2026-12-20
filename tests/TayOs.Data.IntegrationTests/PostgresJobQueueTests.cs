@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -8,6 +9,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Testing.Plugin;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -129,6 +131,29 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.Equal(new[] { mail.Id, first.Id }.Order(), claims.OfType<JobSnapshot>().Select(claim => claim.Id).Order());
 
         TabWorkRequest Request(string id, string alias) => new(id, "module", "Refresh", Kind: refresh, ConnectionAlias: alias);
+    }
+
+    [PostgresFact]
+    public async Task AModuleQueuesOwnerWideJobsWithThePayloadItBuilds()
+    {
+        await using var test = await JobTest.CreateAsync(postgres);
+        JobRegistration[] registrations =
+        [
+            .. TestJobRegistrations.Platform,
+            .. new ServiceCollection().AddTestModuleJob().BuildServiceProvider().GetServices<JobRegistration>(),
+        ];
+        var queue = test.QueueFor(test.OwnerId, registrations);
+        var request = new TabWorkRequest("module", "module", "Module digest", "synthetic", Kind: TestModuleJobHandler.Kind);
+
+        var job = await queue.EnqueueAsync(request, replaySafe: true, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            queue.EnqueueAsync(request with { Id = "with-alias", ConnectionAlias = "personal" }, replaySafe: true, default));
+
+        var saved = (await queue.GetAsync(job.Id, default))!;
+        Assert.Equal((TestModuleJobHandler.Kind, null), (saved.Kind, saved.ConnectionAlias));
+        Assert.Equal(new TestModulePayload("module", "Module digest", "Note: synthetic"), JsonSerializer.Deserialize<TestModulePayload>(saved.Payload));
+        await using var db = test.Factory.CreateDbContext();
+        Assert.Equal(":test-module", (await db.Jobs.IgnoreQueryFilters().SingleAsync(j => j.Id == job.Id)).Lane);
     }
 
     [PostgresFact]

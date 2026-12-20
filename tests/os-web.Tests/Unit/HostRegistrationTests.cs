@@ -63,12 +63,12 @@ public sealed class HostRegistrationTests
         foreach (var expected in TestJobRegistrations.Platform)
         {
             var registered = Assert.Single(registrations, r => r.Kind == expected.Kind);
-            Assert.Equal((expected.Lane, expected.Coalescing), (registered.Lane, registered.Coalescing));
+            Assert.Equal((expected.Lane, expected.Coalescing, expected.Connection), (registered.Lane, registered.Coalescing, registered.Connection));
             var confirm = new TabWorkRequest("request", "mail", "Apply", Kind: expected.Kind, PreviewJobId: Guid.NewGuid());
             Assert.Equal(expected.IdempotencyKey?.Invoke(confirm), registered.IdempotencyKey?.Invoke(confirm));
         }
         Assert.All(registrations.Where(r => !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
-            r => Assert.Equal((null, JobCoalescing.None, null), (r.Lane, r.Coalescing, r.IdempotencyKey)));
+            r => Assert.Equal((null, JobCoalescing.None, null, JobConnection.Required), (r.Lane, r.Coalescing, r.IdempotencyKey, r.Connection)));
 
         Assert.Equal([(CalendarJobKinds.SyncCalendar, typeof(ICalendarReadFeature)), (MailJobKinds.SyncInbox, typeof(IInboxChangesFeature))],
             app.Services.GetServices<AccountSyncSchedule>().Select(s => (s.Kind, s.Feature)).OrderBy(s => s.Kind.Name));
