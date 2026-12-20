@@ -23,6 +23,7 @@ public sealed class SharedCacheRedisTests
         var cancellation = timeout.Token;
         var appHost = await TestAppHost.CreateBuilderAsync([], cancellation);
         Assert.Contains(appHost.Resources, resource => resource.Name == SharedCacheRegistration.ConnectionName);
+        Assert.DoesNotContain(appHost.Resources, resource => resource.Name == "pgweb");
         await using var app = await appHost.BuildAsync(cancellation);
         await app.StartAsync(cancellation);
         await app.ResourceNotifications.WaitForResourceHealthyAsync(SharedCacheRegistration.ConnectionName, cancellation);

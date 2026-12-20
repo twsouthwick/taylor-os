@@ -2,13 +2,14 @@ using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Dotnet;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using TayOs.AppHost;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-var db = builder.AddPostgres("postgres")
-    .WithImage("pgvector/pgvector", "pg18")
-    .AddDatabase("taylordb");
+var postgres = builder.AddPostgres("postgres")
+    .WithImage("pgvector/pgvector", "pg18");
+var db = postgres.AddDatabase("taylordb");
 
 var cache = builder.AddRedis("cache");
 
@@ -53,6 +54,16 @@ if (!isSignInTest)
     web.WithReference(graph)
         .WithReference(google)
         .WithConnectedAccountOrigin(isRunMode ? web.GetEndpoint("https", KnownNetworkIdentifiers.LocalhostNetwork) : null);
+
+    // Local schema viewer only; the Testing environment used by Aspire tests skips it.
+    if (isRunMode && !builder.Environment.IsEnvironment("Testing"))
+    {
+        // PgWeb's lock-session setting overrides the integration's multi-session default.
+        postgres.WithPgWeb(pgweb => pgweb
+            .WaitFor(db)
+            .WithEnvironment("PGWEB_LOCK_SESSION", "1")
+            .WithArgs($"--bookmark={db.Resource.Name}", "--readonly"));
+    }
 
     foreach (var name in new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS", "EMBEDDINGS_SIMILARITY_THRESHOLD" })
     {
