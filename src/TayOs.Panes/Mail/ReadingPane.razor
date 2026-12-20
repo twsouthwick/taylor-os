@@ -1,36 +1,37 @@
-@* The selected message with its actions and Copilot output, or a placeholder when nothing is selected. *@
+@inherits PaneControlComponent<ReadingPaneData>
+
 <PaneDetail Title="@(Message is null ? null : MailFormat.Subject(Message.Subject))" ActionsLabel="Message actions"
             EmptyText="Select a message to see its details, Copilot summary and actions.">
     <Meta>
         @if (Message is not null)
         {
             <span class="reading-meta">@MailFormat.Sender(Message.Sender) · @Message.ReceivedAtUtc.ToLocalTime().ToString("g")@(Message.IsRead ? "" : " · Unread")</span>
-            <StatusChip>@MailInboxState.FolderTitle(Group) · @Message.StatusLabel</StatusChip>
+            <StatusChip>@MailInboxState.FolderTitle(Model.Group) · @Message.StatusLabel</StatusChip>
         }
     </Meta>
     <Actions>
         @if (Message is not null)
         {
-            <button @onclick="() => Actions.SummarizeAsync(Message, thread: false)" disabled="@Actions.IsSummarizing(Message)">
-                @(Actions.IsSummarizing(Message) ? "Summarizing…" : "Summarize with Copilot")
+            <button @onclick="() => Model.OnSummarize.InvokeAsync(false)" disabled="@Model.Summarizing">
+                @(Model.Summarizing ? "Summarizing…" : "Summarize with Copilot")
             </button>
             @if (Message.ThreadCount > 1)
             {
-                <button class="summarize-thread" @onclick="() => Actions.SummarizeAsync(Message, thread: true)" disabled="@Actions.IsSummarizing(Message)">
+                <button class="summarize-thread" @onclick="() => Model.OnSummarize.InvokeAsync(true)" disabled="@Model.Summarizing">
                     Summarize thread (@Message.ThreadCount)
                 </button>
             }
-            <button @onclick="() => Actions.SetHandledAsync(Message, Message.HandledAtUtc is null)">
+            <button @onclick="Model.OnSetHandled">
                 @(Message.HandledAtUtc is null ? "Mark handled" : "Undo")
             </button>
-            @if (Group == PaneInboxGroup.SuggestedCleanup)
+            @if (Model.Group == PaneInboxGroup.SuggestedCleanup)
             {
-                <button class="keep-sender" @onclick="() => Actions.KeepSenderAsync(Message)">Always keep sender</button>
+                <button class="keep-sender" @onclick="Model.OnKeepSender">Always keep sender</button>
             }
-            @if (Actions.SimilarityEnabled)
+            @if (Model.OnToggleSimilar.HasDelegate)
             {
-                <button class="more-like-this" @onclick="() => Actions.ToggleSimilarAsync(Message)">
-                    @(Actions.ShowsSimilar(Message) ? "Hide similar" : "More like this")
+                <button class="more-like-this" @onclick="Model.OnToggleSimilar">
+                    @(Model.ShowsSimilar ? "Hide similar" : "More like this")
                 </button>
             }
         }
@@ -46,11 +47,11 @@
             {
                 <p class="left-alone-reason">Why it's left alone: @leftAloneReason</p>
             }
-            @if (Actions.TryGetSimilar(Message, out var similar))
+            @if (Model.ShowsSimilar)
             {
-                <SimilarMessages Matches="similar" />
+                <SimilarMessages Matches="Model.Similar" />
             }
-            @if (Actions.Summary(Message) is { } summary)
+            @if (Model.Summary is { } summary)
             {
                 <MessageSummaryCard Job="summary" />
             }
@@ -59,7 +60,5 @@
 </PaneDetail>
 
 @code {
-    [Parameter] public PaneInboxGroup Group { get; set; }
-    [Parameter] public PaneInboxMessage? Message { get; set; }
-    [Parameter, EditorRequired] public MailMessageActions Actions { get; set; } = default!;
+    private PaneInboxMessage? Message => Model.Message;
 }

@@ -1,6 +1,6 @@
 namespace TayOs.Components.Panes.Mail;
 
-public sealed class MailPaneView : PaneView<MailTab>, IPaneView
+public sealed class MailPaneView : ControlPaneView<MailTab>, IPaneView
 {
     public override string Id => "mail";
     public override string Title => "Mail";

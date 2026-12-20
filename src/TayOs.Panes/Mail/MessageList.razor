@@ -1,14 +1,15 @@
-@* One folder's messages in a fixed-height scroll container, virtualized so only visible rows are rendered and loaded. *@
+@inherits PaneControlComponent<MailMessageListData>
+
 <section class="message-list-pane" aria-labelledby="folder-heading">
     <div class="list-header folder-header">
-        <h3 id="folder-heading">@Title</h3>
-        <span class="pill">@Total</span>
+        <h3 id="folder-heading">@MailInboxState.FolderTitle(Model.Group)</h3>
+        <span class="pill">@Model.Total</span>
     </div>
-    <div class="message-list" data-group="@Group">
-        <Virtualize @ref="_virtualize" TItem="PaneInboxMessage" ItemsProvider="ItemsProvider" ItemComparer="MessageKeyComparer.Instance"
+    <div class="message-list" data-group="@Model.Group">
+        <Virtualize @ref="_virtualize" TItem="PaneInboxMessage" ItemsProvider="Model.ItemsProvider" ItemComparer="MessageKeyComparer.Instance"
                     ItemSize="RowHeight" OverscanCount="5" Context="message">
             <ItemContent>
-                <MessageListItem Message="message" Now="Now" Selected="SelectedKey == (message.MailboxAlias, message.MessageId)" OnSelect="OnSelect" />
+                <MessageListItem Message="message" Now="Model.Now" Selected="Model.SelectedKey == (message.MailboxAlias, message.MessageId)" OnSelect="Model.OnSelect" />
             </ItemContent>
             <Placeholder>
                 <div class="message-row placeholder" aria-hidden="true"></div>
@@ -26,16 +27,14 @@
 
     private Virtualize<PaneInboxMessage>? _virtualize;
 
-    [Parameter] public PaneInboxGroup Group { get; set; }
-    [Parameter] public string Title { get; set; } = "";
-    [Parameter] public int Total { get; set; }
-    [Parameter, EditorRequired] public ItemsProviderDelegate<PaneInboxMessage> ItemsProvider { get; set; } = default!;
-    [Parameter] public (string Alias, string MessageId)? SelectedKey { get; set; }
-    [Parameter] public DateTimeOffset Now { get; set; }
-    [Parameter] public EventCallback<PaneInboxMessage> OnSelect { get; set; }
+    private int? _revision;
 
-    /// <summary>Asks the provider again for the visible rows, after the Inbox reloads.</summary>
-    public Task RefreshAsync() => _virtualize?.RefreshDataAsync() ?? Task.CompletedTask;
+    protected override Task OnParametersSetAsync()
+    {
+        var changed = _revision != Model.Revision;
+        _revision = Model.Revision;
+        return changed && _virtualize is not null ? _virtualize.RefreshDataAsync() : Task.CompletedTask;
+    }
 
     // Identifies rows by message, so a reload that changes a message's state isn't mistaken for mail inserted above it.
     private sealed class MessageKeyComparer : IEqualityComparer<PaneInboxMessage>

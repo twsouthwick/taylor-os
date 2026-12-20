@@ -41,7 +41,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         _updatingSelection = true;
         try
         {
-            Mailbox = await store.LoadAsync(default);
+            Mailbox = await store.LoadAsync(session.Lifetime);
             SelectedAlias = Mailbox?.Alias ?? "Not selected";
             StatusMessage = Mailbox?.Status ?? "Choose a mailbox to continue.";
         }
@@ -61,7 +61,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         _updatingSelection = true;
         try
         {
-            Mailbox = await store.SelectAsync(alias, session.Time.GetUtcNow(), default);
+            Mailbox = await store.SelectAsync(alias, session.Time.GetUtcNow(), session.Lifetime);
             SelectedAlias = Mailbox.Alias;
             _version++;
             JobMessage = null;
@@ -88,7 +88,7 @@ public sealed class MailProviderSelection(MailPaneSession session, IMailboxSelec
         try
         {
             var job = await session.Orchestrator.QueueAsync(new TabWorkRequest(
-                Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias));
+                Guid.NewGuid().ToString("N"), "mail", title, Kind: kind, ConnectionAlias: alias), session.Lifetime);
             message = $"{job.Title}: {job.StatusLabel}. See Queue for details.";
         }
         catch (Exception exception) when (session.Failures.IsTransient(exception))

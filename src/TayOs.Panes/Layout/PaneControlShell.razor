@@ -1,7 +1,7 @@
 <PaneLayout Label="@Title" Rail="@OptionalRegion(PaneRegion.Rail, "Views and filters")"
             Detail="@OptionalRegion(PaneRegion.Detail, "Details")">
     <CommandBar>
-        <PaneCommandBar Title="@Title" Badge="@Badge" Actions="@OptionalRegion(PaneRegion.CommandActions)">
+        <PaneCommandBar Title="@(CommandTitle ?? Title)" Label="@CommandLabel" Badge="@Badge" Actions="@OptionalRegion(PaneRegion.CommandActions)">
             @OptionalRegion(PaneRegion.CommandInfo)
         </PaneCommandBar>
     </CommandBar>
@@ -21,6 +21,8 @@
 
 @code {
     [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? CommandTitle { get; set; }
+    [Parameter] public string? CommandLabel { get; set; }
     [Parameter] public string? Badge { get; set; }
     [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
     [Parameter] public PaneArrangement Arrangement { get; set; }

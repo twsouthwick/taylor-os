@@ -52,7 +52,7 @@ Use the built-in text, state, button and list controls where possible. For a spe
 
 For Settings examples, see Queue's separate filter, virtualized list and detail controls and Accounts' form controls. Keep existing antiforgery POSTs in narrow renderers, with authorization and approvals enforced by the host endpoints.
 
-For pane examples, see Calendar's typed form and job-review controls, Messages' separate rail, virtualized list and detail, News' per-view main and detail controls, and Agent runs' per-view controls with controller-owned drafts. Copilot sessions keeps its streaming session output in a narrow detail renderer keyed by session. Keep drafts, selection and action routing in the controller so they survive relevant data reloads.
+For pane examples, see Calendar's typed form and job-review controls, Mail's folder-keyed virtualized list, reading detail and per-mailbox cleanup controls, News' per-view main and detail controls, and Agent runs' per-view controls with controller-owned drafts. Copilot sessions keeps its streaming session output in a narrow detail renderer keyed by session. Keep drafts, selection and action routing in the controller so they survive relevant data reloads.
 
 `IPaneView.RegisterServices` is for services that `TayOs.Panes` can construct itself. Use `TryAddSingleton`, `TryAddScoped` or `TryAddTransient` for single registrations and `TryAddEnumerable` for collections. Register host-owned services and persistence in `os-web` and runtime resources in `src/TayOs.AppHost`.
 
