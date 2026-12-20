@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -46,9 +47,9 @@ public sealed class TayOsUserFeaturesTests
         Assert.Throws<InvalidOperationException>(() => user.Features.Set(new TestFeature(Guid.Empty)));
         Assert.Equal(0, contributor.Created);
 
-        var feature = user.Require<TestFeature>();
+        var feature = user.Features.GetRequiredFeature<TestFeature>();
         Assert.Equal(owner, feature.Owner);
-        Assert.Same(feature, user.Require<TestFeature>());
+        Assert.Same(feature, user.Features.GetRequiredFeature<TestFeature>());
         Assert.Equal(1, contributor.Created);
     }
 
@@ -73,8 +74,8 @@ public sealed class TayOsUserFeaturesTests
         var bobUser = b.ServiceProvider.GetRequiredService<ITayOsUser>();
 
         Assert.NotSame(aliceUser, bobUser);
-        Assert.Equal(alice, aliceUser.Require<TestFeature>().Owner);
-        Assert.Equal(bob, bobUser.Require<TestFeature>().Owner);
+        Assert.Equal(alice, aliceUser.Features.GetRequiredFeature<TestFeature>().Owner);
+        Assert.Equal(bob, bobUser.Features.GetRequiredFeature<TestFeature>().Owner);
         var changes = host.Services.GetRequiredService<IOwnerChangePublisher>();
         changes.Publish(alice, kind == "account" ? ChangeTopic.Account("alias") : ChangeTopic.FeedSources);
 

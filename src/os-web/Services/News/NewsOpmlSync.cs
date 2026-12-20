@@ -29,7 +29,13 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, IFeedSourceResolver
             {
                 return ([], null, false);
             }
-            var read = await source.Require<IFeedListFeature>().ReadAsync(ct);
+            if (source.Features.Get<IFeedListFeature>() is not { } list)
+            {
+                var message = $"{source.Kind.Label} sources can't be read.";
+                await lists.FailAsync(execution.Lease, id, message, ct);
+                return ([], message, false);
+            }
+            var read = await list.ReadAsync(ct);
             result = read.Entries is null
                 ? NewsOpmlSyncResult.Unchanged(read.StateUpdate)
                 : await ResolveAsync(state, source.Title, read.StateUpdate, read.Metadata, read.Entries, ct);
@@ -38,11 +44,6 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, IFeedSourceResolver
         {
             await lists.FailAsync(execution.Lease, id, ex.Message, ct);
             return ([], ex.Message, ex.IsTransient);
-        }
-        catch (FeatureUnavailableException ex)
-        {
-            await lists.FailAsync(execution.Lease, id, ex.Message, ct);
-            return ([], ex.Message, false);
         }
 
         return (await lists.SaveAsync(execution.Lease, id, result, ct), null, false);

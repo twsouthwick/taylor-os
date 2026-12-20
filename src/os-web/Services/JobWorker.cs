@@ -123,15 +123,7 @@ internal sealed class JobWorker(
                 log = services.GetService<JobLogStore>()?.StartAttempt(job, stoppingToken);
                 var jobExecution = new JobExecution(job, leases, log);
                 jobExecution.Log.LogInformation("Started.");
-                JobOutcome outcome;
-                try
-                {
-                    outcome = await _handlers[job.Kind].RunAsync(services, job.Payload, jobExecution, execution.Token);
-                }
-                catch (FeatureUnavailableException exception)
-                {
-                    throw exception.ToJobFailure();
-                }
+                var outcome = await _handlers[job.Kind].RunAsync(services, job.Payload, jobExecution, execution.Token);
                 result = outcome.Result;
                 status = result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed;
                 message = outcome.Message;

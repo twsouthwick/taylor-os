@@ -312,26 +312,29 @@ internal sealed class FakeMailProvider
 internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountProvider
 {
     public AccountProviderKind Kind { get; } = new("fake", "Fake");
-    public IReadOnlyCollection<Type> SupportedFeatures => [];
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features) => provider.BindMailFeatures(binding, features);
 }
 
 /// <summary>
-/// A provider with <paramref name="real"/>'s kind and supported features whose accounts read their calendars from
-/// <paramref name="fake"/> with the bound token source.
+/// A provider with <paramref name="kind"/> whose accounts read their calendars from <paramref name="fake"/> with the bound
+/// token source. With <paramref name="writes"/>, accounts the grant allows also get a calendar write feature that is never
+/// called.
 /// </summary>
-internal sealed class FakeCalendarAccountProvider(AccountProviderKind kind, FakeMailProvider fake,
-    IReadOnlyCollection<Type>? supportedFeatures = null) : IAccountProvider
+internal sealed class FakeCalendarAccountProvider(AccountProviderKind kind, FakeMailProvider fake, bool writes = false)
+    : IAccountProvider
 {
     public AccountProviderKind Kind => kind;
-    public IReadOnlyCollection<Type> SupportedFeatures => supportedFeatures ?? [typeof(ICalendarReadFeature)];
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
         if (binding.Allows(typeof(ICalendarReadFeature)))
         {
             features.Set<ICalendarReadFeature>(new Reader(binding, fake, ProviderAccountKey.For(binding)));
+        }
+        if (writes && binding.Allows(typeof(ICalendarWriteFeature)))
+        {
+            features.Set(Substitute.For<ICalendarWriteFeature>());
         }
     }
 
@@ -347,7 +350,6 @@ internal sealed class FakeCalendarAccountProvider(AccountProviderKind kind, Fake
 internal sealed class TestAccountProvider(Action<AccountBinding, IFeatureCollection> bind) : IAccountProvider
 {
     public AccountProviderKind Kind { get; } = new("test", "Test");
-    public IReadOnlyCollection<Type> SupportedFeatures => [];
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features) => bind(binding, features);
 }

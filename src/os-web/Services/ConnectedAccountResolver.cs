@@ -44,7 +44,6 @@ internal sealed class ConnectedAccountResolver(
         var client = http.CreateClient(SyncInboxJobHandler.HttpClientName);
         var tokens = new DelegatedAccessTokens(accounts, settings, tokenRefresher, time, logger, grant, client);
         var features = new FeatureCollection();
-        features.Set(new FeatureSupport(provider.Kind.Label, provider.SupportedFeatures));
         var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
         provider.BindFeatures(new AccountBinding(grant, tokens, client, feature => scopes.Allows(grant, feature), services,
             isCurrentClient), features);

@@ -155,8 +155,6 @@ public sealed class WorkItemProgressTests
 [Trait("Category", "Unit")]
 public sealed class ConnectedAccountFeatureTests
 {
-    private static readonly AccountProviderKind Kind = new("synthetic", "Synthetic");
-
     [Fact]
     public void BoundFeaturesAreACopyThatRejectsChanges()
     {
@@ -171,36 +169,8 @@ public sealed class ConnectedAccountFeatureTests
         Assert.Throws<InvalidOperationException>(() => features.Set<IFeatureB>(new FeatureB()));
     }
 
-    [Fact]
-    public void RequireTellsAnUnsupportedFeatureFromOneTheSourceDoesntAllow()
-    {
-        var source = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
-        source.Set<IFeatureA>(new FeatureA());
-        source.Set(new FeatureSupport("Synthetic", [typeof(IFeatureA), typeof(IFeatureB)]));
-        IFeatureHost account = new Account(new ReadOnlyFeatureCollection(source));
-
-        Assert.IsType<FeatureA>(account.Require<IFeatureA>());
-        var notAllowed = Assert.Throws<FeatureUnavailableException>(() => account.Require<IFeatureB>());
-        Assert.Equal((FeatureUnavailableReason.NotAllowed, "This Synthetic source doesn't allow IFeatureB."),
-            (notAllowed.Reason, notAllowed.Message));
-        var unsupported = Assert.Throws<FeatureUnavailableException>(() => account.Require<IFeatureC>());
-        Assert.Equal(FeatureUnavailableReason.NotSupported, unsupported.Reason);
-        Assert.Equal("Synthetic sources don't support IFeatureC.", unsupported.Message);
-        Assert.Equal(("Synthetic", typeof(IFeatureC)), (unsupported.SourceKind, unsupported.Feature));
-        Assert.Null(account.Get<IFeatureC>());
-    }
-
     public interface IFeatureA;
     public interface IFeatureB;
-    public interface IFeatureC;
     private sealed class FeatureA : IFeatureA;
     private sealed class FeatureB : IFeatureB;
-
-    private sealed record Account(Microsoft.AspNetCore.Http.Features.IFeatureCollection Features) : IConnectedAccount
-    {
-        public string Alias => "alias";
-        public AccountProviderKind Provider => Kind;
-        public string DisplayName => "Synthetic";
-        public Microsoft.Extensions.Primitives.IChangeToken ChangeToken => new Microsoft.Extensions.Primitives.CancellationChangeToken(CancellationToken.None);
-    }
 }

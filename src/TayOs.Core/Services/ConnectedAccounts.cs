@@ -24,7 +24,9 @@ public sealed record AccountProviderKind(string Id, string Label)
 
 /// <summary>
 /// Something whose capabilities are exposed as features, such as a connected account or a followed feed. A feature is
-/// present only when the source supports it and is allowed it. Feature presence is a snapshot, not an authorization check.
+/// present only when the source supports it and is allowed it. Use <c>Features.Get&lt;T&gt;()</c>, which returns null when
+/// the feature is missing, or <c>Features.GetRequiredFeature&lt;T&gt;()</c> where it must be present. Feature presence is
+/// a snapshot, not an authorization check.
 /// </summary>
 public interface IFeatureHost
 {
@@ -60,68 +62,12 @@ public static class ConnectedAccountExtensions
 {
     extension(IConnectedAccount account)
     {
-        public IInboxChangesFeature? Inbox => account.Get<IInboxChangesFeature>();
-        public IConversationFeature? Conversations => account.Get<IConversationFeature>();
-        public IMessageLinkFeature? MessageLink => account.Get<IMessageLinkFeature>();
-        public ICalendarReadFeature? Calendar => account.Get<ICalendarReadFeature>();
-        public ICalendarWriteFeature? CalendarWrites => account.Get<ICalendarWriteFeature>();
-        public bool CanCleanUp => account.Has<IMailMoveFeature>();
-    }
-}
-
-/// <summary>
-/// The features a source's kind can offer, whether or not this source has them. It lets
-/// <see cref="FeatureHostExtensions.Require{T}"/> tell an unsupported feature from one the source isn't allowed.
-/// </summary>
-/// <param name="sourceKind">The kind of source, such as "Outlook", for messages. Never names a specific source.</param>
-public sealed class FeatureSupport(string sourceKind, IEnumerable<Type> supported)
-{
-    private readonly HashSet<Type> _supported = [.. supported];
-
-    public string SourceKind { get; } = sourceKind;
-
-    public bool Supports(Type feature) => _supported.Contains(feature);
-}
-
-public enum FeatureUnavailableReason
-{
-    /// <summary>The source's kind can't do this.</summary>
-    NotSupported,
-
-    /// <summary>The kind can, but this source's grant or settings don't allow it. For an account, the owner can reconnect.</summary>
-    NotAllowed,
-}
-
-/// <summary>A required feature is missing. Its message names only the feature and the source kind.</summary>
-public sealed class FeatureUnavailableException(Type feature, string sourceKind, FeatureUnavailableReason reason)
-    : InvalidOperationException(reason == FeatureUnavailableReason.NotSupported
-        ? $"{sourceKind} sources don't support {feature.Name}."
-        : $"This {sourceKind} source doesn't allow {feature.Name}.")
-{
-    public Type Feature { get; } = feature;
-    public string SourceKind { get; } = sourceKind;
-    public FeatureUnavailableReason Reason { get; } = reason;
-}
-
-public static class FeatureHostExtensions
-{
-    /// <summary>The source's <typeparamref name="T"/> feature, or null when it doesn't have one.</summary>
-    public static T? Get<T>(this IFeatureHost host) where T : class => host.Features.Get<T>();
-
-    public static bool Has<T>(this IFeatureHost host) where T : class => host.Features.Get<T>() is not null;
-
-    /// <summary>The source's <typeparamref name="T"/> feature.</summary>
-    /// <exception cref="FeatureUnavailableException">The source doesn't have the feature.</exception>
-    public static T Require<T>(this IFeatureHost host) where T : class
-    {
-        if (host.Features.Get<T>() is { } feature)
-        {
-            return feature;
-        }
-
-        var support = host.Features.Get<FeatureSupport>();
-        throw new FeatureUnavailableException(typeof(T), support?.SourceKind ?? "Unknown",
-            support?.Supports(typeof(T)) == true ? FeatureUnavailableReason.NotAllowed : FeatureUnavailableReason.NotSupported);
+        public IInboxChangesFeature? Inbox => account.Features.Get<IInboxChangesFeature>();
+        public IConversationFeature? Conversations => account.Features.Get<IConversationFeature>();
+        public IMessageLinkFeature? MessageLink => account.Features.Get<IMessageLinkFeature>();
+        public ICalendarReadFeature? Calendar => account.Features.Get<ICalendarReadFeature>();
+        public ICalendarWriteFeature? CalendarWrites => account.Features.Get<ICalendarWriteFeature>();
+        public IMailMoveFeature? Cleanup => account.Features.Get<IMailMoveFeature>();
     }
 }
 
