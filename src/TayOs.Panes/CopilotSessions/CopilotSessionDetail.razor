@@ -65,8 +65,14 @@ else
                         }
                         else if (entry.Text is { } text)
                         {
-                            @* Session content is untrusted: it is only ever rendered as encoded text. *@
-                            <pre class="copilot-session-event__text">@text</pre>
+                            @if (entry.Kind is CopilotSessionEntryKind.ToolCall or CopilotSessionEntryKind.ToolResult)
+                            {
+                                <CopilotToolData Text="@text" />
+                            }
+                            else
+                            {
+                                <pre class="copilot-session-event__text">@text</pre>
+                            }
                         }
                     </li>
                 }

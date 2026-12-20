@@ -1,0 +1,152 @@
+@using System.Text.Json
+@using System.Text.RegularExpressions
+
+@if (_isContainer)
+{
+    <button type="button" class="tool-data__toggle" aria-expanded="@Expanded" @onclick="Toggle">
+        @if (Depth > 0)
+        {
+            <span class="tool-data__key">@_displayLabel:</span>
+        }
+        <span aria-hidden="true">@(_expanded ? "▾" : "▸")</span>
+        <span>@_description</span>
+    </button>
+    @if (_expanded && _count > 0)
+    {
+        <ul role="list" class="tool-data__children @(Depth >= 12 ? "tool-data__children--flat" : null)">
+            @if (Value.ValueKind == JsonValueKind.Object)
+            {
+                @foreach (var property in Value.EnumerateObject().Take(_visible))
+                {
+                    <li><CopilotToolDataNode Value="property.Value" Label="@PropertyName(property)" Depth="@(Depth + 1)" /></li>
+                }
+            }
+            else
+            {
+                @for (var i = 0; i < Math.Min(_visible, _count); i++)
+                {
+                    <li><CopilotToolDataNode Value="Value[i]" Label="@($"[{i}]")" Depth="@(Depth + 1)" /></li>
+                }
+            }
+            @if (_visible < _count)
+            {
+                <li><button type="button" class="tool-data__toggle" @onclick="ShowMore">Show more (@(_count - _visible) remaining)</button></li>
+            }
+        </ul>
+    }
+}
+else
+{
+    <div class="tool-data__leaf">
+        @if (Depth > 0)
+        {
+            <span class="tool-data__key">@_displayLabel:</span>
+        }
+        @if (_type is not null)
+        {
+            <span class="tool-data__type">@_type</span>
+        }
+        @if (_preview != _text)
+        {
+            <details class="tool-data__long-value">
+                <summary><code>@_preview</code><span class="tool-data__hint"> (show full value)</span></summary>
+                <pre tabindex="0" aria-label="Full value for @_displayLabel">@_text</pre>
+            </details>
+        }
+        else
+        {
+            <code class="tool-data__value">@_text</code>
+        }
+    </div>
+}
+
+@code {
+    private const int PageSize = 25;
+    private static readonly Regex Padding = new(
+        @"[\p{Cf}\u034F-[\u200C\u200D]]|[\u00A0\u2007\u202F]{4,}", RegexOptions.NonBacktracking);
+
+    [Parameter, EditorRequired] public JsonElement Value { get; set; }
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? PlainText { get; set; }
+    [Parameter] public int Depth { get; set; }
+
+    private bool _initialized;
+    private bool _isContainer;
+    private bool _expanded;
+    private int _count;
+    private int _visible = PageSize;
+    private string _displayLabel = "";
+    private string _description = "";
+    private string? _type;
+    private string _text = "";
+    private string _preview = "";
+    private string Expanded => _expanded ? "true" : "false";
+
+    protected override void OnParametersSet()
+    {
+        _displayLabel = Preview(Padding.Replace(Label, ""), 120);
+        var kind = Value.ValueKind;
+        _isContainer = kind is JsonValueKind.Object or JsonValueKind.Array;
+        if (_isContainer)
+        {
+            _count = kind == JsonValueKind.Object ? Value.GetPropertyCount() : Value.GetArrayLength();
+            _description = kind == JsonValueKind.Object
+                ? $"Object ({_count} {(_count == 1 ? "property" : "properties")})"
+                : $"Array ({_count} {(_count == 1 ? "item" : "items")})";
+        }
+        else
+        {
+            _type = kind switch
+            {
+                JsonValueKind.Undefined => null,
+                JsonValueKind.True or JsonValueKind.False => "boolean",
+                _ => kind.ToString().ToLowerInvariant()
+            };
+            _text = Padding.Replace(kind switch
+            {
+                JsonValueKind.Undefined => PlainText ?? "",
+                JsonValueKind.String => $"\"{StringValue(Value)}\"",
+                _ => Value.GetRawText()
+            }, "");
+            _preview = Preview(_text, 240);
+        }
+
+        if (!_initialized)
+        {
+            _expanded = Depth == 0 && _count is > 0 and <= PageSize;
+            _initialized = true;
+        }
+    }
+
+    private void Toggle() => _expanded = !_expanded;
+
+    private void ShowMore() => _visible += PageSize;
+
+    private static string Preview(string text, int limit)
+    {
+        var lineEnd = text.AsSpan().IndexOfAny('\r', '\n');
+        var end = Math.Min(lineEnd < 0 ? text.Length : lineEnd, limit);
+        if (end == text.Length)
+        {
+            return text;
+        }
+        if (end > 0 && char.IsHighSurrogate(text[end - 1]))
+        {
+            end--;
+        }
+        return string.Concat(text.AsSpan(0, end), "…");
+    }
+
+    // The JSON grammar permits lone escaped surrogates even though they can't be decoded as Unicode.
+    private static string PropertyName(JsonProperty property)
+    {
+        try { return $"\"{property.Name}\""; }
+        catch (InvalidOperationException) { return "(invalid Unicode key)"; }
+    }
+
+    private static string StringValue(JsonElement value)
+    {
+        try { return value.GetString()!; }
+        catch (InvalidOperationException) { return value.GetRawText()[1..^1]; }
+    }
+}

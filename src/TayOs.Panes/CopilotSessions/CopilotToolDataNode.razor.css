@@ -1,0 +1,47 @@
+.tool-data__toggle,
+.tool-data__leaf {
+    font-family: ui-monospace, monospace;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+}
+
+.tool-data__toggle {
+    padding: 0.2rem 0.35rem;
+    text-align: start;
+}
+
+.tool-data__children {
+    margin: 0.25rem 0;
+    padding-inline-start: 1rem;
+    list-style: none;
+    border-inline-start: 1px solid var(--line);
+}
+
+.tool-data__children--flat {
+    padding-inline-start: 0;
+}
+
+.tool-data__leaf {
+    padding-block: 0.2rem;
+}
+
+.tool-data__type,
+.tool-data__hint {
+    color: var(--text-muted);
+}
+
+.tool-data__value,
+.tool-data__long-value code,
+.tool-data__long-value pre {
+    white-space: pre-wrap;
+}
+
+.tool-data__long-value summary {
+    cursor: pointer;
+}
+
+.tool-data__long-value pre {
+    max-block-size: 20rem;
+    margin: 0.25rem 0;
+    overflow: auto;
+}
