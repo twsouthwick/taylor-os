@@ -379,16 +379,19 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
             tab.FindAll(".thread-row__subject").Select(element => element.TextContent).Order(StringComparer.Ordinal)));
         Assert.Contains("Release room (Test chat)", tab.Find(".messages-freshness").TextContent);
         Assert.Contains("Synced 3 minutes ago", tab.Find(".messages-freshness").TextContent);
-        Rail(tab, "Digest").Click();
+        await Rail(tab, "Digest").ClickAsync(new());
         tab.WaitForAssertion(() => Assert.Equal("Release", tab.Find(".digest-topic h4").TextContent));
         Assert.Equal(["A checklist is requested.", "The release is on track."],
             tab.FindAll(".digest-summary").Select(element => element.TextContent));
-        Rail(tab, "Action items").Click();
-        var item = tab.Find(".action-item");
-        Assert.Equal("Post the checklist", item.QuerySelector(".action-text")?.TextContent);
-        Assert.Equal("2026-12-18", item.QuerySelector("time")?.GetAttribute("datetime"));
-        tab.Find(".action-item button.action-thread").Click();
-        Assert.Equal("Release checklist", tab.Find(".pane-detail h3").TextContent);
+        await Rail(tab, "Action items").ClickAsync(new());
+        tab.WaitForAssertion(() =>
+        {
+            var item = tab.Find(".action-item");
+            Assert.Equal("Post the checklist", item.QuerySelector(".action-text")?.TextContent);
+            Assert.Equal("2026-12-18", item.QuerySelector("time")?.GetAttribute("datetime"));
+        });
+        await tab.Find(".action-item button.action-thread").ClickAsync(new());
+        tab.WaitForAssertion(() => Assert.Equal("Release checklist", tab.Find(".pane-detail h3").TextContent));
         Assert.Single(agent.Runs);
     }
 
