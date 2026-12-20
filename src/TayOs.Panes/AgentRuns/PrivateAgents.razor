@@ -8,49 +8,61 @@
 @inject IPaneFailures Failures
 @inject ILogger<PrivateAgents> Logger
 
-<section aria-label="My agents">
+<section aria-label="My agents" class="agent-content">
     <h3>My agents</h3>
+    @if (_busy)
+    {
+        <PaneState Kind="PaneStateKind.Loading">Working on your agent…</PaneState>
+    }
+    @if (_notice is { } notice)
+    {
+        <PaneState Kind="@_noticeKind">@notice</PaneState>
+    }
     @if (_loadError is { } error)
     {
         <PaneState Kind="PaneStateKind.Error" ActionText="Try again" OnAction="LoadAsync">@error</PaneState>
     }
     else if (_page is null)
     {
-        <PaneState Kind="PaneStateKind.Loading">Loading your agents...</PaneState>
+        <PaneState Kind="PaneStateKind.Loading">Loading your agents…</PaneState>
     }
     else
     {
-        <button type="button" disabled="@(_busy || _draft is not null)" @onclick="Create">New private agent</button>
-        <button type="button" disabled="@_busy" @onclick="LoadAsync">Refresh my agents and sources</button>
-        @if (_page.Agents.Count == 0)
+        <div class="agent-actions">
+            @if (_draft is null)
+            {
+                <button type="button" class="button-primary" disabled="@_busy" @onclick="Create">New private agent</button>
+            }
+            <button type="button" disabled="@_busy" @onclick="LoadAsync">Refresh my agents and sources</button>
+        </div>
+        @if (_draft is null)
         {
-            <p>No private agents yet.</p>
-        }
-        else
-        {
-            <ul aria-label="Private definitions">
-                @foreach (var agent in _page.Agents)
-                {
-                    <li @key="agent.Draft.Id">
-                        <button type="button" disabled="@(_busy || _draft is not null)" aria-current="@(agent.Draft.Id == _selected ? "true" : null)"
-                                @onclick="() => Select(agent.Draft.Id)">
-                            @($"{agent.Draft.Title} (revision {agent.Draft.Revision}{(agent.Archived ? ", archived" : "")})")
-                        </button>
-                    </li>
-                }
-            </ul>
+            @if (_page.Agents.Count == 0)
+            {
+                <PaneState>No private agents yet. Create one or copy a built-in agent.</PaneState>
+            }
+            else
+            {
+                <ul class="agent-card-list" aria-label="Private definitions">
+                    @foreach (var agent in _page.Agents)
+                    {
+                        <li @key="agent.Draft.Id">
+                            <button type="button" disabled="@_busy" aria-current="@(agent.Draft.Id == _selected ? "true" : null)"
+                                    @onclick="() => Select(agent.Draft.Id)">
+                                @($"{agent.Draft.Title} (revision {agent.Draft.Revision}{(agent.Archived ? ", archived" : "")})")
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
         }
         @if (_draft is { } draft)
         {
             <fieldset disabled="@_busy">
                 <legend>@(draft.Id is null ? "New private agent" : $"Edit revision {draft.Revision}")</legend>
-                <div>
-                    <label>Agent name <input required maxlength="160" @bind:get="draft.Title" @bind:set="SetTitle" /></label>
-                </div>
-                <div>
-                    <label>Instructions <textarea required maxlength="16000" rows="6" @bind:get="draft.Instructions" @bind:set="SetInstructions"></textarea></label>
-                    <p>Use plain instructions. Don't include credentials or secrets.</p>
-                </div>
+                <label class="agent-field">Agent name <input required maxlength="160" @bind:get="draft.Title" @bind:set="SetTitle" /></label>
+                <label class="agent-field">Instructions <textarea required maxlength="16000" rows="6" @bind:get="draft.Instructions" @bind:set="SetInstructions"></textarea></label>
+                <p class="agent-hint">Use plain instructions. Don't include credentials or secrets.</p>
                 <fieldset>
                     <legend>Allowed tools and sources</legend>
                     @foreach (var missing in draft.Tools.Where(tool => !_page.Tools.Any(choice => choice.Id == tool.Id)))
@@ -64,15 +76,15 @@
                     {
                         var saved = draft.Tools.FirstOrDefault(item => item.Id == tool.Id);
                         <div @key="tool.Id" class="private-tool">
-                            <label>
+                            <label class="agent-choice">
                                 <input type="checkbox" checked="@(saved is not null)"
                                        @onchange="args => SetAllowed(tool.Id, args.Value is true)" />
-                                @tool.Label (@tool.Scope)
+                                <span>@tool.Label (@tool.Scope)</span>
                             </label>
-                            <p>@tool.Description</p>
+                            <p class="agent-hint">@tool.Description</p>
                             @if (saved is not null)
                             {
-                                <label>
+                                <label class="agent-field">
                                     @tool.Label source
                                     @if (tool.IsNamed)
                                     {
@@ -94,84 +106,103 @@
                                         </select>
                                     }
                                 </label>
-                                <label>
+                                <label class="agent-choice">
                                     <input type="checkbox" checked="@saved.Required"
                                            @onchange="args => SetTool(saved with { Required = args.Value is true })" />
-                                    Require a source for @tool.Label
+                                    <span>Require a source for @tool.Label</span>
                                 </label>
                                 @if (tool.EmptyHint is { } hint)
                                 {
-                                    <p>@hint</p>
+                                    <p class="agent-hint">@hint</p>
                                 }
                             }
                         </div>
                     }
                 </fieldset>
-                <button type="button" @onclick="SaveAsync">Save revision</button>
-                <button type="button" @onclick="CancelEdit">Cancel editing</button>
+                <div class="agent-actions">
+                    <button type="button" class="button-primary" @onclick="SaveAsync">Save revision</button>
+                    <button type="button" @onclick="CancelEdit">Cancel editing</button>
+                </div>
             </fieldset>
         }
         else if (Selected is { Draft: { Id: { } id, Revision: { } revision } definition } card)
         {
-            <h4>@definition.Title</h4>
-            <details>
-                <summary>Saved instructions</summary>
-                <pre>@definition.Instructions</pre>
-            </details>
-            <ul aria-label="Saved sources">
-                @foreach (var tool in definition.Tools)
+            <article class="agent-card">
+                <h4>@definition.Title</h4>
+                <details>
+                    <summary>Saved instructions</summary>
+                    <pre>@definition.Instructions</pre>
+                </details>
+                @if (definition.Tools.Count > 0)
                 {
-                    <li @key="tool.Id">
-                        @Label(tool.Id): @(card.UnavailableTools.Contains(tool.Id) ? "Source unavailable or access revoked" : SourceLabel(tool))
-                    </li>
+                    <ul aria-label="Saved sources">
+                        @foreach (var tool in definition.Tools)
+                        {
+                            <li @key="tool.Id">
+                                @Label(tool.Id): @(card.UnavailableTools.Contains(tool.Id) ? "Source unavailable or access revoked" : SourceLabel(tool))
+                            </li>
+                        }
+                    </ul>
                 }
-            </ul>
-            <button type="button" disabled="@_busy" @onclick="() => Duplicate(definition)">Duplicate</button>
-            @if (!card.Archived)
-            {
-                <button type="button" disabled="@_busy" @onclick="() => Edit(definition)">Edit</button>
-                @if (_confirmArchive)
+                <div class="agent-actions">
+                    <button type="button" disabled="@_busy" @onclick="() => Duplicate(definition)">Duplicate</button>
+                    @if (!card.Archived)
+                    {
+                        <button type="button" disabled="@_busy" @onclick="() => Edit(definition)">Edit</button>
+                        @if (!_confirmArchive)
+                        {
+                            <button type="button" disabled="@_busy" @onclick="() => _confirmArchive = true">Archive</button>
+                        }
+                    }
+                </div>
+                @if (_confirmArchive && !card.Archived)
                 {
-                    <p>Archive this agent? It won't accept new runs. Existing runs and their history are kept.</p>
-                    <button type="button" disabled="@_busy" @onclick="() => ArchiveAsync(id, revision)">Confirm archive</button>
-                    <button type="button" disabled="@_busy" @onclick="() => _confirmArchive = false">Keep agent</button>
+                    <PaneState Kind="PaneStateKind.Notice">Archive this agent? It won't accept new runs. Existing runs and their history are kept.</PaneState>
+                    <div class="agent-actions">
+                        <button type="button" disabled="@_busy" @onclick="() => ArchiveAsync(id, revision)">Confirm archive</button>
+                        <button type="button" disabled="@_busy" @onclick="() => _confirmArchive = false">Keep agent</button>
+                    </div>
+                }
+                @if (card.Archived)
+                {
+                    <PaneState Kind="PaneStateKind.Notice">Archived agents can't start new runs.</PaneState>
                 }
                 else
                 {
-                    <button type="button" disabled="@_busy" @onclick="() => _confirmArchive = true">Archive</button>
+                    @if (_page.RunBlocked is { } reason)
+                    {
+                        <PaneState Kind="PaneStateKind.Notice">@reason <a href="settings/agent-data">Agent data settings</a></PaneState>
+                    }
+                    @if (card.UnavailableTools.Count > 0)
+                    {
+                        <p class="agent-hint">Edit the unavailable sources before running this agent.</p>
+                    }
+                    <label class="agent-choice">
+                        <input type="checkbox" @bind="_approved" disabled="@(_busy || card.UnavailableTools.Count > 0 || _page.RunBlocked is not null)" />
+                        <span>Send this revision's instructions and the selected source data to hosted GitHub Copilot for this run.</span>
+                    </label>
+                    <div class="agent-actions">
+                        <button type="button" class="button-primary" disabled="@(_busy || !_approved || card.UnavailableTools.Count > 0 || _page.RunBlocked is not null)"
+                                @onclick="() => StartAsync(id, revision)">Run private agent</button>
+                    </div>
                 }
-                @if (_page.RunBlocked is { } reason)
-                {
-                    <p role="status">@reason <a href="settings/agent-data">Agent data settings</a></p>
-                }
-                <label>
-                    <input type="checkbox" @bind="_approved" disabled="@(_busy || card.UnavailableTools.Count > 0 || _page.RunBlocked is not null)" />
-                    Send this revision's instructions and the selected source data to hosted GitHub Copilot for this run.
-                </label>
-                <button type="button" disabled="@(_busy || !_approved || card.UnavailableTools.Count > 0 || _page.RunBlocked is not null)"
-                        @onclick="() => StartAsync(id, revision)">Run private agent</button>
-            }
-            else
-            {
-                <p>Archived agents can't start new runs.</p>
-            }
+            </article>
         }
-    }
-    @if (_notice is not null)
-    {
-        <p role="status">@_notice</p>
     }
 </section>
 
 @code {
     [Parameter] public EventCallback<Guid> OnStarted { get; set; }
+    [Parameter] public BuiltInAgentCopy? CopyRequest { get; set; }
 
     private readonly CancellationTokenSource _lifetime = new();
+    private BuiltInAgentCopy? _lastCopy;
     private PrivateAgentsPage? _page;
     private PrivateAgentDraft? _draft;
     private Guid? _selected;
     private string? _loadError;
     private string? _notice;
+    private PaneStateKind _noticeKind;
     private int _loadVersion;
     private bool _approved;
     private bool _confirmArchive;
@@ -185,17 +216,26 @@
         return LoadAsync();
     }
 
-    public async Task CopyAsync(BuiltInAgentCopy copy)
+    protected override Task OnParametersSetAsync()
     {
+        if (CopyRequest is not { } copy || ReferenceEquals(copy, _lastCopy))
+        {
+            return Task.CompletedTask;
+        }
+        _lastCopy = copy;
         if (_draft is not null)
         {
+            _noticeKind = PaneStateKind.Notice;
             _notice = "Save or cancel the current draft before copying another agent.";
+            return Task.CompletedTask;
         }
-        else
+        if (_busy)
         {
-            await PerformAsync(async ct => Edit(await Agents.PrepareCopyAsync(copy, ct)));
+            _noticeKind = PaneStateKind.Notice;
+            _notice = "Wait for the current agent action to finish before copying another agent.";
+            return Task.CompletedTask;
         }
-        StateHasChanged();
+        return PerformAsync(async ct => Edit(await Agents.PrepareCopyAsync(copy, ct)));
     }
 
     private async Task LoadAsync()
@@ -311,7 +351,6 @@
         var approved = _approved;
         _approved = false;
         var run = await Agents.StartAsync(id, revision, approved, ct);
-        _notice = "Agent run queued.";
         await OnStarted.InvokeAsync(run);
     });
 
@@ -320,6 +359,7 @@
         if (_busy) return;
         _busy = true;
         _notice = null;
+        _noticeKind = PaneStateKind.Notice;
         try
         {
             await action(_lifetime.Token);
@@ -329,11 +369,13 @@
         }
         catch (PrivateAgentPaneException error)
         {
+            _noticeKind = PaneStateKind.Error;
             _notice = error.Message;
         }
         catch (Exception error) when (Failures.IsTransient(error))
         {
             Logger.LogWarning("Could not confirm private agent operation ({ExceptionType}).", error.GetType().Name);
+            _noticeKind = PaneStateKind.Error;
             _notice = "Couldn't confirm the operation. Refresh your agents and check run history before trying again.";
         }
         finally
