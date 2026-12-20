@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
@@ -28,6 +29,21 @@ public sealed class CopilotSessionsPaneSourceTests
 
         Assert.NotSame(alice.ServiceProvider.GetRequiredService<ICopilotSessionsPaneSource>(),
             bob.ServiceProvider.GetRequiredService<ICopilotSessionsPaneSource>());
+    }
+
+    [Fact]
+    public void SerializedToolDataIsRedactedAfterDecodingWithoutChangingTheSavedPayload()
+    {
+        const string stored = """[{"\u0063redential":"hidden","nested":{"label":"visible","body":"\u0070assword: hidden"}}]""";
+        var payload = new JsonObject { ["result"] = stored };
+
+        var projected = CopilotSessionsPaneSource.Entry(new(1, CopilotSessionEventType.ToolResult, Now, payload));
+
+        var row = JsonElement.Parse(projected.Text!)[0];
+        Assert.Equal("[REDACTED]", row.GetProperty("credential").GetString());
+        Assert.Equal("visible", row.GetProperty("nested").GetProperty("label").GetString());
+        Assert.DoesNotContain("hidden", row.GetProperty("nested").GetProperty("body").GetString());
+        Assert.Equal(stored, payload["result"]!.GetValue<string>());
     }
 
     [Fact]
