@@ -36,7 +36,7 @@ internal static class ConnectedAccountOAuth
         services.TryAddSingleton<ConnectedAccountScopes>();
         services.TryAddScoped<ConnectedAccountStore>();
         services.TryAddScoped<IConnectedAccountStore>(services => services.GetRequiredService<ConnectedAccountStore>());
-        services.TryAddKeyedSingleton<IAccountProvider, GraphAccountProvider>(ConnectedAccountProviders.Graph);
+        services.AddTayOsMicrosoft(settings);
         services.AddTayOsGoogle(settings);
         var auth = services.AddAuthentication();
         foreach (var registration in settings.Enabled)

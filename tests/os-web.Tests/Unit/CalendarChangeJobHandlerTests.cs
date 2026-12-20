@@ -5,6 +5,7 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Providers.Microsoft;
 using TayOs.Services;
 using Xunit;
 
@@ -32,6 +33,24 @@ public sealed class CalendarChangeJobHandlerTests
         Assert.Equal(1, test.Outlook.Reads);
         Assert.Same(test.SourceCalendar, test.Outlook.LastSource);
         Assert.Equal(0, test.Outlook.Writes);
+    }
+
+    [Theory]
+    [InlineData(CalendarChangeFailureKind.Permanent, typeof(JobFailedException))]
+    [InlineData(CalendarChangeFailureKind.ReconnectRequired, typeof(JobReconnectException))]
+    public async Task AProviderPreviewFailureKeepsItsKindCodeAndMessage(CalendarChangeFailureKind kind, Type jobFailureType)
+    {
+        var test = new Harness();
+        var calendar = Substitute.For<ICalendarWriteFeature>();
+        var failure = new CalendarChangeFailureException("calendar_read_only", "The destination Outlook calendar is not writable.", kind);
+        calendar.PreviewAsync(test.Request, test.SourceCalendar, default)
+            .Returns(Task.FromException<CalendarChangeSet>(failure));
+        test.Bind(test.Destination, GraphAccountProvider.ProviderKind, [typeof(ICalendarWriteFeature)], calendar);
+
+        var error = await Assert.ThrowsAnyAsync<JobFailureException>(() => test.Handler.RunAsync(
+            new("Calendar", "Preview", null) { CalendarChange = test.Request }, new(test.Preview, test.Leases), default));
+
+        Assert.Equal((jobFailureType, failure.ErrorCode, failure.Message), (error.GetType(), error.ErrorCode, error.UserMessage));
     }
 
     [Theory]
@@ -86,13 +105,19 @@ public sealed class CalendarChangeJobHandlerTests
     }
 
     [Theory]
-    [InlineData(true, "Outcome unconfirmed")]
-    [InlineData(false, "Failed")]
-    public async Task AnUnconfirmedOrFailedRequestPreservesAppliedAndUntouchedRows(bool ambiguous, string state)
+    [InlineData("transport", "Outcome unconfirmed")]
+    [InlineData("provider unconfirmed", "Outcome unconfirmed")]
+    [InlineData("provider rejected", "Failed")]
+    public async Task AnUnconfirmedOrFailedRequestPreservesAppliedAndUntouchedRows(string failure, string state)
     {
         var test = new Harness();
-        test.Outlook.AfterWrite = () => test.Outlook.Writes == 2
-            ? ambiguous ? new HttpRequestException() : new JobFailedException("calendar_stale_event", "An event changed.") : null;
+        test.Outlook.AfterWrite = () => test.Outlook.Writes != 2 ? null : failure switch
+        {
+            "transport" => new HttpRequestException(),
+            "provider unconfirmed" => new CalendarChangeFailureException("calendar_write_unconfirmed", "The write was not confirmed.",
+                CalendarChangeFailureKind.OutcomeUnconfirmed),
+            _ => new CalendarChangeFailureException("calendar_stale_event", "An event changed.")
+        };
 
         var result = await test.ApplyAsync();
 
@@ -100,6 +125,7 @@ public sealed class CalendarChangeJobHandlerTests
         Assert.Equal(1, result.Result.SuccessfulSteps);
         Assert.Equal(1, result.Result.FailedSteps);
         Assert.Equal(["Applied", state, "Untouched"], test.LastReceipt);
+        if (failure == "provider rejected") Assert.Equal("An event changed.", result.Message);
     }
 
     [Theory]

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TayOs.Providers.Microsoft</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
+    <PackageReference Include="Microsoft.Graph" Version="6.13.0" />
+    <InternalsVisibleTo Include="TayOs" />
+    <InternalsVisibleTo Include="TayOs.Microsoft.Tests" />
+    <InternalsVisibleTo Include="os-web.Tests" />
+    <Using Include="TayOs.Accounts" />
+    <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Mail" />
+    <Using Include="TayOs.Services" />
+  </ItemGroup>
+
+</Project>

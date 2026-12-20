@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Providers.Microsoft;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;

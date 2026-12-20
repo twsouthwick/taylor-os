@@ -9,6 +9,7 @@ using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Providers.Microsoft;
 using TayOs.Services;
 using Xunit;
 
@@ -32,12 +33,16 @@ public sealed class SyncCalendarJobHandlerTests
         CalendarChangeJobHandler.Register(services);
         var settings = new ConnectedAccountSettings(key => key switch
         {
+            "GRAPH_CLIENT_ID" => GraphClientId,
+            "GRAPH_CLIENT_SECRET" => "synthetic-secret",
+            "GRAPH_TENANT_ID" => "common",
             "GOOGLE_CLIENT_ID" => "synthetic.apps.googleusercontent.com",
             "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
             "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
             _ => null
         });
         services.AddSingleton(settings);
+        services.AddTayOsMicrosoft(settings);
         services.AddTayOsGoogle(settings);
         services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => new ScriptedTransport(
             () => Interlocked.Increment(ref calls) == 1 ? status : HttpStatusCode.OK));
@@ -241,6 +246,36 @@ public sealed class SyncCalendarJobHandlerTests
     }
 
     [Fact]
+    public async Task RejectedOutlookContinuationLogsTheFullLinkAndKeepsTheCachedAgenda()
+    {
+        const string link = "https://graph.microsoft.com/v1.0/me/calendars/other/calendarView?%24skiptoken=test%2Bvalue";
+        var requests = 0;
+        using var client = new HttpClient(new StubTransport(request =>
+        {
+            requests++;
+            return request.RequestUri!.AbsolutePath == "/v1.0/me/calendars"
+                ? """{"value":[{"id":"cal","name":"Personal"}]}"""
+                : $$"""{"value":[],"@odata.nextLink":"{{link}}"}""";
+        }));
+        var test = new Harness(graphClient: client);
+        var logs = new JobLogStore(test.Cache, Substitute.For<IJobQueue>(), test.Changes, test.Time, NullLogger<JobLogStore>.Instance);
+        var job = test.Job with { Attempts = 1 };
+
+        await using (var attempt = logs.StartAttempt(job, default))
+        {
+            var error = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(new(job, test.Queue, attempt)));
+            Assert.Equal("calendar_unreadable", error.ErrorCode);
+        }
+
+        Assert.Equal(2, requests);
+        Assert.Empty(test.Store.ReceivedCalls());
+        await test.Cache.Received().SetAsync(CacheFeature.JobLog, CacheScope.Owner(job.OwnerId), Arg.Any<string>(),
+            Arg.Is<JobLogEntry[]>(entries => entries.Any(e => e.Message.StartsWith(
+                $"Rejected continuation: the link doesn't match the request path. Link: {link} Request: https://graph.microsoft.com/v1.0/me/calendars/cal/calendarView?",
+                StringComparison.Ordinal))), ct: default);
+    }
+
+    [Fact]
     public async Task ARejectedOutlookTokenStillRequiresReconnect()
     {
         using var client = new HttpClient(new StubTransport(request =>
@@ -332,9 +367,10 @@ public sealed class SyncCalendarJobHandlerTests
         Assert.Empty(test.Cache.ReceivedCalls());
     }
 
+    private const string GraphClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
+
     private sealed class Harness
     {
-        private const string GraphClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
         private readonly SyncCalendarJobHandler _handler;
         private readonly AccountProviderKind _kind;
         public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
@@ -384,8 +420,8 @@ public sealed class SyncCalendarJobHandlerTests
                     _ => null
                 });
                 var services = new ServiceCollection().AddOptions().AddSingleton<ConnectedAccountScopes>()
-                    .AddSingleton(new GraphCalendarProvider(graphClient, settings))
-                    .AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph, new GraphAccountProvider(Time));
+                    .AddSingleton(new GraphCalendarProvider(graphClient, GraphClientId))
+                    .AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph, MicrosoftRegistration.CreateProvider(Time));
                 SyncInboxJobHandler.AddConnectedAccountScopes(services);
                 SyncCalendarJobHandler.AddConnectedAccountScopes(services);
                 var built = services.BuildServiceProvider();

@@ -10,14 +10,16 @@ public sealed class OptionsGatingTests
     private const string AccountsOrigin = "https://accounts.example.test";
 
     [Theory]
-    [InlineData(null, "common", null, "synthetic-secret", false)]
-    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", null, null, "synthetic-secret", false)]
-    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "common", null, null, false)]
-    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "organizations", "https://login.microsoftonline.com/consumers", "synthetic-secret", false)]
-    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "common", null, "synthetic-secret", true)]
-    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", null, "https://login.microsoftonline.com/consumers", "synthetic-secret", true)]
-    public void HostedGraphRequiresClientCredentialAndAllowedTenantOrAuthority(
-        string? clientId, string? tenantId, string? authority, string? secret, bool enabled)
+    [InlineData(null, null, null, null, null, false)]
+    [InlineData(null, "common", null, "synthetic-secret", AccountsOrigin, false)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", null, null, "synthetic-secret", AccountsOrigin, false)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "common", null, null, AccountsOrigin, false)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "organizations", "https://login.microsoftonline.com/consumers", "synthetic-secret", AccountsOrigin, false)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "common", null, "synthetic-secret", "http://accounts.example.test", false)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", "common", null, "synthetic-secret", AccountsOrigin, true)]
+    [InlineData("5fbae74a-af4a-4a65-a481-941aaf461bf8", null, "https://login.microsoftonline.com/consumers", "synthetic-secret", AccountsOrigin, true)]
+    public void MicrosoftProviderIsRegisteredOnlyWithValidOAuthSettings(
+        string? clientId, string? tenantId, string? authority, string? secret, string? origin, bool enabled)
     {
         var env = new Dictionary<string, string?>
         {
@@ -25,11 +27,15 @@ public sealed class OptionsGatingTests
             ["GRAPH_TENANT_ID"] = tenantId,
             ["GRAPH_AUTHORITY"] = authority,
             ["GRAPH_CLIENT_SECRET"] = secret,
-            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = origin
         };
         var options = new ConnectedAccountSettings(env.GetValueOrDefault);
         Assert.Equal(enabled, options.Find(ConnectedAccountSettings.Graph) is not null);
         Assert.Null(options.Find(ConnectedAccountSettings.Google));
+        using var services = new ServiceCollection().AddSingleton(TimeProvider.System)
+            .AddTayOsMicrosoft(options).BuildServiceProvider();
+
+        Assert.Equal(enabled, services.GetKeyedService<IAccountProvider>(ConnectedAccountProviders.Graph) is not null);
     }
 
     [Fact]

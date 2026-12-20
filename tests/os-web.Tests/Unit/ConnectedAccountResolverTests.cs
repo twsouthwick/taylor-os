@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Google;
+using TayOs.Providers.Microsoft;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -360,7 +361,7 @@ public sealed class ConnectedAccountResolverTests
         });
         var services = new ServiceCollection().AddSingleton<TimeProvider>(_time).AddOptions();
         services.AddSingleton<ConnectedAccountScopes>();
-        services.AddKeyedSingleton<IAccountProvider, GraphAccountProvider>(ConnectedAccountProviders.Graph);
+        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Graph, MicrosoftRegistration.CreateProvider(_time));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Google, (_, _) => new GoogleAccountProvider(
             _ => registerCalendar ? googleCalendar ?? new HttpClient() : null,
             provider => provider.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Google),
@@ -369,7 +370,8 @@ public sealed class ConnectedAccountResolverTests
         if (registerCalendar)
         {
             SyncCalendarJobHandler.AddConnectedAccountScopes(services);
-            services.AddSingleton(new GraphCalendarProvider(new HttpClient(), settings));
+            services.AddSingleton(new GraphCalendarProvider(new HttpClient(),
+                settings.Find(ConnectedAccountProviders.Graph)?.Provider.ClientId));
             if (registerCalendarChanges)
             {
                 CalendarChangeJobHandler.AddConnectedAccountScopes(services);

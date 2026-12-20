@@ -56,7 +56,6 @@ builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(Jo
 // Cleanup (#61): a preview reads only the synced Inbox copy, so it can be retried. Apply moves only the messages the
 // owner confirmed, after revalidating each one, and never replays: a lost attempt reports its outcome as unknown.
 builder.Services.TryAddScoped<CleanupPlanStore>();
-MailboxCleanupWriter.AddMailboxCleanupWriters(builder.Services);
 MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
 builder.Services.AddScoped<BuildCleanupPreviewJobHandler>();
 builder.Services.AddScoped<ApplyCleanupPlanJobHandler>();

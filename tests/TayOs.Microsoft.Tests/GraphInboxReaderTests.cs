@@ -2,37 +2,45 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Time.Testing;
-using TayOs.Data;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Providers.Microsoft.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class InboxReaderTests
+public sealed class GraphInboxReaderTests
 {
-
     [Fact]
     public async Task GraphConversationUsesMailboxWidePagingAndChecksEveryPageBeforeReading()
     {
         const string next = "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page2";
         var earlier = new string('x', 8_000) + "Last sentence from the sent folder.";
+        const string inboxHtml = "<p>Inbox reply</p>";
         var transport = new Transport(request => request.RequestUri!.Query.Contains("skiptoken", StringComparison.Ordinal)
-            ? Json(new { value = new[] { Message("sent-id", "08", earlier) } })
+            ? Json(new { value = new[] { Message("sent-id", "08", "text", earlier) } })
             : Json(new Dictionary<string, object>
             {
-                ["value"] = new[] { Message("inbox-id", "09", "<p>Inbox reply</p><img src='https://example.test/tracker'><script>Hidden text</script>") },
+                ["value"] = new[] { Message("inbox-id", "09", "html", inboxHtml) },
                 ["@odata.nextLink"] = next
             }));
         using var client = new HttpClient(transport);
         var checks = 0;
         var thread = new TriageThread("t:my-thread", "my-thread", [new("inbox-id", 0, null)]);
-        var result = await InboxConversationReader.ReadAsync(InboxConversationReader.GraphAsync, client, thread,
-            _ => Task.FromResult($"token-{++checks}"), default);
+        var feature = new GraphConversationFeature(Binding(client), html =>
+        {
+            Assert.Equal(inboxHtml, html);
+            return "Inbox reply";
+        });
+        var result = await feature.ReadAsync(thread, _ =>
+        {
+            checks++;
+            return Task.CompletedTask;
+        }, default);
 
         Assert.Equal(["sent-id", "inbox-id"], result.Select(m => m.Id));
         Assert.Equal(earlier, result[0].Body);
-        Assert.Equal("Inbox reply", result[1].Body.Trim());
+        Assert.Equal("Inbox reply", result[1].Body);
+        Assert.Equal(4, checks);
         Assert.Equal(["token-1", "token-2"], transport.Requests.Select(r => r.Headers.Authorization?.Parameter));
         Assert.All(transport.Requests, request => Assert.Equal((HttpMethod.Get, "/v1.0/me/messages"), (request.Method, request.RequestUri!.AbsolutePath)));
         var filter = QueryHelpers.ParseQuery(transport.Requests[0].RequestUri!.Query);
@@ -40,10 +48,10 @@ public sealed class InboxReaderTests
         Assert.Contains("body", filter["$select"].ToString().Split(','));
         Assert.DoesNotContain("bodyPreview", filter["$select"].ToString());
 
-        static object Message(string id, string hour, string text) => new
+        static object Message(string id, string hour, string contentType, string text) => new
         {
             id, conversationId = "my-thread", sentDateTime = $"2026-12-18T{hour}:00:00Z",
-            body = new { contentType = "html", content = text }
+            body = new { contentType, content = text }
         };
     }
 
@@ -52,9 +60,25 @@ public sealed class InboxReaderTests
     {
         using var client = new HttpClient(new Transport(_ => Json(new { value = Array.Empty<object>() })));
         var thread = new TriageThread("t:one", "one", [new("inbox", 0, null)]);
-        var error = await Assert.ThrowsAsync<AccountProviderException>(() =>
-            InboxConversationReader.ReadAsync(InboxConversationReader.GraphAsync, client, thread, _ => Task.FromResult("token"), default));
+        var feature = new GraphConversationFeature(Binding(client), _ => throw new InvalidOperationException("Unexpected HTML body."));
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync(thread, _ => Task.CompletedTask, default));
         Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
+    }
+
+    [Fact]
+    public async Task UnreadableConversationPayloadRemainsARetryableProviderFailure()
+    {
+        using var client = new HttpClient(new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{", System.Text.Encoding.UTF8, "application/json")
+        }));
+        var feature = new GraphConversationFeature(Binding(client), _ => throw new InvalidOperationException("Unexpected HTML body."));
+        var thread = new TriageThread("t:one", "one", [new("inbox", 0, null)]);
+
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() =>
+            feature.ReadAsync(thread, _ => Task.CompletedTask, default));
+
+        Assert.Equal(AccountProviderFailure.Transient, error.Failure);
     }
 
     [Fact]
@@ -217,47 +241,36 @@ public sealed class InboxReaderTests
         Assert.Equal(AccountProviderFailure.CursorExpired, gone.Failure);
     }
 
-    [Fact]
-    public async Task RefreshUsesTheRefreshGrantAndMapsRejectionToReconnect()
-    {
-        var registration = new AccountProviderRegistration(GraphAccountProvider.ProviderKind, "client", "secret",
-            "https://auth.invalid/authorize", "https://auth.invalid/token", "https://auth.invalid/userinfo", [],
-            new Dictionary<string, string>());
-        var tokens = new DelegatedTokens("old-access", "old-refresh", DateTimeOffset.UnixEpoch, "client");
-        var transport = new Transport(request =>
-        {
-            var form = QueryHelpers.ParseQuery(request.Content!.ReadAsStringAsync().Result);
-            Assert.Equal(("refresh_token", "old-refresh", "client"), (form["grant_type"].ToString(), form["refresh_token"].ToString(), form["client_id"].ToString()));
-            return Json(new { access_token = "new-access", token_type = "Bearer", expires_in = 3600 });
-        });
-        using var client = new HttpClient(transport);
-        var now = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
-
-        var refresher = new DelegatedTokenRefresher();
-        var refreshed = await refresher.RefreshAsync(client, registration, tokens, now, default);
-        Assert.Equal(("new-access", "old-refresh", now.AddHours(1)), (refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAtUtc));
-
-        transport.Respond = _ => new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":"invalid_grant"}""") };
-        var rejected = await Assert.ThrowsAsync<AccountProviderException>(() => refresher.RefreshAsync(client, registration, tokens, now, default));
-        Assert.Equal(AccountProviderFailure.ReconnectRequired, rejected.Failure);
-        var otherClient = await Assert.ThrowsAsync<AccountProviderException>(() =>
-            refresher.RefreshAsync(client, registration, tokens with { ClientId = "previous" }, now, default));
-        Assert.Equal(AccountProviderFailure.ReconnectRequired, otherClient.Failure);
-    }
-
     private static HttpResponseMessage Json(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), System.Text.Encoding.UTF8, "application/json") };
 
     private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
-        public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; set; } = respond;
         public List<HttpRequestMessage> Requests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request);
-            return Task.FromResult(Respond(request));
+            return Task.FromResult(respond(request));
         }
+    }
+
+    private static AccountBinding Binding(HttpClient client) => new(
+        new("alias", ConnectedAccountProviders.Graph, "subject", Guid.Empty,
+            new("token", "refresh", DateTimeOffset.UnixEpoch, "client"), []),
+        new Tokens(), client, _ => true, new EmptyServices(), isCurrentClient: true);
+
+    private sealed class EmptyServices : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => null;
+    }
+
+    private sealed class Tokens : IAccessTokenSource
+    {
+        private int _requests;
+        public bool CanRetryRejected => false;
+        public Task<string> GetAsync(CancellationToken ct) => Task.FromResult($"token-{++_requests}");
+        public Task<string> RefreshAsync(CancellationToken ct) => throw new InvalidOperationException("Unexpected refresh.");
     }
 
     private sealed class StallingStream : Stream

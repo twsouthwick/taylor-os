@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace TayOs.Services;
+namespace TayOs.Providers.Microsoft;
 
 internal sealed partial class GraphCalendarChanges
 {

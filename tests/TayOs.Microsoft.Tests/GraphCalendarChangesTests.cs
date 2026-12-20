@@ -5,7 +5,7 @@ using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Providers.Microsoft.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class GraphCalendarChangesTests
@@ -90,8 +90,11 @@ public sealed class GraphCalendarChangesTests
             + "sensitivity,attendees,isOrganizer,changeKey,seriesMasterId,originalStart,occurrenceId,recurrence", view);
     }
 
-    [Fact]
-    public async Task AClaimsChallengedDeleteIsSentOnceAndRequiresReconnect()
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, CalendarChangeFailureKind.ReconnectRequired, "reconnect")]
+    [InlineData(HttpStatusCode.Accepted, CalendarChangeFailureKind.OutcomeUnconfirmed, "calendar_write_unconfirmed")]
+    public async Task AnUnconfirmedOrClaimsChallengedDeleteIsNotSentAgain(
+        HttpStatusCode status, CalendarChangeFailureKind kind, string code)
     {
         var active = Event("active", Time);
         var deletes = 0;
@@ -104,19 +107,23 @@ public sealed class GraphCalendarChangesTests
                 case "/v1.0/me/calendars/dest/events/active" when request.Method == HttpMethod.Get: return active;
                 case "/v1.0/me/calendars/dest/events/active":
                     deletes++;
-                    var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-                    challenge.Headers.WwwAuthenticate.ParseAdd(
-                        "Bearer realm=\"\", error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
-                    return challenge;
+                    var response = new HttpResponseMessage(status);
+                    if (status == HttpStatusCode.Unauthorized)
+                    {
+                        response.Headers.WwwAuthenticate.ParseAdd(
+                            "Bearer realm=\"\", error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
+                    }
+                    return response;
                 default: throw new InvalidOperationException("Unexpected fake request.");
             }
         });
         var provider = new GraphCalendarChanges(client);
         var change = Assert.Single((await provider.PreviewAsync(Clear, DestinationGrant, null, default)).Actions);
 
-        await Assert.ThrowsAsync<JobReconnectException>(() =>
+        var failure = await Assert.ThrowsAsync<CalendarChangeFailureException>(() =>
             provider.ApplyAsync(Destination, DestinationGrant, change, new Dictionary<string, string>(), Guard, default));
 
+        Assert.Equal((kind, code), (failure.Kind, failure.ErrorCode));
         Assert.Equal(1, deletes);
     }
 
@@ -144,7 +151,7 @@ public sealed class GraphCalendarChangesTests
         var plan = await provider.PreviewAsync(Clear, DestinationGrant, null, default);
         applying = true;
 
-        var failure = await Assert.ThrowsAsync<JobFailedException>(() => provider.ApplyAsync(Destination, DestinationGrant,
+        var failure = await Assert.ThrowsAsync<CalendarChangeFailureException>(() => provider.ApplyAsync(Destination, DestinationGrant,
             Assert.Single(plan.Actions), new Dictionary<string, string>(), Guard, default));
         Assert.Equal(change == "read-only" ? "calendar_read_only" : "calendar_stale", failure.ErrorCode);
         Assert.Equal(change == "precondition" ? 1 : 0, writes);
@@ -171,7 +178,7 @@ public sealed class GraphCalendarChangesTests
                 : Calendar("dest", true);
         });
 
-        var failed = await Assert.ThrowsAsync<JobFailedException>(() =>
+        var failed = await Assert.ThrowsAsync<CalendarChangeFailureException>(() =>
             new GraphCalendarChanges(client).PreviewAsync(Clear, DestinationGrant, null, default));
         Assert.Equal("calendar_paging", failed.ErrorCode);
         Assert.Equal(2, requests);
@@ -422,7 +429,7 @@ public sealed class GraphCalendarChangesTests
         Assert.Equal(new[] { HttpMethod.Post, HttpMethod.Patch, HttpMethod.Delete }, order);
         Assert.Empty((await provider.PreviewAsync(Import, DestinationGrant, SourceGrant, default)).Actions);
         sourceMaster.Remove("cancelledOccurrences");
-        await Assert.ThrowsAsync<JobFailedException>(() => provider.PreviewAsync(Import, DestinationGrant, SourceGrant, default));
+        await Assert.ThrowsAsync<CalendarChangeFailureException>(() => provider.PreviewAsync(Import, DestinationGrant, SourceGrant, default));
     }
 
     private static GraphCalendarAccess Grant(string alias) => new(alias, "oidc-subject-" + alias, "fake-" + alias);

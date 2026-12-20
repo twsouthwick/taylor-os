@@ -70,7 +70,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddSingleton(refresher);
         services.AddHttpClient();
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph,
-            (_, _) => new FakeCalendarAccountProvider(new GraphAccountProvider(clock), fake));
+            (_, _) => new FakeCalendarAccountProvider(MicrosoftRegistration.CreateProvider(clock), fake));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Google,
             (_, _) => new FakeCalendarAccountProvider(GoogleRegistration.CreateProvider(), fake));
         ConnectedAccountResolver.Register(services);

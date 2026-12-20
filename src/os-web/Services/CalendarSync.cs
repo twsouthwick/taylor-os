@@ -3,6 +3,7 @@ using System.Text.Json;
 using Polly;
 using TayOs.Google;
 using TayOs.Models;
+using TayOs.Providers.Microsoft;
 
 namespace TayOs.Services;
 
@@ -14,7 +15,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     /// <summary>Calendar sync reads calendars. It is optional at connect: a grant without it still connects mail.</summary>
     public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
         .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, "Calendars.Read")
+            ConnectedAccountScopeUse.Optional, GraphAccountProvider.CalendarReadScope)
         .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Calendar,
             ConnectedAccountScopeUse.Optional, GoogleAccountProvider.CalendarReadScope);
 
@@ -24,7 +25,6 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         services.AddScoped<CalendarStore>();
         services.AddScoped<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.AddSingleton<CalendarAgendaCache>();
-        AddReadResilience(services.AddHttpClient<GraphCalendarProvider>());
         services.AddScoped<SyncCalendarJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncCalendarJobHandler>(JobKind.SyncCalendar, replaySafe: true));
     }

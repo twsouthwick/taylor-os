@@ -86,7 +86,7 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
         {
             throw new JobReconnectException("Reconnect the mailbox in Accounts before triaging it.");
         }
-        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or JsonException or GraphPayloadException
+        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or JsonException
             || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
             throw new TransientJobException("The provider could not return the complete conversation.", "triage_provider_unavailable");

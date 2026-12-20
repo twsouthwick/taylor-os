@@ -3,7 +3,13 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Kiota.Abstractions;
 
-namespace TayOs.Services;
+namespace TayOs.Providers.Microsoft;
+
+internal sealed class GraphInboxChangesFeature(AccountBinding binding, TimeProvider time) : IInboxChangesFeature
+{
+    public Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>
+        binding.Tokens.ReadWithRetryAsync(token => GraphInboxReader.ReadAsync(binding.Http, new(token, cursor, entireInbox), time, ct), ct);
+}
 
 // Inbox readers only send GET requests, built by the provider's SDK, to the provider's mail APIs. Taylor OS state such as
 // "handled" never reaches the provider, and the readers have no code path that writes mail.

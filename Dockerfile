@@ -9,6 +9,7 @@ COPY src/TayOs.Application/TayOs.Application.csproj src/TayOs.Application/
 COPY src/TayOs.Core/TayOs.Core.csproj src/TayOs.Core/
 COPY src/TayOs.Data/TayOs.Data.csproj src/TayOs.Data/
 COPY src/TayOs.Google/TayOs.Google.csproj src/TayOs.Google/
+COPY src/TayOs.Microsoft/TayOs.Microsoft.csproj src/TayOs.Microsoft/
 COPY src/TayOs.Panes/TayOs.Panes.csproj src/TayOs.Panes/
 COPY src/TayOs.Plugins/TayOs.Plugins.csproj src/TayOs.Plugins/
 COPY src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj src/TayOs.ServiceDefaults/
@@ -18,6 +19,7 @@ COPY src/TayOs.Application/ src/TayOs.Application/
 COPY src/TayOs.Core/ src/TayOs.Core/
 COPY src/TayOs.Data/ src/TayOs.Data/
 COPY src/TayOs.Google/ src/TayOs.Google/
+COPY src/TayOs.Microsoft/ src/TayOs.Microsoft/
 COPY src/TayOs.Panes/ src/TayOs.Panes/
 COPY src/TayOs.Plugins/ src/TayOs.Plugins/
 COPY src/TayOs.ServiceDefaults/ src/TayOs.ServiceDefaults/

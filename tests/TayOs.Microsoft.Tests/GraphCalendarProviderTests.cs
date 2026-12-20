@@ -1,10 +1,11 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Graph.Models;
 using Microsoft.Kiota.Serialization.Json;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Providers.Microsoft.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class GraphCalendarProviderTests
@@ -25,7 +26,7 @@ public sealed class GraphCalendarProviderTests
             "responseStatus":{"response":"{{{own}}}"},"attendees":[{"status":{"response":"{{{other}}}"}}]}
             """);
         var entry = GraphCalendarProvider.ParseEvent(new JsonParseNode(doc.RootElement)
-            .GetObjectValue(Microsoft.Graph.Models.Event.CreateFromDiscriminatorValue));
+            .GetObjectValue(Event.CreateFromDiscriminatorValue));
         Assert.Equal(blocksTime, entry.BlocksTime);
         Assert.Equal(Start.AddHours(10), entry.Start);
     }
@@ -287,7 +288,7 @@ public sealed class GraphCalendarProviderTests
             cancellation.Token.ThrowIfCancellationRequested();
             return "{}";
         }));
-        var provider = new GraphCalendarProvider(client, Settings());
+        var provider = new GraphCalendarProvider(client, ClientId);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.ReadCalendarsAsync(
             new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), cancellation.Token));
@@ -295,19 +296,10 @@ public sealed class GraphCalendarProviderTests
 
     private static Task<ProviderCalendar[]> ReadAsync(HttpClient client)
     {
-        var provider = new GraphCalendarProvider(client, Settings());
+        var provider = new GraphCalendarProvider(client, ClientId);
         return provider.ReadCalendarsAsync(new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId),
             Start, Start.AddDays(7), default);
     }
-
-    private static ConnectedAccountSettings Settings() => new(key => key switch
-    {
-        "GRAPH_CLIENT_ID" => ClientId,
-        "GRAPH_CLIENT_SECRET" => "synthetic-secret",
-        "GRAPH_TENANT_ID" => "common",
-        "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
-        _ => null
-    });
 
     private sealed class StubTransport(Func<HttpRequestMessage, string> respond, HttpStatusCode status = HttpStatusCode.OK,
         string contentType = "application/json") : HttpMessageHandler

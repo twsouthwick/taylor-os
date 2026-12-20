@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Google;
 using TayOs.Models;
+using TayOs.Providers.Microsoft;
 
 namespace TayOs.Services;
 
@@ -26,7 +27,7 @@ internal sealed class SyncInboxJobHandler(
     /// <summary>Inbox sync reads mail, so every connection must grant it.</summary>
     public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
         .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
-            ConnectedAccountScopeUse.Required, "Mail.Read")
+            ConnectedAccountScopeUse.Required, GraphAccountProvider.MailReadScope)
         .AddConnectedAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Mail,
             ConnectedAccountScopeUse.Required, GoogleAccountProvider.MailReadScope);
 

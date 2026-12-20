@@ -2,15 +2,25 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.Serialization;
 using System.Text.Json;
+using Microsoft.Graph.Me.Calendars.Item.CalendarView;
 using Microsoft.Graph.Models;
+using Microsoft.Kiota.Abstractions;
 
-namespace TayOs.Services;
+namespace TayOs.Providers.Microsoft;
+
+/// <summary>Reads calendars with the account's token, refreshing a rejected token once.</summary>
+internal sealed class GraphCalendarReadFeature(AccountBinding binding, GraphCalendarProvider reader) : ICalendarReadFeature
+{
+    public Task<ProviderCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>
+        new CalendarTokenSource(binding.Tokens).ReadWithRetryAsync(token =>
+            reader.ReadCalendarsAsync(binding.Grant.Tokens with { AccessToken = token }, from, until, ct), ct);
+}
 
 /// <summary>
 /// Reads an Outlook account's calendars through Microsoft Graph with read-only requests. The account's
 /// <see cref="ICalendarReadFeature"/> calls it with the binding's current token.
 /// </summary>
-internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountSettings settings) : IProviderCalendarReader
+internal sealed class GraphCalendarProvider(HttpClient client, string? clientId)
 {
     private const string CalendarList = "calendar list";
     private const string Events = "events";
@@ -20,7 +30,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
     public async Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
         CancellationToken ct)
     {
-        if (settings.Find(ConnectedAccountSettings.Graph) is not { } registration || registration.Provider.ClientId != grant.ClientId)
+        if (clientId is null || clientId != grant.ClientId)
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
@@ -45,8 +55,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
             var id = RequiredString(calendar.Id, "id", CalendarList);
             var name = RequiredString(calendar.Name, "name", CalendarList);
             var view = graph.Client.Me.Calendars[id].CalendarView;
-            void Bounded(Microsoft.Kiota.Abstractions.RequestConfiguration<
-                Microsoft.Graph.Me.Calendars.Item.CalendarView.CalendarViewRequestBuilder.CalendarViewRequestBuilderGetQueryParameters> config)
+            void Bounded(RequestConfiguration<CalendarViewRequestBuilder.CalendarViewRequestBuilderGetQueryParameters> config)
             {
                 config.QueryParameters.StartDateTime = startDateTime;
                 config.QueryParameters.EndDateTime = endDateTime;
@@ -65,7 +74,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
     private static readonly string[] EventFields =
         ["id", "iCalUId", "subject", "start", "end", "originalStartTimeZone", "isAllDay", "isCancelled", "showAs", "responseStatus"];
 
-    private static void PreferUtc(Microsoft.Kiota.Abstractions.RequestHeaders headers) =>
+    private static void PreferUtc(RequestHeaders headers) =>
         headers.Add("Prefer", "outlook.timezone=\"UTC\"");
 
     // Follows @odata.nextLink only to the first request's Graph endpoint, once per link. Any unreadable page fails the

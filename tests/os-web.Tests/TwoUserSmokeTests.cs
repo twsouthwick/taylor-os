@@ -245,7 +245,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         SyncInboxJobHandler.AddConnectedAccountScopes(services);
         MailboxCleanupWriter.AddConnectedAccountScopes(services);
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Graph, (provider, _) =>
-            new GraphAccountProvider(provider.GetRequiredService<TimeProvider>()));
+            MicrosoftRegistration.CreateProvider(provider.GetRequiredService<TimeProvider>()));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Google, (_, _) => GoogleRegistration.CreateProvider());
         foreach (var provider in registerWriters ? [ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google] : Array.Empty<string>())
         {
