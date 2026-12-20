@@ -147,6 +147,71 @@ public sealed partial class AgentRunTests
     }
 
     [PostgresFact]
+    public async Task ExplicitRetriesOfScheduledRunsShareTheScheduleOverlapFence()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var alice = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 16, 55, 0, TimeSpan.Zero));
+        var feed = await AddFeedAsync(factory, alice);
+        var access = new ToolAccess(alice, new AgentFeedTarget(feed));
+        var builtIn = new BuiltInAgentDefinition("test.scheduled", "1", "Scheduled read", "Synthetic agent.", "Read the feed.",
+            [new(TestAgentTools.Feed, true)]);
+        await using var services = BuildServices(factory, new FakeAgent(), access, configure: builder =>
+        {
+            builder.TayOs.AddBuiltInAgent(builtIn);
+            builder.Services.AddSingleton<TimeProvider>(clock);
+        });
+        await using var scope = services.CreateUserScope(alice);
+        var owner = scope.ServiceProvider;
+        await owner.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
+        var schedules = owner.GetRequiredService<IAgentSchedulesPaneSource>();
+        var choice = Assert.Single((await schedules.LoadAsync(default)).Agents);
+        await schedules.SaveAsync(new(null, null, choice.Key, "0 9 * * *", Pacific,
+            new Dictionary<string, string> { [TestAgentTools.Feed] = Assert.Single(choice.Sources[0].Options).Value }), default);
+        var id = Assert.Single((await schedules.LoadAsync(default)).Schedules).Draft.Id!.Value;
+        await schedules.EnableAsync(id, 1, true, default);
+        var scheduler = ActivatorUtilities.CreateInstance<AgentScheduleScheduler>(services);
+        var jobs = owner.GetRequiredService<IAgentOrchestratorService>();
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+        var grant = access.Revision;
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(1, await scheduler.DispatchDueAsync(default));
+        var failed = Assert.Single((await schedules.LoadAsync(default)).Schedules).LastRunId!.Value;
+        access.Revision = null;
+        Assert.True(await worker.ClaimAndRunAsync(default));
+        access.Revision = grant;
+
+        // A retry is refused while a later scheduled run is active.
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(1, await scheduler.DispatchDueAsync(default));
+        Assert.Null(await jobs.RetryAsync(failed.ToString(), default));
+        Assert.True(await worker.ClaimAndRunAsync(default));
+
+        // An admitted retry becomes the schedule's latest run, so the next tick doesn't overlap it.
+        Assert.NotNull(await jobs.RetryAsync(failed.ToString(), default));
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(0, await scheduler.DispatchDueAsync(default));
+        Assert.Contains("previous scheduled run was still active", Assert.Single((await schedules.LoadAsync(default)).Schedules).Error);
+        Assert.True(await worker.ClaimAndRunAsync(default));
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(1, await scheduler.DispatchDueAsync(default));
+
+        // An enabled schedule whose saved settings can't be read is paused instead of staying due.
+        await using (var db = new OwnerContexts(factory).CreateDbContext(alice))
+        {
+            await db.Database.ExecuteSqlAsync($"""UPDATE agent_schedules SET "ProtectedConfiguration" = 'unreadable' WHERE "Id" = {id}""");
+        }
+        Assert.Contains("couldn't be read", Assert.Single((await schedules.LoadAsync(default)).Schedules).Error);
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(0, await scheduler.DispatchDueAsync(default));
+        var unreadable = Assert.Single((await schedules.LoadAsync(default)).Schedules);
+        Assert.False(unreadable.Enabled);
+        Assert.Contains("Paused because this schedule's saved settings couldn't be read", unreadable.Error);
+    }
+
+    [PostgresFact]
     public async Task ArchivingAPrivateAgentPausesItsSchedulesInTheArchiveTransaction()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
@@ -168,11 +233,19 @@ public sealed partial class AgentRunTests
         var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         Assert.Equal("Mine", schedule.AgentTitle);
         await schedules.EnableAsync(schedule.Draft.Id!.Value, 1, true, default);
+        await schedules.SaveAsync(new(null, null, key, "0 9 * * *", "UTC", new Dictionary<string, string>()), default);
+        var paused = (await schedules.LoadAsync(default)).Schedules.Single(card => !card.Enabled).Draft;
+        var store = owner.GetRequiredService<AgentScheduleStore>();
+        var snapshot = await owner.GetRequiredService<PrivateAgentStore>().ReadForStartAsync(agent.Id!.Value, default);
+        var prepared = new AgentScheduleRun(snapshot, await owner.GetRequiredService<AgentRunService>().AuthorizeAsync(snapshot, default));
 
         await agents.ArchiveAsync(agent.Id!.Value, agent.Revision!.Value, default);
         clock.Advance(TimeSpan.FromMinutes(10));
         Assert.Equal(0, await ActivatorUtilities.CreateInstance<AgentScheduleScheduler>(services).DispatchDueAsync(default));
-        var archived = Assert.Single((await schedules.LoadAsync(default)).Schedules);
+        // An enable prepared before the archive can't commit after it.
+        var late = await Assert.ThrowsAsync<JobFailedException>(() => store.EnableAsync(paused.Id!.Value, paused.Revision!.Value, prepared, default));
+        Assert.Equal("agent_definition_unavailable", late.ErrorCode);
+        var archived = (await schedules.LoadAsync(default)).Schedules.Single(card => card.Draft.Id == schedule.Draft.Id);
         Assert.False(archived.Enabled);
         Assert.Equal("Paused because the agent was archived.", archived.Error);
         Assert.Equal("Mine (archived)", archived.AgentTitle);

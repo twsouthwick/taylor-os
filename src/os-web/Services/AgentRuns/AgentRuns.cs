@@ -131,9 +131,10 @@ internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgent
     {
         var platform = (TayOsDbContext)db;
         var original = await platform.Jobs.AsNoTracking().SingleAsync(job => job.Id == originalJobId, ct);
-        return AgentRunStore.ReadInput(original, protection) is { Definition: var definition }
+        return AgentRunStore.ReadInput(original, protection) is { Definition: var definition } input
             && (!definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal)
-                || await PrivateAgentStore.IsActiveAsync(platform, definition.Id, ct));
+                || await PrivateAgentStore.IsActiveAsync(platform, definition.Id, ct))
+            && (input.Schedule is not { } slot || await AgentScheduleStore.AdmitRetryAsync(platform, slot, original.ExecutionId, ct));
     }
 
     public Task<JobAdmissionDecision> AdmitAsync(TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>

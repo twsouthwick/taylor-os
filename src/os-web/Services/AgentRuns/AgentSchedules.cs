@@ -90,6 +90,11 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
     {
         await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var schedule = await FindLockedAsync(locked.Db, id, expectedRevision, ct);
+        if (schedule.AgentId.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal)
+            && !await PrivateAgentStore.IsActiveAsync(locked.Db, schedule.AgentId, ct))
+        {
+            throw new JobFailedException("agent_definition_unavailable", "This private agent is unavailable or archived.");
+        }
         var cron = Parse(schedule);
         var sources = Read(schedule).Sources;
         if (!run.Authorization.Matches(run.Definition.Tools) || run.Authorization.OwnerId != schedule.OwnerId)
@@ -184,12 +189,37 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
         {
             throw new JobFailedException(InvalidCode, "The schedule's cron expression or time zone is no longer valid. Edit the schedule.");
         }
-        if (schedule.LastJobId is { } last && await db.Jobs.AnyAsync(job => job.Id == last
-            && (job.Status == WorkItemStatus.Queued || job.Status == WorkItemStatus.Running), ct))
+        if (await IsLatestRunActiveAsync(db, schedule, ct))
         {
             throw new JobFailedException(OverlapCode, "Skipped a scheduled time because the previous scheduled run was still active.");
         }
     }
+
+    /// <summary>
+    /// Checks an explicit retry of a scheduled run in the queue's owner transaction. A retry keeps its original execution,
+    /// so it becomes the schedule's latest run, which later ticks won't overlap; it is refused while that run is active.
+    /// </summary>
+    internal static async Task<bool> AdmitRetryAsync(TayOsDbContext db, AgentScheduleSlot slot, Guid executionId, CancellationToken ct)
+    {
+        var schedule = await db.AgentSchedules.SingleOrDefaultAsync(row => row.Id == slot.ScheduleId, ct);
+        if (schedule is null)
+        {
+            return true;
+        }
+        if (await IsLatestRunActiveAsync(db, schedule, ct))
+        {
+            return false;
+        }
+        schedule.LastJobId = executionId;
+        return true;
+    }
+
+    // LastJobId is the execution of the schedule's latest run; explicit retries of it share that execution.
+    private static Task<bool> IsLatestRunActiveAsync(TayOsDbContext db, AgentSchedule schedule, CancellationToken ct) =>
+        schedule.LastJobId is { } last
+            ? db.Jobs.AnyAsync(job => job.ExecutionId == last
+                && (job.Status == WorkItemStatus.Queued || job.Status == WorkItemStatus.Running), ct)
+            : Task.FromResult(false);
 
     /// <summary>Records the queued run in the same transaction as the job, so a tick is dispatched at most once.</summary>
     internal static async Task RecordQueuedAsync(TayOsDbContext db, AgentScheduleSlot slot, Guid jobId, CancellationToken ct)
@@ -198,6 +228,7 @@ internal sealed class AgentScheduleStore(IUserDbContextFactory contexts, IDataPr
         // Missed ticks before the dispatched one are coalesced into it.
         schedule.NextDueUtc = Parse(schedule).Next(slot.DueUtc)?.ToUniversalTime();
         schedule.LastDueUtc = schedule.LastDispatchedDueUtc = slot.DueUtc;
+        // A new run is its own execution, so its job ID is also its execution ID.
         schedule.LastJobId = jobId;
         schedule.LastErrorCode = schedule.LastError = null;
     }
@@ -277,8 +308,14 @@ internal sealed class AgentScheduleDispatcher(AgentScheduleStore schedules, Agen
 {
     public async Task<Guid?> DispatchAsync(Guid id, CancellationToken ct)
     {
-        if (await schedules.FindAsync(id, ct) is not { Enabled: true, NextDueUtc: { } next, Run: { } run } schedule)
+        if (await schedules.FindAsync(id, ct) is not { Enabled: true, NextDueUtc: { } next } schedule)
         {
+            return null;
+        }
+        if (schedule.Run is not { } run)
+        {
+            await schedules.RecordFailureAsync(new(id, schedule.Revision, next), "agent_schedule_unreadable",
+                "Paused because this schedule's saved settings couldn't be read. Edit it and enable it again, or remove it.", ct);
             return null;
         }
         if (!CronSchedule.TryParse(schedule.CronExpression, schedule.TimeZoneId, out var cron, out var error))
