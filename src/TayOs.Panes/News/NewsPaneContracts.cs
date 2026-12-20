@@ -48,6 +48,13 @@ public interface INewsGroupedDigestReader
     Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct);
 }
 
+public interface INewsDigestRuns
+{
+    Task<NewsDigestStart> StartAsync(CancellationToken ct);
+}
+
+public sealed record NewsDigestStart(WorkItemProgress? Job, string? Error);
+
 /// <summary>The owner's saved topic and source boosts and mutes for What matters. They never change feed refresh.</summary>
 public interface INewsPreferenceSettings
 {

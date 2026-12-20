@@ -40,16 +40,23 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         var summary = Summarize(current, input);
         if (current.Status == WorkItemStatus.Completed)
         {
-            return new(summary, Result(current, input?.Definition.Revision ?? "Unavailable"), null);
+            return new(summary, Result(current, summary.Revision ?? "Unavailable"), null);
         }
 
-        var previous = input is null ? null : await FindLastSuccessfulAsync(runs, input.Definition.Id, ct);
+        var previous = current.Kind == NewsJobKinds.DigestNews
+            ? await FindLastSuccessfulDigestAsync(runs, ct)
+            : input is null ? null : await FindLastSuccessfulAsync(runs, input.Definition.Id, ct);
         return new(summary, null, previous);
     }
 
+    private async Task<AgentRunResult?> FindLastSuccessfulDigestAsync(IQueryable<Job> runs, CancellationToken ct) =>
+        await runs.Where(job => job.Kind == NewsJobKinds.DigestNews && job.Status == WorkItemStatus.Completed)
+            .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct) is { } digest
+                ? Result(digest, DigestRevision(digest, AgentRunStore.ReadInput(digest, protection))) : null;
+
     private async Task<AgentRunResult?> FindLastSuccessfulAsync(IQueryable<Job> runs, string definitionId, CancellationToken ct)
     {
-        var successes = runs.Where(job => job.Status == WorkItemStatus.Completed)
+        var successes = runs.Where(job => job.Kind == AgentRunService.Kind && job.Status == WorkItemStatus.Completed)
             .OrderByDescending(job => job.CompletedAt).ThenByDescending(job => job.Sequence);
         // The ordered IDs invalidate both hits and misses on completion or pruning, without rereading snapshots or results.
         var candidates = await successes.Select(job => job.Id).ToArrayAsync(ct);
@@ -86,16 +93,19 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
     }
 
     private static IQueryable<Job> Runs(TayOsDbContext db) =>
-        db.Jobs.AsNoTracking().Where(job => job.Kind == AgentRunService.Kind);
+        db.Jobs.AsNoTracking().Where(job => job.Kind == AgentRunService.Kind || job.Kind == NewsJobKinds.DigestNews);
+
+    private static string DigestRevision(Job job, AgentRunInput? input) =>
+        input?.Definition.Revision ?? (job.ProtectedInput is null ? "Legacy" : "Unavailable");
 
     private static AgentRunSummary Summarize(Job job, AgentRunInput? input) => new(job.Id,
-        input?.Definition.BuiltInTitle ?? input?.Definition.Id,
-        input?.Definition.Revision, input?.Trigger switch
+        input?.Definition.BuiltInTitle ?? input?.Definition.Id ?? (job.Kind == NewsJobKinds.DigestNews ? "News digest" : null),
+        job.Kind == NewsJobKinds.DigestNews ? DigestRevision(job, input) : input?.Definition.Revision, input?.Trigger switch
         {
             AgentRunTrigger.Manual => "Manual",
             AgentRunTrigger.Cron => "Scheduled",
             AgentRunTrigger.EntryPoint => "Dashboard",
-            _ => null
+            _ => job.Kind == NewsJobKinds.DigestNews && job.ProtectedInput is null ? "Dashboard" : null
         },
         job.Status, job.CreatedAt, job.StartedAt, job.UpdatedAt, job.CompletedAt, job.CancelRequested,
         job.Error == "handler_failed" ? "The run failed unexpectedly. Try again or ask the operator to check the job."
@@ -106,14 +116,25 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         var unreadable = new AgentRunResult(revision, job.CompletedAt, null, []);
         try
         {
-            if (protection.TryReadJobResult(job.ToSnapshot(), out var result)
-                && result?.Summaries is [ { Value: { } text } ])
+            if (protection.TryReadJobResult(job.ToSnapshot(), out var result))
             {
-                var sources = result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection) ?? [];
-                return new(revision, job.CompletedAt, CopilotReplies.Clean(text, AgentRunJobHandler.MaxOutputLength), sources)
+                if (job.Kind == NewsJobKinds.DigestNews && result?.NewsDigest is { } digest)
                 {
-                    SourceStatuses = result.GetSection<string[]>(AgentRunJobHandler.SourceStatusesSection) ?? []
-                };
+                    var text = digest.Developments.Count == 0 ? job.Message
+                        : string.Join("\n\n", digest.Developments.Select(development => string.Join(" ",
+                            development.Statements.Select(statement => statement.Text))));
+                    var links = digest.Developments.SelectMany(development => development.Sources)
+                        .Select(source => new AgentRunSource(source.Publisher, source.Url)).Distinct().ToArray();
+                    return new(revision, job.CompletedAt, CopilotReplies.Clean(text, AgentRunJobHandler.MaxOutputLength), links);
+                }
+                if (result?.Summaries is [ { Value: { } textSummary } ])
+                {
+                    var sources = result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection) ?? [];
+                    return new(revision, job.CompletedAt, CopilotReplies.Clean(textSummary, AgentRunJobHandler.MaxOutputLength), sources)
+                    {
+                        SourceStatuses = result.GetSection<string[]>(AgentRunJobHandler.SourceStatusesSection) ?? []
+                    };
+                }
             }
         }
         catch (JsonException)

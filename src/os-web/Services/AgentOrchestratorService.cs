@@ -1,6 +1,7 @@
 using System.Text.Json;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Services.News;
 
 namespace TayOs.Services;
 
@@ -47,9 +48,12 @@ internal sealed class PostgresAgentOrchestrator(
     private WorkItemProgress ToProgress(JobSnapshot job)
     {
         Guid? calendarPreviewId = null;
-        var (source, title) = job.Kind == NewsJobKinds.RefreshNews
-            ? (NewsRefreshRequest.Source, NewsRefreshRequest.Title)
-            : Labels();
+        var (source, title) = job.Kind switch
+        {
+            var kind when kind == NewsJobKinds.RefreshNews => (NewsRefreshRequest.Source, NewsRefreshRequest.Title),
+            var kind when kind == NewsJobKinds.DigestNews => (NewsRefreshRequest.Source, NewsDigestAgent.ActionTitle),
+            _ => Labels()
+        };
         // One unreadable saved result must not hide the owner's other jobs. Worker checkpoint reads stay strict.
         var message = queue.TryReadResult(job, out var result) ? job.Message : $"{job.Message} {UnreadableResultMessage}";
         return new WorkItemProgress(job.Id.ToString(), source, title, job.Status, job.Progress, message,

@@ -9,6 +9,7 @@ using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Tests.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -48,6 +49,7 @@ public sealed class NewsSubscriptionUnitTests
         NewsRefreshTests.AddQueueServices(context.Services, factory);
         context.Services.AddSingleton(fetcher);
         context.Services.AddPaneViews();
+        context.Services.AddSingleton<INewsDigestRuns, UnexpectedNewsDigestStart>();
         var owner = Guid.NewGuid();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         context.BindCurrentUser(owner);
