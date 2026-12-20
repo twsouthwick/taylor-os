@@ -68,8 +68,9 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             var pane = new PaneViewContext(await orchestrator.GetAllAsync(), null, default, default);
             var news = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, pane));
             news.WaitForAssertion(() => Assert.Contains("Saved headline", news.Markup));
-            var refresh = news.FindAll("button").Single(button => button.TextContent == "Refresh feeds");
-            refresh.Click();
+            // Find and dispatch each click together on the renderer so a re-render can't retire its handler in between.
+            await news.InvokeAsync(() => news.FindAll("button")
+                .Single(button => button.TextContent == "Refresh feeds").ClickAsync(new()));
             await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
             var activeJobs = await orchestrator.GetAllAsync();
@@ -86,14 +87,14 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             Assert.Contains("Refresh running", news.Markup);
 
             var tasks = context.Render<TasksTab>(parameters => parameters.Add(p => p.Context, activePane));
-            await tasks.FindAll(".job-row")
+            await tasks.InvokeAsync(() => tasks.FindAll(".job-row")
                 .Single(row => row.QuerySelector(".status-chip")!.TextContent == "Running")
-                .ClickAsync(new());
+                .ClickAsync(new()));
             tasks.WaitForAssertion(() =>
                 Assert.Contains(tasks.FindAll(".pane-detail__actions button"), button => button.TextContent == "Cancel"));
-            await tasks.FindAll(".pane-detail__actions button")
+            await tasks.InvokeAsync(() => tasks.FindAll(".pane-detail__actions button")
                 .Single(button => button.TextContent == "Cancel")
-                .ClickAsync(new());
+                .ClickAsync(new()));
             await WaitAsync(orchestrator, active.Id, item => item.Status == WorkItemStatus.Cancelled);
             var saved = Assert.Single(await subscriptions.ReadDigestAsync(default));
             Assert.Equal("Saved headline", saved.Title);
@@ -103,8 +104,9 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             var failedPane = pane with { WorkItems = await orchestrator.GetAllAsync() };
             news.Render(parameters => parameters.Add(p => p.Context, failedPane));
             Assert.Contains("Saved headline", news.Markup);
-            news.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Subscriptions")).Click();
-            news.Find(".feed-row").Click();
+            await news.InvokeAsync(() => news.FindAll(".pane-rail-item")
+                .Single(item => item.TextContent.Contains("Subscriptions")).ClickAsync(new()));
+            await news.InvokeAsync(() => news.Find(".feed-row").ClickAsync(new()));
             news.WaitForAssertion(() => Assert.Contains("Last refresh failed: The feed server returned HTTP 404.", news.Markup));
             Assert.DoesNotContain("No new or updated news", news.Markup);
             Assert.Equal(savedAt, Assert.Single(await subscriptions.ListAsync()).LastSuccessfulRefreshAtUtc);
