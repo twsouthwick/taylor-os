@@ -1,10 +1,4 @@
-@using Microsoft.Extensions.Logging
-@using TayOs.Models
-@implements IDisposable
-@inject INewsGroupedDigestReader Reader
-@inject INewsPreferenceSettings PreferenceSettings
-@inject IPaneFailures Failures
-@inject ILogger<GroupedNewsDigestView> Logger
+@inherits PaneControlComponent<GroupedNewsDigestData>
 
 <section aria-label="Grouped News digest">
     <h2>What matters</h2>
@@ -12,23 +6,23 @@
         then by recency.</p>
     <p>Refreshing sends eligible public article text and feed excerpts to hosted GitHub Copilot for this run.
         Review <a href="settings/agent-data">Agent data settings</a> to manage consent.</p>
-    <button type="button" class="button-primary" disabled="@(Busy || LatestJob is { IsTerminal: false })"
-            @onclick="OnRefresh">Refresh digest</button>
-    @if (LatestJob is { } job)
+    <button type="button" class="button-primary" disabled="@(Model.Busy || Model.LatestJob is { IsTerminal: false })"
+            @onclick="Model.OnRefresh">Refresh digest</button>
+    @if (Model.LatestJob is { } job)
     {
         <p role="status">@job.StatusLabel: @job.Message</p>
     }
-    @if (_state.Loading)
+    @if (State.Loading)
     {
         <PaneState Kind="PaneStateKind.Loading" State="loading-digest">Loading digest…</PaneState>
     }
-    else if (_state.LoadFailed)
+    else if (State.LoadFailed)
     {
-        <PaneState State="digest-unavailable" ActionText="Retry loading digest" OnAction="_state.ReloadAsync">
+        <PaneState State="digest-unavailable" ActionText="Retry loading digest" OnAction="Model.OnRetry">
             Couldn't load the saved News digest or your News preferences.
         </PaneState>
     }
-    else if (_state.Digest is null)
+    else if (State.Digest is null)
     {
         <PaneState State="no-digest">Refresh the digest to group recent stories from your saved feeds.</PaneState>
     }
@@ -36,7 +30,7 @@
     {
         <p role="alert">@error</p>
     }
-    @if (_state.Digest is { } digest && _state.Ranking is { } ranking)
+    @if (State.Digest is { } digest && State.Ranking is { } ranking)
     {
         <p>Window ending @FormatUtc(digest.WindowEndUtc).</p>
         @if (digest.InputLimitReached)
@@ -89,13 +83,13 @@
                             {
                                 @if (!HasPreference(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Boost))
                                 {
-                                    <button type="button" disabled="@_state.Saving"
-                                            @onclick="() => ChangeAsync(new(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Boost))">
+                                    <button type="button" disabled="@State.Saving"
+                                            @onclick="() => Model.OnChange.InvokeAsync(new(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Boost))">
                                         Boost @publisher
                                     </button>
                                 }
-                                <button type="button" disabled="@_state.Saving"
-                                        @onclick="() => ChangeAsync(new(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Mute))">
+                                <button type="button" disabled="@State.Saving"
+                                        @onclick="() => Model.OnChange.InvokeAsync(new(NewsPreferenceKind.Source, publisher, NewsPreferenceWeight.Mute))">
                                     Mute @publisher
                                 </button>
                             }
@@ -105,28 +99,16 @@
             </ol>
         }
     }
-    @if (_state.Preferences is { } preferences)
+    @if (State.Preferences is { } preferences)
     {
-        <NewsPreferencePanel @key="(Owner, _formKey)" Preferences="preferences" Busy="_state.Saving" OnChange="ChangeAsync" OnReset="_state.ResetAsync" />
+        <NewsPreferencePanel @key="(Model.Owner, Model.PreferenceFormKey)" Preferences="preferences" Busy="State.Saving" OnChange="Model.OnChange" OnReset="Model.OnReset" />
     }
 </section>
 
 @code {
-    [Parameter, EditorRequired] public Guid Owner { get; set; }
-    [Parameter] public WorkItemProgress? LatestJob { get; set; }
-    [Parameter] public bool Busy { get; set; }
-    [Parameter] public EventCallback OnRefresh { get; set; }
+    private GroupedNewsDigestState State => Model.State;
 
-    private GroupedNewsDigestState _state = default!;
-    private int _formKey;
-
-    protected override void OnInitialized() => _state = new(Reader, PreferenceSettings, Failures, Logger);
-
-    protected override Task OnParametersSetAsync() => _state.UpdateAsync(Owner, LatestJob);
-
-    private Task ChangeAsync(NewsPreferenceChange change) => _state.ChangeAsync(change, () => _formKey++);
-
-    private string? PreferenceErrorMessage => _state.PreferenceError switch
+    private string? PreferenceErrorMessage => State.PreferenceError switch
     {
         GroupedNewsDigestState.PreferenceFailure.InvalidTopic =>
             $"Enter a topic of up to {NewsPreferences.MaxTopicLength} characters with at least one letter or digit.",
@@ -138,7 +120,7 @@
     };
 
     private bool HasPreference(NewsPreferenceKind kind, string value, NewsPreferenceWeight weight) =>
-        _state.Preferences?.Any(preference => preference.Kind == kind && preference.Weight == weight
+        State.Preferences?.Any(preference => preference.Kind == kind && preference.Weight == weight
             && (kind == NewsPreferenceKind.Source ? NewsPreferences.SourceMatches(preference.Value, value) : preference.Value == value)) == true;
 
     private static string RankReason(RankedNewsDevelopment ranked) => string.Join(" · ", ranked.Boosts.Select(NewsLabels.Preference)
@@ -146,6 +128,4 @@
         .Append($"Latest coverage {FormatUtc(ranked.Development.LatestCoverageUtc)}"));
 
     private static string FormatUtc(DateTimeOffset time) => $"{time.UtcDateTime:MMM d, HH:mm} UTC";
-
-    public void Dispose() => _state?.Dispose();
 }

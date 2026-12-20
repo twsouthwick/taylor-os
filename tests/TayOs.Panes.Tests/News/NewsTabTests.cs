@@ -64,6 +64,54 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task ComposesSharedShellRegionsAndKeepsSelectionAcrossReloads()
+    {
+        var store = new FakeSubscriptions([Daily], [new(Daily.Id, "a", "Linked story", Daily.Title, "https://publisher.example/a",
+            null, ArticleAvailability.FullArticle, "Saved the full article.")]);
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(store);
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context,
+            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+
+        Assert.Equal("News", tab.Find("[role=toolbar] h2").TextContent);
+        Assert.Equal("Refresh feeds", tab.Find(".pane-command-bar__actions button").TextContent.Trim());
+        Assert.NotNull(tab.Find("[aria-label='Views and filters'] nav[aria-label='News navigation']"));
+        Assert.Empty(tab.FindAll("[aria-label=Highlights]"));
+        await tab.InvokeAsync(() => tab.Find("[aria-label='Main content'] .story-row").Click());
+        Assert.Equal("Linked story", tab.Find("[aria-label=Details] .pane-detail h3").TextContent);
+
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
+        Assert.Equal([OwnerId, OwnerId], store.Listed);
+        Assert.Equal("true", tab.Find(".story-row").GetAttribute("aria-current"));
+        Assert.Equal("Linked story", tab.Find("[aria-label=Details] .pane-detail h3").TextContent);
+
+        await Navigate(tab, "Publishers");
+        Assert.Empty(tab.FindAll("[aria-label=Details]"));
+        Assert.NotNull(tab.Find("[aria-label='Main content'] .news-publishers"));
+    }
+
+    [Fact]
+    public async Task GroupedDigestLoadsOnlyWhileOpenAndReloadsOnEachVisit()
+    {
+        var reader = new FakeGroupedDigest();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        context.Services.AddSingleton<INewsGroupedDigestReader>(reader);
+        var tab = Render(context);
+        Assert.Empty(reader.Owners);
+
+        await Navigate(tab, "Grouped digest");
+        Assert.NotNull(tab.Find("[aria-label='Main content'] [data-state=no-digest]"));
+        await Navigate(tab, "All stories");
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(new WorkItemProgress("digest", "news",
+            "Refresh News digest", WorkItemStatus.Completed, 100, "Done.", Now, [], [], NewsJobKinds.DigestNews))));
+        Assert.Single(reader.Owners);
+
+        await Navigate(tab, "Grouped digest");
+        Assert.Equal([OwnerId, OwnerId], reader.Owners);
+    }
+
+    [Fact]
     public async Task FeedRailItemsFilterTheStoryList()
     {
         var other = Daily with { Id = Guid.NewGuid(), Title = "Other feed" };
@@ -606,7 +654,7 @@ public sealed class NewsTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(store);
         context.Services.AddSingleton<IOwnerChanges>(changes);
-        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Context,
+        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context,
             new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
@@ -653,7 +701,7 @@ public sealed class NewsTabTests
     }
 
     private static IRenderedComponent<NewsTab> Render(BunitContext context) =>
-        context.Render<NewsTab>(parameters => parameters.Add(p => p.Context, PaneContext()));
+        context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context, PaneContext()));
 
     private static PaneViewContext PaneContext(params WorkItemProgress[] items) => new(items, null, default, default);
 

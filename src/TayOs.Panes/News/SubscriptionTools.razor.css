@@ -16,7 +16,13 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
+    max-width: 100%;
     font-size: 0.875rem;
+}
+
+.news-import ::deep input {
+    min-width: 0;
+    max-width: 100%;
 }
 
 .news-hint {

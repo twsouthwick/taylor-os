@@ -1,25 +1,10 @@
-@if (Entries.Count == 0)
-{
-    <PaneState State="no-stories">@EmptyText</PaneState>
-}
-else
-{
-    <div class="story-list" role="list" aria-label="Stories">
-        <Virtualize TItem="NewsDigestEntry" Items="@(Entries as ICollection<NewsDigestEntry> ?? Entries.ToArray())" ItemSize="68" Context="entry">
-            <div role="listitem" @key="(entry.SubscriptionId, entry.Key)">
-                <StoryRow Entry="entry" Selected="@(Selected == (entry.SubscriptionId, entry.Key))"
-                          OnSelected="() => OnSelected.InvokeAsync(entry)" />
-            </div>
-        </Virtualize>
-    </div>
-}
+@inherits PaneControlComponent<StoryListData>
 
-@code {
-    [Parameter, EditorRequired] public IReadOnlyList<NewsDigestEntry> Entries { get; set; } = [];
-
-    [Parameter] public (Guid Feed, string Key)? Selected { get; set; }
-
-    [Parameter] public EventCallback<NewsDigestEntry> OnSelected { get; set; }
-
-    [Parameter] public string EmptyText { get; set; } = "No stories.";
-}
+<div class="story-list" role="list" aria-label="Stories">
+    <Virtualize TItem="NewsDigestEntry" Items="@(Model.Entries as ICollection<NewsDigestEntry> ?? Model.Entries.ToArray())" ItemSize="68" Context="entry">
+        <div role="listitem" @key="(entry.SubscriptionId, entry.Key)">
+            <StoryRow Entry="entry" Selected="@(Model.Selected == (entry.SubscriptionId, entry.Key))"
+                      OnSelected="() => Model.OnSelected.InvokeAsync(entry)" />
+        </div>
+    </Virtualize>
+</div>

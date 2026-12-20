@@ -1,3 +1,5 @@
+@inherits PaneControlComponent<StoryDetailData>
+
 <PaneDetail Title="@Entry?.Title" EmptyText="Select a story to read it." ActionsLabel="Story actions" Meta="@Meta"
             Actions="@(Entry?.Url is null ? null : Actions)">
     @if (Entry is { } entry)
@@ -21,10 +23,10 @@
 </PaneDetail>
 
 @code {
-    [Parameter] public NewsDigestEntry? Entry { get; set; }
+    private NewsDigestEntry? Entry => Model.Entry;
 
     /// <summary>True when the feed's article credentials allow full article text in AI summaries.</summary>
-    [Parameter] public bool AllowsArticleText { get; set; }
+    private bool AllowsArticleText => Model.AllowsArticleText;
 
     private RenderFragment Meta => __builder =>
     {

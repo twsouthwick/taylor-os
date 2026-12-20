@@ -97,6 +97,7 @@ public sealed class PaneViewRegistrationTests
 
         List<Type> expectedControllers = [typeof(TodayTab)];
         if (calendar) expectedControllers.Add(typeof(CalendarTab));
+        expectedControllers.Add(typeof(NewsTab));
         if (mail) expectedControllers.Add(typeof(MessagesTab));
         expectedControllers.AddRange([typeof(TasksTab), typeof(AccountsTab)]);
         Assert.Equal(expectedControllers, tabs.Where(tab => tab.ControlPage is not null).Select(tab => tab.ControlPage!.ControllerType));
