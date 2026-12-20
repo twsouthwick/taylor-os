@@ -8,8 +8,4 @@ internal sealed class NewsOpmlList : IOwnedEntity
     public required string Title { get; set; }
     public DateTimeOffset? LastSuccessfulSyncAtUtc { get; set; }
     public string? SyncError { get; set; }
-    public string? ValidatorUrl { get; set; }
-    public string? ETag { get; set; }
-    public DateTimeOffset? LastModified { get; set; }
-    public string? DocumentHash { get; set; }
 }

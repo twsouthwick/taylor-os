@@ -14,7 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Connected-account feature collections. The package has no dependencies and isn't the ASP.NET Core framework. -->
+    <!-- Account and feed feature collections. The package has no dependencies and isn't the ASP.NET Core framework. -->
     <PackageReference Include="Microsoft.Extensions.Features" Version="11.0.1" />
   </ItemGroup>
 

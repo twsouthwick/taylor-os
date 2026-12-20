@@ -8,11 +8,7 @@ using Microsoft.Extensions.Internal;
 
 namespace TayOs.Services.News;
 
-internal sealed record FeedResponse(Uri CanonicalUrl, Uri FinalUrl, byte[] Body, string? Charset,
-    FeedValidators Validators, bool NotModified = false, string? MediaType = null, bool Partial = false,
-    bool Authenticated = false, bool FromInternalFeed = false);
-
-internal sealed class NewsRequestCredential
+internal sealed class NewsRequestCredential : IFeedCredential
 {
     internal const string ReflectedResponse = "The publisher reflected credential data in the response.";
     // Shorter cookie values (flags such as "1") are too common to treat as secrets.
@@ -116,6 +112,9 @@ internal sealed class NewsRequestCredential
             throw new FeedInputException(ReflectedResponse);
         }
     }
+
+    void IFeedCredential.CheckParsedText(string text) => CheckParsedText(text);
+    void IFeedCredential.CheckParsedLink(Uri link) => CheckParsedLink(link);
 }
 
 internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProvider, TimeSpan? minimumSpacing = null,
@@ -123,7 +122,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
 {
     internal const string HttpClientName = "news-public";
     internal const string Crawler = "TaylorOS";
-    internal const int MaxBytes = 1024 * 1024;
+    internal const int MaxBytes = FeedAddress.MaxDocumentBytes;
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     internal const int MaxConcurrent = 4;
     private const int MaxRedirects = 3;
@@ -148,42 +147,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             (host, token) => new(Dns.GetHostAddressesAsync(host, token)), DialAsync, ct)
     };
 
-    internal static Uri ParseUrl(string? value, bool fromOpml = false)
-    {
-        value = value?.Trim();
-        if (value is not { Length: > 0 and <= 2048 } || value.Any(char.IsControl)
-            || !Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            || uri.Scheme is not ("http" or "https") || uri.Host.Length == 0 || uri.Port == 0)
-        {
-            throw new FeedInputException("Enter a valid HTTP or HTTPS feed URL (up to 2,048 characters).");
-        }
-
-        if (uri.UserInfo.Length != 0 || (fromOpml && uri.Query.Length != 0))
-        {
-            throw new FeedInputException(fromOpml
-                ? "OPML URLs with user information or query strings aren't imported; they may contain credentials."
-                : "Feed URLs cannot contain user information.");
-        }
-
-        if (IPAddress.TryParse(uri.IdnHost, out var ip) && !IsPublic(ip))
-        {
-            throw new FeedInputException("Destination blocked: the address is not public.");
-        }
-
-        var host = uri.IdnHost.TrimEnd('.');
-        if (Uri.CheckHostName(host) == UriHostNameType.Unknown)
-        {
-            throw new FeedInputException("Enter a valid HTTP or HTTPS feed hostname.");
-        }
-
-        var normalized = new UriBuilder(uri) { Host = host, Fragment = "" }.Uri;
-        if (normalized.AbsoluteUri.Length > 2048)
-        {
-            throw new FeedInputException("The normalized URL exceeds 2,048 characters.");
-        }
-
-        return normalized;
-    }
+    internal static Uri ParseUrl(string? value, bool fromOpml = false) => FeedAddress.Parse(value, fromOpml);
 
     internal Task<FeedResponse> FetchSubscriptionAsync(Guid ownerId, Uri uri, CancellationToken ct,
         FeedValidators? validators = null, NewsRequestCredential? credential = null) =>

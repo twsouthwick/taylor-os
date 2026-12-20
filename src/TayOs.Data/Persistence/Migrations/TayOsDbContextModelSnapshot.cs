@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220002508_InitialCreate";
+    public override string LastMigrationId => "20261220010607_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1153,16 +1153,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("Id")
                     .HasColumnType("uuid");
 
-                b.Property<string>("DocumentHash")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<string>("ETag")
-                    .HasColumnType("text");
-
-                b.Property<DateTimeOffset?>("LastModified")
-                    .HasColumnType("timestamp with time zone");
-
                 b.Property<DateTimeOffset?>("LastSuccessfulSyncAtUtc")
                     .HasColumnType("timestamp with time zone");
 
@@ -1180,10 +1170,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(2048)
                     .HasColumnType("character varying(2048)")
                     .UseCollation("C");
-
-                b.Property<string>("ValidatorUrl")
-                    .HasMaxLength(2048)
-                    .HasColumnType("character varying(2048)");
 
                 b.HasKey("OwnerId", "Id");
 
@@ -1305,13 +1291,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("CredentialRevision")
                     .HasColumnType("uuid");
 
-                b.Property<string>("DocumentHash")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<string>("ETag")
-                    .HasColumnType("text");
-
                 b.Property<bool>("FeedSignInRequired")
                     .HasColumnType("boolean");
 
@@ -1327,9 +1306,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<bool>("IsPaused")
                     .HasColumnType("boolean");
-
-                b.Property<DateTimeOffset?>("LastModified")
-                    .HasColumnType("timestamp with time zone");
 
                 b.Property<int>("LastRefreshChangedEntries")
                     .HasColumnType("integer");
@@ -1366,10 +1342,6 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
-
-                b.Property<string>("ValidatorUrl")
-                    .HasMaxLength(2048)
-                    .HasColumnType("character varying(2048)");
 
                 b.Property<uint>("Version")
                     .IsConcurrencyToken()

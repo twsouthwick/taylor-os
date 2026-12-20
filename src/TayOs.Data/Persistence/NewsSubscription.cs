@@ -14,10 +14,6 @@ internal sealed class NewsSubscription : IOwnedEntity
     public DateTimeOffset? LastSuccessfulRefreshAtUtc { get; set; }
     public string? RefreshError { get; set; }
     public bool RefreshErrorIsTransient { get; set; }
-    public string? ValidatorUrl { get; set; }
-    public string? ETag { get; set; }
-    public DateTimeOffset? LastModified { get; set; }
-    public string? DocumentHash { get; set; }
     public Guid? LastRefreshExecutionId { get; set; }
     public Guid? LastRefreshJobId { get; set; }
     public int LastRefreshChangedEntries { get; set; }

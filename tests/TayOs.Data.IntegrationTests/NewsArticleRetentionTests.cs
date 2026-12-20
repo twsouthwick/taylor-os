@@ -63,7 +63,7 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         var article = new SourceArticle(ArticleAvailability.FullArticle, "Fixture article",
             new("Publisher title", "New article text", null, null));
         await store(reader).SaveAsync(new(reader, job.Id, job.LeaseToken), job.ExecutionId, readerFeed,
-            new(feedUrl, null, null), null, null, new Dictionary<string, SourceArticle> { ["pending"] = article },
+            null, null, new Dictionary<string, SourceArticle> { ["pending"] = article },
             null, false, default);
 
         var entries = await readerDb.NewsEntries.AsNoTracking().ToDictionaryAsync(entry => entry.Key);

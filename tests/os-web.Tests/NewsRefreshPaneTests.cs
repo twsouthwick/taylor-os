@@ -23,7 +23,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
     public async Task NewsKeepsSavedDigestDuringRefreshAndFailureAndWorkstreamsCanCancel()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        var factory = await CreateRssContextFactoryAsync(database);
         var owner = await CreateOwnerAsync(factory, "reader");
         var subscriptionId = await SeedAsync(factory, owner, "publisher");
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -32,11 +32,11 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
         {
             switch (Interlocked.Increment(ref calls))
             {
-                case 1: return Rss("Saved headline", "Saved excerpt");
+                case 1: return RssResponse("Saved headline", "Saved excerpt");
                 case 2:
                     blocked.TrySetResult();
                     await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                    return Rss("Must not be saved", "Cancelled");
+                    return RssResponse("Must not be saved", "Cancelled");
                 default: return new HttpResponseMessage(HttpStatusCode.NotFound);
             }
         });
@@ -50,9 +50,10 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
         try
         {
             await WaitAsync(orchestrator, initial.Id, item => item.Status == WorkItemStatus.Completed);
-            NewsSubscriptions subscriptions(Guid owner) => new(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner), TimeProvider.System), fetcher,
-            new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
-            var savedAt = Assert.Single(await subscriptions(owner).ListAsync()).LastSuccessfulRefreshAtUtc;
+            var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(new OwnerContexts(factory).For(owner), TimeProvider.System),
+                ownerScope.ServiceProvider.GetRequiredService<FeedSourceBinder>(),
+                new NewsOpmlListStore(new OwnerContexts(factory).For(owner), TimeProvider.System), TestUsers.User(owner));
+            var savedAt = Assert.Single(await subscriptions.ListAsync()).LastSuccessfulRefreshAtUtc;
             Assert.NotNull(savedAt);
             await using var context = new BunitContext();
             context.Services.AddSharedPaneInputs().AddNewsPaneInputs();
@@ -60,7 +61,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             context.Services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
             context.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
             context.Services.AddSingleton(orchestrator);
-            context.Services.AddSingleton<INewsSubscriptionStore>(subscriptions(owner));
+            context.Services.AddSingleton<INewsSubscriptionStore>(subscriptions);
             context.AddAuthorization().SetAuthorized("reader").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
             context.BindCurrentUser(owner);
 
@@ -94,7 +95,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
                 .Single(button => button.TextContent == "Cancel")
                 .ClickAsync(new());
             await WaitAsync(orchestrator, active.Id, item => item.Status == WorkItemStatus.Cancelled);
-            var saved = Assert.Single(await subscriptions(owner).ReadDigestAsync(default));
+            var saved = Assert.Single(await subscriptions.ReadDigestAsync(default));
             Assert.Equal("Saved headline", saved.Title);
 
             var failed = await orchestrator.QueueAsync(Request("fails"));
@@ -106,9 +107,9 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             news.Find(".feed-row").Click();
             news.WaitForAssertion(() => Assert.Contains("Last refresh failed: The feed server returned HTTP 404.", news.Markup));
             Assert.DoesNotContain("No new or updated news", news.Markup);
-            Assert.Equal(savedAt, Assert.Single(await subscriptions(owner).ListAsync()).LastSuccessfulRefreshAtUtc);
-            Assert.True(await subscriptions(owner).RemoveAsync(subscriptionId));
-            Assert.Equal(saved.Key, Assert.Single(await subscriptions(owner).ReadDigestAsync(default)).Key);
+            Assert.Equal(savedAt, Assert.Single(await subscriptions.ListAsync()).LastSuccessfulRefreshAtUtc);
+            Assert.True(await subscriptions.RemoveAsync(subscriptionId));
+            Assert.Equal(saved.Key, Assert.Single(await subscriptions.ReadDigestAsync(default)).Key);
         }
         finally
         {

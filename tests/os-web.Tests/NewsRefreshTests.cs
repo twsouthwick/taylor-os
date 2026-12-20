@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Rss;
 using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
@@ -29,7 +30,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         const string articleToken = "synthetic-article-grant";
         const string fullText = "A synthetic protected article about a coastal survey. The researchers compared this season's observations with a survey covering the five previous seasons.";
         await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        var factory = await CreateRssContextFactoryAsync(database);
         var owner = await new AppUserStore(factory, new FakeTimeProvider()).ResolveAsync("https://login.example.test", "subscriber", null, default);
         var feedRequests = 0;
         var articleRequests = 0;
@@ -128,7 +129,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
     public async Task ConditionalRefreshBackfillsArticles()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        var factory = await CreateRssContextFactoryAsync(database);
         var owner = await CreateOwnerAsync(factory, "reader");
         var subscription = await SeedAsync(factory, owner, "reader");
         var contexts = new OwnerContexts(factory);
@@ -138,10 +139,10 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var feedUrl = "https://reader.example/feed?synthetic=only";
 
         await using var db = contexts.CreateDbContext(owner);
-        var feed = await db.NewsSubscriptions.SingleAsync();
-        feed.ValidatorUrl = feedUrl;
-        feed.DocumentHash = "previous-feed";
-        feed.ETag = "\"v1\"";
+        db.RssFeedStates.Add(new RssFeedState
+        {
+            SubscriptionId = subscription, ValidatorUrl = feedUrl, DocumentHash = "previous-feed", ETag = "\"v1\""
+        });
         db.NewsEntries.Add(new NewsEntry
         {
             OwnerId = owner, SubscriptionId = subscription, Key = "pending", ContentHash = "existing",
@@ -181,7 +182,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.Equal(ArticleAvailability.FullArticle, pending.ArticleStatus);
             Assert.Equal(articleText, pending.ReadArticle().SummaryInput(pending.Excerpt));
             Assert.Equal("Publisher title", pending.ArticleTitle);
-            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System), fetcher,
+            var digest = await new NewsSubscriptions(new NewsSubscriptionStore(contexts.For(owner), TimeProvider.System),
+                ownerScope.ServiceProvider.GetRequiredService<FeedSourceBinder>(),
                 new NewsOpmlListStore(contexts.For(owner), TimeProvider.System), TestUsers.User(owner)).ReadDigestAsync(default);
             Assert.Equal("Full article", digest[0].StatusLabel);
             Assert.Equal("Feed teaser", digest[0].Excerpt);
@@ -196,7 +198,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
     public async Task ReplayAndConditionalRefreshKeepStableEntriesPerSubscription()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        var factory = await CreateRssContextFactoryAsync(database);
         var owner = await CreateOwnerAsync(factory, "reader");
         var alpha = await SeedAsync(factory, owner, "alpha");
         await SeedAsync(factory, owner, "beta");
@@ -204,7 +206,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         using var fetcher = NewsFeedTests.FakeFetcher((req, _) =>
         {
             calls++;
-            var response = Rss("Original", "Excerpt");
+            var response = RssResponse("Original", "Excerpt");
             if (calls > 2)
             {
                 Assert.Equal("\"v1\"", Assert.Single(req.Headers.IfNoneMatch).Tag);
@@ -212,7 +214,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
                 if (req.RequestUri!.Host == "alpha.example")
                 {
                     response.Dispose();
-                    response = calls <= 4 ? new HttpResponseMessage(HttpStatusCode.NotModified) : Rss("Revised", "Changed");
+                    response = calls <= 4 ? new HttpResponseMessage(HttpStatusCode.NotModified) : RssResponse("Revised", "Changed");
                 }
             }
             return Task.FromResult(response);
@@ -285,6 +287,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddSingleton<JobSignals>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddOwnerChanges();
+        services.AddTayOsRss();
         services.AddTaylorOsExecutionScopes();
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddScoped<PostgresJobQueue>();
@@ -319,6 +322,15 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
     internal static Task<Guid> CreateOwnerAsync(IDbContextFactory<TayOsDbContext> factory, string name) =>
         new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", name, null, default);
 
+    internal static async Task<IDbContextFactory<TayOsDbContext>> CreateRssContextFactoryAsync(PostgresTestDatabase database)
+    {
+        var options = new DbContextOptionsBuilder<PluginMigrationsDbContext<RssFeedStateModel>>()
+            .UseNpgsql(database.ConnectionString).Options;
+        await using var rss = new PluginMigrationsDbContext<RssFeedStateModel>(options);
+        await rss.Database.MigrateAsync();
+        return database.CreateContextFactory([new RssFeedStateModel()]);
+    }
+
     internal static async Task<Guid> SeedAsync(IDbContextFactory<TayOsDbContext> factory, Guid owner, string name, bool paused = false)
     {
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);
@@ -350,7 +362,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
     private static readonly DateTimeOffset Modified = new(2026, 12, 16, 8, 0, 0, TimeSpan.Zero);
 
-    internal static HttpResponseMessage Rss(string title, string excerpt) => new(HttpStatusCode.OK)
+    internal static HttpResponseMessage RssResponse(string title, string excerpt) => new(HttpStatusCode.OK)
     {
         Content = new StringContent($"""
             <rss version="2.0"><channel><title>Synthetic</title><link>https://publisher.example/</link><description>Fixture</description>

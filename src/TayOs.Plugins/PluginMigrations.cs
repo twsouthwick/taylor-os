@@ -39,11 +39,11 @@ public class PluginMigrationsDbContext<TPlugin> : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        PlatformTables.Map(modelBuilder);
+        PlatformTables.MapForPluginMigrations(modelBuilder);
         DbModelPlugins.Apply(modelBuilder, [Plugin], () =>
         {
             var platform = new ModelBuilder(ConventionSet.CreateConventionSet(this));
-            PlatformTables.Map(platform);
+            PlatformTables.MapForPluginMigrations(platform);
             return platform;
         });
         foreach (var entityType in modelBuilder.Model.GetEntityTypes().Where(type => type.PluginName() is null))
