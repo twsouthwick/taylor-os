@@ -1,0 +1,23 @@
+<ErrorBoundary @ref="_boundary">
+    <ChildContent><PaneControlContent Control="Control" Context="Context" /></ChildContent>
+    <ErrorContent>
+        <PaneState Kind="PaneStateKind.Error" State="control-error">This control couldn't be shown.</PaneState>
+    </ErrorContent>
+</ErrorBoundary>
+
+@code {
+    [Parameter, EditorRequired] public PaneControl Control { get; set; } = default!;
+    [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
+
+    private ErrorBoundary? _boundary;
+    private PaneControl? _previous;
+
+    protected override void OnParametersSet()
+    {
+        if (_previous != Control)
+        {
+            _previous = Control;
+            _boundary?.Recover();
+        }
+    }
+}

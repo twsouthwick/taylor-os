@@ -1,0 +1,55 @@
+<PaneLayout Label="@Title" Rail="@OptionalRegion(PaneRegion.Rail, "Views and filters")"
+            Detail="@OptionalRegion(PaneRegion.Detail, "Details")">
+    <CommandBar>
+        <PaneCommandBar Title="@Title" Badge="@Badge" Actions="@OptionalRegion(PaneRegion.CommandActions)">
+            @OptionalRegion(PaneRegion.CommandInfo)
+        </PaneCommandBar>
+    </CommandBar>
+    <ChildContent>
+        @if (_regions.Contains(PaneRegion.Intro))
+        {
+            @Region(PaneRegion.Intro, "Pane information", "pane-controls__intro")
+        }
+        <div class="pane-controls @(Arrangement == PaneArrangement.Overview ? "pane-controls--overview" : null)">
+            @Region(PaneRegion.Top, "Highlights", "pane-controls__top")
+            @Region(PaneRegion.Primary, "Primary actions", "pane-controls__primary")
+            @Region(PaneRegion.Main, "Main content", "pane-controls__main")
+            @Region(PaneRegion.Side, "Supporting content", "pane-controls__side")
+        </div>
+    </ChildContent>
+</PaneLayout>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Badge { get; set; }
+    [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
+    [Parameter] public PaneArrangement Arrangement { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<PaneControl> Controls { get; set; } = [];
+
+    private ILookup<PaneRegion, PaneControl> _regions = default!;
+
+    protected override void OnParametersSet() =>
+        _regions = Controls.Where(item => item.Visible).OrderBy(item => item.Order).ToLookup(item => item.Region);
+
+    private RenderFragment? OptionalRegion(PaneRegion region, string? label = null) =>
+        _regions.Contains(region) ? Region(region, label) : null;
+
+    private RenderFragment Region(PaneRegion region, string? label, string? cssClass = null) => @<text>
+        @if (cssClass is not null || label is not null)
+        {
+            <div class="@cssClass" role="@(_regions.Contains(region) ? "region" : null)"
+                 aria-label="@(_regions.Contains(region) ? label : null)">@RenderControls(region)</div>
+        }
+        else
+        {
+            @RenderControls(region)
+        }
+    </text>;
+
+    private RenderFragment RenderControls(PaneRegion region) => @<text>
+        @foreach (var control in _regions[region])
+        {
+            <PaneControlSlot @key="control.Id" Control="control" Context="Context" />
+        }
+    </text>;
+}

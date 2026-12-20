@@ -1,4 +1,4 @@
-.today-card {
+.pane-card {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
@@ -9,7 +9,7 @@
     background: var(--surface);
 }
 
-.today-card h3 {
+.pane-card h3 {
     display: flex;
     align-items: center;
     gap: 0.35rem;
@@ -17,7 +17,7 @@
     font-size: 1rem;
 }
 
-.today-card__count {
+.pane-card__count {
     padding: 0 0.45rem;
     border-radius: 999px;
     background: var(--accent-soft);
@@ -25,7 +25,7 @@
     font-size: 0.8125rem;
 }
 
-.today-card ::deep .today-card__empty {
+.pane-card ::deep .pane-card__empty {
     margin: 0;
     color: var(--text-muted);
 }

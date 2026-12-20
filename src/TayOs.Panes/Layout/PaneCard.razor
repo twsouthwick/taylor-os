@@ -1,7 +1,7 @@
-<section class="today-card @Class" aria-labelledby="@HeadingId">
-    <h3 id="@HeadingId">@Title @if (Count is > 0)
+<section class="pane-card @Class" aria-labelledby="@HeadingId">
+    <h3 id="@HeadingId" tabindex="-1">@Title @if (Count is > 0)
         {
-            <span class="today-card__count">@Count</span>
+            <span class="pane-card__count">@Count</span>
         }
     </h3>
     @ChildContent

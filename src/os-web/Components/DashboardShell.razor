@@ -70,7 +70,19 @@ else
             @if (ShowActivePane && CurrentTab is not null)
             {
                 <CascadingValue @key="ActivePaneKey" Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
-                    @CurrentTab.Content
+                    @if (CurrentTab.ControlPage is { } page)
+                    {
+                        <DynamicComponent @key="(CurrentTab.Id, page.Context.OwnerId)" Type="page.ControllerType"
+                                          Parameters="@(new Dictionary<string, object>
+                                          {
+                                              [nameof(ControlPane.Title)] = CurrentTab.Title,
+                                              [nameof(PaneComponent.Context)] = page.Context
+                                          })" />
+                    }
+                    else
+                    {
+                        @CurrentTab.Content
+                    }
                 </CascadingValue>
             }
         </main>

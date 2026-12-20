@@ -1,4 +1,4 @@
-<TodayCard Title="Today’s timeline" HeadingId="today-agenda-heading">
+<PaneCard Title="Today’s timeline" HeadingId="today-agenda-heading">
     @if (Warning is not null)
     {
         <p class="today-agenda__warning" role="status">@Warning</p>
@@ -11,7 +11,7 @@
     {
         @if (Placeholder is not null && Placeholder != Warning)
         {
-            <p class="today-card__empty" data-state="no-agenda">@Placeholder</p>
+            <p class="pane-card__empty" data-state="no-agenda">@Placeholder</p>
         }
     }
     else
@@ -28,7 +28,7 @@
             </p>
         }
     }
-</TodayCard>
+</PaneCard>
 
 @code {
     [Parameter] public CalendarAgenda? Agenda { get; set; }

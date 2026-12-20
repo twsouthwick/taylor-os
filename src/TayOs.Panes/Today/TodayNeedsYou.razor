@@ -1,4 +1,4 @@
-<TodayCard Title="Needs you" HeadingId="today-needs-you-heading" Class="today-needs-you" Count="@Inbox?.NeedsYou.Total">
+<PaneCard Title="Needs you" HeadingId="today-needs-you-heading" Class="today-needs-you" Count="@Inbox?.NeedsYou.Total">
     @if (Error is not null)
     {
         <p class="today-card__warning" role="status">@Error</p>
@@ -10,7 +10,7 @@
     @if (UndoLabel is not null)
     {
         <div class="today-undo" role="status">
-            @UndoLabel <button type="button" disabled="@Busy" @onclick="OnUndo">Undo</button>
+            @UndoLabel <button type="button" disabled="@Busy" @onclick="() => OnUndo.InvokeAsync()">Undo</button>
         </div>
     }
     @if (Inbox is null)
@@ -28,11 +28,11 @@
         }
         @if (Inbox.Mailboxes.Count == 0)
         {
-            <p class="today-card__empty">Connect a mailbox in Accounts to get started.</p>
+            <p class="pane-card__empty">Connect a mailbox in Accounts to get started.</p>
         }
         else if (Inbox.NeedsYou.Messages.Count == 0)
         {
-            <p class="today-card__empty">Nothing needs your attention.</p>
+            <p class="pane-card__empty">Nothing needs your attention.</p>
         }
         else
         {
@@ -67,7 +67,7 @@
             }
         }
     }
-</TodayCard>
+</PaneCard>
 
 @code {
     [Parameter] public PaneInboxToday? Inbox { get; set; }

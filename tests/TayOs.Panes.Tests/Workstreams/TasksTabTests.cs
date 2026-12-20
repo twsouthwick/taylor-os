@@ -244,7 +244,7 @@ public sealed class TasksTabTests
             .Compose(new PaneViewContext([Job("r1", WorkItemStatus.Running)], null, default, default)));
 
         Assert.Equal(("workstreams", "Queue", "✓"), (tab.Id, tab.Title, tab.Icon));
-        var rendered = ui.Render(tab.Content);
+        var rendered = ui.Render(Assert.IsType<RenderFragment>(tab.Content));
         Assert.Equal("Job r1", rendered.Find(".job-row__title").TextContent);
     }
 

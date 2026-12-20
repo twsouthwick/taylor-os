@@ -1,4 +1,4 @@
-<TodayCard Title="This week" HeadingId="today-week-heading">
+<PaneCard Title="This week" HeadingId="today-week-heading">
     @if (Agenda is { } agenda)
     {
         <ul class="week-strip">
@@ -33,10 +33,10 @@
     }
     else
     {
-        <p class="today-card__empty">No weekly agenda available.</p>
+        <p class="pane-card__empty">No weekly agenda available.</p>
     }
-    <div><button type="button" @onclick="OnCalendar">Open Calendar</button></div>
-</TodayCard>
+    <div><button type="button" @onclick="() => OnCalendar.InvokeAsync()">Open Calendar</button></div>
+</PaneCard>
 
 @code {
     [Parameter] public CalendarAgenda? Agenda { get; set; }

@@ -45,7 +45,7 @@ public sealed class PaneCompositionTests
             EventCallback.Factory.Create<WorkItemProgress>(this, item => selected = item), default);
 
         var tab = Assert.Single(ui.Services.GetRequiredService<PaneViewManager>().Compose(context));
-        var rendered = ui.Render(tab.Content);
+        var rendered = ui.Render(Assert.IsType<RenderFragment>(tab.Content));
         Assert.Equal("Cancel Synthetic job", rendered.Find("button").TextContent);
         await rendered.Find("button").ClickAsync(new MouseEventArgs());
         Assert.Same(job, selected);

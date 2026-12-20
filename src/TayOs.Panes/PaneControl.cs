@@ -1,0 +1,76 @@
+using Microsoft.AspNetCore.Components;
+using TayOs.Components.Panes.Layout;
+
+namespace TayOs.Components.Panes;
+
+public enum PaneRegion
+{
+    CommandInfo,
+    CommandActions,
+    Rail,
+    Intro,
+    Top,
+    Primary,
+    Main,
+    Side,
+    Detail,
+}
+
+public enum PaneArrangement
+{
+    Stacked,
+    Overview,
+}
+
+/// <summary>An application-authored control. IDs are unique within the pane and stable across refreshes.</summary>
+public abstract record PaneControl(string Id, PaneRegion Region)
+{
+    public int Order { get; init; }
+    public bool Visible { get; init; } = true;
+
+    public static PaneControl For<TComponent>(string id, PaneRegion region) where TComponent : PaneControlComponent =>
+        new ComponentControl(id, region, typeof(TComponent), null);
+
+    public static PaneControl For<TComponent, TModel>(string id, PaneRegion region, TModel model)
+        where TComponent : PaneControlComponent<TModel>
+        where TModel : notnull => new ComponentControl(id, region, typeof(TComponent), model);
+
+    internal sealed record ComponentControl(string Id, PaneRegion Region, Type Type, object? Model)
+        : PaneControl(Id, Region);
+}
+
+public abstract class PaneControlComponent : PaneComponent;
+
+public abstract class PaneControlComponent<TModel> : PaneControlComponent
+{
+    [Parameter, EditorRequired] public TModel Model { get; set; } = default!;
+}
+
+public sealed record PaneTextControl(string Id, PaneRegion Region, string Text, string? Class = null, bool Announce = false)
+    : PaneControl(Id, Region);
+
+public sealed record PaneStateControl(string Id, PaneRegion Region, PaneStateKind Kind, string Text, PaneButton? Action = null)
+    : PaneControl(Id, Region);
+
+public sealed record PaneButton(string Text, EventCallback Click)
+{
+    public string? AccessibleLabel { get; init; }
+    public string? Class { get; init; }
+    public string? Icon { get; init; }
+    public string? Controls { get; init; }
+    public bool? Expanded { get; init; }
+    public bool? Warning { get; init; }
+    public bool Pill { get; init; }
+    public bool Accent { get; init; }
+    public bool Disabled { get; init; }
+}
+
+public sealed record PaneButtonControl(string Id, PaneRegion Region, PaneButton Button) : PaneControl(Id, Region);
+
+public sealed record PaneStatus(string Text, StatusTone Tone);
+
+public sealed record PaneListRow(object Key, string Title, string? Text = null, string? Source = null,
+    PaneStatus? Status = null, IReadOnlyList<PaneButton>? Actions = null);
+
+public sealed record PaneListControl(string Id, PaneRegion Region, string Title, string HeadingId, IReadOnlyList<PaneListRow> Rows)
+    : PaneControl(Id, Region);
