@@ -1,0 +1,12 @@
+.copilot-message__text,
+.copilot-message__json {
+    max-block-size: 20rem;
+    margin: 0.4rem 0 0;
+    overflow: auto;
+}
+
+.copilot-message__text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.8125rem;
+}

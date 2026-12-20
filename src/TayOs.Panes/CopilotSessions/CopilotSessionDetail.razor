@@ -73,6 +73,10 @@ else
                             {
                                 <CopilotToolData Text="@text" />
                             }
+                            else if (entry.Kind is CopilotSessionEntryKind.UserMessage or CopilotSessionEntryKind.AssistantMessage)
+                            {
+                                <CopilotMessage Text="@text" />
+                            }
                             else
                             {
                                 <pre class="copilot-session-event__text">@text</pre>
