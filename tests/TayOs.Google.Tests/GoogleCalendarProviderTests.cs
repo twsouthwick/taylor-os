@@ -30,6 +30,19 @@ public sealed class GoogleCalendarProviderTests
         Assert.Equal(("meeting@google.com", Start.AddHours(10), Start.AddHours(11)), (entry.MeetingId, entry.Start, entry.End));
     }
 
+    [Theory]
+    [InlineData(",\"location\":\" 1 Main St \"", "1 Main St")]
+    [InlineData(",\"location\":\" \"", null)]
+    [InlineData("", null)]
+    public async Task KeepsTheEventsLocationWhenItHasOne(string location, string? expected)
+    {
+        var entry = await ReadEventAsync($$"""
+            {"id":"event","start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"}{{location}}}
+            """);
+
+        Assert.Equal(expected, entry.Location);
+    }
+
     [Fact]
     public async Task WithoutAPrimaryCalendarNoAttendeeResponseIsTreatedAsTheUsers()
     {
@@ -106,7 +119,7 @@ public sealed class GoogleCalendarProviderTests
         var planning = Assert.Single(calendars[0].Events);
         Assert.Equal("Planning", planning.Title);
         Assert.Equal("https://calendar.google.com/calendar/event?eid=timed", planning.WebLink);
-        Assert.Contains("htmlLink,attendees(email,responseStatus)", events["fields"].ToString());
+        Assert.Contains("htmlLink,location,attendees(email,responseStatus)", events["fields"].ToString());
         var holiday = calendars[1].Events[0];
         // On a shared calendar, Google marks that calendar's attendee as self; the user's own declined response wins.
         var shared = calendars[1].Events[1];

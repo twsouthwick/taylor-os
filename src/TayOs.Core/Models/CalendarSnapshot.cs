@@ -7,6 +7,9 @@ public sealed record CalendarEvent(string Id, string? MeetingId, string Title,
     public bool HasUnknownAllDayDates { get; init; }
     public string? WebLink { get; init; }
 
+    /// <summary>The provider's display text for where the event takes place, or null when it has none.</summary>
+    public string? Location { get; init; }
+
     public bool BlocksTime => !IsCancelled && AllDayStart is null && !HasUnknownAllDayDates && End > Start
         && !string.Equals(Availability, "free", StringComparison.OrdinalIgnoreCase)
         && !string.Equals(Response, "declined", StringComparison.OrdinalIgnoreCase);

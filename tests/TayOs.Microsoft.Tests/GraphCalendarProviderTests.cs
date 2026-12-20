@@ -28,6 +28,21 @@ public sealed class GraphCalendarProviderTests
     }
 
     [Theory]
+    [InlineData(",\"location\":{\"displayName\":\" Room 4 \"}", "Room 4")]
+    [InlineData(",\"location\":{\"displayName\":\"\"}", null)]
+    [InlineData("", null)]
+    public async Task KeepsTheEventsLocationWhenItHasOne(string location, string? expected)
+    {
+        var entry = await ReadEventAsync($$"""
+            {"id":"event","subject":"Meeting","isAllDay":false,"isCancelled":false,"showAs":"busy",
+            "start":{"dateTime":"2026-03-09T10:00:00.0000000","timeZone":"UTC"},
+            "end":{"dateTime":"2026-03-09T11:00:00.0000000","timeZone":"UTC"}{{location}}}
+            """);
+
+        Assert.Equal(expected, entry.Location);
+    }
+
+    [Theory]
     [InlineData("08:00:00", "07:00:00", "Pacific Standard Time")]
     [InlineData("00:00:00", "00:00:00", "Pacific Standard Time")]
     [InlineData("00:00:00", "00:00:00", "tzone://Microsoft/Custom")]
@@ -59,7 +74,7 @@ public sealed class GraphCalendarProviderTests
         Assert.StartsWith("/v1.0/me/calendars/cal/calendarView?", paths[1]);
         Assert.Contains("startDateTime=2026-03-09T00%3A00%3A00.0000000%2B00%3A00", paths[1]);
         Assert.Contains("endDateTime=2026-03-16T00%3A00%3A00.0000000%2B00%3A00", paths[1]);
-        Assert.Contains("%24select=id,iCalUId,subject,start,end,originalStartTimeZone,isAllDay,isCancelled,showAs,responseStatus,webLink",
+        Assert.Contains("%24select=id,iCalUId,subject,start,end,originalStartTimeZone,isAllDay,isCancelled,showAs,responseStatus,webLink,location",
             paths[1]);
         Assert.Equal("/v1.0/me/calendars/cal/calendarView?$skiptoken=page2", paths[2]);
         var entry = Assert.Single(calendar.Events);
