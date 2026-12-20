@@ -347,6 +347,20 @@ public sealed class SyncCalendarJobHandlerTests
     }
 
     [Fact]
+    public async Task ACalendarGrantWhoseProviderIsNotConfiguredRequiresReconnectAndDropsItsAgenda()
+    {
+        var test = new Harness();
+        test.Binder.Bind(test.Grant).Returns((IConnectedAccount?)null);
+
+        var error = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync());
+
+        Assert.Equal("calendar_reconnect", error.ErrorCode);
+        Assert.Empty(test.Calendar.ReceivedCalls());
+        Assert.Empty(test.Store.ReceivedCalls());
+        await test.Accounts.Received(1).BumpCacheGenerationAsync(test.Grant.ConnectionId, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task AGrantWithoutCalendarAccessIsNeverBoundOrSentToTheProvider()
     {
         var requests = 0;

@@ -32,6 +32,11 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             // The account binds calendar reads only when its provider supports them and the grant includes calendar access.
             if (grant is null || account?.Get<ICalendarReadFeature>() is not { } calendar)
             {
+                // A calendar grant whose provider is no longer configured can't refresh, so its cached agenda is dropped too.
+                if (account is null && grant?.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar) == true)
+                {
+                    connected = alias;
+                }
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             }
             label = account.Provider.CalendarLabel;
