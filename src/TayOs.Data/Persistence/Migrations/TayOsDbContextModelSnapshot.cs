@@ -9,7 +9,7 @@ using TayOs.Data;
 
 #nullable disable
 
-namespace TayOs.Data.Migrations;
+namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
 partial class TayOsDbContextModelSnapshot : ModelSnapshot
@@ -17,7 +17,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219063111_AddInboxTriage";
+    public override string LastMigrationId => "20261219235730_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -328,6 +328,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("character varying(128)");
 
                 b.Property<Guid>("OwnerId")
+                    .IsConcurrencyToken()
                     .HasColumnType("uuid");
 
                 b.Property<DateTimeOffset>("StartedAtUtc")
@@ -361,6 +362,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("bigint");
 
                 b.Property<Guid>("OwnerId")
+                    .IsConcurrencyToken()
                     .HasColumnType("uuid");
 
                 b.Property<string>("Payload")
@@ -715,6 +717,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text");
 
                 b.Property<Guid>("OwnerId")
+                    .IsConcurrencyToken()
                     .HasColumnType("uuid");
 
                 b.Property<string>("Payload")

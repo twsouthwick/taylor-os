@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,18 +16,7 @@ internal static class PostgresPersistence
         services.AddScoped<IUserDbContextFactory, UserDbContextFactory>();
         services.AddPostgresDataProtection(configuration, isDevelopment);
         PostgresJobSystemStore.Register(services);
-    }
-
-    internal static async Task MigrateTaylorOsPostgresAsync(this IServiceProvider services)
-    {
-        // Startup migrations manage the shared schema before any owner can sign in.
-        await using var scope = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
-        var scoped = scope.ServiceProvider;
-        var contexts = scoped.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
-        await using var db = await contexts.CreateDbContextAsync();
-        var logger = scoped.GetRequiredService<ILoggerFactory>().CreateLogger("TayOs.Database");
-        await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, logger,
-            managedProtection: scoped.GetRequiredService<IDataProtectionProvider>());
+        services.AddDatabaseMigrator();
     }
 }
 

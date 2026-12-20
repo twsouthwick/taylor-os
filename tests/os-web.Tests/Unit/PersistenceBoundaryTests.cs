@@ -73,7 +73,8 @@ public sealed class PersistenceBoundaryTests
     {
         string[] rawFactoryExemptions =
         [
-            "TayOs.Data/Persistence/PostgresPersistence.cs", // Startup migrations and factory wiring.
+            "TayOs.Data/Persistence/PostgresPersistence.cs", // Factory wiring.
+            "TayOs.Data/Persistence/DatabaseMigrator.cs", // Startup migrations and their lock precede any owner.
             "TayOs.Data/Persistence/IUserDbContextFactory.cs", // Scopes each raw context to the current user.
             "TayOs.Data/Persistence/PostgresXmlRepository.cs", // The app-wide key ring has no owner.
             "TayOs.Data/Stores/AppUserStore.cs", // Sign-in resolves the owner before an owner scope exists.

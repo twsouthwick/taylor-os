@@ -1,4 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using TayOs.Data;
 using Xunit;
 
@@ -25,36 +28,28 @@ public sealed class DataBoundaryTests
     }
 
     [Fact]
-    public void DataAssemblyDiscoversTheExistingMigrationsInOrder()
+    public void DataAssemblyHasOnlyThePlatformInitialCreate()
     {
-        using var context = new TayOsDbContext(new DbContextOptionsBuilder<TayOsDbContext>()
-            .UseNpgsql("Host=127.0.0.1;Database=metadata_only", options => options.UseVector()).Options);
-        Assert.Equal(
-            [
-                "20261216150000_InitialOwnerScopedPersistence",
-                "20261217013255_DurableJobs",
-                "20261217022853_AddAppUsers",
-                "20261217032510_AddConnectedAccounts",
-                "20261217035811_AddInboxSync",
-                "20261217155454_AddMessageEmbeddings",
-                "20261217163606_ProtectDashboardCacheAndRetainHistory",
-                "20261217173121_AddNewsSubscriptions",
-                "20261217173918_AddConnectionCacheGenerations",
-                "20261217180114_AddNewsRefresh",
-                "20261217181017_AddNewsArticles",
-                "20261217182717_AddOutlookCalendarSnapshots",
-                "20261217232556_AddNewsCredentials",
-                "20261218002334_AddInboxConversations",
-                "20261218004708_AddNewsPublisherSessions",
-                "20261218013936_AddInboxCleanup",
-                "20261218051818_RemoveOutlookCalendarSnapshots",
-                "20261218054754_AddSemanticCleanup",
-                "20261218152701_AddMessageDigest",
-                "20261218180258_AddMessageActionItems",                "20261218182305_AddAgenticCleanup",
-                "20261218185939_AddConnectedAccountCapabilities", "20261218203942_AddNewsOpmlLists",
-                "20261219040531_AddNewsPreferences", "20261219052942_AddNewsPublishers",
-                "20261219055755_AddCopilotSessions", "20261219063111_AddInboxTriage"
-            ],
-            context.Database.GetMigrations());
+        using var context = new TayOsDbContextDesignFactory().CreateDbContext([]);
+        var migration = Assert.Single(context.Database.GetMigrations());
+        Assert.EndsWith("_InitialCreate", migration, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MigrationSnapshotIncludesEveryModelChange()
+    {
+        using var context = new TayOsDbContextDesignFactory().CreateDbContext([]);
+        Assert.False(context.Database.HasPendingModelChanges(),
+            "The model has changes that InitialCreate doesn't include. Regenerate it as DEVELOPER.md describes.");
+    }
+
+    [Fact]
+    public void InitialCreateAddsTheEmbeddingIndexTheModelCantExpress()
+    {
+        using var context = new TayOsDbContextDesignFactory().CreateDbContext([]);
+        var assembly = context.GetService<IMigrationsAssembly>();
+        var migration = assembly.CreateMigration(assembly.Migrations.Single().Value, "Npgsql.EntityFrameworkCore.PostgreSQL");
+        Assert.Contains(migration.UpOperations.OfType<SqlOperation>(),
+            operation => operation.Sql == MessageEmbeddingIndexes.CreateHnsw1536);
     }
 }

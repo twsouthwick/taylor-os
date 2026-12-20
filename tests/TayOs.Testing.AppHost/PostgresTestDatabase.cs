@@ -1,7 +1,6 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using TayOs.Data;
 
@@ -59,7 +58,7 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
         try
         {
             await using var db = database.CreateContextFactory().CreateDbContext();
-            await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, NullLogger.Instance);
+            await db.Database.MigrateAsync();
             return database;
         }
         catch
