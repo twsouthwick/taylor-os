@@ -11,6 +11,7 @@ COPY src/TayOs.Data/TayOs.Data.csproj src/TayOs.Data/
 COPY src/TayOs.Google/TayOs.Google.csproj src/TayOs.Google/
 COPY src/TayOs.Panes/TayOs.Panes.csproj src/TayOs.Panes/
 COPY src/TayOs.Plugins/TayOs.Plugins.csproj src/TayOs.Plugins/
+COPY src/TayOs.Rss/TayOs.Rss.csproj src/TayOs.Rss/
 COPY src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj src/TayOs.ServiceDefaults/
 RUN dotnet restore src/os-web/os-web.csproj
 COPY src/os-web/ src/os-web/
@@ -20,6 +21,7 @@ COPY src/TayOs.Data/ src/TayOs.Data/
 COPY src/TayOs.Google/ src/TayOs.Google/
 COPY src/TayOs.Panes/ src/TayOs.Panes/
 COPY src/TayOs.Plugins/ src/TayOs.Plugins/
+COPY src/TayOs.Rss/ src/TayOs.Rss/
 COPY src/TayOs.ServiceDefaults/ src/TayOs.ServiceDefaults/
 RUN dotnet publish src/os-web/os-web.csproj --no-restore -c Release -o /app -p:UseAppHost=false
 

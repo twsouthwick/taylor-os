@@ -1,9 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
+using TayOs.Models;
 
 namespace TayOs.Services.News;
 
-internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, TimeProvider time)
+internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, TimeProvider time, IOwnerChangePublisher? changes = null)
 {
     internal sealed record ModelArticleInput(string Key, string Text, string Label);
 
@@ -80,6 +81,7 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, Time
             {
                 return NewsEditResult.Conflict;
             }
+            changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
             return NewsEditResult.Updated;
         });
     }
@@ -87,7 +89,12 @@ internal sealed class NewsSubscriptionStore(IUserDbContextFactory contexts, Time
     public Task<bool> RemoveAsync(Guid id, CancellationToken ct = default) => WithDatabaseAsync(ct, async db =>
     {
         // Digests are historical snapshots, not owned children of a subscription. A list's feeds leave with the list.
-        return await db.NewsSubscriptions.Where(feed => feed.Id == id && feed.OpmlListId == null).ExecuteDeleteAsync(ct) == 1;
+        var removed = await db.NewsSubscriptions.Where(feed => feed.Id == id && feed.OpmlListId == null).ExecuteDeleteAsync(ct) == 1;
+        if (removed)
+        {
+            changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
+        }
+        return removed;
     });
 
     public Task<HashSet<string>> ExistingAsync(string[] urls, CancellationToken ct) =>

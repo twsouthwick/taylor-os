@@ -22,7 +22,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
     public async Task SchedulerCoalescesActiveWorkAndRetriesOnlyFailingSourcesWithBackoff()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory();
+        var factory = await CreateRssContextFactoryAsync(database);
         var owner = await CreateOwnerAsync(factory, "reader");
         var other = await CreateOwnerAsync(factory, "other");
         var healthy = await SeedAsync(factory, owner, "healthy");
@@ -33,8 +33,8 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         var errorCalls = 0;
         using var fetcher = NewsFeedTests.FakeFetcher((req, _) => Task.FromResult(req.RequestUri!.Host switch
         {
-            "healthy.example" => Rss($"Healthy {++healthyCalls}", "Saved"),
-            "flaky.example" => ++errorCalls < 3 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : Rss("Recovered", "Saved"),
+            "healthy.example" => RssResponse($"Healthy {++healthyCalls}", "Saved"),
+            "flaky.example" => ++errorCalls < 3 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : RssResponse("Recovered", "Saved"),
             _ => throw new InvalidOperationException("Paused and other-owner feeds must not be fetched.")
         }));
         await using var services = JobServices(factory, fetcher, TimeSpan.FromMinutes(1)).BuildServiceProvider();

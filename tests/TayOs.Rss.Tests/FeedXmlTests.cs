@@ -1,11 +1,12 @@
 using System.Text;
+using TayOs.Feeds;
 using TayOs.Services.News;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Rss.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class FeedXmlTests
+public sealed partial class FeedXmlTests
 {
     [Fact]
     public void OpmlOutlinesAreFlattenedUnderTheirNearestNamedFolder()

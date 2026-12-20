@@ -5,6 +5,7 @@ using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Rss;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 using TayOs.Services.News;
@@ -107,6 +108,7 @@ builder.Services.AddTayOsCopilotSessions();
 var embeddingDiagnostic = builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
 // Also registers DatabaseMigrator ahead of every hosted service, so the schema is current before any of them start.
+builder.Services.AddTayOsRss();
 builder.Services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddHealthChecks().AddCheck<TaylorOsDatabaseHealthCheck>("postgres", timeout: TimeSpan.FromSeconds(3));
 builder.Services.AddSingleton<DatabaseRetentionStore>();

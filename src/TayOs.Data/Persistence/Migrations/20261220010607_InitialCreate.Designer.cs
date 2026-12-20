@@ -13,8 +13,8 @@ using TayOs.Data;
 namespace TayOs.Persistence.Migrations;
 
 [DbContext(typeof(TayOsDbContext))]
-[Migration("20261220002508_InitialCreate")]
-partial class _20261220002508_InitialCreate
+[Migration("20261220010607_InitialCreate")]
+partial class _20261220010607_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1151,16 +1151,6 @@ partial class _20261220002508_InitialCreate
                 b.Property<Guid>("Id")
                     .HasColumnType("uuid");
 
-                b.Property<string>("DocumentHash")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<string>("ETag")
-                    .HasColumnType("text");
-
-                b.Property<DateTimeOffset?>("LastModified")
-                    .HasColumnType("timestamp with time zone");
-
                 b.Property<DateTimeOffset?>("LastSuccessfulSyncAtUtc")
                     .HasColumnType("timestamp with time zone");
 
@@ -1178,10 +1168,6 @@ partial class _20261220002508_InitialCreate
                     .HasMaxLength(2048)
                     .HasColumnType("character varying(2048)")
                     .UseCollation("C");
-
-                b.Property<string>("ValidatorUrl")
-                    .HasMaxLength(2048)
-                    .HasColumnType("character varying(2048)");
 
                 b.HasKey("OwnerId", "Id");
 
@@ -1303,13 +1289,6 @@ partial class _20261220002508_InitialCreate
                 b.Property<Guid>("CredentialRevision")
                     .HasColumnType("uuid");
 
-                b.Property<string>("DocumentHash")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<string>("ETag")
-                    .HasColumnType("text");
-
                 b.Property<bool>("FeedSignInRequired")
                     .HasColumnType("boolean");
 
@@ -1325,9 +1304,6 @@ partial class _20261220002508_InitialCreate
 
                 b.Property<bool>("IsPaused")
                     .HasColumnType("boolean");
-
-                b.Property<DateTimeOffset?>("LastModified")
-                    .HasColumnType("timestamp with time zone");
 
                 b.Property<int>("LastRefreshChangedEntries")
                     .HasColumnType("integer");
@@ -1364,10 +1340,6 @@ partial class _20261220002508_InitialCreate
                     .IsRequired()
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
-
-                b.Property<string>("ValidatorUrl")
-                    .HasMaxLength(2048)
-                    .HasColumnType("character varying(2048)");
 
                 b.Property<uint>("Version")
                     .IsConcurrencyToken()

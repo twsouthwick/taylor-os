@@ -382,6 +382,20 @@ dotnet ef migrations add InitialCreate --project <PluginProject> --startup-proje
 `tests/TayOs.Testing.Plugin` is a working example. `TayOsDbContextDesignFactory.CreateOptions()` lists
 the model plugins the platform migration is generated with.
 
+### Feed sources and RSS state
+
+Resolve a followed feed or OPML list with the scoped `IFeedSourceResolver`. A source has a change
+token and exposes `IFeedEntriesFeature` or `IFeedListFeature` when it can be read. The platform
+binds transport and the owner's current credential; `TayOs.Rss` parses the document and supplies
+an opaque pending state update. Both news stores apply it on their user context in the transaction
+that saves the read. The RSS provider ignores cached state from earlier credential revisions and
+PostgreSQL removes the state when the source is unfollowed.
+
+The RSS baseline is separate from the platform baseline. Scaffold it with
+`dotnet ef migrations add InitialCreate --project src/TayOs.Rss --startup-project src/TayOs.Rss`.
+It owns `rss.rss_feed_state` and the history table `rss.__ef_migrations_rss`; `AddTayOsRss()` registers
+the provider and the model plugin. The plugin migration runs after the platform tables it references.
+
 ## Sign-in and ownership
 
 Sign-in uses OpenID Connect (authorization code with PKCE) and is configured only through the

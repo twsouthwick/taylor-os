@@ -11,6 +11,7 @@ internal static class NewsPaneInputs
     internal static IServiceCollection AddNewsPaneInputs(this IServiceCollection services)
     {
         services.TryAddScoped<NewsSubscriptionStore>();
+        services.TryAddScoped<FeedSourceBinder>();
         services.TryAddScoped<INewsGroupedDigestStore, NewsGroupedDigestStore>();
         services.TryAddScoped<NewsOpmlListStore>();
         services.TryAddScoped<NewsPreferenceStore>();
