@@ -251,7 +251,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         {
             services.AddKeyedSingleton(provider, writer.For(provider));
         }
-        ConnectedAccountResolver.Register(services);
+        services.AddConnectedAccountResolver();
         services.AddScoped<BuildCleanupPreviewJobHandler>();
         services.AddScoped<ApplyCleanupPlanJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, BuildCleanupPreviewJobHandler>(

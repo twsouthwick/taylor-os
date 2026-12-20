@@ -24,7 +24,7 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
     private bool HasSettings => authority is not null || issuer is not null || clientId is not null || clientSecret is not null;
     private string? Issuer => issuer;
 
-    public static void AddTaylorOsSignIn(WebApplicationBuilder builder)
+    internal static void AddServices(WebApplicationBuilder builder)
     {
         var settings = new OidcSignIn(
             Environment.GetEnvironmentVariable("TAYOS_OIDC_AUTHORITY"),
@@ -82,7 +82,7 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
         }
     }
 
-    public static void MapTaylorOsSignIn(WebApplication app)
+    internal static void MapEndpoints(WebApplication app)
     {
         var settings = app.Services.GetRequiredService<OidcSignIn>();
         if (!settings.Enabled && settings.HasSettings)
@@ -190,4 +190,30 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
         Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps && !string.IsNullOrEmpty(uri.Host)
         && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0;
+}
+
+internal static class OidcSignInExtensions
+{
+    extension(WebApplicationBuilder builder)
+    {
+        /// <summary>Registers owner sign-in through OIDC, the owner cookie session and the owner authorization policy.</summary>
+        public WebApplicationBuilder AddSignIn()
+        {
+            if (!builder.Services.Any(d => d.ServiceType == typeof(OidcSignIn)))
+            {
+                OidcSignIn.AddServices(builder);
+            }
+            return builder;
+        }
+    }
+
+    extension(WebApplication app)
+    {
+        /// <summary>Maps the sign-in and sign-out endpoints, and logs why sign-in is disabled when its settings are invalid.</summary>
+        public WebApplication MapSignIn()
+        {
+            OidcSignIn.MapEndpoints(app);
+            return app;
+        }
+    }
 }

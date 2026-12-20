@@ -10,31 +10,17 @@ internal static class NewsPaneInputs
 {
     internal static IServiceCollection AddNewsPaneInputs(this IServiceCollection services)
     {
+        services.AddNewsFetching();
         services.TryAddScoped<NewsSubscriptionStore>();
         services.TryAddScoped<FeedSourceBinder>();
         services.TryAddScoped<INewsGroupedDigestStore, NewsGroupedDigestStore>();
         services.TryAddScoped<NewsOpmlListStore>();
         services.TryAddScoped<NewsPreferenceStore>();
-        services.TryAddScoped<NewsCredentialStore>();
-        services.TryAddScoped<INewsFetchCredentials>(sp => sp.GetRequiredService<NewsCredentialStore>());
-        services.TryAddSingleton<NewsFetchCancellation>();
         services.AddOptions<NewsPublishersOptions>();
         services.TryAddScoped<NewsPublisherStore>();
         services.TryAddScoped<INewsPublisherEntries>(sp => sp.GetRequiredService<NewsPublisherStore>());
         services.TryAddScoped<NewsPublisherCatalog>();
         services.TryAddScoped<INewsPublisherSettings, NewsPublisherSettings>();
-        services.AddOptions<InternalFeedsOptions>().BindConfiguration("News")
-            .Validate(InternalFeeds.IsValid, "News:InternalFeeds requires an owner ID, a unique feed hostname URL without a query, and a private LAN address.")
-            .ValidateOnStart();
-        services.TryAddSingleton(sp => new InternalFeeds(sp.GetRequiredService<IOptions<InternalFeedsOptions>>().Value));
-        services.AddHttpClient(PublicHttpFetcher.HttpClientName)
-            .ConfigurePrimaryHttpMessageHandler(PublicHttpFetcher.CreateHandler)
-            // The singleton fetcher holds this client; its sockets rotate via PooledConnectionLifetime.
-            .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
-            .RemoveAllLoggers();
-        services.TryAddSingleton(sp => new PublicHttpFetcher(
-            sp.GetRequiredService<IHttpClientFactory>().CreateClient(PublicHttpFetcher.HttpClientName),
-            sp.GetRequiredService<TimeProvider>(), internalFeeds: sp.GetRequiredService<InternalFeeds>()));
         services.TryAddScoped<INewsSubscriptionStore, NewsSubscriptions>();
         services.TryAddScoped<INewsGroupedDigestReader, NewsGroupedDigestReader>();
         services.TryAddScoped<INewsPreferenceSettings, NewsPreferenceSettings>();

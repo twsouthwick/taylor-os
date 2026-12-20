@@ -348,29 +348,40 @@ internal static class SharedCacheRegistration
 {
     public const string ConnectionName = "cache";
 
-    /// <summary>
-    /// Registers <see cref="HybridCache"/> and <see cref="ISharedCache"/>. When Aspire supplies the <c>cache</c>
-    /// connection, Redis is the distributed layer with the <c>tayos:{environment}:</c> prefix; otherwise the cache
-    /// is in-process only.
-    /// </summary>
-    public static bool AddTayOsSharedCache(this IHostApplicationBuilder builder)
+    extension(IHostApplicationBuilder builder)
     {
-        var redis = !string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString(ConnectionName));
-        if (redis)
+        /// <summary>
+        /// Registers <see cref="HybridCache"/> and <see cref="ISharedCache"/>. When Aspire supplies the <c>cache</c>
+        /// connection, Redis is the distributed layer with the <c>tayos:{environment}:</c> prefix; otherwise the cache
+        /// is in-process only, which is logged when the app starts.
+        /// </summary>
+        public IHostApplicationBuilder AddSharedCache()
         {
-            var instanceName = SharedCacheKeys.InstanceName(builder.Environment.EnvironmentName);
-            builder.AddRedisDistributedCache(ConnectionName, settings =>
+            if (builder.Services.Any(d => d.ServiceType == typeof(ISharedCache)))
             {
-                settings.DisableHealthChecks = true; // The cache fails open and is not a readiness dependency.
-                settings.DisableTracing = true;
-            });
-            builder.Services.Configure<RedisCacheOptions>(options => options.InstanceName = instanceName);
-            builder.Services.DecorateDistributedCacheFailOpen();
-        }
+                return builder;
+            }
 
-        builder.Services.AddHybridCache();
-        builder.Services.TryAddSingleton<ISharedCache, SharedCache>();
-        return redis;
+            if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString(ConnectionName)))
+            {
+                var instanceName = SharedCacheKeys.InstanceName(builder.Environment.EnvironmentName);
+                builder.AddRedisDistributedCache(ConnectionName, settings =>
+                {
+                    settings.DisableHealthChecks = true; // The cache fails open and is not a readiness dependency.
+                    settings.DisableTracing = true;
+                });
+                builder.Services.Configure<RedisCacheOptions>(options => options.InstanceName = instanceName);
+                builder.Services.DecorateDistributedCacheFailOpen();
+            }
+            else
+            {
+                builder.Services.AddSingleton<IStartupFilter, InProcessCacheNotice>();
+            }
+
+            builder.Services.AddHybridCache();
+            builder.Services.TryAddSingleton<ISharedCache, SharedCache>();
+            return builder;
+        }
     }
 
     public static void DecorateDistributedCacheFailOpen(this IServiceCollection services)
@@ -384,5 +395,15 @@ internal static class SharedCacheRegistration
                 ?? (IDistributedCache)ActivatorUtilities.CreateInstance(sp, descriptor.ImplementationType!),
             sp.GetRequiredService<ILogger<FailOpenDistributedCache>>(),
             sp.GetRequiredService<TimeProvider>()));
+    }
+
+    private sealed class InProcessCacheNotice(ILoggerFactory loggers) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            loggers.CreateLogger(typeof(SharedCache).Assembly.GetName().Name!)
+                .LogInformation("No \"cache\" connection is configured; the shared cache is in-process only.");
+            next(app);
+        };
     }
 }
