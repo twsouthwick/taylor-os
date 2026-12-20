@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TayOs.Components.Panes.Mail;
@@ -18,30 +17,12 @@ namespace TayOs.Tests;
 public sealed class OwnerSignInTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task AppUserMigrationKeepsExistingOwnersUnclaimedAndMapsOnlyIssuerAndSubject()
+    public async Task SignInMapsOnlyIssuerAndSubjectToOwners()
     {
-        await using var database = await postgres.CreateEmptyAsync();
+        await using var database = await postgres.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
-        await using (var db = dbFactory.CreateDbContext())
-        {
-            await db.GetService<IMigrator>().MigrateAsync("20261216150000_InitialOwnerScopedPersistence");
-        }
-
-        var legacyOwner = Guid.NewGuid();
         var scopedFactory = new OwnerContexts(dbFactory);
-        await using (var db = scopedFactory.CreateDbContext(legacyOwner))
-        {
-            db.Owners.Add(new OwnerRecord { Id = legacyOwner, CreatedAtUtc = DateTimeOffset.UtcNow });
-            await db.SaveChangesAsync();
-        }
-
         MailboxSelectionStore Selections(Guid owner) => new(new UserDbContextFactory(new TestCurrentUser(owner), scopedFactory.Factory));
-        await Selections(legacyOwner).SaveAsync(new MailboxSelectionState { SelectedAlias = "legacy", UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
-        await using (var db = dbFactory.CreateDbContext())
-        {
-            await EnsureCreatedDatabaseUpgrader.MigrateAsync(db, NullLogger.Instance);
-            Assert.Empty(await db.AppUsers.IgnoreQueryFilters().ToListAsync());
-        }
 
         var users = new AppUserStore(dbFactory, TimeProvider.System);
         const string issuer = "https://login.example.test/first-tenant";
@@ -52,9 +33,8 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         var ownerA = Assert.Single(concurrentSignIns.Distinct());
         var ownerB = await users.ResolveAsync(issuer, "FIRST-USER", email, CancellationToken.None);
         var differentIssuer = await users.ResolveAsync("https://login.example.test/other-tenant", subject, email, CancellationToken.None);
-        Assert.Equal(4, new[] { legacyOwner, ownerA, ownerB, differentIssuer }.Distinct().Count());
+        Assert.Equal(3, new[] { ownerA, ownerB, differentIssuer }.Distinct().Count());
         Assert.Equal(ownerA, await users.ResolveAsync(issuer, subject, "changed@example.test", CancellationToken.None));
-        Assert.Equal("legacy", (await Selections(legacyOwner).LoadAsync(default)).SelectedAlias);
         Assert.Null((await Selections(ownerA).LoadAsync(default)).SelectedAlias);
 
         await using var owned = scopedFactory.CreateDbContext(ownerA);

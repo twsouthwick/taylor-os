@@ -130,24 +130,21 @@ from `TayOs.AppHost` once per test assembly with Aspire.Hosting.Testing. No conn
 required. Each test creates a uniquely named `tayos_test_*` database and drops only that
 database when finished. Add `[PostgresFact]` or `[PostgresTheory]` and inject `PostgresFixture`
 in the `AppHostCollection` collection. Use `CreateAppMigratedAsync()` when a test needs the
-current app schema and `CreateEmptyAsync()` when it controls migrations or seeds a legacy
-schema. The fixture accepts only a loopback endpoint and uses synthetic rows to exercise fresh
-migrations, the legacy `EnsureCreated` upgrade, owner isolation, concurrency, and persisted
-Data Protection keys. Durable job tests use synthetic handlers to exercise scoped execution,
+current app schema and `CreateEmptyAsync()` when it controls migrations. The fixture accepts only
+a loopback endpoint and uses synthetic rows to exercise the fresh migration, the startup
+migration lock, owner isolation, concurrency, and persisted Data Protection keys. Durable job tests use synthetic handlers to exercise scoped execution,
 competing claims, lane ordering, lease recovery, retry, cancellation, and partial outcomes.
 Never point it at production or a shared database.
 
 Local runs and the `.NET build and test` GitHub Actions job use the AppHost's pgvector-enabled
-PostgreSQL image. The embedding migration installs the vector extension and creates an HNSW
-index. CI reports PostgreSQL counts across all test projects and fails if any of these tests
+PostgreSQL image. The migration installs the vector extension and creates an HNSW index. CI reports PostgreSQL counts across all test projects and fails if any of these tests
 are skipped or fewer than 56 execute.
 
-The same job compares the EF model with its migration snapshot. To run the guard locally
-without a database or credentials:
+The same job compares the EF model with its migration snapshot, and the `DataBoundaryTests` unit
+tests do the same check. To run the EF guard locally without a database or credentials:
 
 ```powershell
 dotnet tool restore
-$env:TAYOS_DESIGN_CONNECTION_STRING = 'Host=127.0.0.1;Database=taylordb'
 dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data
 ```
 

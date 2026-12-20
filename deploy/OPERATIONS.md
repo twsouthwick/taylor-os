@@ -158,30 +158,34 @@ replaces the last good Inbox copy, so a transient outage needs no recovery.
 
 ## Upgrades and reviewed EF migrations
 
-Taylor OS applies EF Core migrations from `src/TayOs.Data/Persistence/Migrations` when it starts,
-under a PostgreSQL advisory lock, and refuses to serve until they succeed. There are no automatic
-down-migrations.
+At startup, before it serves requests or starts background work, Taylor OS applies EF Core
+migrations under a PostgreSQL advisory lock and logs each one it applies. If a migration fails,
+the app exits without running against the old schema. There are no automatic down-migrations.
 
-For every change that adds a migration:
+The schema currently starts from a single `InitialCreate` in `src/TayOs.Data/Persistence/Migrations`.
+Until that baseline is frozen, changes regenerate it rather than adding migrations, so a database
+created by an earlier build can't be upgraded: take a backup if you need the old data, stop Taylor OS
+(`docker compose stop taylor-os`), drop `taylordb` and create it again empty, then start Taylor OS
+so it creates the schema. Taylor OS connects to the database before migrating, so it won't start
+if the database is missing. Owners sign in and reconnect their accounts
+afterwards. See [regenerating the platform migration](../DEVELOPER.md#regenerating-the-platform-migration).
 
-- Generate it with `dotnet ef migrations add` against `src/TayOs.Data` and commit the migration,
-  designer and model snapshot together.
+For every change to the schema:
+
 - Review the SQL as well as the C#. From the repository root:
 
   ```powershell
   dotnet tool restore
-  $env:TAYOS_DESIGN_CONNECTION_STRING = 'Host=127.0.0.1;Database=taylordb'
-  dotnet ef migrations script <previous-migration> <new-migration> --project src/TayOs.Data --startup-project src/TayOs.Data
+  dotnet ef migrations script --project src/TayOs.Data --startup-project src/TayOs.Data
   ```
 
   Look for dropped or rewritten columns, table rewrites and long locks on large tables, and data
-  moves that need the key ring. Protected payloads can only be backfilled by the app at startup,
-  not in SQL (see [Data Protection keys](../src/os-web/Data/README.md#data-protection-keys)).
+  moves that need the key ring. Protected payloads can only be written by the app, not in SQL
+  (see [Data Protection keys](../src/os-web/Data/README.md#data-protection-keys)).
 - CI fails if the model and snapshot disagree (`dotnet ef migrations has-pending-model-changes`)
-  and runs the PostgreSQL migration tests (fresh database, legacy upgrade, restart) against
-  pgvector. See [the test README](../tests/os-web.Tests/README.md#running-the-full-suite).
-- When two branches add migrations, the one that merges second regenerates its migration so it
-  sorts last.
+  and runs the PostgreSQL tests (fresh database, startup lock, restart) against pgvector. See
+  [the test README](../tests/os-web.Tests/README.md#running-the-full-suite).
+- Schema PRs merge one at a time.
 
 To upgrade a server: take an encrypted backup, pin the new `TAYLOR_OS_IMAGE` tag in `.env`, run
 `docker compose pull taylor-os && docker compose up -d taylor-os`, and watch the logs until startup

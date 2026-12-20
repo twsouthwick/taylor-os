@@ -325,7 +325,27 @@ to select the non-integration tests, or run the standalone Core and Data unit pr
 [the web test README](tests/os-web.Tests/README.md).
 
 The EF model and migrations live in `src/TayOs.Data/Persistence`. See the
-[database guide](src/os-web/Data/README.md) for schema, upgrade and protection rules.
+[database guide](src/os-web/Data/README.md) for schema, startup migration and protection rules.
+
+### Regenerating the platform migration
+
+The platform schema is a single `InitialCreate` migration. Until #320 freezes that baseline, a PR
+that changes the platform model deletes `InitialCreate` and generates it again instead of adding a
+migration, and such PRs merge one at a time. Existing databases aren't migrated. Stop the AppHost, then
+drop `taylordb` and create it again empty (or delete the AppHost's PostgreSQL container and its
+data) so startup creates the schema. From the repository root:
+
+```powershell
+dotnet tool restore
+Remove-Item src/TayOs.Data/Persistence/Migrations -Recurse
+dotnet ef migrations add InitialCreate --project src/TayOs.Data --startup-project src/TayOs.Data --output-dir Persistence/Migrations
+```
+
+Then add `migrationBuilder.Sql(MessageEmbeddingIndexes.CreateHnsw1536);` at the end of the new
+migration's `Up` (and `using TayOs.Data;` if it's missing): the model can't express that pgvector
+index. The design-time factory (`TayOsDbContextDesignFactory`) doesn't connect, so no database or
+connection string is needed. `DataBoundaryTests` fails if the snapshot is missing model changes or
+the index.
 
 ## Sign-in and ownership
 

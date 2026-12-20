@@ -106,6 +106,7 @@ builder.Services.AddTayOsAiProviders();
 builder.Services.AddTayOsCopilotSessions();
 var embeddingDiagnostic = builder.Services.AddTayOsEmbeddings(builder.Configuration);
 
+// Also registers DatabaseMigrator ahead of every hosted service, so the schema is current before any of them start.
 builder.Services.AddTaylorOsPostgres(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddHealthChecks().AddCheck<TaylorOsDatabaseHealthCheck>("postgres", timeout: TimeSpan.FromSeconds(3));
 builder.Services.AddSingleton<DatabaseRetentionStore>();
@@ -125,9 +126,6 @@ if (!sharedCacheUsesRedis)
 {
     app.Logger.LogInformation("No \"cache\" connection is configured; the shared cache is in-process only.");
 }
-
-// Apply reviewed EF migrations before any service resolves application state.
-await app.Services.MigrateTaylorOsPostgresAsync();
 
 // Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())

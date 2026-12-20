@@ -102,9 +102,6 @@ jobs:
 
       - name: Check for pending EF model changes
         if: steps.changes.outputs.dotnet == 'true'
-        env:
-          # The design-time factory needs a connection string, but this command does not connect.
-          TAYOS_DESIGN_CONNECTION_STRING: Host=127.0.0.1;Database=taylordb
         run: |
           dotnet tool restore
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Data --startup-project src/TayOs.Data --configuration Release --no-build
