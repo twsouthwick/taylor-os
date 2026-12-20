@@ -18,6 +18,9 @@ public sealed record BuiltInAgentCard(string Id, string Version, string Title, s
 public sealed record BuiltInSourceChoice(string Id, string Label, string Description, bool Required,
     IReadOnlyList<BuiltInSourceOption> Options, string? EmptyHint = null, bool IsNamed = false);
 
-public sealed record BuiltInSourceOption(string Value, string Label);
+public sealed record BuiltInSourceOption(string Value, string Label)
+{
+    public bool Disabled { get; init; }
+}
 
 public sealed record BuiltInAgentStart(Guid? RunId, string? Error);

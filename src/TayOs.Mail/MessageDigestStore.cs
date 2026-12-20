@@ -27,12 +27,16 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
             return null;
         }
 
-        var rows = await db.MessageDigestThreads.AsNoTracking().OrderBy(t => t.ThreadKey).ToListAsync(ct);
+        var unreadable = platform.AccountsWithoutMailRead(db);
+        var rows = await db.MessageDigestThreads.AsNoTracking()
+            .OrderBy(thread => thread.ThreadKey)
+            .Select(thread => new { Thread = thread, Denied = unreadable.Any(account => account.Alias == thread.ConnectionAlias) })
+            .ToListAsync(ct);
         var itemRows = await db.MessageActionItems.AsNoTracking().OrderBy(i => i.ThreadKey).ThenBy(i => i.Ordinal).ToListAsync(ct);
         await transaction.CommitAsync(ct);
 
         var threads = new List<DigestThread>();
-        foreach (var row in rows)
+        foreach (var row in rows.Where(row => !row.Denied).Select(row => row.Thread))
         {
             // A thread whose text can't be decrypted (for example after a key ring change) is left out.
             if (ProtectedCache.TryUnprotect(cache.ForMessageDigest(ownerId, "subject", row.ThreadKey), row.Subject, out var subject)
@@ -48,10 +52,12 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
             return null;
         }
 
-        // Threads removed with their connection drop out of their topic; a topic left empty is not shown.
+        // A generated topic title can contain information from a thread that is now hidden.
         var present = threads.Select(t => t.Key).ToHashSet(StringComparer.Ordinal);
+        var denied = rows.Where(row => row.Denied).Select(row => row.Thread.ThreadKey).ToHashSet(StringComparer.Ordinal);
         var topics = (JsonSerializer.Deserialize<StoredTopic[]>(json!) ?? [])
-            .Select(topic => new DigestTopic(topic.Title, topic.Keys.Where(present.Contains).ToArray()))
+            .Select(topic => new DigestTopic(topic.Keys.Any(denied.Contains) ? "Conversations" : topic.Title,
+                topic.Keys.Where(present.Contains).ToArray()))
             .Where(topic => topic.ThreadKeys.Count > 0)
             .ToArray();
         var items = new List<DigestActionItem>();
@@ -79,9 +85,11 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
             throw new OperationCanceledException("The digest job lost its lease or was cancelled.");
         }
 
-        // A connection removed while Copilot ran takes its threads with it.
+        // A connection removed or narrowed while Copilot ran takes its threads with it.
         var aliases = digest.Threads.Select(t => t.ConnectionAlias).Distinct(StringComparer.Ordinal).ToArray();
-        var connected = (await db.AccountConnections.Where(a => aliases.Contains(a.Alias)).Select(a => a.Alias).ToListAsync(ct))
+        var unreadable = platform.AccountsWithoutMailRead(db);
+        var connected = (await db.AccountConnections.Where(a => aliases.Contains(a.Alias) && !unreadable.Any(c => c.Alias == a.Alias))
+            .Select(a => a.Alias).ToListAsync(ct))
             .ToHashSet(StringComparer.Ordinal);
         var threads = digest.Threads.Where(t => connected.Contains(t.ConnectionAlias))
             .ToDictionary(t => t.Key, StringComparer.Ordinal);
@@ -113,7 +121,8 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
         }
 
         var topics = digest.Topics
-            .Select(topic => new StoredTopic(topic.Title, topic.ThreadKeys.Where(threads.ContainsKey).ToArray()))
+            .Select(topic => new StoredTopic(topic.ThreadKeys.All(threads.ContainsKey) ? topic.Title : "Conversations",
+                topic.ThreadKeys.Where(threads.ContainsKey).ToArray()))
             .Where(topic => topic.Keys.Length > 0).ToArray();
         var record = await db.MessageDigests.SingleOrDefaultAsync(ct);
         if (record is null)
@@ -207,8 +216,11 @@ internal sealed class MessageDigestStore(IUserDbContextFactory contexts, Protect
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
-        // Only an item in the owner's current digest can be marked; another owner's key reads as not found.
-        if (!await db.MessageActionItems.AnyAsync(item => item.ItemKey == itemKey, ct))
+        // Treat a hidden item the same as an item outside the owner's digest.
+        var unreadable = platform.AccountsWithoutMailRead(db);
+        if (!await db.MessageActionItems
+            .Join(db.MessageDigestThreads, item => item.ThreadKey, thread => thread.ThreadKey, (item, thread) => new { item, thread })
+            .AnyAsync(row => row.item.ItemKey == itemKey && !unreadable.Any(account => account.Alias == row.thread.ConnectionAlias), ct))
         {
             return false;
         }

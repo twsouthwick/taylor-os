@@ -23,16 +23,16 @@ public static class MicrosoftExtensions
             services.AddHttpClient(CalendarWriteClientName, client => client.Timeout = TimeSpan.FromSeconds(25))
                 .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
                 .RemoveAllLoggers();
-            // Mail.ReadWrite never sends (Mail.Send); only the explicit enable-cleanup flow requests it.
+            // Mail.ReadWrite permits moves but never sending.
             return tayOs.AddAccountProvider<GraphAccountProvider>(GraphAccountProvider.ProviderKind, GraphAccountProvider.ReadConfiguration)
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
-                    ConnectedAccountScopeUse.Required, null, GraphAccountProvider.MailReadScope)
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
-                    ConnectedAccountScopeUse.Cleanup, typeof(IMailMoveFeature), GraphAccountProvider.MailCleanupScope)
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-                    ConnectedAccountScopeUse.Optional, typeof(ICalendarReadFeature), GraphAccountProvider.CalendarReadScope)
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-                    ConnectedAccountScopeUse.Optional, typeof(ICalendarWriteFeature), GraphAccountProvider.CalendarWriteScope)
+                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailRead,
+                    [GraphAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IConversationFeature), typeof(IMessageLinkFeature))
+                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailWrite,
+                    [GraphAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))
+                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.CalendarRead,
+                    [GraphAccountProvider.CalendarReadScope], typeof(ICalendarReadFeature))
+                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.CalendarWrite,
+                    [GraphAccountProvider.CalendarWriteScope], typeof(ICalendarWriteFeature))
                 .AddProviderHttpClient(CalendarClientName);
         }
     }

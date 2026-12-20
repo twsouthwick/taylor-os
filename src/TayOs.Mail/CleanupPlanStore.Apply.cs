@@ -22,7 +22,7 @@ internal sealed partial class CleanupPlanStore
             throw new InvalidOperationException("This preview was already confirmed or has expired. Prepare a new preview.");
         }
         if (!await platform.Grants(db).AnyAsync(a => a.Alias == plan.MailboxAlias
-                && a.Revision == plan.GrantRevision && a.CleanupEnabled, ct))
+                && a.Revision == plan.GrantRevision && a.CanMoveMail, ct))
         {
             throw new InvalidOperationException("The account changed after this preview. Prepare a new preview.");
         }
@@ -238,5 +238,5 @@ internal sealed partial class CleanupPlanStore
     }
 
     private Task<bool> IsGrantCurrentAsync(TayOsDbContextBase db, CleanupPlan plan, CancellationToken ct) =>
-        platform.Grants(db).AnyAsync(a => a.Alias == plan.MailboxAlias && a.Revision == plan.GrantRevision && a.CleanupEnabled, ct);
+        platform.Grants(db).AnyAsync(a => a.Alias == plan.MailboxAlias && a.Revision == plan.GrantRevision && a.CanMoveMail, ct);
 }

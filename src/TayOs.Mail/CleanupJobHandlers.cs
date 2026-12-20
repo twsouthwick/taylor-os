@@ -15,9 +15,9 @@ internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, Clean
         var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("A cleanup preview requires a connection.");
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
-        if (!grant.CleanupEnabled)
+        if (!grant.CanMoveMail)
         {
-            throw new JobFailedException("cleanup_not_enabled", "Enable cleanup for this account in Accounts before preparing a preview.");
+            throw new JobFailedException("cleanup_not_enabled", "Add move mail access for this account in Accounts before preparing a preview.");
         }
 
         var (result, plan) = await plans.BuildAsync(alias, execution.Id, grant.Revision, execution.Lease, ct,
@@ -27,7 +27,7 @@ internal sealed class BuildCleanupPreviewJobHandler(MailAccounts accounts, Clean
             case CleanupBuildResult.ConnectionChanged:
                 throw new TransientJobException("The account was reconnected while the preview was prepared.", "connection_changed");
             case CleanupBuildResult.CleanupNotEnabled:
-                throw new JobFailedException("cleanup_not_enabled", "Enable cleanup for this account in Accounts before preparing a preview.");
+                throw new JobFailedException("cleanup_not_enabled", "Add move mail access for this account in Accounts before preparing a preview.");
             case CleanupBuildResult.CancelRequested or CleanupBuildResult.LeaseLost:
                 throw new OperationCanceledException("The cleanup preview was cancelled or lost its lease.");
         }
@@ -75,7 +75,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
         {
             var grant = await accounts.GetGrantAsync(alias, ct);
             IMailMoveFeature? mover = null;
-            if (grant is null || grant.Revision != start.GrantRevision || !grant.CleanupEnabled)
+            if (grant is null || grant.Revision != start.GrantRevision || !grant.CanMoveMail)
             {
                 stop = "The account changed after you confirmed. Prepare a new preview.";
             }

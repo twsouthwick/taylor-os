@@ -13,7 +13,7 @@ public sealed class ConnectedAccountState
     public string Provider { get; init; } = "";
     public Guid Revision { get; init; }
     public long CacheGeneration { get; init; }
-    public ConnectedAccountCapabilities Capabilities { get; init; }
+    public ConnectedAccountAccess Access { get; init; }
 }
 
 public interface IConnectedAccountState

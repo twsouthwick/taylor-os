@@ -33,7 +33,7 @@ internal static class MicrosoftTestServices
         provider.BindFeatures(new AccountBinding(
             new(connectionId, ConnectedAccountProviders.Graph, providerAccountId, Guid.Empty,
                 new("access", "refresh", DateTimeOffset.UnixEpoch, isCurrentClient ? ClientId : Guid.NewGuid().ToString("D")), [],
-                Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar),
+                Access: ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead),
             tokens, client, _ => true, services, isCurrentClient), features);
         return features;
     }

@@ -173,11 +173,11 @@
                                         <option value="">Not selected</option>
                                         @if (saved is not null && !source.Options.Any(option => option.Value == saved))
                                         {
-                                            <option value="@saved">Saved source unavailable</option>
+                                            <option value="@saved" disabled>Saved source unavailable</option>
                                         }
                                         @foreach (var option in source.Options)
                                         {
-                                            <option value="@option.Value">@option.Label</option>
+                                            <option value="@option.Value" disabled="@option.Disabled">@option.Label</option>
                                         }
                                     </select>
                                 }

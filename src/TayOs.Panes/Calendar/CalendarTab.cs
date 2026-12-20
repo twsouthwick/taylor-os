@@ -22,6 +22,7 @@ public sealed class CalendarTab : ControlPane
     private DateOnly? _date;
     private CalendarEntry? _selected;
     private CalendarAccount[]? _accounts;
+    private IReadOnlyList<PaneAccessGap> _missingAccess = [];
     private bool _week = true;
     private bool _browserReady;
     private Task _pendingSave = Task.CompletedTask;
@@ -119,7 +120,8 @@ public sealed class CalendarTab : ControlPane
         var groups = CalendarDisplay.Group(accounts, _hidden);
         var drawer = new CalendarDrawerData(groups, SyncedLabel(accounts),
             active > 0 ? $"Refreshing {SourceRefresh.Count(active, "calendar account", "calendar accounts")}…" : null,
-            _busy || sources.Count == 0 || active > 0, !_browserReady, Handle(RefreshAsync), Handle<CalendarKey>(ToggleAsync));
+            _busy || sources.Count == 0 || active > 0, !_browserReady, Handle(RefreshAsync), Handle<CalendarKey>(ToggleAsync),
+            _missingAccess);
         if (groups.Length == 0)
         {
             yield return PaneControl.For<CalendarEmpty, CalendarEmptyData>("calendar-empty", PaneRegion.Main,
@@ -152,8 +154,12 @@ public sealed class CalendarTab : ControlPane
         try
         {
             var accounts = await Calendars.ReadAsync(Lifetime);
+            var missingAccess = await Calendars.ReadMissingReadAccessAsync(Lifetime);
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
             _accounts = accounts;
+            _missingAccess = missingAccess;
+            if (_selected is { } selected && !accounts.Any(account => account.Id == selected.Source.Key.Account))
+                _selected = null;
             _loadFailed = false;
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)

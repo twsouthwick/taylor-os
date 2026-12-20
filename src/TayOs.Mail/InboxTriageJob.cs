@@ -21,7 +21,7 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
                 return new(new JobResult([], [], 0, 0), "The Inbox is already up to date.");
             var grant = await accounts.GetGrantAsync(alias, ct)
                 ?? throw new JobReconnectException("Reconnect the mailbox in Accounts before triaging it.");
-            if (grant.Revision != attempt.Grant || (grant.Capabilities & ConnectedAccountCapabilities.Mail) == 0)
+            if (grant.Revision != attempt.Grant || (grant.Access & ConnectedAccountAccess.MailRead) == 0)
                 throw new InboxTriageSupersededException();
 
             var conversations = (await accounts.ResolveAsync(alias, ct))?.Conversations

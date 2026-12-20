@@ -155,8 +155,15 @@
             <button type="button" disabled="@(!_state.CanReview || !junk.Any(m => m.CanMove))" @onclick="() => ReviewAsync(BriefingCleanupScope.Junk)">Review junk deletion</button>
         }
         <footer class="briefing-apply">
-            <span>@(_state.Mailbox?.CleanupEnabled == true ? "Nothing changes in your mailbox until you apply a review."
-                : "Enable cleanup for this mailbox in Accounts to review changes.")</span>
+            @if (_state.Mailbox is { CanMoveMail: false } mailbox)
+            {
+                <span>This account doesn't allow Taylor OS to move mail.</span>
+                <MissingAccountAccess Alias="@mailbox.Alias" Access="TayOs.Accounts.ConnectedAccountAccess.MailWrite" />
+            }
+            else
+            {
+                <span>Nothing changes in your mailbox until you apply a review.</span>
+            }
             <button type="button" disabled="@(!_state.CanReview || !briefing.Messages.Any(m => m.CanMove))"
                 @onclick="() => ReviewAsync(BriefingCleanupScope.All)">Apply all</button>
         </footer>

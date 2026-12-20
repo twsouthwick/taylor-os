@@ -1,3 +1,5 @@
+using TayOs.Accounts;
+
 namespace TayOs.Components.Panes;
 
 public interface IPaneFailures
@@ -6,10 +8,36 @@ public interface IPaneFailures
     bool IsSavedDataUnavailable(Exception exception);
 }
 
-public sealed record AccountProvider(string Label, string ConnectAction, string? ConnectMailOnlyAction = null);
-public sealed record PaneAccount(string DisplayName, string ProviderLabel, string? ReconnectAction, string RemoveAction,
-    string? EnableCleanupAction = null, bool CleanupEnabled = false, bool CalendarEnabled = false,
-    string? EnableCalendarAction = null, string? ReconnectMailOnlyAction = null);
+public sealed record AccountAccessArea(ConnectedAccountAccess Access, IReadOnlyList<string> Scopes);
+public sealed record AccountProvider(string Label, string ConnectAction, IReadOnlyList<AccountAccessArea> Areas,
+    IReadOnlyList<string> SignInScopes, string? PermissionsUrl = null)
+{
+    public string? PersonalPermissionsUrl { get; init; }
+}
+public sealed record PaneAccount(string Alias, string DisplayName, string ProviderLabel, string? ChangeAccessAction, string RemoveAction,
+    ConnectedAccountAccess Access, AccountProvider? Provider = null)
+{
+    public ConnectedAccountAccess? AddAccess { get; init; }
+}
+
+public static class AccountAccessText
+{
+    public static string Label(ConnectedAccountAccess access) => access switch
+    {
+        ConnectedAccountAccess.MailRead => "Read mail",
+        ConnectedAccountAccess.MailWrite => "Move mail",
+        ConnectedAccountAccess.CalendarRead => "Read calendar",
+        ConnectedAccountAccess.CalendarWrite => "Change calendar",
+        _ => throw new ArgumentOutOfRangeException(nameof(access))
+    };
+
+    public static string Summary(ConnectedAccountAccess access) =>
+        $"Mail: {access.Describe(ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "read and move")} · "
+        + $"Calendar: {access.Describe(ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "read and change")}";
+
+    private static string Describe(this ConnectedAccountAccess access, ConnectedAccountAccess read, ConnectedAccountAccess write, string writeLabel) =>
+        access.HasFlag(write) ? writeLabel : access.HasFlag(read) ? "read" : "none";
+}
 
 public interface IAccountsPaneSource
 {

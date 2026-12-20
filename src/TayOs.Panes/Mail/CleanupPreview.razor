@@ -1,4 +1,6 @@
 @* The latest cleanup plan: a preview to review and confirm, or the results of the last applied cleanup. *@
+@using TayOs.Accounts
+
 <div class="cleanup-plan" data-status="@Plan.Status">
     @switch (Plan.Status)
     {
@@ -33,9 +35,9 @@
                     </li>
                 }
             </ul>
-            @if (!Mailbox.CleanupEnabled)
+            @if (!Mailbox.CanMoveMail)
             {
-                <span>Enable cleanup in Accounts to apply a preview.</span>
+                <MissingAccountAccess Alias="@Mailbox.Alias" Access="ConnectedAccountAccess.MailWrite" />
             }
             else if (State.Confirming == Plan.Id)
             {

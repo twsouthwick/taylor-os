@@ -16,41 +16,39 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class ConnectedAccountResolverTests
 {
-    private const ConnectedAccountCapabilities Mail = ConnectedAccountCapabilities.Mail;
-    private const ConnectedAccountCapabilities Calendar = ConnectedAccountCapabilities.Calendar;
+    private const ConnectedAccountAccess Mail = ConnectedAccountAccess.MailRead;
+    private const ConnectedAccountAccess Calendar = ConnectedAccountAccess.CalendarRead;
     private static readonly Guid Owner = Guid.NewGuid();
     private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-19T12:00:00Z"));
     private readonly OwnerStores _accounts = new();
     private readonly IMailboxCleanupWriter _writer = Substitute.For<IMailboxCleanupWriter>();
     private readonly OwnerChanges _changes;
-    private readonly HashSet<string> _cleanupEnabled = new(StringComparer.Ordinal);
 
     public ConnectedAccountResolverTests() => _changes = new(_time, NullLogger<OwnerChanges>.Instance);
 
-    public static TheoryData<string, int, bool, bool, bool, bool, bool> Bindings()
+    public static TheoryData<string, ConnectedAccountAccess, bool, bool, bool, bool> Bindings()
     {
-        var data = new TheoryData<string, int, bool, bool, bool, bool, bool>();
+        var data = new TheoryData<string, ConnectedAccountAccess, bool, bool, bool, bool>();
         foreach (var provider in new[] { ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google })
         {
             // Only Outlook supports calendar writes.
             var writes = provider == ConnectedAccountProviders.Graph;
-            // provider, granted capabilities, CleanupEnabled => inbox, calendar read, calendar write, move
-            data.Add(provider, (int)Mail, false, true, false, false, false);
-            data.Add(provider, (int)Mail, true, true, false, false, true);
-            data.Add(provider, (int)(Mail | Calendar), false, true, true, writes, false);
-            data.Add(provider, (int)(Mail | Calendar), true, true, true, writes, true);
-            data.Add(provider, (int)Calendar, true, false, true, writes, false);
-            data.Add(provider, (int)ConnectedAccountCapabilities.None, true, false, false, false, false);
+            data.Add(provider, Mail, true, false, false, false);
+            data.Add(provider, Mail | ConnectedAccountAccess.MailWrite, true, false, false, true);
+            data.Add(provider, Mail | Calendar, true, true, false, false);
+            data.Add(provider, ConnectedAccountAccess.All, true, true, writes, true);
+            data.Add(provider, Calendar, false, true, false, false);
+            data.Add(provider, ConnectedAccountAccess.None, false, false, false, false);
         }
         return data;
     }
 
     [Theory]
     [MemberData(nameof(Bindings))]
-    public async Task BindsOnlyTheFeaturesTheGrantAndSettingsAllow(string provider, int capabilities,
-        bool cleanupEnabled, bool inbox, bool calendar, bool calendarWrite, bool move)
+    public async Task BindsOnlyTheFeaturesTheStoredAccessAllows(string provider, ConnectedAccountAccess access,
+        bool inbox, bool calendar, bool calendarWrite, bool move)
     {
-        Seed(Owner, "alias-1", provider, (ConnectedAccountCapabilities)capabilities, cleanupEnabled);
+        Seed(Owner, "alias-1", provider, access);
 
         var account = Assert.IsAssignableFrom<IConnectedAccount>(await CreateResolver().GetAsync("alias-1", default));
 
@@ -61,7 +59,7 @@ public sealed class ConnectedAccountResolverTests
         Assert.Equal(inbox, account.Features.Get<IInboxChangesFeature>() is not null);
         Assert.Equal(calendar, account.Features.Get<ICalendarReadFeature>() is not null);
         Assert.Equal(calendarWrite, account.Features.Get<ICalendarWriteFeature>() is not null);
-        Assert.Equal(provider == ConnectedAccountProviders.Graph && !calendar,
+        Assert.Equal(provider == ConnectedAccountProviders.Graph && !calendarWrite,
             account.Features.Get<AccountFeatureGrantRequirements>()?.Features.Contains(typeof(ICalendarWriteFeature)) == true);
         Assert.Equal(move, account.Features.Get<IMailMoveFeature>() is not null);
         Assert.Equal(inbox, account.Features.Get<IConversationFeature>() is not null);
@@ -73,8 +71,8 @@ public sealed class ConnectedAccountResolverTests
     [Fact]
     public async Task AFeaturePolicyRemovesTheFeaturesItDeniesForTheAccount()
     {
-        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: false);
-        Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: true);
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar | ConnectedAccountAccess.CalendarWrite);
+        Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, ConnectedAccountAccess.All);
         var policy = Substitute.For<IAccountFeaturePolicy>();
         policy.AllowsAsync(Arg.Any<AccountGrant>(), Arg.Any<Type>(), Arg.Any<CancellationToken>()).Returns(true);
         policy.AllowsAsync(Arg.Is<AccountGrant>(grant => grant.ConnectionId == "alias-1"), typeof(ICalendarWriteFeature),
@@ -140,7 +138,7 @@ public sealed class ConnectedAccountResolverTests
     [Fact]
     public async Task CalendarWritesNeedTheirScopeInTheCalendarGrant()
     {
-        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: false);
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, ConnectedAccountAccess.All);
 
         // Calendar sync is registered, but calendar changes and their write scope aren't.
         var account = (await CreateResolver(registerCalendarChanges: false).GetAsync("alias-1", default))!;
@@ -352,26 +350,14 @@ public sealed class ConnectedAccountResolverTests
         return refresher;
     }
 
-    private void Seed(Guid owner, string alias, string provider, ConnectedAccountCapabilities capabilities, bool cleanupEnabled)
-    {
-        _accounts[owner].GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(Grant(alias, provider, capabilities));
-        if (cleanupEnabled)
-        {
-            _cleanupEnabled.Add(alias);
-        }
-    }
+    private void Seed(Guid owner, string alias, string provider, ConnectedAccountAccess access, bool cleanupEnabled = false) =>
+        _accounts[owner].GetGrantAsync(alias, Arg.Any<CancellationToken>())
+            .Returns(Grant(alias, provider, access | (cleanupEnabled ? ConnectedAccountAccess.MailWrite : 0)));
 
-    private AccountGrant Grant(string alias, string provider, ConnectedAccountCapabilities capabilities) =>
+    private AccountGrant Grant(string alias, string provider, ConnectedAccountAccess capabilities) =>
         new(alias, provider, "synthetic-subject", Guid.NewGuid(),
             new DelegatedTokens("synthetic-access", "synthetic-refresh", _time.GetUtcNow().AddHours(1), "synthetic-client.apps.googleusercontent.com"), [],
             capabilities, "synthetic@example.test");
-
-    // Stands in for the mail module's policy, which allows cleanup moves only on accounts with cleanup turned on.
-    private sealed class CleanupSettingPolicy(HashSet<string> enabled) : IAccountFeaturePolicy
-    {
-        public ValueTask<bool> AllowsAsync(AccountGrant grant, Type feature, CancellationToken ct) =>
-            ValueTask.FromResult(feature != typeof(IMailMoveFeature) || enabled.Contains(grant.ConnectionId));
-    }
 
     private ConnectedAccountResolver CreateResolver(bool registerCalendar = true, bool registerCleanup = true,
         IDelegatedTokenRefresher? refresher = null, HttpClient? googleCalendar = null, bool registerCalendarChanges = true,
@@ -397,11 +383,11 @@ public sealed class ConnectedAccountResolverTests
             var registered = provider.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value;
             var options = new ConnectedAccountScopeOptions();
             foreach (var request in registered.Requests.Where(request => request.Provider != ConnectedAccountProviders.Graph
-                || ((registerCalendar || request.Capability != Calendar)
-                    && (registerCalendarChanges || request.Feature != typeof(ICalendarWriteFeature))
-                    && (registerCleanup || request.Use != ConnectedAccountScopeUse.Cleanup))))
+                || ((registerCalendar || request.Access is not (ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite))
+                    && (registerCalendarChanges || request.Access != ConnectedAccountAccess.CalendarWrite)
+                    && (registerCleanup || request.Access != ConnectedAccountAccess.MailWrite))))
             {
-                options.Add(request.Provider, request.Capability, request.Use, request.Feature, request.Scopes);
+                options.Add(request.Provider, request.Access, request.Scopes, request.Features);
             }
             return new ConnectedAccountScopes(Options.Create(options));
         });
@@ -417,7 +403,6 @@ public sealed class ConnectedAccountResolverTests
             http.CreateClient(TestAccountProviders.GoogleCalendarClient).Returns(_ => googleCalendar ?? new HttpClient());
             services.AddSingleton(http);
         }
-        services.AddSingleton<IAccountFeaturePolicy>(new CleanupSettingPolicy(_cleanupEnabled));
         if (policy is not null)
         {
             services.AddSingleton(policy);

@@ -238,6 +238,11 @@ public sealed class ProviderBoundaryTests
                 {
                     Assert.Equal("MigrateAsync", Assert.Single(migrationCalls).Groups[1].Value);
                 }
+                else if (path == "tests/os-web.Tests/ConnectedAccountFlowTests.cs")
+                {
+                    // This upgrade test builds a historical schema in a fresh test database before exercising startup.
+                    Assert.Equal(["MigrateAsync", "MigrateAsync"], migrationCalls.Select(call => call.Groups[1].Value));
+                }
                 else if (migrationCalls.Count != 0)
                 {
                     violations.Add($"{path} bypasses DatabaseMigrator.");

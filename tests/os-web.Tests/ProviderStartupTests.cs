@@ -138,8 +138,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             tayOs.AddAccountProvider<SyncProvider>(kind, _ => AccountProviderConfiguration.Valid(new(
                     kind, SyncProvider.ClientId, "synthetic", "https://provider.example.test/authorize",
                     "https://provider.example.test/token", "https://provider.example.test/userinfo", ["openid"], new Dictionary<string, string>())))
-                .AddAccountScopes(kind.Id, ConnectedAccountCapabilities.Mail, ConnectedAccountScopeUse.Required, typeof(IInboxChangesFeature), "mail.read")
-                .AddAccountScopes(kind.Id, ConnectedAccountCapabilities.Calendar, ConnectedAccountScopeUse.Optional, typeof(ICalendarReadFeature), "calendar.read");
+                .AddAccountScopes(kind.Id, ConnectedAccountAccess.MailRead, ["mail.read"], typeof(IInboxChangesFeature))
+                .AddAccountScopes(kind.Id, ConnectedAccountAccess.CalendarRead, ["calendar.read"], typeof(ICalendarReadFeature));
         }
         if (mail)
             tayOs.AddMail();
@@ -273,7 +273,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.Equal("connected", await accounts.SaveAsync(SyncProvider.ProviderKind.Id, null,
                 new("synthetic-subject", "Synthetic connection"), new("synthetic-access", "synthetic-refresh",
                     clock.GetUtcNow().AddHours(1), SyncProvider.ClientId), ct,
-                ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar));
+                ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead));
             Alias = Assert.Single(await accounts.ListAsync(ct)).Id;
             var changes = scope.ServiceProvider.GetRequiredService<IOwnerChanges>();
             InboxChanged = changes.Watch(MailChangeTopics.Inbox(Alias));

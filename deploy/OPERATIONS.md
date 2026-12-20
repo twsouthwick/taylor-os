@@ -24,8 +24,8 @@ unset.
 | Data Protection certificate (required outside Development) | `DataProtection__CertificatePath`, `DataProtection__CertificatePassword` | Encrypts the key ring that protects tokens, cursors, snippets, job results and cache entries | The app doesn't start. |
 | Sign-in (OIDC) | `TAYOS_OIDC_AUTHORITY`, `TAYOS_OIDC_ISSUER`, `TAYOS_OIDC_CLIENT_ID`, `TAYOS_OIDC_CLIENT_SECRET` | Signing in; every data surface is per signed-in owner | The app starts with sign-in and data surfaces disabled. |
 | Redis cache | `ConnectionStrings__cache` | A shared second-level cache for content Taylor OS can fetch again | In-memory cache only. See [Cache (Redis)](../README.md#cache-redis). |
-| Outlook (Microsoft Graph) | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID` or `GRAPH_AUTHORITY`, `GRAPH_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Outlook in **Accounts**: read-only Inbox and calendar sync, Calendar import and clear, and opt-in cleanup | Outlook can't be connected; existing connections can still be removed. |
-| Gmail and Google Calendar | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Gmail: read-only Inbox and calendar sync and opt-in cleanup | Gmail can't be connected. |
+| Outlook (Microsoft Graph) | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID` or `GRAPH_AUTHORITY`, `GRAPH_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Outlook in **Accounts**: selectable mail and calendar read/write access | Outlook can't be connected; existing connections can still be removed. |
+| Gmail and Google Calendar | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Gmail: selectable mail read/move and calendar read access | Gmail can't be connected. |
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../DEVELOPER.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
@@ -47,13 +47,13 @@ and [Copilot job handlers](../src/os-web/Data/README.md#copilot-job-handlers).
 | Registration | Redirect URI | Scopes and consent |
 |---|---|---|
 | Sign-in provider (confidential client, authorization code with PKCE) | `https://<taylor host>/signin-oidc` | `openid`, `email`, `profile`. Use a tenant-specific issuer. |
-| Microsoft Entra **Web** application | `https://<taylor host>/auth/accounts/graph/callback` | Delegated `Mail.Read`, `Calendars.Read`, `Calendars.ReadWrite`, plus `openid`, `profile`, `email`, `offline_access`. `Mail.ReadWrite` is requested only when an owner chooses **Enable cleanup**. Your tenant may require admin consent. |
-| Google **Web application** OAuth client | `https://<taylor host>/auth/accounts/google/callback` | `gmail.readonly` (restricted) and `calendar.readonly` (sensitive), plus `openid`, `profile`, `email`. `gmail.modify` (restricted) is requested only for **Enable cleanup**. Enable the Gmail and Google Calendar APIs. Public production use needs Google's restricted- and sensitive-scope verification. |
+| Microsoft Entra **Web** application | `https://<taylor host>/auth/accounts/graph/callback` | Selectable delegated `Mail.Read`, `Mail.ReadWrite`, `Calendars.Read`, and `Calendars.ReadWrite`; always `openid`, `profile`, `email`, `offline_access`. Your tenant may require admin consent. |
+| Google **Web application** OAuth client | `https://<taylor host>/auth/accounts/google/callback` | Selectable `gmail.readonly` and `gmail.modify` (restricted) and `calendar.readonly` (sensitive); always `openid`, `profile`, `email`. Enable the Gmail and Google Calendar APIs. Public production use needs Google's restricted- and sensitive-scope verification. |
 
 The callback origin must match `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` exactly, including any
 non-default port. Exclude callback query strings from proxy and access logs. The
 [provider guide](../src/os-web/Data/README.md#connected-outlook-and-gmail-accounts) explains
-partial consent, mail-only connections and what each reconnect changes.
+partial consent and what changing access does.
 
 ## Secrets and rotation
 
@@ -82,8 +82,9 @@ Revoke a leaked provider credential at the provider first, then rotate it here.
 2. On first sign-in, Taylor OS creates an empty owner for their issuer and subject. Email is only
    display text, so two people with the same email stay separate, and a changed email keeps the
    same data. Changing the issuer (for example `AUTH_HOST`) gives everyone a new, empty owner.
-3. Each person connects their own mailboxes in **Accounts** and chooses **Enable cleanup** per
-   account if they want cleanup. If Entra requires admin consent, an administrator approves the app
+3. Each person connects their own mailboxes in **Accounts** and selects the access they want to grant.
+   Move mail access makes cleanup available; each cleanup still requires a confirmed preview.
+   If Entra requires admin consent, an administrator approves the app
    once for the tenant. For a Google app in Testing, add each person as a test user. Connecting a
    mailbox does not enable inference; each owner can explicitly enable automatic triage for a
    selected mailbox in Today's **Inbox digest**.

@@ -2,6 +2,7 @@
 @attribute [Authorize(Policy = OwnerIdentity.Policy)]
 @using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Components.Authorization
+@using TayOs.Accounts
 @using TayOs.Components.Panes
 @using TayOs.Models
 @using TayOs.Services
@@ -37,6 +38,12 @@
     [SupplyParameterFromQuery(Name = "pane")]
     private string? Pane { get; set; }
 
+    [SupplyParameterFromQuery(Name = "account")]
+    private string? ChangeAccessAlias { get; set; }
+
+    [SupplyParameterFromQuery(Name = "addAccess")]
+    private string? AddAccess { get; set; }
+
     private DashboardJobWatcher _jobs = default!;
     private Task<AuthenticationState>? _authentication;
     private Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? _readJobLog;
@@ -54,7 +61,14 @@
                 EventCallback.Factory.Create<WorkItemProgress>(this, item => RetryAsync(owner, item)),
                 EventCallback.Factory.Create(this, _jobs.RefreshAsync),
                 _readJobLog,
-                owner?.Id));
+                owner?.Id)
+            {
+                ChangeAccessAlias = AccountsOutcome == "change" ? ChangeAccessAlias : null,
+                AddAccess = int.TryParse(AddAccess, out var access) && (ConnectedAccountAccess)access is
+                    ConnectedAccountAccess.MailRead or ConnectedAccountAccess.MailWrite
+                    or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite
+                    ? (ConnectedAccountAccess)access : null
+            });
         }
     }
 

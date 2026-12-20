@@ -3,35 +3,23 @@
         <strong class="account-card__name">@Account.DisplayName</strong>
         <span class="account-card__provider">@Account.ProviderLabel</span>
     </div>
-    <div class="account-card__chips">
-        <StatusChip Tone="@(Account.CalendarEnabled ? StatusTone.Success : StatusTone.Neutral)">@(Account.CalendarEnabled ? "Mail and calendar" : "Mail")</StatusChip>
-        <StatusChip Tone="@(Account.CleanupEnabled ? StatusTone.Accent : StatusTone.Neutral)">@(Account.CleanupEnabled ? "Cleanup on" : "Cleanup off")</StatusChip>
-    </div>
-    @if (Account.EnableCalendarAction is not null)
+    <p>@AccountAccessText.Summary(Account.Access)</p>
+    @if (Account.ChangeAccessAction is { } action && Account.Provider is { } provider)
     {
-        <p class="account-card__notice" role="status">Calendar isn't enabled for this account. Reconnect it and grant calendar access to see its agenda in Today.</p>
+        <AccountAccessChooser @key="(Account.Access, Account.AddAccess)" Provider="provider" Action="@action"
+                              Label="Change access" Initial="@(Account.Access | (Account.AddAccess ?? 0))"
+                              Open="@(Account.AddAccess.HasValue)" />
+        @if (provider.PermissionsUrl is { } permissions)
+        {
+            <p class="account-card__notice">Changes here apply to Taylor OS. To revoke permissions at the provider too,
+                <a href="@permissions" target="_blank" rel="noopener noreferrer">manage app access at @Account.ProviderLabel</a>@if (provider.PersonalPermissionsUrl is { } personal)
+                {
+                    <text> or <a href="@personal" target="_blank" rel="noopener noreferrer">manage personal account permissions</a></text>
+                }.</p>
+        }
     }
     <div class="account-card__actions">
-        @if (Account.EnableCalendarAction is { } enableCalendar)
-        {
-            <AccountActionForm Action="@enableCalendar" Label="Reconnect to enable calendar" Kind="AccountActionKind.Primary" />
-        }
-        @if (Account.ReconnectMailOnlyAction is { } reconnectMailOnly)
-        {
-            <AccountActionForm Action="@reconnectMailOnly" Label="Reconnect mail only" />
-        }
-        @if (!Account.CleanupEnabled && Account.EnableCleanupAction is { } enableCleanup)
-        {
-            <AccountActionForm Action="@enableCleanup" Label="Enable cleanup"
-                               Kind="@(Account.EnableCalendarAction is null ? AccountActionKind.Primary : AccountActionKind.Secondary)" />
-        }
-        @if (Account.EnableCalendarAction is null && Account.ReconnectAction is { } reconnect)
-        {
-            <AccountActionForm Action="@reconnect" Label="Reconnect" />
-        }
-        <span class="account-card__remove">
-            <AccountActionForm Action="@Account.RemoveAction" Label="Remove" Kind="AccountActionKind.Danger" />
-        </span>
+        <AccountActionForm Action="@Account.RemoveAction" Label="Remove" Kind="AccountActionKind.Danger" />
     </div>
 </li>
 

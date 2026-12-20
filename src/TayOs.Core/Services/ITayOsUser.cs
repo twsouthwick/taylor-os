@@ -20,7 +20,7 @@ public interface IUserAccounts
 }
 
 public sealed record ConnectedAccountSummary(string Alias, string Provider, string DisplayName,
-    ConnectedAccountCapabilities Capabilities);
+    ConnectedAccountAccess Access);
 
 public interface IUserFeeds : IFeedSourceResolver;
 

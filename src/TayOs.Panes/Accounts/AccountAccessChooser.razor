@@ -1,0 +1,48 @@
+<details class="account-access" open="@Open">
+    <summary>@Label</summary>
+    <form method="post" action="@Action">
+        <AntiforgeryToken />
+        <fieldset>
+            <legend>Access for @Provider.Label</legend>
+            <p>Select at least one kind of access. Move or change access includes read access.</p>
+            @foreach (var area in Provider.Areas)
+            {
+                <label @key="area.Access">
+                    <input type="checkbox" name="access" value="@((int)area.Access)" checked="@_selected.HasFlag(area.Access)"
+                           @onchange="args => SetAccess(area.Access, args.Value is true)" />
+                    @AccountAccessText.Label(area.Access)
+                    <code>@string.Join(", ", area.Scopes)</code>
+                </label>
+            }
+            <p>Always requested for sign-in: <code>@string.Join(", ", Provider.SignInScopes)</code></p>
+        </fieldset>
+        <button type="submit" class="button-primary" disabled="@(_selected == ConnectedAccountAccess.None)">Continue to @Provider.Label</button>
+    </form>
+</details>
+
+@code {
+    [Parameter, EditorRequired] public AccountProvider Provider { get; set; } = default!;
+    [Parameter, EditorRequired] public string Action { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public ConnectedAccountAccess Initial { get; set; }
+    [Parameter] public bool Open { get; set; }
+
+    private ConnectedAccountAccess _selected;
+
+    protected override void OnInitialized() =>
+        _selected = Initial.IncludingReads() & Provider.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
+
+    private void SetAccess(ConnectedAccountAccess area, bool enabled)
+    {
+        _selected = enabled ? (_selected | area).IncludingReads() : _selected & ~area;
+        if (!enabled)
+        {
+            _selected &= area switch
+            {
+                ConnectedAccountAccess.MailRead => ~ConnectedAccountAccess.MailWrite,
+                ConnectedAccountAccess.CalendarRead => ~ConnectedAccountAccess.CalendarWrite,
+                _ => ConnectedAccountAccess.All
+            };
+        }
+    }
+}

@@ -1,15 +1,14 @@
 namespace TayOs.Mail;
 
-/// <summary>The connection state mail work is fenced on: its revision, capabilities and whether cleanup is enabled.</summary>
-/// <summary>A connection with its mail settings. Its members are settable so EF can filter on them after projection.</summary>
+/// <summary>The connection revision and access mail work is fenced on. Members are settable for EF query composition.</summary>
 internal sealed record MailGrant
 {
     public required string Alias { get; init; }
     public required string Provider { get; init; }
     public Guid Revision { get; init; }
     public long CacheGeneration { get; init; }
-    public ConnectedAccountCapabilities Capabilities { get; init; }
-    public bool CleanupEnabled { get; init; }
+    public ConnectedAccountAccess Access { get; init; }
+    public bool CanMoveMail { get; init; }
 }
 
 /// <summary>

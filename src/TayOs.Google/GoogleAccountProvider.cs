@@ -42,7 +42,10 @@ internal sealed class GoogleAccountProvider : AccountProviderBase
         return AccountProviderConfiguration.Valid(new(ProviderKind, clientId!, secret!,
             "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
             "https://openidconnect.googleapis.com/v1/userinfo", Scopes,
-            new Dictionary<string, string> { ["access_type"] = "offline", ["prompt"] = "consent select_account" }));
+            new Dictionary<string, string> { ["access_type"] = "offline", ["prompt"] = "consent select_account" })
+        {
+            PermissionsUrl = "https://myaccount.google.com/connections",
+        });
     }
 
     public override void BindFeatures(AccountBinding binding, IFeatureCollection features)

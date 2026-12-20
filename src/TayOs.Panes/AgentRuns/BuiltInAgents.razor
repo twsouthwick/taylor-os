@@ -43,12 +43,12 @@
                             }
                             else
                             {
-                                <select value="@(Model.Sources.GetValueOrDefault(source.Id) ?? "")" disabled="@(source.Options.Count == 0)"
+                                <select value="@(Model.Sources.GetValueOrDefault(source.Id) ?? "")" disabled="@(source.Options.All(option => option.Disabled))"
                                         @onchange="args => SetSource(source.Id, args)">
                                     <option value="">@(source.Options.Count == 0 ? "Unavailable" : "Not selected")</option>
                                     @foreach (var option in source.Options)
                                     {
-                                        <option value="@option.Value">@option.Label</option>
+                                        <option value="@option.Value" disabled="@option.Disabled">@option.Label</option>
                                     }
                                 </select>
                             }

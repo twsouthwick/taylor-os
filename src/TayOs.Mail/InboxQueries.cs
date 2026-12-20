@@ -10,25 +10,24 @@ internal static class InboxQueries
     internal static async Task<IReadOnlyList<InboxMailboxView>> ReadMailboxesAsync(TayOsDbContextBase db, MailPlatform platform,
         CancellationToken ct, bool requireMail = false)
     {
-        var settings = db.MailSettings;
         var mailboxes = await platform.Accounts(db)
-            .Where(a => !requireMail || (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
+            .Where(a => !requireMail || (a.Access & ConnectedAccountAccess.MailRead) != 0)
             .OrderBy(a => a.Provider).ThenBy(a => a.DisplayName).ThenBy(a => a.Alias)
-            .Select(a => new
-            {
-                ConnectionId = a.Alias, a.Provider, a.DisplayName,
-                CleanupEnabled = settings.Any(row => row.ConnectionAlias == a.Alias && row.CleanupEnabled)
-            })
+            .Select(a => new { ConnectionId = a.Alias, a.Provider, a.DisplayName, a.Access })
             .ToListAsync(ct);
         var states = await db.InboxSyncStates.AsNoTracking().ToDictionaryAsync(s => s.MailboxAlias, ct);
         return mailboxes.Select(a =>
         {
-            states.TryGetValue(a.ConnectionId, out var state);
+            var canRead = a.Access.HasFlag(ConnectedAccountAccess.MailRead);
+            var state = canRead ? states.GetValueOrDefault(a.ConnectionId) : null;
             return new InboxMailboxView(a.ConnectionId, a.Provider, a.DisplayName ?? "Connected account",
                 state?.Status ?? InboxSyncStatus.NeverSynced, state?.LastSuccessAtUtc, state?.LastAttemptAtUtc, state?.LastError,
-                a.CleanupEnabled);
+                a.Access.HasFlag(ConnectedAccountAccess.MailWrite)) { CanReadMail = canRead };
         }).ToList();
     }
+
+    internal static IQueryable<InboxMessageRecord> ReadableMessages(TayOsDbContextBase db, MailPlatform platform) =>
+        db.InboxMessages.AsNoTracking().Where(message => platform.Mailboxes(db).Any(account => account.Alias == message.MailboxAlias));
 
     // Mirrors InboxMessageView.Group so grouping, counting and paging happen in the database. A keep rule moves a sender's
     // suggested cleanup to Left alone, but never hides mail that needs the owner.

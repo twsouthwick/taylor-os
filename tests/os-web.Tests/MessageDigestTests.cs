@@ -6,6 +6,7 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Messages;
+using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
@@ -65,6 +66,38 @@ public sealed class MessageDigestTests(PostgresFixture postgres)
         Assert.DoesNotContain("mail.work", prompt);
         Assert.DoesNotContain("Sam Park", prompt);
         Assert.DoesNotContain("Other owner", prompt);
+    }
+
+    [PostgresFact]
+    public async Task NarrowingAccessHidesTheThreadAndNeutralizesItsSharedTopicTitle()
+    {
+        await using var host = await DigestHost.CreateAsync(postgres);
+        var (alias, _) = await host.Test.ConnectAsync(host.Test.OwnerId, ConnectedAccountSettings.Google, "scoped");
+        var thread = PaneThread("scoped", new(alias, MessageSourceKind.Gmail, MessageConnectionState.Connected, "Scoped"),
+            "Restricted", "Hidden after narrowing.", needsYou: true);
+        host.Threads.Add(host.Test.OwnerId, thread, Dinner);
+        await host.RunAsync(new FakeAIAgent(TwoSummaries + """
+            [{"thread":"t1","action":"Follow up","askedOf":"me","due":null,"dueText":null}]}
+            """));
+        var original = Assert.IsType<MessageDigest>(await host.ReadAsync());
+        Assert.Equal(2, original.Threads.Count);
+        var action = Assert.Single(original.ActionItems);
+        Assert.Equal(thread.Key, action.ThreadKey);
+
+        var store = host.Test.Alice.GetRequiredService<ConnectedAccountStore>();
+        var reconnect = Assert.IsType<ReconnectTarget>(await store.GetReconnectTargetAsync(ConnectedAccountSettings.Google, alias, default));
+        Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountSettings.Google, reconnect, new("scoped", "Scoped"),
+            new("synthetic-access", "synthetic-refresh", Now.AddHours(1), InboxDatabaseTest.GoogleClientId), default,
+            access: ConnectedAccountAccess.CalendarRead));
+
+        var digest = Assert.IsType<MessageDigest>(await host.ReadAsync());
+        Assert.Equal(Dinner.Key, Assert.Single(digest.Threads).Key);
+        var topic = Assert.Single(digest.Topics);
+        Assert.Equal("Conversations", topic.Title);
+        Assert.Equal([Dinner.Key], topic.ThreadKeys);
+        Assert.Empty(digest.ActionItems);
+        Assert.False(await host.Test.Alice.GetRequiredService<IMessageDigests>()
+            .SetActionItemStateAsync(action.Key, ActionItemState.Done, Now, default));
     }
 
     [PostgresFact]

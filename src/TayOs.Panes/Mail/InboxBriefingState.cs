@@ -29,7 +29,7 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
     public bool Busy => _operation is not null;
     public PaneInboxMailbox? Mailbox => Mailboxes.FirstOrDefault(mailbox => mailbox.Alias == Alias);
     public bool ReviewOpen => _previewId is not null;
-    public bool CanReview => !Busy && !ReviewOpen && Mailbox?.CleanupEnabled == true;
+    public bool CanReview => !Busy && !ReviewOpen && Mailbox?.CanMoveMail == true;
 
     public bool Active(JobKind kind) =>
         _workItems.Any(job => job.Kind == kind && job.ConnectionAlias == Alias && !job.IsTerminal);
@@ -112,7 +112,7 @@ public sealed class InboxBriefingState(IInboxBriefingInputs inputs, IAgentOrches
 
     public Task ReviewAsync(BriefingCleanupScope scope, bool deleteFyi, Func<Task> jobsChanged) => RunAsync(async ct =>
     {
-        if (Alias is not { } alias || Briefing is not { } briefing || ReviewOpen || Mailbox?.CleanupEnabled != true) return;
+        if (Alias is not { } alias || Briefing is not { } briefing || ReviewOpen || Mailbox?.CanMoveMail != true) return;
         var job = await jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Prepare Inbox briefing cleanup",
             Kind: MailJobKinds.PrepareBriefingCleanup, ConnectionAlias: alias)
         {

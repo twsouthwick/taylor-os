@@ -274,6 +274,23 @@ public sealed class AgentRunsTabTests
         Assert.Equal(("0 9 * * 1-5", "America/Los_Angeles"), (scheduled.Cron, scheduled.TimeZone));
     }
 
+    [Fact]
+    public async Task ScheduledMailPickerDisablesAccountsThatLackReadAccess()
+    {
+        await using var ui = new BunitContext();
+        ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(Guid.NewGuid()));
+        var source = new BuiltInSourceChoice("mail", "Mail", "Mail source", true,
+            [new("calendar-only", "Personal (no read mail access)") { Disabled = true }], "Add read mail access in Accounts.");
+        var draft = new AgentScheduleDraft(null, null, "agent", "0 7 * * *", "UTC", new Dictionary<string, string>());
+        var schedule = ui.Render<AgentSchedules>(parameters => parameters
+            .Add(c => c.Context, new([], null, default, default))
+            .Add(c => c.Model, new AgentSchedulesData(new([], [new("agent", "Agent", [source])], ["UTC"], null),
+                draft, null, null, null, false, false, null)));
+
+        Assert.True(schedule.Find("option[value='calendar-only']").HasAttribute("disabled"));
+        Assert.Contains("Add read mail access in Accounts.", schedule.Find(".schedule-source").TextContent);
+    }
+
     private static AgentRunSummary Run(WorkItemStatus status) => new(Guid.NewGuid(), "briefing", "v2", "Scheduled",
         status, Now.AddMinutes(-5), Now.AddMinutes(-4), Now, Now, false, status.ToString());
 

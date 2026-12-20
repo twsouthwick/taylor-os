@@ -6,7 +6,10 @@ public enum InboxGroup { NeedsYou, SuggestedCleanup, LeftAlone }
 
 public sealed record InboxMailboxView(
     string Alias, string Provider, string DisplayName, InboxSyncStatus Status,
-    DateTimeOffset? LastSuccessAtUtc, DateTimeOffset? LastAttemptAtUtc, string? LastError, bool CleanupEnabled = false);
+    DateTimeOffset? LastSuccessAtUtc, DateTimeOffset? LastAttemptAtUtc, string? LastError, bool CanMoveMail = false)
+{
+    public bool CanReadMail { get; init; } = true;
+}
 
 public sealed record InboxMessageView(
     string MailboxAlias, string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc, bool IsRead,

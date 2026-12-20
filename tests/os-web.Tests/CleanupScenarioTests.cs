@@ -126,7 +126,8 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
 
         Assert.Equal(CleanupPlanStatus.Expired, (await Plans(test).GetLatestAsync(alias, default))!.Status);
         Assert.Null(await test.Orchestrator.GetByIdAsync(apply.Id));
-        Assert.DoesNotContain(alias, await test.Alice.GetRequiredService<IMailSettings>().CleanupEnabledAsync(default));
+        Assert.Equal(ConnectedAccountAccess.MailRead, (await test.Alice.GetRequiredService<ConnectedAccountStore>()
+            .GetGrantAsync(alias, default))!.Access);
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
         Assert.Empty(test.Provider.AttemptedWrites);
     }
@@ -424,14 +425,14 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var bobsPreview = await PrepareAsync(test, test.OtherOwnerId, bobs);
         var target = Assert.IsType<ReconnectTarget>(await accounts.GetReconnectTargetAsync(provider, first, default));
         Assert.Equal("account-mismatch", await accounts.SaveAsync(provider, target, new ProviderAccount("second", "first@example.test"),
-            Tokens("updated"), default, capabilities: ConnectedAccountCapabilities.Mail));
+            Tokens("updated"), default, access: ConnectedAccountAccess.MailRead));
         Assert.Equal("synthetic-refresh", (await accounts.GetGrantAsync(first, default))!.Tokens.RefreshToken);
         await AssertPreviewAsync(test, test.OwnerId, preview, exists: true);
 
         Assert.Equal("reconnected", await accounts.SaveAsync(provider, target, new ProviderAccount("first", "first@example.test"),
-            Tokens("updated"), default, capabilities: ConnectedAccountCapabilities.Mail));
+            Tokens("updated"), default, access: ConnectedAccountAccess.MailRead));
         Assert.Equal("connection-changed", await accounts.SaveAsync(provider, target, new ProviderAccount("first", "first@example.test"),
-            Tokens("stale"), default, capabilities: ConnectedAccountCapabilities.Mail));
+            Tokens("stale"), default, access: ConnectedAccountAccess.MailRead));
         Assert.Equal("updated", (await accounts.GetGrantAsync(first, default))!.Tokens.RefreshToken);
         await AssertPreviewAsync(test, test.OwnerId, preview, exists: false);
         await AssertPreviewAsync(test, test.OwnerId, secondPreview, exists: true);
@@ -440,7 +441,9 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
             "Apply cleanup", Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: first, PreviewJobId: preview.Plan.Id,
             ConfirmationDigest: preview.Plan.Digest)));
 
-        await test.Alice.GetRequiredService<IMailSettings>().SetCleanupEnabledAsync(first, true, null, default);
+        var current = await accounts.GetReconnectTargetAsync(provider, first, default);
+        Assert.Equal("reconnected", await accounts.SaveAsync(provider, current, new ProviderAccount("first", "first@example.test"),
+            Tokens("restored"), default, ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite));
         var toRemove = await PrepareAsync(test, test.OwnerId, first);
         Assert.Equal(provider, await accounts.RemoveAsync(first, default));
         Assert.DoesNotContain(await accounts.ListAsync(default), a => a.Id == first);
@@ -543,7 +546,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var target = await accounts.GetReconnectTargetAsync(provider, alias, default);
         return await accounts.SaveAsync(provider, target, new ProviderAccount(subject, $"{subject}@example.test"),
             new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1),
-                InboxDatabaseTest.GoogleClientId), default, capabilities: ConnectedAccountCapabilities.Mail);
+                InboxDatabaseTest.GoogleClientId), default, access: ConnectedAccountAccess.MailRead);
     }
 
     /// <summary>A completed cleanup preview and a prepared mailbox operation on one connection.</summary>

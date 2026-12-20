@@ -18,12 +18,12 @@ public static class GoogleExtensions
             }
             tayOs.Builder.Services.TryAddKeyedSingleton<IMailboxCleanupWriter, GmailMailboxCleanupWriter>(ConnectedAccountProviders.Google);
             return tayOs.AddAccountProvider<GoogleAccountProvider>(GoogleAccountProvider.ProviderKind, GoogleAccountProvider.ReadConfiguration)
-                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Mail,
-                    ConnectedAccountScopeUse.Required, null, GoogleAccountProvider.MailReadScope)
-                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Mail,
-                    ConnectedAccountScopeUse.Cleanup, typeof(IMailMoveFeature), GoogleAccountProvider.MailCleanupScope)
-                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountCapabilities.Calendar,
-                    ConnectedAccountScopeUse.Optional, typeof(ICalendarReadFeature), GoogleAccountProvider.CalendarReadScope)
+                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailRead,
+                    [GoogleAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IConversationFeature), typeof(IMessageLinkFeature))
+                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailWrite,
+                    [GoogleAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))
+                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.CalendarRead,
+                    [GoogleAccountProvider.CalendarReadScope], typeof(ICalendarReadFeature))
                 .AddProviderHttpClient(CalendarClientName);
         }
     }

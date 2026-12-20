@@ -7,7 +7,7 @@
             <option value="">All mailboxes</option>
             @foreach (var mailbox in Model.Mailboxes)
             {
-                <option value="@mailbox.Alias">@mailbox.DisplayName</option>
+                <option value="@mailbox.Alias" disabled="@(!mailbox.CanReadMail)">@mailbox.DisplayName@(!mailbox.CanReadMail ? " (no read mail access)" : "")</option>
             }
         </select>
     </label>
