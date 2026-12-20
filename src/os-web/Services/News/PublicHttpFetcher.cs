@@ -1,3 +1,6 @@
+using TayOs.Data;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
@@ -484,4 +487,42 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             slot.Dispose();
         }
     }
+}
+
+internal static class NewsFetchingExtensions
+{
+    extension(IServiceCollection services)
+    {
+        /// <summary>
+        /// Registers what news refresh and the News pane both use to fetch feeds and articles: the safe public HTTP
+        /// fetcher, its per-owner internal feed routes, feed credentials and fetch cancellation.
+        /// </summary>
+        public IServiceCollection AddNewsFetching()
+        {
+            if (services.Any(d => d.ServiceType == typeof(NewsFetchingRegistration)))
+            {
+                return services;
+            }
+
+            services.AddSingleton<NewsFetchingRegistration>();
+            services.TryAddScoped<NewsCredentialStore>();
+            services.TryAddScoped<INewsFetchCredentials>(sp => sp.GetRequiredService<NewsCredentialStore>());
+            services.TryAddSingleton<NewsFetchCancellation>();
+            services.AddOptions<InternalFeedsOptions>().BindConfiguration("News")
+                .Validate(InternalFeeds.IsValid, "News:InternalFeeds requires an owner ID, a unique feed hostname URL without a query, and a private LAN address.")
+                .ValidateOnStart();
+            services.TryAddSingleton(sp => new InternalFeeds(sp.GetRequiredService<IOptions<InternalFeedsOptions>>().Value));
+            services.AddHttpClient(PublicHttpFetcher.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(PublicHttpFetcher.CreateHandler)
+                // The singleton fetcher holds this client; its sockets rotate via PooledConnectionLifetime.
+                .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
+                .RemoveAllLoggers();
+            services.TryAddSingleton(sp => new PublicHttpFetcher(
+                sp.GetRequiredService<IHttpClientFactory>().CreateClient(PublicHttpFetcher.HttpClientName),
+                sp.GetRequiredService<TimeProvider>(), internalFeeds: sp.GetRequiredService<InternalFeeds>()));
+            return services;
+        }
+    }
+
+    private sealed class NewsFetchingRegistration;
 }

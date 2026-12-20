@@ -86,6 +86,7 @@ internal static class NewsExtensions
             services.AddOptions<NewsRefreshOptions>().BindConfiguration("NewsRefresh")
                 .Validate(options => options.Interval >= TimeSpan.FromMinutes(1), "NewsRefresh interval must be at least one minute.")
                 .ValidateOnStart();
+            services.AddNewsFetching();
             services.TryAddScoped<INewsRefreshStore, NewsRefreshStore>();
             services.TryAddSingleton<IArticleReader, ArticleReader>();
             NewsPublisherCatalog.AddNewsPublishers(services);

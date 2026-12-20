@@ -283,7 +283,7 @@ internal static class JobWorkerExtensions
         public ITayOsBuilder AddJobs()
         {
             var services = tayOs.Builder.Services;
-            if (services.Any(d => d.ServiceType == typeof(JobSignals)))
+            if (services.Any(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(JobWorker)))
             {
                 return tayOs;
             }
@@ -296,7 +296,7 @@ internal static class JobWorkerExtensions
                     "Jobs require positive concurrency, attempts and retry delay, a poll interval of at least 10 ms and a lease at least three times that interval.")
                 .ValidateOnStart();
             services.TryAddSingleton(TimeProvider.System);
-            services.AddSingleton<JobSignals>();
+            services.TryAddSingleton<JobSignals>();
             services.AddOwnerChanges();
             services.TryAddScoped<PostgresJobQueue>();
             services.TryAddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
