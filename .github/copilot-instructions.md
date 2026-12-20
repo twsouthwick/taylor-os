@@ -10,7 +10,7 @@ Start with the [developer quick start](../DEVELOPER.md#developer-quick-start). F
 - The reusable dashboard shell lives in `src/os-web/Components/DashboardShell.razor`. `Home.razor` passes live state in a `PaneViewContext` to `PaneViewManager`, which composes the registered panes into `DashboardTab` entries.
 - Dashboard tabs submit `TabWorkRequest` and display `WorkItemProgress` (`src/TayOs.Core/Models/WorkItemContracts.cs`) through `IAgentOrchestratorService`. Its `PostgresAgentOrchestrator` implementation uses `PostgresJobQueue` for durable, owner-scoped job operations; `JobWorker` executes queued jobs and records their progress and outcomes.
 - Use scoped `ICurrentUser`/`TayOsUser` and `IUserDbContextFactory` for user stores, not caller-supplied owner IDs. Use a separate system scope for cross-owner work. The worker claims jobs there, then runs each handler in the user scope exposed by `JobExecution.User`. See [current user and persistence](../DEVELOPER.md#current-user-and-persistence).
-- Resolve a connected account by alias in the current user scope and ask for its typed features. Add provider-specific OAuth and feature binding behind `IAccountProvider`; keep grant and approval checks at write time. See [connected accounts and features](../DEVELOPER.md#connected-accounts-and-features).
+- Resolve a connected account by alias in the current user scope and ask for its typed features. Add a provider as an `IAccountProvider` that binds features and supplies an `AccountProviderRegistration`; the host runs OAuth. Keep grant and approval checks at write time. See [connected accounts and features](../DEVELOPER.md#connected-accounts-and-features).
 
 ## Aspire rules
 

@@ -49,7 +49,7 @@ public sealed class OptionsGatingTests
         };
         var mixed = new ConnectedAccountSettings(env.GetValueOrDefault);
 
-        Assert.Equal("google", Assert.Single(mixed.Enabled).Provider);
+        Assert.Equal("google", Assert.Single(mixed.Enabled).ProviderId);
         var warning = Assert.Single(mixed.Diagnostics);
         Assert.Contains("GRAPH_CLIENT_ID", warning);
         Assert.Contains("GRAPH_CLIENT_SECRET", warning);

@@ -27,6 +27,9 @@
     <InternalsVisibleTo Include="TayOs.Data.IntegrationTests" />
     <InternalsVisibleTo Include="os-web.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+    <Using Include="TayOs.Accounts" />
+    <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Mail" />
   </ItemGroup>
   <Target Name="CheckDataProjectReferences" BeforeTargets="PrepareForBuild">
     <Error Condition="'%(ProjectReference.Filename)' != '' and '%(ProjectReference.FullPath)' != '$(CoreProject)' and '%(ProjectReference.FullPath)' != '$(PluginsProject)'"

@@ -94,9 +94,9 @@ public sealed class InboxReaderTests
     {
         using var client = new HttpClient(new Transport(_ => Json(new { value = Array.Empty<object>() })));
         var thread = new TriageThread("t:one", "one", [new("inbox", 0, null)]);
-        var error = await Assert.ThrowsAsync<JobFailedException>(() =>
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() =>
             InboxConversationReader.ReadAsync(InboxConversationReader.GraphAsync, client, thread, _ => Task.FromResult("token"), default));
-        Assert.Equal("incomplete_thread", error.ErrorCode);
+        Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
     }
 
     [Fact]
@@ -378,8 +378,9 @@ public sealed class InboxReaderTests
     [Fact]
     public async Task RefreshUsesTheRefreshGrantAndMapsRejectionToReconnect()
     {
-        var registration = new ConnectedAccountRegistration("google", "Gmail", "https://app.example.test", "client", "secret",
-            "https://auth.invalid/authorize", "https://auth.invalid/token", "https://auth.invalid/userinfo", []);
+        var registration = new AccountProviderRegistration(GoogleAccountProvider.ProviderKind, "client", "secret",
+            "https://auth.invalid/authorize", "https://auth.invalid/token", "https://auth.invalid/userinfo", [],
+            new Dictionary<string, string>());
         var tokens = new DelegatedTokens("old-access", "old-refresh", DateTimeOffset.UnixEpoch, "client");
         var transport = new Transport(request =>
         {

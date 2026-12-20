@@ -4,13 +4,13 @@ namespace TayOs.Services;
 
 internal interface IDelegatedTokenRefresher
 {
-    Task<DelegatedTokens> RefreshAsync(HttpClient client, ConnectedAccountRegistration registration,
+    Task<DelegatedTokens> RefreshAsync(HttpClient client, AccountProviderRegistration registration,
         DelegatedTokens tokens, DateTimeOffset now, CancellationToken ct);
 }
 
 internal sealed class DelegatedTokenRefresher : IDelegatedTokenRefresher
 {
-    public async Task<DelegatedTokens> RefreshAsync(HttpClient client, ConnectedAccountRegistration registration,
+    public async Task<DelegatedTokens> RefreshAsync(HttpClient client, AccountProviderRegistration registration,
         DelegatedTokens tokens, DateTimeOffset now, CancellationToken ct)
     {
         if (!string.Equals(tokens.ClientId, registration.ClientId, StringComparison.Ordinal))

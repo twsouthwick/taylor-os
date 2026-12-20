@@ -196,7 +196,7 @@ public sealed class CalendarChangeJobHandlerTests
         public void Bind(CalendarConnection connection, AccountProviderKind kind, Type[] supported, ICalendarWriteFeature? feature)
         {
             var features = new FeatureCollection();
-            features.Set(new AccountFeatureSupport(supported));
+            features.Set(new FeatureSupport(kind.Label, supported));
             if (feature is not null)
             {
                 features.Set(feature);

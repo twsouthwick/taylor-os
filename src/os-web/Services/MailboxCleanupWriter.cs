@@ -7,8 +7,6 @@ using Microsoft.Graph.Me.MailFolders.Item.Messages.Item.Move;
 
 namespace TayOs.Services;
 
-internal enum CleanupWriteResult { Moved, NotFound, NotInInbox, ReconnectRequired, Throttled, Failed, Unknown }
-
 /// <summary>
 /// Moves one confirmed message for cleanup in one provider's mailbox. It is the only provider write Taylor OS makes: an
 /// Outlook move to Archive or Deleted Items, or a Gmail archive (remove the INBOX label) or move to Trash. It never sends,

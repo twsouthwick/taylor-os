@@ -27,6 +27,9 @@
     <ProjectReference Include="..\TayOs.Testing.AppHost\TayOs.Testing.AppHost.csproj" />
     <Compile Include="..\TayOs.Testing.AppHost\AppHostCollection.cs" Link="Infrastructure\AppHostCollection.cs" />
     <Compile Include="..\TayOs.Testing.AppHost\OwnerContexts.cs" Link="Infrastructure\OwnerContexts.cs" />
+    <Using Include="TayOs.Accounts" />
+    <Using Include="TayOs.Calendar" />
+    <Using Include="TayOs.Mail" />
   </ItemGroup>
 
 </Project>

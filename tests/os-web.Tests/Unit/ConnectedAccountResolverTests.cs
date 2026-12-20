@@ -114,8 +114,8 @@ public sealed class ConnectedAccountResolverTests
         var account = (await CreateResolver(registerCalendarChanges: false).GetAsync("alias-1", default))!;
 
         Assert.True(account.Has<ICalendarReadFeature>());
-        var missing = Assert.Throws<AccountFeatureUnavailableException>(() => account.Require<ICalendarWriteFeature>());
-        Assert.Equal(AccountFeatureUnavailableReason.NotAllowed, missing.Reason);
+        var missing = Assert.Throws<FeatureUnavailableException>(() => account.Require<ICalendarWriteFeature>());
+        Assert.Equal(FeatureUnavailableReason.NotAllowed, missing.Reason);
     }
 
     [Fact]
@@ -124,9 +124,9 @@ public sealed class ConnectedAccountResolverTests
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail | Calendar, cleanupEnabled: false);
         var account = (await CreateResolver().GetAsync("alias-1", default))!;
 
-        var missing = Assert.Throws<AccountFeatureUnavailableException>(() => account.Require<ICalendarWriteFeature>());
+        var missing = Assert.Throws<FeatureUnavailableException>(() => account.Require<ICalendarWriteFeature>());
 
-        Assert.Equal(AccountFeatureUnavailableReason.NotSupported, missing.Reason);
+        Assert.Equal(FeatureUnavailableReason.NotSupported, missing.Reason);
         Assert.Equal("Google", account.Provider.CalendarLabel);
     }
 
@@ -148,9 +148,9 @@ public sealed class ConnectedAccountResolverTests
         Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail, cleanupEnabled: false);
         var account = (await CreateResolver().GetAsync("alias-1", default))!;
 
-        var missing = Assert.Throws<AccountFeatureUnavailableException>(() => account.Require<IMailMoveFeature>());
+        var missing = Assert.Throws<FeatureUnavailableException>(() => account.Require<IMailMoveFeature>());
 
-        Assert.Equal(AccountFeatureUnavailableReason.NotAllowed, missing.Reason);
+        Assert.Equal(FeatureUnavailableReason.NotAllowed, missing.Reason);
         Assert.Equal(typeof(IMailMoveFeature), missing.Feature);
         var failure = Assert.IsType<JobReconnectException>(missing.ToJobFailure());
         Assert.Equal("feature_not_allowed", failure.ErrorCode);
@@ -162,9 +162,9 @@ public sealed class ConnectedAccountResolverTests
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail | Calendar, cleanupEnabled: true);
         var account = (await CreateResolver().GetAsync("alias-1", default))!;
 
-        var missing = Assert.Throws<AccountFeatureUnavailableException>(() => account.Require<IUnsupportedFeature>());
+        var missing = Assert.Throws<FeatureUnavailableException>(() => account.Require<IUnsupportedFeature>());
 
-        Assert.Equal(AccountFeatureUnavailableReason.NotSupported, missing.Reason);
+        Assert.Equal(FeatureUnavailableReason.NotSupported, missing.Reason);
         var failure = Assert.IsType<JobFailedException>(missing.ToJobFailure());
         Assert.Equal("feature_not_supported", failure.ErrorCode);
         Assert.Equal("Gmail accounts don't support this.", failure.UserMessage);

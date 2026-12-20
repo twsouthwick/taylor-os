@@ -27,7 +27,8 @@ For self-hosting, see [README.md](README.md).
 | `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. RSS, Graph, Redis/HybridCache, and Copilot/AIAgent providers and adapters live here. |
 | `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core and the .NET base framework. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
-| `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core, not the dashboard or AppHost. |
+| `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
+| `src/TayOs.Plugins` | The public EF extension point for assemblies that add tables: `TayOsDbContextBase`, `IUserDbContextFactory`, `IOwnedEntity`, `IDbModelBuilderPlugin`, `IDatabaseMigration` and the plugin migrations context. A build check allows only Core and EF Core relational. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
 | `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
 | `src/TayOs.Panes/Workstreams` | The Workstreams pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Workstreams` namespace. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
@@ -163,10 +164,13 @@ directly. Panes can use `PaneComponent.User`; a circuit stays bound to its origi
 rejects activity if that owner changes. In job handlers use `JobExecution.User` when the identity
 itself is needed. Don't accept a caller-provided owner ID to select a user's data.
 
-User stores inject [`IUserDbContextFactory`](src/TayOs.Data/Persistence/IUserDbContextFactory.cs)
+User stores inject [`IUserDbContextFactory`](src/TayOs.Plugins/TayOsDbContextBase.cs)
 and open and dispose a context per operation. The factory binds the current owner to the context;
 EF query filters restrict reads of owner-scoped entities and `SaveChanges` stamps or validates
-their owner on writes. Use resource keys such as a connection alias or job ID within that scope;
+their owner on writes. Every entity with an `OwnerId` implements `IOwnedEntity`, which gets the named
+`owner` query filter (a test fails otherwise). The factory returns `TayOsDbContextBase`; platform
+stores in `TayOs.Data` use the internal `CreatePlatformDbContextAsync()` to get the same instance as
+`TayOsDbContext`. Use resource keys such as a connection alias or job ID within that scope;
 don't add an owner parameter to a normal store API or bypass those filters.
 
 Cross-owner work such as claiming jobs or retention starts a separate, explicit system scope
@@ -347,6 +351,33 @@ index. The design-time factory (`TayOsDbContextDesignFactory`) doesn't connect, 
 connection string is needed. `DataBoundaryTests` fails if the snapshot is missing model changes or
 the index.
 
+### Database model plugins
+
+An assembly that needs its own tables references `TayOs.Plugins` (and Core) only:
+
+1. Implement `IDbModelBuilderPlugin` with a stable `Name`, an optional `Schema`, any plugins it
+   `DependsOn`, and `Configure(ModelBuilder)` for its entities. Entities with an `OwnerId` implement
+   `IOwnedEntity`, so they get the owner filter, owner stamping and the cross-owner write check like
+   platform entities. A plugin entity may reference platform tables such as `AccountConnection`
+   (`account_connections`); a platform entity can't reference a plugin entity, and a plugin can't
+   reference another plugin's entities.
+2. Expose entities as C# extension properties on `TayOsDbContextBase`, for example
+   `extension(TayOsDbContextBase db) { public DbSet<Note> Notes => db.Set<Note>(); }`. Don't add
+   `DbSet` properties to `TayOsDbContext`.
+3. Register it with `services.AddDbModelPlugin<TPlugin>()`. That adds the plugin to the user contexts'
+   model and registers an `IDatabaseMigration` that `DatabaseMigrator` runs after the platform
+   migration and the plugins it depends on.
+4. Add a design-time factory deriving from `PluginMigrationsDesignFactory<TPlugin>` and generate its
+   migrations against `PluginMigrationsDbContext<TPlugin>`. Each plugin keeps its own history table,
+   `__ef_migrations_<name>`, in its schema, and the platform snapshot excludes its tables:
+
+```powershell
+dotnet ef migrations add InitialCreate --project <PluginProject> --startup-project <PluginProject>
+```
+
+`tests/TayOs.Testing.Plugin` is a working example. `TayOsDbContextDesignFactory.CreateOptions()` lists
+the model plugins the platform migration is generated with.
+
 ## Sign-in and ownership
 
 Sign-in uses OpenID Connect (authorization code with PKCE) and is configured only through the
@@ -366,26 +397,40 @@ its `DisplayName` and a read-only `IFeatureCollection Features`. Core uses the
 `Microsoft.Extensions.Features` package for the collection (its types are in the
 `Microsoft.AspNetCore.Http.Features` namespace) and doesn't reference the ASP.NET Core framework.
 
+`IConnectedAccount` derives from `IFeatureHost` (`Features` and `ChangeToken`), which has the
+`Get<T>`, `Has<T>` and `Require<T>` extensions. The public feature contracts live in Core:
+`TayOs.Mail` (`IInboxChangesFeature`, `IConversationFeature`, `IMessageLinkFeature`, `IMailMoveFeature`
+and the records they use) and `TayOs.Calendar` (`ICalendarReadFeature`, `ICalendarWriteFeature`). The
+provider contracts are in `TayOs.Accounts`: `IAccountProvider`, `AccountProviderBase`, `AccountBinding`,
+`IAccessTokenSource`, `DelegatedTokens`, `AccountGrant`, `ProviderAccount` and
+`AccountProviderRegistration`, so a provider assembly can be built against Core alone.
+
 `IConnectedAccountResolver.GetAsync(alias, ct)` binds an account for one job or request
 from the current user's stored grant, capabilities and settings, with a token source that refreshes itself.
 It never caches or shares accounts, so each call reads only that user's grant. A job that has
 already read the grant, and fences its own writes on that grant's revision, binds it with the
 internal `IConnectedAccountBinder.Bind(grant)` instead of reading it again. Read a feature with
 `account.Get<T>()` or `account.Has<T>()`. `account.Require<T>()` throws
-`AccountFeatureUnavailableException` when it's missing: `NotAllowed` when the provider supports the
-feature but the grant or settings don't allow it, or `NotSupported` when the provider can't. The job
-worker maps these to the Reconnect status and a permanent `feature_not_supported` failure
+`FeatureUnavailableException` when it's missing: `NotAllowed` when the provider supports the
+feature but the grant or settings don't allow it, or `NotSupported` when the provider can't. Its
+message names only the feature and the source kind (from the `FeatureSupport` the resolver sets). The
+job worker maps these to the Reconnect status and a permanent `feature_not_supported` failure
 (`AccountFeatureFailures.ToJobFailure`). A feature's presence is a snapshot, not an authorization
 check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision and `CleanupEnabled`.
 
-Each provider is an internal `IAccountProvider` in `src/os-web/Services/AccountProviders.cs`
-(`GraphAccountProvider`, `GoogleAccountProvider`). It owns its kind and label, its sign-in scopes, the
-OAuth code exchange and user info, and `BindFeatures`, which adds the features one account has.
+Each provider is an `IAccountProvider` in `src/os-web/Services/AccountProviders.cs`
+(`GraphAccountProvider`, `GoogleAccountProvider`). It owns its kind and label, its `SupportedFeatures`
+and `BindFeatures`, which adds the features one account has. Its static `ReadConfiguration` builds an
+`AccountProviderRegistration` (client, authorization, token and user info endpoints, sign-in scopes and
+extra authorization parameters) from its environment variables. Providers never run OAuth: the host's
+`ConnectedAccountOAuthHandler` maps the registration onto `OAuthOptions` and runs the PKCE code
+exchange and user info read, and `DelegatedTokenRefresher` refreshes tokens from the same record. Only
+the host uses the ASP.NET Core OAuth types.
 Messages take their names from the account's `AccountProviderKind`: `Label` for the account,
 `CalendarLabel` for its calendar and `Service` for the company behind its APIs. Don't branch on the
 provider ID.
 
-Calendar code uses two features from `src/os-web/Services/AccountFeatures.cs`.
+Calendar code uses two features; os-web implements them in `src/os-web/Services/AccountFeatures.cs`.
 `ICalendarReadFeature` reads the account's calendars (`ProviderCalendar`) for a window; both providers
 bind it when the grant includes calendar access. It renews an expiring token, refreshes a rejected one
 once and reads again, and reports an unreadable token response as `CalendarPayloadException`.
@@ -395,33 +440,34 @@ registered `Calendars.ReadWrite` as part of it; the Calendar
 pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
 
-Mail code uses four features from the same file. Both providers bind `IInboxChangesFeature` (Graph
+Mail code uses four features, implemented in the same file. Both providers bind `IInboxChangesFeature` (Graph
 delta or Gmail history from a cursor, read by `SyncInboxJobHandler`) and `IConversationFeature`
-(whole conversations for Inbox triage) when the grant includes mail. `IMailMoveFeature` moves one
+(whole conversations for Inbox triage) when the grant includes mail. A conversation that can't be read
+in full throws `AccountProviderException` with `Incomplete`, which triage records as that thread's error. `IMailMoveFeature` moves one
 confirmed message for cleanup. It's bound only when the owner enabled cleanup, a component
 registered the cleanup scopes and the provider's `IMailboxCleanupWriter` is registered under its
 provider ID. `ApplyCleanupPlanJobHandler` passes its approval check as the move's `authorize`
-callback, so the plan, lease and grant are rechecked before every send. Only Outlook binds
+callback (a `ProviderRequestCheck`), so the plan, lease and grant are rechecked before every send. Only Outlook binds
 `IMessageLinkFeature`, which the Mail pane uses to link to the original message.
 
 To add a provider:
 
-1. Add an `IAccountProvider` (usually deriving from `OAuthAccountProvider`) with its
-   `AccountProviderKind`, sign-in scopes, `SupportedFeatures` and `BindFeatures`.
+1. Add an `IAccountProvider` (usually deriving from `AccountProviderBase`) with its
+   `AccountProviderKind`, `SupportedFeatures` and `BindFeatures`.
 2. Register it in `ConnectedAccountOAuth.AddConnectedAccounts` with
    `TryAddKeyedSingleton<IAccountProvider, ...>(kind.Id)` and add its kind to `AccountProviderKinds`.
-3. Add its configuration to `ConnectedAccountSettings`, and have each component that supports it
-   register its delegated scopes with `AddConnectedAccountScopes`.
+3. Add a reader that returns its `AccountProviderConfiguration` to `ConnectedAccountSettings`, and have
+   each component that supports it register its delegated scopes with `AddConnectedAccountScopes`.
 
 To add a feature:
 
-1. Define its interface in os-web (Core if panes or other projects need it). Its methods take no
-   `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
-2. In each provider that supports it, set it in `BindFeatures` only when the binding allows it, for
-   example `binding.Allows(ConnectedAccountCapabilities.Mail)` for granted scopes,
-   `binding.Allows(capability, scope)` when the feature needs one scope of that capability, or
-   `binding.AllowsCleanup` for cleanup moves, and add it to `SupportedFeatures`.
-3. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an
+1. Define its public interface in Core (`TayOs.Mail`, `TayOs.Calendar` or a new area). Its methods
+   take no `HttpClient` or access token; the implementation gets them from the `AccountBinding`.
+2. Map it to the capability it needs in `ConnectedAccountScopes` (and register any scopes of its own
+   with `AddConnectedAccountScopes(..., typeof(TFeature), ...)`).
+3. In each provider that supports it, set it in `BindFeatures` only when `binding.Allows(typeof(TFeature))`
+   (or use `AccountProviderBase.Bind`), and add it to `SupportedFeatures`.
+4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an
    allowed grant and a missing scope or setting; don't treat `SupportedFeatures` as permission.
 
 ## Outlook requests

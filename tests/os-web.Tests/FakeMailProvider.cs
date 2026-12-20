@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using TayOs.Services;
+using Xunit;
 
 namespace TayOs.Tests;
 
@@ -99,37 +101,79 @@ internal sealed class FakeMailProvider
     public void FailInboxReadAfter(ProviderAccountKey mailbox, int pages, AccountProviderFailure failure) =>
         _mailboxes[mailbox].PendingFailure = (pages, failure);
 
-    public Task<OAuthTokenResponse> ExchangeAsync(HttpClient client, OAuthOptions options,
-        OAuthCodeExchangeContext exchange, CancellationToken ct)
+    /// <summary>
+    /// The provider's token and user info endpoints, for the host's OAuth backchannel. The code exchange checks the PKCE
+    /// verifier and client secret, and only the user info request carries the access token.
+    /// </summary>
+    public HttpMessageHandler OAuthEndpoints => new Endpoints(this);
+
+    private async Task<HttpResponseMessage> ExchangeAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
         ExchangeAttempts++;
-        if (!_codes.Remove(exchange.Code, out var code)
-            || exchange.Properties.GetString(OAuthConstants.CodeVerifierKey) is not { } verifier
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Null(request.Headers.Authorization);
+        var form = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(ct));
+        Assert.Equal("authorization_code", form["grant_type"].ToString());
+        Assert.Equal("synthetic", form["client_secret"].ToString());
+        Assert.EndsWith("/callback", form["redirect_uri"].ToString(), StringComparison.Ordinal);
+        if (!_codes.Remove(form["code"].ToString(), out var code)
+            || form[OAuthConstants.CodeVerifierKey].ToString() is not { Length: > 0 } verifier
             || WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))) != code.Challenge)
         {
-            return Task.FromResult(OAuthTokenResponse.Failed(new InvalidOperationException("The fake rejected the code or PKCE verifier.")));
+            return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":"invalid_grant"}""") };
         }
 
         GetMailbox(code.Mailbox);
-        var token = $"synthetic-access-{exchange.Code}";
+        var token = $"synthetic-access-{form["code"]}";
         _grants.Add(token, code.Mailbox);
         var values = new Dictionary<string, object>
         {
-            ["access_token"] = token, ["refresh_token"] = $"synthetic-refresh-{exchange.Code}",
+            ["access_token"] = token, ["refresh_token"] = $"synthetic-refresh-{form["code"]}",
             ["token_type"] = "Bearer", ["expires_in"] = 3600
         };
         if (code.Scope is not null)
         {
             values.Add("scope", code.Scope);
         }
-        return Task.FromResult(OAuthTokenResponse.Success(JsonSerializer.SerializeToDocument(values)));
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(values)) };
     }
 
-    public Task<ProviderAccount?> GetAccountAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct)
+    private HttpResponseMessage GetUserInfo(HttpRequestMessage request)
     {
-        ct.ThrowIfCancellationRequested();
-        return Task.FromResult(_grants.TryGetValue(accessToken, out var mailbox) ? GetMailbox(mailbox).Profile : null);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+        if (!_grants.TryGetValue(request.Headers.Authorization?.Parameter ?? "", out var mailbox))
+        {
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+        var profile = GetMailbox(mailbox).Profile;
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { sub = profile.Id, email = profile.DisplayName }))
+        };
+    }
+
+    private sealed class Endpoints(FakeMailProvider provider) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                return request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal)
+                    ? await provider.ExchangeAsync(request, ct)
+                    : provider.GetUserInfo(request);
+            }
+            catch (AccountProviderException ex)
+            {
+                return new HttpResponseMessage(ex.Failure switch
+                {
+                    AccountProviderFailure.ReconnectRequired => HttpStatusCode.Unauthorized,
+                    AccountProviderFailure.Throttled => HttpStatusCode.TooManyRequests,
+                    _ => HttpStatusCode.ServiceUnavailable
+                });
+            }
+        }
     }
 
     public Task<IReadOnlyList<EmailMessage>> ListMessagesAsync(ProviderAccountKey mailbox, CancellationToken ct)
@@ -147,8 +191,7 @@ internal sealed class FakeMailProvider
         var account = ProviderAccountKey.For(binding);
         if (binding.Grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Mail))
         {
-            features.Set<IInboxChangesFeature>(new InboxChangesFeature(binding,
-                (_, request, ct) => ReadInboxChangesAsync(account, request, ct)));
+            features.Set<IInboxChangesFeature>(new Inbox(binding, this, account));
         }
         if (binding.Grant.CleanupEnabled && binding.Grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Mail))
         {
@@ -224,6 +267,12 @@ internal sealed class FakeMailProvider
         return Task.CompletedTask;
     }
 
+    private sealed class Inbox(AccountBinding binding, FakeMailProvider provider, ProviderAccountKey account) : InboxChangesFeature(binding)
+    {
+        protected override Task<InboxChanges> ReadPageAsync(HttpClient client, InboxReadRequest request, CancellationToken ct) =>
+            provider.ReadInboxChangesAsync(account, request, ct);
+    }
+
     private sealed class Writer(FakeMailProvider provider, ProviderAccountKey account) : IMailboxCleanupWriter
     {
         public async Task<CleanupWriteResult> MoveAsync(HttpClient client, string accessToken, string messageId, string destinationId,
@@ -258,45 +307,36 @@ internal sealed class FakeMailProvider
     }
 }
 
-/// <summary>Sends the connect flow's code exchange and user info to the fake mailbox provider.</summary>
+/// <summary>Binds the fake mailbox provider's accounts. The host runs the connect flow against <see cref="FakeMailProvider.OAuthEndpoints"/>.</summary>
 internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountProvider
 {
     public AccountProviderKind Kind { get; } = new("fake", "Fake");
-    public IReadOnlyList<string> SignInScopes => [];
     public IReadOnlyCollection<Type> SupportedFeatures => [];
-
-    public Task<OAuthTokenResponse> ExchangeCodeAsync(HttpClient client, OAuthOptions options,
-        OAuthCodeExchangeContext exchange, CancellationToken ct) => provider.ExchangeAsync(client, options, exchange, ct);
-
-    public Task<ProviderAccount?> GetUserInfoAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
-        provider.GetAccountAsync(client, endpoint, accessToken, ct);
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features) => provider.BindMailFeatures(binding, features);
 }
 
 /// <summary>
-/// A provider with <paramref name="real"/>'s kind, scopes and supported features whose accounts read their calendars from
+/// A provider with <paramref name="real"/>'s kind and supported features whose accounts read their calendars from
 /// <paramref name="fake"/> through the real <see cref="CalendarReadFeature"/>.
 /// </summary>
 internal sealed class FakeCalendarAccountProvider(IAccountProvider real, FakeMailProvider fake) : IAccountProvider
 {
     public AccountProviderKind Kind => real.Kind;
-    public IReadOnlyList<string> SignInScopes => real.SignInScopes;
     public IReadOnlyCollection<Type> SupportedFeatures => real.SupportedFeatures;
-
-    public Task<OAuthTokenResponse> ExchangeCodeAsync(HttpClient client, OAuthOptions options,
-        OAuthCodeExchangeContext exchange, CancellationToken ct) => real.ExchangeCodeAsync(client, options, exchange, ct);
-
-    public Task<ProviderAccount?> GetUserInfoAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
-        real.GetUserInfoAsync(client, endpoint, accessToken, ct);
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
-        if (binding.Allows(ConnectedAccountCapabilities.Calendar))
+        if (binding.Allows(typeof(ICalendarReadFeature)))
         {
-            features.Set<ICalendarReadFeature>(new CalendarReadFeature(binding,
-                (grant, from, until, ct) => fake.ReadCalendarsAsync(ProviderAccountKey.For(binding), grant, from, until, ct)));
+            features.Set<ICalendarReadFeature>(new CalendarReadFeature(binding, new Reader(fake, ProviderAccountKey.For(binding))));
         }
+    }
+
+    private sealed class Reader(FakeMailProvider fake, ProviderAccountKey account) : IProviderCalendarReader
+    {
+        public Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
+            CancellationToken ct) => fake.ReadCalendarsAsync(account, grant, from, until, ct);
     }
 }
 
@@ -304,14 +344,7 @@ internal sealed class FakeCalendarAccountProvider(IAccountProvider real, FakeMai
 internal sealed class TestAccountProvider(Action<AccountBinding, IFeatureCollection> bind) : IAccountProvider
 {
     public AccountProviderKind Kind { get; } = new("test", "Test");
-    public IReadOnlyList<string> SignInScopes => [];
     public IReadOnlyCollection<Type> SupportedFeatures => [];
-
-    public Task<OAuthTokenResponse> ExchangeCodeAsync(HttpClient client, OAuthOptions options,
-        OAuthCodeExchangeContext exchange, CancellationToken ct) => throw new NotSupportedException();
-
-    public Task<ProviderAccount?> GetUserInfoAsync(HttpClient client, string endpoint, string accessToken, CancellationToken ct) =>
-        throw new NotSupportedException();
 
     public void BindFeatures(AccountBinding binding, IFeatureCollection features) => bind(binding, features);
 }

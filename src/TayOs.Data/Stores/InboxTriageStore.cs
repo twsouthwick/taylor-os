@@ -6,8 +6,6 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed record TriageTarget(string Id, int Version, string? Fingerprint);
-internal sealed record TriageThread(string Key, string? ConversationId, TriageTarget[] Targets);
 internal sealed record TriageAttempt(Guid Grant, Guid Consent, Guid Sweep);
 internal sealed record SavedTriage(Guid Grant, int Version, string Fingerprint, BriefingSection Section,
     string Summary, string Why, string[] Actions);

@@ -17,9 +17,9 @@ internal static class AccountsPaneInputs
     private sealed class AccountsPaneSource(ConnectedAccountSettings settings, ConnectedAccountScopes scopes, IConnectedAccountStore store) : IAccountsPaneSource
     {
         public IReadOnlyList<AccountProvider> EnabledProviders { get; } =
-            settings.Enabled.Select(provider => new AccountProvider(provider.Label,
-                $"{ConnectedAccountOAuth.RoutePrefix}/{provider.Provider}/connect",
-                scopes.HasOptional(provider.Provider) ? $"{ConnectedAccountOAuth.RoutePrefix}/{provider.Provider}/connect-mail" : null)).ToArray();
+            settings.Enabled.Select(provider => new AccountProvider(provider.Provider.Kind.Label,
+                $"{ConnectedAccountOAuth.RoutePrefix}/{provider.ProviderId}/connect",
+                scopes.HasOptional(provider.ProviderId) ? $"{ConnectedAccountOAuth.RoutePrefix}/{provider.ProviderId}/connect-mail" : null)).ToArray();
 
         public async Task<PaneAccount[]> ListAsync(CancellationToken ct) =>
             (await store.ListAsync(ct)).Select(account =>

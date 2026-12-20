@@ -10,7 +10,7 @@ namespace TayOs.Services;
 /// Reads an Outlook account's calendars through Microsoft Graph with read-only requests. The account's
 /// <see cref="ICalendarReadFeature"/> calls it with the binding's current token.
 /// </summary>
-internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountSettings settings)
+internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountSettings settings) : IProviderCalendarReader
 {
     private const string CalendarList = "calendar list";
     private const string Events = "events";
@@ -20,7 +20,7 @@ internal sealed class GraphCalendarProvider(HttpClient client, ConnectedAccountS
     public async Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
         CancellationToken ct)
     {
-        if (settings.Find(ConnectedAccountSettings.Graph) is not { } registration || registration.ClientId != grant.ClientId)
+        if (settings.Find(ConnectedAccountSettings.Graph) is not { } registration || registration.Provider.ClientId != grant.ClientId)
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }

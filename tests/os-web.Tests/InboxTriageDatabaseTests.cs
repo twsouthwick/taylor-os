@@ -107,7 +107,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.Equal(2, agent.Runs.Count);
 
         archivedText = "Only this out-of-Inbox message changed.";
-        var newReader = new Reader(thread => thread.ConversationId is null ? throw InboxConversationReader.Incomplete()
+        var newReader = new Reader(thread => thread.ConversationId is null ? throw new AccountProviderException(AccountProviderFailure.Incomplete)
             : [Message("sent", archivedText, 0), Message("b", "Acknowledged", 1), Message("c", "Promotion", 2)]);
         await run.SyncAsync(false);
         await run.QueueAsync();
@@ -232,7 +232,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         private sealed class Feature(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize,
             AccountBinding binding) : IConversationFeature
         {
-            public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, Func<CancellationToken, Task> authorize,
+            public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, ProviderRequestCheck authorize,
                 CancellationToken ct)
             {
                 await authorize(ct);

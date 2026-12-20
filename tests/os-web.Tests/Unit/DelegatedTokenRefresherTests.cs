@@ -10,11 +10,11 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class DelegatedTokenRefresherTests
 {
-    private static readonly ConnectedAccountRegistration Registration = new(
-        "synthetic-provider", "Test provider", "https://accounts.example.test",
+    private static readonly AccountProviderRegistration Registration = new(
+        new AccountProviderKind("synthetic-provider", "Test provider"),
         "synthetic-client", "synthetic+secret&value",
         "https://provider.invalid/authorize", "https://provider.invalid/configured/token",
-        "https://provider.invalid/userinfo", ["offline_access"]);
+        "https://provider.invalid/userinfo", ["offline_access"], new Dictionary<string, string>());
 
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
     private readonly DelegatedTokenRefresher _refresher = new();

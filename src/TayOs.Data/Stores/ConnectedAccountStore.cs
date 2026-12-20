@@ -9,20 +9,7 @@ namespace TayOs.Services;
 internal sealed record ConnectedAccountInfo(string Id, string Provider, string DisplayName, bool CleanupEnabled = false,
     ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail);
 
-/// <summary>What a connection's grant lets Taylor OS read. Stored as an integer; never renumber.</summary>
-[Flags]
-internal enum ConnectedAccountCapabilities
-{
-    None = 0,
-    Mail = 1,
-    Calendar = 2,
-}
 internal sealed record ReconnectTarget(string Id, Guid Revision);
-internal sealed record DelegatedTokens(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAtUtc, string ClientId)
-{
-    public override string ToString() => nameof(DelegatedTokens);
-}
-internal sealed record ProviderAccount(string Id, string DisplayName);
 
 internal static class ConnectedAccountProviders
 {
@@ -258,13 +245,4 @@ internal sealed class ConnectedAccountStore(
         await transaction.CommitAsync(ct);
         return saved ? grant with { Tokens = tokens, ProtectedTokens = ciphertext } : null;
     }
-}
-
-/// <summary>A connected account's stored grant: its provider identity, tokens, granted capabilities and settings.</summary>
-internal sealed record AccountGrant(
-    string ConnectionId, string Provider, string ProviderAccountId, Guid Revision, DelegatedTokens Tokens, byte[] ProtectedTokens,
-    bool CleanupEnabled = false, ConnectedAccountCapabilities Capabilities = ConnectedAccountCapabilities.Mail,
-    string? DisplayName = null)
-{
-    public override string ToString() => $"{nameof(AccountGrant)} {{ {Provider} }}";
 }

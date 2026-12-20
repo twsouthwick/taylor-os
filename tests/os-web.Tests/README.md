@@ -198,9 +198,10 @@ Tests must not contact real providers or use real accounts.
   when `COPILOT_GITHUB_TOKEN` isn't set. Register fakes before calling
   either; earlier registrations take precedence.
 - **Graph and Google:** `ConnectedAccountTestHost` registers `FakeAccountProvider`, keyed like the
-  hosted `IAccountProvider`s, over `FakeMailProvider`. The fake seeds synthetic mailboxes and
+  hosted `IAccountProvider`s, over `FakeMailProvider`, and points the host's OAuth backchannel at the fake's
+  token and user info endpoints (`FakeMailProvider.OAuthEndpoints`). The fake seeds synthetic mailboxes and
   messages per owner and account, simulates connection failures, and records write attempts. Its
-  accounts get Inbox reads and cleanup moves through the real `InboxChangesFeature` and
+  accounts get Inbox reads and cleanup moves through the real `InboxChangesFeature` base and
   `MailMoveFeature`, so the account's token source runs as it does in production.
   `TestAccountResolver` binds a real resolver whose accounts get the features a test sets.
   `SyncInboxJobHandlerTests` call the handler directly with its deterministic Inbox change log

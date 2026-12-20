@@ -57,9 +57,12 @@ internal sealed class InboxTriageJob(InboxTriageStore store, InboxTriageInferenc
                     error = ex.UserMessage;
                     execution.Log.LogWarning("A conversation was not updated ({ErrorCode}).", ex.ErrorCode);
                 }
-                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+                catch (Exception ex) when (ex is AccountProviderException { Failure: AccountProviderFailure.Incomplete }
+                    || ex is HttpRequestException { StatusCode: HttpStatusCode.NotFound })
                 {
-                    error = InboxConversationReader.Incomplete().UserMessage;
+                    var incomplete = InboxConversationReader.IncompleteThread();
+                    error = incomplete.UserMessage;
+                    execution.Log.LogWarning("A conversation was not updated ({ErrorCode}).", incomplete.ErrorCode);
                 }
                 await store.SaveStepAsync(lease, alias, attempt, thread, results, error, ct);
             }
