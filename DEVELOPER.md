@@ -37,6 +37,7 @@ For self-hosting, see [README.md](README.md).
 | `src/TayOs.Panes/Overview` | The Overview pane (components, descriptor, summary models and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Overview` namespace. |
 | `src/TayOs.Panes/Workstreams` | The Workstreams pane (components, descriptor and scoped styles) in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.Workstreams` namespace. It renders job progress and raises cancel and retry through the shared pane context; job execution and persistence stay in the host and `TayOs.Data`. |
 | `src/TayOs.Panes/CopilotSessions` | The Copilot sessions pane (components, descriptor, contracts and scoped styles) in the shared Razor Class Library. It lists the owner's journaled Copilot sessions with a status filter and shows each session's events, polling active sessions, through `ICopilotSessionsPaneSource`. Content is rendered as plain text only. The host adapter reads `TayOs.Data`'s owner-scoped session store. |
+| `src/TayOs.Panes/AgentRuns` | The Agent runs pane shows the owner's manual, scheduled and dashboard-triggered runs. It reads job-backed history and cancels active runs through the host's owner-scoped adapter. |
 | `src/TayOs.Panes/Accounts` | The Accounts pane (components, descriptor and scoped styles) in the shared Razor Class Library. It uses `IAccountsPaneSource` for owner-scoped records and form destinations. The web host owns OAuth, provider configuration, and the antiforgery-protected POST endpoints. |
 | `src/TayOs.Panes/Mail` | The Mail pane (components, descriptor, Mail-only contracts and scoped styles) in the shared Razor Class Library. It reads and marks the saved Inbox through `IMailPaneInbox`, loads and changes the explicit mailbox selection through `IMailboxSelection`, and queues owner-scoped jobs through Core's `IAgentOrchestratorService`. Inbox queries, mailbox tools, provider sync and job execution stay in `TayOs.Mail`, behind Core interfaces. |
 | `src/TayOs.Panes/News` | The News pane (component, descriptor and scoped styles), colocated in the `TayOs.Panes` Razor Class Library under the `TayOs.Components.Panes.News` namespace. It lists, adds, imports, edits and removes owner-scoped subscriptions and reads the saved digest through `INewsSubscriptionStore`, and queues the owner's feed refresh through Core's `IAgentOrchestratorService`. Feed validation and fetching (`PublicHttpFetcher` and its SSRF policy), article reading, the refresh job and scheduler, and persistence stay in the host and `TayOs.Data`. The `TayOs.Panes` build check (Core and the ASP.NET Core shared framework only) applies. |
@@ -163,6 +164,13 @@ The handler binds only selected tool IDs and their exact account, calendar or fe
 claimed owner's scope. It checks authorization again just before dispatch and before returning the
 result to the worker. Bindings must resolve current grants and return a new authorization revision
 when a relevant grant or consent changes. No built-in tool is implicitly available.
+
+The **Agent runs** tab shows the status, timing, definition revision and trigger for each retained
+run. Selecting a failed or cancelled run shows the latest retained success for the same definition
+separately. Only successfully used, host-bound sources are attributed; labels and stable,
+credential-free links come from the tool binding, never the model. Cancellation uses the job queue's
+existing worker signal and finish fence. In-flight tool calls receive the run's cancellation token.
+See [retention and deletion](src/os-web/Data/README.md#retention-and-deletion).
 
 ### Module primitives
 

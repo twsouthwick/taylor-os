@@ -79,12 +79,13 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile CopilotClient? _client;
+    private volatile CopilotClient? _runClient;
 
     public async ValueTask<AIAgent> CreateAsync(Guid ownerId, AgentRequest request, CancellationToken cancellationToken)
     {
         // Fail before starting the runtime when the server has no GitHub token for Copilot.
         var token = ConfiguredToken(options.Value);
-        var client = await GetClientAsync(token, cancellationToken);
+        var client = await GetClientAsync(token, request.DiscardSessionFiles, cancellationToken);
         var state = new CopilotSessionErrors();
         return new CopilotAgent(request.Name, (prompt, ct) => RunTurnAsync(client, request, state, prompt, ct), state);
     }
@@ -172,7 +173,15 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         Extensions = new SessionExtensionOptions { Enabled = false },
         Git = new SessionGitOptions { EnableHostGitOperations = false },
         Instructions = new CreateSessionInstructionOptions { SkipCustomInstructions = true },
-        State = new SessionStateOptions { SkipEmbeddingRetrieval = true, EnableCrossSessionStore = false },
+        State = new SessionStateOptions
+        {
+            SkipEmbeddingRetrieval = true,
+            EnableCrossSessionStore = false,
+            InfiniteSessions = request.DiscardSessionFiles ? new InfiniteSessionConfig { Enabled = false } : null,
+            Memory = request.DiscardSessionFiles ? new() { Enabled = false } : null,
+            EmbeddingCacheStorage = request.DiscardSessionFiles ? EmbeddingCacheStorageMode.InMemory : null,
+            CreateSessionFsProvider = request.DiscardSessionFiles ? _ => new DiscardedSessionFiles() : null
+        },
         GitHub = new SessionGitHubOptions { TelemetryEnabled = false },
 
         Events = new SessionEventOptions { Streaming = false, OnEvent = state.Observe }
@@ -184,17 +193,55 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
             ? token
             : throw new AiProviderNotConfiguredException("Copilot");
 
-    internal CopilotClientOptions CreateClientOptions(string token) => new()
+    internal CopilotClientOptions CreateClientOptions(string token, bool discardSessionFiles = false) => new()
     {
         Mode = CopilotClientMode.Empty,
         Runtime = RuntimeConnection.ForInProcess(
             baseDirectory: options.Value.BaseDirectory ?? Path.Combine(Path.GetTempPath(), "tayos-copilot")),
+        SessionFs = discardSessionFiles ? new SessionFsConfig
+        {
+            InitialWorkingDirectory = "/workspace",
+            SessionStatePath = "/session",
+            Conventions = SessionFsSetProviderConventions.Posix
+        } : null,
         GitHub = new ClientGitHubOptions { Token = token, UseLoggedInUser = false }
     };
 
-    private async ValueTask<CopilotClient> GetClientAsync(string token, CancellationToken cancellationToken)
+    // A one-turn agent run has no resumable state. Route SDK session writes to a sink, not the host filesystem.
+    private sealed class DiscardedSessionFiles : SessionFsProvider
     {
-        if (_client is { } existing)
+        protected override Task<string> ReadFileAsync(string path, CancellationToken cancellationToken) =>
+            Task.FromException<string>(new FileNotFoundException());
+
+        protected override Task WriteFileAsync(string path, string content, int? mode, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        protected override Task AppendFileAsync(string path, string content, int? mode, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        protected override Task MakeDirectoryAsync(string path, bool recursive, int? mode, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        protected override Task<bool> ExistsAsync(string path, CancellationToken cancellationToken) => Task.FromResult(false);
+
+        protected override Task<SessionFsStatResult> StatAsync(string path, CancellationToken cancellationToken) =>
+            Task.FromException<SessionFsStatResult>(new FileNotFoundException());
+
+        protected override Task<IList<string>> ReadDirectoryAsync(string path, CancellationToken cancellationToken) =>
+            Task.FromResult<IList<string>>([]);
+
+        protected override Task<IList<SessionFsReaddirWithTypesEntry>> ReadDirectoryWithTypesAsync(string path, CancellationToken cancellationToken) =>
+            Task.FromResult<IList<SessionFsReaddirWithTypesEntry>>([]);
+
+        protected override Task RemoveAsync(string path, bool recursive, bool force, CancellationToken cancellationToken) =>
+            force ? Task.CompletedTask : Task.FromException(new FileNotFoundException());
+
+        protected override Task RenameAsync(string src, string dest, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private async ValueTask<CopilotClient> GetClientAsync(string token, bool discardSessionFiles, CancellationToken cancellationToken)
+    {
+        if ((discardSessionFiles ? _runClient : _client) is { } existing)
         {
             return existing;
         }
@@ -202,20 +249,32 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            if (_client is null)
+            if ((discardSessionFiles ? _runClient : _client) is { } started)
             {
-                // In-process hosting has no per-client environment; the SDK reads this before native startup.
-                Environment.SetEnvironmentVariable("COPILOT_TELEMETRY_DISABLED", "true");
-                var client = new CopilotClient(CreateClientOptions(token));
-                _client = await StartOrDisposeAsync(client, static async (c, ct) =>
-                {
-                    await c.StartAsync(ct);
-                    // Check the token once, so a rejected token fails as an entitlement problem rather than being retried.
-                    RequireAuthenticated(await c.GetAuthStatusAsync(ct));
-                }, cancellationToken);
+                return started;
             }
 
-            return _client;
+            // SessionFs is client-wide: the SDK requires a provider on every session of a configured client.
+            // In-process hosting has no per-client environment; the SDK reads this before native startup.
+            Environment.SetEnvironmentVariable("COPILOT_TELEMETRY_DISABLED", "true");
+            var client = new CopilotClient(CreateClientOptions(token, discardSessionFiles));
+            await StartOrDisposeAsync(client, static async (c, ct) =>
+            {
+                await c.StartAsync(ct);
+                // Check the token once, so a rejected token fails as an entitlement problem rather than being retried.
+                RequireAuthenticated(await c.GetAuthStatusAsync(ct));
+            }, cancellationToken);
+
+            if (discardSessionFiles)
+            {
+                _runClient = client;
+            }
+            else
+            {
+                _client = client;
+            }
+
+            return client;
         }
         finally
         {
@@ -266,12 +325,9 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
 
     public async ValueTask DisposeAsync()
     {
-        if (_client is not null)
-        {
-            await _client.DisposeAsync();
-        }
-
-        _gate.Dispose();
+        using var gate = _gate;
+        await using var client = _client;
+        await using var runClient = _runClient;
     }
 }
 

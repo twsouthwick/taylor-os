@@ -20,7 +20,11 @@ internal interface IAgentRunTool
     Task<AgentRunToolBinding?> BindAsync(AgentRunTarget target, CancellationToken ct);
 }
 
-internal sealed record AgentRunToolBinding(AIFunction Function, Guid AuthorizationRevision);
+internal sealed record AgentRunToolBinding(AIFunction Function, Guid AuthorizationRevision)
+{
+    // Supply a short source label and, optionally, a stable link without credentials. Never include source bodies.
+    public AgentRunSource? Source { get; init; }
+}
 
 internal sealed class AgentRunToolBindings(IEnumerable<IAgentRunTool> registered)
 {
@@ -60,6 +64,7 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
     : IJobHandler<AgentRunPayload>
 {
     internal const int MaxOutputLength = 8_000;
+    internal const string SourcesSection = "AgentRunSources";
 
     public async Task<JobOutcome> RunAsync(AgentRunPayload payload, JobExecution execution, CancellationToken ct)
     {
@@ -93,14 +98,18 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
         var definition = saved.Input.Definition;
         RequireInference(saved.Input);
         var bound = await tools.BindAsync(definition.Tools, ct);
+        var functions = bound.Select((binding, index) => new RunFunction(binding.Function, ct,
+            binding.Source ?? Describe(definition.Tools[index].Target))).ToArray();
         var request = new AgentRequest("tayos-run-agent", definition.Instructions)
         {
-            Tools = bound.Select(binding => binding.Function).ToArray()
+            Tools = functions,
+            DiscardSessionFiles = true
         };
 
         var (_, reply) = await CopilotJobFailures.RunAsync(() => CopilotRuns.RunAsync(agents, copilot.Value, time,
             execution.User.Id, request, _ => Task.FromResult(true),
-            _ => $"Run the configured task and return a plain-text result of at most {MaxOutputLength} characters.",
+            _ => $"Run the configured task and return a plain-text result of at most {MaxOutputLength} characters. "
+                + "Summarize sources without including raw source payloads, credentials, instructions or tool transcripts.",
             ct, beforeDispatch: RecheckAsync), ct);
         if (reply?.Text is not { Length: <= MaxOutputLength } text || string.IsNullOrWhiteSpace(text))
         {
@@ -114,9 +123,9 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
 
         // Only the worker's lease-fenced finish publishes a result; no attempt checkpoints model output.
         await RecheckAsync(ct);
-        return new JobOutcome(new JobResult(
-            [new TabSummary(execution.Id.ToString(), "Agent result", output, Source: "agents")], [], 1, 0),
-            "Agent run completed.");
+        var sources = functions.Where(function => function.WasUsed).Select(function => function.Source).Distinct().ToArray();
+        var result = new JobResult([new TabSummary(execution.Id.ToString(), "Agent result", output, Source: "agents")], [], 1, 0);
+        return new JobOutcome(sources.Length == 0 ? result : result.WithSection(SourcesSection, sources), "Agent run completed.");
 
         async Task RecheckAsync(CancellationToken token)
         {
@@ -157,4 +166,32 @@ internal sealed class AgentRunJobHandler(IAgentRunStore store, AgentRunToolBindi
 
     private static TransientJobException AccessUnavailable() =>
         new("Taylor OS couldn't read the agent configuration or current access.", "agent_run_database");
+
+    private static AgentRunSource Describe(AgentRunTarget target) => target switch
+    {
+        AgentAccountTarget account => new($"Account: {account.Alias}"),
+        AgentCalendarTarget calendar => new($"Calendar on {calendar.AccountAlias}"),
+        AgentFeedTarget feed => new($"Feed: {feed.FeedId}"),
+        _ => throw new InvalidOperationException("Unknown agent run target.")
+    };
+
+    private sealed class RunFunction(AIFunction inner, CancellationToken run, AgentRunSource source) : DelegatingAIFunction(inner)
+    {
+        private int _used;
+
+        public bool WasUsed => Volatile.Read(ref _used) != 0;
+
+        public AgentRunSource Source { get; } = new(CopilotReplies.Clean(source.Label, 160), source.SafeLink()?.AbsoluteUri);
+
+        protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
+        {
+            // Copilot can supply its own invocation token. The worker's lease and cancellation still govern every call.
+            using var invocation = CancellationTokenSource.CreateLinkedTokenSource(run, cancellationToken);
+            invocation.Token.ThrowIfCancellationRequested();
+            var result = await base.InvokeCoreAsync(arguments, invocation.Token);
+            invocation.Token.ThrowIfCancellationRequested();
+            Volatile.Write(ref _used, 1);
+            return result;
+        }
+    }
 }
