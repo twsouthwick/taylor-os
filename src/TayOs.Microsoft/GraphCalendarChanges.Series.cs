@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace TayOs.Services;
+namespace TayOs.Providers.Microsoft;
 
 internal sealed partial class GraphCalendarChanges
 {
@@ -49,7 +49,8 @@ internal sealed partial class GraphCalendarChanges
     {
         { ValueKind: JsonValueKind.Array } value => value.EnumerateArray().ToArray(),
         { ValueKind: JsonValueKind.Null } => [],
-        _ => throw new JobFailedException("calendar_unsupported", "Microsoft did not return recurrence exception and cancellation data."),
+        _ => throw new CalendarChangeFailureException("calendar_unsupported",
+            "Microsoft did not return recurrence exception and cancellation data."),
     };
 
     private static void VerifyMaster(SeriesState state, string tag)
@@ -103,7 +104,7 @@ internal sealed partial class GraphCalendarChanges
         return Text(current, "type") == Text(item, "type")
             && (Text(item, "seriesMasterId") is not { } parent || Text(current, "seriesMasterId") == parent)
             && Original(current) is { } original
-            ? original : throw new JobFailedException("calendar_unsupported",
+            ? original : throw new CalendarChangeFailureException("calendar_unsupported",
                 "Microsoft did not identify the original start of a recurring occurrence.");
     }
 

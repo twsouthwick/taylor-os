@@ -1,32 +1,28 @@
 using System.Net;
 using System.Text.Json;
-using Microsoft.Kiota.Serialization.Json;
+using Microsoft.Extensions.DependencyInjection;
 using TayOs.Services;
-using TayOs.Tests.Infrastructure;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Providers.Microsoft.Tests;
 
 [Trait("Category", "Unit")]
 public sealed class GraphCalendarProviderTests
 {
-    private const string ClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
     private static readonly DateTimeOffset Start = new(2026, 3, 9, 0, 0, 0, TimeSpan.Zero);
 
     [Theory]
     [InlineData("accepted", "declined", true)]
     [InlineData("declined", "accepted", false)]
     [InlineData("notResponded", "declined", true)]
-    public void GraphUsesTheCalendarsResponseNotAnotherAttendees(string own, string other, bool blocksTime)
+    public async Task GraphUsesTheCalendarsResponseNotAnotherAttendees(string own, string other, bool blocksTime)
     {
-        using var doc = JsonDocument.Parse($$$"""
+        var entry = await ReadEventAsync($$$"""
             {"id":"event","iCalUId":"meeting","subject":"Meeting","isAllDay":false,"isCancelled":false,"showAs":"busy",
             "start":{"dateTime":"2026-03-09T10:00:00.0000000","timeZone":"UTC"},
             "end":{"dateTime":"2026-03-09T11:00:00.0000000","timeZone":"UTC"},
             "responseStatus":{"response":"{{{own}}}"},"attendees":[{"status":{"response":"{{{other}}}"}}]}
             """);
-        var entry = GraphCalendarProvider.ParseEvent(new JsonParseNode(doc.RootElement)
-            .GetObjectValue(Microsoft.Graph.Models.Event.CreateFromDiscriminatorValue));
         Assert.Equal(blocksTime, entry.BlocksTime);
         Assert.Equal(Start.AddHours(10), entry.Start);
     }
@@ -38,7 +34,7 @@ public sealed class GraphCalendarProviderTests
     public async Task ReadsCalendarViewAndPreservesAllDayDatesAcrossAClockChange(string startTime, string endTime, string zone)
     {
         var paths = new List<string>();
-        using var client = new HttpClient(new StubTransport(request =>
+        using var transport = new StubTransport(request =>
         {
             Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal("graph.microsoft.com", request.RequestUri!.Host);
@@ -56,8 +52,8 @@ public sealed class GraphCalendarProviderTests
                      """,
                 _ => throw new InvalidOperationException("Unexpected provider request.")
             };
-        }));
-        var calendar = Assert.Single(await ReadAsync(client));
+        });
+        var calendar = Assert.Single(await ReadAsync(transport));
         Assert.Equal("Personal", calendar.Name);
         Assert.Equal("/v1.0/me/calendars?%24select=id,name", paths[0]);
         Assert.StartsWith("/v1.0/me/calendars/cal/calendarView?", paths[1]);
@@ -74,7 +70,7 @@ public sealed class GraphCalendarProviderTests
     [Fact]
     public async Task AShiftedAllDayEventInALegacyCustomZoneKeepsItsInstantsAndDoesNotBlockRefresh()
     {
-        using var client = new HttpClient(new StubTransport(request =>
+        using var transport = new StubTransport(request =>
             request.RequestUri!.AbsolutePath.EndsWith("/calendars", StringComparison.Ordinal)
                 ? """{"value":[{"id":"cal","name":"Personal"}]}"""
                 : """
@@ -87,9 +83,9 @@ public sealed class GraphCalendarProviderTests
                      "start":{"dateTime":"2026-03-09T10:00:00","timeZone":"UTC"},
                      "end":{"dateTime":"2026-03-09T11:00:00","timeZone":"UTC"}}
                   ]}
-                  """));
+                  """);
 
-        var calendar = Assert.Single(await ReadAsync(client));
+        var calendar = Assert.Single(await ReadAsync(transport));
         Assert.Equal(2, calendar.Events.Length);
         var legacy = calendar.Events[0];
         Assert.Equal("legacy", legacy.Id);
@@ -123,7 +119,7 @@ public sealed class GraphCalendarProviderTests
         }
 
         var requests = 0;
-        using var client = new HttpClient(new StubTransport(request =>
+        using var transport = new StubTransport(request =>
         {
             var uri = request.RequestUri!;
             Assert.Equal("outlook.timezone=\"UTC\"", Assert.Single(request.Headers.GetValues("Prefer")));
@@ -134,11 +130,11 @@ public sealed class GraphCalendarProviderTests
                 3 when uri.AbsoluteUri == continuation => Page(2, finalPath is null ? null : root + finalPath + query),
                 _ => throw new InvalidOperationException("Unexpected provider request.")
             };
-        }));
+        });
 
         if (finalPath is not null)
         {
-            var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
+            var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(transport));
             Assert.Equal("events", error.Stage);
             Assert.Equal("$['@odata.nextLink']", error.JsonPath);
             Assert.StartsWith(finalPath.StartsWith("AAMkSynthetic%3d", StringComparison.Ordinal)
@@ -147,18 +143,62 @@ public sealed class GraphCalendarProviderTests
         }
         else
         {
-            var calendar = Assert.Single(await ReadAsync(client));
+            var calendar = Assert.Single(await ReadAsync(transport));
             Assert.Equal(["event-1", "event-2"], calendar.Events.Select(e => e.Id));
         }
         Assert.Equal(3, requests);
     }
 
+    // A calendarView continuation is followed when its path matches the request path except for percent-escaping within a
+    // segment; an escaped '/' changes the segments, so it and any other path are rejected.
     [Theory]
-    [InlineData("/v1.0/me/calendars/A+b=/calendarView", "/v1.0/me/calendars/A%2Bb%3d/calendarView", true)]
-    [InlineData("/v1.0/me/calendars/a%2Fb/calendarView", "/v1.0/me/calendars/a/b/calendarView", false)]
-    [InlineData("/v1.0/me/calendars/a/calendarView", "/v1.0/me/calendars/a/events", false)]
-    public void CalendarPagingPathsIgnoreOnlyEscapingWithinASegment(string link, string request, bool same) =>
-        Assert.Equal(same, GraphSdkSession.CalendarPagingPath(link) == GraphSdkSession.CalendarPagingPath(request));
+    [InlineData("A+b=", "A+b=/calendarView", true)]
+    [InlineData("A+b=", "A%2bb%3d/calendarView", true)]
+    [InlineData("a/b", "a/b/calendarView", false)]
+    [InlineData("a", "a/events", false)]
+    public async Task CalendarPagingPathsIgnoreOnlyEscapingWithinASegment(string calendarId, string linkPath, bool same)
+    {
+        const string root = "https://graph.microsoft.com/v1.0/me/calendars/";
+        var link = root + linkPath + "?%24skip=10";
+        string? requestPath = null;
+        var requests = 0;
+        using var transport = new StubTransport(request =>
+        {
+            if (++requests == 2)
+            {
+                requestPath = request.RequestUri!.AbsolutePath;
+            }
+            return requests switch
+            {
+                1 => $$"""{"value":[{"id":{{JsonSerializer.Serialize(calendarId)}},"name":"Personal"}]}""",
+                2 => Page("first", link),
+                3 => Page("second", null),
+                _ => throw new InvalidOperationException("Unexpected provider request.")
+            };
+        });
+
+        if (same)
+        {
+            var calendar = Assert.Single(await ReadAsync(transport));
+            Assert.Equal(2, calendar.Events.Length);
+            Assert.Equal(3, requests);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(transport));
+            Assert.Equal("events", error.Stage);
+            Assert.Equal("$['@odata.nextLink']", error.JsonPath);
+            Assert.StartsWith("the link doesn't match the request path.", error.Detail);
+            Assert.Contains($"Link: {link} Request: https://graph.microsoft.com{requestPath}?", error.Detail);
+            Assert.Equal(2, requests);
+        }
+
+        static string Page(string id, string? next) => $$"""
+            {"value":[{"id":{{JsonSerializer.Serialize(id)}},"isAllDay":false,"isCancelled":false,
+            "start":{"dateTime":"2026-03-09T10:00:00","timeZone":"UTC"},
+            "end":{"dateTime":"2026-03-09T11:00:00","timeZone":"UTC"} }],"@odata.nextLink":{{JsonSerializer.Serialize(next)}} }
+            """;
+    }
 
     [Theory]
     [InlineData("\"https://outside.example/v1.0/me/calendars\"")]
@@ -170,12 +210,12 @@ public sealed class GraphCalendarProviderTests
     public async Task RejectsInvalidContinuationsRatherThanReturningAPartialCalendarList(string nextLink)
     {
         var requests = 0;
-        using var client = new HttpClient(new StubTransport(_ =>
+        using var transport = new StubTransport(_ =>
         {
             requests++;
             return $$"""{"value":[],"@odata.nextLink":{{nextLink}}}""";
-        }));
-        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
+        });
+        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(transport));
         Assert.Equal("calendar list", error.Stage);
         Assert.Equal("$['@odata.nextLink']", error.JsonPath);
         Assert.DoesNotContain('\n', error.Detail ?? "");
@@ -188,7 +228,7 @@ public sealed class GraphCalendarProviderTests
     {
         const string page2 = "https://graph.microsoft.com/v1.0/me/calendars?$skiptoken=2";
         var calendarRequests = new List<string>();
-        using var client = new HttpClient(new StubTransport(request =>
+        using var transport = new StubTransport(request =>
         {
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Assert.Equal("outlook.timezone=\"UTC\"", Assert.Single(request.Headers.GetValues("Prefer")));
@@ -200,9 +240,9 @@ public sealed class GraphCalendarProviderTests
             return calendarRequests.Count == 1
                 ? $$"""{"value":[{"id":"a","name":"A"}],"@odata.nextLink":"{{page2}}"}"""
                 : $$"""{"value":[{"id":"b","name":"B"}],"@odata.nextLink":"{{page2}}"}""";
-        }));
+        });
 
-        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(transport));
 
         Assert.Equal("calendar list", error.Stage);
         Assert.Equal("$['@odata.nextLink']", error.JsonPath);
@@ -212,15 +252,15 @@ public sealed class GraphCalendarProviderTests
     [Fact]
     public async Task ReadsEveryCalendarListPage()
     {
-        using var client = new HttpClient(new StubTransport(request => request.RequestUri!.PathAndQuery switch
+        using var transport = new StubTransport(request => request.RequestUri!.PathAndQuery switch
         {
             "/v1.0/me/calendars?%24select=id,name" =>
                 """{"value":[{"id":"a","name":"A"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendars?%24select=id,name&%24skip=10"}""",
             "/v1.0/me/calendars?%24select=id,name&%24skip=10" => """{"value":[{"id":"b","name":"B"}],"@odata.nextLink":null}""",
             _ => """{"value":[]}"""
-        }));
+        });
 
-        var calendars = await ReadAsync(client);
+        var calendars = await ReadAsync(transport);
 
         Assert.Equal(["A", "B"], calendars.Select(c => c.Name));
     }
@@ -232,13 +272,13 @@ public sealed class GraphCalendarProviderTests
     public async Task MapsGraphFailuresWithoutRetrying(HttpStatusCode status, string failure)
     {
         var requests = 0;
-        using var client = new HttpClient(new StubTransport(_ =>
+        using var transport = new StubTransport(_ =>
         {
             requests++;
             return """{"error":{"code":"private-payload-value","message":"private-payload-value"}}""";
-        }, status));
+        }, status);
 
-        var error = await Assert.ThrowsAsync<AccountProviderException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => ReadAsync(transport));
 
         Assert.Equal(failure, error.Failure.ToString());
         Assert.Equal(1, requests);
@@ -250,13 +290,13 @@ public sealed class GraphCalendarProviderTests
     public async Task AServerErrorKeepsOnlyItsStatusAndIsNotRetried(string body, string contentType)
     {
         var requests = 0;
-        using var client = new HttpClient(new StubTransport(_ =>
+        using var transport = new StubTransport(_ =>
         {
             requests++;
             return body;
-        }, HttpStatusCode.ServiceUnavailable, contentType));
+        }, HttpStatusCode.ServiceUnavailable, contentType);
 
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => ReadAsync(transport));
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, error.StatusCode);
         Assert.DoesNotContain("private-payload-value", error.Message);
@@ -270,9 +310,9 @@ public sealed class GraphCalendarProviderTests
     [InlineData("""{"value":{}}""", "application/json", "$.value")]
     public async Task UnreadableCalendarListsFailAtAParserOwnedPath(string body, string contentType, string path)
     {
-        using var client = new HttpClient(new StubTransport(_ => body, HttpStatusCode.OK, contentType));
+        using var transport = new StubTransport(_ => body, HttpStatusCode.OK, contentType);
 
-        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(client));
+        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => ReadAsync(transport));
 
         Assert.Equal("calendar list", error.Stage);
         Assert.Equal(path, error.JsonPath);
@@ -282,33 +322,52 @@ public sealed class GraphCalendarProviderTests
     public async Task CancellationIsNotMappedToAProviderFailure()
     {
         using var cancellation = new CancellationTokenSource();
-        using var client = new HttpClient(new StubTransport(_ =>
+        using var transport = new StubTransport(_ =>
         {
             cancellation.Cancel();
             cancellation.Token.ThrowIfCancellationRequested();
             return "{}";
-        }));
-        var provider = new GraphCalendarProvider(client, Settings());
+        });
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.ReadCalendarsAsync(
-            new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId), Start, Start.AddDays(7), cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ReadAsync(transport, cancellation.Token));
     }
 
-    private static Task<ProviderCalendar[]> ReadAsync(HttpClient client)
+    [Fact]
+    public async Task AGrantFromAnotherAppRegistrationMustReconnectWithoutARequest()
     {
-        var provider = new GraphCalendarProvider(client, Settings());
-        return provider.ReadCalendarsAsync(new("synthetic-access", "synthetic-refresh", Start.AddDays(1), ClientId),
-            Start, Start.AddDays(7), default);
+        var requests = 0;
+        using var transport = new StubTransport(_ =>
+        {
+            requests++;
+            return "{}";
+        });
+
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => ReadAsync(transport, isCurrentClient: false));
+
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, error.Failure);
+        Assert.Equal(0, requests);
     }
 
-    private static ConnectedAccountSettings Settings() => TestAccountProviders.Settings(key => key switch
+    private static async Task<CalendarEvent> ReadEventAsync(string json)
     {
-        "GRAPH_CLIENT_ID" => ClientId,
-        "GRAPH_CLIENT_SECRET" => "synthetic-secret",
-        "GRAPH_TENANT_ID" => "common",
-        "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
-        _ => null
-    });
+        using var transport = new StubTransport(request =>
+            request.RequestUri!.AbsolutePath.EndsWith("/calendars", StringComparison.Ordinal)
+                ? """{"value":[{"id":"cal","name":"Personal"}]}"""
+                : $$"""{"value":[{{json}}]}""");
+        return Assert.Single(Assert.Single(await ReadAsync(transport)).Events);
+    }
+
+    private static async Task<ProviderCalendar[]> ReadAsync(HttpMessageHandler transport, CancellationToken ct = default,
+        bool isCurrentClient = true)
+    {
+        var builder = MicrosoftTestServices.CreateBuilder();
+        builder.Services.AddHttpClient(MicrosoftTestServices.CalendarClient).ConfigurePrimaryHttpMessageHandler(() => transport);
+        using var host = builder.Build();
+        using var accountClient = MicrosoftTestServices.UnusedAccountClient("Calendar reads");
+        var feature = MicrosoftTestServices.Bind<ICalendarReadFeature>(host.Services, accountClient, "synthetic-access",
+            isCurrentClient: isCurrentClient);
+        return await feature.ReadCalendarsAsync(Start, Start.AddDays(7), ct);
+    }
 
     private sealed class StubTransport(Func<HttpRequestMessage, string> respond, HttpStatusCode status = HttpStatusCode.OK,
         string contentType = "application/json") : HttpMessageHandler

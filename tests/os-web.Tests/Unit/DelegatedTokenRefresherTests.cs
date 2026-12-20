@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -21,6 +22,36 @@ public sealed class DelegatedTokenRefresherTests
 
     private DelegatedTokens ExistingTokens =>
         new("original-access", "original+refresh&value", _time.GetUtcNow().AddMinutes(-1), Registration.ClientId);
+
+    [Fact]
+    public async Task RefreshUsesTheRefreshGrantAndMapsRejectionToReconnect()
+    {
+        var registration = Registration with { Kind = TestAccountProviders.GraphKind };
+        var tokens = ExistingTokens;
+        var status = HttpStatusCode.OK;
+        using var client = new HttpClient(new StubTransport(async (request, ct) =>
+        {
+            var form = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(ct));
+            Assert.Equal(("refresh_token", tokens.RefreshToken, tokens.ClientId),
+                (form["grant_type"].ToString(), form["refresh_token"].ToString(), form["client_id"].ToString()));
+            return JsonResponse(status, status == HttpStatusCode.OK
+                ? """{"access_token":"new-access","token_type":"Bearer","expires_in":3600}"""
+                : """{"error":"invalid_grant"}""");
+        }));
+        var now = _time.GetUtcNow();
+
+        var refreshed = await _refresher.RefreshAsync(client, registration, tokens, now, default);
+        Assert.Equal(("new-access", tokens.RefreshToken, now.AddHours(1)),
+            (refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAtUtc));
+
+        status = HttpStatusCode.BadRequest;
+        var rejected = await Assert.ThrowsAsync<AccountProviderException>(() =>
+            _refresher.RefreshAsync(client, registration, tokens, now, default));
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, rejected.Failure);
+        var wrongClient = await Assert.ThrowsAsync<AccountProviderException>(() =>
+            _refresher.RefreshAsync(client, registration, tokens with { ClientId = "previous" }, now, default));
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, wrongClient.Failure);
+    }
 
     [Theory]
     [InlineData("""{"access_token":"issued-access","expires_in":3600,"token_type":"Bearer"}""", null)]

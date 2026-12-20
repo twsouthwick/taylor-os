@@ -243,11 +243,9 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         services.AddScoped<CleanupPlanStore>();
         // Cleanup moves go through each account's real move feature, bound by the real providers, to the recording writer.
         services.AddOptions().AddSingleton<ConnectedAccountScopes>();
-        SyncInboxJobHandler.AddConnectedAccountScopes(services);
-        MailboxCleanupWriter.AddConnectedAccountScopes(services);
-        services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountProviders.Graph, (provider, _) =>
-            new GraphAccountProvider(provider.GetRequiredService<TimeProvider>()));
+        services.AddTestMicrosoft();
         services.AddTestGoogle();
+        services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
         services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Google);
         foreach (var provider in registerWriters ? [ConnectedAccountProviders.Graph, ConnectedAccountProviders.Google] : Array.Empty<string>())
         {

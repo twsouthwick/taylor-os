@@ -2,11 +2,12 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Microsoft.Graph.Me.Calendars.Item.Events;
 using Microsoft.Graph.Models;
 using Microsoft.Kiota.Abstractions;
 using TayOs.Models;
 
-namespace TayOs.Services;
+namespace TayOs.Providers.Microsoft;
 
 /// <summary>
 /// Outlook calendar preview and changes. Every request is built with the Microsoft Graph SDK's request builders and sent
@@ -15,9 +16,6 @@ namespace TayOs.Services;
 /// </summary>
 internal sealed partial class GraphCalendarChanges(HttpClient client)
 {
-    /// <summary>The delegated scope calendar changes need. Calendar grants include it while changes are registered.</summary>
-    internal const string WriteScope = "Calendars.ReadWrite";
-
     private const int EventLimit = 500;
     private const int ScanLimit = 5000;
     private const string SourceProperty = "String {6d3f2a8e-5b7c-4e19-9a42-1c8b7e0f3d55} Name CalendarUtilitiesSource";
@@ -45,7 +43,7 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
         if (source.ProviderAccountId == destination.ProviderAccountId
             && request.Source.CalendarId == request.Destination.CalendarId)
         {
-            throw new JobFailedException("same_calendar", "Choose a different destination calendar.");
+            throw new CalendarChangeFailureException("same_calendar", "Choose a different destination calendar.");
         }
         var origin = await ReadCalendar(request.Source, source, writable: false, ct);
         return await PreviewImport(origin, target, from, until, request.RemoveMissing, ct);
@@ -189,7 +187,7 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
         }
         if (writable && !True(data, "canEdit"))
         {
-            throw new JobFailedException("calendar_read_only", "The destination Outlook calendar is not writable.");
+            throw new CalendarChangeFailureException("calendar_read_only", "The destination Outlook calendar is not writable.");
         }
         return new(graph, selection.CalendarId, Text(data, "name") ?? "Unnamed calendar", grant);
     }
@@ -210,7 +208,8 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
         }
         catch (CalendarChangeRejectedException)
         {
-            throw new JobFailedException("calendar_range", $"Choose a UTC date range of 1 to {CalendarChangeRequest.MaxDays} days.");
+            throw new CalendarChangeFailureException("calendar_range",
+                $"Choose a UTC date range of 1 to {CalendarChangeRequest.MaxDays} days.");
         }
     }
 
@@ -225,7 +224,7 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
 
     private static string[]? Expand(string? expand) => expand is null ? null : [expand];
 
-    private static Microsoft.Graph.Me.Calendars.Item.Events.EventsRequestBuilder Events(Calendar calendar) =>
+    private static EventsRequestBuilder Events(Calendar calendar) =>
         calendar.Graph.Client.Me.Calendars[calendar.Id].Events;
 
     private static RequestInformation View(Calendar calendar, DateTimeOffset from, DateTimeOffset until, string? expand = null) =>
@@ -334,14 +333,17 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
             case HttpStatusCode.NotFound or HttpStatusCode.Gone or HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict:
                 throw Stale();
             case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
-                throw new JobReconnectException("Microsoft denied calendar access. Check the account connection and calendar permissions.");
+                throw new CalendarChangeFailureException("reconnect",
+                    "Microsoft denied calendar access. Check the account connection and calendar permissions.",
+                    CalendarChangeFailureKind.ReconnectRequired);
             case HttpStatusCode.BadRequest or HttpStatusCode.NotImplemented or HttpStatusCode.UnprocessableEntity:
                 throw Unsupported();
         }
         if (write && (!response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.Accepted))
         {
-            throw new TransientJobException("Outlook did not confirm the calendar change. Review a fresh preview before retrying.",
-                "calendar_write_unconfirmed");
+            throw new CalendarChangeFailureException("calendar_write_unconfirmed",
+                "Outlook did not confirm the calendar change. Review a fresh preview before retrying.",
+                CalendarChangeFailureKind.OutcomeUnconfirmed);
         }
         response.EnsureSuccessStatusCode();
     }
@@ -385,17 +387,18 @@ internal sealed partial class GraphCalendarChanges(HttpClient client)
             value = $"W/\"{key}\"";
         }
         return EntityTagHeaderValue.TryParse(value, out var tag) && tag.Tag != "*" && tag.Tag != "\"\""
-            ? tag.ToString() : throw new JobFailedException("calendar_no_version",
+            ? tag.ToString() : throw new CalendarChangeFailureException("calendar_no_version",
                 "Microsoft did not provide a version needed to safely change an appointment.");
     }
 
-    private static JobFailedException Stale() => new("calendar_stale",
+    private static CalendarChangeFailureException Stale() => new("calendar_stale",
         "The Outlook calendar or an appointment changed after review. Create a fresh preview.");
-    private static JobFailedException Unsupported() => new("calendar_unsupported",
+    private static CalendarChangeFailureException Unsupported() => new("calendar_unsupported",
         "Microsoft did not return supported event or recurrence data. These changes cannot be made safely.");
-    private static JobFailedException Paging(string detail) =>
+    private static CalendarChangeFailureException Paging(string detail) =>
         new("calendar_paging", $"Microsoft returned an invalid calendar continuation: {detail}.");
-    private static JobFailedException Limit() => new("calendar_limit", "Too many Outlook events matched. Choose a smaller date range.");
+    private static CalendarChangeFailureException Limit() =>
+        new("calendar_limit", "Too many Outlook events matched. Choose a smaller date range.");
 
     private sealed record Calendar(GraphSdkSession Graph, string Id, string Name, GraphCalendarAccess Grant);
 }

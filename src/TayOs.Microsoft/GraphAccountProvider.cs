@@ -1,32 +1,24 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 
-namespace TayOs.Services;
-
-internal static class AccountProviderFeatures
-{
-    /// <summary>The features every mail and calendar provider binds.</summary>
-    internal static readonly Type[] Common =
-        [typeof(IInboxChangesFeature), typeof(IConversationFeature), typeof(ICalendarReadFeature), typeof(IMailMoveFeature)];
-
-    /// <summary>Binds cleanup moves when the owner enabled cleanup and the provider's cleanup writer is registered.</summary>
-    internal static IMailMoveFeature? MailMove(AccountBinding binding, string provider) =>
-        binding.Services.GetKeyedService<IMailboxCleanupWriter>(provider) is { } writer ? new MailMoveFeature(binding, writer) : null;
-
-    internal static bool IsCredential(string? value) =>
-        !string.IsNullOrEmpty(value) && value.All(c => c is > ' ' and <= '~');
-}
+namespace TayOs.Providers.Microsoft;
 
 /// <summary>Outlook accounts, through Microsoft Graph.</summary>
-internal sealed class GraphAccountProvider(TimeProvider time) : AccountProviderBase
+internal sealed class GraphAccountProvider : AccountProviderBase
 {
     internal static readonly AccountProviderKind ProviderKind = new(ConnectedAccountProviders.Graph, "Outlook")
     {
         Service = "Microsoft"
     };
-    internal static readonly string[] Scopes = ["openid", "profile", "email", "offline_access"];
+    internal const string MailReadScope = "Mail.Read";
+    internal const string MailCleanupScope = "Mail.ReadWrite";
+    internal const string CalendarReadScope = "Calendars.Read";
+    internal const string CalendarWriteScope = "Calendars.ReadWrite";
+    private static readonly string[] Scopes = ["openid", "profile", "email", "offline_access"];
     private const string EntraHost = "https://login.microsoftonline.com";
     private static readonly Type[] GraphFeatures =
-        [.. AccountProviderFeatures.Common, typeof(ICalendarWriteFeature), typeof(IMessageLinkFeature)];
+        [typeof(IInboxChangesFeature), typeof(IConversationFeature), typeof(ICalendarReadFeature),
+            typeof(IMailMoveFeature), typeof(ICalendarWriteFeature), typeof(IMessageLinkFeature)];
 
     public override AccountProviderKind Kind => ProviderKind;
     public override IReadOnlyCollection<Type> SupportedFeatures => GraphFeatures;
@@ -50,7 +42,7 @@ internal sealed class GraphAccountProvider(TimeProvider time) : AccountProviderB
         List<string> invalid = [];
         if (!Guid.TryParseExact(clientId, "D", out var graphClientId) || graphClientId == Guid.Empty)
             invalid.Add("GRAPH_CLIENT_ID");
-        if (!AccountProviderFeatures.IsCredential(secret))
+        if (string.IsNullOrEmpty(secret) || secret.Any(c => c is <= ' ' or > '~'))
             invalid.Add("GRAPH_CLIENT_SECRET");
         if (tenantId is null || (authority is not null && NormalizeTenant(tenantFromAuthority) != tenantId))
             invalid.Add("GRAPH_TENANT_ID or GRAPH_AUTHORITY");
@@ -67,15 +59,24 @@ internal sealed class GraphAccountProvider(TimeProvider time) : AccountProviderB
 
     public override void BindFeatures(AccountBinding binding, IFeatureCollection features)
     {
-        Bind<IInboxChangesFeature>(binding, features, () => new GraphInboxChangesFeature(binding, time));
-        Bind<IConversationFeature>(binding, features, () => new ConversationFeature(binding, InboxConversationReader.GraphAsync));
+        Bind<IInboxChangesFeature>(binding, features, () => new GraphInboxChangesFeature(binding,
+            binding.Services.GetService<TimeProvider>() ?? TimeProvider.System));
+        Bind<IConversationFeature>(binding, features, () => new GraphConversationFeature(binding));
         Bind<IMessageLinkFeature>(binding, features, () => OutlookMessageLink.Instance);
         Bind<ICalendarReadFeature>(binding, features, () =>
-            binding.Services.GetService<GraphCalendarProvider>() is { } reader ? new CalendarReadFeature(binding, reader) : null);
+            binding.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GraphCalendarReadFeature(binding,
+                    new GraphCalendarProvider(http.CreateClient(MicrosoftExtensions.CalendarClientName), binding.IsCurrentClient))
+                : null);
         // Only Outlook supports calendar changes. They need the write scope the calendar grant includes.
         Bind<ICalendarWriteFeature>(binding, features, () =>
-            binding.Services.GetService<GraphCalendarChanges>() is { } changes ? new GraphCalendarWriteFeature(binding, changes) : null);
-        Bind(binding, features, () => AccountProviderFeatures.MailMove(binding, Kind.Id));
+            binding.Services.GetService<IHttpClientFactory>() is { } http
+                ? new GraphCalendarWriteFeature(binding, new GraphCalendarChanges(http.CreateClient(MicrosoftExtensions.CalendarWriteClientName)))
+                : null);
+        Bind<IMailMoveFeature>(binding, features, () =>
+            binding.Grant.CleanupEnabled
+            && binding.Services.GetKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph) is { } writer
+                ? new MailMoveFeature(binding, writer) : null);
     }
 
     private static string? NormalizeTenant(string? value) => value switch

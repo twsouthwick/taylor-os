@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace TayOs.Services;
+namespace TayOs.Providers.Microsoft;
 
 internal sealed partial class GraphCalendarChanges
 {
@@ -134,7 +134,7 @@ internal sealed partial class GraphCalendarChanges
             var candidates = taggedSingles[eventKey].ToArray();
             if (candidates.Length > 1)
             {
-                throw new JobFailedException("calendar_duplicate",
+                throw new CalendarChangeFailureException("calendar_duplicate",
                     "Multiple Outlook appointments claim the same standalone source. Resolve the duplicate copies in Outlook and preview again.");
             }
             if (candidates.SingleOrDefault() is { ValueKind: JsonValueKind.Object } existing)

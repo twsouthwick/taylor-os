@@ -24,11 +24,12 @@ For self-hosting, see [README.md](README.md).
 
 | Path | What it is |
 |---|---|
-| `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Graph, Redis/HybridCache, and Copilot/AIAgent adapters. |
+| `src/os-web` | The Blazor Server host (`TayOs.dll`): routes, dashboard shell, authentication and authorization, production DI and hosted worker activation. The host composes providers and owns the Redis/HybridCache and Copilot/AIAgent adapters. |
 | `src/TayOs.Application` | Host-independent use-case policy. Owns Messages digest generation, including prompt minimization, reuse, ranking, and reply validation. May reference only Core and the .NET base framework. |
 | `src/TayOs.Core` | Shared dashboard contracts (`TayOs.Core.dll`): job kinds, work-item requests and progress, calendar snapshots and the seven-day `CalendarAgenda`, shared conversation and digest records, and narrow interfaces such as `IAgentOrchestratorService`. It must not reference EF Core, ASP.NET Core, provider SDKs or host configuration. |
 | `src/TayOs.Data` | PostgreSQL, EF migrations, owner-scoped stores, durable queue and persistence protection. May reference Core and `TayOs.Plugins`, not the dashboard or AppHost. |
 | `src/TayOs.Google` | Google OAuth registration data and Gmail and Calendar features. Uses the provider SDK and the Gmail and Calendar SDKs, not the web host. |
+| `src/TayOs.Microsoft` | Microsoft OAuth registration data and Outlook mail and calendar features. Uses the provider SDK and Microsoft Graph, not the web host. |
 | `src/TayOs.Rss` | RSS and OPML feed features, parsing, and fetch state migrations. Uses the provider SDK, not the web host. |
 | `src/TayOs.Plugins` | The provider SDK: `ITayOsBuilder` and provider registration, plus the EF extension points for plugins that own tables. See [database model plugins](#database-model-plugins). |
 | `src/TayOs.Panes` | The Razor Class Library for all dashboard panes, with one folder per pane, shared composition and layout, and fakeable input contracts. The project may reference only Core and the .NET and ASP.NET Core shared frameworks. The web host registers the panes and supplies production inputs. |
@@ -49,6 +50,7 @@ For self-hosting, see [README.md](README.md).
 | `tests/TayOs.Core.Tests` | Plain unit tests for `src/TayOs.Core` (contract rules, persisted enum and JSON shapes, dependency boundary). It references only Core, so it needs no Aspire, database or web host. |
 | `tests/TayOs.Data.Tests` | Database-free persistence unit tests. No Aspire, web host or container runtime. |
 | `tests/TayOs.Google.Tests` | Google configuration and Gmail and Calendar adapter tests using fake HTTP responses. No real accounts or host. |
+| `tests/TayOs.Microsoft.Tests` | Microsoft configuration and Outlook mail and calendar adapter tests using fake HTTP responses. No real accounts or host. |
 | `tests/TayOs.Panes.Tests` | Database-free tests for shared pane composition, layout, identity and namespace boundaries, plus bUnit tests in one folder per pane. The namespace boundary test scans the `TayOs.Panes` assembly (signatures, attributes and resolved IL, including generated Razor code) and reports the source and target types when one concrete pane namespace uses another. The root `TayOs.Components.Panes` namespace and other non-pane namespaces such as `Layout` are shared. |
 | `tests/TayOs.Panes.Tests/Overview` | bUnit tests that render the Overview pane from synthetic work items. No Aspire, database or credentials. |
 | `tests/TayOs.Panes.Tests/Workstreams` | bUnit tests that render the Workstreams pane from synthetic job states and fake cancel and retry callbacks. No Aspire, database or credentials. |
@@ -441,14 +443,14 @@ job worker maps these to the Reconnect status and a permanent `feature_not_suppo
 check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision and `CleanupEnabled`.
 
 Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
-while `GraphAccountProvider` lives in `src/os-web/Services`. A provider owns its kind and label, its `SupportedFeatures`
+while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label, its `SupportedFeatures`
 and `BindFeatures`, which adds the features one account has. Its static `ReadConfiguration` builds an
 `AccountProviderRegistration` (client, authorization, token and user info endpoints, sign-in scopes and
 extra authorization parameters) from its environment variables. Providers never run OAuth: the host's
 `ConnectedAccountOAuthHandler` maps the registration onto `OAuthOptions` and runs the PKCE code
 exchange and user info read, and `DelegatedTokenRefresher` refreshes tokens from the same record. Only
-the host uses the ASP.NET Core OAuth types. The host enables the Google account provider only when
-Google OAuth settings and the callback origin are valid.
+the host uses the ASP.NET Core OAuth types. The host enables each account provider only when its OAuth
+settings and the callback origin are valid.
 Messages take their names from the account's `AccountProviderKind`: `Label` for the account,
 `CalendarLabel` for its calendar and `Service` for the company behind its APIs. Don't branch on the
 provider ID.
@@ -458,7 +460,7 @@ Calendar code uses two features.
 bind it when the grant includes calendar access. It renews an expiring token, refreshes a rejected one
 once and reads again, and reports an unreadable token response as `CalendarPayloadException`.
 `ICalendarWriteFeature` previews and applies reviewed calendar changes. Only Outlook binds it
-(`GraphCalendarWriteFeature`), when the account has the Calendar capability and calendar changes
+(`GraphCalendarWriteFeature`), when the account has the Calendar capability and `AddMicrosoft`
 registered `Calendars.ReadWrite` as part of it; the Calendar
 pane offers changes for providers whose `SupportedFeatures` include it. Provider failures throw
 `AccountProviderException` with an `AccountProviderFailure`, for mail and calendar alike.
@@ -476,7 +478,7 @@ callback, so the plan, lease and grant are rechecked before every send. Both pro
 Provider extensions compose at three levels:
 
 1. **App:** Expose an extension block on `ITayOsBuilder` and call it at startup, for example
-   `builder.TayOs.AddGoogle().AddRss()`. `builder.TayOs` wraps the `IHostApplicationBuilder` and
+   `builder.TayOs.AddMicrosoft().AddGoogle().AddRss()`. `builder.TayOs` wraps the `IHostApplicationBuilder` and
    doesn't register services on read. Inside the extension, use `AddAccountProvider<T>` with the kind
    and configuration reader, `AddAccountScopes` for each capability or feature's consent scopes, and
    `AddProviderHttpClient` to have the host apply its outbound read policy to a named client.
@@ -505,13 +507,13 @@ To add a feature:
 ## Outlook requests
 
 Outlook mail and calendar requests use the official Microsoft Graph .NET SDK through
-`GraphSdkSession` (`src/os-web/Services/GraphSdkSession.cs`). It wraps the caller's typed
+`GraphSdkSession` in `src/TayOs.Microsoft`. It wraps the caller's typed
 `HttpClient` with one connected-account grant, sends the grant only to `https://graph.microsoft.com`,
 adds no SDK retry or redirect middleware, and fails a claims challenge instead of re-sending the
 request. Build requests with the SDK's v1.0 request builders. Send a provider continuation link
 with `GraphSdkSession.Get` only after checking it with `IsGraphEndpoint`. `SendAsync` returns typed
 results with the raw JSON root. `SendRawAsync` returns the response so an adapter can keep its own
-status mapping and JSON validation. SDK types stay in these adapters, out of Core, Data and Panes.
+status mapping and JSON validation. SDK types stay in `TayOs.Microsoft`, out of the host, Core, Data and Panes.
 Token refresh and the OIDC userinfo lookup are part of the OAuth flow and don't use the SDK.
 
 Calendar paging follows the full Graph continuation URL unchanged after validating its host and

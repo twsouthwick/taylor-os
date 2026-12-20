@@ -65,6 +65,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             _ => null
         });
         services.AddSingleton(settings);
+        services.AddTestMicrosoft();
         services.AddTestGoogle();
         var refresher = Substitute.For<IDelegatedTokenRefresher>();
         refresher.RefreshAsync(default!, default!, default!, default, default).ReturnsForAnyArgs(call =>
@@ -73,7 +74,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         services.AddHttpClient();
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph,
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Graph)!, fake,
-                new GraphAccountProvider(clock).SupportedFeatures));
+                TestAccountProviders.GraphFeatures()));
         services.AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Google,
             (_, _) => new FakeCalendarAccountProvider(settings.Kind(ConnectedAccountSettings.Google)!, fake));
         ConnectedAccountResolver.Register(services);

@@ -10,8 +10,8 @@ namespace TayOs.Services;
 internal static partial class CleanupGrouping
 {
     // Outlook well-known folders. A move never targets anything else.
-    internal const string OutlookArchive = "archive";
-    internal const string OutlookDeletedItems = "deleteditems";
+    internal const string OutlookArchive = OutlookCleanupDestination.Archive;
+    internal const string OutlookDeletedItems = OutlookCleanupDestination.DeletedItems;
 
     // Gmail label changes: archive removes the INBOX label, delete moves the message to Trash.
     internal const string GmailArchive = GmailCleanupDestination.Archive;

@@ -7,7 +7,7 @@ using Microsoft.Kiota.Abstractions.Serialization;
 using Microsoft.Kiota.Http.HttpClientLibrary;
 using Microsoft.Kiota.Serialization.Json;
 
-namespace TayOs.Services;
+namespace TayOs.Providers.Microsoft;
 
 /// <summary>A Graph response Taylor OS could not read. The path is adapter-owned, never taken from the response.</summary>
 internal sealed class GraphPayloadException(string jsonPath) : Exception("Microsoft Graph returned unreadable data.")

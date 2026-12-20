@@ -12,21 +12,9 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
     // The destination's calendar name, such as "Outlook", once its account is bound.
     private string _label = "The calendar provider";
 
-    /// <summary>
-    /// Confirmed imports and clears write calendar events, which only Outlook supports. Like calendar sync, this is optional
-    /// at connect: a grant without it still connects mail, and Accounts offers a reconnect to enable calendar.
-    /// </summary>
-    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) =>
-        services.AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, typeof(ICalendarWriteFeature), GraphCalendarChanges.WriteScope);
-
     public static void Register(IServiceCollection services)
     {
-        AddConnectedAccountScopes(services);
         services.AddScoped<ICalendarChangeSafety, CalendarChangeSafety>();
-        services.AddHttpClient<GraphCalendarChanges>(client => client.Timeout = TimeSpan.FromSeconds(25))
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
-            .RemoveAllLoggers();
         services.AddScoped<CalendarChangeJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, CalendarChangeJobHandler>(
             JobKind.PreviewCalendarChanges, replaySafe: true));
@@ -51,6 +39,10 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         {
             // BindAsync reports an unsupported provider itself, so only a grant that doesn't allow changes reaches here.
             throw Reconnect();
+        }
+        catch (CalendarChangeFailureException ex)
+        {
+            throw ToJobFailure(ex);
         }
         catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or JsonException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
@@ -146,17 +138,18 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
                 }
                 throw;
             }
-            catch (Exception ex) when (ex is JobFailureException or AccountProviderException or HttpRequestException
-                or JsonException or InvalidOperationException or OperationCanceledException)
+            catch (Exception ex) when (ex is JobFailureException or CalendarChangeFailureException or AccountProviderException
+                or HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
             {
-                logger.LogWarning("Calendar change apply stopped ({FailureType}).", ex.GetType().Name);
-                var ambiguous = armed && ex is not (JobFailedException or JobReconnectException or AccountProviderException)
-                    && (ex is not HttpRequestException http || http.StatusCode is null || (int)http.StatusCode >= 500);
+                var failure = ex is CalendarChangeFailureException calendar ? ToJobFailure(calendar) : ex;
+                logger.LogWarning("Calendar change apply stopped ({FailureType}).", failure.GetType().Name);
+                var ambiguous = armed && failure is not (JobFailedException or JobReconnectException or AccountProviderException)
+                    && (failure is not HttpRequestException http || http.StatusCode is null || (int)http.StatusCode >= 500);
                 result = result with { FailedSteps = 1 };
                 var message = ambiguous
                     ? $"{_label} did not confirm the outcome. Reconcile it with a fresh preview; do not replay."
-                    : ex is JobFailureException { UserMessage: { } reason } ? reason
-                    : ex is CalendarChangeRejectedException changeRejected ? changeRejected.Message
+                    : failure is JobFailureException { UserMessage: { } reason } ? reason
+                    : failure is CalendarChangeRejectedException changeRejected ? changeRejected.Message
                     : $"{_label} stopped accepting changes. Create a fresh preview before applying more changes.";
                 await SaveReceiptAsync(ambiguous ? "Outcome unconfirmed" : "Failed", message);
                 return new(result, message);
@@ -194,6 +187,13 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         }
         return new(result, $"{_label} calendar changes applied.");
     }
+
+    private static JobFailureException ToJobFailure(CalendarChangeFailureException failure) => failure.Kind switch
+    {
+        CalendarChangeFailureKind.ReconnectRequired => new JobReconnectException(failure.Message, failure.ErrorCode),
+        CalendarChangeFailureKind.OutcomeUnconfirmed => new TransientJobException(failure.Message, failure.ErrorCode),
+        _ => new JobFailedException(failure.ErrorCode, failure.Message)
+    };
 
     private async Task<(ICalendarWriteFeature Destination, ICalendarWriteFeature? Source)> BindAsync(
         CalendarConnection destination, CalendarConnection? source, CancellationToken ct)

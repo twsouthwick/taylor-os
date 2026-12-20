@@ -57,9 +57,10 @@ public sealed class PersistenceBoundaryTests
     }
 
     [Fact]
-    public void CoreDataAndPanesDoNotReferenceProviderSdks()
+    public void TheHostAndPlatformDoNotReferenceProviderSdks()
     {
-        Assembly[] assemblies = [typeof(TabWorkRequest).Assembly, typeof(TayOsDbContext).Assembly, typeof(MailTab).Assembly];
+        Assembly[] assemblies = [typeof(ConnectedAccountResolver).Assembly, typeof(TabWorkRequest).Assembly,
+            typeof(TayOsDbContext).Assembly, typeof(MailTab).Assembly];
         foreach (var assembly in assemblies)
         {
             Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => reference.Name is { } name
@@ -70,11 +71,11 @@ public sealed class PersistenceBoundaryTests
     }
 
     [Fact]
-    public void TheHostUsesGoogleThroughTheProviderAssemblyNotTheSdk()
+    public void TheHostUsesMicrosoftAndGoogleThroughTheirProviderAssemblies()
     {
         var references = typeof(ConnectedAccountResolver).Assembly.GetReferencedAssemblies();
         Assert.Contains(references, reference => reference.Name == "TayOs.Google");
-        Assert.DoesNotContain(references, reference => reference.Name?.StartsWith("Google.Apis", StringComparison.Ordinal) == true);
+        Assert.Contains(references, reference => reference.Name == "TayOs.Microsoft");
     }
 
     [Fact]

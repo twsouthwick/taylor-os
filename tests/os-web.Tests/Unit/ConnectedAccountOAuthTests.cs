@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -163,10 +164,11 @@ public sealed class ConnectedAccountOAuthTests
     {
         var services = new ServiceCollection();
         services.AddOptions<ConnectedAccountScopeOptions>();
-        SyncInboxJobHandler.AddConnectedAccountScopes(services);
+        services.Configure<ConnectedAccountScopeOptions>(options => options.Add(ConnectedAccountProviders.Graph,
+            ConnectedAccountCapabilities.Mail, ConnectedAccountScopeUse.Required, null, ["Mail.Read"]));
         var scopes = new ConnectedAccountScopes(services.BuildServiceProvider()
             .GetRequiredService<Microsoft.Extensions.Options.IOptions<ConnectedAccountScopeOptions>>());
-        var registration = new ConnectedAccountRegistration(new AccountProviderRegistration(GraphAccountProvider.ProviderKind,
+        var registration = new ConnectedAccountRegistration(new AccountProviderRegistration(TestAccountProviders.GraphKind,
             "client", "secret", "https://example.test/authorize", "https://example.test/token", "https://example.test/userinfo",
             ["openid"], new Dictionary<string, string>()), "https://accounts.example.test");
 

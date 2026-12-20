@@ -9,6 +9,15 @@ namespace TayOs.Tests.Unit;
 [Trait("Category", "Unit")]
 public sealed class InboxTriageInferenceTests
 {
+    [Fact]
+    public void ConversationHtmlKeepsVisibleTextAndDiscardsEmbeddedCode()
+    {
+        var text = MailHtmlToText.Instance.Convert(
+            "<p>Inbox reply</p><img src='https://example.test/tracker'><script>Hidden text</script>");
+
+        Assert.Equal("Inbox reply", text.Trim());
+    }
+
     private const string Tail = "Sign the revised lease on Friday";
     private static readonly DateTimeOffset Sent = new(2026, 12, 18, 9, 0, 0, TimeSpan.Zero);
 

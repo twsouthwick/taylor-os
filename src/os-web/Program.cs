@@ -5,6 +5,7 @@ using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Data;
 using TayOs.Google;
+using TayOs.Providers.Microsoft;
 using TayOs.Models;
 using TayOs.Rss;
 using TayOs.ServiceDefaults;
@@ -24,11 +25,8 @@ builder.Services.AddTaylorOsExecutionScopes();
 builder.Services.AddCascadingValue(sp => sp.GetRequiredService<ICurrentUser>());
 builder.Services.AddScoped<CircuitHandler, CircuitCurrentUser>();
 OidcSignIn.AddTaylorOsSignIn(builder);
-builder.TayOs.AddAccountProvider<GraphAccountProvider>(GraphAccountProvider.ProviderKind, GraphAccountProvider.ReadConfiguration);
-builder.TayOs.AddGoogle().AddRss();
+builder.TayOs.AddMicrosoft().AddGoogle().AddRss();
 builder.AddConnectedAccounts();
-// Graph still binds existing grants without sign-in configuration until its provider moves in #319.
-builder.Services.TryAddKeyedSingleton<IAccountProvider, GraphAccountProvider>(ConnectedAccountProviders.Graph);
 TayOsUserFeatures.Register(builder.TayOs);
 builder.Services.AddSingleton<IHtmlToText>(MailHtmlToText.Instance);
 builder.Services.AddSingleton(DashboardOrigins.FromEnvironment());
@@ -52,7 +50,6 @@ ConnectedAccountResolver.Register(builder.Services);
 builder.Services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
 builder.Services.AddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
 builder.Services.AddScoped<SyncInboxJobHandler>();
-SyncInboxJobHandler.AddConnectedAccountScopes(builder.Services);
 // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
 builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
 builder.Services.AddScoped<InboxTriageStore>();
@@ -64,8 +61,6 @@ builder.Services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(Jo
 // Cleanup (#61): a preview reads only the synced Inbox copy, so it can be retried. Apply moves only the messages the
 // owner confirmed, after revalidating each one, and never replays: a lost attempt reports its outcome as unknown.
 builder.Services.TryAddScoped<CleanupPlanStore>();
-MailboxCleanupWriter.AddMailboxCleanupWriters(builder.Services);
-MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
 builder.Services.AddScoped<BuildCleanupPreviewJobHandler>();
 builder.Services.AddScoped<ApplyCleanupPlanJobHandler>();
 builder.Services.AddScoped<PrepareBriefingCleanupJobHandler>();

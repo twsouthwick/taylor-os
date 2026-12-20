@@ -22,11 +22,6 @@ internal sealed class SyncInboxJobHandler(
     internal const int MaxPages = 200;
     internal const long MaxResponseBytes = 16 * 1024 * 1024;
 
-    /// <summary>Inbox sync reads mail, so every connection must grant it.</summary>
-    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
-        .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
-            ConnectedAccountScopeUse.Required, "Mail.Read");
-
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
         var ownerId = execution.User.Id;

@@ -22,7 +22,6 @@
     <PackageReference Include="Aspire.StackExchange.Redis.DistributedCaching" Version="17.0.2" />
     <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="11.1.0" />
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="11.0.1" />
-    <PackageReference Include="Microsoft.Graph" Version="6.13.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -35,6 +34,7 @@
     <ProjectReference Include="..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Google\TayOs.Google.csproj" />
+    <ProjectReference Include="..\TayOs.Microsoft\TayOs.Microsoft.csproj" />
     <ProjectReference Include="..\TayOs.Panes\TayOs.Panes.csproj" />
     <ProjectReference Include="..\TayOs.Plugins\TayOs.Plugins.csproj" />
     <ProjectReference Include="..\TayOs.Rss\TayOs.Rss.csproj" />

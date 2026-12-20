@@ -268,10 +268,10 @@ internal sealed class FakeMailProvider
         return Task.CompletedTask;
     }
 
-    private sealed class Inbox(AccountBinding binding, FakeMailProvider provider, ProviderAccountKey account) : InboxChangesFeature(binding)
+    private sealed class Inbox(AccountBinding binding, FakeMailProvider provider, ProviderAccountKey account) : IInboxChangesFeature
     {
-        protected override Task<InboxChanges> ReadPageAsync(HttpClient client, InboxReadRequest request, CancellationToken ct) =>
-            provider.ReadInboxChangesAsync(account, request, ct);
+        public Task<InboxChanges> ReadChangesAsync(string? cursor, bool entireInbox, CancellationToken ct) =>
+            binding.Tokens.ReadWithRetryAsync(token => provider.ReadInboxChangesAsync(account, new(token, cursor, entireInbox), ct), ct);
     }
 
     private sealed class Writer(FakeMailProvider provider, ProviderAccountKey account) : IMailboxCleanupWriter
@@ -319,7 +319,7 @@ internal sealed class FakeAccountProvider(FakeMailProvider provider) : IAccountP
 
 /// <summary>
 /// A provider with <paramref name="real"/>'s kind and supported features whose accounts read their calendars from
-/// <paramref name="fake"/> through the real <see cref="CalendarReadFeature"/>.
+/// <paramref name="fake"/> with the bound token source.
 /// </summary>
 internal sealed class FakeCalendarAccountProvider(AccountProviderKind kind, FakeMailProvider fake,
     IReadOnlyCollection<Type>? supportedFeatures = null) : IAccountProvider
@@ -331,14 +331,15 @@ internal sealed class FakeCalendarAccountProvider(AccountProviderKind kind, Fake
     {
         if (binding.Allows(typeof(ICalendarReadFeature)))
         {
-            features.Set<ICalendarReadFeature>(new CalendarReadFeature(binding, new Reader(fake, ProviderAccountKey.For(binding))));
+            features.Set<ICalendarReadFeature>(new Reader(binding, fake, ProviderAccountKey.For(binding)));
         }
     }
 
-    private sealed class Reader(FakeMailProvider fake, ProviderAccountKey account) : IProviderCalendarReader
+    private sealed class Reader(AccountBinding binding, FakeMailProvider fake, ProviderAccountKey account) : ICalendarReadFeature
     {
-        public Task<ProviderCalendar[]> ReadCalendarsAsync(DelegatedTokens grant, DateTimeOffset from, DateTimeOffset until,
-            CancellationToken ct) => fake.ReadCalendarsAsync(account, grant, from, until, ct);
+        public Task<ProviderCalendar[]> ReadCalendarsAsync(DateTimeOffset from, DateTimeOffset until, CancellationToken ct) =>
+            new CalendarTokenSource(binding.Tokens).ReadWithRetryAsync(token =>
+                fake.ReadCalendarsAsync(account, binding.Grant.Tokens with { AccessToken = token }, from, until, ct), ct);
     }
 }
 

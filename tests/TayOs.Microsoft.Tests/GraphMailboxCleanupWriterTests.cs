@@ -1,24 +1,24 @@
 using System.Net;
-using TayOs.Data;
+using Microsoft.Extensions.DependencyInjection;
 using TayOs.Services;
 using Xunit;
 
-namespace TayOs.Tests;
+namespace TayOs.Providers.Microsoft.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class MailboxCleanupWriterTests
+public sealed class GraphMailboxCleanupWriterTests
 {
     // The Graph SDK names the move action's parameter as Graph's metadata does (DestinationId); Graph matches it case-insensitively.
     [Theory]
-    [InlineData(CleanupGrouping.OutlookArchive,
+    [InlineData(OutlookCleanupDestination.Archive,
         "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"DestinationId\":\"archive\"}")]
-    [InlineData(CleanupGrouping.OutlookDeletedItems,
+    [InlineData(OutlookCleanupDestination.DeletedItems,
         "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id%2F1/move", "{\"DestinationId\":\"deleteditems\"}")]
     public async Task EachDestinationIsASingleRecoverablePost(string destination, string url, string body)
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
 
-        Assert.Equal(CleanupWriteResult.Moved, await Writer().MoveAsync(new HttpClient(transport), "synthetic-token", "id/1", destination, default));
+        Assert.Equal(CleanupWriteResult.Moved, await MoveAsync(transport, "synthetic-token", "id/1", destination));
 
         var (method, uri, auth, content) = transport.Requests[^1];
         Assert.Equal((HttpMethod.Post, url, "Bearer synthetic-token", body), (method, uri, auth, content));
@@ -28,14 +28,14 @@ public sealed class MailboxCleanupWriterTests
     private const string InInbox = "{\"labelIds\":[\"INBOX\",\"UNREAD\"]}";
 
     [Theory]
-    [InlineData(CleanupGrouping.GmailTrash)]
+    [InlineData(GmailCleanupDestination.Trash)]
     [InlineData("recoverableitemspurges")]
     public async Task AnyOtherDestinationIsRefusedBeforeAnyRequest(string destination)
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK));
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Writer().MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", destination, default));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => MoveAsync(transport,
+            "synthetic-token", "id", destination));
         Assert.Empty(transport.Requests);
     }
 
@@ -56,8 +56,8 @@ public sealed class MailboxCleanupWriterTests
             return response;
         });
 
-        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await Writer().MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
+        Assert.Equal(Enum.Parse<CleanupWriteResult>(expected), await MoveAsync(transport,
+            "synthetic-token", "id", OutlookCleanupDestination.Archive));
         Assert.Single(transport.Requests);
     }
 
@@ -72,8 +72,8 @@ public sealed class MailboxCleanupWriterTests
             return response;
         });
 
-        Assert.Equal(CleanupWriteResult.ReconnectRequired, await Writer().MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
+        Assert.Equal(CleanupWriteResult.ReconnectRequired, await MoveAsync(transport,
+            "synthetic-token", "id", OutlookCleanupDestination.Archive));
         Assert.Single(transport.Requests);
     }
 
@@ -82,8 +82,8 @@ public sealed class MailboxCleanupWriterTests
     {
         var transport = new Transport(_ => throw new HttpRequestException("connection reset"));
 
-        Assert.Equal(CleanupWriteResult.Unknown, await Writer().MoveAsync(new HttpClient(transport),
-            "synthetic-token", "id", CleanupGrouping.OutlookArchive, default));
+        Assert.Equal(CleanupWriteResult.Unknown, await MoveAsync(transport,
+            "synthetic-token", "id", OutlookCleanupDestination.Archive));
     }
 
     private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
@@ -98,5 +98,29 @@ public sealed class MailboxCleanupWriterTests
         }
     }
 
-    private static GraphMailboxCleanupWriter Writer() => new();
+    [Fact]
+    public async Task MailMoveIsBoundOnlyWhenCleanupIsEnabledAndSendsThroughTheAccountClient()
+    {
+        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
+        using var client = new HttpClient(transport);
+        using var host = MicrosoftTestServices.CreateBuilder().Build();
+        var tokens = new MicrosoftTestServices.TestTokens("synthetic-token");
+
+        Assert.Null(MicrosoftTestServices.Features(host.Services, client, tokens).Get<IMailMoveFeature>());
+        var move = Assert.IsAssignableFrom<IMailMoveFeature>(
+            MicrosoftTestServices.Features(host.Services, client, tokens, cleanupEnabled: true).Get<IMailMoveFeature>());
+
+        Assert.Equal(CleanupWriteResult.Moved, await move.MoveAsync("id", OutlookCleanupDestination.Archive, (_, _) => Task.FromResult(true), default));
+        var (method, uri, auth, _) = Assert.Single(transport.Requests);
+        Assert.Equal((HttpMethod.Post, "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/id/move", "Bearer synthetic-token"),
+            (method, uri, auth));
+    }
+
+    private static async Task<CleanupWriteResult> MoveAsync(HttpMessageHandler transport, string accessToken, string id, string destination)
+    {
+        using var client = new HttpClient(transport);
+        using var host = MicrosoftTestServices.CreateBuilder().Build();
+        var writer = host.Services.GetRequiredKeyedService<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
+        return await writer.MoveAsync(client, accessToken, id, destination, default);
+    }
 }

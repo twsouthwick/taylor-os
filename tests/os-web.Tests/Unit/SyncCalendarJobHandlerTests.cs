@@ -20,12 +20,12 @@ namespace TayOs.Tests;
 public sealed class SyncCalendarJobHandlerTests
 {
     [Theory]
-    [InlineData(nameof(GraphCalendarProvider), "GET", HttpStatusCode.ServiceUnavailable, 2)]
+    [InlineData(TestAccountProviders.GraphCalendarClient, "GET", HttpStatusCode.ServiceUnavailable, 2)]
     [InlineData(TestAccountProviders.GoogleCalendarClient, "GET", HttpStatusCode.ServiceUnavailable, 2)]
-    [InlineData(nameof(GraphCalendarProvider), "GET", HttpStatusCode.TooManyRequests, 1)]
-    [InlineData(nameof(GraphCalendarProvider), "POST", HttpStatusCode.ServiceUnavailable, 1)]
-    [InlineData(nameof(GraphCalendarChanges), "GET", HttpStatusCode.ServiceUnavailable, 1)]
-    [InlineData(nameof(GraphCalendarChanges), "PATCH", HttpStatusCode.ServiceUnavailable, 1)]
+    [InlineData(TestAccountProviders.GraphCalendarClient, "GET", HttpStatusCode.TooManyRequests, 1)]
+    [InlineData(TestAccountProviders.GraphCalendarClient, "POST", HttpStatusCode.ServiceUnavailable, 1)]
+    [InlineData(TestAccountProviders.GraphCalendarWriteClient, "GET", HttpStatusCode.ServiceUnavailable, 1)]
+    [InlineData(TestAccountProviders.GraphCalendarWriteClient, "PATCH", HttpStatusCode.ServiceUnavailable, 1)]
     public async Task OnlySafeCalendarReadsRetryTransientFailures(string name, string method, HttpStatusCode status, int attempts)
     {
         var calls = 0;
@@ -36,6 +36,9 @@ public sealed class SyncCalendarJobHandlerTests
         CalendarChangeJobHandler.Register(services);
         builder.AddConnectedAccounts(key => key switch
         {
+            "GRAPH_CLIENT_ID" => GraphClientId,
+            "GRAPH_CLIENT_SECRET" => "synthetic-secret",
+            "GRAPH_TENANT_ID" => "common",
             "GOOGLE_CLIENT_ID" => "synthetic.apps.googleusercontent.com",
             "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
             "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
@@ -49,9 +52,6 @@ public sealed class SyncCalendarJobHandlerTests
             options.Retry.UseJitter = false;
         });
         using var provider = services.BuildServiceProvider(validateScopes: true);
-        using var scope = provider.CreateScope();
-        _ = scope.ServiceProvider.GetRequiredService<GraphCalendarProvider>();
-        _ = scope.ServiceProvider.GetRequiredService<GraphCalendarChanges>();
         using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(name);
         using var request = new HttpRequestMessage(new HttpMethod(method), "https://calendar.example.test/");
         using var response = await client.SendAsync(request);
@@ -243,6 +243,36 @@ public sealed class SyncCalendarJobHandlerTests
     }
 
     [Fact]
+    public async Task RejectedOutlookContinuationLogsTheFullLinkAndKeepsTheCachedAgenda()
+    {
+        const string link = "https://graph.microsoft.com/v1.0/me/calendars/other/calendarView?%24skiptoken=test%2Bvalue";
+        var requests = 0;
+        using var client = new HttpClient(new StubTransport(request =>
+        {
+            requests++;
+            return request.RequestUri!.AbsolutePath == "/v1.0/me/calendars"
+                ? """{"value":[{"id":"cal","name":"Personal"}]}"""
+                : $$"""{"value":[],"@odata.nextLink":"{{link}}"}""";
+        }));
+        var test = new Harness(graphClient: client);
+        var logs = new JobLogStore(test.Cache, Substitute.For<IJobQueue>(), test.Changes, test.Time, NullLogger<JobLogStore>.Instance);
+        var job = test.Job with { Attempts = 1 };
+
+        await using (var attempt = logs.StartAttempt(job, default))
+        {
+            var error = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(new(job, test.Queue, attempt)));
+            Assert.Equal("calendar_unreadable", error.ErrorCode);
+        }
+
+        Assert.Equal(2, requests);
+        Assert.Empty(test.Store.ReceivedCalls());
+        await test.Cache.Received().SetAsync(CacheFeature.JobLog, CacheScope.Owner(job.OwnerId), Arg.Any<string>(),
+            Arg.Is<JobLogEntry[]>(entries => entries.Any(e => e.Message.StartsWith(
+                $"Rejected continuation: the link doesn't match the request path. Link: {link} Request: https://graph.microsoft.com/v1.0/me/calendars/cal/calendarView?",
+                StringComparison.Ordinal))), ct: default);
+    }
+
+    [Fact]
     public async Task ARejectedOutlookTokenStillRequiresReconnect()
     {
         using var client = new HttpClient(new StubTransport(request =>
@@ -317,6 +347,20 @@ public sealed class SyncCalendarJobHandlerTests
     }
 
     [Fact]
+    public async Task ACalendarGrantWhoseProviderIsNotConfiguredRequiresReconnectAndDropsItsAgenda()
+    {
+        var test = new Harness();
+        test.Binder.Bind(test.Grant).Returns((IConnectedAccount?)null);
+
+        var error = await Assert.ThrowsAsync<JobReconnectException>(() => test.RunAsync());
+
+        Assert.Equal("calendar_reconnect", error.ErrorCode);
+        Assert.Empty(test.Calendar.ReceivedCalls());
+        Assert.Empty(test.Store.ReceivedCalls());
+        await test.Accounts.Received(1).BumpCacheGenerationAsync(test.Grant.ConnectionId, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task AGrantWithoutCalendarAccessIsNeverBoundOrSentToTheProvider()
     {
         var requests = 0;
@@ -334,9 +378,10 @@ public sealed class SyncCalendarJobHandlerTests
         Assert.Empty(test.Cache.ReceivedCalls());
     }
 
+    private const string GraphClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
+
     private sealed class Harness
     {
-        private const string GraphClientId = "ca4aef05-12ec-4a74-b1fa-6b18571f6a1a";
         private readonly SyncCalendarJobHandler _handler;
         private readonly AccountProviderKind _kind;
         public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero));
@@ -385,14 +430,13 @@ public sealed class SyncCalendarJobHandlerTests
                     "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
                     _ => null
                 });
-                var services = new ServiceCollection().AddOptions().AddSingleton<ConnectedAccountScopes>()
-                    .AddSingleton(new GraphCalendarProvider(graphClient, settings))
-                    .AddKeyedSingleton<IAccountProvider>(ConnectedAccountSettings.Graph, new GraphAccountProvider(Time));
-                SyncInboxJobHandler.AddConnectedAccountScopes(services);
-                SyncCalendarJobHandler.AddConnectedAccountScopes(services);
-                var built = services.BuildServiceProvider();
                 var http = Substitute.For<IHttpClientFactory>();
                 http.CreateClient(Arg.Any<string>()).Returns(graphClient);
+                var services = new ServiceCollection().AddOptions().AddSingleton<ConnectedAccountScopes>()
+                    .AddSingleton<TimeProvider>(Time);
+                services.AddTestMicrosoft();
+                services.AddSingleton(http);
+                var built = services.BuildServiceProvider();
                 Binder = new ConnectedAccountResolver(Accounts, settings, built.GetRequiredService<ConnectedAccountScopes>(),
                     new DelegatedTokenRefresher(), http, built, Time, Substitute.For<IOwnerChanges>(), NullLogger<ConnectedAccountResolver>.Instance);
             }

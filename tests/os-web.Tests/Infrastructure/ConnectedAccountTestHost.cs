@@ -86,11 +86,6 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
             policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
         builder.Services.AddAntiforgery();
-        // The same components register their scopes as in production, so the consent asks for the same set.
-        SyncInboxJobHandler.AddConnectedAccountScopes(builder.Services);
-        MailboxCleanupWriter.AddConnectedAccountScopes(builder.Services);
-        SyncCalendarJobHandler.AddConnectedAccountScopes(builder.Services);
-        CalendarChangeJobHandler.AddConnectedAccountScopes(builder.Services);
         builder.Services.RemoveAll<ConnectedAccountStore>();
         builder.Services.AddOptions<OAuthOptions>(registration.Scheme).Configure<FakeMailProvider>((options, provider) =>
         {

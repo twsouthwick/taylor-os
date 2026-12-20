@@ -64,9 +64,8 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         await using var component = new BunitContext();
         component.Services.AddSingleton(store);
         component.Services.AddSharedPaneInputs().AddAccountsPaneInputs();
-        // As in Program.cs, the features that use a connection declare its scopes.
-        SyncInboxJobHandler.AddConnectedAccountScopes(component.Services);
-        MailboxCleanupWriter.AddConnectedAccountScopes(component.Services);
+        // As in Program.cs, the providers declare the scopes their features use.
+        component.Services.AddTestMicrosoft();
         component.Services.AddTestGoogle();
         component.Services.AddTestUserFeatures(ownerId, TestAccountResolver.Create(store, (_, _) => { }));
         component.Services.AddSingleton(settings);

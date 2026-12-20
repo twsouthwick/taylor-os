@@ -9,18 +9,11 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
     ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes)
     : IJobHandler<DashboardJobPayload>
 {
-    /// <summary>Calendar sync reads calendars. It is optional at connect: a grant without it still connects mail.</summary>
-    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
-        .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Calendar,
-            ConnectedAccountScopeUse.Optional, "Calendars.Read");
-
     public static void Register(IServiceCollection services)
     {
-        AddConnectedAccountScopes(services);
         services.AddScoped<CalendarStore>();
         services.AddScoped<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.AddSingleton<CalendarAgendaCache>();
-        ProviderHttpPolicy.ConfigureReadClient(services.AddHttpClient<GraphCalendarProvider>());
         services.AddScoped<SyncCalendarJobHandler>();
         services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncCalendarJobHandler>(JobKind.SyncCalendar, replaySafe: true));
     }
@@ -39,6 +32,11 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             // The account binds calendar reads only when its provider supports them and the grant includes calendar access.
             if (grant is null || account?.Get<ICalendarReadFeature>() is not { } calendar)
             {
+                // A calendar grant whose provider is no longer configured can't refresh, so its cached agenda is dropped too.
+                if (account is null && grant?.Capabilities.HasFlag(ConnectedAccountCapabilities.Calendar) == true)
+                {
+                    connected = alias;
+                }
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             }
             label = account.Provider.CalendarLabel;

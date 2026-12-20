@@ -13,6 +13,7 @@ on:
       - src/TayOs.Core/**
       - src/TayOs.Data/**
       - src/TayOs.Google/**
+      - src/TayOs.Microsoft/**
       - src/TayOs.Panes/**
       - src/TayOs.Rss/**
       - src/TayOs.ServiceDefaults/**

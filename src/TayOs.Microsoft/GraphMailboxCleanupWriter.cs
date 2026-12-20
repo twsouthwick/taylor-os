@@ -1,8 +1,6 @@
-using System.Net;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Graph.Me.MailFolders.Item.Messages.Item.Move;
 
-namespace TayOs.Services;
+namespace TayOs.Providers.Microsoft;
 
 /// <summary>Outlook cleanup moves through Microsoft Graph.</summary>
 internal sealed class GraphMailboxCleanupWriter : IMailboxCleanupWriter
@@ -13,7 +11,7 @@ internal sealed class GraphMailboxCleanupWriter : IMailboxCleanupWriter
         string destinationId, CancellationToken ct)
     {
         MailMoveHttp.ValidateMessageId(messageId);
-        if (destinationId is not (CleanupGrouping.OutlookArchive or CleanupGrouping.OutlookDeletedItems))
+        if (destinationId is not (OutlookCleanupDestination.Archive or OutlookCleanupDestination.DeletedItems))
         {
             throw MailMoveHttp.NotAllowed(destinationId);
         }
@@ -23,24 +21,5 @@ internal sealed class GraphMailboxCleanupWriter : IMailboxCleanupWriter
             .ToPostRequestInformation(new MovePostRequestBody { DestinationId = destinationId });
         request.Headers.Add("Prefer", "IdType=\"ImmutableId\"");
         return (await MailMoveHttp.SendAsync(() => graph.SendRawAsync(request, ct), ct)).Result;
-    }
-}
-
-/// <summary>The cleanup scopes and the Outlook cleanup writer registration.</summary>
-internal static class MailboxCleanupWriter
-{
-    /// <summary>
-    /// Moving mail needs write access, requested only when the owner enables cleanup for a connection. Mail.ReadWrite never
-    /// sends (Mail.Send).
-    /// </summary>
-    public static IServiceCollection AddConnectedAccountScopes(IServiceCollection services) => services
-        .AddConnectedAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountCapabilities.Mail,
-            ConnectedAccountScopeUse.Cleanup, "Mail.ReadWrite");
-
-    /// <summary>Registers the Outlook cleanup writer under its provider ID.</summary>
-    public static IServiceCollection AddMailboxCleanupWriters(IServiceCollection services)
-    {
-        services.TryAddKeyedSingleton<IMailboxCleanupWriter, GraphMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
-        return services;
     }
 }

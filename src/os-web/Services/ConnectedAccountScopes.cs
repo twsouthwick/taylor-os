@@ -3,25 +3,6 @@ using Microsoft.Extensions.Options;
 
 namespace TayOs.Services;
 
-internal static class ConnectedAccountScopeExtensions
-{
-    public static IServiceCollection AddConnectedAccountScopes(this IServiceCollection services, string provider,
-        ConnectedAccountCapabilities capability, ConnectedAccountScopeUse use, params string[] scopes) =>
-        services.AddConnectedAccountScopes(provider, capability, use, null, scopes);
-
-    /// <summary>Adds scopes that <paramref name="feature"/> needs on top of its capability's, so only grants with them bind it.</summary>
-    public static IServiceCollection AddConnectedAccountScopes(this IServiceCollection services, string provider,
-        ConnectedAccountCapabilities capability, ConnectedAccountScopeUse use, Type? feature, params string[] scopes)
-    {
-        if (capability is not (ConnectedAccountCapabilities.Mail or ConnectedAccountCapabilities.Calendar) || scopes.Length == 0)
-        {
-            throw new ArgumentException("Register one capability with at least one scope.", nameof(scopes));
-        }
-        services.Configure<ConnectedAccountScopeOptions>(options => options.Add(provider, capability, use, feature, scopes));
-        return services;
-    }
-}
-
 /// <summary>Answers scope questions for the connect flow and feature binding from the scopes components registered.</summary>
 internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptions> options)
 {
