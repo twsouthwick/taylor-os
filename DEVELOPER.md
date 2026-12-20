@@ -525,7 +525,7 @@ feature is a bug. Where it's expected, check for null and explain the failure fr
 decides it. For example, `CalendarChangeJobHandler` asks for a reconnect when a component
 registered calendar write scopes that the grant doesn't allow, and otherwise reports that the
 provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
-check: keep the commit-time checks, such as `CleanupPlanStore`'s grant revision and `CleanupEnabled`.
+check: keep the commit-time checks, such as the Mail module's check of the grant revision and the mailbox's cleanup setting before a move.
 
 Each provider implements `IAccountProvider`: `GoogleAccountProvider` lives in `src/TayOs.Google`,
 while `GraphAccountProvider` lives in `src/TayOs.Microsoft`. A provider owns its kind and label and

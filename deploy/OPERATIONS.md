@@ -267,7 +267,7 @@ Before enabling a provider for more people:
    - [`AutheliaSignInTests`](../tests/os-web.Tests/AutheliaSignInTests.cs): real OIDC sign-in,
      same-email owners, wrong issuer and audience, and guessed Blazor circuit ids.
    - [`OwnerSignInTests`](../tests/os-web.Tests/OwnerSignInTests.cs), `ConnectedAccountFlowTests`
-     and `CleanupPlanStoreTests`: guessed mailbox operation and job ids, reconnect, preview expiry
+     and `CleanupScenarioTests`: guessed mailbox operation and job ids, reconnect, preview expiry
      and revalidation at apply.
 2. An operator verifies the parts that need real accounts, on a test tenant and mailbox:
    - Sign in as two test users and confirm each sees only their own Accounts, Mail and Workstreams.
