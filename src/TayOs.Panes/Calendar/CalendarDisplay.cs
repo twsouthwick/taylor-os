@@ -21,7 +21,8 @@ public sealed record CalendarEntry(CalendarEvent Event, CalendarSource Source, s
 
 public sealed record CalendarDay(DateOnly Date, CalendarEntry[] AllDay, CalendarEntry[] Timed);
 public sealed record CalendarDrawerData(CalendarGroup[] Groups, string? Synced, string? Refreshing,
-    bool RefreshDisabled, bool SelectionDisabled, EventCallback Refresh, EventCallback<CalendarKey> Toggle);
+    bool RefreshDisabled, bool SelectionDisabled, EventCallback Refresh, EventCallback<CalendarKey> Toggle,
+    IReadOnlyList<PaneAccessGap> MissingAccess);
 public sealed record CalendarEmptyData(bool HasAccounts, CalendarDrawerData Drawer, EventCallback OpenAccounts);
 public sealed record CalendarScheduleData(CalendarDrawerData Drawer, CalendarDay[] Days, DateTimeOffset Now,
     TimeZoneInfo Zone, bool Week, bool HasCoverage, CalendarEntry? Selected, EventCallback Previous, EventCallback Next,

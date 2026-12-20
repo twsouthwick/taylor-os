@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Accounts;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -134,6 +135,28 @@ public sealed class CalendarTabTests
         tab.WaitForAssertion(() => Assert.Contains("Connect Outlook", tab.Find("[data-state=calendar-empty]").TextContent));
         tab.Find("[data-state=calendar-empty] button").Click();
         Assert.Equal(new PaneDestination("accounts"), selected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectsMissingCalendarAccessFromTheDrawer(bool hasReadableCalendar)
+    {
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(hasReadableCalendar ? [Account("readable", "Readable", "work")] : []);
+        IReadOnlyList<PaneAccessGap> gaps = [new("outlook", "Work Outlook", ConnectedAccountAccess.CalendarRead)];
+        _source.ReadMissingReadAccessAsync(Arg.Any<CancellationToken>()).Returns(gaps);
+        await using var ui = CreateContext();
+        var tab = Render(ui);
+
+        var links = tab.FindAll(".drawer a");
+        Assert.NotEmpty(links);
+        Assert.All(links, link =>
+        {
+            Assert.Equal("Add read calendar access", link.TextContent);
+            Assert.Equal("/?accounts=change&account=outlook&addAccess=2", link.GetAttribute("href"));
+        });
+        Assert.Contains("can't read calendars for Work Outlook", tab.Markup);
+        Assert.Equal(hasReadableCalendar, tab.FindAll(".drawer button").Count > 0);
     }
 
     [Fact]

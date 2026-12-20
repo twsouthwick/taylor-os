@@ -1,5 +1,11 @@
 <div class="drawer">
     <h3>Calendars</h3>
+    @foreach (var missing in Model.MissingAccess)
+    {
+        <p @key="missing.Alias">Taylor OS can't read calendars for @missing.DisplayName.
+            <MissingAccountAccess Alias="@missing.Alias" Access="missing.Access" />
+        </p>
+    }
     @foreach (var group in Model.Groups)
     {
         <fieldset>
