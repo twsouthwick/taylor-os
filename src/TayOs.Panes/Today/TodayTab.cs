@@ -25,7 +25,6 @@ public sealed class TodayTab : ControlPane
     private bool _showSources;
     private (string Id, WorkItemStatus Status)[]? _calendarJobs;
 
-    protected override PaneArrangement Arrangement => PaneArrangement.Overview;
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
 
     private string RefreshTarget => (Features.Calendar, Features.Mail) switch
