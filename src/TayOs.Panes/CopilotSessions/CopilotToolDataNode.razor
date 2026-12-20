@@ -1,5 +1,4 @@
 @using System.Text.Json
-@using System.Text.RegularExpressions
 @using Microsoft.AspNetCore.Components.Web
 
 @if (_previewLabel != _displayLabel)
@@ -70,8 +69,6 @@ else
 
 @code {
     private const int PageSize = 25;
-    private static readonly Regex Padding = new(
-        @"[\u034F\u200B\u00AD\uFEFF\u00A0\u2007\u202F]{4,}", RegexOptions.NonBacktracking);
 
     [Parameter, EditorRequired] public JsonElement Value { get; set; }
     [Parameter, EditorRequired] public string Label { get; set; } = "";
@@ -96,7 +93,7 @@ else
 
     protected override void OnParametersSet()
     {
-        _displayLabel = Padding.Replace(Label, "");
+        _displayLabel = CopilotJsonText.Padding.Replace(Label, "");
         _previewLabel = Preview(_displayLabel, 120);
         var kind = Value.ValueKind;
         _isContainer = kind is JsonValueKind.Object or JsonValueKind.Array;
@@ -115,7 +112,7 @@ else
                 JsonValueKind.True or JsonValueKind.False => "boolean",
                 _ => kind.ToString().ToLowerInvariant()
             };
-            _text = Padding.Replace(kind switch
+            _text = CopilotJsonText.Padding.Replace(kind switch
             {
                 JsonValueKind.Undefined => PlainText ?? "",
                 JsonValueKind.String => $"\"{StringValue(Value)}\"",
