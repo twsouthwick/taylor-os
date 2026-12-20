@@ -1,0 +1,268 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using TayOs.Components.Panes.Layout;
+using TayOs.Models;
+
+namespace TayOs.Components.Panes.AgentRuns;
+
+public sealed class AgentRunsTab : ControlPane
+{
+    [Inject] private IAgentRunsPaneSource Runs { get; set; } = default!;
+    [Inject] private IServiceProvider Services { get; set; } = default!;
+    [Inject] private IPaneFailures Failures { get; set; } = default!;
+    [Inject] private ILogger<AgentRunsTab> Logger { get; set; } = default!;
+
+    private AgentRunHistoryState _history = default!;
+
+    // Each management view loads when first opened. Its state stays here, so switching views keeps drafts and pending actions.
+    private BuiltInAgentsState? _builtIn;
+    private PrivateAgentsState? _private;
+    private AgentSchedulesState? _schedules;
+
+    private AgentRunsView _view;
+    private FocusRequest? _historyFocus;
+    private FocusRequest? _detailFocus;
+    private FocusRequest? _privateFocus;
+    private FocusRequest? _editorFocus;
+
+    protected override Task OnInitializedAsync()
+    {
+        _history = new(Runs, Failures, Logger, Lifetime);
+        Watch(ChangeTopic.Jobs, _history.ReloadAsync);
+        return _history.LoadListAsync();
+    }
+
+    protected override IEnumerable<PaneControl> DescribeControls()
+    {
+        yield return PaneControl.For<AgentRunsRail, AgentRunsRailData>("agent-runs-views", PaneRegion.Rail,
+            new(_view, Handle<AgentRunsView>(ShowAsync)));
+        var controls = _view switch
+        {
+            AgentRunsView.BuiltIn => BuiltInControls(_builtIn!),
+            AgentRunsView.Private => PrivateControls(_private!),
+            AgentRunsView.Schedules => ScheduleControls(_schedules!),
+            _ => HistoryControls(),
+        };
+        foreach (var control in controls)
+        {
+            yield return control;
+        }
+    }
+
+    private IEnumerable<PaneControl> HistoryControls()
+    {
+        var history = _history;
+        if (history.RunQueued)
+        {
+            yield return new PaneStateControl("run-queued", PaneRegion.Top, PaneStateKind.Notice, "Agent run queued.");
+        }
+        if (history.ListFailed)
+        {
+            yield return new PaneStateControl("history-load-failed", PaneRegion.Top, PaneStateKind.Error, history.Page is null
+                ? "Agent history is temporarily unavailable."
+                : "Couldn't refresh run history. Showing the last loaded runs.", new("Try again", Handle(history.LoadListAsync)));
+        }
+        else if (history.Page is null)
+        {
+            yield return new PaneStateControl("history-loading", PaneRegion.Top, PaneStateKind.Loading, "Loading agent runs…");
+        }
+
+        yield return PaneControl.For<RunHistory, RunHistoryData>("run-history", PaneRegion.Main,
+            new(history.Page, history.Cursor is null, history.Selected, _historyFocus,
+                Handle<Guid>(id =>
+                {
+                    _detailFocus = new();
+                    return history.SelectAsync(id);
+                }),
+                Handle<long?>(history.PageAsync)));
+        yield return PaneControl.For<RunDetail, RunDetailData>("run-detail", PaneRegion.Detail,
+            new(history.Selected, history.Detail, history.DetailLoading, history.DetailFailed, _detailFocus)
+            {
+                Cancelling = history.Cancelling,
+                CancelNotice = history.CancelNotice,
+                CancelNoticeKind = history.CancelNoticeKind,
+                OnBack = Handle(() => Run(() => _historyFocus = new())),
+                OnRetry = Handle(history.RetryDetailAsync),
+                OnCancel = Handle<Guid>(history.CancelAsync),
+            });
+    }
+
+    private IEnumerable<PaneControl> BuiltInControls(BuiltInAgentsState state)
+    {
+        if (state.Starting)
+        {
+            yield return new PaneStateControl("built-in-starting", PaneRegion.Top, PaneStateKind.Loading, "Starting agent run…");
+        }
+        if (state.Notice is { } notice)
+        {
+            yield return new PaneStateControl("built-in-notice", PaneRegion.Top, PaneStateKind.Error, notice);
+        }
+
+        var selected = state.Selected;
+        yield return PaneControl.For<BuiltInAgents, BuiltInAgentsData>("built-in-agents", PaneRegion.Main,
+            new(state.Page, selected, state.SelectedIndex, state.Selections, state.Approved, state.Starting,
+                selected is not null && state.CanStart(selected), selected is not null && state.HasSources(selected))
+            {
+                OnRefresh = Handle(state.LoadAsync),
+                OnSelect = Handle<int>(index => Run(() => state.Select(index))),
+                OnSource = Handle<(string Id, string? Value)>(source => Run(() => state.SetSource(source.Id, source.Value))),
+                OnApprove = Handle<bool>(approved => Run(() => state.Approve(approved))),
+                OnStart = Handle(async () =>
+                {
+                    if (await state.StartAsync() is { } run)
+                    {
+                        await FollowRunAsync(run, queued: true);
+                    }
+                }),
+                OnCopy = Handle(() => state.Copy() is { } copy ? CopyAsync(copy) : Task.CompletedTask),
+            });
+
+        if (state.LoadFailed)
+        {
+            yield return new PaneStateControl("built-in-load-failed", PaneRegion.Main, PaneStateKind.Error,
+                "Built-in agents are temporarily unavailable.", new("Try again", Handle(state.LoadAsync)));
+        }
+        else if (state.Page is null)
+        {
+            yield return new PaneStateControl("built-in-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading built-in agents…");
+        }
+        else if (state.Page.Agents.Count == 0)
+        {
+            yield return new PaneStateControl("no-built-in-agents", PaneRegion.Main, PaneStateKind.Empty, "No built-in agents are installed.");
+        }
+    }
+
+    private IEnumerable<PaneControl> PrivateControls(PrivateAgentsState state)
+    {
+        if (state.Busy)
+        {
+            yield return new PaneStateControl("private-busy", PaneRegion.Top, PaneStateKind.Loading, "Working on your agent…");
+        }
+        if (state.Notice is { } notice)
+        {
+            yield return new PaneStateControl("private-notice", PaneRegion.Top, state.NoticeKind, notice);
+        }
+
+        yield return PaneControl.For<PrivateAgents, PrivateAgentsData>("private-agents", PaneRegion.Main,
+            new(state.LoadError is null ? state.Page : null, state.Draft, state.Selected, state.Approved, state.ConfirmArchive, state.Busy,
+                _privateFocus)
+            {
+                OnCreate = Handle(() => Run(state.Create)),
+                OnRefresh = Handle(state.LoadAsync),
+                OnSelect = Handle<Guid>(id => Run(() => state.Select(id))),
+                OnDuplicate = Handle<PrivateAgentDraft>(draft => Run(() => state.Duplicate(draft))),
+                OnEdit = Handle<PrivateAgentDraft>(draft => Run(() => state.Edit(draft))),
+                OnDraftChanged = Handle<PrivateAgentDraft>(draft => Run(() => state.Update(draft))),
+                OnSave = Handle(state.SaveAsync),
+                OnCancelEdit = Handle(() => Run(state.CancelEdit)),
+                OnApprove = Handle<bool>(approved => Run(() => state.Approve(approved))),
+                OnConfirmArchive = Handle<bool>(confirm => Run(() => state.StartArchive(confirm))),
+                OnArchive = Handle<PrivateAgentDraft>(draft => state.ArchiveAsync(draft.Id!.Value, draft.Revision!.Value)),
+                OnStart = Handle<PrivateAgentDraft>(draft => state.StartAsync(draft.Id!.Value, draft.Revision!.Value)),
+            });
+
+        if (state.LoadError is { } error)
+        {
+            yield return new PaneStateControl("private-load-failed", PaneRegion.Main, PaneStateKind.Error, error,
+                new("Try again", Handle(state.LoadAsync)));
+        }
+        else if (state.Page is null)
+        {
+            yield return new PaneStateControl("private-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading your agents…");
+        }
+    }
+
+    private IEnumerable<PaneControl> ScheduleControls(AgentSchedulesState state)
+    {
+        if (state.Busy)
+        {
+            yield return new PaneStateControl("schedules-busy", PaneRegion.Top, PaneStateKind.Loading, "Updating schedules…");
+        }
+        if (state.Notice is { } notice)
+        {
+            yield return new PaneStateControl("schedules-notice", PaneRegion.Top, state.NoticeKind, notice);
+        }
+
+        yield return PaneControl.For<AgentSchedules, AgentSchedulesData>("agent-schedules", PaneRegion.Main,
+            new(state.LoadError is null ? state.Page : null, state.Draft, state.Preview, state.Enabling, state.Removing, state.Approved,
+                state.Busy, _editorFocus)
+            {
+                OnCreate = Handle(() => Run(() =>
+                {
+                    state.Create();
+                    _editorFocus = new();
+                })),
+                OnEdit = Handle<AgentScheduleDraft>(draft => Run(() =>
+                {
+                    state.Edit(draft);
+                    _editorFocus = new();
+                })),
+                OnDraftChanged = Handle<AgentScheduleDraft>(draft => Run(() => state.Update(draft))),
+                OnCancelEdit = Handle(() => Run(state.CancelEdit)),
+                OnPreview = Handle(state.PreviewAsync),
+                OnSave = Handle(state.SaveAsync),
+                OnStartEnable = Handle<AgentScheduleDraft>(draft => Run(() => state.StartEnable(draft))),
+                OnCancelEnable = Handle(() => Run(state.CancelEnable)),
+                OnApprove = Handle<bool>(approved => Run(() => state.Approve(approved))),
+                OnEnable = Handle<AgentScheduleDraft>(state.EnableAsync),
+                OnPause = Handle<AgentScheduleDraft>(state.PauseAsync),
+                OnStartRemove = Handle<AgentScheduleDraft>(draft => Run(() => state.StartRemove(draft))),
+                OnCancelRemove = Handle(() => Run(state.CancelRemove)),
+                OnRemove = Handle<AgentScheduleDraft>(state.RemoveAsync),
+                OnShowRun = Handle<Guid>(run => FollowRunAsync(run, queued: false)),
+            });
+
+        if (state.LoadError is { } error)
+        {
+            yield return new PaneStateControl("schedules-load-failed", PaneRegion.Main, PaneStateKind.Error, error,
+                new("Try again", Handle(state.LoadAsync)));
+        }
+        else if (state.Page is null)
+        {
+            yield return new PaneStateControl("schedules-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading schedules…");
+        }
+    }
+
+    private Task ShowAsync(AgentRunsView view)
+    {
+        _view = view;
+        switch (view)
+        {
+            case AgentRunsView.BuiltIn when _builtIn is null:
+                _builtIn = new(Services.GetRequiredService<IBuiltInAgentsPaneSource>(), Failures, Logger, Lifetime);
+                return _builtIn.LoadAsync();
+            case AgentRunsView.Private when _private is null:
+                _private = new(Services.GetRequiredService<IPrivateAgentsPaneSource>(), Failures, Logger,
+                    run => FollowRunAsync(run, queued: true), Lifetime);
+                Watch(ChangeTopic.AgentDefinitions, _private.LoadAsync);
+                return _private.LoadAsync();
+            case AgentRunsView.Schedules when _schedules is null:
+                _schedules = new(Services.GetRequiredService<IAgentSchedulesPaneSource>(), Failures, Logger, Lifetime);
+                Watch([ChangeTopic.AgentSchedules, ChangeTopic.AgentDefinitions, ChangeTopic.Jobs], _schedules.LoadAsync);
+                return _schedules.LoadAsync();
+            default:
+                return Task.CompletedTask;
+        }
+    }
+
+    private Task CopyAsync(BuiltInAgentCopy copy)
+    {
+        var load = ShowAsync(AgentRunsView.Private);
+        _privateFocus = new();
+        return Task.WhenAll(load, _private!.CopyAsync(copy));
+    }
+
+    private Task FollowRunAsync(Guid run, bool queued)
+    {
+        _view = AgentRunsView.History;
+        _detailFocus = new();
+        return _history.FollowAsync(run, queued);
+    }
+
+    private static Task Run(Action action)
+    {
+        action();
+        return Task.CompletedTask;
+    }
+}

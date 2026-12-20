@@ -1,0 +1,16 @@
+@inherits PaneControlComponent<AgentRunsRailData>
+
+<PaneRail Label="Agent runs navigation">
+    <PaneRailSection Title="Activity">
+        <PaneRailItem Text="Run history" Selected="@(Model.View == AgentRunsView.History)"
+                      OnSelected="() => Model.ViewChanged.InvokeAsync(AgentRunsView.History)" />
+    </PaneRailSection>
+    <PaneRailSection Title="Manage">
+        <PaneRailItem Text="Built-in agents" Selected="@(Model.View == AgentRunsView.BuiltIn)"
+                      OnSelected="() => Model.ViewChanged.InvokeAsync(AgentRunsView.BuiltIn)" />
+        <PaneRailItem Text="My agents" Selected="@(Model.View == AgentRunsView.Private)"
+                      OnSelected="() => Model.ViewChanged.InvokeAsync(AgentRunsView.Private)" />
+        <PaneRailItem Text="Schedules" Selected="@(Model.View == AgentRunsView.Schedules)"
+                      OnSelected="() => Model.ViewChanged.InvokeAsync(AgentRunsView.Schedules)" />
+    </PaneRailSection>
+</PaneRail>

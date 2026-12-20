@@ -1,4 +1,19 @@
-.run-list {
+.agent-runs-view,
+.agent-runs-view ::deep .agent-card-list,
+.agent-runs-view ::deep .agent-card {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
+
+.agent-runs-view:focus-visible,
+.agent-runs-view ::deep .history-heading:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-small);
+}
+
+.agent-runs-view ::deep .run-list {
   list-style: none;
   padding: 0;
   margin: 0;
@@ -6,7 +21,7 @@
   gap: .5rem;
 }
 
-.run-list button {
+.agent-runs-view ::deep .run-list button {
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -22,45 +37,27 @@
   overflow-wrap: anywhere;
 }
 
-.run-list button:hover,
-.run-list button[aria-current="true"] {
+.agent-runs-view ::deep .run-list button:hover,
+.agent-runs-view ::deep .run-list button[aria-current="true"] {
   border-color: var(--accent);
 }
 
-.run-list button[aria-current="true"] {
+.agent-runs-view ::deep .run-list button[aria-current="true"] {
   background: var(--accent-soft);
   box-shadow: inset .2rem 0 var(--accent);
 }
 
-.run-facts {
+.agent-runs-view ::deep .run-facts {
   grid-column: 1 / -1;
   color: var(--text-muted);
   font-size: .875rem;
 }
 
-.run-actions,
-.agent-runs-view ::deep .agent-actions {
+.agent-runs-view ::deep :is(.run-actions, .agent-actions) {
   display: flex;
   flex-wrap: wrap;
   gap: .5rem;
   align-items: center;
-}
-
-.run-detail,
-.agent-runs-view ::deep .agent-content,
-.agent-runs-view ::deep .agent-card-list,
-.agent-runs-view ::deep .agent-card {
-  display: grid;
-  gap: .75rem;
-  min-width: 0;
-}
-
-.run-detail:focus-visible,
-.history-heading:focus-visible,
-.agent-runs-view:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-  border-radius: var(--radius-small);
 }
 
 .agent-runs-view ::deep .agent-card-list {
@@ -112,26 +109,24 @@
   font-size: .875rem;
 }
 
-.run-times,
-.agent-runs-view ::deep .schedule-times {
+.agent-runs-view ::deep :is(.run-times, .schedule-times) {
   display: grid;
   grid-template-columns: fit-content(50%) minmax(0, 1fr);
   gap: .25rem .75rem;
   margin: 0;
 }
 
-.run-times dd,
-.agent-runs-view ::deep .schedule-times dd {
+.agent-runs-view ::deep :is(.run-times, .schedule-times) dd {
   margin: 0;
 }
 
-.run-result {
+.agent-runs-view ::deep .run-result {
   border-top: 1px solid var(--line);
   margin-top: 1rem;
   padding-top: .75rem;
   overflow-wrap: anywhere;
 }
 
-.run-output {
+.agent-runs-view ::deep .run-output {
   white-space: pre-wrap;
 }

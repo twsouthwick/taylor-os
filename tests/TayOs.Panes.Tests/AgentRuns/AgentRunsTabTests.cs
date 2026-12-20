@@ -24,22 +24,23 @@ public sealed class AgentRunsTabTests
         var tab = Render(ui, owner);
 
         AssertView(tab, "Run history");
-        Assert.NotNull(tab.Find("[data-state='no-runs']"));
+        Assert.Equal("Agent runs", tab.Find(".pane-command-bar h2").TextContent);
+        Assert.NotNull(tab.Find(".pane-layout__main [data-state='no-runs']"));
         Assert.Empty(tab.FindAll("[data-state='history-loading']"));
-        Assert.NotNull(tab.Find("[data-state='no-selection']"));
-        Assert.Empty(tab.FindAll(".agent-runs-view"));
+        Assert.NotNull(tab.Find(".pane-layout__detail [data-state='no-selection']"));
 
         foreach (var view in new[] { "Built-in agents", "My agents", "Schedules" })
         {
             Show(tab, view);
             AssertView(tab, view);
             Assert.Empty(tab.FindAll(".pane-layout__detail, .history-heading"));
-            Assert.Equal(view, tab.Find(".agent-runs-view:not([hidden]) h3").TextContent);
+            Assert.Equal(view, Assert.Single(tab.FindAll(".pane-layout__main section.agent-runs-view")).QuerySelector("h3")!.TextContent);
         }
 
         Show(tab, "Run history");
         AssertView(tab, "Run history");
-        Assert.Equal(3, tab.FindAll(".agent-runs-view[hidden]").Count);
+        Assert.Equal("Run history", Assert.Single(tab.FindAll(".pane-layout__main section.agent-runs-view")).GetAttribute("aria-label"));
+        Assert.NotNull(tab.Find(".pane-layout__detail"));
     }
 
     [Fact]
@@ -204,6 +205,43 @@ public sealed class AgentRunsTabTests
             .Single(button => button.TextContent.Trim() == "Run agent");
     }
 
+    [Fact]
+    public async Task SelectionAndBuiltInChoicesSurviveViewChangesWithoutReloadingOrMovingFocusAgain()
+    {
+        var owner = Guid.NewGuid();
+        var current = Run(WorkItemStatus.Completed);
+        var history = Substitute.For<IAgentRunsPaneSource>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([current], null));
+        history.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(current, null, null));
+        var catalog = Substitute.For<IBuiltInAgentsPaneSource>();
+        catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
+            [new("test.brief", "1", "Daily Briefing", "Summarize sources.",
+                [new("test.feed", "News", "Read news.", true, [new("feed-1", "Selected feed")])], 1)], null));
+        await using var ui = CreateContext(history, owner, out _, catalog);
+        var tab = Render(ui, owner);
+
+        Assert.NotNull(tab.Find(".pane-layout__rail nav[aria-label='Agent runs navigation']"));
+        tab.Find("[data-run-id]").Click();
+        ui.JSInterop.VerifyFocusAsyncInvoke();
+
+        Show(tab, "Built-in agents");
+        tab.Find("section[aria-label='Built-in agents'] select").Change("0");
+        tab.Find(".built-in-source select").Change("feed-1");
+        tab.Find("section[aria-label='Built-in agents'] input[type=checkbox]").Change(true);
+
+        Show(tab, "Run history");
+        Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
+        Assert.Contains("briefing", tab.Find(".pane-layout__detail .pane-detail__header").TextContent);
+        await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
+
+        Show(tab, "Built-in agents");
+        Assert.Equal("0", tab.Find("section[aria-label='Built-in agents'] select").GetAttribute("value"));
+        Assert.Equal("feed-1", tab.Find(".built-in-source select").GetAttribute("value"));
+        Assert.True(tab.Find("section[aria-label='Built-in agents'] input[type=checkbox]").HasAttribute("checked"));
+        await catalog.Received(1).LoadAsync(Arg.Any<CancellationToken>());
+        ui.JSInterop.VerifyFocusAsyncInvoke(1);
+    }
+
     private static AgentRunSummary Run(WorkItemStatus status) => new(Guid.NewGuid(), "briefing", "v2", "Scheduled",
         status, Now.AddMinutes(-5), Now.AddMinutes(-4), Now, Now, false, status.ToString());
 
@@ -233,25 +271,28 @@ public sealed class AgentRunsTabTests
         tab.Find(".built-in-source select").Change("feed-1");
         tab.FindAll("button").Single(button => button.TextContent.Trim() == "Copy to my agents").Click();
         AssertView(tab, "My agents");
-        var section = tab.Find("section[aria-label='My agents']");
-        Assert.Contains("Feed reader (Public feed)", section.TextContent);
-        Assert.Equal("Brief", section.QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
-        section.QuerySelector("input[maxlength='160']")!.Change("Private brief");
-        section.QuerySelector("textarea")!.Change("Use my instructions.");
+        ui.JSInterop.VerifyFocusAsyncInvoke();
+        var section = () => tab.Find("section[aria-label='My agents']");
+        Assert.Contains("Feed reader (Public feed)", section().TextContent);
+        Assert.Equal("Brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        section().QuerySelector("input[maxlength='160']")!.Change("Private brief");
+        section().QuerySelector("textarea")!.Change("Use my instructions.");
         options = [.. options, new("feed-2", "Newly connected feed")];
-        Button(section, "Refresh my agents and sources").Click();
-        Assert.Contains("Newly connected feed", section.TextContent);
-        Assert.Equal("Private brief", section.QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        Button(section(), "Refresh my agents and sources").Click();
+        Assert.Contains("Newly connected feed", section().TextContent);
+        Assert.Equal("Private brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
 
+        // The draft is kept by the controller while another view is open.
         Show(tab, "Built-in agents");
-        Assert.Empty(tab.FindAll(".agent-runs-view:not([hidden]) textarea"));
+        Assert.Empty(tab.FindAll("textarea"));
         tab.FindAll("button").Single(button => button.TextContent.Trim() == "Copy to my agents").Click();
         AssertView(tab, "My agents");
-        Assert.Contains("Save or cancel the current draft", section.TextContent);
-        Assert.Equal("Private brief", section.QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        Assert.Contains("Save or cancel the current draft", tab.Find(".pane-layout__main [data-state='private-notice']").TextContent);
+        Assert.Equal("Private brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        Assert.Equal("Use my instructions.", section().QuerySelector("textarea")!.GetAttribute("value"));
         await agents.Received(1).PrepareCopyAsync(Arg.Any<BuiltInAgentCopy>(), Arg.Any<CancellationToken>());
 
-        section.QuerySelectorAll("button").Single(button => button.TextContent.Trim() == "Save revision").Click();
+        Button(section(), "Save revision").Click();
 
         await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft =>
             draft.Id == null && draft.Revision == null && draft.Title == "Private brief" && draft.Instructions == "Use my instructions."
@@ -409,7 +450,9 @@ public sealed class AgentRunsTabTests
     }
 
     private static IRenderedComponent<AgentRunsTab> Render(BunitContext ui, Guid owner) =>
-        ui.Render<AgentRunsTab>(parameters => parameters.Add(tab => tab.Context, new([], null, default, default, OwnerId: owner)));
+        ui.Render<AgentRunsTab>(parameters => parameters
+            .Add(tab => tab.Title, "Agent runs")
+            .Add(tab => tab.Context, new([], null, default, default, OwnerId: owner)));
 
     private static void Show(IRenderedComponent<AgentRunsTab> tab, string view) =>
         Button(tab.Find("nav[aria-label='Agent runs navigation']"), view).Click();

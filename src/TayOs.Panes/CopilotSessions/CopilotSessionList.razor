@@ -1,0 +1,11 @@
+@inherits PaneControlComponent<CopilotSessionListData>
+
+<div class="copilot-session-list" role="list" aria-label="Copilot sessions">
+    <Virtualize TItem="CopilotSessionSummary" Items="@(Model.Sessions as ICollection<CopilotSessionSummary> ?? Model.Sessions.ToArray())"
+                ItemSize="76" Context="session">
+        <div role="listitem" @key="session.Id">
+            <CopilotSessionRow Session="session" Now="@Model.Now" Selected="@(session.Id == Model.Selected)"
+                               OnSelected="() => Model.OnSelected.InvokeAsync(session)" />
+        </div>
+    </Virtualize>
+</div>

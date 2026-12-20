@@ -1,0 +1,28 @@
+@* Shared frame for the Agent runs controls, so their common styles apply to each renderer's content. *@
+<section id="@Id" class="agent-runs-view @Class" aria-label="@Label" tabindex="@(Focusable ? "-1" : null)" @ref="_element">
+    @ChildContent
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Id { get; set; }
+    [Parameter] public string? Class { get; set; }
+
+    /// <summary>Lets scripts and focus requests, but not the Tab key, focus the frame.</summary>
+    [Parameter] public bool Focusable { get; set; }
+
+    /// <summary>Focuses a focusable frame once for each new request.</summary>
+    [Parameter] public FocusRequest? Focus { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private ElementReference _element;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Focusable && Focus?.Take() == true)
+        {
+            await _element.FocusAsync();
+        }
+    }
+}

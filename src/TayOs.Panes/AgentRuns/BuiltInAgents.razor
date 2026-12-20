@@ -1,49 +1,31 @@
-@namespace TayOs.Components.Panes.AgentRuns
-@using Microsoft.AspNetCore.Components.Web
-@using Microsoft.Extensions.Logging
-@using TayOs.Components.Panes.Layout
-@implements IDisposable
-@inject IBuiltInAgentsPaneSource Catalog
-@inject IPaneFailures Failures
-@inject ILogger<BuiltInAgents> Logger
+@inherits PaneControlComponent<BuiltInAgentsData>
 
-<section aria-label="Built-in agents" class="agent-content">
+<AgentRunsRegion Label="Built-in agents">
     <h3>Built-in agents</h3>
-    @if (_loadFailed)
-    {
-        <PaneState Kind="PaneStateKind.Error" ActionText="Try again" OnAction="LoadAsync">Built-in agents are temporarily unavailable.</PaneState>
-    }
-    else if (_page is null)
-    {
-        <PaneState Kind="PaneStateKind.Loading">Loading built-in agents…</PaneState>
-    }
-    else if (_page.Agents.Count == 0)
-    {
-        <PaneState>No built-in agents are installed.</PaneState>
-    }
-    else
+    @if (Model.Page is { Agents.Count: > 0 } page)
     {
         <label class="agent-field">
             Agent and version
-            <select @bind="_selected" @bind:after="Reset" disabled="@_starting">
+            <select value="@Model.SelectedIndex" disabled="@Model.Starting"
+                    @onchange="args => Model.OnSelect.InvokeAsync(int.TryParse(args.Value as string, out var index) ? index : -1)">
                 <option value="-1">Choose an agent</option>
-                @for (var i = 0; i < _page.Agents.Count; i++)
+                @for (var i = 0; i < page.Agents.Count; i++)
                 {
-                    var agent = _page.Agents[i];
+                    var agent = page.Agents[i];
                     <option value="@i">@agent.Title (version @agent.Version)</option>
                 }
             </select>
         </label>
         <div class="agent-actions">
-            <button type="button" @onclick="LoadAsync" disabled="@_starting">Refresh available sources</button>
+            <button type="button" @onclick="Model.OnRefresh" disabled="@Model.Starting">Refresh available sources</button>
         </div>
-        @if (Selected is { } selected)
+        @if (Model.Selected is { } selected)
         {
             <p>@selected.Description</p>
         }
-        @if (Selected is { StartsOutsideCatalog: false } card)
+        @if (Model.Selected is { StartsOutsideCatalog: false } card)
         {
-            <fieldset disabled="@_starting">
+            <fieldset disabled="@Model.Starting">
                 <legend>Sources for this run</legend>
                 @if (card.MinimumSources > 0)
                 {
@@ -56,13 +38,13 @@
                             @source.Label (@(source.Required ? "required" : "optional"))
                             @if (source.IsNamed)
                             {
-                                <input maxlength="512" value="@_selections.GetValueOrDefault(source.Id)"
-                                       @onchange="args => SetSource(source.Id, args.Value as string)" placeholder="Source key" />
+                                <input maxlength="512" value="@Model.Sources.GetValueOrDefault(source.Id)"
+                                       @onchange="args => SetSource(source.Id, args)" placeholder="Source key" />
                             }
                             else
                             {
-                                <select value="@(_selections.GetValueOrDefault(source.Id) ?? "")" disabled="@(source.Options.Count == 0)"
-                                        @onchange="args => SetSource(source.Id, args.Value as string)">
+                                <select value="@(Model.Sources.GetValueOrDefault(source.Id) ?? "")" disabled="@(source.Options.Count == 0)"
+                                        @onchange="args => SetSource(source.Id, args)">
                                     <option value="">@(source.Options.Count == 0 ? "Unavailable" : "Not selected")</option>
                                     @foreach (var option in source.Options)
                                     {
@@ -75,7 +57,7 @@
                     </div>
                 }
             </fieldset>
-            @if (_page.RunBlocked is { } reason)
+            @if (page.RunBlocked is { } reason)
             {
                 <PaneState Kind="PaneStateKind.Notice">@reason <a href="settings/agent-data">Agent data settings</a></PaneState>
             }
@@ -84,142 +66,28 @@
                 <p class="agent-hint"><a href="settings/agent-data">Agent data settings</a></p>
             }
             <label class="agent-choice">
-                <input type="checkbox" @bind="_approved" disabled="@(_starting || _page.RunBlocked is not null)" />
+                <input type="checkbox" checked="@Model.Approved" disabled="@(Model.Starting || page.RunBlocked is not null)"
+                       @onchange="args => Model.OnApprove.InvokeAsync(args.Value is true)" />
                 <span>Send this agent's instructions and the selected source data to hosted GitHub Copilot for this run.</span>
             </label>
-            @if (!_starting && _page.RunBlocked is null && !CanStart(card))
+            @if (!Model.Starting && page.RunBlocked is null && !Model.CanStart)
             {
-                <p class="agent-hint">@(HasSources(card) ? "Approve hosted Copilot for this run to continue." : "Choose the required sources for this run.")</p>
+                <p class="agent-hint">@(Model.HasSources ? "Approve hosted Copilot for this run to continue." : "Choose the required sources for this run.")</p>
             }
         }
-        @if (Selected is { } copyable)
+        @if (Model.Selected is { } copyable)
         {
             <div class="agent-actions">
                 @if (!copyable.StartsOutsideCatalog)
                 {
-                    <button type="button" class="button-primary" @onclick="StartAsync" disabled="@(!CanStart(copyable))">Run agent</button>
+                    <button type="button" class="button-primary" @onclick="Model.OnStart" disabled="@(!Model.CanStart)">Run agent</button>
                 }
-                <button type="button" disabled="@_starting" @onclick="() => CopyAsync(copyable)">Copy to my agents</button>
+                <button type="button" disabled="@Model.Starting" @onclick="Model.OnCopy">Copy to my agents</button>
             </div>
         }
     }
-    @if (_starting)
-    {
-        <PaneState Kind="PaneStateKind.Loading">Starting agent run…</PaneState>
-    }
-    @if (_notice is { } notice)
-    {
-        <PaneState Kind="PaneStateKind.Error">@notice</PaneState>
-    }
-</section>
+</AgentRunsRegion>
 
 @code {
-    [Parameter] public EventCallback<Guid> OnStarted { get; set; }
-    [Parameter] public EventCallback<BuiltInAgentCopy> OnCopy { get; set; }
-
-    private readonly CancellationTokenSource _lifetime = new();
-    private readonly Dictionary<string, string> _selections = new(StringComparer.Ordinal);
-    private BuiltInAgentsPage? _page;
-    private int _selected = -1;
-    private bool _approved;
-    private bool _starting;
-    private bool _loadFailed;
-    private string? _notice;
-
-    private BuiltInAgentCard? Selected => _page is { } page && _selected >= 0 && _selected < page.Agents.Count
-        ? page.Agents[_selected] : null;
-
-    protected override Task OnInitializedAsync() => LoadAsync();
-
-    private async Task LoadAsync()
-    {
-        var selected = Selected;
-        Reset();
-        _page = null;
-        _loadFailed = false;
-        try
-        {
-            _page = await Catalog.LoadAsync(_lifetime.Token);
-            _selected = -1;
-            for (var i = 0; selected is not null && i < _page.Agents.Count; i++)
-            {
-                if (_page.Agents[i].Id == selected.Id && _page.Agents[i].Version == selected.Version)
-                {
-                    _selected = i;
-                    break;
-                }
-            }
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning("Could not load built-in agents ({ExceptionType}).", exception.GetType().Name);
-            _loadFailed = true;
-        }
-    }
-
-    private void Reset()
-    {
-        _selections.Clear();
-        _approved = false;
-        _notice = null;
-    }
-
-    private void SetSource(string toolId, string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) _selections.Remove(toolId);
-        else _selections[toolId] = value;
-        _approved = false;
-        _notice = null;
-    }
-
-    private bool CanStart(BuiltInAgentCard card) => !_starting && _approved && _page?.RunBlocked is null
-        && !card.StartsOutsideCatalog && HasSources(card);
-
-    private bool HasSources(BuiltInAgentCard card) => _selections.Count >= card.MinimumSources
-        && card.Sources.All(source => !source.Required || _selections.ContainsKey(source.Id));
-
-    private Task CopyAsync(BuiltInAgentCard card) => OnCopy.InvokeAsync(
-        new(card.Id, card.Version, new Dictionary<string, string>(_selections)));
-
-    private async Task StartAsync()
-    {
-        if (Selected is not { } card || !CanStart(card))
-        {
-            return;
-        }
-        _starting = true;
-        _notice = null;
-        try
-        {
-            var result = await Catalog.StartAsync(card.Id, card.Version, new Dictionary<string, string>(_selections), _approved, _lifetime.Token);
-            _approved = false;
-            _notice = result.Error;
-            if (result.RunId is { } id)
-            {
-                await OnStarted.InvokeAsync(id);
-            }
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception) when (Failures.IsTransient(exception))
-        {
-            Logger.LogWarning("Could not confirm built-in agent start ({ExceptionType}).", exception.GetType().Name);
-            _notice = "Couldn't confirm that the run started. Check run history before trying again.";
-            _approved = false;
-        }
-        finally
-        {
-            _starting = false;
-        }
-    }
-
-    public void Dispose()
-    {
-        _lifetime.Cancel();
-        _lifetime.Dispose();
-    }
+    private Task SetSource(string id, ChangeEventArgs args) => Model.OnSource.InvokeAsync((id, args.Value as string));
 }
