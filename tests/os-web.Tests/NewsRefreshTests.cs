@@ -90,7 +90,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             Assert.Equal(3, digest.Count);
             Assert.All(digest, item =>
             {
-                Assert.Equal("Sign-in required", item.StatusLabel);
+                Assert.Equal(("Feed excerpt only", NewsCredentialStore.ExpiredExcerptReason), (item.StatusLabel, item.ArticleReason));
                 Assert.StartsWith("Excerpt", item.Excerpt);
             });
             Assert.DoesNotContain(feedToken, JsonSerializer.Serialize(digest));

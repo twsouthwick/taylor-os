@@ -75,7 +75,7 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task RemovingPublisherSignInReturnsSessionAndGatedArticlesToFeedExcerpts()
+    public async Task RemovingSignInReturnsSessionAndGatedArticlesToFeedExcerpts()
     {
         await using var database = await postgres.CreateEmptyAsync();
         var factory = database.CreateContextFactory();
@@ -105,7 +105,8 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
                 VALUES
                     ({owner}, {Guid.Empty}, 'session', 'h', 'Feed', 'Session', 'Excerpt', now(), 1, 'Read.', 'Text', {Origin}, 'custom-one', false),
                     ({owner}, {Guid.Empty}, 'gated', 'h', 'Feed', 'Gated', NULL, now(), 3, {gated}, NULL, NULL, NULL, false),
-                    ({owner}, {Guid.Empty}, 'credential', 'h', 'Feed', 'Credential', 'Excerpt', now(), 3, 'Reconnect.', NULL, {Origin}, NULL, false),
+                    ({owner}, {Guid.Empty}, 'credential', 'h', 'Feed', 'Credential', 'Excerpt', now(), 3, {NewsCredentialStore.SignInReason}, NULL, {Origin}, NULL, false),
+                    ({owner}, {Guid.Empty}, 'revoked', 'h', 'Feed', 'Revoked', NULL, now(), 3, {NewsCredentialStore.RevokedReason}, NULL, {Origin}, NULL, false),
                     ({owner}, {Guid.Empty}, 'public', 'h', 'Feed', 'Public', 'Excerpt', now(), 1, 'Read.', 'Text', NULL, NULL, false)
                 """);
         }
@@ -117,9 +118,12 @@ public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
             Assert.Equal((ArticleAvailability.FeedExcerptOnly, null, null),
                 (entries["session"].ArticleStatus, entries["session"].ArticleText, entries["session"].ArticleCredentialOrigin));
             Assert.Equal(ArticleAvailability.Unavailable, entries["gated"].ArticleStatus);
-            // Articles that saved article credentials or a public read produced are unchanged.
-            Assert.Equal((ArticleAvailability.SignInRequired, Origin),
-                (entries["credential"].ArticleStatus, entries["credential"].ArticleCredentialOrigin));
+            // Articles that expired or revoked article credentials gated also return to the excerpt.
+            Assert.Equal((ArticleAvailability.FeedExcerptOnly, NewsCredentialStore.ExpiredExcerptReason, Origin),
+                (entries["credential"].ArticleStatus, entries["credential"].ArticleReason, entries["credential"].ArticleCredentialOrigin));
+            Assert.Equal((ArticleAvailability.Unavailable, NewsCredentialStore.RevokedExcerptReason),
+                (entries["revoked"].ArticleStatus, entries["revoked"].ArticleReason));
+            // A public read is unchanged.
             Assert.Equal((ArticleAvailability.FullArticle, "Text"), (entries["public"].ArticleStatus, entries["public"].ArticleText));
         }
     }

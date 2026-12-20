@@ -4,7 +4,8 @@ namespace TayOs.Components.Panes.News;
 
 /// <summary>
 /// Lists the owner's supported publishers and manages the ones they add, which pass the same validation as configured
-/// ones. Taylor OS doesn't sign in to publishers, so the list doesn't change how News refresh reads articles.
+/// ones. Taylor OS doesn't sign in to publishers, so News refresh uses the feed excerpt for their articles. Changes apply
+/// from the next refresh.
 /// </summary>
 internal sealed class NewsPublisherSettings(NewsPublisherCatalog catalog, INewsPublisherEntries? entries = null)
     : INewsPublisherSettings

@@ -131,7 +131,10 @@ check up to 12 unchecked or changed article links per feed at a time; later refr
 the backlog even on a 304 and can retry temporary failures after an hour. Only the entry
 link is fetched. The HTML parser does not execute scripts, load resources, or follow
 in-page links. It records the retrieval status and reason,
-including when a publisher gate or an incomplete page left only the feed excerpt.
+including when a publisher gate or an incomplete page left only the feed excerpt. Links on a
+supported publisher's origin aren't fetched and keep the feed excerpt, unless the subscription has
+article credentials for that origin. If those credentials are rejected, revoked or can't be read,
+the access expires and its articles return to the feed excerpt; no story is marked as needing sign-in.
 
 **Refresh digest** queues the owner-scoped `DigestNews` job on the same lane as feed refresh.
 It reads a rolling 24-hour window of saved coverage from active subscriptions at job start, using

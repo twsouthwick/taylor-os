@@ -34,26 +34,20 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
             return Fallback(hasExcerpt, "The feed did not provide a usable article link.");
         }
 
-        SourceArticle article;
         try
         {
             var response = await fetcher.FetchAsync(PublicHttpFetcher.ParseUrl(url), ct, credential: credential);
-            article = await ExtractAsync(response, excerpt, hasExcerpt, credential, ct);
+            return await ExtractAsync(response, excerpt, hasExcerpt, credential, ct);
         }
         catch (FeedInputException ex) when (ex.Status is 401 or 402 or 403)
         {
-            article = SignIn();
+            return SignIn(hasExcerpt);
         }
         catch (FeedInputException ex)
         {
             return Fallback(hasExcerpt, ex.Message.Replace("The feed", "The article", StringComparison.Ordinal))
                 with { Retryable = ex.IsTransient };
         }
-        // Taylor OS doesn't sign in to publishers, so only saved article credentials can need sign-in. Without them, a
-        // gated article uses the feed excerpt.
-        return credential is null && article.Availability == ArticleAvailability.SignInRequired
-            ? Fallback(hasExcerpt, article.Reason)
-            : article;
     }
 
     private static async Task<SourceArticle> ExtractAsync(FeedResponse response, string? excerpt, bool hasExcerpt,
@@ -87,20 +81,20 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
                 || document.QuerySelector("[itemprop=isAccessibleForFree][content=false]") is not null))
             || document.QuerySelector("[data-paywall=true]") is not null)
         {
-            return SignIn();
+            return SignIn(hasExcerpt);
         }
 
         var gates = document.QuerySelectorAll(
             "dialog,[role=dialog],[aria-modal=true],#challenge-form,#cf-challenge-running,[data-testid=paywall]");
         if (gates.Any(element => IsBlockingLoginPrompt(Clean(element.TextContent).ToLowerInvariant())))
         {
-            return SignIn();
+            return SignIn(hasExcerpt);
         }
         var loginPage = document.QuerySelector("input[type=password i]") is not null
             && (IsLoginHeading(document.Title) || IsLoginHeading(heading?.TextContent));
         if (loginPage)
         {
-            return SignIn();
+            return SignIn(hasExcerpt);
         }
         var gate = string.Join(' ', gates.Select(element => element.TextContent)).ToLowerInvariant();
         if (ContainsAny($"{headings} {gate}", "accept cookies", "cookie consent", "before you continue", "just a moment",
@@ -146,7 +140,7 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
         var tail = text.AsSpan(Math.Max(0, text.Length - 300)).ToString().ToLowerInvariant();
         if (IsBlockingLoginPrompt(tail))
         {
-            return SignIn();
+            return SignIn(hasExcerpt);
         }
         if (ContainsAny(tail, "continue reading", "read the full article", "read more to continue")
             || tail.EndsWith("...") || tail.EndsWith('\u2026')
@@ -158,7 +152,7 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
         {
             if (loginPage)
             {
-                return SignIn();
+                return SignIn(hasExcerpt);
             }
             return Fallback(hasExcerpt, "No complete readable article beyond the feed excerpt was found.");
         }
@@ -353,8 +347,9 @@ internal sealed class ArticleReader(PublicHttpFetcher fetcher) : IArticleReader
     private static bool ContainsAny(string text, params string[] markers) =>
         markers.Any(marker => text.Contains(marker, StringComparison.Ordinal));
 
-    private static SourceArticle SignIn() =>
-        new(ArticleAvailability.SignInRequired, "The publisher requires sign-in or a subscription.", null);
+    // Taylor OS doesn't sign in to publishers, so a gated article uses the feed excerpt.
+    private static SourceArticle SignIn(bool excerpt) =>
+        Fallback(excerpt, "The publisher requires sign-in or a subscription.") with { AccessDenied = true };
 
     private static SourceArticle Fallback(bool excerpt, string reason) =>
         new(excerpt ? ArticleAvailability.FeedExcerptOnly : ArticleAvailability.Unavailable, reason, null);

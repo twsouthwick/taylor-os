@@ -93,16 +93,6 @@
 
     private void SelectFeed(NewsSubscriptionView feed) => _feed = feed.Id;
 
-    private void ReconnectArticle(NewsSubscriptionView feed)
-    {
-        _view = new(NewsViewKind.Subscriptions);
-        _feed = feed.Id;
-        // The detail shows the edit form or removal confirmation instead of access, so leave those first.
-        State.CancelEdit();
-        State.CancelRemoval();
-        State.StartCredential(feed, NewsCredentialUse.Article);
-    }
-
     private RenderFragment Rail => @<NewsRail Feeds="@(State.Feeds ?? [])" Digest="@(State.Digest ?? [])"
                                               PublisherCount="State.Publishers.Count"
                                               ShowPublishers="@(State.Publishers.Count > 0 || State.CanAddPublishers)" View="_view" ViewChanged="SelectView" />;
@@ -112,8 +102,8 @@
 
     private RenderFragment? Detail => State.Owner is null || State.Feeds is null ? null : _view.Kind switch
     {
-        NewsViewKind.Stories => @<StoryDetail Entry="SelectedStory" Access="@(SelectedStory is { } story ? State.AccessFor(story) : null)"
-                                              Busy="State.Busy" OnReconnectArticle="ReconnectArticle" />,
+        NewsViewKind.Stories => @<StoryDetail Entry="SelectedStory"
+                                              AllowsArticleText="@(SelectedStory is { } story && State.AllowsArticleText(story))" />,
         NewsViewKind.Subscriptions => FeedDetailView,
         _ => null,
     };

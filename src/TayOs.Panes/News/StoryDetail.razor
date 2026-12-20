@@ -1,5 +1,5 @@
 <PaneDetail Title="@Entry?.Title" EmptyText="Select a story to read it." ActionsLabel="Story actions" Meta="@Meta"
-            Actions="@(Entry is null || (Entry.Url is null && Access?.ReconnectFeed is null) ? null : Actions)">
+            Actions="@(Entry?.Url is null ? null : Actions)">
     @if (Entry is { } entry)
     {
         @if (entry.Excerpt is not null)
@@ -12,7 +12,7 @@
             {
                 <span>Private feed content stays local.</span>
             }
-            else if (entry.ArticleCredentialOrigin is not null && Access?.AllowsArticleText != true)
+            else if (entry.ArticleCredentialOrigin is not null && !AllowsArticleText)
             {
                 <span>@(entry.Excerpt is null ? "No excerpt available for AI summaries." : "Feed excerpt only for AI summaries.")</span>
             }
@@ -23,11 +23,8 @@
 @code {
     [Parameter] public NewsDigestEntry? Entry { get; set; }
 
-    [Parameter] public StoryAccess? Access { get; set; }
-
-    [Parameter] public bool Busy { get; set; }
-
-    [Parameter] public EventCallback<NewsSubscriptionView> OnReconnectArticle { get; set; }
+    /// <summary>True when the feed's article credentials allow full article text in AI summaries.</summary>
+    [Parameter] public bool AllowsArticleText { get; set; }
 
     private RenderFragment Meta => __builder =>
     {
@@ -37,13 +34,6 @@
 
     private RenderFragment Actions => __builder =>
     {
-        @if (Entry!.Url is { } url)
-        {
-            <a class="button-primary" href="@url" rel="noreferrer" target="_blank">Open article</a>
-        }
-        @if (Access?.ReconnectFeed is { } feed)
-        {
-            <button type="button" disabled="@Busy" @onclick="() => OnReconnectArticle.InvokeAsync(feed)">Reconnect article access</button>
-        }
+        <a class="button-primary" href="@Entry!.Url" rel="noreferrer" target="_blank">Open article</a>
     };
 }

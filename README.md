@@ -161,15 +161,15 @@ to undo it, or **Reset all preferences**.
 
 Choose **Add private feed** for a feed that needs HTTPS Basic or Bearer credentials. For subscriber
 articles, choose **Add article credentials** on the subscription and enter the publisher's exact
-HTTPS origin. Feed and article access are separate. If access expires, use **Reconnect**; **Revoke**
-deletes the saved credential and stops fetching with it. News uses labeled excerpts when full
-articles are unavailable. Authenticated article text is excluded from remote AI summaries by
+HTTPS origin. Feed and article access are separate. If access expires, its stories show the feed
+excerpt; use **Reconnect** on the subscription. **Revoke** deletes the saved credential and stops
+fetching with it. News uses labeled excerpts when full articles are unavailable. Authenticated article text is excluded from remote AI summaries by
 default. The grouped digest never sends text retrieved with credentials; it uses public feed
 excerpts instead. Content from private and configured internal feeds stays local.
 
 Taylor OS doesn't sign in to publishers. The **Publishers** list in the pane shows configured
-publishers and the ones you add. Public articles are read normally; subscriber-only articles use
-the feed excerpt. For a publisher with an authorized API, add its token as article credentials on the subscription.
+publishers and the ones you add, and the digest uses feed excerpts for their articles. For a
+publisher with an authorized API, add its token as article credentials on the subscription.
 
 ### Back up
 

@@ -164,13 +164,15 @@ public sealed class NewsArticleTests
         // Without saved article credentials there is nothing to sign in to, so a sign-in wall uses the feed excerpt.
         var result = await reader.ReadAsync(Url, Lead, default);
         Assert.Equal(ArticleAvailability.FeedExcerptOnly, result.Availability);
+        Assert.Equal(signIn, result.AccessDenied);
         Assert.Null(result.Article);
         Assert.Equal(Lead, result.SummaryInput(Lead));
         Assert.NotEmpty(result.Reason);
 
         var credential = new NewsRequestCredential("https://article.example", new(NewsCredentialScheme.Bearer, null, "synthetic-article-grant"));
         var credentialed = await reader.ReadAsync(Url, Lead, credential, default);
-        Assert.Equal(signIn ? ArticleAvailability.SignInRequired : ArticleAvailability.FeedExcerptOnly, credentialed.Availability);
+        // Rejected article credentials also use the feed excerpt; the refresh then expires them.
+        Assert.Equal((ArticleAvailability.FeedExcerptOnly, signIn), (credentialed.Availability, credentialed.AccessDenied));
         Assert.Null(credentialed.Article);
     }
 
@@ -183,7 +185,8 @@ public sealed class NewsArticleTests
         using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(status));
         var reader = new ArticleReader(fetcher);
 
-        Assert.Equal(ArticleAvailability.FeedExcerptOnly, (await reader.ReadAsync(Url, Lead, default)).Availability);
+        var gated = await reader.ReadAsync(Url, Lead, default);
+        Assert.Equal((ArticleAvailability.FeedExcerptOnly, true), (gated.Availability, gated.AccessDenied));
         Assert.Equal(ArticleAvailability.Unavailable, (await reader.ReadAsync(Url, null, default)).Availability);
     }
 
