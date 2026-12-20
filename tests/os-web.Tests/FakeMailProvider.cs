@@ -207,6 +207,12 @@ internal sealed class FakeMailProvider
     /// <summary>Whether mail accounts get a move feature. The mail module still removes it unless cleanup is enabled.</summary>
     public bool BindsMoves { get; set; } = true;
 
+    /// <summary>Runs after the move of a message was authorized and before the provider write.</summary>
+    public Func<string, CancellationToken, Task>? BeforeMove { get; set; }
+
+    /// <summary>Results to report instead of moving a message, by message id. The attempt is still recorded.</summary>
+    public Dictionary<string, CleanupWriteResult> MoveResults { get; } = [];
+
     /// <summary>Binds each account's conversation reads, for automatic triage.</summary>
     public Func<AccountBinding, IConversationFeature?>? Conversations { get; set; }
 
@@ -297,6 +303,15 @@ internal sealed class FakeMailProvider
         public async Task<CleanupWriteResult> MoveAsync(HttpClient client, string accessToken, string messageId, string destinationId,
             CancellationToken ct)
         {
+            if (provider.BeforeMove is { } beforeMove)
+            {
+                await beforeMove(messageId, ct);
+            }
+            if (provider.MoveResults.TryGetValue(messageId, out var result))
+            {
+                provider.AttemptedWrites.Add((account, messageId, destinationId));
+                return result;
+            }
             await provider.MoveMessageAsync(account, messageId, destinationId, ct);
             return CleanupWriteResult.Moved;
         }
