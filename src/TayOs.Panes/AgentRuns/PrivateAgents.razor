@@ -149,7 +149,7 @@
                     {
                         @if (page.RunBlocked is { } reason)
                         {
-                            <PaneState Kind="PaneStateKind.Notice">@reason <a href="settings/agent-data">Agent data settings</a></PaneState>
+                            <PaneState Kind="PaneStateKind.Notice">@reason</PaneState>
                         }
                         @if (card.UnavailableTools.Count > 0)
                         {

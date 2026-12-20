@@ -154,8 +154,7 @@ progress and lets you cancel. Select a job to follow its recent log as it runs. 
 cache one hour after the last entry for each attempt. **All stories** shows saved feed excerpts and
 reports source errors separately, without clearing saved entries when a source fails. In **Grouped
 digest**, select **Refresh digest** to ask hosted Copilot to group up to 24 recent saved articles from the
-previous 24 hours. The operator must allow hosted agent inference, and you must opt in under
-**Agent data settings**. Follow or cancel the digest under **Agent runs**; feed refresh is unchanged.
+previous 24 hours. The operator must allow hosted agent inference. Follow or cancel the digest under **Agent runs**; feed refresh is unchanged.
 **What matters** ranks developments by distinct publisher and then latest
 coverage. Each statement links to its sources; conflicting reports and excerpt-only sources are
 labeled. A failed or canceled digest does not replace the last saved one. Under **Your preferences**, boost or
