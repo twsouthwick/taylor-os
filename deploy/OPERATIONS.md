@@ -112,6 +112,16 @@ new grant. Disabling triage stops future processing and keeps the last saved res
 grant. Removing the connection removes it. Automatic triage never writes to the provider; cleanup
 still requires an account-scoped preview and explicit Apply.
 
+### Hosted on-demand agent runs
+
+`AgentRuns__AllowHostedInference` is off by default. Enabling it allows the run worker to use the host's
+configured Copilot backend only for starts that explicitly authorize hosted inference. Authorization
+to connect a source account is not authorization to send its data to Copilot. A run can send its
+configured instructions and data returned by its selected tools to Copilot. The host does not keep a
+Copilot session journal for these runs. The configuration snapshot and bounded final result are
+protected at rest and follow normal job retention. Disabling the setting blocks dispatch and suppresses
+results not yet published when the worker rechecks authorization.
+
 ## Data retention
 
 Retention runs at startup and hourly. Summary of the

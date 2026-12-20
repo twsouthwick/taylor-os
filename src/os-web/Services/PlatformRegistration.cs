@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
+using TayOs.Services.AgentRuns;
 
 namespace TayOs.Services;
 
@@ -33,7 +34,7 @@ internal static class PlatformRegistration
             services.AddConnectedAccountResolver();
             services.AddCopilotAgents();
             services.AddTayOsEmbeddings(builder.Configuration);
-            tayOs.AddSystemDbContextFactory().AddConnectedAccountState().AddJobStateStore().AddJobs();
+            tayOs.AddSystemDbContextFactory().AddConnectedAccountState().AddJobStateStore().AddJobs().AddAgentRuns();
             services.AddDatabaseRetention();
             return tayOs.AddUserFeatures();
         }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using TayOs.Data;
 using TayOs.Models;
@@ -175,7 +176,8 @@ internal sealed partial class PostgresJobQueue(
         }
 
         var job = NewJob(request.Kind, Lane(request.Kind, alias), alias, key, replaySafe,
-            payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
+            payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct), ownerId,
+            protectedInput: admission.ProtectedInput);
         if (policy is not null)
         {
             await policy.OnQueuedAsync(request, job.Id, db, ct);
@@ -239,8 +241,8 @@ internal sealed partial class PostgresJobQueue(
         }
 
         var job = NewJob(original.Kind, Lane(original.Kind, original.ConnectionAlias), original.ConnectionAlias, key, original.ReplaySafe,
-            original.Payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
-        job.ExecutionId = original.ExecutionId;
+            original.Payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct), db.RequiredOwnerId,
+            previousAttempt: original);
         job.Checkpoint = original.Checkpoint;
         job.Progress = original.Progress;
         job.Result = original.Result;
@@ -252,14 +254,17 @@ internal sealed partial class PostgresJobQueue(
         return job.ToSnapshot();
     }
 
-    private static Job NewJob(JobKind kind, string lane, string? alias, string key, bool replaySafe, string payload, DateTimeOffset now)
+    private Job NewJob(JobKind kind, string lane, string? alias, string key, bool replaySafe, string payload, DateTimeOffset now,
+        Guid ownerId, string? protectedInput = null, Job? previousAttempt = null)
     {
         var id = Guid.NewGuid();
+        var executionId = previousAttempt?.ExecutionId ?? id;
         return new Job
         {
-            Id = id, ExecutionId = id, Kind = kind, ConnectionAlias = alias,
+            Id = id, ExecutionId = executionId, Kind = kind, ConnectionAlias = alias,
             Lane = lane,
             IdempotencyKey = key, ReplaySafe = replaySafe, Payload = payload,
+            ProtectedInput = protectedInput is null ? previousAttempt?.ProtectedInput : cache.ForJobInput(ownerId, executionId).Protect(protectedInput),
             CreatedAt = now, UpdatedAt = now, AvailableAt = now
         };
     }

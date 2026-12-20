@@ -38,6 +38,9 @@ public sealed record JobAdmissionDecision(string? ConnectionAlias, JobResult? In
 {
     /// <summary>The JSON payload to save for the job, or null for the kind's registered payload.</summary>
     public string? Payload { get; init; }
+
+    /// <summary>Immutable JSON input saved under Data Protection, separate from the dispatch payload and result.</summary>
+    public string? ProtectedInput { get; init; }
 }
 
 /// <summary>One job as a module sees it: its identity, kind, connection, status and its protected result.</summary>

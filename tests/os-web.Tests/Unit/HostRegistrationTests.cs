@@ -7,6 +7,7 @@ using TayOs.Data;
 using TayOs.Components;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.AgentRuns;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -126,7 +127,10 @@ public sealed class HostRegistrationTests
         var calendarApply = Assert.Single(registrations, r => r.Kind == CalendarJobKinds.ApplyCalendarChanges);
         Assert.False(calendarApply.ReplaySafe);
         Assert.NotNull(calendarApply.IdempotencyKey);
-        Assert.All(registrations.Where(r => r != calendarApply && !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
+        var agentRun = Assert.Single(registrations, r => r.PayloadType == typeof(AgentRunPayload));
+        Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None),
+            (agentRun.ReplaySafe, agentRun.Lane, agentRun.Connection, agentRun.Coalescing));
+        Assert.All(registrations.Where(r => r != calendarApply && r != agentRun && !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
             r => Assert.Equal((null, JobCoalescing.None, null, JobConnection.Required), (r.Lane, r.Coalescing, r.IdempotencyKey, r.Connection)));
 
         Assert.Equal([(CalendarJobKinds.SyncCalendar, typeof(ICalendarReadFeature)), (MailJobKinds.SyncInbox, typeof(IInboxChangesFeature))],
