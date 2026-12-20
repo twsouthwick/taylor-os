@@ -66,6 +66,24 @@ public sealed class HostRegistrationTests
     }
 
     [Fact]
+    public void ConnectedAccountSettingsMatchTheRegisteredSchemes()
+    {
+        var reads = 0;
+        var builder = NewBuilder();
+        DashboardHost.RegisterProviders(builder.TayOs);
+        builder.AddConnectedAccounts(name => name switch
+        {
+            "GOOGLE_CLIENT_ID" => "synthetic.apps.googleusercontent.com",
+            "GOOGLE_CLIENT_SECRET" => "synthetic-secret",
+            "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => Interlocked.Increment(ref reads) == 1 ? "https://accounts.example.test" : null,
+            _ => null
+        });
+        using var services = builder.Services.BuildServiceProvider();
+
+        Assert.Equal(ConnectedAccountProviders.Google, Assert.Single(services.GetRequiredService<ConnectedAccountSettings>().Enabled).ProviderId);
+    }
+
+    [Fact]
     public void NewsResolvesItsJobsWithoutTheDashboard()
     {
         var builder = NewBuilder();

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -41,7 +42,10 @@ internal static class ConnectedAccountOAuth
                 return builder;
             }
 
-            read ??= Environment.GetEnvironmentVariable;
+            // Scheme registration and the settings singleton must see the same values, so each setting is read once.
+            var source = read ?? Environment.GetEnvironmentVariable;
+            var values = new ConcurrentDictionary<string, string?>(StringComparer.Ordinal);
+            read = name => values.GetOrAdd(name, source);
             services.AddSingleton(sp => new ConnectedAccountSettings(sp.GetServices<AccountProviderDefinition>(), read));
             services.AddOptions<ConnectedAccountScopeOptions>();
             services.TryAddSingleton<ConnectedAccountScopes>();
