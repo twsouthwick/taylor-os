@@ -138,6 +138,31 @@ public sealed class NewsRefreshJobHandlerTests
     }
 
     [Fact]
+    public async Task AFeedPausedDuringResolutionIsSkippedWithoutRecordingASignInFailure()
+    {
+        var test = new Harness { IsPausedDuringResolution = true };
+        var requests = 0;
+        using var fetcher = NewsFeedTests.FakeFetcher(_ =>
+        {
+            requests++;
+            return Rss();
+        });
+
+        var paused = await test.RunAsync(fetcher, test.FeedId);
+
+        Assert.Equal(0, requests);
+        Assert.Equal(0, paused.Result.FailedSteps);
+        await test.Store.DidNotReceiveWithAnyArgs().SaveAsync(default, default, default, null, null, null, null, false, default);
+
+        test.IsPausedDuringResolution = false;
+        test.Save().Returns(new NewsRefreshOutcome(1, null, false));
+        var resumed = await test.RunAsync(fetcher, test.FeedId);
+
+        Assert.Equal(1, requests);
+        Assert.Equal(1, resumed.Result.SuccessfulSteps);
+    }
+
+    [Fact]
     public async Task OnlyAnOwnedActiveFeedIsFetchedAndSavedWithTheExecutionAndLease()
     {
         var test = new Harness();
@@ -448,6 +473,7 @@ public sealed class NewsRefreshJobHandlerTests
             OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), Kind = JobKind.RefreshNews
         };
         public JobExecution Execution { get; }
+        public bool IsPausedDuringResolution { get; set; }
 
         public Harness()
         {
@@ -478,7 +504,7 @@ public sealed class NewsRefreshJobHandlerTests
                     ? await FeedSourceResolver.ReadCredentialAsync(Credentials, id, feed.CredentialRevision, access.Origin, ct)
                     : null;
                 return binder.Bind(FeedSourceKind.Feed, new Uri(FeedUrl),
-                    credentialRequired: feed.FeedAccess is not null, credential: credential);
+                    credentialRequired: feed.FeedAccess is not null, credential: credential, paused: IsPausedDuringResolution);
             });
             return await new NewsRefreshJobHandler(Store, sources, Reader, Logger, Credentials, Cancellation, Publishers, PublisherSessions)
                 .RunAsync(new(feeds), Execution, default);

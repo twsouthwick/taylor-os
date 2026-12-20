@@ -14,6 +14,7 @@ on:
       - src/TayOs.Data/**
       - src/TayOs.Google/**
       - src/TayOs.Panes/**
+      - src/TayOs.Rss/**
       - src/TayOs.ServiceDefaults/**
       - .github/workflows/container.yml
   push:

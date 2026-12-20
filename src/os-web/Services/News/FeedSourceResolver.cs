@@ -41,6 +41,13 @@ internal sealed class FeedSourceResolver(IUserDbContextFactory contexts, INewsFe
             : null;
 }
 
+internal sealed class PausedFeedSource
+{
+    internal static PausedFeedSource Instance { get; } = new();
+
+    private PausedFeedSource() { }
+}
+
 internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetcher fetcher, IServiceProvider services)
 {
     internal IFeedSource Bind(FeedSourceKind kind, Uri url, Guid? id = null, string? title = null, IChangeToken? changed = null,
@@ -48,6 +55,10 @@ internal sealed class FeedSourceBinder(ICurrentUser currentUser, PublicHttpFetch
     {
         var owner = currentUser.User.Id;
         var features = new FeatureCollection();
+        if (paused)
+        {
+            features.Set(PausedFeedSource.Instance);
+        }
         if (services.GetKeyedService<IFeedProvider>(kind.Id) is { } provider)
         {
             features.Set(new FeatureSupport(kind.Label, provider.SupportedFeatures));

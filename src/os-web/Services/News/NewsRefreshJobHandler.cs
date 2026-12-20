@@ -145,7 +145,7 @@ internal sealed class NewsRefreshJobHandler(
         try
         {
             var source = await sources.GetAsync(id, ct);
-            if (source is null)
+            if (source is null || source.Has<PausedFeedSource>())
             {
                 return null;
             }
