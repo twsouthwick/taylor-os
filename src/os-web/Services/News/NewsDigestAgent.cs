@@ -51,7 +51,7 @@ internal sealed class NewsDigestAdmission(AgentRunAdmission admission, IOptionsM
             throw AgentRunJobHandler.InferenceDisabled();
         }
         var input = AgentRunAdmission.Read(request);
-        var decision = await admission.AdmitAsync(request, input, Kind, ct);
+        var decision = await admission.AdmitAsync(request, input, Kind, db, ct);
         return decision with
         {
             // Legacy workers expect a JSON object. A bare snapshot reference cannot be mistaken for an unprotected request.

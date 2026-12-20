@@ -99,7 +99,8 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         input?.Definition.Revision ?? (job.ProtectedInput is null ? "Legacy" : "Unavailable");
 
     private static AgentRunSummary Summarize(Job job, AgentRunInput? input) => new(job.Id,
-        input?.Definition.BuiltInTitle ?? input?.Definition.Id ?? (job.Kind == NewsJobKinds.DigestNews ? "News digest" : null),
+        input?.Definition.PrivateTitle ?? input?.Definition.BuiltInTitle ?? input?.Definition.Id
+            ?? (job.Kind == NewsJobKinds.DigestNews ? "News digest" : null),
         job.Kind == NewsJobKinds.DigestNews ? DigestRevision(job, input) : input?.Definition.Revision, input?.Trigger switch
         {
             AgentRunTrigger.Manual => "Manual",

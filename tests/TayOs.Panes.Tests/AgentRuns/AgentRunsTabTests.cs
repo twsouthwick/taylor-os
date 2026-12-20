@@ -124,14 +124,82 @@ public sealed class AgentRunsTabTests
         tab.WaitForAssertion(() => Assert.Contains("Agent run queued.", tab.Markup));
         await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
 
-        AngleSharp.Dom.IElement RunButton() => tab.FindAll("section[aria-label='Built-in agents'] button").Last();
+        AngleSharp.Dom.IElement RunButton() => tab.FindAll("section[aria-label='Built-in agents'] button")
+            .Single(button => button.TextContent.Trim() == "Run agent");
     }
 
     private static AgentRunSummary Run(WorkItemStatus status) => new(Guid.NewGuid(), "briefing", "v2", "Scheduled",
         status, Now.AddMinutes(-5), Now.AddMinutes(-4), Now, Now, false, status.ToString());
 
+    [Fact]
+    public async Task CopiesBuiltInSourceSelectionsAndAllowsEditingThePrivateDraft()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunsPaneSource>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var catalog = Substitute.For<IBuiltInAgentsPaneSource>();
+        catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
+            [new("plugin.brief", "1", "Brief", "Summarize sources.",
+                [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")])], 1)], null));
+        var agents = Substitute.For<IPrivateAgentsPaneSource>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([],
+            [new("plugin.feed", "Feed reader", "Read feed.", "Public feed",
+                [new("feed-1", "Selected feed")], false, null)], null));
+        agents.PrepareCopyAsync(Arg.Is<BuiltInAgentCopy>(copy => copy.Id == "plugin.brief"
+                && copy.Version == "1" && copy.Sources["plugin.feed"] == "feed-1"), Arg.Any<CancellationToken>())
+            .Returns(new PrivateAgentDraft(null, null, "Brief", "Summarize sources.", [new("plugin.feed", true, "feed-1")]));
+        await using var ui = CreateContext(history, owner, out _, catalog, agents);
+        var tab = Render(ui, owner);
+
+        tab.Find("section[aria-label='Built-in agents'] select").Change("0");
+        tab.Find(".built-in-source select").Change("feed-1");
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == "Copy to my agents").Click();
+        var section = tab.Find("section[aria-label='My agents']");
+        Assert.Contains("Feed reader (Public feed)", section.TextContent);
+        Assert.Equal("Brief", section.QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        section.QuerySelector("input[maxlength='160']")!.Change("Private brief");
+        section.QuerySelector("textarea")!.Change("Use my instructions.");
+        section.QuerySelectorAll("button").Single(button => button.TextContent.Trim() == "Save revision").Click();
+
+        await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft =>
+            draft.Id == null && draft.Revision == null && draft.Title == "Private brief" && draft.Instructions == "Use my instructions."
+            && draft.Tools.Count == 1 && draft.Tools[0] == new PrivateAgentToolDraft("plugin.feed", true, "feed-1")),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ShowsRevokedSourcesAndDoesNotRunAnArchivedDefinition()
+    {
+        var owner = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunsPaneSource>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var draft = new PrivateAgentDraft(id, 2, "Personal summary", "Summarize.", [new("plugin.feed", true, "feed-1")]);
+        var card = new PrivateAgentCard(draft, false, ["plugin.feed"]);
+        var agents = Substitute.For<IPrivateAgentsPaneSource>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([card],
+            [new("plugin.feed", "Feed reader", "Read feed.", "Public feed", [], false, "Refresh News.")], null));
+        agents.ArchiveAsync(id, 2, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            card = card with { Archived = true };
+            return Task.CompletedTask;
+        });
+        await using var ui = CreateContext(history, owner, out _, agents: agents);
+        var tab = Render(ui, owner);
+
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        Assert.Contains("Source unavailable or access revoked", tab.Markup);
+        Assert.True(tab.FindAll("button").Single(button => button.TextContent.Trim() == "Run private agent").HasAttribute("disabled"));
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == "Archive").Click();
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == "Confirm archive").Click();
+
+        await agents.Received(1).ArchiveAsync(id, 2, Arg.Any<CancellationToken>());
+        Assert.Contains("Archived agents can't start new runs.", tab.Markup);
+        Assert.DoesNotContain("Run private agent", tab.Markup);
+    }
+
     private static BunitContext CreateContext(IAgentRunsPaneSource source, Guid owner, out FakeOwnerChanges changes,
-        IBuiltInAgentsPaneSource? catalog = null)
+        IBuiltInAgentsPaneSource? catalog = null, IPrivateAgentsPaneSource? agents = null)
     {
         var ui = new BunitContext();
         changes = new FakeOwnerChanges(owner);
@@ -143,6 +211,12 @@ public sealed class AgentRunsTabTests
             catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage([], null));
         }
         ui.Services.AddSingleton(catalog);
+        if (agents is null)
+        {
+            agents = Substitute.For<IPrivateAgentsPaneSource>();
+            agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
+        }
+        ui.Services.AddSingleton(agents);
         ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
         return ui;
     }

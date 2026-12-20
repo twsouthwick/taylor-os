@@ -30,6 +30,12 @@ public interface IJobAdmissionPolicy
     Task OnQueuedAsync(TabWorkRequest request, Guid jobId, TayOsDbContextBase db, CancellationToken ct) => Task.CompletedTask;
 }
 
+/// <summary>An optional admission-policy capability for explicit retries, checked under the queue's owner lock.</summary>
+public interface IJobRetryPolicy
+{
+    Task<bool> CanRetryAsync(Guid originalJobId, TayOsDbContextBase db, CancellationToken ct);
+}
+
 /// <summary>
 /// The admitted connection, optional progress to display before the job starts, and optionally the JSON payload to save
 /// instead of the kind's registered one.

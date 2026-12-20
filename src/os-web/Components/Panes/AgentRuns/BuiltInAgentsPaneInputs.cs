@@ -10,13 +10,12 @@ using TayOs.Services.News;
 namespace TayOs.Components.Panes.AgentRuns;
 
 internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, AgentRunToolBindings tools,
-    AgentRunService runs, IAgentInferenceConsent consent, IOptionsMonitor<AgentRunOptions> options,
-    IAgentSourceAccess access, NewsSubscriptionStore news, IServiceProvider services) : IBuiltInAgentsPaneSource
+    AgentRunService runs, AgentSourceChoices choices) : IBuiltInAgentsPaneSource
 {
     public async Task<BuiltInAgentsPage> LoadAsync(CancellationToken ct)
     {
         var catalog = tools.Catalog().ToDictionary(tool => tool.Id, StringComparer.Ordinal);
-        var choices = new Dictionary<Type, BuiltInSourceOption[]>();
+        var availableByScope = new Dictionary<Type, BuiltInSourceOption[]>();
         var cards = new List<BuiltInAgentCard>();
         foreach (var definition in definitions.Definitions)
         {
@@ -24,13 +23,13 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
             foreach (var requirement in definition.Tools)
             {
                 var tool = catalog[requirement.Id];
-                if (!choices.TryGetValue(tool.ResourceType, out var available))
+                if (!availableByScope.TryGetValue(tool.ResourceType, out var available))
                 {
-                    choices[tool.ResourceType] = available =
-                        [.. (await AvailableAsync(tool.ResourceType, ct)).Select(option => option.View)];
+                    availableByScope[tool.ResourceType] = available =
+                        [.. (await choices.AvailableAsync(tool.ResourceType, ct)).Select(option => option.View)];
                 }
-                sources.Add(new(tool.Id, Label(tool), tool.Description, requirement.Required, available,
-                    available.Length == 0 && !tool.HasNamedScope ? Missing(tool.ResourceType) : null, tool.HasNamedScope));
+                sources.Add(new(tool.Id, AgentSourceChoices.Label(tool), tool.Description, requirement.Required, available,
+                    available.Length == 0 && !tool.HasNamedScope ? AgentSourceChoices.Missing(tool.ResourceType) : null, tool.HasNamedScope));
             }
             cards.Add(new(definition.Id, definition.Version, definition.Title, definition.Description, sources,
                 definition.Id == DailyBriefing.Id && definition.Version == DailyBriefing.Version ? 1 : 0)
@@ -38,7 +37,7 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
                 StartsOutsideCatalog = definition.Id == NewsDigestAgent.Id
             });
         }
-        return new(cards, await BlockerAsync(ct));
+        return new(cards, await choices.BlockerAsync(ct));
     }
 
     public async Task<BuiltInAgentStart> StartAsync(string id, string version,
@@ -48,7 +47,7 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
         {
             return new(null, "Confirm what can be sent to hosted Copilot before starting.");
         }
-        if (await BlockerAsync(ct) is { } blocked)
+        if (await choices.BlockerAsync(ct) is { } blocked)
         {
             return new(null, blocked);
         }
@@ -65,14 +64,7 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
                 }
 
                 var tool = catalog[toolId];
-                var target = tool.HasNamedScope
-                    ? value is { Length: > 0 and <= 512 } && !value.Any(char.IsControl) ? new AgentNamedTarget(value) : null
-                    : (await AvailableAsync(tool.ResourceType, ct)).FirstOrDefault(option => option.View.Value == value)?.Target;
-                if (target is null)
-                {
-                    return new(null, $"{Label(tool)}: this source is no longer available. {Missing(tool.ResourceType)}");
-                }
-                targets.Add(new(toolId, target));
+                targets.Add(new(toolId, await choices.ResolveAsync(tool, value, ct)));
             }
 
             var snapshot = definitions.Snapshot(id, version, [.. targets]);
@@ -83,12 +75,36 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
             return new(null, error.UserMessage);
         }
     }
+}
 
-    private async Task<string?> BlockerAsync(CancellationToken ct) => !options.CurrentValue.AllowHostedInference
+internal sealed class AgentSourceChoices(IAgentInferenceConsent consent, IOptionsMonitor<AgentRunOptions> options,
+    IAgentSourceAccess access, NewsSubscriptionStore news, IServiceProvider services)
+{
+    public async Task<string?> BlockerAsync(CancellationToken ct) => !options.CurrentValue.AllowHostedInference
         ? AgentRunJobHandler.InferenceDisabled().UserMessage
         : await consent.ReadAsync(ct) is null ? "Enable hosted inference in Agent data settings before starting." : null;
 
-    private async Task<IReadOnlyList<SourceOption>> AvailableAsync(Type scope, CancellationToken ct)
+    public async Task<AgentRunTarget> ResolveAsync(AgentToolRegistration tool, string value, CancellationToken ct)
+    {
+        var target = tool.HasNamedScope
+            ? value is { Length: > 0 and <= 512 } && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl)
+                ? new AgentNamedTarget(value) : null
+            : (await AvailableAsync(tool.ResourceType, ct)).FirstOrDefault(option => option.View.Value == value)?.Target;
+        return target ?? throw new JobFailedException("agent_target_access",
+            $"{Label(tool)}: this source is no longer available. {Missing(tool.ResourceType)}");
+    }
+
+    public static string Value(AgentRunTarget target) => target switch
+    {
+        AgentOwnerTarget => "owner",
+        AgentFeedTarget feed => feed.FeedId.ToString(),
+        AgentAccountTarget account => account.Alias,
+        AgentCalendarTarget calendar => JsonSerializer.Serialize(calendar),
+        AgentNamedTarget named => named.Key,
+        _ => throw new InvalidOperationException("Unknown agent source kind.")
+    };
+
+    public async Task<IReadOnlyList<SourceOption>> AvailableAsync(Type scope, CancellationToken ct)
     {
         if (scope == typeof(AgentOwnerResource))
         {
@@ -126,7 +142,7 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
                     var target = new AgentCalendarTarget(account.Id, calendar.Id);
                     if (calendar.Id is { Length: > 0 and <= 512 } && !calendar.Id.Any(char.IsControl))
                     {
-                        choices.Add(new(new(JsonSerializer.Serialize(target), $"{account.Name} - {calendar.Name}"), target));
+                        choices.Add(new(new(Value(target), $"{account.Name} - {calendar.Name}"), target));
                     }
                 }
             }
@@ -134,7 +150,7 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
         return choices;
     }
 
-    private static string Label(AgentToolRegistration tool) => tool.Id switch
+    public static string Label(AgentToolRegistration tool) => tool.Id switch
     {
         AgentReadToolRegistration.Mail => "Mail",
         AgentReadToolRegistration.News => "News",
@@ -142,13 +158,13 @@ internal sealed class BuiltInAgentsPaneSource(BuiltInAgentCatalog definitions, A
         _ => tool.Id
     };
 
-    private static string Missing(Type scope) => scope == typeof(AgentAccountResource)
+    public static string Missing(Type scope) => scope == typeof(AgentAccountResource)
         ? "Connect or reconnect a mailbox in Accounts, then sync it in Mail."
         : scope == typeof(AgentFeedResource) ? "Add or resume a public feed in News, then refresh it."
         : scope == typeof(AgentCalendarResource) ? "Connect a calendar in Accounts, then refresh and include it in Calendar."
         : "Check the source key and its permissions.";
 
-    private sealed record SourceOption(BuiltInSourceOption View, AgentRunTarget Target);
+    internal sealed record SourceOption(BuiltInSourceOption View, AgentRunTarget Target);
 }
 
 internal static class BuiltInAgentsPaneInputs
@@ -159,6 +175,18 @@ internal static class BuiltInAgentsPaneInputs
         {
             services.TryAddScoped<IBuiltInAgentsPaneSource, BuiltInAgentsPaneSource>();
             return services;
+        }
+    }
+}
+
+internal static class AgentSourceChoicesRegistration
+{
+    extension(ITayOsBuilder builder)
+    {
+        internal ITayOsBuilder AddAgentSourceChoices()
+        {
+            builder.Builder.Services.TryAddScoped<AgentSourceChoices>();
+            return builder;
         }
     }
 }

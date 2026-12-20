@@ -1,4 +1,5 @@
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.AgentRuns;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
 
@@ -21,6 +22,7 @@ internal static class DashboardRegistration
             builder.Services.AddRazorComponents()
                 .AddInteractiveServerComponents();
             builder.AddSignIn();
+            builder.TayOs.AddAgentSourceChoices().AddPrivateAgentsPaneInputs();
             builder.Services
                 .AddCircuitCurrentUser()
                 .AddOwnerCircuitFilter()

@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220103429_AgentInferenceConsent";
+    public override string LastMigrationId => "20261220113620_PrivateAgentDefinitions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -705,6 +705,45 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("owners");
             });
 
+        modelBuilder.Entity("TayOs.Data.PrivateAgentDefinition", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<bool>("Archived")
+                    .HasColumnType("boolean");
+
+                b.Property<int>("CurrentRevision")
+                    .HasColumnType("integer");
+
+                b.HasKey("OwnerId", "Id");
+
+                b.ToTable("private_agent_definitions");
+            });
+
+        modelBuilder.Entity("TayOs.Data.PrivateAgentRevision", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("DefinitionId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("Version")
+                    .HasColumnType("integer");
+
+                b.Property<string>("ProtectedConfiguration")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.HasKey("OwnerId", "DefinitionId", "Version");
+
+                b.ToTable("private_agent_revisions");
+            });
+
         modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
@@ -855,6 +894,24 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("OwnerId", "OpmlListId")
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+        modelBuilder.Entity("TayOs.Data.PrivateAgentDefinition", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.PrivateAgentRevision", b =>
+            {
+                b.HasOne("TayOs.Data.PrivateAgentDefinition", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "DefinitionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 #pragma warning restore 612, 618
     }

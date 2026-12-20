@@ -209,6 +209,124 @@ public sealed class AgentRunTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
+    public async Task PrivateAgentCopiesAreOwnerScopedRevisionedAndFencedAtAdmission()
+    {
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var users = new AppUserStore(factory, TimeProvider.System);
+        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+        var feed = new NewsSubscription
+        {
+            FeedUrl = "https://news.example.test/feed", Title = "Synthetic feed",
+            LastSuccessfulRefreshAtUtc = TimeProvider.System.GetUtcNow()
+        };
+        await using var db = new OwnerContexts(factory).CreateDbContext(alice);
+        db.NewsSubscriptions.Add(feed);
+        await db.SaveChangesAsync();
+        var target = new AgentFeedTarget(feed.Id);
+        var access = new ToolAccess(alice, target);
+        var agent = new FakeAgent();
+        var builtIn = new BuiltInAgentDefinition("test.read", "1", "Read feed", "Synthetic agent.", "Original instructions.",
+            [new(TestAgentTools.Feed, true), new(TestAgentTools.Mail, false)]);
+        await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(builtIn));
+        await using var aliceScope = services.CreateUserScope(alice);
+        await using var bobScope = services.CreateUserScope(bob);
+        var owner = aliceScope.ServiceProvider;
+        var other = bobScope.ServiceProvider;
+        var agents = owner.GetRequiredService<IPrivateAgentsPaneSource>();
+        var otherAgents = other.GetRequiredService<IPrivateAgentsPaneSource>();
+        var queue = owner.GetRequiredService<AgentRunService>();
+        await owner.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
+        await other.GetRequiredService<IAgentInferenceConsent>().SetAsync(true, default);
+
+        var page = await agents.LoadAsync(default);
+        var tool = page.Tools.Single(tool => tool.Id == TestAgentTools.Feed);
+        Assert.Equal("Public feed", tool.Scope);
+        var source = Assert.Single(tool.Options).Value;
+        Assert.Empty((await otherAgents.LoadAsync(default)).Tools.Single(choice => choice.Id == TestAgentTools.Feed).Options);
+        var copy = await agents.PrepareCopyAsync(new(builtIn.Id, builtIn.Version,
+            new Dictionary<string, string> { [tool.Id] = source }), default);
+        Assert.Equal(builtIn.Instructions, copy.Instructions);
+        Assert.Equal(new PrivateAgentToolDraft(TestAgentTools.Mail, false, null), copy.Tools[1]);
+        await Assert.ThrowsAsync<PrivateAgentPaneException>(() => agents.SaveAsync(copy with { Instructions = new('x', 16_001) }, default));
+        await Assert.ThrowsAsync<PrivateAgentPaneException>(() => agents.SaveAsync(copy with
+        {
+            Tools = [new(TestAgentTools.Feed, true, Guid.NewGuid().ToString())]
+        }, default));
+        await agents.SaveAsync(copy, default);
+        var saved = Assert.Single((await agents.LoadAsync(default)).Agents).Draft;
+        var id = saved.Id!.Value;
+        Assert.Empty((await otherAgents.LoadAsync(default)).Agents);
+        await Assert.ThrowsAsync<PrivateAgentPaneException>(() => otherAgents.SaveAsync(saved with { Tools = [] }, default));
+        await Assert.ThrowsAsync<PrivateAgentPaneException>(() => otherAgents.ArchiveAsync(id, 1, default));
+        await Assert.ThrowsAsync<PrivateAgentPaneException>(() => otherAgents.StartAsync(id, 1, true, default));
+
+        var original = await owner.GetRequiredService<PrivateAgentStore>().ReadForStartAsync(id, default);
+        var foreign = await Assert.ThrowsAsync<JobFailedException>(() => other.GetRequiredService<AgentRunService>().StartAsync(
+            "foreign", original, AgentRunTrigger.Manual, true, default));
+        Assert.Equal("agent_definition_unavailable", foreign.ErrorCode);
+        var first = await agents.StartAsync(id, 1, true, default);
+        await agents.SaveAsync(saved with { Title = "Private title", Instructions = "New private instructions." }, default);
+        await Assert.ThrowsAsync<PrivateAgentPaneException>(() => agents.SaveAsync(saved, default));
+        await Assert.ThrowsAsync<PrivateAgentPaneException>(() => agents.ArchiveAsync(id, 1, default));
+        await Assert.ThrowsAsync<PrivateAgentPaneException>(() => agents.StartAsync(id, 1, true, default));
+        var stale = await Assert.ThrowsAsync<JobFailedException>(() => queue.StartAsync(
+            "stale", original, AgentRunTrigger.Manual, true, default));
+        Assert.Equal("agent_definition_stale", stale.ErrorCode);
+        var current = await owner.GetRequiredService<PrivateAgentStore>().ReadForStartAsync(id, default);
+        var tampered = await Assert.ThrowsAsync<JobFailedException>(() => queue.StartAsync(
+            "tampered", current with { Instructions = "Unapproved instructions." }, AgentRunTrigger.Manual, true, default));
+        Assert.Equal("agent_definition_stale", tampered.ErrorCode);
+        await using (var withoutOptionalTool = BuildServices(factory, agent, access, configure: builder =>
+        {
+            builder.Services.AddSingleton(services.GetRequiredService<IDataProtectionProvider>());
+            builder.Services.Remove(builder.Services.Single(service =>
+                service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, TestAgentTools.Mail)));
+        }))
+        {
+            await using var missingScope = withoutOptionalTool.CreateUserScope(alice);
+            var missingTool = await missingScope.ServiceProvider.GetRequiredService<IPrivateAgentsPaneSource>().LoadAsync(default);
+            Assert.DoesNotContain(missingTool.Tools, tool => tool.Id == TestAgentTools.Mail);
+            Assert.Empty(Assert.Single(missingTool.Agents).UnavailableTools);
+        }
+        var second = await agents.StartAsync(id, 2, true, default);
+        var revoked = await agents.StartAsync(id, 2, true, default);
+        var approved = await queue.AuthorizeAsync(current, default);
+        access.Revision = null;
+        Assert.Equal([TestAgentTools.Feed], Assert.Single((await agents.LoadAsync(default)).Agents).UnavailableTools);
+        access.Revision = approved.Sources[0].Revision.Grant;
+        await agents.ArchiveAsync(id, 2, default);
+        Assert.True(Assert.Single((await agents.LoadAsync(default)).Agents).Archived);
+        await Assert.ThrowsAsync<PrivateAgentPaneException>(() => agents.StartAsync(id, 2, true, default));
+        var cron = await Assert.ThrowsAsync<JobFailedException>(() => queue.StartAsync(
+            "cron", current, AgentRunTrigger.Cron, true, default, approved));
+        Assert.Equal("agent_definition_unavailable", cron.ErrorCode);
+        Assert.Equal(builtIn, other.GetRequiredService<BuiltInAgentCatalog>().Get(builtIn.Id, builtIn.Version));
+        var versions = await db.PrivateAgentRevisions.AsNoTracking().OrderBy(row => row.Version).ToArrayAsync();
+        Assert.Equal([1, 2], versions.Select(row => row.Version));
+        Assert.DoesNotContain("Original instructions.", versions[0].ProtectedConfiguration);
+
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+        Assert.True(await worker.ClaimAndRunAsync(default));
+        Assert.True(await worker.ClaimAndRunAsync(default));
+        Assert.EndsWith(builtIn.Instructions, agent.Requests[0].Request.Instructions);
+        Assert.EndsWith("New private instructions.", agent.Requests[1].Request.Instructions);
+        var history = owner.GetRequiredService<IAgentRunsPaneSource>();
+        Assert.Equal(("Read feed", "1"), Summary((await history.ReadAsync(first, default))!.Run));
+        Assert.Equal(("Private title", "2"), Summary((await history.ReadAsync(second, default))!.Run));
+        access.Revision = null;
+        Assert.True(await worker.ClaimAndRunAsync(default));
+        Assert.Equal("agent_target_access", (await queue.GetAsync(revoked, default))!.Error);
+        Assert.Equal(2, agent.Requests.Count);
+        access.Revision = approved.Sources[0].Revision.Grant;
+        Assert.Null(await owner.GetRequiredService<IAgentOrchestratorService>().RetryAsync(revoked.ToString(), default));
+        Assert.False(await worker.ClaimAndRunAsync(default));
+
+        static (string?, string?) Summary(AgentRunSummary run) => (run.Definition, run.Revision);
+    }
+
+    [PostgresFact]
     public async Task DailyBriefingStartsFromTheCatalogAndSavesOnlySelectedSourceRecordsInTheDurableResult()
     {
         await using var database = await postgres.CreateAppMigratedAsync();
@@ -622,7 +740,7 @@ public sealed class AgentRunTests(PostgresFixture postgres)
         services.AddAgentRunsPaneInputs();
         services.AddPostgresJobSystemStore();
         builder.AddSharedCache();
-        builder.TayOs.AddJobs().AddAgentRuns();
+        builder.TayOs.AddJobs().AddAgentRuns().AddAgentSourceChoices().AddPrivateAgentsPaneInputs();
         services.Configure<AgentRunOptions>(options => options.AllowHostedInference = allowHostedInference);
         configure?.Invoke(builder);
         return services.BuildServiceProvider();
