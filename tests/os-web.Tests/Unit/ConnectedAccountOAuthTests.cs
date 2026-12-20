@@ -101,7 +101,7 @@ public sealed class ConnectedAccountOAuthTests
         store[ownerId].GetReconnectTargetAsync(provider, target.Id, Arg.Any<CancellationToken>()).Returns(target);
         var capabilities = test.Scopes.Supports(provider, ConnectedAccountCapabilities.Calendar)
             ? ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar : ConnectedAccountCapabilities.Mail;
-        store[ownerId].SaveAsync(provider, target, profile, tokens, Arg.Any<CancellationToken>(), false, capabilities).Returns("reconnected");
+        store[ownerId].SaveAsync(provider, target, profile, tokens, Arg.Any<CancellationToken>(), capabilities).Returns("reconnected");
 
         var path = $"/auth/accounts/{provider}/reconnect/{target.Id}";
         using var denied = await other.PostAsync(path);
@@ -111,7 +111,7 @@ public sealed class ConnectedAccountOAuthTests
 
         await store[ownerId].Received(1).GetReconnectTargetAsync(provider, target.Id, Arg.Any<CancellationToken>());
         await store[other.Session.OwnerId].Received(1).GetReconnectTargetAsync(provider, target.Id, Arg.Any<CancellationToken>());
-        await store[ownerId].Received(1).SaveAsync(provider, target, profile, tokens, Arg.Any<CancellationToken>(), false, capabilities);
+        await store[ownerId].Received(1).SaveAsync(provider, target, profile, tokens, Arg.Any<CancellationToken>(), capabilities);
         Assert.Equal(3, store.ReceivedCalls().Count());
         var session = await owner.ReadSessionAsync();
         Assert.Equal(owner.Session.SessionId, session.SessionId);
@@ -131,7 +131,7 @@ public sealed class ConnectedAccountOAuthTests
         var mailbox = test.Provider.Seed(ownerId, "provider-subject", "cleanup@example.test");
         var target = new ReconnectTarget(Guid.NewGuid().ToString("N"), Guid.NewGuid());
         store[ownerId].GetReconnectTargetAsync(provider, target.Id, Arg.Any<CancellationToken>()).Returns(target);
-        store[ownerId].SaveAsync(provider, target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(), true, Arg.Any<ConnectedAccountCapabilities>())
+        store[ownerId].SaveAsync(provider, target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(), Arg.Any<ConnectedAccountCapabilities>())
             .Returns("reconnected");
         var path = $"/auth/accounts/{provider}/enable-cleanup/{target.Id}";
         string[] scopes = [.. test.RequestedScopes, cleanupScope];
@@ -144,19 +144,23 @@ public sealed class ConnectedAccountOAuthTests
         // A callback that omits the scope list can't show the write scope either.
         var implicitScope = await test.BeginAsync(owner, path, scopes);
         Assert.Equal("/?accounts=failed", await owner.CallbackAsync(test.Authorize(implicitScope, mailbox, "implicit")));
-        await store[ownerId].DidNotReceiveWithAnyArgs().SaveAsync(default!, default, default!, default!, default, default, default);
+        await store[ownerId].DidNotReceiveWithAnyArgs().SaveAsync(default!, default, default!, default!, default, default);
 
         var start = await test.BeginAsync(owner, path, scopes);
         Assert.Equal("/?accounts=cleanup-enabled", await owner.CallbackAsync(test.Authorize(start, mailbox, "write", scope: granted)));
         await store[ownerId].Received(1).SaveAsync(provider, target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
-            Arg.Any<CancellationToken>(), true, Arg.Any<ConnectedAccountCapabilities>());
+            Arg.Any<CancellationToken>(), Arg.Any<ConnectedAccountCapabilities>());
+        // The reconnect turned cleanup off; only now, with the write scope granted, does the mail module turn it on.
+        await store.Mail(ownerId).Received(1).SetCleanupEnabledAsync(target.Id, true, Arg.Any<CancellationToken>());
 
         // An ordinary reconnect never asks for, or turns on, cleanup.
         store[ownerId].ClearReceivedCalls();
         var reconnect = await test.BeginAsync(owner, $"/auth/accounts/{provider}/reconnect/{target.Id}");
+        store.Mail(ownerId).ClearReceivedCalls();
         await owner.CallbackAsync(test.Authorize(reconnect, mailbox, "plain", scope: granted));
         await store[ownerId].Received(1).SaveAsync(provider, target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(),
-            Arg.Any<CancellationToken>(), false, Arg.Any<ConnectedAccountCapabilities>());
+            Arg.Any<CancellationToken>(), Arg.Any<ConnectedAccountCapabilities>());
+        await store.Mail(ownerId).DidNotReceiveWithAnyArgs().SetCleanupEnabledAsync(default!, default, default);
     }
 
     [Fact]
@@ -188,7 +192,7 @@ public sealed class ConnectedAccountOAuthTests
         using var owner = await test.SignInAsync(ownerId);
         var mailbox = test.Provider.Seed(ownerId, "provider-subject", "both@example.test");
         store[ownerId].SaveAsync("graph", null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(),
-            false, Arg.Any<ConnectedAccountCapabilities>()).Returns("connected");
+            Arg.Any<ConnectedAccountCapabilities>()).Returns("connected");
         Assert.Contains("Mail.Read", test.RequestedScopes);
         Assert.Contains("Calendars.Read", test.RequestedScopes);
         Assert.Contains("Calendars.ReadWrite", test.RequestedScopes);
@@ -204,9 +208,9 @@ public sealed class ConnectedAccountOAuthTests
         Received.InOrder(() =>
         {
             store[ownerId].SaveAsync("graph", null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(),
-                false, ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar);
+                ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar);
             store[ownerId].SaveAsync("graph", null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(),
-                false, ConnectedAccountCapabilities.Mail);
+                ConnectedAccountCapabilities.Mail);
         });
     }
 
@@ -220,7 +224,7 @@ public sealed class ConnectedAccountOAuthTests
         var mailbox = test.Provider.Seed(ownerId, "provider-subject", "mail@example.test");
         var target = new ReconnectTarget(Guid.NewGuid().ToString("N"), Guid.NewGuid());
         store[ownerId].GetReconnectTargetAsync("graph", target.Id, Arg.Any<CancellationToken>()).Returns(target);
-        store[ownerId].SaveAsync(default!, default, default!, default!, default, default, default).ReturnsForAnyArgs("connected");
+        store[ownerId].SaveAsync(default!, default, default!, default!, default, default).ReturnsForAnyArgs("connected");
         string[] mailScopes = [.. test.Scopes.RequiredOnly(test.Registration)];
         Assert.Contains("Mail.Read", mailScopes);
         Assert.DoesNotContain(mailScopes, scope => scope.StartsWith("Calendars.", StringComparison.Ordinal));
@@ -234,9 +238,9 @@ public sealed class ConnectedAccountOAuthTests
         Received.InOrder(() =>
         {
             store[ownerId].SaveAsync("graph", null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(),
-                false, ConnectedAccountCapabilities.Mail);
+                ConnectedAccountCapabilities.Mail);
             store[ownerId].SaveAsync("graph", target, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>(),
-                false, ConnectedAccountCapabilities.Mail);
+                ConnectedAccountCapabilities.Mail);
         });
     }
 

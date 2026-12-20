@@ -23,6 +23,7 @@ public sealed class ConnectedAccountResolverTests
     private readonly OwnerStores _accounts = new();
     private readonly IMailboxCleanupWriter _writer = Substitute.For<IMailboxCleanupWriter>();
     private readonly OwnerChanges _changes;
+    private readonly HashSet<string> _cleanupEnabled = new(StringComparer.Ordinal);
 
     public ConnectedAccountResolverTests() => _changes = new(_time, NullLogger<OwnerChanges>.Instance);
 
@@ -73,7 +74,7 @@ public sealed class ConnectedAccountResolverTests
     public async Task AFeaturePolicyRemovesTheFeaturesItDeniesForTheAccount()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: false);
-        Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: false);
+        Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, Mail | Calendar, cleanupEnabled: true);
         var policy = Substitute.For<IAccountFeaturePolicy>();
         policy.AllowsAsync(Arg.Any<AccountGrant>(), Arg.Any<Type>(), Arg.Any<CancellationToken>()).Returns(true);
         policy.AllowsAsync(Arg.Is<AccountGrant>(grant => grant.ConnectionId == "alias-1"), typeof(ICalendarWriteFeature),
@@ -205,7 +206,7 @@ public sealed class ConnectedAccountResolverTests
     public async Task UnknownProvidersAndMismatchedAliasesResolveToNothing()
     {
         Seed(Owner, "alias-1", "unknown", Mail, cleanupEnabled: false);
-        _accounts[Owner].GetGrantAsync("alias-2", Arg.Any<CancellationToken>()).Returns(Grant("other-alias", ConnectedAccountProviders.Graph, Mail, false));
+        _accounts[Owner].GetGrantAsync("alias-2", Arg.Any<CancellationToken>()).Returns(Grant("other-alias", ConnectedAccountProviders.Graph, Mail));
         var resolver = CreateResolver();
 
         Assert.Null(await resolver.GetAsync("alias-1", default));
@@ -223,13 +224,13 @@ public sealed class ConnectedAccountResolverTests
         var move = (await CreateResolver().GetAsync("alias-1", default))!.Features.GetRequiredFeature<IMailMoveFeature>();
         List<bool> checks = [];
 
-        Assert.Equal(CleanupWriteResult.Moved, await move.MoveAsync("message-1", CleanupGrouping.GmailArchive,
+        Assert.Equal(CleanupWriteResult.Moved, await move.MoveAsync("message-1", GmailCleanupDestination.Archive,
             (retry, _) => { checks.Add(retry); return Task.FromResult(true); }, default));
-        Assert.Null(await move.MoveAsync("message-2", CleanupGrouping.GmailArchive, (_, _) => Task.FromResult(false), default));
+        Assert.Null(await move.MoveAsync("message-2", GmailCleanupDestination.Archive, (_, _) => Task.FromResult(false), default));
 
         Assert.Equal([false], checks);
         await _writer.Received(1).MoveAsync(Arg.Any<HttpClient>(), "synthetic-access",
-            "message-1", CleanupGrouping.GmailArchive, Arg.Any<CancellationToken>());
+            "message-1", GmailCleanupDestination.Archive, Arg.Any<CancellationToken>());
         await _writer.DidNotReceive().MoveAsync(Arg.Any<HttpClient>(), Arg.Any<string>(),
             "message-2", Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
@@ -247,7 +248,7 @@ public sealed class ConnectedAccountResolverTests
         var move = (await CreateResolver(refresher: Refresher()).GetAsync("alias-1", default))!.Features.GetRequiredFeature<IMailMoveFeature>();
         List<bool> checks = [];
 
-        var result = await move.MoveAsync("message-1", CleanupGrouping.GmailArchive,
+        var result = await move.MoveAsync("message-1", GmailCleanupDestination.Archive,
             (retry, _) => { checks.Add(retry); return Task.FromResult(!retry || stillAuthorized); }, default);
 
         Assert.Equal(resent ? CleanupWriteResult.Moved : null, result);
@@ -265,7 +266,7 @@ public sealed class ConnectedAccountResolverTests
         var move = (await CreateResolver(refresher: refresher).GetAsync("alias-1", default))!.Features.GetRequiredFeature<IMailMoveFeature>();
 
         Assert.Equal(CleanupWriteResult.Unknown,
-            await move.MoveAsync("message-1", CleanupGrouping.GmailArchive, (_, _) => Task.FromResult(true), default));
+            await move.MoveAsync("message-1", GmailCleanupDestination.Archive, (_, _) => Task.FromResult(true), default));
 
         await _writer.ReceivedWithAnyArgs(1).MoveAsync(default!, default!, default!, default!, default);
         await refresher.DidNotReceiveWithAnyArgs().RefreshAsync(default!, default!, default!, default, default);
@@ -351,13 +352,26 @@ public sealed class ConnectedAccountResolverTests
         return refresher;
     }
 
-    private void Seed(Guid owner, string alias, string provider, ConnectedAccountCapabilities capabilities, bool cleanupEnabled) =>
-        _accounts[owner].GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(Grant(alias, provider, capabilities, cleanupEnabled));
+    private void Seed(Guid owner, string alias, string provider, ConnectedAccountCapabilities capabilities, bool cleanupEnabled)
+    {
+        _accounts[owner].GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(Grant(alias, provider, capabilities));
+        if (cleanupEnabled)
+        {
+            _cleanupEnabled.Add(alias);
+        }
+    }
 
-    private AccountGrant Grant(string alias, string provider, ConnectedAccountCapabilities capabilities, bool cleanupEnabled) =>
+    private AccountGrant Grant(string alias, string provider, ConnectedAccountCapabilities capabilities) =>
         new(alias, provider, "synthetic-subject", Guid.NewGuid(),
             new DelegatedTokens("synthetic-access", "synthetic-refresh", _time.GetUtcNow().AddHours(1), "synthetic-client.apps.googleusercontent.com"), [],
-            cleanupEnabled, capabilities, "synthetic@example.test");
+            capabilities, "synthetic@example.test");
+
+    // Stands in for the mail module's policy, which allows cleanup moves only on accounts with cleanup turned on.
+    private sealed class CleanupSettingPolicy(HashSet<string> enabled) : IAccountFeaturePolicy
+    {
+        public ValueTask<bool> AllowsAsync(AccountGrant grant, Type feature, CancellationToken ct) =>
+            ValueTask.FromResult(feature != typeof(IMailMoveFeature) || enabled.Contains(grant.ConnectionId));
+    }
 
     private ConnectedAccountResolver CreateResolver(bool registerCalendar = true, bool registerCleanup = true,
         IDelegatedTokenRefresher? refresher = null, HttpClient? googleCalendar = null, bool registerCalendarChanges = true,
@@ -403,6 +417,7 @@ public sealed class ConnectedAccountResolverTests
             http.CreateClient(TestAccountProviders.GoogleCalendarClient).Returns(_ => googleCalendar ?? new HttpClient());
             services.AddSingleton(http);
         }
+        services.AddSingleton<IAccountFeaturePolicy>(new CleanupSettingPolicy(_cleanupEnabled));
         if (policy is not null)
         {
             services.AddSingleton(policy);

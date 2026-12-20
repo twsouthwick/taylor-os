@@ -25,7 +25,7 @@ internal static class MicrosoftTestServices
 
     /// <summary>Binds the Graph provider's features for a synthetic account, as the host does for a connected account.</summary>
     public static IFeatureCollection Features(IServiceProvider services, HttpClient client, IAccessTokenSource tokens,
-        string connectionId = "alias", string providerAccountId = "subject", bool cleanupEnabled = false,
+        string connectionId = "alias", string providerAccountId = "subject",
         bool isCurrentClient = true)
     {
         var provider = services.GetRequiredKeyedService<IAccountProvider>(ConnectedAccountProviders.Graph);
@@ -33,7 +33,6 @@ internal static class MicrosoftTestServices
         provider.BindFeatures(new AccountBinding(
             new(connectionId, ConnectedAccountProviders.Graph, providerAccountId, Guid.Empty,
                 new("access", "refresh", DateTimeOffset.UnixEpoch, isCurrentClient ? ClientId : Guid.NewGuid().ToString("D")), [],
-                CleanupEnabled: cleanupEnabled,
                 Capabilities: ConnectedAccountCapabilities.Mail | ConnectedAccountCapabilities.Calendar),
             tokens, client, _ => true, services, isCurrentClient), features);
         return features;

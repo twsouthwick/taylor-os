@@ -104,8 +104,13 @@ internal sealed partial class PostgresJobSystemStore
         if (updated != 0)
         {
             signals.Worker.Pulse();
-            if (status == WorkItemStatus.Completed && (job.Kind == MailJobKinds.SyncInbox || job.Kind == MailJobKinds.TriageInbox))
-                signals.InboxSchedule.Pulse();
+            if (status == WorkItemStatus.Completed)
+            {
+                foreach (var observer in completionObservers ?? [])
+                {
+                    observer.OnCompleted(job.OwnerId, job.Kind, job.ConnectionAlias);
+                }
+            }
             changes.Publish(job.OwnerId, ChangeTopic.Jobs);
         }
 

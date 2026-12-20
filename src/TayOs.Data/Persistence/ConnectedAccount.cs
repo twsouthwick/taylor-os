@@ -12,7 +12,6 @@ internal sealed class ConnectedAccount : IOwnedEntity
     public byte[] ProtectedTokens { get; set; } = null!;
 
     /// <summary>True only after the owner explicitly granted the extra scope that moves mail for confirmed cleanup.</summary>
-    public bool CleanupEnabled { get; set; }
 
     /// <summary>What the latest grant for this connection allows Taylor OS to read.</summary>
     public ConnectedAccountCapabilities Capabilities { get; set; } = ConnectedAccountCapabilities.Mail;

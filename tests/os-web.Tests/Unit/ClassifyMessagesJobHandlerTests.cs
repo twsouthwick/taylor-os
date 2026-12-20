@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
@@ -64,9 +63,8 @@ public sealed class ClassifyMessagesJobHandlerTests
         await _store.DidNotReceiveWithAnyArgs().SaveAsync(default, default!, default);
     }
 
-    private ClassifyMessagesJobHandler Handler(FakeAIAgent agent, FakeMailContentSource mail) =>
-        new(new MailAgentRunner(new FakeAgentFactory(agent), mail, new TayOs.Tests.Infrastructure.TestCurrentUser(Owner), Options.Create(new CopilotOptions()), TimeProvider.System), _store);
+    private MailJobHost.Job Handler(FakeAIAgent agent, FakeMailContentSource mail) =>
+        new(MailJobHost.ForAgent(Owner, agent, mail, _store), MailJobKinds.ClassifyMessages);
 
-    private static JobExecution Execution() =>
-        new WorkerJobExecution(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = MailJobKinds.ClassifyMessages, ConnectionAlias = "personal" }, leases: null!);
+    private static JobExecution Execution() => MailJobHost.Execution(Owner, MailJobKinds.ClassifyMessages);
 }

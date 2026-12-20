@@ -42,19 +42,19 @@ public sealed class OwnerLockTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory();
         var contexts = new OwnerContexts(factory);
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
-        var instruction = new CleanupInstruction
+        var connection = new AccountConnection
         {
-            OwnerId = owner, Id = Guid.NewGuid(), Name = "Receipts", Text = "Archive receipts.", CreatedAtUtc = DateTimeOffset.UnixEpoch
+            OwnerId = owner, Alias = Guid.NewGuid().ToString("N"), DisplayName = "Synthetic", CreatedAtUtc = DateTimeOffset.UnixEpoch
         };
 
         await using (var locked = await contexts.CreateOwnerLockedAsync(owner, default))
         {
-            locked.Db.CleanupInstructions.Add(instruction);
+            locked.Db.AccountConnections.Add(connection);
             await locked.Db.SaveChangesAsync();
         }
 
         await using var db = await contexts.CreateDbContextAsync(owner);
-        Assert.False(await db.CleanupInstructions.AnyAsync(i => i.Id == instruction.Id));
+        Assert.False(await db.AccountConnections.AnyAsync(c => c.Alias == connection.Alias));
     }
 
     [PostgresFact]

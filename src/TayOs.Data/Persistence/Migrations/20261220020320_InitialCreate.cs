@@ -1017,7 +1017,11 @@ public partial class _20261220020320_InitialCreate : Migration
             table: "prepared_mailbox_operations",
             columns: new[] { "OwnerId", "MailboxAlias" });
 
-        migrationBuilder.Sql(MessageEmbeddingIndexes.CreateHnsw1536);
+        migrationBuilder.Sql("""
+            CREATE INDEX "IX_message_embeddings_vector_1536_hnsw"
+            ON message_embeddings USING hnsw (("Vector"::vector(1536)) vector_cosine_ops)
+            WHERE "Dimensions" = 1536
+            """);
     }
 
     /// <inheritdoc />

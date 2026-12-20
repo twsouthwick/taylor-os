@@ -17,8 +17,6 @@ internal sealed record EmbeddingSettings(string Endpoint, string Model, string K
 
     public override string ToString() => nameof(EmbeddingSettings);
 
-    public SemanticCleanupOptions Cleanup => new(Model, SimilarityThreshold);
-
     public static EmbeddingSettings? Read(IConfiguration configuration, out string? diagnostic)
     {
         var names = new[] { "EMBEDDINGS_ENDPOINT", "EMBEDDINGS_MODEL", "EMBEDDINGS_KEY" };
@@ -74,10 +72,19 @@ internal sealed record EmbeddingSettings(string Endpoint, string Model, string K
 
 internal static class EmbeddingRegistration
 {
+    /// <summary>
+    /// Registers the configured embeddings endpoint as the <see cref="IEmbeddingGenerator{TInput, TEmbedding}"/>. Without a
+    /// valid configuration nothing is registered, and any configuration problem is logged at startup.
+    /// </summary>
     public static string? AddTayOsEmbeddings(this IServiceCollection services, IConfiguration configuration)
     {
         if (EmbeddingSettings.Read(configuration, out var diagnostic) is not { } settings)
         {
+            if (diagnostic is not null)
+            {
+                services.AddHostedService(provider => new EmbeddingDiagnostic(
+                    provider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(EmbeddingSettings)), diagnostic));
+            }
             return diagnostic;
         }
         services.AddSingleton(settings);
@@ -87,9 +94,19 @@ internal static class EmbeddingRegistration
             client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.TryAddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(sp => sp.GetRequiredService<EndpointEmbeddingGenerator>());
-        services.AddJob<DashboardJobPayload, EmbedMessagesJobHandler>(MailJobKinds.EmbedMessages, replaySafe: true);
         return null;
     }
+}
+
+internal sealed class EmbeddingDiagnostic(ILogger logger, string diagnostic) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        logger.LogWarning("{EmbeddingDiagnostic}", diagnostic);
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>OpenAI-compatible embeddings endpoint; only minimized message text is sent.</summary>
@@ -134,75 +151,10 @@ internal sealed class EndpointEmbeddingGenerator(HttpClient http, EmbeddingSetti
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>
-        serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+        serviceKey is not null ? null
+        : serviceType == typeof(EmbeddingGeneratorMetadata)
+            ? new EmbeddingGeneratorMetadata("openai-compatible", new Uri(settings.Endpoint), settings.Model, settings.Dimensions)
+        : serviceType.IsInstanceOfType(this) ? this : null;
 
     public void Dispose() => http.Dispose();
-}
-
-internal sealed class EmbedMessagesJobHandler(
-    IMessageEmbeddingStore store,
-    IEmbeddingGenerator<string, Embedding<float>> generator,
-    EmbeddingSettings settings) : IJobHandler<DashboardJobPayload>
-{
-    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
-    {
-        var alias = execution.ConnectionAlias ?? throw new InvalidOperationException("Embedding requires a connection.");
-        var count = 0;
-        // Each page is bounded; a lease is checked at the commit boundary, not while calling the provider.
-        string? after = null;
-        while (true)
-        {
-            var page = await store.ReadPageAsync(alias, after, settings.Model, settings.Dimensions, ct);
-            if (page is null)
-            {
-                break;
-            }
-
-            after = page.LastMessageId;
-            if (page.Pending.Count == 0)
-            {
-                continue;
-            }
-            var generated = await GenerateAsync(page.Pending.Select(m =>
-                $"Sender: {InboxText.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxText.Clean(m.Preview, 240)}"), ct);
-            if (generated.Count != page.Pending.Count)
-            {
-                throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
-            }
-
-            count += await store.SavePageAsync(execution.Lease, alias, settings.Model, settings.Dimensions,
-                page.Pending, generated.Select(embedding => embedding.Vector).ToArray(), ct);
-        }
-        return new JobOutcome(new JobResult([new TabSummary($"{execution.Id}-embeddings", payload.Title,
-            $"{count} messages indexed", null, payload.Source)], [], 1, 0), "Inbox semantic index updated.");
-    }
-
-    private async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> inputs, CancellationToken ct)
-    {
-        try
-        {
-            return await generator.GenerateAsync(inputs, cancellationToken: ct);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            // HttpClient also throws cancellation on its own request timeout.
-            throw new TransientJobException("The embedding service timed out.", "embedding_timeout");
-        }
-        catch (HttpRequestException ex)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (ex.StatusCode is null or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
-                || (int)ex.StatusCode.Value is >= 500 and <= 599)
-            {
-                throw new TransientJobException("The embedding service is temporarily unavailable.", "embedding_unavailable");
-            }
-
-            throw new JobFailedException("embedding_request_rejected", "The embedding service rejected the request. Check the embedding configuration.");
-        }
-    }
-
-    private static string NormalizeSubject(string subject) =>
-        string.Join(' ', Regex.Replace(InboxText.Clean(subject, 256), @"^(?:(?:re|fw|fwd)\s*:\s*)+",
-            "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

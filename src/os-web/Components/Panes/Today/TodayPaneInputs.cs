@@ -14,7 +14,7 @@ internal static class TodayPaneInputs
         return services;
     }
 
-    private sealed class TodayPaneInbox(InboxStore store, InboxBriefingStore briefings, ILogger<TodayPaneInbox> logger,
+    private sealed class TodayPaneInbox(IMailInbox store, IInboxBriefings briefings, ILogger<TodayPaneInbox> logger,
         ConnectedAccountSettings accounts) : ITodayPaneInbox
     {
         public async Task<PaneInboxToday> GetTodayAsync(CancellationToken ct)

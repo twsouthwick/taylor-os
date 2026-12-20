@@ -39,8 +39,6 @@ public sealed class PaneViewRegistrationTests
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
                 .ToArray());
-        Assert.Equal(typeof(MailboxOperationService), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailboxOperationStore)).ImplementationType);
-        Assert.Equal(typeof(MailboxSelectionStore), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IMailboxSelectionStore)).ImplementationType);
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(MailboxToolsFactory));
         Assert.Equal(typeof(CopilotSessionsPaneSource), Assert.Single(services, descriptor => descriptor.ServiceType == typeof(ICopilotSessionsPaneSource)).ImplementationType);
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(PublicHttpFetcher));

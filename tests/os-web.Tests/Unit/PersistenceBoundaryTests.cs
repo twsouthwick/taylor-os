@@ -27,16 +27,13 @@ public sealed class PersistenceBoundaryTests
     {
         Type[] consumers =
         [
-            typeof(JobWorker), typeof(WorkerJobExecution), typeof(PostgresAgentOrchestrator), typeof(SyncInboxJobHandler),
-            typeof(AccountSyncScheduler), typeof(InboxTriageScheduler), typeof(EmbedMessagesJobHandler), typeof(MailAgentRunner),
-            typeof(ClassifyMessagesJobHandler), typeof(SummarizeMessagesJobHandler),
+            typeof(JobWorker), typeof(WorkerJobExecution), typeof(PostgresAgentOrchestrator), typeof(AccountSyncScheduler),
             typeof(MailTab), typeof(NewsTab), typeof(AccountsTab), typeof(MailboxToolsFactory), typeof(MailboxTools),
             typeof(NewsRefreshJobHandler), typeof(NewsRefreshScheduler)
         ];
         Type[] forbidden =
         [
-            typeof(InboxStore), typeof(ConnectedAccountStore), typeof(PostgresJobQueue), typeof(NewsSubscriptions),
-            typeof(MailboxSelectionStore), typeof(MailboxOperationService), typeof(MessageEmbeddingStore),
+            typeof(ConnectedAccountStore), typeof(PostgresJobQueue), typeof(NewsSubscriptions),
             typeof(IDbContextFactory<TayOsDbContext>), typeof(TayOsDbContext)
         ];
         const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;

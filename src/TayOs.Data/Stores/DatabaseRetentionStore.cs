@@ -16,10 +16,6 @@ internal sealed class DatabaseRetentionStore(IDbContextFactory<TayOsDbContext> c
         var jobCutoff = now - JobHistoryLifetime;
         await using var db = await contexts.CreateDbContextAsync(ct);
         // System-wide retention expires rows and reconciles ended attempts without materializing any owner's data.
-        await db.PreparedMailboxOperations.IgnoreQueryFilters()
-            .Where(o => o.ExpiresAtUtc <= now).ExecuteDeleteAsync(ct);
-        await db.CleanupPlans.IgnoreQueryFilters()
-            .Where(p => p.CreatedAtUtc <= jobCutoff).ExecuteDeleteAsync(ct);
         await PruneSessionsAsync(db, now, copilotSessions?.Value.Retention ?? new CopilotSessionOptions().Retention, ct);
         // A connection's latest Reconnect job of a kind keeps account sync paused until the owner reconnects, which clears
         // it. Removing the connection deletes its jobs.

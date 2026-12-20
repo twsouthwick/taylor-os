@@ -23,14 +23,9 @@ public sealed class MailTabTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task QueueResultIsDroppedWhenTheMailboxChangedWhileItWasPending()
     {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var dbFactory = database.CreateContextFactory();
-
-        var ownerId = await new AppUserStore(dbFactory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, CancellationToken.None);
-        var scopedFactory = new OwnerContexts(dbFactory);
-        var user = new TestCurrentUser(ownerId);
-        var contexts = new UserDbContextFactory(user, scopedFactory.Factory);
-        var selections = new MailboxSelectionStore(contexts);
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var ownerId = test.OwnerId;
+        var selections = test.Alice.GetRequiredService<IMailboxSelectionStore>();
         await selections.SaveAsync(new MailboxSelectionState { SelectedAlias = "workiq", UpdatedAtUtc = DateTimeOffset.UtcNow }, default);
         var orchestrator = new BlockingOrchestrator();
 
@@ -38,16 +33,8 @@ public sealed class MailTabTests(PostgresFixture postgres)
         context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(contexts, user, TimeProvider.System)));
-        context.Services.AddSingleton(scopedFactory);
-        context.Services.AddSingleton<ICurrentUser>(user);
-        context.Services.AddSingleton<IUserDbContextFactory>(contexts);
-        var cache = new ProtectedCache(new EphemeralDataProtectionProvider());
-        var changes = new OwnerChanges(TimeProvider.System, NullLogger<OwnerChanges>.Instance);
-        context.Services.AddSingleton(cache);
-        context.Services.AddSingleton<IOwnerChanges>(new CurrentUserChanges(changes, user));
-        context.Services.AddSingleton<IMailboxSelectionStore>(selections);
-        context.Services.AddSingleton<IInboxStore>(new InboxStore(contexts, TimeProvider.System, cache, changes, user));
+        AddMail(context, test);
+        context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, ownerId.ToString()));
@@ -92,19 +79,12 @@ public sealed class MailTabTests(PostgresFixture postgres)
         await test.ClassifyAsync(test.OwnerId, alias, ("a", MailCategory.TakeAction, MailSuggestion.Keep),
             ("b", MailCategory.None, MailSuggestion.Archive));
 
-        var scoped = test.Services.GetRequiredService<OwnerContexts>();
         await using var context = new BunitContext();
         context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped.For(test.OwnerId), TestUsers.User(test.OwnerId), TimeProvider.System)));
-        context.Services.AddSingleton(scoped);
-        context.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
-        context.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
-        context.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
+        AddMail(context, test);
         context.Services.AddSingleton(test.Alice.GetRequiredService<IOwnerChanges>());
-        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(test.Alice.GetRequiredService<IUserDbContextFactory>()));
-        context.Services.AddSingleton<IInboxStore>(test.Inbox);
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
@@ -151,18 +131,11 @@ public sealed class MailTabTests(PostgresFixture postgres)
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "google", "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("a", "Contract to sign"));
 
-        var scoped = test.Services.GetRequiredService<OwnerContexts>();
         await using var context = new BunitContext();
         context.Services.AddSharedPaneInputs().AddMailPaneInputs();
         context.Services.AddSingleton(TestAccountProviders.Settings());
         context.Services.AddSingleton(test.Orchestrator);
-        context.Services.AddSingleton(new MailboxToolsFactory(new MailboxOperationService(scoped.For(test.OwnerId), TestUsers.User(test.OwnerId), TimeProvider.System)));
-        context.Services.AddSingleton(scoped);
-        context.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
-        context.Services.AddSingleton(test.Alice.GetRequiredService<IUserDbContextFactory>());
-        context.Services.AddSingleton(test.Services.GetRequiredService<ProtectedCache>());
-        context.Services.AddSingleton<IMailboxSelectionStore>(new MailboxSelectionStore(test.Alice.GetRequiredService<IUserDbContextFactory>()));
-        context.Services.AddSingleton<IInboxStore>(test.Inbox);
+        AddMail(context, test);
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         var poll = new FakeTimeProvider();
@@ -182,6 +155,19 @@ public sealed class MailTabTests(PostgresFixture postgres)
         tab.WaitForAssertion(() => Assert.Contains("Contract to sign", tab.Find(".message-list").TextContent));
         Assert.DoesNotContain("could not be refreshed", tab.Markup);
         Assert.NotEmpty(tab.FindAll(".inbox-mailbox button"));
+    }
+
+    // The signed-in owner's mail module services, as the dashboard's pane inputs resolve them.
+    private static void AddMail(BunitContext context, InboxDatabaseTest test)
+    {
+        context.Services.AddSingleton(new MailboxToolsFactory(test.Alice.GetRequiredService<IMailboxOperationStore>()));
+        context.Services.AddSingleton(test.Alice.GetRequiredService<ICurrentUser>());
+        context.Services.AddSingleton(test.Alice.GetRequiredService<IMailboxSelectionStore>());
+        foreach (var service in new[] { typeof(IMailInbox), typeof(IMessageSimilarity), typeof(ICleanupPlans), typeof(ICleanupInstructions),
+            typeof(IInboxBriefings), typeof(IInboxTriage), typeof(IMailContentSource), typeof(IMessageDigests) })
+        {
+            context.Services.AddSingleton(service, test.Alice.GetRequiredService(service));
+        }
     }
 
     private sealed class BlockingOrchestrator : IAgentOrchestratorService

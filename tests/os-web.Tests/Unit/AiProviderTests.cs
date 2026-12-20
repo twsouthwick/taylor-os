@@ -1,7 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
-using NSubstitute;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Fakes;
@@ -47,26 +46,19 @@ public sealed class AiProviderTests
 
         var (enabled, enabledDiagnostic) = BuildValidatedServices(complete);
         using var configured = enabled;
-        using var scope = configured.CreateScope();
         Assert.Null(enabledDiagnostic);
         Assert.NotNull(configured.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<EmbedMessagesJobHandler>());
-        Assert.Equal(MailJobKinds.EmbedMessages, Assert.Single(configured.GetServices<JobRegistration>()).Kind);
 
         static (ServiceProvider Provider, string? Diagnostic) BuildValidatedServices(IConfiguration configuration)
         {
             var services = new ServiceCollection();
-            services.AddSingleton(Substitute.For<IMessageEmbeddingStore>());
             var diagnostic = services.AddTayOsEmbeddings(configuration);
             return (services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }), diagnostic);
         }
 
         static void AssertEmbeddingsDisabled(ServiceProvider provider)
         {
-            using var scope = provider.CreateScope();
-            Assert.Null(scope.ServiceProvider.GetService<EmbedMessagesJobHandler>());
             Assert.Null(provider.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
-            Assert.DoesNotContain(provider.GetServices<JobRegistration>(), h => h.Kind == MailJobKinds.EmbedMessages);
         }
     }
 

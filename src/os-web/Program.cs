@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Components;
 using TayOs.Data;
 using TayOs.Google;
@@ -27,64 +26,11 @@ internal static class DashboardHost
         registerProviders(builder.TayOs);
         // Enables the OAuth schemes of the account providers registered above.
         builder.AddConnectedAccounts(readAccountSetting);
-        builder.TayOs.AddNews().AddCalendar();
-        var embeddingDiagnostic = AddMail(builder.Services, builder.Configuration);
+        builder.TayOs.AddNews().AddCalendar().AddMail();
 
         var app = builder.Build();
-        if (embeddingDiagnostic is not null)
-        {
-            app.Logger.LogWarning("{EmbeddingDiagnostic}", embeddingDiagnostic);
-        }
-
         app.UseDashboard();
         app.MapDashboard();
         return app;
-    }
-
-    // Moves into TayOs.Mail (#334, #335).
-    private static string? AddMail(IServiceCollection services, IConfiguration configuration)
-    {
-        // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage. A manual or
-        // scheduled sync, or automatic triage, is acknowledged as the connection's active one.
-        services.AddJob<DashboardJobPayload, SyncInboxJobHandler>(MailJobKinds.SyncInbox, replaySafe: true,
-            coalescing: JobCoalescing.SameKindAndConnection);
-        services.AddScoped<InboxTriageStore>();
-        services.AddScoped<InboxTriageInference>();
-        services.AddJob<DashboardJobPayload, InboxTriageJob>(MailJobKinds.TriageInbox, replaySafe: true,
-            coalescing: JobCoalescing.SameKindAndConnection);
-        // Cleanup (#61): a preview reads only the synced Inbox copy, so it can be retried. Apply moves only the messages the
-        // owner confirmed, after revalidating each one, and never replays: a lost attempt reports its outcome as unknown.
-        services.TryAddScoped<CleanupPlanStore>();
-        services.AddJob<DashboardJobPayload, PrepareBriefingCleanupJobHandler>(MailJobKinds.PrepareBriefingCleanup, replaySafe: true);
-        services.AddJob<DashboardJobPayload, BuildCleanupPreviewJobHandler>(MailJobKinds.BuildCleanupPreview, replaySafe: true);
-        // One apply job per confirmed preview.
-        services.AddJob<DashboardJobPayload, ApplyCleanupPlanJobHandler>(MailJobKinds.ApplyCleanupPlan, replaySafe: false,
-            idempotencyKey: request => request.PreviewJobId is { } preview ? JobAdmission.CleanupConfirmKey(preview) : null);
-        // Classify and summarize run through AIAgent backed by the Copilot SDK (#79) under the server's one
-        // COPILOT_GITHUB_TOKEN (#56); without it they fail with an operator-actionable "isn't configured" message.
-        // They read the owner's synced Inbox copy and save classifications back to it, never to the provider.
-        services.TryAddScoped<IMailContentSource>(provider => provider.GetRequiredService<InboxStore>());
-        services.TryAddScoped<IMailClassificationStore>(provider => provider.GetRequiredService<InboxStore>());
-        services.AddTayOsCopilotJobs();
-        // Agentic cleanup (#72): each chat turn is one Copilot session with read-only, owner- and connection-scoped tools. Its
-        // only output is a cleanup preview the owner reviews and confirms through the #61 Apply flow.
-        services.AddTayOsAgenticCleanup();
-        services.TryAddScoped<InboxStore>();
-        services.TryAddScoped<IInboxStore>(provider => provider.GetRequiredService<InboxStore>());
-        // Source-neutral read of synced Inbox threads (#164). Read-only; no new sync or provider access.
-        services.TryAddScoped<IInboxThreadIndex>(provider => provider.GetRequiredService<InboxStore>());
-        services.TryAddScoped<IMessageThreadSource, InboxMessageThreadSource>();
-        // The Messages digest (#166) is saved owner-scoped, with generated text protected at rest.
-        services.TryAddScoped<IMessageDigestStore, MessageDigestStore>();
-        services.TryAddScoped<IMessageEmbeddingStore, MessageEmbeddingStore>();
-        services.AddHttpClient(SyncInboxJobHandler.HttpClientName, client =>
-            {
-                client.Timeout = TimeSpan.FromSeconds(30);
-                client.MaxResponseContentBufferSize = SyncInboxJobHandler.MaxResponseBytes;
-            })
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
-        services.AddInboxSync(configuration);
-        // Embeddings stay behind IEmbeddingGenerator and fail closed until a provider is configured.
-        return services.AddTayOsEmbeddings(configuration);
     }
 }

@@ -10,6 +10,15 @@ internal static class ExecutionScopes
     {
         services.TryAddScoped<CurrentUserScope>();
         services.TryAddScoped<ICurrentUser>(sp => sp.GetRequiredService<CurrentUserScope>());
+        services.TryAddSingleton<IOwnerScopeFactory, OwnerScopeFactory>();
+    }
+
+    private sealed class OwnerScopeFactory(IServiceScopeFactory scopes) : IOwnerScopeFactory
+    {
+        public ValueTask<AsyncServiceScope> CreateSystemScopeAsync() => scopes.CreateSystemScopeAsync();
+
+        public ValueTask<AsyncServiceScope> CreateOwnerScopeAsync(Guid ownerId) =>
+            scopes.CreateUserScopeAsync(TayOsUser.FromDatabaseOwner(ownerId));
     }
 
     internal static IServiceScope CreateSystemScope(this IServiceScopeFactory scopes)

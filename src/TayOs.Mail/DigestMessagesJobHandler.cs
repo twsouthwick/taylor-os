@@ -1,0 +1,38 @@
+
+namespace TayOs.Mail;
+
+internal sealed class DigestMessagesJobHandler(IChatClient agents, MessageDigestWorkflow workflow, IMessageDigestStore store) : IJobHandler<DashboardJobPayload>
+{
+    internal const string DefaultModel = "copilot-default";
+
+    private static readonly AgentRequest Request = new("tayos-messages-digest", MessageDigestWorkflow.Instructions,
+        AiReplies.Schema(MessageDigestWorkflow.ResponseSchema));
+
+    public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken cancellationToken)
+    {
+        var ownerId = execution.User.Id;
+        var model = agents.GetService<ChatClientMetadata>()?.DefaultModelId is { Length: > 0 } configured ? configured : DefaultModel;
+        var previous = await store.ReadAsync(cancellationToken);
+        (MessageDigest Digest, string Message) result;
+        try
+        {
+            result = await workflow.RefreshAsync(execution.Id, model, previous, GenerateReplyAsync, cancellationToken);
+        }
+        catch (InvalidDigestReplyException)
+        {
+            throw AiReplies.InvalidOutput();
+        }
+
+        var (digest, message) = result;
+        await store.SaveAsync(execution.Lease, digest, cancellationToken);
+
+        var summary = new TabSummary($"{execution.Id}-digest", payload.Title, message, Source: payload.Source);
+        return new JobOutcome(new JobResult([summary], [], 1, 0), message);
+
+        async Task<string?> GenerateReplyAsync(Func<string> buildPrompt, CancellationToken ct)
+        {
+            var (_, reply) = await AiJobFailures.RunAsync(() => AiRuns.RunAsync(agents, Request, _ => Task.FromResult(buildPrompt), static build => build(), ct), ct);
+            return reply?.Text;
+        }
+    }
+}

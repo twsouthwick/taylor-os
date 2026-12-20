@@ -1,0 +1,31 @@
+namespace TayOs.Mail;
+
+public static class MailModule
+{
+    extension(ITayOsBuilder builder)
+    {
+        /// <summary>
+        /// Adds the Inbox: its tables in the <c>mail</c> schema, sync and triage, cleanup, digests, embeddings and the
+        /// read API the dashboard panes use.
+        /// </summary>
+        public ITayOsBuilder AddMail() => builder
+            .AddMailModel()
+            .AddMailProtection()
+            .AddMailPlatform()
+            .AddMailAccounts()
+            .AddMailSettings()
+            .AddInboxStore()
+            .AddInboxSync()
+            .AddInboxBriefing()
+            .AddCleanup()
+            .AddCleanupInstructions()
+            .AddAgenticCleanup()
+            .AddMailAgentJobs()
+            .AddMessageDigests()
+            .AddMailEmbeddings()
+            .AddMailboxOperations()
+            .AddMailboxSelection()
+            .AddMailJobAdmission()
+            .AddMailRetention();
+    }
+}

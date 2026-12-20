@@ -57,3 +57,10 @@ public static class StructuredAiReply
         return builder.ToString();
     }
 }
+
+/// <summary>Keys modules set in <c>ChatOptions.AdditionalProperties</c> for the host's chat client.</summary>
+public static class AiChatOptions
+{
+    /// <summary>The stable name of the agent a request runs as, such as "tayos-mail-classifier".</summary>
+    public const string AgentName = "tayos.agent";
+}

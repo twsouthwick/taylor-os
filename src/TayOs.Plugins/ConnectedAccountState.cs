@@ -5,8 +5,12 @@ namespace TayOs.Data;
 /// <summary>The owner-scoped state a module can fence its work on, without access to delegated credentials.</summary>
 public sealed class ConnectedAccountState
 {
+    public Guid OwnerId { get; init; }
     public required string Alias { get; init; }
     public required string DisplayName { get; init; }
+
+    /// <summary>The account provider's ID, such as "graph" or "google".</summary>
+    public string Provider { get; init; } = "";
     public Guid Revision { get; init; }
     public long CacheGeneration { get; init; }
     public ConnectedAccountCapabilities Capabilities { get; init; }

@@ -184,7 +184,7 @@ internal sealed class FakeMailProvider
     }
 
     /// <summary>
-    /// Binds Inbox reads and, when cleanup is allowed, moves for <paramref name="binding"/>'s account through the real
+    /// Binds Inbox reads and moves for <paramref name="binding"/>'s account through the real
     /// features, so the account's token source and the move authorization run as they do for a hosted provider.
     /// </summary>
     public void BindMailFeatures(AccountBinding binding, IFeatureCollection features)
@@ -194,11 +194,21 @@ internal sealed class FakeMailProvider
         {
             features.Set<IInboxChangesFeature>(new Inbox(binding, this, account));
         }
-        if (binding.Grant.CleanupEnabled && binding.Grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Mail))
+        if (BindsMoves && binding.Grant.Capabilities.HasFlag(ConnectedAccountCapabilities.Mail))
         {
             features.Set<IMailMoveFeature>(new MailMoveFeature(binding, new Writer(this, account)));
         }
+        if (Conversations?.Invoke(binding) is { } conversations)
+        {
+            features.Set(conversations);
+        }
     }
+
+    /// <summary>Whether mail accounts get a move feature. The mail module still removes it unless cleanup is enabled.</summary>
+    public bool BindsMoves { get; set; } = true;
+
+    /// <summary>Binds each account's conversation reads, for automatic triage.</summary>
+    public Func<AccountBinding, IConversationFeature?>? Conversations { get; set; }
 
     public async Task<InboxChanges> ReadInboxChangesAsync(ProviderAccountKey account, InboxReadRequest request, CancellationToken ct)
     {
@@ -258,13 +268,21 @@ internal sealed class FakeMailProvider
     {
         ct.ThrowIfCancellationRequested();
         AttemptedWrites.Add((mailbox, messageId, destinationFolder));
-        var messages = GetMailbox(mailbox).Messages;
-        var index = messages.FindIndex(m => m.Id == messageId);
-        if (index < 0)
+        var state = GetMailbox(mailbox);
+        var index = state.Messages.FindIndex(m => m.Id == messageId);
+        if (index >= 0)
+        {
+            state.Messages[index] = state.Messages[index] with { Folder = destinationFolder };
+        }
+        else if (state.Inbox.Remove(messageId))
+        {
+            // A delivered Inbox message leaves the Inbox, as a change the next sync reads.
+            state.Log.Add((++state.Sequence, messageId));
+        }
+        else
         {
             throw new InvalidOperationException("The synthetic message does not exist.");
         }
-        messages[index] = messages[index] with { Folder = destinationFolder };
         return Task.CompletedTask;
     }
 

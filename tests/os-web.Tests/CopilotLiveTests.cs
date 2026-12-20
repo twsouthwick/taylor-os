@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TayOs.Data;
 using TayOs.Models;
@@ -45,10 +46,10 @@ public sealed class CopilotLiveTests
     {
         await using var factory = Factory();
         var store = new CapturingStore();
-        var handler = new ClassifyMessagesJobHandler(Runner(factory), store);
+        await using var services = Services(factory, store);
 
-        var outcome = await RunAsync(() => handler.RunAsync(new DashboardJobPayload("mail", "Classify mail", null),
-            Execution(MailJobKinds.ClassifyMessages), CancellationToken.None));
+        var outcome = await RunAsync(() => services.RunJobAsync(MailJobKinds.ClassifyMessages,
+            new DashboardJobPayload("mail", "Classify mail", null), Execution(MailJobKinds.ClassifyMessages), CancellationToken.None));
 
         var saved = Assert.Single(store.Saved);
         Assert.Equal(Messages.Select(message => message.Id).Order(), saved.Select(item => item.MessageId).Order());
@@ -60,10 +61,10 @@ public sealed class CopilotLiveTests
     public async Task ARealTokenSummarizesSyntheticMail()
     {
         await using var factory = Factory();
-        var handler = new SummarizeMessagesJobHandler(Runner(factory));
+        await using var services = Services(factory, new CapturingStore());
 
-        var outcome = await RunAsync(() => handler.RunAsync(new DashboardJobPayload("mail", "Summarize mail", null),
-            Execution(MailJobKinds.SummarizeMessages), CancellationToken.None));
+        var outcome = await RunAsync(() => services.RunJobAsync(MailJobKinds.SummarizeMessages,
+            new DashboardJobPayload("mail", "Summarize mail", null), Execution(MailJobKinds.SummarizeMessages), CancellationToken.None));
 
         Assert.Equal("Summarized 3 messages.", outcome.Message);
         Assert.False(string.IsNullOrWhiteSpace(Assert.Single(outcome.Result.Summaries).Value));
@@ -86,8 +87,13 @@ public sealed class CopilotLiveTests
 
     private static CopilotAgentFactory Factory() => new(Options(), TimeProvider.System);
 
-    private static MailAgentRunner Runner(CopilotAgentFactory factory) =>
-        new(factory, new FakeMailContentSource(Owner).Add(Owner, Messages), new TayOs.Tests.Infrastructure.TestCurrentUser(Owner), Options(), TimeProvider.System);
+    private static Microsoft.Extensions.DependencyInjection.ServiceProvider Services(CopilotAgentFactory factory,
+        IMailClassificationStore store) => MailJobHost.Create(services => services
+        .AddSingleton<IAgentFactory>(factory)
+        .AddSingleton<IMailContentSource>(new FakeMailContentSource(Owner).Add(Owner, Messages))
+        .AddSingleton(store)
+        .AddSingleton<ICurrentUser>(new TayOs.Tests.Infrastructure.TestCurrentUser(Owner))
+        .AddSingleton(Options()));
 
     private static IOptions<CopilotOptions> Options() => Microsoft.Extensions.Options.Options.Create(new CopilotOptions
     {

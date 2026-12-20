@@ -111,7 +111,7 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         db.SetOwner(aliceUser.OwnerId);
         db.AccountConnections.Add(new AccountConnection
         {
-            OwnerId = aliceUser.OwnerId, Alias = "alice-private", Provider = "test", IsSelected = true, CreatedAtUtc = DateTimeOffset.UtcNow
+            OwnerId = aliceUser.OwnerId, Alias = "alice-private", Provider = "test", CreatedAtUtc = DateTimeOffset.UtcNow
         });
         await db.SaveChangesAsync(cancellation);
 

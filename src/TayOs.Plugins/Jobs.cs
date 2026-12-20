@@ -209,6 +209,19 @@ public enum JobCoalescing
     SameKindOrFinishedSinceDue,
 }
 
+/// <summary>What happens to a kind's jobs on a connection when its owner reconnects that account.</summary>
+public enum JobReconnect
+{
+    /// <summary>The jobs stay.</summary>
+    Keep,
+
+    /// <summary>Jobs that haven't started are deleted, so they can't run with state from the old grant.</summary>
+    DeleteQueued,
+
+    /// <summary>Every job of the kind is deleted, such as previews bound to the old grant.</summary>
+    DeleteAll,
+}
+
 /// <summary>
 /// How the queue admits and the worker runs one job kind. Register it with
 /// <see cref="TayOsJobBuilderExtensions.AddJob{TPayload, THandler}"/>.
@@ -247,6 +260,9 @@ public sealed record JobRegistration
 
     /// <summary>Whether a request names a connection.</summary>
     public JobConnection Connection { get; init; }
+
+    /// <summary>What happens to the kind's jobs on a connection when its owner reconnects that account.</summary>
+    public JobReconnect Reconnect { get; init; }
 
     private Func<TabWorkRequest, string>? CreatePayloadJson { get; init; }
 
@@ -308,22 +324,26 @@ public static class TayOsJobBuilderExtensions
         /// <param name="createPayload">
         /// Builds the saved payload from a request, on the server. Null saves a <see cref="DashboardJobPayload"/>.
         /// </param>
+        /// <param name="reconnect">What happens to the kind's jobs on a connection when its account is reconnected.</param>
         public ITayOsBuilder AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
             JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null,
-            JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null)
+            JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null,
+            JobReconnect reconnect = JobReconnect.Keep)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
-            tayOs.Builder.Services.AddJob<TPayload, THandler>(kind, replaySafe, lane, coalescing, idempotencyKey, connection, createPayload);
+            tayOs.Builder.Services.AddJob<TPayload, THandler>(kind, replaySafe, lane, coalescing, idempotencyKey, connection, createPayload,
+                reconnect);
             return tayOs;
         }
     }
 
     extension(IServiceCollection services)
     {
-        /// <inheritdoc cref="AddJob{TPayload, THandler}(ITayOsBuilder, JobKind, bool, string?, JobCoalescing, Func{TabWorkRequest, string?}?, JobConnection, Func{TabWorkRequest, TPayload}?)"/>
+        /// <inheritdoc cref="AddJob{TPayload, THandler}(ITayOsBuilder, JobKind, bool, string?, JobCoalescing, Func{TabWorkRequest, string?}?, JobConnection, Func{TabWorkRequest, TPayload}?, JobReconnect)"/>
         public IServiceCollection AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
             JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null,
-            JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null)
+            JobConnection connection = JobConnection.Required, Func<TabWorkRequest, TPayload>? createPayload = null,
+            JobReconnect reconnect = JobReconnect.Keep)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
             if (!typeof(THandler).IsAbstract)
@@ -334,7 +354,8 @@ public static class TayOsJobBuilderExtensions
             {
                 var registration = JobRegistration.For<TPayload, THandler>(kind, replaySafe) with
                 {
-                    Lane = lane, Coalescing = coalescing, IdempotencyKey = idempotencyKey, Connection = connection
+                    Lane = lane, Coalescing = coalescing, IdempotencyKey = idempotencyKey, Connection = connection,
+                    Reconnect = reconnect
                 };
                 services.AddSingleton(createPayload is null ? registration : registration.WithPayload(createPayload));
             }

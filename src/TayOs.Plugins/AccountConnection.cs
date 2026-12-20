@@ -18,10 +18,4 @@ public sealed class AccountConnection : IOwnedEntity
     public DateTimeOffset CreatedAtUtc { get; set; }
 
     public DateTimeOffset? LastUsedAtUtc { get; set; }
-
-    /// <summary>
-    /// Whether this is the user's current explicit mailbox choice. At most one connection is ever selected at a time
-    /// (enforced by a partial unique index); selection is never implicitly restored, only set by an explicit user action.
-    /// </summary>
-    public bool IsSelected { get; set; }
 }

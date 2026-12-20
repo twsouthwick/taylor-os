@@ -32,6 +32,7 @@ internal static class PlatformRegistration
             services.AddHtmlToText();
             services.AddConnectedAccountResolver();
             services.AddCopilotAgents();
+            services.AddTayOsEmbeddings(builder.Configuration);
             tayOs.AddSystemDbContextFactory().AddConnectedAccountState().AddJobStateStore().AddJobs();
             services.AddDatabaseRetention();
             return tayOs.AddUserFeatures();

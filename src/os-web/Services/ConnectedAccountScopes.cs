@@ -24,7 +24,7 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
     /// <summary>
     /// True when <paramref name="grant"/> may have <paramref name="feature"/>: the grant includes the feature's capability, a
     /// registered component uses it, and any scopes registered for the feature itself are part of that capability. Cleanup
-    /// moves also need the owner to have enabled cleanup and a component to have registered its scope. Stored grants don't
+    /// moves also need a component to have registered their scope; the mail module's policy checks the owner enabled them. Stored grants don't
     /// keep their scope list, so this relies on a capability having been recorded only when all of its registered scopes
     /// were granted; a grant from before a component was registered fails at the provider and needs a reconnect.
     /// </summary>
@@ -32,7 +32,7 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
     {
         if (feature == typeof(IMailMoveFeature))
         {
-            return grant.CleanupEnabled && Allows(grant, ConnectedAccountCapabilities.Mail) && Cleanup(grant.Provider).Length > 0;
+            return Allows(grant, ConnectedAccountCapabilities.Mail) && Cleanup(grant.Provider).Length > 0;
         }
 
         if (FeatureCapabilities.TryGetValue(feature, out var capability))

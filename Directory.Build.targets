@@ -5,7 +5,7 @@
   </Target>
 
   <Target Name="CheckProviderReferences" BeforeTargets="PrepareForBuild"
-          Condition="'$(MSBuildProjectName)' == 'TayOs.Google' Or '$(MSBuildProjectName)' == 'TayOs.Microsoft' Or '$(MSBuildProjectName)' == 'TayOs.Rss' Or '$(MSBuildProjectName)' == 'TayOs.Calendar'">
+          Condition="'$(MSBuildProjectName)' == 'TayOs.Google' Or '$(MSBuildProjectName)' == 'TayOs.Microsoft' Or '$(MSBuildProjectName)' == 'TayOs.Rss' Or '$(MSBuildProjectName)' == 'TayOs.Calendar' Or '$(MSBuildProjectName)' == 'TayOs.Mail'">
     <ItemGroup>
       <_AllowedProviderProjects Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'src', 'TayOs.Core', 'TayOs.Core.csproj'))" />
       <_AllowedProviderProjects Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'src', 'TayOs.Plugins', 'TayOs.Plugins.csproj'))" />
@@ -13,6 +13,7 @@
       <_AllowedProviderPackages Include="Microsoft.Extensions.Http;Microsoft.Graph" Condition="'$(MSBuildProjectName)' == 'TayOs.Microsoft'" />
       <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design" Condition="'$(MSBuildProjectName)' == 'TayOs.Rss'" />
       <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Polly.Core" Condition="'$(MSBuildProjectName)' == 'TayOs.Calendar'" />
+      <_AllowedProviderPackages Include="Npgsql.EntityFrameworkCore.PostgreSQL;Pgvector.EntityFrameworkCore;Microsoft.EntityFrameworkCore.Design;Microsoft.AspNetCore.DataProtection.Abstractions;Microsoft.Extensions.AI" Condition="'$(MSBuildProjectName)' == 'TayOs.Mail'" />
       <_DisallowedProviderProjects Include="@(ProjectReference->'%(FullPath)')" Exclude="@(_AllowedProviderProjects)" />
       <_DisallowedProviderPackages Include="@(PackageReference)" Exclude="@(_AllowedProviderPackages)" />
       <_DisallowedProviderFrameworks Include="@(FrameworkReference)" Exclude="Microsoft.NETCore.App" />

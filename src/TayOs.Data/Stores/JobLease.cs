@@ -3,8 +3,6 @@ using TayOs.Data;
 
 namespace TayOs.Services;
 
-internal enum JobLeaseState { Lost, Held, CancelRequested }
-
 internal static class JobLeaseLock
 {
     /// <summary>

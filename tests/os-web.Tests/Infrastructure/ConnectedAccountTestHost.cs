@@ -70,6 +70,10 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddSingleton<OwnerSessions>();
         builder.Services.AddTaylorOsExecutionScopes();
         builder.Services.AddScoped(sp => stores(sp.GetRequiredService<ICurrentUser>().User.Id));
+        if (stores.Target is OwnerStores owners)
+        {
+            builder.Services.AddScoped(sp => owners.Mail(sp.GetRequiredService<ICurrentUser>().User.Id));
+        }
         builder.Services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.Services.AddSingleton<FakeMailProvider>();
         builder.AddConnectedAccounts(variables.GetValueOrDefault);
@@ -269,9 +273,21 @@ internal sealed class OwnerStores
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, IConnectedAccountStore> _stores = new();
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, IMailSettings> _mail = new();
+
     public IConnectedAccountStore this[Guid owner] => _stores.GetOrAdd(owner, _ => Substitute.For<IConnectedAccountStore>());
+
+    /// <summary>The owner's mail settings, which turn cleanup on for an account; it's always connected.</summary>
+    public IMailSettings Mail(Guid owner) => _mail.GetOrAdd(owner, _ =>
+    {
+        var settings = Substitute.For<IMailSettings>();
+        settings.SetCleanupEnabledAsync(default!, default, default).ReturnsForAnyArgs(true);
+        return settings;
+    });
 
     public IEnumerable<NSubstitute.Core.ICall> ReceivedCalls() => _stores.Values.SelectMany(store => store.ReceivedCalls());
 
-    public static implicit operator Func<Guid, IConnectedAccountStore>(OwnerStores stores) => owner => stores[owner];
+    public IConnectedAccountStore For(Guid owner) => this[owner];
+
+    public static implicit operator Func<Guid, IConnectedAccountStore>(OwnerStores stores) => stores.For;
 }

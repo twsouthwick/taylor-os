@@ -99,16 +99,15 @@ public sealed class GraphMailboxCleanupWriterTests
     }
 
     [Fact]
-    public async Task MailMoveIsBoundOnlyWhenCleanupIsEnabledAndSendsThroughTheAccountClient()
+    public async Task MailMoveSendsThroughTheAccountClient()
     {
         var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
         using var client = new HttpClient(transport);
         using var host = MicrosoftTestServices.CreateBuilder().Build();
         var tokens = new MicrosoftTestServices.TestTokens("synthetic-token");
 
-        Assert.Null(MicrosoftTestServices.Features(host.Services, client, tokens).Get<IMailMoveFeature>());
         var move = Assert.IsAssignableFrom<IMailMoveFeature>(
-            MicrosoftTestServices.Features(host.Services, client, tokens, cleanupEnabled: true).Get<IMailMoveFeature>());
+            MicrosoftTestServices.Features(host.Services, client, tokens).Get<IMailMoveFeature>());
 
         Assert.Equal(CleanupWriteResult.Moved, await move.MoveAsync("id", OutlookCleanupDestination.Archive, (_, _) => Task.FromResult(true), default));
         var (method, uri, auth, _) = Assert.Single(transport.Requests);
