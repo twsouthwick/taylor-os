@@ -228,7 +228,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
                 before.Jobs.Add(new Job
                 {
                     Id = jobId, ExecutionId = jobId, OwnerId = alice, Lane = alias, ConnectionAlias = alias,
-                    Kind = JobKind.SummarizeMessages, IdempotencyKey = "synthetic:summary", Status = WorkItemStatus.Completed,
+                    Kind = MailJobKinds.SummarizeMessages, IdempotencyKey = "synthetic:summary", Status = WorkItemStatus.Completed,
                     Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Summarize", null)),
                     Result = firstCache.SealJobResult(alice, jobId,
                         JsonSerializer.Serialize(new JobResult([new("synthetic", "Summary", summary, null, "mail")], [], 1, 0))),

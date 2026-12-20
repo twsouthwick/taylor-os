@@ -20,15 +20,15 @@ public sealed class PaneWatchTests
     {
         var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
-        var pane = Render(context, Owner, [ChangeTopic.Calendar(), ChangeTopic.Account()]);
+        var pane = Render(context, Owner, [CalendarChangeTopics.Calendar(), ChangeTopic.Account()]);
 
-        await Publish(pane, changes, Guid.NewGuid(), ChangeTopic.Calendar());
-        await Publish(pane, changes, Owner, ChangeTopic.Inbox());
+        await Publish(pane, changes, Guid.NewGuid(), CalendarChangeTopics.Calendar());
+        await Publish(pane, changes, Owner, MailChangeTopics.Inbox());
         await Publish(pane, changes, Owner, ChangeTopic.Jobs);
         Assert.Equal(0, pane.Instance.Reloads);
 
         // A connection's change also reaches a watch on every connection of that topic, and the pane re-renders.
-        await Publish(pane, changes, Owner, ChangeTopic.Calendar("work"));
+        await Publish(pane, changes, Owner, CalendarChangeTopics.Calendar("work"));
         Assert.Equal(1, pane.Instance.Reloads);
         Assert.Equal("1", pane.Find("output").TextContent);
         await Publish(pane, changes, Owner, ChangeTopic.Account("work"));
@@ -80,7 +80,7 @@ public sealed class PaneWatchTests
     {
         var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
-        var pane = Render(context, Owner, [ChangeTopic.Inbox(), ChangeTopic.Account()]);
+        var pane = Render(context, Owner, [MailChangeTopics.Inbox(), ChangeTopic.Account()]);
         var instance = pane.Instance;
         Assert.Equal(2, changes.ActiveCallbacks);
 
@@ -88,7 +88,7 @@ public sealed class PaneWatchTests
 
         Assert.True(instance.Disposed);
         Assert.Equal(0, changes.ActiveCallbacks);
-        changes.Publish(Owner, ChangeTopic.Inbox());
+        changes.Publish(Owner, MailChangeTopics.Inbox());
         Assert.Equal(0, instance.Reloads);
     }
 

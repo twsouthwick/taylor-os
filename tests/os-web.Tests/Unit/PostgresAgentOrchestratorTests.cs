@@ -17,7 +17,7 @@ public sealed class PostgresAgentOrchestratorTests
     private readonly FakeTimeProvider _time = new();
 
     private PostgresAgentOrchestrator Orchestrator => new(_queue,
-        [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.ApplyCleanupPlan, replaySafe: true)]);
+        [JobHandlerRegistration.For<DashboardJobPayload>(MailJobKinds.ApplyCleanupPlan, replaySafe: true)]);
 
     [Fact]
     public async Task AnUnreadableResultDoesNotHideTheJobOrTheRestOfTheOwnersJobs()
@@ -51,7 +51,7 @@ public sealed class PostgresAgentOrchestratorTests
     [Fact]
     public async Task ConfirmationUsesTheOwnersPreviewAndReturnsTheQueueAcknowledgement()
     {
-        var request = new TabWorkRequest("confirm", "mail", "Simulate cleanup", Kind: JobKind.ApplyCleanupPlan,
+        var request = new TabWorkRequest("confirm", "mail", "Simulate cleanup", Kind: MailJobKinds.ApplyCleanupPlan,
             ConnectionAlias: "workiq", PreviewJobId: Guid.NewGuid());
         var job = Job(request.Title) with { ConnectionAlias = "personal", ReplaySafe = true, Kind = request.Kind };
         var rejected = new InvalidOperationException("Confirm a completed cleanup preview before queueing cleanup.");

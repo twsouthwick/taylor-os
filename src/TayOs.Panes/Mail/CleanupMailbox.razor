@@ -10,7 +10,7 @@
         <div class="mailbox-actions">
             <button class="prepare-cleanup" @onclick="() => State.PrepareAsync(Mailbox)"
                     disabled="@(State.RequestPending(Mailbox.Alias) || Mailbox.LastSuccessAtUtc is null || State.Busy(Mailbox.Alias))">
-                @(State.IsActive(Mailbox.Alias, JobKind.BuildCleanupPreview) ? "Preparing preview…" : "Prepare cleanup preview")
+                @(State.IsActive(Mailbox.Alias, MailJobKinds.BuildCleanupPreview) ? "Preparing preview…" : "Prepare cleanup preview")
             </button>
         </div>
     }

@@ -15,8 +15,9 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
         services.AddScoped<CalendarStore>();
         services.AddScoped<ICalendarSyncStore>(services => services.GetRequiredService<CalendarStore>());
         services.TryAddSingleton<CalendarAgendaCache>();
-        services.AddScoped<SyncCalendarJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncCalendarJobHandler>(JobKind.SyncCalendar, replaySafe: true));
+        // A manual or scheduled refresh is acknowledged as the account's active refresh.
+        services.AddJob<DashboardJobPayload, SyncCalendarJobHandler>(CalendarJobKinds.SyncCalendar, replaySafe: true,
+            coalescing: JobCoalescing.SameKindAndConnection);
     }
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -58,7 +59,7 @@ internal sealed class SyncCalendarJobHandler(ICalendarSyncStore store, IConnecte
             execution.Log.LogInformation("Saving the refreshed agenda.");
             EnsureSaved(await store.MarkSyncedAsync(execution.Lease, grant, ct), ct);
             await agenda.SaveAsync(scope, new CalendarSnapshot(from, until, calendars), ct);
-            changes.Publish(execution.OwnerId, ChangeTopic.Calendar(grant.ConnectionId));
+            changes.Publish(execution.OwnerId, CalendarChangeTopics.Calendar(grant.ConnectionId));
             return new(new([], [], 1, 0), $"{label} calendars refreshed.");
         }
         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)

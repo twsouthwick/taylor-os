@@ -208,7 +208,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
             capabilities: MailAndCalendar));
         var calendarJobs = (await orchestrator.GetAllAsync(default))
-            .Where(job => job.Kind == JobKind.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
+            .Where(job => job.Kind == CalendarJobKinds.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
         Assert.DoesNotContain(calendarJobs, job => job.Status == WorkItemStatus.Reconnect);
         Assert.Contains(calendarJobs, job => job.Status == WorkItemStatus.Failed && job.Message.StartsWith("Reconnected.", StringComparison.Ordinal));
 
@@ -250,7 +250,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
                 provider.GetServices<JobHandlerRegistration>());
         }
 
-        Task<WorkItemProgress> QueueAsync(Guid id, string alias) => JobsFor(id).QueueAsync(new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: JobKind.SyncCalendar, ConnectionAlias: alias));
+        Task<WorkItemProgress> QueueAsync(Guid id, string alias) => JobsFor(id).QueueAsync(new(Guid.NewGuid().ToString("N"), "Today", "Refresh calendar", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: alias));
 
         async Task RunNextAsync()
         {

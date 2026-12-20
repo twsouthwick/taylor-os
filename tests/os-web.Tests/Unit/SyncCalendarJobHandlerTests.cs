@@ -86,7 +86,7 @@ public sealed class SyncCalendarJobHandlerTests
             _ = test.Cache.SetAsync(CacheFeature.Agenda, test.Scope, Arg.Any<string>(),
                 Arg.Is<CalendarSnapshot>(s => s.From == test.From && s.Until == test.Until && s.Calendars.SequenceEqual(calendars)),
                 CalendarAgendaCache.TimeToLive, default);
-            test.Changes.Publish(test.Job.OwnerId, ChangeTopic.Calendar(test.Grant.ConnectionId));
+            test.Changes.Publish(test.Job.OwnerId, CalendarChangeTopics.Calendar(test.Grant.ConnectionId));
         });
     }
 
@@ -114,7 +114,7 @@ public sealed class SyncCalendarJobHandlerTests
         test.Changes.DidNotReceiveWithAnyArgs().Publish(default, default!);
         cacheSaved.SetResult();
         await run.WaitAsync(watchdog);
-        test.Changes.Received(1).Publish(test.Job.OwnerId, ChangeTopic.Calendar(test.Grant.ConnectionId));
+        test.Changes.Received(1).Publish(test.Job.OwnerId, CalendarChangeTopics.Calendar(test.Grant.ConnectionId));
     }
 
     [Fact]
@@ -394,7 +394,7 @@ public sealed class SyncCalendarJobHandlerTests
         public ICalendarReadFeature Calendar { get; } = Substitute.For<ICalendarReadFeature>();
         public ISharedCache Cache { get; } = Substitute.For<ISharedCache>();
         public CacheScope Scope { get; }
-        public JobSnapshot Job { get; } = new() { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.SyncCalendar,
+        public JobSnapshot Job { get; } = new() { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = CalendarJobKinds.SyncCalendar,
             LeaseToken = Guid.NewGuid(), ConnectionAlias = "synthetic-outlook" };
         public JobExecution Execution { get; }
         public AccountGrant Grant { get; }

@@ -164,7 +164,7 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
             await transaction.CommitAsync(ct);
             return true;
         }
-        if (await db.Jobs.AnyAsync(j => j.Kind == JobKind.DigestInboxBriefing && j.ConnectionAlias == alias
+        if (await db.Jobs.AnyAsync(j => j.Kind == MailJobKinds.DigestInboxBriefing && j.ConnectionAlias == alias
             && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running), ct))
         {
             return false;
@@ -420,14 +420,14 @@ internal sealed class InboxBriefingStore(IUserDbContextFactory contexts, Protect
     internal static async Task<bool> IsCurrentPlanAsync(TayOsDbContext db, ProtectedCache? cache, Guid planId, CancellationToken ct)
     {
         var preview = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == planId, ct);
-        return preview?.Kind == JobKind.PrepareBriefingCleanup && await IsCurrentPreviewAsync(db, cache, preview, ct);
+        return preview?.Kind == MailJobKinds.PrepareBriefingCleanup && await IsCurrentPreviewAsync(db, cache, preview, ct);
     }
 
     private static IOrderedQueryable<Job> Latest(TayOsDbContext db, string alias) =>
         CompletedBriefings(db).Where(j => j.ConnectionAlias == alias).OrderByDescending(j => j.Sequence);
 
     private static IQueryable<Job> CompletedBriefings(TayOsDbContext db) =>
-        db.Jobs.Where(j => j.Kind == JobKind.DigestInboxBriefing && j.Status == WorkItemStatus.Completed);
+        db.Jobs.Where(j => j.Kind == MailJobKinds.DigestInboxBriefing && j.Status == WorkItemStatus.Completed);
 
     private static Task<Guid?> ReadGrantAsync(TayOsDbContext db, string alias, CancellationToken ct) =>
         db.ConnectedAccounts.Where(a => a.ConnectionId == alias && (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)

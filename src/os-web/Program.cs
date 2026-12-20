@@ -44,25 +44,22 @@ internal static class DashboardHost
     // Moves into TayOs.Mail (#334, #335) and TayOs.Calendar (#333), which register these through AddMail() and AddCalendar().
     private static string? AddMailAndCalendar(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddScoped<SyncInboxJobHandler>();
-        // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage.
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SyncInboxJobHandler>(JobKind.SyncInbox, replaySafe: true));
+        // SyncInbox reads connected Inboxes read-only (Graph delta or Gmail history) into local storage. A manual or
+        // scheduled sync, or automatic triage, is acknowledged as the connection's active one.
+        services.AddJob<DashboardJobPayload, SyncInboxJobHandler>(MailJobKinds.SyncInbox, replaySafe: true,
+            coalescing: JobCoalescing.SameKindAndConnection);
         services.AddScoped<InboxTriageStore>();
         services.AddScoped<InboxTriageInference>();
-        services.AddScoped<InboxTriageJob>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, InboxTriageJob>(JobKind.TriageInbox, replaySafe: true));
+        services.AddJob<DashboardJobPayload, InboxTriageJob>(MailJobKinds.TriageInbox, replaySafe: true,
+            coalescing: JobCoalescing.SameKindAndConnection);
         // Cleanup (#61): a preview reads only the synced Inbox copy, so it can be retried. Apply moves only the messages the
         // owner confirmed, after revalidating each one, and never replays: a lost attempt reports its outcome as unknown.
         services.TryAddScoped<CleanupPlanStore>();
-        services.AddScoped<BuildCleanupPreviewJobHandler>();
-        services.AddScoped<ApplyCleanupPlanJobHandler>();
-        services.AddScoped<PrepareBriefingCleanupJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, PrepareBriefingCleanupJobHandler>(
-            JobKind.PrepareBriefingCleanup, replaySafe: true));
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, BuildCleanupPreviewJobHandler>(
-            JobKind.BuildCleanupPreview, replaySafe: true));
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, ApplyCleanupPlanJobHandler>(
-            JobKind.ApplyCleanupPlan, replaySafe: false));
+        services.AddJob<DashboardJobPayload, PrepareBriefingCleanupJobHandler>(MailJobKinds.PrepareBriefingCleanup, replaySafe: true);
+        services.AddJob<DashboardJobPayload, BuildCleanupPreviewJobHandler>(MailJobKinds.BuildCleanupPreview, replaySafe: true);
+        // One apply job per confirmed preview.
+        services.AddJob<DashboardJobPayload, ApplyCleanupPlanJobHandler>(MailJobKinds.ApplyCleanupPlan, replaySafe: false,
+            idempotencyKey: request => request.PreviewJobId is { } preview ? JobAdmission.CleanupConfirmKey(preview) : null);
         SyncCalendarJobHandler.Register(services);
         CalendarChangeJobHandler.Register(services);
         // Classify and summarize run through AIAgent backed by the Copilot SDK (#79) under the server's one

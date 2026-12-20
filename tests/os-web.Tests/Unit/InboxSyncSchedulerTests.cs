@@ -42,7 +42,7 @@ public sealed class InboxSyncSchedulerTests : IDisposable
 
         await _schedule.Received(1).ListDueAsync(_time.GetUtcNow() - TimeSpan.FromMinutes(15), Arg.Any<CancellationToken>());
         var slot = _time.GetUtcNow().UtcTicks / TimeSpan.FromMinutes(15).Ticks;
-        await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.SyncInbox
+        await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == MailJobKinds.SyncInbox
             && r.ConnectionAlias == "alice-gmail" && r.Id == $"inbox-sync:alice-gmail:{slot}"), Arg.Any<CancellationToken>());
         await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "bob-outlook"),
             Arg.Any<CancellationToken>());
@@ -78,7 +78,7 @@ public sealed class InboxSyncSchedulerTests : IDisposable
 
         Assert.Equal(1, await Scheduler().EnqueueFirstCalendarSyncsAsync(default));
 
-        await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.SyncCalendar
+        await _orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == CalendarJobKinds.SyncCalendar
             && r.ConnectionAlias == "bob-outlook" && r.Id == $"calendar-first-sync:bob-outlook:{revision:N}"
             && r == JobAdmission.FirstCalendarSync("bob-outlook", revision)), Arg.Any<CancellationToken>());
     }

@@ -3,8 +3,6 @@ using TayOs.Data;
 
 namespace TayOs.Services;
 
-internal readonly record struct JobLease(Guid OwnerId, Guid JobId, Guid? Token);
-
 internal enum JobLeaseState { Lost, Held, CancelRequested }
 
 internal static class JobLeaseLock

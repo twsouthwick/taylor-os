@@ -87,8 +87,7 @@ internal static class EmbeddingRegistration
             client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.TryAddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(sp => sp.GetRequiredService<EndpointEmbeddingGenerator>());
-        services.AddScoped<EmbedMessagesJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, EmbedMessagesJobHandler>(JobKind.EmbedMessages, replaySafe: true));
+        services.AddJob<DashboardJobPayload, EmbedMessagesJobHandler>(MailJobKinds.EmbedMessages, replaySafe: true);
         return null;
     }
 }

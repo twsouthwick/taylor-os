@@ -400,21 +400,15 @@ public static class CopilotJobServiceCollectionExtensions
         services.TryAddScoped<IMailContentSource, UnconnectedMailContentSource>();
         services.TryAddScoped<IMailClassificationStore, DiscardingMailClassificationStore>();
         services.AddScoped<MailAgentRunner>();
-        services.AddScoped<ClassifyMessagesJobHandler>();
-        services.AddScoped<SummarizeMessagesJobHandler>();
         // Read-only work, so a retry after a transient failure is safe.
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, ClassifyMessagesJobHandler>(
-            JobKind.ClassifyMessages, replaySafe: true));
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, SummarizeMessagesJobHandler>(
-            JobKind.SummarizeMessages, replaySafe: true));
-        // The Messages digest reads saved threads and replaces the owner's saved digest, so a replay saves one copy.
+        services.AddJob<DashboardJobPayload, ClassifyMessagesJobHandler>(MailJobKinds.ClassifyMessages, replaySafe: true);
+        services.AddJob<DashboardJobPayload, SummarizeMessagesJobHandler>(MailJobKinds.SummarizeMessages, replaySafe: true);
+        // The Messages digest reads saved threads and replaces the owner's saved digest, so a replay saves one copy. It
+        // covers every connection, so it runs in its own lane, one at a time.
         services.AddScoped<MessageDigestWorkflow>();
-        services.AddScoped<DigestMessagesJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, DigestMessagesJobHandler>(
-            JobKind.DigestMessages, replaySafe: true));
-        services.AddScoped<DigestInboxBriefingJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, DigestInboxBriefingJobHandler>(
-            JobKind.DigestInboxBriefing, replaySafe: true));
+        services.AddJob<DashboardJobPayload, DigestMessagesJobHandler>(MailJobKinds.DigestMessages, replaySafe: true,
+            lane: ":messages", coalescing: JobCoalescing.SameKind);
+        services.AddJob<DashboardJobPayload, DigestInboxBriefingJobHandler>(MailJobKinds.DigestInboxBriefing, replaySafe: true);
         return services;
     }
 }

@@ -184,7 +184,7 @@ public sealed class CopilotSessionRecordingTests
             var owner = Guid.NewGuid();
             return new()
             {
-                Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TestUsers.Identity(owner), Kind = JobKind.ClassifyMessages, Attempts = 2, ReplaySafe = true,
+                Id = Guid.NewGuid(), OwnerId = owner, ExecutionUser = TestUsers.Identity(owner), Kind = MailJobKinds.ClassifyMessages, Attempts = 2, ReplaySafe = true,
                 Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
             };
         }

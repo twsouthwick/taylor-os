@@ -96,7 +96,7 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
         });
 
         // A job queued by one owner cannot target another owner's connection.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(new TabWorkRequest("steal", "mail", "Sync", Kind: JobKind.SyncInbox, ConnectionAlias: bobAlias), replaySafe: true, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(new TabWorkRequest("steal", "mail", "Sync", Kind: MailJobKinds.SyncInbox, ConnectionAlias: bobAlias), replaySafe: true, default));
     }
 
     [PostgresFact]
@@ -183,7 +183,7 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
         var counts = (await test.Inbox.GetOverviewAsync(default)).Messages.ToDictionary(m => m.MessageId, m => m.ThreadCount);
         Assert.Equal((3, 1, 1), (counts["t2"], counts["solo"], counts["other"]));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(new TabWorkRequest("thread", "mail", "Summarize thread", Kind: JobKind.SummarizeMessages, ConnectionAlias: alias,
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(new TabWorkRequest("thread", "mail", "Summarize thread", Kind: MailJobKinds.SummarizeMessages, ConnectionAlias: alias,
                 Thread: true), replaySafe: true, default));
     }
 
@@ -472,7 +472,7 @@ public sealed class InboxStoreDatabaseTests(PostgresFixture postgres)
             (await test.SystemJobs.ListDueAsync(now.AddMinutes(-15), default)).Select(d => (d.User.Id, d.Alias)).OrderBy(d => d.Alias));
 
         await test.SeedAsync(test.OtherOwnerId, bobAlias, Message("a", "Synced"));
-        var pending = await test.Queue.EnqueueAsync(new TabWorkRequest("pending", "mail", "Sync", Kind: JobKind.SyncInbox,
+        var pending = await test.Queue.EnqueueAsync(new TabWorkRequest("pending", "mail", "Sync", Kind: MailJobKinds.SyncInbox,
             ConnectionAlias: aliceAlias), replaySafe: true, default);
         Assert.Empty(await test.SystemJobs.ListDueAsync(now.AddMinutes(-15), default));
         Assert.Equal([(test.OtherOwnerId, bobAlias)], (await test.SystemJobs.ListDueAsync(DateTimeOffset.UtcNow.AddMinutes(1), default)).Select(d => (d.User.Id, d.Alias)));

@@ -68,7 +68,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         {
             var queue = data.Queue;
             var queued = await queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Refresh",
-                Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias), true, default);
+                Kind: MailJobKinds.DigestInboxBriefing, ConnectionAlias: alias), true, default);
             var running = Assert.IsType<JobSnapshot>(await data.SystemJobs.ClaimAsync(default));
             Assert.Equal(queued.Id, running.Id);
             var snapshot = Assert.IsType<BriefingSnapshot>(await data.Briefings.ReadInputsAsync(alias, limit, default));
@@ -114,7 +114,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
             ["stale"] = BriefingSection.Handled
         };
         var queued = await queue.EnqueueAsync(new("legacy", "mail", "Refresh",
-            Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias), true, default);
+            Kind: MailJobKinds.DigestInboxBriefing, ConnectionAlias: alias), true, default);
         var job = Assert.IsType<JobSnapshot>(await data.SystemJobs.ClaimAsync(default));
         Assert.Equal(queued.Id, job.Id);
         var legacy = new InboxBriefing(job.Id, Guid.NewGuid(), input.GrantRevision, test.Clock.GetUtcNow(),
@@ -132,7 +132,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         if (cleanupFirst)
         {
             var preview = await queue.EnqueueAsync(new("preview", "mail", "Review",
-                Kind: JobKind.BuildCleanupPreview, ConnectionAlias: alias), true, default);
+                Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: alias), true, default);
             var running = Assert.IsType<JobSnapshot>(await data.SystemJobs.ClaimAsync(default));
             Assert.Equal(preview.Id, running.Id);
             var (result, plan) = await data.BriefingCleanup.BuildAsync(alias, running.Id, input.GrantRevision,
@@ -166,7 +166,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.Equal(BriefingSection.NeedsYou, snapshot.Messages[0].Section);
         Assert.DoesNotContain(snapshot.Messages, m => m.Id is "elsewhere" or "h1");
 
-        var digestJob = await QueueAndClaimAsync(new("brief", "mail", "Briefing", Kind: JobKind.DigestInboxBriefing, ConnectionAlias: alias));
+        var digestJob = await QueueAndClaimAsync(new("brief", "mail", "Briefing", Kind: MailJobKinds.DigestInboxBriefing, ConnectionAlias: alias));
         var briefing = new InboxBriefing(digestJob.Id, Guid.NewGuid(), snapshot.GrantRevision, test.Clock.GetUtcNow(),
             snapshot.Messages.Select(m => new BriefingMessage(m.Id, m.ContentVersion, m.Sender, m.Subject, m.Section, m.Section,
                 m.Subject, "", [], m.CanCleanUp)).ToArray(), [], 0);
@@ -175,7 +175,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.Null(await data.BriefingsFor(data.OtherOwnerId).ReadAsync(alias, default));
         Assert.Null(await store.ReadAsync(otherAlias, default));
 
-        var prepare = new TabWorkRequest("preview", "mail", "Prepare", Kind: JobKind.PrepareBriefingCleanup, ConnectionAlias: alias)
+        var prepare = new TabWorkRequest("preview", "mail", "Prepare", Kind: MailJobKinds.PrepareBriefingCleanup, ConnectionAlias: alias)
         {
             BriefingCleanup = new(briefing.JobId, briefing.Revision, BriefingCleanupScope.All, false)
         };
@@ -192,7 +192,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
         var excluded = Assert.IsType<CleanupPlanView>(await plans.SetBriefingGroupSelectedAsync(alias,
             previewJob.Id, plan!.Groups.Single(g => g.DestinationId == CleanupGrouping.GmailTrash).Key, false, default));
-        var confirm = new TabWorkRequest("apply", "mail", "Apply", Kind: JobKind.ApplyCleanupPlan, ConnectionAlias: alias,
+        var confirm = new TabWorkRequest("apply", "mail", "Apply", Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: alias,
             PreviewJobId: previewJob.Id, ConfirmationDigest: excluded.Digest);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             queue.EnqueueAsync(confirm with { ConfirmationDigest = plan.Digest }, false, default));
@@ -220,7 +220,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
         async Task<JobSnapshot> QueueAndClaimAsync(TabWorkRequest request)
         {
-            var queued = await queue.EnqueueAsync(request, request.Kind != JobKind.ApplyCleanupPlan, default);
+            var queued = await queue.EnqueueAsync(request, request.Kind != MailJobKinds.ApplyCleanupPlan, default);
             var running = Assert.IsType<JobSnapshot>(await data.SystemJobs.ClaimAsync(default));
             Assert.Equal(queued.Id, running.Id);
             return running;
@@ -280,7 +280,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
         var jobs = await Task.WhenAll(test.ConfirmAsync(plan.Id, changed.Digest), test.ConfirmAsync(plan.Id, changed.Digest));
         Assert.Equal(jobs[0].Id, jobs[1].Id);
-        Assert.Equal((JobKind.ApplyCleanupPlan, alias, false), (jobs[0].Kind, jobs[0].ConnectionAlias, jobs[0].ReplaySafe));
+        Assert.Equal((MailJobKinds.ApplyCleanupPlan, alias, false), (jobs[0].Kind, jobs[0].ConnectionAlias, jobs[0].ReplaySafe));
         var confirmed = Assert.IsType<CleanupPlanView>(await test.Store.GetLatestAsync(alias, default));
         Assert.Equal(CleanupPlanStatus.Confirmed, confirmed.Status);
         Assert.Null(await test.Store.ExcludeGroupAsync(plan.Id, confirmed.Groups[0].Key, false, default));
@@ -343,7 +343,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         // After confirmation n2 starts needing the owner, so it must not move.
         await test.Data.ClassifyAsync(test.Data.OwnerId, alias, ("n2", MailCategory.Reply, MailSuggestion.Archive));
 
-        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
+        var (job, lease) = await test.ClaimAsync(MailJobKinds.ApplyCleanupPlan);
         var start = await test.Store.BeginApplyAsync(job.Id, lease, default);
         Assert.Equal((CleanupStartResult.Started, plan.Id, 1), (start.Result, start.PlanId, start.Skipped));
         Assert.Equal(["n1", "p1"], start.Items!.Select(i => i.MessageId).Order());
@@ -384,7 +384,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.Equal(1, kept.Included);
 
         await test.ConfirmAsync(plan.Id, kept.Digest);
-        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
+        var (job, lease) = await test.ClaimAsync(MailJobKinds.ApplyCleanupPlan);
         var start = await test.Store.BeginApplyAsync(job.Id, lease, default);
         Assert.Equal("p1", Assert.Single(start.Items!).MessageId);
 
@@ -404,7 +404,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         await test.SeedStandardInboxAsync(alias);
         var plan = await test.BuildAsync(alias);
         await test.ConfirmAsync(plan.Id, plan.Digest);
-        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
+        var (job, lease) = await test.ClaimAsync(MailJobKinds.ApplyCleanupPlan);
         var owner = test.Data.OwnerId;
         var grant = (await test.Data.Accounts(owner).GetGrantAsync(alias, default))!.Revision;
         await using var db = await test.Data.Scoped.CreateDbContextAsync(owner);
@@ -599,7 +599,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.True(await test.Store.KeepSenderAsync(alias, "n1", default));
         Assert.Equal(1, await test.CountKeepVectorsAsync(alias, "news@example.test"));
 
-        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
+        var (job, lease) = await test.ClaimAsync(MailJobKinds.ApplyCleanupPlan);
         Assert.Equal(confirmed.Id, job.Id);
         var start = await test.Store.BeginApplyAsync(job.Id, lease, default);
         Assert.Equal(["p1"], start.Items!.Select(i => i.MessageId));
@@ -633,7 +633,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         // The proposal can only be applied after the owner confirms its exact digest; apply revalidates each item.
         await test.ConfirmAsync(plan.Id, plan.Digest);
         await test.Data.ClassifyAsync(test.Data.OwnerId, alias, ("p1", MailCategory.Reply, MailSuggestion.Delete));
-        var (job, lease) = await test.ClaimAsync(JobKind.ApplyCleanupPlan);
+        var (job, lease) = await test.ClaimAsync(MailJobKinds.ApplyCleanupPlan);
         var start = await test.Store.BeginApplyAsync(job.Id, lease, default);
         Assert.Equal((CleanupStartResult.Started, plan.Id, 1), (start.Result, start.PlanId, start.Skipped));
         Assert.Equal(["n1"], start.Items!.Select(i => i.MessageId));
@@ -671,12 +671,12 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         Assert.Empty(await test.AgentMailFor(test.Data.OtherOwnerId).ListSendersAsync(alias, null, 30, default));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-            "Ask Copilot", Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: alias)));
+            "Ask Copilot", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: alias)));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-            "Ask Copilot", Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: alias)
+            "Ask Copilot", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: alias)
         { CleanupChat = new CleanupChatTurn(new string('a', CleanupChatTurn.MaxMessageLength + 1)) }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-            "Preview", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: alias) { CleanupChat = new CleanupChatTurn("Archive.") }));
+            "Preview", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: alias) { CleanupChat = new CleanupChatTurn("Archive.") }));
     }
 
     [PostgresFact]
@@ -790,8 +790,8 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         public async Task<(CleanupBuildResult Result, CleanupPlanView? Plan)> TryBuildAsync(string alias, SemanticCleanupOptions? semantic = null)
         {
             var queued = await Queue.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Preview",
-                Kind: JobKind.BuildCleanupPreview, ConnectionAlias: alias), replaySafe: true, default);
-            var (job, lease) = await ClaimAsync(JobKind.BuildCleanupPreview);
+                Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: alias), replaySafe: true, default);
+            var (job, lease) = await ClaimAsync(MailJobKinds.BuildCleanupPreview);
             Assert.Equal(queued.Id, job.Id);
             var revision = (await Data.Accounts(Data.OwnerId).GetGrantAsync(alias, default))!.Revision;
             var result = await Store.BuildAsync(alias, job.Id, revision, lease, default, semantic);
@@ -813,9 +813,9 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
         public async Task<(CleanupPlanView Plan, int Dropped)> ProposeAsync(string alias, params CleanupProposalGroup[] groups)
         {
             var queued = await Queue.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Ask Copilot",
-                Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: alias) { CleanupChat = new CleanupChatTurn("Archive newsletters.") },
+                Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: alias) { CleanupChat = new CleanupChatTurn("Archive newsletters.") },
                 replaySafe: true, default);
-            var (job, lease) = await ClaimAsync(JobKind.AgenticCleanupTurn);
+            var (job, lease) = await ClaimAsync(MailJobKinds.AgenticCleanupTurn);
             Assert.Equal(queued.Id, job.Id);
             var revision = (await Data.Accounts(Data.OwnerId).GetGrantAsync(alias, default))!.Revision;
             var (result, plan, dropped) = await Store.SaveProposalAsync(alias, job.Id, revision, lease, groups, default);
@@ -828,7 +828,7 @@ public sealed class CleanupPlanStoreTests(PostgresFixture postgres)
 
         public Task<JobSnapshot> ConfirmAsync(Guid planId, string digest, Guid? owner = null) =>
             CreateQueue(owner ?? Data.OwnerId).EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Apply cleanup",
-                Kind: JobKind.ApplyCleanupPlan, PreviewJobId: planId, ConfirmationDigest: digest), replaySafe: false, default);
+                Kind: MailJobKinds.ApplyCleanupPlan, PreviewJobId: planId, ConfirmationDigest: digest), replaySafe: false, default);
 
         public async Task<(JobSnapshot Job, JobLease Lease)> ClaimAsync(JobKind kind)
         {

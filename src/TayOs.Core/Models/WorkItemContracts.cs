@@ -45,6 +45,19 @@ public readonly struct JobKind : IEquatable<JobKind>
     /// <summary>The synthetic dashboard analysis, which uses only sample data.</summary>
     public static JobKind AnalyzeDashboard => default;
 
+    /// <summary>Whether this is one of <paramref name="kinds"/>. Kinds aren't constants, so use this instead of a pattern.</summary>
+    public bool IsAnyOf(params ReadOnlySpan<JobKind> kinds)
+    {
+        foreach (var kind in kinds)
+        {
+            if (Equals(kind))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public bool Equals(JobKind other) => string.Equals(Name, other.Name, StringComparison.Ordinal);
     public override bool Equals(object? obj) => obj is JobKind other && Equals(other);
     public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Name);
@@ -109,11 +122,6 @@ public sealed record TabWorkRequest(
 {
     internal DateTimeOffset? ScheduledNewsDueBeforeUtc { get; init; }
 
-    /// <summary>
-    /// Set by the scheduler's first calendar refresh: the queue rejects it unless this grant revision of the connection has
-    /// never refreshed its calendars.
-    /// </summary>
-    internal Guid? FirstCalendarSyncRevision { get; init; }
     public CalendarChangeRequest? CalendarChange { get; init; }
     public CleanupChatTurn? CleanupChat { get; init; }
     public BriefingCleanupRequest? BriefingCleanup { get; init; }

@@ -208,7 +208,7 @@ public sealed class JobWorkerTests
     {
         var journal = new CopilotSessionJournal(Substitute.For<IServiceScopeFactory>(), Options.Create(new CopilotOptions()),
             NullLogger<CopilotSessionJournal>.Instance);
-        await using var test = new Harness(job => job with { Kind = JobKind.TriageInbox }, run: (_, _, _) =>
+        await using var test = new Harness(job => job with { Kind = MailJobKinds.TriageInbox }, run: (_, _, _) =>
         {
             Assert.Null(CopilotSessionJournal.Active);
             return Task.FromResult(new JobOutcome(Partial, "Done."));
@@ -280,7 +280,7 @@ public sealed class JobWorkerTests
         {
             var job = new JobSnapshot
             {
-                Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = JobKind.ClassifyMessages, Attempts = 1, ReplaySafe = true,
+                Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = MailJobKinds.ClassifyMessages, Attempts = 1, ReplaySafe = true,
                 Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
             };
             Job = TestClaim(configureJob?.Invoke(job) ?? job);

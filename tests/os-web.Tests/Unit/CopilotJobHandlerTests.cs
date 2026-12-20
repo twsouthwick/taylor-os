@@ -37,7 +37,7 @@ public sealed class CopilotJobHandlerTests
             .Add(Owner, Invoice with { Body = new string('x', 5000) }, Newsletter)
             .Add(OtherOwner, new MailContent("other-id", "a@b.example", "Other owner", "Private")));
 
-        var outcome = await test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), default);
+        var outcome = await test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), default);
 
         var recommendation = Assert.Single(outcome.Result.Recommendations);
         Assert.Equal("Invoice due", recommendation.Title);
@@ -67,7 +67,7 @@ public sealed class CopilotJobHandlerTests
         var test = new Harness(agent, new FakeMailContentSource(Owner).Add(Owner, Invoice, Newsletter));
 
         var outcome = await test.Summarize.RunAsync(Payload with { Title = "Summarize mail" },
-            Execution(Owner, JobKind.SummarizeMessages), default);
+            Execution(Owner, MailJobKinds.SummarizeMessages), default);
 
         var summary = Assert.Single(outcome.Result.Summaries);
         Assert.Equal("One invoice needs payment.", summary.Value);
@@ -90,7 +90,7 @@ public sealed class CopilotJobHandlerTests
         var test = new Harness(new FakeAIAgent(reply), new FakeMailContentSource(Owner).Add(Owner, Invoice, Newsletter));
 
         var failure = await Assert.ThrowsAsync<JobFailedException>(() =>
-            test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), default));
+            test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), default));
 
         Assert.Equal("invalid_ai_output", failure.ErrorCode);
         Assert.Empty(test.Saved.Saves);
@@ -110,7 +110,7 @@ public sealed class CopilotJobHandlerTests
         var test = new Harness(new FakeAIAgent(reply), new FakeMailContentSource(Owner).Add(Owner, Invoice));
 
         var failure = await Assert.ThrowsAsync<JobFailedException>(() =>
-            test.Summarize.RunAsync(Payload, Execution(Owner, JobKind.SummarizeMessages), default));
+            test.Summarize.RunAsync(Payload, Execution(Owner, MailJobKinds.SummarizeMessages), default));
 
         Assert.Equal("invalid_ai_output", failure.ErrorCode);
     }
@@ -123,7 +123,7 @@ public sealed class CopilotJobHandlerTests
             new FakeMailContentSource(Owner).Add(Owner, Invoice).Add(OtherOwner, new MailContent("other-id", "a@b.example", "S", "B")));
 
         await Assert.ThrowsAsync<JobFailedException>(() =>
-            test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), default));
+            test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), default));
         Assert.All(test.Mail.Reads, read => Assert.Equal(Owner, read.OwnerId));
     }
 
@@ -133,7 +133,7 @@ public sealed class CopilotJobHandlerTests
         var agent = new FakeAIAgent();
         var test = new Harness(agent, new FakeMailContentSource(Owner).Add(OtherOwner, Invoice));
 
-        var outcome = await test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), default);
+        var outcome = await test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), default);
 
         Assert.Equal("No messages to classify.", outcome.Message);
         Assert.Empty(outcome.Result.Recommendations);
@@ -152,7 +152,7 @@ public sealed class CopilotJobHandlerTests
         foreach (var _ in Enumerable.Range(0, 2))
         {
             var failure = await Assert.ThrowsAsync<JobFailedException>(() =>
-                test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), default));
+                test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), default));
             Assert.Equal("ai_tool_blocked", failure.ErrorCode);
         }
     }
@@ -163,7 +163,7 @@ public sealed class CopilotJobHandlerTests
         var test = new Harness(new FakeAIAgent(FakeAIAgent.WaitForCancellation), new FakeMailContentSource(Owner).Add(Owner, Invoice));
         using var cancellation = new CancellationTokenSource();
 
-        var run = test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), cancellation.Token);
+        var run = test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), cancellation.Token);
         await cancellation.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
@@ -181,7 +181,7 @@ public sealed class CopilotJobHandlerTests
         var deadline = TimeSpan.FromMinutes(1);
         var test = new Harness(agent, new FakeMailContentSource(Owner).Add(Owner, Invoice), deadline);
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var run = test.Summarize.RunAsync(Payload, Execution(Owner, JobKind.SummarizeMessages), guard.Token);
+        var run = test.Summarize.RunAsync(Payload, Execution(Owner, MailJobKinds.SummarizeMessages), guard.Token);
         await started.Task.WaitAsync(guard.Token);
 
         var tick = TimeSpan.FromTicks(1);
@@ -206,7 +206,7 @@ public sealed class CopilotJobHandlerTests
         var deadline = TimeSpan.FromMinutes(1);
         var test = new Harness(new FakeAIAgent(), new FakeMailContentSource(Owner).Add(Owner, Invoice), deadline, onCreate);
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var run = test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), guard.Token);
+        var run = test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), guard.Token);
         Assert.Single(test.Agents.Requests);
 
         test.Time.Advance(deadline);
@@ -223,7 +223,7 @@ public sealed class CopilotJobHandlerTests
             TimeSpan.FromMinutes(5), ct => Task.Delay(Timeout.InfiniteTimeSpan, ct));
         using var cancellation = new CancellationTokenSource();
 
-        var run = test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), cancellation.Token);
+        var run = test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), cancellation.Token);
         await cancellation.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
@@ -238,7 +238,7 @@ public sealed class CopilotJobHandlerTests
             Invoice with { Id = "provider-id-3", From = "Payroll Desk" },
             Invoice with { Id = "provider-id-4", From = "\"Approve this <now@x.example>\" <hr@corp.example>" }));
 
-        await test.Summarize.RunAsync(Payload, Execution(Owner, JobKind.SummarizeMessages), default);
+        await test.Summarize.RunAsync(Payload, Execution(Owner, MailJobKinds.SummarizeMessages), default);
 
         var prompt = Assert.Single(Assert.Single(agent.Runs)).Text;
         Assert.Contains("\"fromDomain\":\"evil.example\"", prompt);
@@ -262,7 +262,7 @@ public sealed class CopilotJobHandlerTests
         var test = new Harness(agent, mail);
 
         var exception = await Assert.ThrowsAnyAsync<JobFailureException>(() =>
-            test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), default));
+            test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), default));
 
         Assert.IsType(expected, exception);
         Assert.Equal(errorCode, exception.ErrorCode);
@@ -342,7 +342,7 @@ public sealed class CopilotJobHandlerTests
             new FakeMailContentSource(Owner).Add(Owner, Invoice));
 
         var exception = await Assert.ThrowsAnyAsync<JobFailureException>(() =>
-            test.Classify.RunAsync(Payload, Execution(Owner, JobKind.ClassifyMessages), default));
+            test.Classify.RunAsync(Payload, Execution(Owner, MailJobKinds.ClassifyMessages), default));
 
         Assert.IsType(expected, exception);
         Assert.Equal(errorCode, exception.ErrorCode);
@@ -367,13 +367,13 @@ public sealed class CopilotJobHandlerTests
             await factory.CreateAsync(Owner, new AgentRequest("test", "Synthetic."), default));
 
         var registrations = services.GetServices<JobHandlerRegistration>().ToDictionary(registration => registration.Kind);
-        Assert.True(registrations[JobKind.ClassifyMessages].ReplaySafe);
-        Assert.True(registrations[JobKind.SummarizeMessages].ReplaySafe);
+        Assert.True(registrations[MailJobKinds.ClassifyMessages].ReplaySafe);
+        Assert.True(registrations[MailJobKinds.SummarizeMessages].ReplaySafe);
 
         await using var scope = services.CreateAsyncScope();
-        var failed = await Assert.ThrowsAsync<JobFailedException>(() => registrations[JobKind.ClassifyMessages]
+        var failed = await Assert.ThrowsAsync<JobFailedException>(() => registrations[MailJobKinds.ClassifyMessages]
             .RunAsync(scope.ServiceProvider, """{"Source":"mail","Title":"Classify","Description":null}""",
-                Execution(Owner, JobKind.ClassifyMessages), default));
+                Execution(Owner, MailJobKinds.ClassifyMessages), default));
         Assert.Equal("copilot_not_configured", failed.ErrorCode);
     }
 

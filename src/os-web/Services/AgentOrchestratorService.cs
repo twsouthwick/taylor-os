@@ -6,9 +6,9 @@ namespace TayOs.Services;
 
 internal sealed class PostgresAgentOrchestrator(
     IJobQueue queue,
-    IEnumerable<JobHandlerRegistration> handlers) : IAgentOrchestratorService
+    IEnumerable<JobRegistration> handlers) : IAgentOrchestratorService
 {
-    private readonly IReadOnlyDictionary<JobKind, JobHandlerRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
+    private readonly IReadOnlyDictionary<JobKind, JobRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
 
     public async Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
     {
@@ -47,7 +47,7 @@ internal sealed class PostgresAgentOrchestrator(
     private WorkItemProgress ToProgress(JobSnapshot job)
     {
         DashboardJobPayload? payload = null;
-        var (source, title) = job.Kind == JobKind.RefreshNews
+        var (source, title) = job.Kind == NewsJobKinds.RefreshNews
             ? (NewsRefreshRequest.Source, NewsRefreshRequest.Title)
             : DashboardLabels();
         // One unreadable saved result must not hide the owner's other jobs. Worker checkpoint reads stay strict.

@@ -136,5 +136,5 @@ public sealed class TodayComponentTests
         new(title, null, title, Now.AddHours(start - 8), Now.AddHours(end - 8), null, null, "busy", "accepted", false);
 
     private static WorkItemProgress Job(string id, WorkItemStatus status) =>
-        new(id, "Today", id, status, 0, status.ToString(), Now, [], [], JobKind.SyncCalendar, "outlook-1");
+        new(id, "Today", id, status, 0, status.ToString(), Now, [], [], CalendarJobKinds.SyncCalendar, "outlook-1");
 }

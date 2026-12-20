@@ -171,7 +171,7 @@ public sealed class AccountsTabTests
         var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Context,
             new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
 
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox("personal")));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox("personal")));
         await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Account("personal")));
         Assert.Equal(1, source.Requests);
 

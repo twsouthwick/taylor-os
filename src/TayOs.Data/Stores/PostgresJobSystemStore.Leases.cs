@@ -35,7 +35,7 @@ internal sealed partial class PostgresJobSystemStore
             UPDATE jobs SET "LeaseUntil" = clock_timestamp() + {_options.LeaseDuration}
             WHERE "OwnerId" = {job.OwnerId} AND "Id" = {job.Id} AND "Status" = 'Running'
               AND "LeaseToken" = {job.LeaseToken} AND "LeaseUntil" > clock_timestamp()
-              AND (NOT "CancelRequested" OR {job.Kind == JobKind.ApplyCalendarChanges})
+              AND (NOT "CancelRequested" OR {job.Kind == CalendarJobKinds.ApplyCalendarChanges})
             """, ct);
         await transaction.CommitAsync(ct);
         return updated != 0;
@@ -46,7 +46,7 @@ internal sealed partial class PostgresJobSystemStore
 
     public Task<bool> CheckpointCalendarReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result, CancellationToken ct) =>
         CheckpointCoreAsync(job, checkpoint, progress, message, result,
-            allowAfterCancellation: job.Kind == JobKind.ApplyCalendarChanges, ct);
+            allowAfterCancellation: job.Kind == CalendarJobKinds.ApplyCalendarChanges, ct);
 
     private async Task<bool> CheckpointCoreAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result,
         bool allowAfterCancellation, CancellationToken ct)
@@ -101,7 +101,7 @@ internal sealed partial class PostgresJobSystemStore
         if (updated != 0)
         {
             signals.Worker.Pulse();
-            if (status == WorkItemStatus.Completed && job.Kind is JobKind.SyncInbox or JobKind.TriageInbox)
+            if (status == WorkItemStatus.Completed && (job.Kind == MailJobKinds.SyncInbox || job.Kind == MailJobKinds.TriageInbox))
                 signals.InboxSchedule.Pulse();
             changes.Publish(job.OwnerId, ChangeTopic.Jobs);
         }

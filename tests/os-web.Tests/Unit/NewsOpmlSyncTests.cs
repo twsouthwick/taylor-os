@@ -154,7 +154,7 @@ public sealed class NewsOpmlSyncTests
         public Guid ListId { get; } = Guid.NewGuid();
         public JobSnapshot Job { get; } = new()
         {
-            OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), Kind = JobKind.RefreshNews
+            OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), Kind = NewsJobKinds.RefreshNews
         };
         public JobExecution Execution { get; }
 

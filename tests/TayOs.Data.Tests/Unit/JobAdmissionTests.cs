@@ -12,40 +12,40 @@ namespace TayOs.Tests;
 public sealed class JobAdmissionTests
 {
     [Theory]
-    [InlineData(JobKind.DigestMessages, nameof(JobCoalescing.SameKind))]
-    [InlineData(JobKind.DigestNews, nameof(JobCoalescing.SameKind))]
-    [InlineData(JobKind.SyncCalendar, nameof(JobCoalescing.SameKindAndConnection))]
-    [InlineData(JobKind.SyncInbox, nameof(JobCoalescing.SameKindAndConnection))]
-    [InlineData(JobKind.TriageInbox, nameof(JobCoalescing.SameKindAndConnection))]
-    [InlineData(JobKind.RefreshNews, nameof(JobCoalescing.NewsRefresh))]
-    [InlineData(JobKind.ApplyCleanupPlan, nameof(JobCoalescing.None))]
-    [InlineData(JobKind.ApplyCalendarChanges, nameof(JobCoalescing.None))]
-    [InlineData(JobKind.SummarizeMessages, nameof(JobCoalescing.None))]
-    [InlineData(JobKind.AgenticCleanupTurn, nameof(JobCoalescing.None))]
+    [InlineData(MailJobKinds.DigestMessages, nameof(JobCoalescing.SameKind))]
+    [InlineData(NewsJobKinds.DigestNews, nameof(JobCoalescing.SameKind))]
+    [InlineData(CalendarJobKinds.SyncCalendar, nameof(JobCoalescing.SameKindAndConnection))]
+    [InlineData(MailJobKinds.SyncInbox, nameof(JobCoalescing.SameKindAndConnection))]
+    [InlineData(MailJobKinds.TriageInbox, nameof(JobCoalescing.SameKindAndConnection))]
+    [InlineData(NewsJobKinds.RefreshNews, nameof(JobCoalescing.NewsRefresh))]
+    [InlineData(MailJobKinds.ApplyCleanupPlan, nameof(JobCoalescing.None))]
+    [InlineData(CalendarJobKinds.ApplyCalendarChanges, nameof(JobCoalescing.None))]
+    [InlineData(MailJobKinds.SummarizeMessages, nameof(JobCoalescing.None))]
+    [InlineData(MailJobKinds.AgenticCleanupTurn, nameof(JobCoalescing.None))]
     public void OnlyRepeatableRefreshesCoalesceWithActiveWork(JobKind kind, string expected) =>
         Assert.Equal(Enum.Parse<JobCoalescing>(expected), JobAdmission.Coalescing(kind));
 
     [Theory]
-    [InlineData(JobKind.RefreshNews, null, ":news")]
-    [InlineData(JobKind.DigestNews, null, ":news")]
-    [InlineData(JobKind.DigestMessages, null, ":messages")]
+    [InlineData(NewsJobKinds.RefreshNews, null, ":news")]
+    [InlineData(NewsJobKinds.DigestNews, null, ":news")]
+    [InlineData(MailJobKinds.DigestMessages, null, ":messages")]
     [InlineData(JobKind.AnalyzeDashboard, null, "")]
-    [InlineData(JobKind.SyncInbox, "personal", "personal")]
-    [InlineData(JobKind.ApplyCleanupPlan, "personal", "personal")]
+    [InlineData(MailJobKinds.SyncInbox, "personal", "personal")]
+    [InlineData(MailJobKinds.ApplyCleanupPlan, "personal", "personal")]
     public void OwnerWideWorkHasItsOwnLaneAndConnectionWorkSharesTheConnectionsLane(JobKind kind, string? alias, string lane) =>
         Assert.Equal(lane, JobAdmission.Lane(kind, alias));
 
     public static TheoryData<JobKind, string?, string?> ConnectionRules => new()
     {
-        { JobKind.RefreshNews, "personal", "News refresh does not use a mailbox connection." },
-        { JobKind.DigestMessages, "personal", "The Messages digest covers every connection; don't select one." },
-        { JobKind.DigestNews, "personal", "The News digest does not use a mailbox connection." },
-        { JobKind.SyncInbox, null, "Select a connection before queueing this job." },
-        { JobKind.AgenticCleanupTurn, "personal", "Ask for cleanup in at most 1000 characters, with at most 5 earlier requests." },
-        { JobKind.RefreshNews, null, null },
-        { JobKind.DigestMessages, null, null },
+        { NewsJobKinds.RefreshNews, "personal", "News refresh does not use a mailbox connection." },
+        { MailJobKinds.DigestMessages, "personal", "The Messages digest covers every connection; don't select one." },
+        { NewsJobKinds.DigestNews, "personal", "The News digest does not use a mailbox connection." },
+        { MailJobKinds.SyncInbox, null, "Select a connection before queueing this job." },
+        { MailJobKinds.AgenticCleanupTurn, "personal", "Ask for cleanup in at most 1000 characters, with at most 5 earlier requests." },
+        { NewsJobKinds.RefreshNews, null, null },
+        { MailJobKinds.DigestMessages, null, null },
         { JobKind.AnalyzeDashboard, null, null },
-        { JobKind.SyncInbox, "personal", null },
+        { MailJobKinds.SyncInbox, "personal", null },
     };
 
     [Theory]
@@ -63,7 +63,7 @@ public sealed class JobAdmissionTests
     public void ACleanupChatIsOnlyForAgenticCleanupAndWithinItsLimits()
     {
         var valid = new CleanupChatTurn("Archive old receipts");
-        var request = new TabWorkRequest("r", "mail", "Cleanup", Kind: JobKind.AgenticCleanupTurn, ConnectionAlias: "personal")
+        var request = new TabWorkRequest("r", "mail", "Cleanup", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: "personal")
         {
             CleanupChat = valid
         };
@@ -72,7 +72,7 @@ public sealed class JobAdmissionTests
         Assert.Throws<InvalidOperationException>(() => JobAdmission.RequireConnectionRules(
             request with { CleanupChat = new CleanupChatTurn(new string('a', CleanupChatTurn.MaxMessageLength + 1)) }, "personal"));
         Assert.Throws<InvalidOperationException>(() => JobAdmission.RequireConnectionRules(
-            request with { Kind = JobKind.SyncInbox }, "personal"));
+            request with { Kind = MailJobKinds.SyncInbox }, "personal"));
     }
 
     [Fact]

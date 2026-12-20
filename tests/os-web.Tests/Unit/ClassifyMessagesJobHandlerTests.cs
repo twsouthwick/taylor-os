@@ -68,5 +68,5 @@ public sealed class ClassifyMessagesJobHandlerTests
         new(new MailAgentRunner(new FakeAgentFactory(agent), mail, new TayOs.Tests.Infrastructure.TestCurrentUser(Owner), Options.Create(new CopilotOptions()), TimeProvider.System), _store);
 
     private static JobExecution Execution() =>
-        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = JobKind.ClassifyMessages, ConnectionAlias = "personal" }, leases: null!);
+        new(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = MailJobKinds.ClassifyMessages, ConnectionAlias = "personal" }, leases: null!);
 }

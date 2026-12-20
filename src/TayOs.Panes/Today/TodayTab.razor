@@ -62,8 +62,8 @@
     {
         _items = Panes.TodayItems();
         State = new TodayPaneState(CalendarStore, Inbox, Orchestrator, Failures, Clock, Logger, AuthenticationStateTask);
-        Watch([ChangeTopic.Calendar(), ChangeTopic.Account()], () => State.LoadCalendarsAsync(Context.WorkItems, JobsChangedAsync));
-        Watch([ChangeTopic.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
+        Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], () => State.LoadCalendarsAsync(Context.WorkItems, JobsChangedAsync));
+        Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
     }
 
     // The dashboard supplies a new context when the jobs change, which can change which calendar refreshes are due, so
@@ -107,10 +107,10 @@
     private Task JobsChangedAsync() => Context.JobsChanged.InvokeAsync();
 
     private Task RefreshCalendarAsync(CalendarAccount account) =>
-        State.QueueRefreshAsync(JobKind.SyncCalendar, account.Id, $"Refresh calendars: {account.Name}", JobsChangedAsync);
+        State.QueueRefreshAsync(CalendarJobKinds.SyncCalendar, account.Id, $"Refresh calendars: {account.Name}", JobsChangedAsync);
 
     private Task RefreshInboxAsync(PaneInboxMailbox mailbox) =>
-        State.QueueRefreshAsync(JobKind.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}", JobsChangedAsync);
+        State.QueueRefreshAsync(MailJobKinds.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}", JobsChangedAsync);
 
     private Task SetIncludedAsync((string Account, string Calendar, bool Included) change) =>
         State.SetIncludedAsync(change.Account, change.Calendar, change.Included);

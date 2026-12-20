@@ -94,12 +94,12 @@ public sealed class NewsTabTests
 
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
-        Assert.Equal((NewsRefreshRequest.Source, NewsRefreshRequest.Title, JobKind.RefreshNews), (request.Source, request.Title, request.Kind));
+        Assert.Equal((NewsRefreshRequest.Source, NewsRefreshRequest.Title, NewsJobKinds.RefreshNews), (request.Source, request.Title, request.Kind));
         Assert.Contains("Refresh requested. See Workstreams for details.", tab.Find("[role=status]").TextContent);
 
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
             new WorkItemProgress("refresh", NewsRefreshRequest.Source, NewsRefreshRequest.Title, WorkItemStatus.Running, 50,
-                "Checking 1 feed.", Now, [], [], JobKind.RefreshNews))));
+                "Checking 1 feed.", Now, [], [], NewsJobKinds.RefreshNews))));
 
         Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
         Assert.Contains("Refresh running: Checking 1 feed.", tab.Markup);
@@ -118,9 +118,9 @@ public sealed class NewsTabTests
 
         await tab.InvokeAsync(() => Button(tab, "Refresh digest").Click());
         var (owner, request) = Assert.Single(orchestrator.Requests);
-        Assert.Equal((OwnerId, JobKind.DigestNews, null), (owner, request.Kind, request.ConnectionAlias));
+        Assert.Equal((OwnerId, NewsJobKinds.DigestNews, null), (owner, request.Kind, request.ConnectionAlias));
         var running = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Running, 0,
-            "Generating digest.", Now, [], [], JobKind.DigestNews);
+            "Generating digest.", Now, [], [], NewsJobKinds.DigestNews);
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(running)));
         Assert.True(Button(tab, "Refresh digest").HasAttribute("disabled"));
         Assert.Single(reader.Owners);
@@ -213,7 +213,7 @@ public sealed class NewsTabTests
 
         var staleRead = preferences.ListGate = new();
         var completed = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Completed, 100,
-            "Done.", Now, [], [], JobKind.DigestNews);
+            "Done.", Now, [], [], NewsJobKinds.DigestNews);
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(completed)));
         tab.Find("#news-preference-value").Change("transit");
         await tab.InvokeAsync(() => tab.Find(".news-preferences-form").Submit());
@@ -276,7 +276,7 @@ public sealed class NewsTabTests
         await tab.InvokeAsync(() => tab.Find(".news-opml-form").Submit());
 
         Assert.Equal([(OwnerId, "https://lists.example/reading.opml")], store.Followed);
-        Assert.Equal(JobKind.RefreshNews, Assert.Single(orchestrator.Requests).Request.Kind);
+        Assert.Equal(NewsJobKinds.RefreshNews, Assert.Single(orchestrator.Requests).Request.Kind);
         Assert.Contains("Following the list.", tab.Find("[role=status]").TextContent);
         Assert.False(Button(tab, "Refresh feeds").HasAttribute("disabled"));
         Assert.Contains("Reading list", tab.Find(".news-opml-list").TextContent);

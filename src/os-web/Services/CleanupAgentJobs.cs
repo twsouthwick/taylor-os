@@ -438,9 +438,7 @@ public static class AgenticCleanupServiceCollectionExtensions
         services.TryAddScoped<CleanupInstructionStore>();
         services.TryAddScoped<ICleanupAgentMail, CleanupAgentStore>();
         services.AddScoped<CleanupAgentRunner>();
-        services.AddScoped<AgenticCleanupTurnJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, AgenticCleanupTurnJobHandler>(
-            JobKind.AgenticCleanupTurn, replaySafe: true));
+        services.AddJob<DashboardJobPayload, AgenticCleanupTurnJobHandler>(MailJobKinds.AgenticCleanupTurn, replaySafe: true);
         return services;
     }
 }

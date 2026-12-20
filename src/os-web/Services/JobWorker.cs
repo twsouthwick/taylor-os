@@ -8,14 +8,14 @@ namespace TayOs.Services;
 internal sealed class JobWorker(
     JobSignals signals,
     IServiceScopeFactory scopes,
-    IEnumerable<JobHandlerRegistration> handlers,
+    IEnumerable<JobRegistration> handlers,
     IOptions<JobRunnerOptions> options,
     TimeProvider time,
     ILogger<JobWorker> logger,
     CopilotSessionJournal? copilotSessions = null) : BackgroundService
 {
     private readonly JobRunnerOptions _options = options.Value;
-    private readonly IReadOnlyDictionary<JobKind, JobHandlerRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
+    private readonly IReadOnlyDictionary<JobKind, JobRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
     private int _claimFailures;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -115,13 +115,13 @@ internal sealed class JobWorker(
             await using var userScope = scopes.CreateAsyncScope();
             var services = userScope.ServiceProvider;
             // Automatic triage sends full conversation text, which must not be kept in the session journal.
-            using var sessions = job.Kind == JobKind.TriageInbox ? null : copilotSessions?.Begin(job);
+            using var sessions = job.Kind == MailJobKinds.TriageInbox ? null : copilotSessions?.Begin(job);
 
             try
             {
-                services.GetRequiredService<CurrentUserScope>().Bind(JobExecution.RequireUser(job));
+                services.GetRequiredService<CurrentUserScope>().Bind(WorkerJobExecution.RequireUser(job));
                 log = services.GetService<JobLogStore>()?.StartAttempt(job, stoppingToken);
-                var jobExecution = new JobExecution(job, leases, log);
+                var jobExecution = new WorkerJobExecution(job, leases, log);
                 jobExecution.Log.LogInformation("Started.");
                 var outcome = await _handlers[job.Kind].RunAsync(services, job.Payload, jobExecution, execution.Token);
                 result = outcome.Result;
@@ -238,7 +238,7 @@ internal sealed class JobWorker(
                     await execution.CancelAsync();
                     return;
                 }
-                if (job.Kind == JobKind.ApplyCalendarChanges && !execution.IsCancellationRequested
+                if (job.Kind == CalendarJobKinds.ApplyCalendarChanges && !execution.IsCancellationRequested
                     && await leases.IsCancellationRequestedAsync(job, ct))
                 {
                     // Keep the lease while the in-flight Graph request finishes and its receipt is recorded.
@@ -295,7 +295,7 @@ internal static class JobWorkerExtensions
             services.TryAddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
             services.TryAddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
             // AnalyzeDashboard uses only samples.
-            services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true));
+            tayOs.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(JobKind.AnalyzeDashboard, replaySafe: true);
             services.TryAddScoped<JobLogStore>();
             services.AddHostedService<JobWorker>();
             return tayOs;

@@ -306,7 +306,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddScoped<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
         PostgresJobSystemStore.Register(services);
         services.AddScoped<IAgentOrchestratorService, PostgresAgentOrchestrator>();
-        services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
+        services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(NewsJobKinds.RefreshNews, replaySafe: true));
         services.AddOptions<JobRunnerOptions>();
     }
 
@@ -363,7 +363,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
     }
 
     internal static TabWorkRequest Request(string id) =>
-        new(id, "news", "Refresh news feeds", Kind: JobKind.RefreshNews);
+        new(id, "news", "Refresh news feeds", Kind: NewsJobKinds.RefreshNews);
 
     internal static async Task<WorkItemProgress> WaitAsync(IAgentOrchestratorService orchestrator, string id,
         Func<WorkItemProgress, bool> predicate)

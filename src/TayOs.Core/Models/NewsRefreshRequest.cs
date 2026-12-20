@@ -9,12 +9,6 @@ public static class NewsRefreshRequest
 /// <summary>The well-known News job kinds. Their names are stored, so they never change.</summary>
 public static class NewsJobKinds
 {
-    private static readonly JobKind RefreshNewsKind = new("RefreshNews");
-    private static readonly JobKind DigestNewsKind = new("DigestNews");
-
-    extension(JobKind)
-    {
-        public static JobKind RefreshNews => RefreshNewsKind;
-        public static JobKind DigestNews => DigestNewsKind;
-    }
+    public static JobKind RefreshNews { get; } = new("RefreshNews");
+    public static JobKind DigestNews { get; } = new("DigestNews");
 }

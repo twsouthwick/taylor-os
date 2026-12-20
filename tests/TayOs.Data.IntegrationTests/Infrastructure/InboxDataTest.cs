@@ -87,7 +87,7 @@ internal sealed class InboxDataTest(PostgresTestDatabase database) : IAsyncDispo
     public async Task<(JobSnapshot Job, JobLease Lease)> ClaimAsync(Guid ownerId, string alias)
     {
         var queued = await QueueFor(ownerId).EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Sync",
-            Kind: JobKind.SyncInbox, ConnectionAlias: alias), replaySafe: true, default);
+            Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias), replaySafe: true, default);
         var claimed = Assert.IsType<JobSnapshot>(await SystemJobs.ClaimAsync(default));
         Assert.Equal(queued.Id, claimed.Id);
         return (claimed, new JobLease(ownerId, claimed.Id, claimed.LeaseToken));

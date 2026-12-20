@@ -84,7 +84,7 @@
         </fieldset>
     }
 
-    @foreach (var job in Context.WorkItems.Where(item => item.Kind is JobKind.PreviewCalendarChanges or JobKind.ApplyCalendarChanges).Take(12))
+    @foreach (var job in Context.WorkItems.Where(item => item.Kind.IsAnyOf(CalendarJobKinds.PreviewCalendarChanges, CalendarJobKinds.ApplyCalendarChanges)).Take(12))
     {
         <article @key="job.Id">
             <h3>@job.Title</h3>
@@ -140,7 +140,7 @@
     {
         _from = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
         // Calendar syncs and account changes publish these; job progress still arrives with the context.
-        Watch([ChangeTopic.Calendar(), ChangeTopic.Account()], LoadAsync);
+        Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], LoadAsync);
         await LoadAsync();
     }
 
@@ -182,14 +182,14 @@
         }
         return Orchestrator.QueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar",
             source is null ? "Review Outlook calendar clear" : "Review Outlook calendar import",
-            Kind: JobKind.PreviewCalendarChanges, ConnectionAlias: destination.Connection)
+            Kind: CalendarJobKinds.PreviewCalendarChanges, ConnectionAlias: destination.Connection)
         {
             CalendarChange = new(destination, from, _until, source, source is not null && _removeMissing)
         });
     });
 
     private Task ApplyAsync(Guid id) => QueueAsync(() => Orchestrator.QueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar", "Apply reviewed Outlook calendar changes",
-            Kind: JobKind.ApplyCalendarChanges, PreviewJobId: id)));
+            Kind: CalendarJobKinds.ApplyCalendarChanges, PreviewJobId: id)));
 
     private IReadOnlyList<RefreshSource> RefreshSources => [.. (_accounts ?? []).Select(RefreshSource.Calendar)];
 

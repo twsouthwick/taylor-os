@@ -233,7 +233,7 @@ public sealed class MessageDigestStoreTests(PostgresFixture postgres)
     private static async Task<(JobSnapshot Job, JobLease Lease)> ClaimDigestAsync(InboxDataTest test, Guid ownerId)
     {
         var queued = await test.QueueFor(ownerId).EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "messages",
-            "Refresh Messages digest", Kind: JobKind.DigestMessages), replaySafe: true, default);
+            "Refresh Messages digest", Kind: MailJobKinds.DigestMessages), replaySafe: true, default);
         var claimed = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
         Assert.Equal(queued.Id, claimed.Id);
         return (claimed, new JobLease(ownerId, claimed.Id, claimed.LeaseToken));

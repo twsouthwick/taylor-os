@@ -88,7 +88,7 @@ public sealed class TodayTabTests
 
         await tab.InvokeAsync(() => Button(tab, "Refresh briefing").Click());
         var refresh = Assert.Single(orchestrator.Requests);
-        Assert.Equal((OwnerId, JobKind.DigestInboxBriefing, "outlook-1"),
+        Assert.Equal((OwnerId, MailJobKinds.DigestInboxBriefing, "outlook-1"),
             (refresh.OwnerId, refresh.Request.Kind, refresh.Request.ConnectionAlias));
     }
 
@@ -177,15 +177,15 @@ public sealed class TodayTabTests
 
         Assert.Equal(2, jobsChanged);
         Assert.Collection(orchestrator.Requests,
-            queued => Assert.Equal((OwnerId, "Today", JobKind.SyncCalendar, "outlook-1"),
+            queued => Assert.Equal((OwnerId, "Today", CalendarJobKinds.SyncCalendar, "outlook-1"),
                 (queued.OwnerId, queued.Request.Source, queued.Request.Kind, queued.Request.ConnectionAlias)),
-            queued => Assert.Equal((OwnerId, "Today", JobKind.SyncInbox, "gmail-1"),
+            queued => Assert.Equal((OwnerId, "Today", MailJobKinds.SyncInbox, "gmail-1"),
                 (queued.OwnerId, queued.Request.Source, queued.Request.Kind, queued.Request.ConnectionAlias)));
 
         tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext(
-            [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Running),
-                Job("inbox", JobKind.SyncInbox, "gmail-1", WorkItemStatus.Queued),
-                Job("old", JobKind.SyncInbox, "gmail-1", WorkItemStatus.Completed)], null, default, default)));
+            [Job("cal", CalendarJobKinds.SyncCalendar, "outlook-1", WorkItemStatus.Running),
+                Job("inbox", MailJobKinds.SyncInbox, "gmail-1", WorkItemStatus.Queued),
+                Job("old", MailJobKinds.SyncInbox, "gmail-1", WorkItemStatus.Completed)], null, default, default)));
 
         Assert.True(Button(tab, "Refresh calendars").HasAttribute("disabled"));
         Assert.True(Button(tab, "Refreshing Inbox…").HasAttribute("disabled"));
@@ -213,13 +213,13 @@ public sealed class TodayTabTests
         Assert.Equal(1, jobsChanged);
         Assert.Contains("Refreshing 2 sources.", tab.Find(".today-notice").TextContent);
         Assert.Collection(orchestrator.Requests,
-            queued => Assert.Equal((OwnerId, "Today", JobKind.SyncCalendar, "outlook-1"),
+            queued => Assert.Equal((OwnerId, "Today", CalendarJobKinds.SyncCalendar, "outlook-1"),
                 (queued.OwnerId, queued.Request.Source, queued.Request.Kind, queued.Request.ConnectionAlias)),
-            queued => Assert.Equal((OwnerId, "Today", JobKind.SyncInbox, "gmail-1"),
+            queued => Assert.Equal((OwnerId, "Today", MailJobKinds.SyncInbox, "gmail-1"),
                 (queued.OwnerId, queued.Request.Source, queued.Request.Kind, queued.Request.ConnectionAlias)));
 
         tab.Render(parameters => parameters.Add(p => p.Context, new PaneViewContext(
-            [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Queued)], null, default, default)));
+            [Job("cal", CalendarJobKinds.SyncCalendar, "outlook-1", WorkItemStatus.Queued)], null, default, default)));
 
         refresh = tab.Find(".today-refresh");
         Assert.True(refresh.HasAttribute("disabled"));
@@ -240,7 +240,7 @@ public sealed class TodayTabTests
         await tab.InvokeAsync(() => tab.Find(".today-refresh").Click());
 
         Assert.Equal(1, jobsChanged);
-        Assert.Equal((JobKind.SyncInbox, "gmail-1"), (Assert.Single(orchestrator.Requests).Request.Kind, orchestrator.Requests[0].Request.ConnectionAlias));
+        Assert.Equal((MailJobKinds.SyncInbox, "gmail-1"), (Assert.Single(orchestrator.Requests).Request.Kind, orchestrator.Requests[0].Request.ConnectionAlias));
         Assert.Equal("Refreshing 1 source. 1 source couldn't be refreshed. Check Accounts, then try again.", tab.Find(".today-notice").TextContent);
     }
 
@@ -258,12 +258,12 @@ public sealed class TodayTabTests
                 new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, OwnerId.ToString())], "test")))));
         await state.LoadAsync([], () => Task.CompletedTask);
         IReadOnlyList<WorkItemProgress> jobs =
-            [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Running), Job("old", JobKind.SyncInbox, "gmail-1", WorkItemStatus.Failed)];
+            [Job("cal", CalendarJobKinds.SyncCalendar, "outlook-1", WorkItemStatus.Running), Job("old", MailJobKinds.SyncInbox, "gmail-1", WorkItemStatus.Failed)];
 
         Assert.False(state.CanRefreshAll(jobs));
         await state.RefreshAllAsync(jobs, () => Task.CompletedTask);
 
-        Assert.Equal([(JobKind.SyncCalendar, "outlook-2"), (JobKind.SyncInbox, "gmail-1")],
+        Assert.Equal([(CalendarJobKinds.SyncCalendar, "outlook-2"), (MailJobKinds.SyncInbox, "gmail-1")],
             orchestrator.Requests.Select(r => (r.Request.Kind, r.Request.ConnectionAlias!)));
         Assert.Equal("Refreshing 2 sources.", state.Notice);
     }
@@ -299,7 +299,7 @@ public sealed class TodayTabTests
         Assert.Contains("Refreshing…", tab.Markup);
         Assert.DoesNotContain("No saved events.", tab.Markup);
         var queued = Assert.Single(orchestrator.Requests);
-        Assert.Equal((OwnerId, "refresh-1", JobKind.SyncCalendar, "outlook-1"),
+        Assert.Equal((OwnerId, "refresh-1", CalendarJobKinds.SyncCalendar, "outlook-1"),
             (queued.OwnerId, queued.Request.Id, queued.Request.Kind, queued.Request.ConnectionAlias));
 
         // A later refresh interval has a new key, so the pane queues again.
@@ -328,7 +328,7 @@ public sealed class TodayTabTests
         await using var context = CreateContext(new FakeCalendars([Missing("refresh-1")]), orchestrator: orchestrator);
 
         var tab = Render(context, new PaneViewContext(
-            [Job("cal", JobKind.SyncCalendar, "outlook-1", WorkItemStatus.Reconnect)], null, default, default));
+            [Job("cal", CalendarJobKinds.SyncCalendar, "outlook-1", WorkItemStatus.Reconnect)], null, default, default));
 
         Assert.Contains("Reconnect this account in Accounts", tab.Markup);
         Assert.DoesNotContain("Refreshing…", tab.Markup);
@@ -392,12 +392,12 @@ public sealed class TodayTabTests
         // Rendering the same context again, other topics and other owners don't reload.
         tab.Render(parameters => parameters.Add(p => p.Context, paneContext));
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
-        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Inbox()));
+        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), MailChangeTopics.Inbox()));
         Assert.Equal((1, 1), (calendars.Reads.Count, inbox.Reads.Count));
 
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Calendar("outlook-1")));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, CalendarChangeTopics.Calendar("outlook-1")));
         Assert.Equal((2, 1), (calendars.Reads.Count, inbox.Reads.Count));
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Inbox("gmail-1")));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox("gmail-1")));
         Assert.Equal((2, 2), (calendars.Reads.Count, inbox.Reads.Count));
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("gmail-1")));
         Assert.Equal((3, 3), (calendars.Reads.Count, inbox.Reads.Count));

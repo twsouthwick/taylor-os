@@ -56,7 +56,7 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes);
         var systemJobs = new PostgresJobSystemStore(factory, options, changes, jobSignals, jobCache);
         var enqueued = await queue.EnqueueAsync(
-            new("refresh", "news", "Refresh news feeds", Kind: JobKind.RefreshNews), replaySafe: true, default);
+            new("refresh", "news", "Refresh news feeds", Kind: NewsJobKinds.RefreshNews), replaySafe: true, default);
         var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(enqueued.Id, job.Id);
         NewsRefreshStore store(Guid owner) => new(contexts.For(owner), time, changes);

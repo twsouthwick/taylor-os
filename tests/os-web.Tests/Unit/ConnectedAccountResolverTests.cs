@@ -75,7 +75,7 @@ public sealed class ConnectedAccountResolverTests
 
         _changes.Publish(Owner, ChangeTopic.Account("alias-2"));
         _changes.Publish(Guid.NewGuid(), ChangeTopic.Account("alias-1"));
-        _changes.Publish(Owner, ChangeTopic.Inbox("alias-1"));
+        _changes.Publish(Owner, MailChangeTopics.Inbox("alias-1"));
         Assert.False(account.ChangeToken.HasChanged);
 
         // Reconnecting, disconnecting or changing the account's settings publishes its account topic.

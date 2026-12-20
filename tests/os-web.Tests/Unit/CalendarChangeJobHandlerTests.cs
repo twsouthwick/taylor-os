@@ -177,7 +177,7 @@ public sealed class CalendarChangeJobHandlerTests
         public CalendarConnection Source { get; } = new("source", Guid.NewGuid(), 5);
         public CalendarChangeRequest Request => new(DestinationSelection, new(2026, 12, 18), null, SourceSelection);
         public JobSnapshot Preview { get; } = new() { OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ConnectionAlias = "destination",
-            Kind = JobKind.PreviewCalendarChanges, Status = WorkItemStatus.Completed };
+            Kind = CalendarJobKinds.PreviewCalendarChanges, Status = WorkItemStatus.Completed };
         public CalendarChangePlan Plan { get; }
         public IJobLeaseStore Leases { get; } = Substitute.For<IJobLeaseStore>();
         public IJobQueue Queue { get; } = Substitute.For<IJobQueue>();
@@ -246,7 +246,7 @@ public sealed class CalendarChangeJobHandlerTests
 
         public Task<JobOutcome> ApplyAsync(CancellationToken ct = default) => Handler.RunAsync(
             new("Calendar", "Apply", null) { CalendarPreviewId = Preview.Id },
-            new(Preview with { Kind = JobKind.ApplyCalendarChanges, Id = Guid.NewGuid(), Status = WorkItemStatus.Running }, Leases), ct);
+            new(Preview with { Kind = CalendarJobKinds.ApplyCalendarChanges, Id = Guid.NewGuid(), Status = WorkItemStatus.Running }, Leases), ct);
     }
 
     private sealed class SyntheticOutlook : ICalendarWriteFeature

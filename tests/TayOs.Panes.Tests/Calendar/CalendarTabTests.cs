@@ -69,12 +69,12 @@ public sealed class CalendarTabTests
 
         Assert.Equal(1, jobsChanged);
         var queued = orchestrator.ReceivedCalls().Select(call => (TabWorkRequest)call.GetArguments()[0]!);
-        Assert.Equal([("Calendar", JobKind.SyncCalendar, "outlook"), ("Calendar", JobKind.SyncCalendar, "gmail")],
+        Assert.Equal([("Calendar", CalendarJobKinds.SyncCalendar, "outlook"), ("Calendar", CalendarJobKinds.SyncCalendar, "gmail")],
             queued.Select(q => (q.Source, q.Kind, q.ConnectionAlias!)));
 
         tab.Render(parameters => parameters.Add(c => c.Context, new PaneViewContext(
             [new("sync", "Today", "Refresh calendars: Work", WorkItemStatus.Running, 0, "Running", clock.GetUtcNow(), [], [],
-                JobKind.SyncCalendar, "outlook")], null, default, default)));
+                CalendarJobKinds.SyncCalendar, "outlook")], null, default, default)));
 
         var refresh = RefreshButton(tab);
         Assert.True(refresh.HasAttribute("disabled"));
@@ -139,11 +139,11 @@ public sealed class CalendarTabTests
         tab.Render(parameters => parameters.Add(c => c.Context, new PaneViewContext(
             [new("sync", "Calendar", "Refresh", WorkItemStatus.Running, 0, "Running", DateTimeOffset.UnixEpoch, [], [])],
             null, default, default, OwnerId: owner)));
-        await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Inbox("outlook")));
-        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Calendar("outlook")));
+        await tab.InvokeAsync(() => changes.Publish(owner, MailChangeTopics.Inbox("outlook")));
+        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), CalendarChangeTopics.Calendar("outlook")));
         await source.Received(1).ReadAsync(Arg.Any<CancellationToken>());
 
-        await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Calendar("outlook")));
+        await tab.InvokeAsync(() => changes.Publish(owner, CalendarChangeTopics.Calendar("outlook")));
         await tab.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Account("outlook")));
         await source.Received(3).ReadAsync(Arg.Any<CancellationToken>());
     }

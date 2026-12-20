@@ -82,7 +82,7 @@
     protected override async Task OnInitializedAsync()
     {
         State = new MessagesPaneState(Source, DigestSource, Orchestrator, Failures, Logger);
-        Watch(ChangeTopic.Inbox(), State.ReloadAsync);
+        Watch(MailChangeTopics.Inbox(), State.ReloadAsync);
         Watch(ChangeTopic.Jobs, State.RetryFailedDigestAsync);
         await State.InitializeAsync(Context.WorkItems);
     }

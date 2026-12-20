@@ -79,7 +79,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
         var jobCache = new ProtectedCache(new EphemeralDataProtectionProvider());
         var queue = new PostgresJobQueue(new UserDbContextFactory(currentUser, contexts.Factory), currentUser, jobSignals, jobCache, changes);
         await Assert.ThrowsAsync<InvalidOperationException>(() => queue.EnqueueAsync(
-            new TabWorkRequest("stale-preview", "mail", "confirm", Kind: JobKind.ApplyCleanupPlan, PreviewJobId: preview.Job),
+            new TabWorkRequest("stale-preview", "mail", "confirm", Kind: MailJobKinds.ApplyCleanupPlan, PreviewJobId: preview.Job),
             replaySafe: true, default));
 
         var toRemove = await SeedPreviewAsync(alice, first.ConnectionId);
@@ -99,7 +99,7 @@ public sealed class ConnectedAccountStoreTests(PostgresFixture postgres)
             db.Jobs.Add(new Job
             {
                 Id = job, ExecutionId = job, OwnerId = ownerId, ConnectionAlias = connectionId, Lane = connectionId,
-                Kind = JobKind.BuildCleanupPreview, IdempotencyKey = prepared, Status = WorkItemStatus.Completed,
+                Kind = MailJobKinds.BuildCleanupPreview, IdempotencyKey = prepared, Status = WorkItemStatus.Completed,
                 Payload = "{}", CreatedAt = now, AvailableAt = now, UpdatedAt = now, CompletedAt = now
             });
             await db.SaveChangesAsync();

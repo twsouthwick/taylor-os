@@ -42,7 +42,7 @@ internal sealed class CalendarChangeSafety(IUserDbContextFactory contexts, TimeP
             await db.LockUserAsync(ct);
             var active = await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS(SELECT 1 FROM jobs WHERE "OwnerId" = {lease.OwnerId} AND "Id" = {lease.JobId}
-                    AND "Kind" = {JobKind.ApplyCalendarChanges.ToString()}
+                    AND "Kind" = {CalendarJobKinds.ApplyCalendarChanges.ToString()}
                     AND "Status" = 'Running' AND "LeaseToken" = {lease.Token}
                     AND "LeaseUntil" > clock_timestamp() AND NOT "CancelRequested") AS "Value"
                 """).SingleAsync(ct);

@@ -273,7 +273,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
                 (await test.WithSyntheticLeaseAsync(Owner, alias, fence => test.Inbox.ApplyAsync(alias, batch, fence, default))).Result);
         }
 
-        public Task<JobSnapshot> QueueAsync() => Queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), true, default);
+        public Task<JobSnapshot> QueueAsync() => Queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Automatic Inbox triage", Kind: MailJobKinds.TriageInbox, ConnectionAlias: alias), true, default);
         public async Task<JobSnapshot> ClaimAsync()
         {
             await using var scope = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();

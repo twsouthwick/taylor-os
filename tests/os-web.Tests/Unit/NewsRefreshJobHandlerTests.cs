@@ -362,7 +362,7 @@ public sealed class NewsRefreshJobHandlerTests
         public Guid FeedId { get; } = Guid.NewGuid();
         public JobSnapshot Job { get; } = new()
         {
-            OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), Kind = JobKind.RefreshNews
+            OwnerId = Guid.NewGuid(), Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), LeaseToken = Guid.NewGuid(), Kind = NewsJobKinds.RefreshNews
         };
         public JobExecution Execution { get; }
         public bool IsPausedDuringResolution { get; set; }

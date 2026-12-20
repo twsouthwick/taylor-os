@@ -51,7 +51,7 @@ public sealed class PersistenceBoundaryTests
 
         var slot = time.GetUtcNow().UtcTicks / interval.Ticks;
         var request = new TabWorkRequest($"inbox-sync:{alias}:{slot}", "mail", "Scheduled Inbox sync",
-            Kind: JobKind.SyncInbox, ConnectionAlias: alias);
+            Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias);
         await orchestrators[alice].Received(1).QueueAsync(request, ct);
         await orchestrators[bob].Received(1).QueueAsync(request, ct);
     }

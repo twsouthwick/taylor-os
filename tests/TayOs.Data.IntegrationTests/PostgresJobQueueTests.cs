@@ -29,7 +29,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
             found = db.Jobs.Any(job => job.OwnerId == test.OwnerId);
         }, null);
 
-        var request = new TabWorkRequest("first", "mail", "First", Kind: JobKind.ClassifyMessages, ConnectionAlias: "personal");
+        var request = new TabWorkRequest("first", "mail", "First", Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: "personal");
         var job = await test.Queue.EnqueueAsync(request, replaySafe: true, default);
 
         Assert.True(watch.HasChanged);
@@ -88,7 +88,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.True(await systemJobs.FinishAsync(digest, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
         Assert.NotEqual(first.Id, (await queue.EnqueueAsync(Digest("third"), replaySafe: true, default)).Id);
 
-        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: JobKind.DigestMessages);
+        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: MailJobKinds.DigestMessages);
     }
 
     [PostgresFact]
@@ -118,7 +118,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.Equal(JsonSerializer.Serialize(digest), JsonSerializer.Serialize(saved));
         Assert.Null(await test.NewsDigests(test.OtherOwnerId).ReadLatestAsync(default));
 
-        static TabWorkRequest Request(string id) => new(id, "news", "Refresh News digest", Kind: JobKind.DigestNews);
+        static TabWorkRequest Request(string id) => new(id, "news", "Refresh News digest", Kind: NewsJobKinds.DigestNews);
     }
 
     [PostgresFact]
@@ -184,7 +184,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.True(await systemJobs.FinishAsync(running, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
         Assert.Equal(active.Id, (await queue.RetryAsync(failed.Id, default))?.Id);
 
-        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: JobKind.DigestMessages);
+        static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: MailJobKinds.DigestMessages);
     }
 
     [PostgresFact]
@@ -209,8 +209,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         var systemJobs = test.CreateSystemJobs(3);
 
         var head = await test.EnqueueAsync("Classify", "personal");
-        var next = await test.EnqueueAsync("Sync", "personal", JobKind.SyncInbox);
-        var otherOwner = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("sync", "mail", "Sync", Kind: JobKind.SyncInbox, ConnectionAlias: "personal"), replaySafe: true, default);
+        var next = await test.EnqueueAsync("Sync", "personal", MailJobKinds.SyncInbox);
+        var otherOwner = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("sync", "mail", "Sync", Kind: MailJobKinds.SyncInbox, ConnectionAlias: "personal"), replaySafe: true, default);
 
         var firstClaim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
         Assert.Equal(head.Id, firstClaim.Id);
@@ -226,7 +226,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     {
         await using var test = await JobTest.CreateAsync(postgres);
         var item = await test.Queue.EnqueueAsync(new TabWorkRequest("preview", "mail", "Review inbox", "Synthetic description",
-                Detail: "UI-only detail", Kind: JobKind.BuildCleanupPreview, ConnectionAlias: "personal"), replaySafe: true, default);
+                Detail: "UI-only detail", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: "personal"), replaySafe: true, default);
 
         var job = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(item.Id, default));
         using var document = JsonDocument.Parse(job.Payload);
@@ -358,8 +358,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     public async Task ConfirmationRequiresAnOwnedCompletedPreviewWithASavedPlan()
     {
         await using var test = await JobTest.CreateAsync(postgres);
-        var preview = await test.EnqueueAsync("preview", "personal", JobKind.BuildCleanupPreview);
-        var confirm = new TabWorkRequest("confirmed", "mail", "Apply cleanup", Kind: JobKind.ApplyCleanupPlan,
+        var preview = await test.EnqueueAsync("preview", "personal", MailJobKinds.BuildCleanupPreview);
+        var confirm = new TabWorkRequest("confirmed", "mail", "Apply cleanup", Kind: MailJobKinds.ApplyCleanupPlan,
             ConnectionAlias: "workiq", PreviewJobId: preview.Id, ConfirmationDigest: "digest");
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(confirm, false, default));
         var running = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
@@ -370,7 +370,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         // A completed preview job alone isn't enough: the owner confirms its saved plan (see CleanupPlanStoreTests).
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Queue.EnqueueAsync(confirm, false, default));
         await using var db = test.Factory.CreateDbContext();
-        Assert.False(await db.Jobs.IgnoreQueryFilters().AnyAsync(j => j.Kind == JobKind.ApplyCleanupPlan));
+        Assert.False(await db.Jobs.IgnoreQueryFilters().AnyAsync(j => j.Kind == MailJobKinds.ApplyCleanupPlan));
     }
 
     [PostgresFact]
@@ -422,7 +422,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
 
         async Task<TabWorkRequest> CompletePreviewAsync(CalendarConnection sourceScope, TimeSpan expiration)
         {
-            var pending = await queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: JobKind.PreviewCalendarChanges,
+            var pending = await queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: CalendarJobKinds.PreviewCalendarChanges,
                     ConnectionAlias: destination.Alias) { CalendarChange = request }, replaySafe: true, default);
             var running = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
             Assert.Equal(pending.Id, running.Id);
@@ -430,7 +430,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
                 destination, sourceScope, new("Destination", "Source", [new("event", "Add", "Synthetic", "October")], []));
             Assert.True(await systemJobs.FinishAsync(running, WorkItemStatus.Completed, "Preview saved", null,
                 Partial with { CalendarPlan = plan }, TimeSpan.Zero, default));
-            return new("confirm", "Calendar", "Apply", Kind: JobKind.ApplyCalendarChanges, PreviewJobId: pending.Id);
+            return new("confirm", "Calendar", "Apply", Kind: CalendarJobKinds.ApplyCalendarChanges, PreviewJobId: pending.Id);
         }
     }
 
@@ -457,7 +457,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         var claim = (await test.SystemJobs.ClaimAsync(default))!;
         var session = await sessions(test.OwnerId).StartAsync(claim.Id, claim.Attempts, "synthetic-agent", null, default);
         var otherJob = await test.QueueFor(test.OtherOwnerId).EnqueueAsync(new TabWorkRequest("other", "mail", "Other",
-            Kind: JobKind.ClassifyMessages, ConnectionAlias: "personal"), replaySafe: true, default);
+            Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: "personal"), replaySafe: true, default);
         var other = await sessions(test.OtherOwnerId).StartAsync(otherJob.Id, 1, "synthetic-agent", null, default);
         if (cancel)
         {
@@ -498,7 +498,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         private static IOptions<JobRunnerOptions> QueueOptions(int capacity) =>
             Options.Create(new JobRunnerOptions { MaxConcurrency = capacity });
 
-        public Task<JobSnapshot> EnqueueAsync(string title, string alias, JobKind kind = JobKind.ClassifyMessages) =>
+        public Task<JobSnapshot> EnqueueAsync(string title, string alias, JobKind kind = MailJobKinds.ClassifyMessages) =>
             Queue.EnqueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", title,
                 Kind: kind, ConnectionAlias: alias), replaySafe: true, default);
 

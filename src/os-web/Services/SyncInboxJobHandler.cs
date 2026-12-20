@@ -14,7 +14,7 @@ internal sealed class SyncInboxJobHandler(
     IConnectedAccountBinder binder,
     IInboxStore inbox,
     IAgentOrchestratorService orchestrator,
-    IEnumerable<JobHandlerRegistration> jobHandlers,
+    IEnumerable<JobRegistration> jobHandlers,
     ILogger<SyncInboxJobHandler> logger,
     InboxTriageStore? triage = null) : IJobHandler<DashboardJobPayload>
 {
@@ -76,9 +76,9 @@ internal sealed class SyncInboxJobHandler(
                     throw new OperationCanceledException("The Inbox sync lost its lease; a newer attempt owns it.");
             }
 
-            if (jobHandlers.Any(handler => handler.Kind == JobKind.EmbedMessages))
+            if (jobHandlers.Any(handler => handler.Kind == MailJobKinds.EmbedMessages))
             {
-                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: JobKind.EmbedMessages,
+                await orchestrator.QueueAsync(new TabWorkRequest($"embed:{alias}:{execution.Id:N}", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
                         ConnectionAlias: alias), ct);
             }
 
@@ -240,7 +240,7 @@ internal sealed class InboxSyncScheduler(
                             await using var userScope = await scopes.CreateUserScopeAsync(user);
                             await userScope.ServiceProvider.GetRequiredService<IAgentOrchestratorService>()
                                 .QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail",
-                                "Automatic Inbox triage", Kind: JobKind.TriageInbox, ConnectionAlias: alias), stoppingToken);
+                                "Automatic Inbox triage", Kind: MailJobKinds.TriageInbox, ConnectionAlias: alias), stoppingToken);
                         }
                         catch (InboxTriageNotDueException)
                         {
@@ -283,7 +283,7 @@ internal sealed class InboxSyncScheduler(
                 var backfill = triage is null ? null : await triage.PendingBackfillConsentAsync(alias, ct);
                 var requestId = backfill is { } consent ? $"inbox-sync:{alias}:{slot}:{consent:N}" : $"inbox-sync:{alias}:{slot}";
                 await orchestrator.QueueAsync(new TabWorkRequest(requestId, "mail", "Scheduled Inbox sync",
-                    Kind: JobKind.SyncInbox, ConnectionAlias: alias), ct);
+                    Kind: MailJobKinds.SyncInbox, ConnectionAlias: alias), ct);
                 queued++;
             }
             catch (InvalidOperationException)

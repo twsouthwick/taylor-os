@@ -26,8 +26,8 @@ public sealed class JobHandlerRegistrationTests
             .AddSingleton(new ExplicitHandler(_handler))
             .BuildServiceProvider();
         var registration = explicitHandler
-            ? JobHandlerRegistration.For<DashboardJobPayload, ExplicitHandler>(JobKind.SyncCalendar)
-            : JobHandlerRegistration.For<DashboardJobPayload>(JobKind.BuildCleanupPreview);
+            ? JobHandlerRegistration.For<DashboardJobPayload, ExplicitHandler>(CalendarJobKinds.SyncCalendar)
+            : JobHandlerRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
         using var cancellation = new CancellationTokenSource();
         var expected = new JobOutcome(new JobResult([], [], 1, 0), "Done.");
         _handler.RunAsync(Payload, _execution, cancellation.Token).Returns(expected);
@@ -45,7 +45,7 @@ public sealed class JobHandlerRegistrationTests
     public async Task InvalidPayloadDoesNotReachTheHandler(string json)
     {
         using var provider = new ServiceCollection().AddSingleton(_handler).BuildServiceProvider();
-        var registration = JobHandlerRegistration.For<DashboardJobPayload>(JobKind.BuildCleanupPreview);
+        var registration = JobHandlerRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
 
         await Assert.ThrowsAsync<JsonException>(() => registration.RunAsync(provider, json, _execution, default));
 

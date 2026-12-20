@@ -61,7 +61,7 @@ public sealed class MessagesPaneSourceTests
             .AddSharedPaneInputs()
             .AddMessagesPaneInputs()
             .AddTayOsCopilotJobs();
-        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Alice, ExecutionUser = TestUsers.Identity(Alice), Kind = JobKind.DigestMessages };
+        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Alice, ExecutionUser = TestUsers.Identity(Alice), Kind = MailJobKinds.DigestMessages };
         await using var scope = ui.Services.CreateAsyncScope();
         var registration = ui.Services.GetServices<JobHandlerRegistration>().Single(handler => handler.Kind == job.Kind);
         await registration.RunAsync(scope.ServiceProvider, JsonSerializer.Serialize(new DashboardJobPayload("messages", "Refresh", null)),

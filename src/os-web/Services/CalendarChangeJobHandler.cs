@@ -16,11 +16,10 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
     public static void Register(IServiceCollection services)
     {
         services.AddScoped<ICalendarChangeSafety, CalendarChangeSafety>();
-        services.AddScoped<CalendarChangeJobHandler>();
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, CalendarChangeJobHandler>(
-            JobKind.PreviewCalendarChanges, replaySafe: true));
-        services.AddSingleton(JobHandlerRegistration.For<DashboardJobPayload, CalendarChangeJobHandler>(
-            JobKind.ApplyCalendarChanges));
+        services.AddJob<DashboardJobPayload, CalendarChangeJobHandler>(CalendarJobKinds.PreviewCalendarChanges, replaySafe: true);
+        // One apply job per confirmed preview.
+        services.AddJob<DashboardJobPayload, CalendarChangeJobHandler>(CalendarJobKinds.ApplyCalendarChanges,
+            idempotencyKey: request => request.PreviewJobId is { } preview ? JobAdmission.CalendarConfirmKey(preview) : null);
     }
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
@@ -28,7 +27,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
         _label = "The calendar provider";
         try
         {
-            return execution.Kind == JobKind.PreviewCalendarChanges
+            return execution.Kind == CalendarJobKinds.PreviewCalendarChanges
                 ? await PreviewAsync(payload, execution, ct)
                 : await ApplyAsync(payload, execution, ct);
         }
@@ -44,7 +43,7 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning("Calendar change review failed ({FailureType}).", ex.GetType().Name);
-            if (execution.Kind == JobKind.PreviewCalendarChanges)
+            if (execution.Kind == CalendarJobKinds.PreviewCalendarChanges)
             {
                 throw new TransientJobException($"{_label} could not be read. No calendar changes were made.", "calendar_unavailable");
             }
@@ -80,15 +79,15 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             .. changes.Notes.Select((note, index) => new TabSummary($"note-{index}", "Review note", note, Source: "Calendar")),
             .. changes.Actions.Select(action => new TabSummary(action.Key, action.Title, action.Label, action.Details, "Calendar"))
         ];
-        return new(new JobResult(summaries, [], 0, 0) { CalendarPlan = plan },
+        return new(new JobResult(summaries, [], 0, 0).WithCalendarPlan(plan),
             changes.Actions.Length == 0 ? "No calendar changes to apply." : $"Review the exact {_label} changes before applying.");
     }
 
     private async Task<JobOutcome> ApplyAsync(DashboardJobPayload payload, JobExecution execution, CancellationToken ct)
     {
         if (payload.CalendarPreviewId is not { } previewId || execution.Checkpoint != 0
-            || await queue.GetAsync(previewId, ct) is not
-                { Kind: JobKind.PreviewCalendarChanges, Status: WorkItemStatus.Completed } preview
+            || await queue.GetAsync(previewId, ct) is not { Status: WorkItemStatus.Completed } preview
+            || preview.Kind != CalendarJobKinds.PreviewCalendarChanges
             || queue.ReadResult(preview)?.CalendarPlan is not { } plan || plan.Owner != execution.OwnerId
             || plan.PreviewId != previewId || plan.Destination.Alias != execution.ConnectionAlias
             || plan.Request.Destination.Connection != plan.Destination.Alias || plan.Request.Source?.Connection != plan.Source?.Alias
@@ -177,7 +176,10 @@ internal sealed class CalendarChangeJobHandler(IJobQueue queue, ICalendarChangeS
             {
                 summaries[index] = summaries[index] with { Value = state };
                 result = result with { Summaries = summaries };
-                await execution.ReportCalendarReceiptAsync(execution.Checkpoint + 1,
+                // The receipt is saved even after cancellation, so only the worker's own attempt can record it.
+                var worker = execution as WorkerJobExecution
+                    ?? throw new InvalidOperationException("Calendar changes run only in the job worker.");
+                await worker.ReportCalendarReceiptAsync(execution.Checkpoint + 1,
                     (index + 1) * 99 / summaries.Length, message, result);
             }
         }

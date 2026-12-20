@@ -72,6 +72,9 @@ internal sealed class NewsRefreshScheduler(
 
 internal static class NewsExtensions
 {
+    // News refresh and the News digest are owner-wide, so they share their own lane.
+    private const string NewsLane = ":news";
+
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>Registers news refresh and digests: their jobs, the refresh schedule, article reading and publisher sign-in.</summary>
@@ -91,10 +94,11 @@ internal static class NewsExtensions
             services.TryAddSingleton<IArticleReader, ArticleReader>();
             NewsPublisherCatalog.AddNewsPublishers(services);
             NewsRefreshJobHandler.AddServices(services);
-            services.AddSingleton(JobHandlerRegistration.For<NewsRefreshPayload>(JobKind.RefreshNews, replaySafe: true));
-            services.AddScoped<DigestNewsJobHandler>();
-            services.AddSingleton<JobHandlerRegistration>(JobHandlerRegistration.For<DashboardJobPayload, DigestNewsJobHandler>(
-                JobKind.DigestNews, replaySafe: true));
+            // A scheduled refresh is acknowledged as an active one, or one that finished since it was due.
+            tayOs.AddJob<NewsRefreshPayload, IJobHandler<NewsRefreshPayload>>(NewsJobKinds.RefreshNews, replaySafe: true,
+                lane: NewsLane, coalescing: JobCoalescing.SameKindOrFinishedSinceDue);
+            tayOs.AddJob<DashboardJobPayload, DigestNewsJobHandler>(NewsJobKinds.DigestNews, replaySafe: true,
+                lane: NewsLane, coalescing: JobCoalescing.SameKind);
             services.AddHostedService<NewsRefreshScheduler>();
             return tayOs;
         }

@@ -3,20 +3,17 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-internal sealed record JobResult(
-    IReadOnlyList<TabSummary> Summaries,
-    IReadOnlyList<RecommendationItem> Recommendations,
-    int SuccessfulSteps,
-    int FailedSteps)
+internal static class CalendarJobResults
 {
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public CalendarChangePlan? CalendarPlan { get; init; }
+    private const string CalendarPlanSection = "CalendarPlan";
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public NewsGroupedDigest? NewsDigest { get; init; }
+    extension(JobResult result)
+    {
+        /// <summary>The calendar preview a PreviewCalendarChanges job saved, which its apply job confirms.</summary>
+        public CalendarChangePlan? CalendarPlan => result.GetSection<CalendarChangePlan>(CalendarPlanSection);
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public InboxBriefing? InboxBriefing { get; init; }
+        public JobResult WithCalendarPlan(CalendarChangePlan plan) => result.WithSection(CalendarPlanSection, plan);
+    }
 }
 
 // Only these server-created values are persisted. Do not put delegated credentials in job payloads.

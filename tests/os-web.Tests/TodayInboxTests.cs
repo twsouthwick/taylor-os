@@ -38,7 +38,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         var outlookMessage = Assert.Single(savedToday.NeedsYou.Messages, message => message.MailboxAlias == outlook);
         var queue = test.Alice.GetRequiredService<PostgresJobQueue>();
         var grant = await test.Services.For<ConnectedAccountStore>(test.OwnerId).GetGrantAsync(outlook, default);
-        await queue.EnqueueAsync(new("briefing", "mail", "Refresh briefing", Kind: JobKind.DigestInboxBriefing,
+        await queue.EnqueueAsync(new("briefing", "mail", "Refresh briefing", Kind: MailJobKinds.DigestInboxBriefing,
             ConnectionAlias: outlook), replaySafe: true, default);
         await using var system = await test.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var digestJob = Assert.IsType<JobSnapshot>(await system.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
@@ -50,7 +50,7 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         Assert.True(await test.WithSyntheticLeaseAsync(test.OwnerId, gmail, fence =>
             test.Inbox.RecordFailureAsync(gmail, InboxSyncStatus.Failed, "Inbox refresh failed.", fence, default)));
         await test.Bob.GetRequiredService<IAgentOrchestratorService>().QueueAsync(new TabWorkRequest("bob-refresh", "mail", "Private job",
-            Kind: JobKind.SyncInbox, ConnectionAlias: other));
+            Kind: MailJobKinds.SyncInbox, ConnectionAlias: other));
 
         await using var ui = new BunitContext();
         ui.Services.AddPaneViews();
@@ -111,8 +111,8 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await gmailAccount.QuerySelector("button")!.ClickAsync(new MouseEventArgs());
         Assert.Equal(1, refreshCount);
         var jobs = await test.Orchestrator.GetAllAsync();
-        var refresh = Assert.Single(jobs, job => job.Kind == JobKind.SyncInbox);
-        Assert.Equal((JobKind.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
+        var refresh = Assert.Single(jobs, job => job.Kind == MailJobKinds.SyncInbox);
+        Assert.Equal((MailJobKinds.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
         paneContext = paneContext with { WorkItems = jobs };
         tab.Render(parameters => parameters
             .Add(component => component.Tabs, paneViews.Compose(paneContext))

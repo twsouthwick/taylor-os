@@ -38,9 +38,18 @@ internal sealed partial class PostgresJobQueue(
     JobSignals signals,
     ProtectedCache cache,
     IOwnerChangePublisher changes,
-    TimeProvider? time = null) : IJobQueue
+    TimeProvider? time = null,
+    IEnumerable<JobRegistration>? registrations = null) : IJobQueue
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
+
+    // Kinds without a registration are admitted with the defaults: the connection's lane and no coalescing.
+    private readonly IReadOnlyDictionary<JobKind, JobRegistration> _registrations =
+        (registrations ?? []).GroupBy(registration => registration.Kind).ToDictionary(group => group.Key, group => group.First());
+
+    private JobRegistration? Registration(JobKind kind) => _registrations.GetValueOrDefault(kind);
+
+    private JobCoalescing Coalescing(JobKind kind) => Registration(kind)?.Coalescing ?? JobCoalescing.None;
     public JobResult? ReadResult(JobSnapshot job) => cache.ReadJobResult(RequireOwnedResult(job));
 
     public bool TryReadResult(JobSnapshot job, out JobResult? result) => cache.TryReadJobResult(RequireOwnedResult(job), out result);
@@ -67,7 +76,7 @@ internal sealed partial class PostgresJobQueue(
     }
 
     public async Task<JobSnapshot> EnqueueAsync(TabWorkRequest request, bool replaySafe, CancellationToken ct) =>
-        (await (request.Kind is JobKind.RefreshNews or JobKind.DigestNews
+        (await (request.Kind == NewsJobKinds.RefreshNews || request.Kind == NewsJobKinds.DigestNews
             ? PersistenceAccessException.TranslateAsync(() => EnqueueCoreAsync(request, replaySafe, ct))
             : EnqueueCoreAsync(request, replaySafe, ct))).ToSnapshot();
 
@@ -79,9 +88,9 @@ internal sealed partial class PostgresJobQueue(
         var ownerId = db.RequiredOwnerId;
 
         var alias = request.ConnectionAlias;
-        var key = JobAdmission.RequestKey(request.Id);
+        var key = Registration(request.Kind)?.IdempotencyKey?.Invoke(request) ?? JobAdmission.RequestKey(request.Id);
         CalendarChangePlan? calendarPlan = null;
-        if (request.Kind == JobKind.PreviewCalendarChanges)
+        if (request.Kind == CalendarJobKinds.PreviewCalendarChanges)
         {
             var change = request.CalendarChange ?? throw new CalendarChangeRejectedException("Select calendars and a UTC date range.");
             JobAdmission.ValidateCalendarChange(change);
@@ -91,10 +100,10 @@ internal sealed partial class PostgresJobQueue(
                 throw new CalendarChangeRejectedException("Select Outlook calendars from your own connections.");
             }
         }
-        else if (request.Kind == JobKind.ApplyCalendarChanges)
+        else if (request.Kind == CalendarJobKinds.ApplyCalendarChanges)
         {
             var preview = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
-                && j.Kind == JobKind.PreviewCalendarChanges && j.Status == WorkItemStatus.Completed, ct);
+                && j.Kind == CalendarJobKinds.PreviewCalendarChanges && j.Status == WorkItemStatus.Completed, ct);
             if (preview is null || !cache.TryReadJobResult(preview.ToSnapshot(), out var review)
                 || review?.CalendarPlan is not { } plan || plan.Owner != ownerId || plan.PreviewId != preview.Id
                 || plan.Changes.Actions.Length == 0 || plan.Destination.Alias != preview.ConnectionAlias
@@ -106,25 +115,23 @@ internal sealed partial class PostgresJobQueue(
             }
             calendarPlan = plan;
             alias = plan.Destination.Alias;
-            key = JobAdmission.CalendarConfirmKey(preview.Id);
             replaySafe = false;
         }
-        if (request.Kind == JobKind.ApplyCleanupPlan)
+        if (request.Kind == MailJobKinds.ApplyCleanupPlan)
         {
             var preview = await db.Jobs.SingleOrDefaultAsync(j => j.Id == request.PreviewJobId
-                && (j.Kind == JobKind.BuildCleanupPreview || j.Kind == JobKind.AgenticCleanupTurn
-                    || j.Kind == JobKind.PrepareBriefingCleanup) && j.Status == WorkItemStatus.Completed, ct)
+                && (j.Kind == MailJobKinds.BuildCleanupPreview || j.Kind == MailJobKinds.AgenticCleanupTurn
+                    || j.Kind == MailJobKinds.PrepareBriefingCleanup) && j.Status == WorkItemStatus.Completed, ct)
                 ?? throw new InvalidOperationException("Confirm a completed cleanup preview before queueing cleanup.");
             alias = preview.ConnectionAlias;
-            if (preview.Kind == JobKind.PrepareBriefingCleanup && (alias != request.ConnectionAlias
+            if (preview.Kind == MailJobKinds.PrepareBriefingCleanup && (alias != request.ConnectionAlias
                 || !await InboxBriefingStore.IsCurrentPreviewAsync(db, cache, preview, ct)))
             {
                 throw new InvalidOperationException("The Inbox briefing changed. Prepare a new review.");
             }
-            key = JobAdmission.CleanupConfirmKey(preview.Id);
         }
 
-        if ((request.Kind == JobKind.PrepareBriefingCleanup) != (request.BriefingCleanup is not null)
+        if ((request.Kind == MailJobKinds.PrepareBriefingCleanup) != (request.BriefingCleanup is not null)
             || request.BriefingCleanup is { } briefingRequest && (alias is null || !Enum.IsDefined(briefingRequest.Scope)
                 || await InboxBriefingStore.ReadCurrentAsync(db, cache, alias, briefingRequest, ct) is null))
         {
@@ -135,28 +142,17 @@ internal sealed partial class PostgresJobQueue(
 
         if (alias is not null && !await db.AccountConnections.AnyAsync(a => a.Alias == alias, ct))
         {
-            if (request.Kind == JobKind.TriageInbox) throw new InboxTriageNotDueException();
+            if (request.Kind == MailJobKinds.TriageInbox) throw new InboxTriageNotDueException();
             throw new InvalidOperationException("The selected connection does not belong to this owner.");
         }
 
-        if (request.Kind == JobKind.SyncCalendar)
+        if (request.Kind == CalendarJobKinds.SyncCalendar && !await db.ConnectedAccounts.AnyAsync(a => a.ConnectionId == alias
+                && (a.Capabilities & ConnectedAccountCapabilities.Calendar) != 0, ct))
         {
-            var calendar = await db.ConnectedAccounts.Where(a => a.ConnectionId == alias
-                    && (a.Capabilities & ConnectedAccountCapabilities.Calendar) != 0)
-                .Select(a => new { a.Revision, a.CalendarSyncedAt }).SingleOrDefaultAsync(ct)
-                ?? throw new InvalidOperationException("Select an owned account with calendar access to refresh its calendars.");
-            // Rechecked under the owner lock: the account may have refreshed or reconnected since the scheduler listed it.
-            if (request.FirstCalendarSyncRevision is { } revision && (calendar.Revision != revision || calendar.CalendarSyncedAt is not null))
-            {
-                throw new InvalidOperationException("This connection no longer needs its first calendar refresh.");
-            }
-        }
-        else if (request.FirstCalendarSyncRevision is not null)
-        {
-            throw new InvalidOperationException("Only a calendar refresh can be a first calendar refresh.");
+            throw new InvalidOperationException("Select an owned account with calendar access to refresh its calendars.");
         }
 
-        if (request.MessageId is { } messageId && (request.Kind != JobKind.SummarizeMessages
+        if (request.MessageId is { } messageId && (request.Kind != MailJobKinds.SummarizeMessages
             || messageId.Length is 0 or > JobAdmission.MaxMessageIdLength
             || !await db.InboxMessages.AnyAsync(m => m.MailboxAlias == alias && m.ProviderMessageId == messageId, ct)))
         {
@@ -179,7 +175,7 @@ internal sealed partial class PostgresJobQueue(
             {
                 throw new InvalidOperationException("The request ID already belongs to a different job.");
             }
-            if (request.Kind == JobKind.PreviewCalendarChanges
+            if (request.Kind == CalendarJobKinds.PreviewCalendarChanges
                 && JsonSerializer.Deserialize<DashboardJobPayload>(existing.Payload)?.CalendarChange != request.CalendarChange)
             {
                 throw new CalendarChangeRejectedException("The request ID already belongs to a different calendar selection.");
@@ -200,17 +196,17 @@ internal sealed partial class PostgresJobQueue(
             return aliased;
         }
 
-        if (await ActiveJobAsync(db, request.Kind, alias, request.ScheduledNewsDueBeforeUtc, ct) is { } active)
+        if (await ActiveJobAsync(db, request.Kind, Coalescing(request.Kind), alias, request.ScheduledNewsDueBeforeUtc, ct) is { } active)
         {
             return await AcknowledgeAsAsync(locked, key, active, ct);
         }
 
-        Guid? triageConsent = request.Kind != JobKind.TriageInbox ? null
+        Guid? triageConsent = request.Kind != MailJobKinds.TriageInbox ? null
             : await InboxTriageStore.Due(db).Where(s => s.MailboxAlias == alias).Select(s => s.ConsentId).SingleOrDefaultAsync(ct)
                 ?? throw new InboxTriageNotDueException();
 
         string payload;
-        if (request.Kind == JobKind.RefreshNews)
+        if (request.Kind == NewsJobKinds.RefreshNews)
         {
             var ids = await db.NewsSubscriptions.Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
                 .OrderBy(feed => feed.Id).Select(feed => feed.Id).ToArrayAsync(ct);
@@ -222,7 +218,7 @@ internal sealed partial class PostgresJobQueue(
             payload = JsonSerializer.Serialize(new DashboardJobPayload(request.Source, request.Title, request.Description,
                 request.MessageId, request.Thread)
             {
-                CalendarChange = request.Kind == JobKind.PreviewCalendarChanges ? request.CalendarChange : null,
+                CalendarChange = request.Kind == CalendarJobKinds.PreviewCalendarChanges ? request.CalendarChange : null,
                 CalendarPreviewId = calendarPlan?.PreviewId,
                 CleanupChat = request.CleanupChat,
                 BriefingCleanup = request.BriefingCleanup,
@@ -230,8 +226,8 @@ internal sealed partial class PostgresJobQueue(
             });
         }
 
-        var job = NewJob(request.Kind, alias, key, replaySafe, payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
-        if (request.Kind == JobKind.ApplyCleanupPlan)
+        var job = NewJob(request.Kind, Lane(request.Kind, alias), alias, key, replaySafe, payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
+        if (request.Kind == MailJobKinds.ApplyCleanupPlan)
         {
             // The owner confirms the exact, unexpired preview they reviewed; it binds this one apply job.
             await CleanupPlanStore.ConfirmAsync(db, request.PreviewJobId!.Value, request.ConfirmationDigest, job.Id, _time.GetUtcNow(), ct);
@@ -248,16 +244,20 @@ internal sealed partial class PostgresJobQueue(
         return job;
     }
 
-    // The job a request is acknowledged as instead of queueing another, by the kind's JobAdmission.Coalescing scope.
-    private static Task<Job?> ActiveJobAsync(TayOsDbContext db, JobKind kind, string? alias, DateTimeOffset? newsDueBeforeUtc,
-        CancellationToken ct)
+    private string Lane(JobKind kind, string? alias) => Registration(kind)?.LaneFor(alias) ?? alias ?? "";
+
+    // The job a request is acknowledged as instead of queueing another, by the kind's registered coalescing.
+    private static Task<Job?> ActiveJobAsync(TayOsDbContext db, JobKind kind, JobCoalescing coalescing, string? alias,
+        DateTimeOffset? dueBeforeUtc, CancellationToken ct)
     {
         var active = db.Jobs.Where(j => j.Kind == kind && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running));
-        return JobAdmission.Coalescing(kind) switch
+        return coalescing switch
         {
             JobCoalescing.SameKind => active.OrderByDescending(j => j.Sequence).FirstOrDefaultAsync(ct),
             JobCoalescing.SameKindAndConnection => active.Where(j => j.ConnectionAlias == alias).OrderBy(j => j.Sequence).FirstOrDefaultAsync(ct),
-            JobCoalescing.NewsRefresh => ExistingNewsRefresh(db, newsDueBeforeUtc, ct),
+            JobCoalescing.SameKindOrFinishedSinceDue => CoalescingJobs(db.Jobs, kind, dueBeforeUtc)
+                .OrderByDescending(job => job.Status == WorkItemStatus.Queued || job.Status == WorkItemStatus.Running)
+                .ThenByDescending(job => job.Sequence).FirstOrDefaultAsync(ct),
             _ => Task.FromResult<Job?>(null)
         };
     }
@@ -265,7 +265,7 @@ internal sealed partial class PostgresJobQueue(
     // A repeated confirmation returns the original apply job only for the exact preview it confirmed.
     private static async Task RequireConfirmedDigestAsync(TayOsDbContext db, TabWorkRequest request, Job job, CancellationToken ct)
     {
-        if (request.Kind == JobKind.ApplyCleanupPlan && !await db.CleanupPlans.AnyAsync(p => p.Id == request.PreviewJobId
+        if (request.Kind == MailJobKinds.ApplyCleanupPlan && !await db.CleanupPlans.AnyAsync(p => p.Id == request.PreviewJobId
                 && p.ApplyJobId == job.Id && p.Digest == request.ConfirmationDigest, ct))
         {
             throw new InvalidOperationException("The preview changed after you reviewed it. Review it again before applying.");
@@ -292,14 +292,15 @@ internal sealed partial class PostgresJobQueue(
             return existing.ToSnapshot();
         }
 
-        // As in EnqueueAsync, retrying a News refresh or a digest while one is active is acknowledged as that job.
-        if (JobAdmission.Coalescing(original.Kind) is JobCoalescing.NewsRefresh or JobCoalescing.SameKind
-            && await ActiveJobAsync(db, original.Kind, original.ConnectionAlias, null, ct) is { } active)
+        // As in EnqueueAsync, retrying an owner-wide refresh or digest while one is active is acknowledged as that job.
+        var coalescing = Coalescing(original.Kind);
+        if (coalescing is JobCoalescing.SameKindOrFinishedSinceDue or JobCoalescing.SameKind
+            && await ActiveJobAsync(db, original.Kind, coalescing, original.ConnectionAlias, null, ct) is { } active)
         {
             return (await AcknowledgeAsAsync(locked, key, active, ct)).ToSnapshot();
         }
 
-        var job = NewJob(original.Kind, original.ConnectionAlias, key, original.ReplaySafe,
+        var job = NewJob(original.Kind, Lane(original.Kind, original.ConnectionAlias), original.ConnectionAlias, key, original.ReplaySafe,
             original.Payload, await PostgresJobSystemStore.DatabaseTimeAsync(db, ct));
         job.ExecutionId = original.ExecutionId;
         job.Checkpoint = original.Checkpoint;
@@ -313,27 +314,23 @@ internal sealed partial class PostgresJobQueue(
         return job.ToSnapshot();
     }
 
-    private static Job NewJob(JobKind kind, string? alias, string key, bool replaySafe, string payload, DateTimeOffset now)
+    private static Job NewJob(JobKind kind, string lane, string? alias, string key, bool replaySafe, string payload, DateTimeOffset now)
     {
         var id = Guid.NewGuid();
         return new Job
         {
             Id = id, ExecutionId = id, Kind = kind, ConnectionAlias = alias,
-            Lane = JobAdmission.Lane(kind, alias),
+            Lane = lane,
             IdempotencyKey = key, ReplaySafe = replaySafe, Payload = payload,
             CreatedAt = now, UpdatedAt = now, AvailableAt = now
         };
     }
 
-    internal static IQueryable<Job> CoalescingNewsJobs(IQueryable<Job> jobs, DateTimeOffset? dueBeforeUtc) =>
-        jobs.Where(job => job.Kind == JobKind.RefreshNews
+    /// <summary>Active jobs of <paramref name="kind"/>, and those that finished after a scheduled request was due.</summary>
+    internal static IQueryable<Job> CoalescingJobs(IQueryable<Job> jobs, JobKind kind, DateTimeOffset? dueBeforeUtc) =>
+        jobs.Where(job => job.Kind == kind
             && (job.Status == WorkItemStatus.Queued || job.Status == WorkItemStatus.Running
                 || (dueBeforeUtc != null && job.UpdatedAt > dueBeforeUtc)));
-
-    private static Task<Job?> ExistingNewsRefresh(TayOsDbContext db, DateTimeOffset? dueBeforeUtc, CancellationToken ct) =>
-        CoalescingNewsJobs(db.Jobs, dueBeforeUtc)
-            .OrderByDescending(job => job.Status == WorkItemStatus.Queued || job.Status == WorkItemStatus.Running)
-            .ThenByDescending(job => job.Sequence).FirstOrDefaultAsync(ct);
 
     private static Task<Job?> FindAliasedJobAsync(TayOsDbContext db, string key, CancellationToken ct) =>
         db.Jobs.SingleOrDefaultAsync(job => db.JobRequestAliases.Any(a => a.IdempotencyKey == key && a.JobId == job.Id), ct);

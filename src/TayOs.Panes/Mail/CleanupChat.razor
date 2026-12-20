@@ -63,7 +63,7 @@
     <div class="mailbox-actions">
         <button class="send-cleanup-chat" @onclick="() => State.SendChatAsync(Mailbox)"
                 disabled="@(string.IsNullOrWhiteSpace(Draft) || State.RequestPending(Mailbox.Alias) || Mailbox.LastSuccessAtUtc is null || State.Busy(Mailbox.Alias))">
-            @(State.IsActive(Mailbox.Alias, JobKind.AgenticCleanupTurn) ? "Copilot is working…" : "Ask Copilot")
+            @(State.IsActive(Mailbox.Alias, MailJobKinds.AgenticCleanupTurn) ? "Copilot is working…" : "Ask Copilot")
         </button>
         <button class="save-instruction" @onclick="() => State.SaveInstructionAsync(Mailbox, allMailboxes: false)"
                 disabled="@string.IsNullOrWhiteSpace(Draft)">Save for this mailbox</button>

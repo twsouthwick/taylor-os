@@ -371,7 +371,7 @@ public sealed class SyncInboxJobHandlerTests
         var enabled = new Harness(embeddings: true);
         await enabled.RunAsync();
         await enabled.Orchestrator.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r =>
-            r.Kind == JobKind.EmbedMessages && r.ConnectionAlias == Alias && r.Id == $"embed:{Alias}:{enabled.Execution.Id:N}"),
+            r.Kind == MailJobKinds.EmbedMessages && r.ConnectionAlias == Alias && r.Id == $"embed:{Alias}:{enabled.Execution.Id:N}"),
             Arg.Any<CancellationToken>());
     }
 
@@ -452,7 +452,7 @@ public sealed class SyncInboxJobHandlerTests
                 _ => null
             });
             List<JobHandlerRegistration> handlers = embeddings
-                ? [JobHandlerRegistration.For<DashboardJobPayload>(JobKind.EmbedMessages, replaySafe: true)]
+                ? [JobHandlerRegistration.For<DashboardJobPayload>(MailJobKinds.EmbedMessages, replaySafe: true)]
                 : [];
             var binder = new ConnectedAccountResolver(Accounts, settings, services.GetRequiredService<ConnectedAccountScopes>(),
                 tokenRefresher ?? new DelegatedTokenRefresher(), http, services, Time, Substitute.For<IOwnerChanges>(),
@@ -460,7 +460,7 @@ public sealed class SyncInboxJobHandlerTests
             Handler = new SyncInboxJobHandler(Accounts, binder, Inbox, Orchestrator, handlers, NullLogger<SyncInboxJobHandler>.Instance);
             Execution = new JobExecution(new JobSnapshot
             {
-                Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = JobKind.SyncInbox, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
+                Id = Guid.NewGuid(), OwnerId = Owner, ExecutionUser = TestUsers.Identity(Owner), Kind = MailJobKinds.SyncInbox, ConnectionAlias = Alias, LeaseToken = Guid.NewGuid()
             }, leases: null!);
         }
 

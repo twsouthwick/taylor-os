@@ -25,9 +25,19 @@ public sealed record JobResult(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public InboxBriefing? InboxBriefing { get; init; }
 
-    /// <summary>Platform-owned result sections, kept as saved JSON. Read them through their owner's typed accessors.</summary>
+    /// <summary>Other named result sections, saved as top-level JSON properties. Use <see cref="GetSection{T}"/> and <see cref="WithSection{T}"/>.</summary>
     [JsonExtensionData]
-    public Dictionary<string, JsonElement>? Extensions { get; init; }
+    public Dictionary<string, JsonElement>? Sections { get; init; }
+
+    /// <summary>The section saved as <paramref name="name"/>, or null when there isn't one.</summary>
+    public T? GetSection<T>(string name) where T : class =>
+        Sections?.TryGetValue(name, out var value) == true ? value.Deserialize<T>() : null;
+
+    /// <summary>A copy of this result with <paramref name="value"/> saved as <paramref name="name"/>.</summary>
+    public JobResult WithSection<T>(string name, T value) where T : class => this with
+    {
+        Sections = new(Sections ?? [], StringComparer.Ordinal) { [name] = JsonSerializer.SerializeToElement(value) }
+    };
 }
 
 /// <summary>A job's result and the message shown to the owner. The message must not contain credentials, prompts or mail text.</summary>
@@ -125,18 +135,6 @@ public sealed class JobReconnectException(string? userMessage = null, string err
 public sealed class JobFailedException(string errorCode, string userMessage)
     : JobFailureException(errorCode, userMessage);
 
-public static class AccountFeatureFailures
-{
-    /// <summary>
-    /// Maps a missing account feature to a job failure: one the grant or settings don't allow needs a reconnect in Accounts,
-    /// and one the provider can't do fails permanently.
-    /// </summary>
-    public static JobFailureException ToJobFailure(this FeatureUnavailableException exception) =>
-        exception.Reason == FeatureUnavailableReason.NotAllowed
-            ? new JobReconnectException("Reconnect the account in Accounts to allow this.", "feature_not_allowed")
-            : new JobFailedException("feature_not_supported", $"{exception.SourceKind} accounts don't support this.");
-}
-
 /// <summary>Which active job a new request is acknowledged as, instead of queueing another.</summary>
 public enum JobCoalescing
 {
@@ -154,19 +152,6 @@ public enum JobCoalescing
     /// was due, so a manual refresh also satisfies the schedule.
     /// </summary>
     SameKindOrFinishedSinceDue,
-}
-
-/// <summary>Whether a job runs for one connected account or for the owner as a whole.</summary>
-public enum JobConnection
-{
-    /// <summary>The request must name one of the owner's connections.</summary>
-    Required,
-
-    /// <summary>The request may name a connection.</summary>
-    Optional,
-
-    /// <summary>The job covers the owner as a whole and the request must not name a connection.</summary>
-    None,
 }
 
 /// <summary>
@@ -198,8 +183,6 @@ public sealed record JobRegistration
     public string? Lane { get; init; }
 
     public JobCoalescing Coalescing { get; init; }
-
-    public JobConnection Connection { get; init; }
 
     /// <summary>
     /// The idempotency key for a request, or null to use its request ID. A replayed request with the same key returns
@@ -237,30 +220,41 @@ public static class TayOsJobBuilderExtensions
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
-        /// Registers the handler for <paramref name="kind"/> and how the queue admits it. Registering a kind again keeps the
-        /// first registration.
+        /// Registers <typeparamref name="THandler"/> to run <paramref name="kind"/> jobs, and how the queue admits them.
+        /// Registering a kind again keeps the first registration.
         /// </summary>
+        /// <param name="replaySafe">Whether a failed or interrupted attempt can run again.</param>
+        /// <param name="lane">The owner-wide lane the kind runs in, or null for the job's connection lane.</param>
+        /// <param name="coalescing">Which active job a new request is acknowledged as, instead of queueing another.</param>
+        /// <param name="idempotencyKey">The key a request is deduplicated by, or null to use its request ID.</param>
         public ITayOsBuilder AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
-            JobCoalescing coalescing = JobCoalescing.None, JobConnection connection = JobConnection.Required,
-            Func<TabWorkRequest, string?>? idempotencyKey = null)
+            JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
-            var services = tayOs.Builder.Services;
-            services.TryAddScoped<THandler>();
-            if (!tayOs.Jobs.Any(job => job.Kind == kind))
+            tayOs.Builder.Services.AddJob<TPayload, THandler>(kind, replaySafe, lane, coalescing, idempotencyKey);
+            return tayOs;
+        }
+    }
+
+    extension(IServiceCollection services)
+    {
+        /// <inheritdoc cref="AddJob{TPayload, THandler}(ITayOsBuilder, JobKind, bool, string?, JobCoalescing, Func{TabWorkRequest, string?}?)"/>
+        public IServiceCollection AddJob<TPayload, THandler>(JobKind kind, bool replaySafe = false, string? lane = null,
+            JobCoalescing coalescing = JobCoalescing.None, Func<TabWorkRequest, string?>? idempotencyKey = null)
+            where TPayload : notnull where THandler : class, IJobHandler<TPayload>
+        {
+            if (!typeof(THandler).IsAbstract)
+            {
+                services.TryAddScoped<THandler>();
+            }
+            if (!services.Any(service => !service.IsKeyedService && service.ImplementationInstance is JobRegistration job && job.Kind == kind))
             {
                 services.AddSingleton(JobRegistration.For<TPayload, THandler>(kind, replaySafe) with
                 {
-                    Lane = lane, Coalescing = coalescing, Connection = connection, IdempotencyKey = idempotencyKey
+                    Lane = lane, Coalescing = coalescing, IdempotencyKey = idempotencyKey
                 });
             }
-            return tayOs;
+            return services;
         }
-
-        /// <summary>The job kinds registered so far.</summary>
-        public IEnumerable<JobRegistration> Jobs => tayOs.Builder.Services
-            .Where(service => !service.IsKeyedService && service.ServiceType == typeof(JobRegistration))
-            .Select(service => service.ImplementationInstance)
-            .OfType<JobRegistration>();
     }
 }

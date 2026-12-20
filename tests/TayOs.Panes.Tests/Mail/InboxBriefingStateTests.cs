@@ -81,7 +81,7 @@ public sealed class InboxBriefingStateTests
         Assert.True(state.Busy);
         await state.RefreshAsync(NotifyAsync);
         state.Dispose();
-        pending.SetResult(Job("refresh", WorkItemStatus.Queued, JobKind.DigestInboxBriefing));
+        pending.SetResult(Job("refresh", WorkItemStatus.Queued, MailJobKinds.DigestInboxBriefing));
         await refresh;
 
         Assert.True(refreshToken.IsCancellationRequested);
@@ -117,7 +117,7 @@ public sealed class InboxBriefingStateTests
         var planId = _sample.Plan.Id.ToString();
         var pending = new TaskCompletionSource<WorkItemProgress?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _jobs.QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>())
-            .Returns(Job(planId, WorkItemStatus.Queued, JobKind.PrepareBriefingCleanup));
+            .Returns(Job(planId, WorkItemStatus.Queued, MailJobKinds.PrepareBriefingCleanup));
         _jobs.GetByIdAsync(planId, Arg.Any<CancellationToken>()).Returns(pending.Task);
         _inputs.ReadPlanAsync(Work, _sample.Plan.Id, Arg.Any<CancellationToken>()).Returns(_sample.Plan);
         using var state = CreateState();
@@ -125,15 +125,15 @@ public sealed class InboxBriefingStateTests
 
         var review = state.ReviewAsync(BriefingCleanupScope.All, false, () => Task.CompletedTask);
         Assert.True(state.Busy);
-        await state.SetInputsAsync(Owner, Work, [Job(planId, WorkItemStatus.Completed, JobKind.PrepareBriefingCleanup)]);
-        pending.SetResult(Job(planId, WorkItemStatus.Queued, JobKind.PrepareBriefingCleanup));
+        await state.SetInputsAsync(Owner, Work, [Job(planId, WorkItemStatus.Completed, MailJobKinds.PrepareBriefingCleanup)]);
+        pending.SetResult(Job(planId, WorkItemStatus.Queued, MailJobKinds.PrepareBriefingCleanup));
         await review;
 
         Assert.Same(_sample.Plan, state.Plan);
         Assert.False(state.Busy);
-        await _jobs.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.PrepareBriefingCleanup),
+        await _jobs.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == MailJobKinds.PrepareBriefingCleanup),
             Arg.Any<CancellationToken>());
-        await _jobs.DidNotReceive().QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == JobKind.ApplyCleanupPlan),
+        await _jobs.DidNotReceive().QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == MailJobKinds.ApplyCleanupPlan),
             Arg.Any<CancellationToken>());
     }
 
@@ -142,7 +142,7 @@ public sealed class InboxBriefingStateTests
     {
         var pending = new TaskCompletionSource<InboxBriefing?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _inputs.ReadAsync(Work, Arg.Any<CancellationToken>()).Returns(pending.Task);
-        var job = Job("refresh", WorkItemStatus.Completed, JobKind.DigestInboxBriefing);
+        var job = Job("refresh", WorkItemStatus.Completed, MailJobKinds.DigestInboxBriefing);
         using var state = CreateState();
 
         var load = state.SetInputsAsync(Owner, Work, [job with { Summaries = [new("briefing", "Inbox", "Ready")] }]);

@@ -22,17 +22,19 @@ internal interface IJobLeaseStore
     JobResult? ReadResult(JobSnapshot job);
 }
 
-internal interface IInboxSyncScheduleStore
+internal interface IAccountSyncScheduleStore
 {
-    Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct);
-
-    Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListPendingTriageAsync(CancellationToken ct);
-
     /// <summary>
-    /// Connections with calendar access that have never refreshed their calendars and have no calendar refresh
-    /// job yet, so connecting an account starts its first calendar sync without a separate step.
+    /// Every owner's connections that are due a <paramref name="kind"/> job: none is queued or running, none was queued
+    /// after <paramref name="dueBefore"/>, and the latest didn't end asking for a reconnect. The caller still checks that
+    /// each account has the schedule's feature, in its owner's scope.
     /// </summary>
-    Task<IReadOnlyList<(TayOsUser User, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct);
+    Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListDueAsync(JobKind kind, DateTimeOffset dueBefore, CancellationToken ct);
+}
+
+internal interface IInboxTriageScheduleStore
+{
+    Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListPendingTriageAsync(CancellationToken ct);
 }
 
 internal interface INewsRefreshScheduleStore
@@ -46,7 +48,7 @@ internal interface INewsRefreshScheduleStore
 /// </summary>
 internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbContext> contexts, IOptions<JobRunnerOptions> options,
     IOwnerChangePublisher changes, JobSignals signals, ProtectedCache cache)
-    : IJobClaimStore, IJobLeaseStore, IInboxSyncScheduleStore, INewsRefreshScheduleStore
+    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore, IInboxTriageScheduleStore, INewsRefreshScheduleStore
 {
     private readonly JobRunnerOptions _options = options.Value;
 
@@ -59,7 +61,8 @@ internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbCo
         });
         services.TryAddScoped<IJobClaimStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
         services.TryAddScoped<IJobLeaseStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
-        services.TryAddScoped<IInboxSyncScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
+        services.TryAddScoped<IAccountSyncScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
+        services.TryAddScoped<IInboxTriageScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
         services.TryAddScoped<INewsRefreshScheduleStore>(sp => sp.GetRequiredService<PostgresJobSystemStore>());
     }
 
@@ -124,16 +127,18 @@ internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbCo
             : snapshot;
     }
 
-    public async Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListDueAsync(DateTimeOffset dueBefore, CancellationToken ct)
+    public async Task<IReadOnlyList<(TayOsUser User, string Alias)>> ListDueAsync(JobKind kind, DateTimeOffset dueBefore,
+        CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        // This cross-owner read only identifies scheduling candidates; each job runs owner-scoped.
+        // This cross-owner read only identifies scheduling candidates; each job is queued and runs owner-scoped, and the
+        // queue rechecks the connection under the owner's lock.
+        var jobs = db.Jobs.IgnoreQueryFilters();
         var due = await db.ConnectedAccounts.IgnoreQueryFilters().AsNoTracking()
-            .Where(a => (a.Capabilities & ConnectedAccountCapabilities.Mail) != 0)
-            .Where(a => !db.InboxSyncStates.IgnoreQueryFilters().Any(s => s.OwnerId == a.OwnerId && s.MailboxAlias == a.ConnectionId
-                && (s.Status == InboxSyncStatus.Reconnect || s.LastAttemptAtUtc > dueBefore)))
-            .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
-                && j.Kind == JobKind.SyncInbox && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)))
+            .Where(a => !jobs.Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId && j.Kind == kind
+                && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running || j.CreatedAt > dueBefore)))
+            .Where(a => jobs.Where(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId && j.Kind == kind)
+                .OrderByDescending(j => j.Sequence).Select(j => (WorkItemStatus?)j.Status).FirstOrDefault() != WorkItemStatus.Reconnect)
             .Select(a => new { a.OwnerId, a.ConnectionId }).ToListAsync(ct);
         return due.Select(a => (TayOsUser.FromDatabaseOwner(a.OwnerId), a.ConnectionId)).ToList();
     }
@@ -148,35 +153,11 @@ internal sealed partial class PostgresJobSystemStore(IDbContextFactory<TayOsDbCo
         return candidates.Select(s => (TayOsUser.FromDatabaseOwner(s.OwnerId), s.MailboxAlias)).ToArray();
     }
 
-    public async Task<IReadOnlyList<(TayOsUser User, string Alias, Guid Revision)>> ListFirstCalendarSyncsAsync(CancellationToken ct)
-    {
-        await using var db = await contexts.CreateDbContextAsync(ct);
-        // Like ListDueAsync, this cross-owner read only identifies candidates; the queue rechecks ownership, access and
-        // eligibility under the owner's lock.
-        var candidates = await db.ConnectedAccounts.IgnoreQueryFilters().AsNoTracking()
-            .Where(a => (a.Capabilities & ConnectedAccountCapabilities.Calendar) != 0 && a.CalendarSyncedAt == null)
-            .Where(a => !db.Jobs.IgnoreQueryFilters().Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.ConnectionId
-                && j.Kind == JobKind.SyncCalendar && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running)))
-            .Select(a => new { a.OwnerId, a.ConnectionId, a.Revision }).ToListAsync(ct);
-        if (candidates.Count == 0)
-        {
-            return [];
-        }
-
-        // Each grant revision gets one attempt, so an attempt that ended in Reconnect doesn't block the renewed grant.
-        var keys = candidates.Select(a => JobAdmission.RequestKey(JobAdmission.FirstCalendarSyncRequestId(a.ConnectionId, a.Revision))).ToList();
-        var attempted = (await db.Jobs.IgnoreQueryFilters().Where(j => keys.Contains(j.IdempotencyKey)).Select(j => j.IdempotencyKey)
-            .Concat(db.JobRequestAliases.IgnoreQueryFilters().Where(a => keys.Contains(a.IdempotencyKey)).Select(a => a.IdempotencyKey))
-            .ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
-        return candidates.Where(a => !attempted.Contains(JobAdmission.RequestKey(JobAdmission.FirstCalendarSyncRequestId(a.ConnectionId, a.Revision))))
-            .Select(a => (TayOsUser.FromDatabaseOwner(a.OwnerId), a.ConnectionId, a.Revision)).ToList();
-    }
-
     public async Task<IReadOnlyList<TayOsUser>> ListDueOwnersAsync(DateTimeOffset dueBefore, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         // Only owner IDs cross scopes; the queue rechecks eligibility under the owner's lock.
-        var coalescing = PostgresJobQueue.CoalescingNewsJobs(db.Jobs.IgnoreQueryFilters(), dueBefore);
+        var coalescing = PostgresJobQueue.CoalescingJobs(db.Jobs.IgnoreQueryFilters(), NewsJobKinds.RefreshNews, dueBefore);
         var owners = await db.NewsSubscriptions.IgnoreQueryFilters().Where(feed => !feed.IsPaused && !feed.FeedSignInRequired)
             .Select(feed => feed.OwnerId).Union(db.NewsOpmlLists.IgnoreQueryFilters().Select(list => list.OwnerId)).Distinct()
             .Where(owner => !coalescing.Any(job => job.OwnerId == owner)).ToListAsync(ct);

@@ -82,10 +82,10 @@
         @foreach (var mailbox in _inbox.Overview.Mailboxes)
         {
             <MailboxCard @key="mailbox.Alias" Mailbox="mailbox" Freshness="@MailFormat.Freshness(mailbox, Time.GetUtcNow())"
-                         Syncing="_session.IsActive(mailbox.Alias, JobKind.SyncInbox)" Classifying="_session.IsActive(mailbox.Alias, JobKind.ClassifyMessages)"
+                         Syncing="_session.IsActive(mailbox.Alias, MailJobKinds.SyncInbox)" Classifying="_session.IsActive(mailbox.Alias, MailJobKinds.ClassifyMessages)"
                          RequestPending="_session.Busy.Contains(mailbox.Alias)"
-                         OnSync="() => _inbox.QueueMailboxJobAsync(mailbox, JobKind.SyncInbox)"
-                         OnClassify="() => _inbox.QueueMailboxJobAsync(mailbox, JobKind.ClassifyMessages)" />
+                         OnSync="() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.SyncInbox)"
+                         OnClassify="() => _inbox.QueueMailboxJobAsync(mailbox, MailJobKinds.ClassifyMessages)" />
         }
     </text>;
 
@@ -110,7 +110,7 @@
             return;
         }
         // Syncs, triage and reconnects publish these; the poll fallback also retries a failed load.
-        Watch([ChangeTopic.Inbox(), ChangeTopic.Account()], ReloadAsync);
+        Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], ReloadAsync);
         await _inbox.LoadAsync();
     }
 
@@ -119,8 +119,8 @@
         _session.WorkItems = Context.WorkItems;
         // Classification and cleanup jobs save results that don't publish an Inbox change, so reload when they change state.
         var fingerprint = string.Join("|", Context.WorkItems
-            .Where(item => item.Kind is JobKind.ClassifyMessages or JobKind.BuildCleanupPreview or JobKind.ApplyCleanupPlan
-                or JobKind.AgenticCleanupTurn)
+            .Where(item => item.Kind.IsAnyOf(MailJobKinds.ClassifyMessages, MailJobKinds.BuildCleanupPreview,
+                MailJobKinds.ApplyCleanupPlan, MailJobKinds.AgenticCleanupTurn))
             .Select(item => $"{item.Id}:{item.Status}:{item.UpdatedAt.UtcTicks}"));
         if (_session.SignedIn && _jobFingerprint is not null && fingerprint != _jobFingerprint)
         {

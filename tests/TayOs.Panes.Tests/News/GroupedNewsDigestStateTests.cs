@@ -230,7 +230,7 @@ public sealed class GroupedNewsDigestStateTests
     private static NewsGroupedDigest DigestAt(DateTimeOffset end) => new(end.AddDays(-1), end, "fixture", "v1", [], false);
 
     private static WorkItemProgress Job(string id, WorkItemStatus status = WorkItemStatus.Completed) =>
-        new(id, "news", "Refresh News digest", status, status == WorkItemStatus.Completed ? 100 : 50, "", Now, [], [], JobKind.DigestNews);
+        new(id, "news", "Refresh News digest", status, status == WorkItemStatus.Completed ? 100 : 50, "", Now, [], [], NewsJobKinds.DigestNews);
 
     private sealed class Store : INewsGroupedDigestReader, INewsPreferenceSettings
     {
