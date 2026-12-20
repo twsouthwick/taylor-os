@@ -68,19 +68,39 @@ public sealed class DbModelPluginTests
     [Fact]
     public void PlatformEntitiesCantReferencePluginEntities()
     {
-        using var db = CreateContext(Guid.NewGuid(), new TestPlugin(), new PlatformReferencingPlugin());
+        using var db = CreateContext(Guid.NewGuid(), new PlatformReferencingPlugin());
 
         var error = Assert.Throws<InvalidOperationException>(() => db.Model);
-        Assert.Contains("Platform entity AccountConnection can't reference TestPluginNote", error.Message);
+        Assert.Contains("Platform entity AccountConnection can't reference PluginTarget", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PluginsCantReferenceEachOther(bool referenceFirst)
+    {
+        IDbModelBuilderPlugin[] plugins = referenceFirst
+            ? [new CrossPluginReference(), new TestPlugin()]
+            : [new TestPlugin(), new CrossPluginReference()];
+        using var db = CreateContext(Guid.NewGuid(), plugins);
+
+        var error = Assert.Throws<InvalidOperationException>(() => db.Model);
+        Assert.Contains("both configure TestPluginNote", error.Message);
+        Assert.Contains("'cross'", error.Message);
+        Assert.Contains("'test_plugin'", error.Message);
     }
 
     [Fact]
-    public void PluginsCantReferenceEachOther()
+    public void OwnedEntitiesMatchTheirOwnerOnUpdatesAndDeletes()
     {
-        using var db = CreateContext(Guid.NewGuid(), new TestPlugin(), new CrossPluginReference());
+        using var db = CreateContext(Guid.NewGuid(), new TestPlugin());
 
-        var error = Assert.Throws<InvalidOperationException>(() => db.Model);
-        Assert.Contains("plugin 'cross' can't reference TestPluginNote from plugin 'test_plugin'", error.Message);
+        Assert.All(db.Model.GetEntityTypes().Where(type => typeof(IOwnedEntity).IsAssignableFrom(type.ClrType) && type.BaseType is null),
+            type =>
+            {
+                var owner = type.FindProperty(nameof(IOwnedEntity.OwnerId))!;
+                Assert.True(owner.IsConcurrencyToken || type.FindPrimaryKey()!.Properties.Contains(owner), type.DisplayName());
+            });
     }
 
     [Fact]
@@ -109,7 +129,12 @@ public sealed class DbModelPluginTests
         public string Name => "platform_reference";
 
         public void Configure(ModelBuilder modelBuilder) =>
-            modelBuilder.Entity<AccountConnection>().HasOne<TestPluginNote>().WithMany().HasForeignKey("NoteId");
+            modelBuilder.Entity<AccountConnection>().HasOne<PluginTarget>().WithMany().HasForeignKey("TargetId");
+    }
+
+    private sealed class PluginTarget
+    {
+        public Guid Id { get; set; }
     }
 
     private sealed class CrossPluginReference : IDbModelBuilderPlugin

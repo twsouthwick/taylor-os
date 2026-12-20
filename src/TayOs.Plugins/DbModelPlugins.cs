@@ -85,23 +85,72 @@ internal static class DbModelPlugins
     internal static IReadOnlyList<IDbModelBuilderPlugin> From(DbContextOptions options) =>
         options.FindExtension<DbModelPluginsExtension>()?.Plugins ?? [];
 
-    /// <summary>Runs <paramref name="plugin"/> and marks the entity types it added as its own, in its schema.</summary>
-    internal static void Apply(ModelBuilder modelBuilder, IDbModelBuilderPlugin plugin)
+    /// <summary>
+    /// Runs <paramref name="plugins"/> in order and marks each entity type as the plugin's that configures it, in that
+    /// plugin's schema. Ownership doesn't depend on registration order or relationship discovery: each plugin first runs
+    /// alone on a platform model from <paramref name="platform"/>, and an entity two plugins configure is rejected.
+    /// </summary>
+    internal static void Apply(ModelBuilder modelBuilder, IReadOnlyCollection<IDbModelBuilderPlugin> plugins,
+        Func<ModelBuilder> platform)
     {
-        if (string.IsNullOrWhiteSpace(plugin.Name))
+        var platformTypes = modelBuilder.Model.GetEntityTypes().Select(type => type.Name).ToHashSet(StringComparer.Ordinal);
+        var owners = new Dictionary<string, IDbModelBuilderPlugin>(StringComparer.Ordinal);
+        foreach (var plugin in plugins)
         {
-            throw new InvalidOperationException($"Database model plugin {plugin.GetType().Name} needs a name.");
+            if (string.IsNullOrWhiteSpace(plugin.Name))
+            {
+                throw new InvalidOperationException($"Database model plugin {plugin.GetType().Name} needs a name.");
+            }
+
+            var alone = platform();
+            plugin.Configure(alone);
+            foreach (var entityType in alone.Model.GetEntityTypes().Where(type => !platformTypes.Contains(type.Name) && IsConfigured(type)))
+            {
+                if (owners.TryGetValue(entityType.Name, out var other) && other != plugin)
+                {
+                    throw new InvalidOperationException(
+                        $"Database model plugins '{other.Name}' and '{plugin.Name}' both configure {entityType.DisplayName()}. " +
+                        "A plugin can't reference or configure another plugin's entities.");
+                }
+                owners[entityType.Name] = plugin;
+            }
         }
 
-        var existing = modelBuilder.Model.GetEntityTypes().ToHashSet();
-        plugin.Configure(modelBuilder);
-        foreach (var entityType in modelBuilder.Model.GetEntityTypes().Where(type => !existing.Contains(type)))
+        foreach (var plugin in plugins)
         {
-            entityType.SetAnnotation(PluginAnnotation, plugin.Name);
-            if (plugin.Schema is { } schema && entityType.BaseType is null && !entityType.IsOwned() && entityType.GetSchema() is null)
+            plugin.Configure(modelBuilder);
+        }
+
+        foreach (var entityType in modelBuilder.Model.GetEntityTypes().Where(type => !platformTypes.Contains(type.Name)))
+        {
+            if (owners.TryGetValue(entityType.Name, out var owner))
             {
-                entityType.SetSchema(schema);
+                Own(entityType, owner);
+                continue;
             }
+
+            // EF adds entity types such as many-to-many join entities by convention. They belong to the plugin whose
+            // entities they join; anything else is an entity no plugin configures.
+            var principals = entityType.GetForeignKeys()
+                .Select(key => owners.GetValueOrDefault(key.PrincipalEntityType.Name)?.Name).Distinct().ToArray();
+            if (principals is not [{ } joined])
+            {
+                throw new InvalidOperationException(
+                    $"No registered database model plugin configures {entityType.DisplayName()}, which a plugin reaches.");
+            }
+            entityType.SetAnnotation(PluginAnnotation, joined);
+        }
+    }
+
+    private static bool IsConfigured(IMutableEntityType entityType) =>
+        ((IConventionEntityType)entityType).GetConfigurationSource() != ConfigurationSource.Convention;
+
+    private static void Own(IMutableEntityType entityType, IDbModelBuilderPlugin plugin)
+    {
+        entityType.SetAnnotation(PluginAnnotation, plugin.Name);
+        if (plugin.Schema is { } schema && entityType.BaseType is null && !entityType.IsOwned() && entityType.GetSchema() is null)
+        {
+            entityType.SetSchema(schema);
         }
     }
 

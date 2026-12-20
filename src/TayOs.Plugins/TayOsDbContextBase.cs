@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 
 namespace TayOs.Data;
 
@@ -50,10 +51,12 @@ public abstract class TayOsDbContextBase : DbContext
     protected sealed override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ConfigurePlatform(modelBuilder);
-        foreach (var plugin in _plugins)
+        DbModelPlugins.Apply(modelBuilder, _plugins, () =>
         {
-            DbModelPlugins.Apply(modelBuilder, plugin);
-        }
+            var platform = new ModelBuilder(ConventionSet.CreateConventionSet(this));
+            ConfigurePlatform(platform);
+            return platform;
+        });
 
         foreach (var entityType in modelBuilder.Model.GetEntityTypes())
         {
@@ -80,6 +83,13 @@ public abstract class TayOsDbContextBase : DbContext
                 Expression.Equal(ownerId, Expression.Convert(Expression.Property(entity, nameof(IOwnedEntity.OwnerId)), typeof(Guid?))),
                 entity);
             modelBuilder.Entity(entityType.ClrType).HasQueryFilter(OwnerFilter, filter);
+
+            // Updates and deletes match the owner too, so a detached entity with another owner's key changes no row.
+            var owner = entityType.FindProperty(nameof(IOwnedEntity.OwnerId))!;
+            if (entityType.FindPrimaryKey()?.Properties.Contains(owner) != true)
+            {
+                owner.IsConcurrencyToken = true;
+            }
         }
     }
 

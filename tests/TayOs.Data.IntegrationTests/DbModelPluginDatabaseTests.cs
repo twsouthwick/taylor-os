@@ -71,9 +71,28 @@ public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
             Assert.Equal((alice, "alice's note"), (note.OwnerId, note.Text));
         }
 
+        var bobsNote = new TestPluginNote { Id = Guid.NewGuid(), ConnectionAlias = "personal", Text = "bob's note" };
         await using (var bobDb = await contexts.For(bob).CreateDbContextAsync())
         {
             Assert.Empty(await bobDb.TestPluginNotes.ToListAsync());
+            bobDb.TestPluginNotes.Add(bobsNote);
+            await bobDb.SaveChangesAsync();
+        }
+
+        // A detached note with Bob's key but Alice's owner changes no row in Alice's context.
+        await using (var aliceDb = await contexts.For(alice).CreateDbContextAsync())
+        {
+            aliceDb.TestPluginNotes.Update(new TestPluginNote { Id = bobsNote.Id, OwnerId = alice, ConnectionAlias = "personal", Text = "changed" });
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => aliceDb.SaveChangesAsync());
+        }
+        await using (var aliceDb = await contexts.For(alice).CreateDbContextAsync())
+        {
+            aliceDb.TestPluginNotes.Remove(new TestPluginNote { Id = bobsNote.Id, OwnerId = alice, ConnectionAlias = "personal", Text = "" });
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => aliceDb.SaveChangesAsync());
+        }
+        await using (var bobDb = await contexts.CreateDbContextAsync(bob))
+        {
+            Assert.Equal("bob's note", Assert.Single(await bobDb.TestPluginNotes.ToListAsync()).Text);
         }
     }
 }

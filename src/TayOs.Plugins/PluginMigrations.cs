@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -39,7 +40,12 @@ public class PluginMigrationsDbContext<TPlugin> : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         PlatformTables.Map(modelBuilder);
-        DbModelPlugins.Apply(modelBuilder, Plugin);
+        DbModelPlugins.Apply(modelBuilder, [Plugin], () =>
+        {
+            var platform = new ModelBuilder(ConventionSet.CreateConventionSet(this));
+            PlatformTables.Map(platform);
+            return platform;
+        });
         foreach (var entityType in modelBuilder.Model.GetEntityTypes().Where(type => type.PluginName() is null))
         {
             entityType.SetIsTableExcludedFromMigrations(true);
