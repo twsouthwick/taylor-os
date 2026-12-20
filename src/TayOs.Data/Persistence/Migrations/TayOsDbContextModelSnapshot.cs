@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220074704_MoveMailToModule";
+    public override string LastMigrationId => "20261220094833_ProtectJobInput";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -314,6 +314,9 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int>("Progress")
                     .HasColumnType("integer");
+
+                b.Property<string>("ProtectedInput")
+                    .HasColumnType("text");
 
                 b.Property<bool>("ReplaySafe")
                     .HasColumnType("boolean");
