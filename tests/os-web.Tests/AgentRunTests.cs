@@ -248,19 +248,22 @@ public sealed class AgentRunTests(PostgresFixture postgres)
         var definition = new AgentDefinitionSnapshot("briefing", "v1", "Generate a result.", []);
         var completed = await runs.StartAsync("completed", definition, AgentRunTrigger.Manual, true, default);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+        var queued = await runs.StartAsync("queued", definition, AgentRunTrigger.Manual, true, default);
+        Assert.Null((await history.ReadAsync(queued, default))!.LastSuccessful);
         Assert.True(await worker.ClaimAndRunAsync(default));
         var retained = (await history.ReadAsync(completed, default))!;
         var clock = new FakeTimeProvider(retained.Run.CompletedAt!.Value.AddDays(30).AddSeconds(-1));
         var retention = new DatabaseRetentionStore(factory, clock);
         await retention.PruneAsync(default);
         Assert.Equal("Synthetic result.", (await history.ReadAsync(completed, default))!.Result!.Text);
+        Assert.Equal("Synthetic result.", (await history.ReadAsync(queued, default))!.LastSuccessful!.Text);
 
-        var queued = await runs.StartAsync("queued", definition, AgentRunTrigger.Manual, true, default);
         var other = await bobScope.ServiceProvider.GetRequiredService<AgentRunService>()
             .StartAsync("queued", definition, AgentRunTrigger.Cron, true, default);
         clock.Advance(TimeSpan.FromSeconds(1));
         await retention.PruneAsync(default);
         Assert.Null(await history.ReadAsync(completed, default));
+        Assert.Null((await history.ReadAsync(queued, default))!.LastSuccessful);
         Assert.Equal(queued, Assert.Single((await history.ListAsync(null, default)).Runs).Id);
 
         var recent = await runs.StartAsync("recent", definition, AgentRunTrigger.Manual, true, default);

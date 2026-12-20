@@ -12,6 +12,7 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
     IAgentOrchestratorService jobs, ILogger<AgentRunsPaneSource> logger) : IAgentRunsPaneSource
 {
     private const int PageSize = 50;
+    private SuccessLookup? _successLookup;
 
     public async Task<AgentRunPage> ListAsync(long? beforeSequence, CancellationToken ct)
     {
@@ -42,21 +43,40 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
             return new(summary, Result(current, input?.Definition.Revision ?? "Unavailable"), null);
         }
 
-        if (input is not null)
+        var previous = input is null ? null : await FindLastSuccessfulAsync(runs, input.Definition.Id, ct);
+        return new(summary, null, previous);
+    }
+
+    private async Task<AgentRunResult?> FindLastSuccessfulAsync(IQueryable<Job> runs, string definitionId, CancellationToken ct)
+    {
+        var successes = runs.Where(job => job.Status == WorkItemStatus.Completed)
+            .OrderByDescending(job => job.CompletedAt).ThenByDescending(job => job.Sequence);
+        // The ordered IDs invalidate both hits and misses on completion or pruning, without rereading snapshots or results.
+        var candidates = await successes.Select(job => job.Id).ToArrayAsync(ct);
+        var lookup = _successLookup;
+        if (lookup is null || lookup.DefinitionId != definitionId || !candidates.AsSpan().SequenceEqual(lookup.Candidates))
         {
-            // The definition ID lives in the protected snapshot. Walk successful runs newest first rather than exposing it in the queue payload.
-            var successes = runs.Where(job => job.Status == WorkItemStatus.Completed)
-                .OrderByDescending(job => job.CompletedAt).ThenByDescending(job => job.Sequence);
-            await foreach (var candidate in successes.AsAsyncEnumerable().WithCancellation(ct))
+            SuccessMatch? match = null;
+            if (candidates.Length > 0)
             {
-                if (AgentRunStore.ReadInput(candidate, protection)?.Definition is { } definition && definition.Id == input.Definition.Id)
+                var snapshots = successes.Where(job => candidates.Contains(job.Id))
+                    .Select(job => new { job.Id, job.OwnerId, job.ExecutionId, job.ProtectedInput });
+                await foreach (var candidate in snapshots.AsAsyncEnumerable().WithCancellation(ct))
                 {
-                    return new(summary, null, Result(candidate, definition.Revision));
+                    if (AgentRunStore.ReadInput(candidate.OwnerId, candidate.ExecutionId, candidate.ProtectedInput, protection)
+                        ?.Definition is { } definition && definition.Id == definitionId)
+                    {
+                        match = new(candidate.Id, definition.Revision);
+                        break;
+                    }
                 }
             }
+            _successLookup = lookup = new(definitionId, candidates, match);
         }
 
-        return new(summary, null, null);
+        return lookup.Match is { } found && await successes.FirstOrDefaultAsync(job => job.Id == found.Id, ct) is { } job
+            ? Result(job, found.Revision)
+            : null;
     }
 
     public async Task<bool> CancelAsync(Guid id, CancellationToken ct)
@@ -99,6 +119,9 @@ internal sealed class AgentRunsPaneSource(IUserDbContextFactory contexts, Protec
         logger.LogWarning("The saved result for agent run {JobId} could not be read.", job.Id);
         return unreadable;
     }
+
+    private sealed record SuccessMatch(Guid Id, string Revision);
+    private sealed record SuccessLookup(string DefinitionId, Guid[] Candidates, SuccessMatch? Match);
 }
 
 internal static class AgentRunsPaneInputs

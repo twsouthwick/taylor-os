@@ -133,13 +133,16 @@ internal sealed class AgentRunStore(IUserDbContextFactory contexts, ProtectedCac
         return (job, ReadInput(job, protection) ?? throw UnreadableConfiguration());
     }
 
-    internal static AgentRunInput? ReadInput(Job job, ProtectedCache protection)
+    internal static AgentRunInput? ReadInput(Job job, ProtectedCache protection) =>
+        ReadInput(job.OwnerId, job.ExecutionId, job.ProtectedInput, protection);
+
+    internal static AgentRunInput? ReadInput(Guid ownerId, Guid executionId, string? protectedInput, ProtectedCache protection)
     {
-        if (job.ProtectedInput is { } ciphertext)
+        if (protectedInput is { } ciphertext)
         {
             try
             {
-                var json = protection.ForJobInput(job.OwnerId, job.ExecutionId).Unprotect(ciphertext);
+                var json = protection.ForJobInput(ownerId, executionId).Unprotect(ciphertext);
                 if (JsonSerializer.Deserialize<AgentRunInput>(json) is { IsValid: true } input)
                 {
                     return input;
