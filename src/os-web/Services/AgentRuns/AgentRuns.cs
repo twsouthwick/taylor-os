@@ -39,10 +39,16 @@ internal sealed record AgentDefinitionSnapshot(string Id, string Revision, strin
     public string? PrivateTitle { get; init; }
 }
 
+/// <summary>The schedule revision and due instant a cron run was dispatched for.</summary>
+internal sealed record AgentScheduleSlot(Guid ScheduleId, int Revision, DateTimeOffset DueUtc);
+
 internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot Definition, AgentRunTrigger Trigger,
     bool HostedInferenceApproved, AgentRunAuthorization? Authorization = null)
 {
+    public AgentScheduleSlot? Schedule { get; init; }
+
     internal bool IsValid => SnapshotId != Guid.Empty && Enum.IsDefined(Trigger)
+        && (Schedule is null || (Trigger == AgentRunTrigger.Cron && Schedule.ScheduleId != Guid.Empty && Schedule.Revision > 0))
         && Definition is not null && IsReference(Definition.Id, 128) && IsReference(Definition.Revision, 128)
         && !string.IsNullOrWhiteSpace(Definition.Instructions) && Definition.Instructions.Length <= 16_000
         && (Definition.PrivateTitle is null || (Definition.BuiltInTitle is null && IsReference(Definition.PrivateTitle, 160)))
@@ -83,14 +89,15 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
         => Guid.Parse((await QueueAsync(requestId, definition, trigger, allowHostedInference, ct, authorization)).Id);
 
     internal async Task<WorkItemProgress> QueueAsync(string requestId, AgentDefinitionSnapshot definition,
-        AgentRunTrigger trigger, bool allowHostedInference, CancellationToken ct, AgentRunAuthorization? authorization = null)
+        AgentRunTrigger trigger, bool allowHostedInference, CancellationToken ct, AgentRunAuthorization? authorization = null,
+        AgentScheduleSlot? schedule = null)
     {
         if (!allowHostedInference)
         {
             throw new InvalidOperationException("Authorize sending the selected inputs to hosted Copilot before starting an agent.");
         }
 
-        var input = new AgentRunInput(Guid.NewGuid(), definition, trigger, allowHostedInference, authorization);
+        var input = new AgentRunInput(Guid.NewGuid(), definition, trigger, allowHostedInference, authorization) { Schedule = schedule };
         if (!input.IsValid)
         {
             throw new ArgumentException("The agent definition revision or run configuration is invalid.", nameof(definition));
@@ -162,11 +169,24 @@ internal sealed class AgentRunAdmission(AgentRunToolBindings tools, BuiltInAgent
         {
             input = input with { Authorization = await tools.AuthorizeAsync(input.Definition.Tools, ct) };
         }
+        if (input.Trigger == AgentRunTrigger.Cron)
+        {
+            // A cron run needs a persisted, enabled schedule at the same revision and an unhandled due instant.
+            await AgentScheduleStore.AdmitAsync((TayOsDbContext)db, input.Schedule, ct);
+        }
         return new(null)
         {
             ProtectedInput = JsonSerializer.Serialize(input),
             Payload = JsonSerializer.Serialize(new AgentRunPayload(input.SnapshotId))
         };
+    }
+
+    public async Task OnQueuedAsync(TabWorkRequest request, Guid jobId, TayOsDbContextBase db, CancellationToken ct)
+    {
+        if (Read(request).Schedule is { } slot)
+        {
+            await AgentScheduleStore.RecordQueuedAsync((TayOsDbContext)db, slot, jobId, ct);
+        }
     }
 
     internal static AgentRunInput Read(TabWorkRequest request)
@@ -259,6 +279,7 @@ internal static class AgentRunRegistration
             services.TryAddScoped<AgentRunAdmission>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>());
             return builder.AddAgentInferenceConsent().AddAgentSourceAccess().AddBuiltInAgentCatalog().AddPrivateAgentStore()
+                .AddAgentSchedules()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentRunService.Kind, replaySafe: true, lane: "agent-runs",
                 connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
         }

@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220113620_PrivateAgentDefinitions";
+    public override string LastMigrationId => "20261220122221_AgentSchedules";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -60,6 +60,75 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("OwnerId", "Alias");
 
                 b.ToTable("account_connections");
+            });
+
+        modelBuilder.Entity("TayOs.Data.AgentSchedule", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("AgentId")
+                    .IsRequired()
+                    .HasMaxLength(160)
+                    .HasColumnType("character varying(160)");
+
+                b.Property<string>("AgentVersion")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)");
+
+                b.Property<string>("CronExpression")
+                    .IsRequired()
+                    .HasMaxLength(120)
+                    .HasColumnType("character varying(120)");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("boolean");
+
+                b.Property<DateTimeOffset?>("LastDispatchedDueUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("LastDueUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(400)
+                    .HasColumnType("character varying(400)");
+
+                b.Property<string>("LastErrorCode")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<Guid?>("LastJobId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("NextDueUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ProtectedConfiguration")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<int>("Revision")
+                    .HasColumnType("integer");
+
+                b.Property<string>("TimeZoneId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.HasKey("OwnerId", "Id");
+
+                b.HasIndex("Id")
+                    .IsUnique();
+
+                b.HasIndex("Enabled", "NextDueUtc");
+
+                b.HasIndex("OwnerId", "AgentId");
+
+                b.ToTable("agent_schedules");
             });
 
         modelBuilder.Entity("TayOs.Data.AppUser", b =>
@@ -745,6 +814,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Data.AccountConnection", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.AgentSchedule", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()

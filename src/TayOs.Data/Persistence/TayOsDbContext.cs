@@ -44,6 +44,8 @@ public sealed class TayOsDbContext : TayOsDbContextBase
 
     internal DbSet<PrivateAgentRevision> PrivateAgentRevisions => Set<PrivateAgentRevision>();
 
+    internal DbSet<AgentSchedule> AgentSchedules => Set<AgentSchedule>();
+
     internal DbSet<CopilotSession> CopilotSessions => Set<CopilotSession>();
 
     internal DbSet<CopilotSessionEvent> CopilotSessionEvents => Set<CopilotSessionEvent>();
@@ -96,6 +98,7 @@ public sealed class TayOsDbContext : TayOsDbContextBase
         modelBuilder.ApplyConfiguration(new JobRequestAliasConfiguration());
         modelBuilder.ApplyConfiguration(new PrivateAgentDefinitionConfiguration());
         modelBuilder.ApplyConfiguration(new PrivateAgentRevisionConfiguration());
+        modelBuilder.ApplyConfiguration(new AgentScheduleConfiguration());
         modelBuilder.ApplyConfiguration(new CopilotSessionConfiguration());
         modelBuilder.ApplyConfiguration(new CopilotSessionEventConfiguration());
 
